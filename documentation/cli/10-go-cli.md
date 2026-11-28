@@ -631,8 +631,10 @@ Every write takes `--dry-run`, which says what would be sent and sends
 nothing. `update`, `set-sections`, `set-goal` and `publish` need
 `--expected-version`, the version `get` shows: when someone changed the
 experiment since, the command exits 1 naming the current version and what
-changed. `delete` asks first (`--force` skips it). `edit-link` answers a
-short-lived link to Maxx's visual editor for a person to open.
+changed. `update --clear-segments` ends segmentation. `delete` asks first
+(`--force` skips it). `edit-link` answers a short-lived link to Maxx's visual
+editor for a person to open. A write whose answer was lost after it was sent
+exits 4 saying it may have been made: look before running it again.
 
 ## Config Defaults
 

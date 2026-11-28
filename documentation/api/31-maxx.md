@@ -36,9 +36,9 @@ A key with no customer API key saved is a `409` with `details.reason`
 | Method | Path | |
 | ------ | ---- | - |
 | `GET` | `/maxx/experiments` | List |
-| `POST` | `/maxx/experiments` | Create a draft: `site_key`, `name`, `url_rules`, `sections`, and optionally `segments`, `goal`, `attribution_window_hours`, `algorithm` |
+| `POST` | `/maxx/experiments` | Create a draft: `site_key` and `name`, and any of `url_rules`, `sections`, `segments`, `goal`, `attribution_window_hours`, `algorithm` (a draft publishes once it has URL rules and sections) |
 | `GET` | `/maxx/experiments/{key}` | The compiled experiment, with its `version` |
-| `PATCH` | `/maxx/experiments/{key}` | Change any of those fields, `site_key` or `segments_warm_from`; needs `expected_version` |
+| `PATCH` | `/maxx/experiments/{key}` | Change any of those fields, `site_key` or `segments_warm_from` (`segments: null` ends segmentation); needs `expected_version` |
 | `DELETE` | `/maxx/experiments/{key}` | Delete it (`204`) |
 | `PUT` | `/maxx/experiments/{key}/sections` | Replace the sections and their variants; needs `expected_version` |
 | `PUT` | `/maxx/experiments/{key}/goal` | Replace the goal; needs `expected_version` |
@@ -47,8 +47,8 @@ A key with no customer API key saved is a `409` with `details.reason`
 | `POST` | `/maxx/experiments/{key}/archive` | Archive (reads the current version when none is sent) |
 | `GET` | `/maxx/experiments/{key}/changes` | Who changed what: `since_id`, `limit` (1–500) |
 | `GET` | `/maxx/experiments/{key}/stats` | Visitors and conversions by variant: `days` (1–180, default 30) |
-| `GET` | `/maxx/experiments/{key}/insights` | Maxx's read of which variants are winning |
-| `GET` | `/maxx/experiments/{key}/live` | What is being served now |
+| `GET` | `/maxx/experiments/{key}/insights` | Segments worth splitting the test by, each with the `warm_from` to send with them |
+| `GET` | `/maxx/experiments/{key}/live` | Today's live counters, by variant |
 | `POST` | `/maxx/experiments/{key}/edit-link` | A short-lived link to the visual editor, for a person to open |
 
 `{siteKey}` and `{key}` are Maxx's own keys (`p202_…`, `exp_…`); a key of
@@ -84,5 +84,6 @@ neither previewed nor staged.
 | `409` naming Maxx's code | The plan does not include the step (`UPGRADE_REQUIRED`, `PERMISSION_DENIED`), or the record's state refuses it (`CAP_EXCEEDED`, `INVALID_TRANSITION`, `NOT_READY`, `NO_DRAFT`, `NO_EDITABLE_URL`) |
 | `404` | No such site or experiment on this account |
 | `429` | Maxx's rate limit: wait `Retry-After` |
-| `503`, `details.upstream` `maxx` | Maxx could not be reached: retry after `Retry-After` |
-| `502`, `details.upstream` `maxx` | Maxx answered something that cannot be used |
+| `503`, `details.upstream` `maxx` | Maxx could not be reached, or is down for maintenance: nothing was done; retry after `Retry-After` |
+| `500`, code `write_committed` | A write was sent but its answer was lost or unusable (a timeout, a 5xx), so it may have been made: look it up before sending it again. A staged change that ends this way is closed as interrupted, not put back |
+| `502`, `details.upstream` `maxx` | A read got an answer that cannot be used |

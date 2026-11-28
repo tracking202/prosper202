@@ -9,6 +9,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\TooManyRequestsException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Prosper202\Lpo\MaxxClient;
@@ -23,12 +24,14 @@ use Prosper202\Lpo\PairingRequestException;
  * key may do is Maxx's decision: Maxx Starter and up read; Maxx Pro, Scale,
  * Agency and Prosper202 Pro (which includes Maxx Starter) also write.
  *
- * Every write previews with ?dry_run=1: nothing is sent to Maxx but reads,
+ * Every write but the edit link previews with ?dry_run=1: nothing is sent to Maxx but reads,
  * and the answer says what would be sent and what the record holds now.
  * Experiment writes but pause and archive need the expected_version (the
  * config_version last read); a stale one is Maxx's 409 VERSION_CONFLICT with
- * what changed since. Maxx not reached is a 503 with Retry-After, an answer
- * that cannot be used a 502, its rate limit a 429; a key Maxx refuses, a plan
+ * what changed since. Maxx not reached (or down: its 503) is a 503 with
+ * Retry-After, nothing done; a read's unusable answer a 502; a write sent
+ * whose answer was lost or unusable a 500 write_committed, since it may
+ * have been made; its rate limit a 429; a key Maxx refuses, a plan
  * that does not include the step and a step the record's state refuses are
  * 409s naming Maxx's reason; a field Maxx refuses is a 422 naming the field.
  */
@@ -79,7 +82,7 @@ final class MaxxController
     {
         self::refuseParams($params, [], 'the site list');
 
-        return ['data' => $this->read('/sites')['sites'] ?? []];
+        return ['data' => self::listIn($this->read('/sites'), 'sites')];
     }
 
     /** @param array<string, mixed> $payload */
@@ -103,7 +106,12 @@ final class MaxxController
             return ['data' => self::preview('create', 'POST', '/sites', $payload, null)];
         }
 
-        return ['data' => $this->write('/sites', $payload)['site'] ?? null];
+        $site = $this->write('/sites', $payload, 'a Maxx site')['site'] ?? null;
+        if (!is_array($site)) {
+            throw new WriteCommittedException('a Maxx site', null, 'Maxx created the site but its answer did not include it. Run p202 maxx site list to find it rather than creating it again.');
+        }
+
+        return ['data' => $site];
     }
 
     public function siteSeen(string $siteKey): array
@@ -133,7 +141,7 @@ final class MaxxController
         if ($dryRun) {
             return ['data' => self::preview($action, 'POST', $path, $payload, $this->findSite($siteKey))];
         }
-        $answer = $this->write($path, $payload);
+        $answer = $this->write($path, $payload, 'Maxx site ' . $siteKey);
 
         return ['data' => $answer['site'] ?? $answer];
     }
@@ -145,7 +153,7 @@ final class MaxxController
     {
         self::refuseParams($params, [], 'the experiment list');
 
-        return ['data' => $this->read('/experiments')['experiments'] ?? []];
+        return ['data' => self::listIn($this->read('/experiments'), 'experiments')];
     }
 
     public function getExperiment(string $key): array
@@ -171,7 +179,7 @@ final class MaxxController
             return ['data' => self::preview('create', 'POST', '/experiments', $payload, null)];
         }
 
-        return ['data' => self::withWarnings($this->write('/experiments', $payload))];
+        return ['data' => self::withWarnings($this->write('/experiments', $payload, 'a new Maxx experiment'))];
     }
 
     /** @param array<string, mixed> $payload */
@@ -243,7 +251,11 @@ final class MaxxController
         $current = null;
         if (!array_key_exists('expected_version', $payload)) {
             $current = $this->experiment($key);
-            $payload['expected_version'] = (int) ($current['version'] ?? $current['config_version'] ?? 0);
+            $version = $current['version'] ?? $current['config_version'] ?? null;
+            if (!is_int($version)) {
+                throw new UpstreamUnavailableException('Maxx answered the experiment without its version; send expected_version (p202 maxx experiment get shows it).', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+            }
+            $payload['expected_version'] = $version;
         }
 
         return $this->experimentWrite($key, $action, '/status', ['status' => $status] + $payload, $dryRun, $current);
@@ -257,7 +269,7 @@ final class MaxxController
         if ($dryRun) {
             return ['data' => self::preview('delete', 'POST', '/experiments/' . $key . '/delete', [], $this->experiment($key))];
         }
-        $answer = $this->write('/experiments/' . $key . '/delete', []);
+        $answer = $this->write('/experiments/' . $key . '/delete', [], 'Maxx experiment ' . $key);
 
         return ['data' => ['deleted' => true, 'experiment_key' => $key] + $answer];
     }
@@ -301,7 +313,9 @@ final class MaxxController
         $key = self::experimentKey($key);
         PayloadKeys::refuseUnknown($payload, [], 'an edit link');
 
-        return ['data' => $this->write('/experiments/' . $key . '/edit-link', [])];
+        // A new link changes nothing on the experiment, so a lost answer is
+        // just asked again: answered as a read.
+        return ['data' => $this->answer(fn (MaxxClient $c): array => $c->post('/experiments/' . $key . '/edit-link', []))];
     }
 
     // ── Forwarding ─────────────────────────────────────────────────────────
@@ -317,7 +331,7 @@ final class MaxxController
             return ['data' => self::preview($action, 'POST', $path, $body, $current ?? $this->experiment($key))];
         }
 
-        return ['data' => self::withWarnings($this->write($path, $body))];
+        return ['data' => self::withWarnings($this->write($path, $body, 'Maxx experiment ' . $key))];
     }
 
     /** @return array<string, mixed> */
@@ -334,7 +348,7 @@ final class MaxxController
     /** @return ?array<string, mixed> */
     private function findSite(string $siteKey): ?array
     {
-        foreach ($this->read('/sites')['sites'] ?? [] as $site) {
+        foreach (self::listIn($this->read('/sites'), 'sites') as $site) {
             if (is_array($site) && ($site['site_key'] ?? null) === $siteKey) {
                 return $site;
             }
@@ -355,31 +369,78 @@ final class MaxxController
      * @param array<string, mixed> $body
      * @return array<string, mixed>
      */
-    private function write(string $path, array $body): array
+    private function write(string $path, array $body, string $entity): array
     {
-        return $this->answer(fn (MaxxClient $c): array => $c->post($path, $body));
+        return $this->answer(fn (MaxxClient $c): array => $c->post($path, $body), $entity);
+    }
+
+    /**
+     * The list under $key in Maxx's answer; an answer without one is Maxx's
+     * fault, never an empty list (which would read as "you have none").
+     *
+     * @param array<string, mixed> $data
+     * @return list<mixed>
+     */
+    private static function listIn(array $data, string $key): array
+    {
+        $list = $data[$key] ?? null;
+        if (!self::isList($list)) {
+            throw new UpstreamUnavailableException('Maxx answered without the ' . $key . ' list.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+        }
+
+        return $list;
     }
 
     /**
      * Maxx's answer, mapped: its data on success, else the exception for it.
      *
+     * A write whose answer was lost or unusable after Maxx may have received
+     * it (a read timeout, a dropped connection, a 5xx but 503, a success that
+     * cannot be read) is a WriteCommittedException: it may have been made, so
+     * a staged apply closes as interrupted rather than going back to staged,
+     * and the caller is told to look before sending it again. A 503 is Maxx
+     * saying it did nothing, so it stays a retry.
+     *
      * @param callable(MaxxClient): array{status: int, body: ?array<string, mixed>} $call
+     * @param ?string $entity what a write changes, for its "may have been made"; null for a read
      * @return array<string, mixed>
      */
-    private function answer(callable $call): array
+    private function answer(callable $call, ?string $entity = null): array
     {
         $client = $this->client();
         try {
             ['status' => $status, 'body' => $body] = $call($client);
-        } catch (PairingRequestException | \RuntimeException $e) { // not reached, or no https request could be made
+        } catch (PairingRequestException $e) {
+            if ($entity !== null && $e->mayHaveArrived()) {
+                throw self::mayHaveBeenMade($entity, 'its answer did not arrive', $e);
+            }
             throw new UpstreamUnavailableException('Maxx could not be reached from this server; check it can make outbound HTTPS connections, then try again.', UpstreamUnavailableException::RETRY_AFTER, ['upstream' => self::UPSTREAM, 'reason' => 'unreachable'], $e);
         }
 
         if ($status >= 200 && $status < 300 && is_array($body) && ($body['valid'] ?? false) === true) {
-            return is_array($body['data'] ?? null) ? $body['data'] : [];
+            if (!is_array($body['data'] ?? null)) {
+                if ($entity !== null) {
+                    throw self::mayHaveBeenMade($entity, 'its answer had no data', null);
+                }
+                throw new UpstreamUnavailableException('Maxx answered without data.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+            }
+
+            return $body['data'];
+        }
+        if ($entity !== null && ($body === null || $status < 400 || ($status >= 500 && $status !== 503))) {
+            throw self::mayHaveBeenMade($entity, $body === null ? 'its answer (HTTP ' . $status . ') could not be read' : 'it answered HTTP ' . $status, null);
         }
 
         throw self::refusal($status, $body);
+    }
+
+    private static function mayHaveBeenMade(string $entity, string $what, ?\Throwable $previous): WriteCommittedException
+    {
+        return new WriteCommittedException($entity, $previous, sprintf(
+            'The change to %s was sent to Maxx, but %s, so it may have been made. Look it up (p202 maxx site list, p202 maxx experiment get or changes) before sending it again, or it may be made twice.',
+            $entity,
+            $what
+        ));
     }
 
     /** @param ?array<string, mixed> $body */
@@ -423,7 +484,7 @@ final class MaxxController
         }
         if ($status === 403 || in_array($code, self::STATE_CODES, true)) {
             $hint = match ($code) {
-                'UPGRADE_REQUIRED', 'PERMISSION_DENIED' => ' Your Maxx plan does not include this; Maxx Starter (also included with Prosper202 Pro) reads and writes tests, and Maxx Pro adds the Pro controls.',
+                'UPGRADE_REQUIRED', 'PERMISSION_DENIED' => ' Your Maxx plan does not include this: Maxx Starter reads tests; Maxx Pro, Scale, Agency and Prosper202 Pro (which includes Maxx Starter) also create, change and publish them, and Maxx Pro adds the Pro controls.',
                 default => '',
             };
 

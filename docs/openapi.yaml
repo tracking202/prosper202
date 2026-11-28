@@ -267,7 +267,7 @@ tags:
   - name: Ad Connections
     description: Ad platform accounts (ChatGPT Ads) reached through their own API with the operator's key, checked and set up from here (scopes ad-connections:read / ad-connections:write; role permission access_to_setup_section)
   - name: Maxx
-    description: Maxx (the landing page optimizer) sites and experiments, run at Maxx with the install's Prosper202 customer API key (scopes maxx:read / maxx:write; role permission access_to_setup_section). Maxx Starter and up read; Maxx Starter, Pro, Scale, Agency and Prosper202 Pro write
+    description: Maxx (the landing page optimizer) sites and experiments, run at Maxx with the install's Prosper202 customer API key (scopes maxx:read / maxx:write; role permission access_to_setup_section). Maxx Starter and up read; Maxx Pro, Scale, Agency and Prosper202 Pro (which includes Maxx Starter) also create, change and publish
   - name: Events
     description: Web events — what a click went on to do, reported by click id and evaluated by its campaign's goals (also `event=` on pixels and postbacks, and `p202.track()` on landing pages)
 
@@ -7237,6 +7237,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7309,6 +7311,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7346,6 +7350,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7393,6 +7399,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7476,6 +7484,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7563,6 +7573,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7573,7 +7585,11 @@ paths:
       description: |
         Drafts and archived experiments only. With `?dry_run=1`, the experiment and what would be sent; nothing is deleted.
       operationId: deleteMaxxExperiment
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the experiment and answer what would be sent to Maxx; nothing is sent"}
       responses:
+        "204":
+          description: Deleted
         "200":
           description: With dry_run, what would be deleted
           content:
@@ -7594,6 +7610,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7642,6 +7660,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7667,7 +7687,7 @@ paths:
               additionalProperties: false
               required: [goal, expected_version]
               properties:
-                goal: {type: object, nullable: true, additionalProperties: true, description: "What counts as a win ({type: conversion}; payout needs Maxx Pro)"}
+                goal: {type: object, additionalProperties: true, description: "What counts as a win ({type: conversion}; payout needs Maxx Pro)"}
                 expected_version: {type: integer, minimum: 0, description: "The experiment's version as last read (GET /maxx/experiments/{key} `version`)"}
       responses:
         "200":
@@ -7690,6 +7710,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7737,6 +7759,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7783,6 +7807,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":
@@ -7829,6 +7855,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "429":
           description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
         "502":
           description: Maxx answered with something this install cannot use (details.upstream maxx)
         "503":

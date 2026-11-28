@@ -176,3 +176,37 @@ func TestMaxxToolsTakeWhatTheCommandsDo(t *testing.T) {
 		t.Errorf("set_sections sent:\n%s", hits)
 	}
 }
+
+// --clear-segments sends segments: null, so the MCP tool (which takes no null) can end segmentation too.
+func TestMaxxClearSegmentsSendsNull(t *testing.T) {
+	_, bodies := maxxServer(t)
+	if _, _, err := executeCommand("maxx", "experiment", "update", maxxTestExp, "--expected-version", "3", "--clear-segments", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]interface{}{"expected_version": float64(3), "segments": nil}; !reflect.DeepEqual((*bodies)[0], want) {
+		t.Fatalf("body = %v, want %v", (*bodies)[0], want)
+	}
+	if _, _, err := executeCommand("maxx", "experiment", "update", maxxTestExp, "--expected-version", "3", "--clear-segments", "--segments", `{"type":"auto"}`); err == nil {
+		t.Fatal("--clear-segments with --segments was sent")
+	}
+}
+
+// A write the server says may have landed (500 write_committed) says to look before sending it again; a
+// 503 says nothing was done.
+func TestMaxxWriteFailuresSayWhetherItMayHaveLanded(t *testing.T) {
+	for status, want := range map[int]string{500: "may have been applied", 503: "Nothing was done"} {
+		srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			w.Write([]byte(`{"error":"x","message":"Maxx","code":"write_committed"}`))
+		}))
+		tmp := t.TempDir()
+		setTestHome(t, tmp)
+		writeTestConfig(t, tmp, srv.URL, "test-key")
+		_, _, err := executeCommand("maxx", "experiment", "pause", maxxTestExp, "--expected-version", "3")
+		srv.Close()
+		if err == nil || !strings.Contains(hintFor(err), want) {
+			t.Errorf("HTTP %d: hint %q, want it to say %q", status, hintFor(err), want)
+		}
+	}
+}

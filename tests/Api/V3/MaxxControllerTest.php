@@ -10,6 +10,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\TooManyRequestsException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Exception\WriteCommittedException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Lpo\MaxxClient;
 use Prosper202\Lpo\PairingRequestException;
@@ -39,8 +40,8 @@ final class MaxxControllerTest extends TestCase
         $client = new MaxxClient('cust_key_1', 'https://maxx.example.test', function (string $method, string $url, ?string $body): array {
             $this->sent[] = [$method, (string) parse_url($url, PHP_URL_PATH) . (parse_url($url, PHP_URL_QUERY) ? '?' . parse_url($url, PHP_URL_QUERY) : ''), $body === null ? null : json_decode($body, true)];
             $next = array_shift($this->answers) ?? [500, ''];
-            if ($next[0] === 0) {
-                throw new PairingRequestException('down', PairingRequestException::KIND_TRANSPORT, $url);
+            if ($next[0] <= 0) { // 0: never reached; -1: sent, then the answer was lost
+                throw new PairingRequestException('down', PairingRequestException::KIND_TRANSPORT, $url, null, null, $next[0] < 0);
             }
 
             return $next;
@@ -140,8 +141,11 @@ final class MaxxControllerTest extends TestCase
     public static function maxxAnswers(): iterable
     {
         yield 'not reached' => [[0, ''], UpstreamUnavailableException::class, 'unreachable'];
-        yield 'a 5xx' => [[500, '{"error":"boom"}'], UpstreamUnavailableException::class, 'http_500'];
-        yield 'an answer that is not JSON' => [[200, '<html>'], UpstreamUnavailableException::class, null];
+        yield 'sent, then its answer lost' => [[-1, ''], WriteCommittedException::class, null];
+        yield 'a 5xx after the write was sent' => [[500, '{"error":"boom"}'], WriteCommittedException::class, null];
+        yield 'a gateway timeout' => [[504, '<html>'], WriteCommittedException::class, null];
+        yield 'a success that is not JSON' => [[200, '<html>'], WriteCommittedException::class, null];
+        yield 'down for maintenance (it did nothing)' => [[503, '{"error":"maintenance"}'], UpstreamUnavailableException::class, 'http_503'];
         yield 'its rate limit' => [[429, '{"error":"slow down"}'], TooManyRequestsException::class, null];
         yield 'a key it refused' => [self::refused(401, 'INVALID_API_KEY', 'Invalid API key'), ConflictException::class, 'key_refused'];
         yield 'a plan without the step' => [self::refused(403, 'UPGRADE_REQUIRED', 'Upgrade'), ConflictException::class, 'upgrade_required'];
@@ -175,6 +179,89 @@ final class MaxxControllerTest extends TestCase
         }
         if ($caught instanceof ValidationException) {
             self::assertSame(['sections' => 'Each section needs variants'], $caught->getFieldErrors());
+        }
+    }
+
+    /** @return iterable<string, array{0: array{0: int, 1: string}, 1: string}> */
+    public static function readAnswers(): iterable
+    {
+        yield 'a 5xx' => [[500, '{"error":"boom"}'], 'http_500'];
+        yield 'an answer that is not JSON' => [[200, '<html>'], 'http_200'];
+        yield 'its answer lost' => [[-1, ''], 'unreachable'];
+    }
+
+    /**
+     * A read changes nothing, so a lost or broken answer is only "ask again".
+     *
+     * @dataProvider readAnswers
+     * @param array{0: int, 1: string} $answer
+     */
+    public function testAReadThatGotNoUsableAnswerIsARetry(array $answer, string $reason): void
+    {
+        try {
+            $this->controller($answer)->stats(self::EXP, []);
+            self::fail('no exception');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame($reason, $e->getDetails()['reason']);
+        }
+    }
+
+    public function testAListMaxxLeftOutIsItsFaultNotAnEmptyList(): void
+    {
+        try {
+            $this->controller(self::ok(['count' => 0]))->listExperiments([]);
+            self::fail('an answer without the list read as having none');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame('bad_response', $e->getDetails()['reason']);
+        }
+    }
+
+    public function testASiteCreatedWithoutTheSiteInTheAnswerSaysItExists(): void
+    {
+        try {
+            $this->controller(self::ok(['created' => true]))->createSite(['name' => 'Docs'], false);
+            self::fail('a site Maxx made answered as null');
+        } catch (WriteCommittedException $e) {
+            self::assertStringContainsString('p202 maxx site list', $e->getMessage());
+        }
+    }
+
+    public function testAPauseWithoutAVersionToReadIsRefusedNotSentAsZero(): void
+    {
+        try {
+            $this->controller(self::ok(['experiment' => ['key' => self::EXP, 'status' => 'running']]))->setStatus(self::EXP, 'pause', [], false);
+            self::fail('no exception');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame('bad_response', $e->getDetails()['reason']);
+        }
+        self::assertCount(1, $this->sent, 'only the read went out');
+    }
+
+    /** @return iterable<string, array{0: callable(MaxxController): array<string, mixed>}> */
+    public static function previews(): iterable
+    {
+        yield 'update' => [fn (MaxxController $c): array => $c->updateExperiment(self::EXP, ['expected_version' => 4, 'name' => 'New'], true)];
+        yield 'replace sections' => [fn (MaxxController $c): array => $c->replacePart(self::EXP, 'sections', ['sections' => [['id' => 'banner']], 'expected_version' => 4], true)];
+        yield 'pause' => [fn (MaxxController $c): array => $c->setStatus(self::EXP, 'pause', [], true)];
+        yield 'delete' => [fn (MaxxController $c): array => $c->deleteExperiment(self::EXP, [], true)];
+        yield 'rotate a site\'s token' => [fn (MaxxController $c): array => $c->siteAction(self::SITE, 'rotate-ingest', [], true)];
+    }
+
+    /**
+     * @dataProvider previews
+     * @param callable(MaxxController): array<string, mixed> $preview
+     */
+    public function testEveryPreviewSendsMaxxOnlyReads(callable $preview): void
+    {
+        $answer = $preview($this->controller(
+            self::ok(['experiment' => ['key' => self::EXP, 'version' => 4], 'sites' => [['site_key' => self::SITE]]]),
+            self::ok(['experiment' => ['key' => self::EXP, 'version' => 4], 'sites' => [['site_key' => self::SITE]]])
+        ));
+
+        self::assertTrue($answer['data']['dry_run']);
+        self::assertNotSame([], $this->sent);
+        foreach ($this->sent as [$method]) {
+            self::assertSame('GET', $method, 'a preview wrote to Maxx');
         }
     }
 }

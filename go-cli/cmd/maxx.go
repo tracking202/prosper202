@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
@@ -46,16 +47,18 @@ func maxxFailure(err error, notFound string) error {
 		statusHint{http.StatusUnprocessableEntity, "expected_version", "`p202 maxx experiment get <key>` shows its version; pass it as --expected-version."})
 }
 
-// maxxWriteFailure is maxxFailure for a write, which may have landed when
-// the answer was lost (503) or not shown (502): read it before sending it
-// again. A 409 is Maxx's refusal (a stale version, the experiment's state,
-// the plan, or the install's key), named in the message.
+// maxxWriteFailure is maxxFailure for a write. The server answers 500
+// (write_committed) when the write was sent and its answer lost, so it may
+// have landed: read it before sending it again. A 503 is Maxx not reached
+// or down, so nothing was done. A 409 is Maxx's refusal (a stale version,
+// the experiment's state, the plan, or the install's key), named in the
+// message.
 func maxxWriteFailure(err error, notFound, readAgain string) error {
 	return withStatusHint(maxxFailure(err, notFound),
 		statusHint{http.StatusConflict, "", "Maxx refused it, for the reason in the message: on a version conflict " + readAgain +
 			" and retry with its version. For the key: " + maxxKeyHint},
-		statusHint{http.StatusServiceUnavailable, "", "It may have been applied: " + readAgain + " before sending it again."},
-		statusHint{http.StatusBadGateway, "", "Not confirmed, and it may have been applied: " + readAgain + " before sending it again."})
+		statusHint{http.StatusInternalServerError, "", "It may have been applied: " + readAgain + " before sending it again."},
+		statusHint{http.StatusServiceUnavailable, "", "Nothing was done; send it again after the wait the message names."})
 }
 
 var maxxCmd = &cobra.Command{
@@ -63,7 +66,8 @@ var maxxCmd = &cobra.Command{
 	Short: "Maxx landing page tests: sites, experiments, publish, pause, results",
 	Long: "Maxx tests sections of your landing pages and learns which variant converts. Sites and experiments\n" +
 		"live at Maxx and are reached with this install's Prosper202 customer API key (Personal settings).\n" +
-		"Maxx Starter (also included with Prosper202 Pro) and up make, change and publish tests.\n" +
+		"Maxx Starter reads tests; Maxx Pro, Scale, Agency and Prosper202 Pro (which includes Starter)\n" +
+		"also make, change and publish them.\n" +
 		"Every write takes --dry-run, which says what would be sent and sends nothing.\n\n" +
 		"  p202 maxx site list\n" +
 		"  p202 maxx experiment create --site-key p202_… --name \"Banner test\" --url-rules '[…]' --sections '[…]'\n" +
@@ -356,7 +360,7 @@ var (
 	maxxExperimentChangesCmd = maxxExperimentReadCmd("changes", "Who changed an experiment, dashboard edits included", "/changes",
 		func(cmd *cobra.Command) (map[string]string, error) {
 			params := map[string]string{}
-			if err := maxxIntParam(cmd, params, "since-id", "since_id", 0, 1<<62, "Pass the id of the last change you read to get only newer ones."); err != nil {
+			if err := maxxIntParam(cmd, params, "since-id", "since_id", 0, math.MaxInt32, "Pass the id of the last change you read to get only newer ones."); err != nil {
 				return nil, err
 			}
 			return params, maxxIntParam(cmd, params, "limit", "limit", 1, 500, "At most 500; continue with --since-id.")
@@ -411,6 +415,12 @@ var maxxExperimentUpdateCmd = &cobra.Command{
 			}
 			body["site_key"] = site
 		}
+		if clear, _ := cmd.Flags().GetBool("clear-segments"); clear {
+			if cmd.Flags().Changed("segments") {
+				return validationError("--clear-segments and --segments both given").WithHint("Give one: --clear-segments ends segmentation, --segments sets it.")
+			}
+			body["segments"] = nil
+		}
 		if cmd.Flags().Changed("segments-warm-from") {
 			w, _ := cmd.Flags().GetString("segments-warm-from")
 			if w == "" {
@@ -423,7 +433,7 @@ var maxxExperimentUpdateCmd = &cobra.Command{
 			}
 		}
 		if len(body) == 0 {
-			return validationError("nothing to change").WithHint("Give at least one of --name, --url-rules, --sections, --segments, --goal, --attribution-window-hours, --algorithm, --site-key, --segments-warm-from.")
+			return validationError("nothing to change").WithHint("Give at least one of --name, --url-rules, --sections, --segments, --clear-segments, --goal, --attribution-window-hours, --algorithm, --site-key, --segments-warm-from.")
 		}
 		if err := maxxExpectedVersion(cmd, key, body, true); err != nil {
 			return err
@@ -632,6 +642,7 @@ func init() {
 		enumFlag(c, "algorithm", maxxAlgorithms)
 		c.Flags().String("site-key", "", "The site's key (p202_…, from `p202 maxx site list`)")
 	}
+	maxxExperimentUpdateCmd.Flags().Bool("clear-segments", false, "End segmentation: every visitor in one pool (the same as --segments null)")
 	maxxExperimentUpdateCmd.Flags().String("segments-warm-from", "", "An insight's warm_from, sent with the matching --segments; empty cancels one not yet pushed")
 
 	for _, c := range []*cobra.Command{maxxExperimentUpdateCmd, maxxExperimentSetSectionsCmd, maxxExperimentSetGoalCmd, maxxExperimentPublishCmd} {

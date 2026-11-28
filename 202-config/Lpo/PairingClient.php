@@ -271,6 +271,10 @@ final class PairingClient
         }
         $responseBody = \Prosper202\Http\FixedHostRoute::exec($ch, $options);
         $statusCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        // Past the TLS handshake and about to send: a failure after this
+        // (a read timeout, a dropped connection) may follow a request the
+        // SaaS received and acted on.
+        $requestStarted = (float) curl_getinfo($ch, CURLINFO_PRETRANSFER_TIME) > 0.0;
         $curlError = curl_error($ch);
         curl_close($ch);
 
@@ -278,7 +282,10 @@ final class PairingClient
             throw new PairingRequestException(
                 'Pairing request to ' . $url . ' failed: ' . $curlError,
                 PairingRequestException::KIND_TRANSPORT,
-                $url
+                $url,
+                null,
+                null,
+                $requestStarted
             );
         }
 
