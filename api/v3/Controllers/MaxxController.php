@@ -1,0 +1,570 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Api\V3\Controllers;
+
+use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\NotFoundException;
+use Api\V3\Exception\TooManyRequestsException;
+use Api\V3\Exception\UpstreamUnavailableException;
+use Api\V3\Exception\ValidationException;
+use Api\V3\Support\PayloadKeys;
+use Api\V3\Support\QueryInt;
+use Prosper202\Lpo\MaxxClient;
+use Prosper202\Lpo\PairingRequestException;
+
+/**
+ * /maxx/sites and /maxx/experiments: Maxx (the landing page optimizer) run
+ * from this install. Every call is forwarded to Maxx's agent API
+ * (/api/v1/mcp/lpo on Tracking202, the same API the hosted Maxx MCP server
+ * proxies) with the install's Prosper202 customer API key, the user's own or
+ * else the account owner's (CapabilitiesController::licenceKeyFor), so what a
+ * key may do is Maxx's decision: Maxx Starter and up read; Maxx Pro, Scale,
+ * Agency and Prosper202 Pro (which includes Maxx Starter) also write.
+ *
+ * Every write previews with ?dry_run=1: nothing is sent to Maxx but reads,
+ * and the answer says what would be sent and what the record holds now.
+ * Experiment writes but pause and archive need the expected_version (the
+ * config_version last read); a stale one is Maxx's 409 VERSION_CONFLICT with
+ * what changed since. Maxx not reached is a 503 with Retry-After, an answer
+ * that cannot be used a 502, its rate limit a 429; a key Maxx refuses, a plan
+ * that does not include the step and a step the record's state refuses are
+ * 409s naming Maxx's reason; a field Maxx refuses is a 422 naming the field.
+ */
+final class MaxxController
+{
+    public const UPSTREAM = 'maxx';
+
+    /** Maxx's site keys (p202_…) and experiment keys (exp_…), as path segments. */
+    public const SITE_KEY = '/^[a-z0-9]{2,8}_[A-Za-z0-9]{8,64}$/';
+    public const EXPERIMENT_KEY = '/^exp_[A-Za-z0-9]{8,64}$/';
+
+    /** The experiment fields a create or an update forwards. */
+    private const EXPERIMENT_FIELDS = ['name', 'url_rules', 'sections', 'segments', 'goal', 'attribution_window_hours', 'algorithm'];
+
+    /** Maxx's codes for a refused field, and the field each names. */
+    private const FIELD_CODES = [
+        'INVALID_NAME' => 'name',
+        'INVALID_SECTIONS' => 'sections',
+        'INVALID_GOAL' => 'goal',
+        'INVALID_SEGMENTS' => 'segments',
+        'INVALID_URL_RULES' => 'url_rules',
+        'INVALID_ALGORITHM' => 'algorithm',
+        'INVALID_WARM_FROM' => 'segments_warm_from',
+        'INVALID_ORIGINS' => 'allowed_origins',
+        'INVALID_INSTALL_URL' => 'install_url',
+        'SITE_NOT_FOUND' => 'site_key',
+        'MISSING_EXPECTED_VERSION' => 'expected_version',
+        'INVALID_STATUS' => 'status',
+    ];
+
+    /** Maxx's codes for a step the record's state or the plan refuses: not a field of the request. */
+    private const STATE_CODES = ['CAP_EXCEEDED', 'INVALID_TRANSITION', 'NOT_READY', 'NO_DRAFT', 'NO_EDITABLE_URL', 'UPGRADE_REQUIRED', 'PERMISSION_DENIED'];
+
+    private ?MaxxClient $client;
+
+    /**
+     * @param ?MaxxClient $client test seam; built from the install's customer key when omitted
+     */
+    public function __construct(private readonly \mysqli $db, private readonly int $userId, ?MaxxClient $client = null)
+    {
+        $this->client = $client;
+    }
+
+    // ── Sites ──────────────────────────────────────────────────────────────
+
+    /** @param array<string, mixed> $params */
+    public function listSites(array $params): array
+    {
+        self::refuseParams($params, [], 'the site list');
+
+        return ['data' => $this->read('/sites')['sites'] ?? []];
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function createSite(array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['name', 'primary_domain', 'allowed_origins'], 'a Maxx site');
+        $errors = [];
+        if (!is_string($payload['name'] ?? null) || trim($payload['name']) === '') {
+            $errors['name'] = 'Required: what to call the site, as text.';
+        }
+        if (array_key_exists('primary_domain', $payload) && $payload['primary_domain'] !== null && !is_string($payload['primary_domain'])) {
+            $errors['primary_domain'] = 'A domain, as text (example.com).';
+        }
+        if (array_key_exists('allowed_origins', $payload) && $payload['allowed_origins'] !== null && !self::isTextList($payload['allowed_origins'])) {
+            $errors['allowed_origins'] = 'A list of origins, as text (https://example.com).';
+        }
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
+        }
+        if ($dryRun) {
+            return ['data' => self::preview('create', 'POST', '/sites', $payload, null)];
+        }
+
+        return ['data' => $this->write('/sites', $payload)['site'] ?? null];
+    }
+
+    public function siteSeen(string $siteKey): array
+    {
+        return ['data' => $this->read('/sites/' . self::siteKey($siteKey) . '/seen')];
+    }
+
+    /**
+     * rotate-ingest (a new postback token; the old one stops counting),
+     * revoke (the snippet stops serving; Maxx has no un-revoke) and connect
+     * (a Tier-0 link to this install, with its install_url).
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function siteAction(string $siteKey, string $action, array $payload, bool $dryRun): array
+    {
+        $siteKey = self::siteKey($siteKey);
+        $accepted = $action === 'connect' ? ['install_url'] : [];
+        PayloadKeys::refuseUnknown($payload, $accepted, 'a site ' . $action);
+        if ($action === 'connect') {
+            $url = $payload['install_url'] ?? null;
+            if (!is_string($url) || !preg_match('#^https?://[^/\s]+#i', $url)) {
+                throw new ValidationException('Validation failed', ['install_url' => 'Required: this install\'s address, http(s)://… (the address p202 is configured with).']);
+            }
+        }
+        $path = '/sites/' . $siteKey . '/' . ($action === 'connect' ? 'connect-p202' : $action);
+        if ($dryRun) {
+            return ['data' => self::preview($action, 'POST', $path, $payload, $this->findSite($siteKey))];
+        }
+        $answer = $this->write($path, $payload);
+
+        return ['data' => $answer['site'] ?? $answer];
+    }
+
+    // ── Experiments ────────────────────────────────────────────────────────
+
+    /** @param array<string, mixed> $params */
+    public function listExperiments(array $params): array
+    {
+        self::refuseParams($params, [], 'the experiment list');
+
+        return ['data' => $this->read('/experiments')['experiments'] ?? []];
+    }
+
+    public function getExperiment(string $key): array
+    {
+        return ['data' => $this->experiment(self::experimentKey($key))];
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function createExperiment(array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, array_merge(['site_key'], self::EXPERIMENT_FIELDS), 'a Maxx experiment');
+        $errors = self::experimentFieldErrors($payload);
+        if (!is_string($payload['site_key'] ?? null) || !preg_match(self::SITE_KEY, $payload['site_key'])) {
+            $errors['site_key'] = 'Required: the site\'s key (p202_…); p202 maxx site list shows yours.';
+        }
+        if (!is_string($payload['name'] ?? null) || trim($payload['name']) === '') {
+            $errors['name'] = 'Required: what to call the experiment, as text.';
+        }
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
+        }
+        if ($dryRun) {
+            return ['data' => self::preview('create', 'POST', '/experiments', $payload, null)];
+        }
+
+        return ['data' => self::withWarnings($this->write('/experiments', $payload))];
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function updateExperiment(string $key, array $payload, bool $dryRun): array
+    {
+        $key = self::experimentKey($key);
+        PayloadKeys::refuseUnknown($payload, array_merge(['expected_version', 'site_key', 'segments_warm_from'], self::EXPERIMENT_FIELDS), 'an experiment update');
+        $errors = self::experimentFieldErrors($payload);
+        if (array_key_exists('site_key', $payload) && (!is_string($payload['site_key']) || !preg_match(self::SITE_KEY, $payload['site_key']))) {
+            $errors['site_key'] = 'The key (p202_…) of the site to move it to; p202 maxx site list shows yours.';
+        }
+        if (array_key_exists('segments_warm_from', $payload) && $payload['segments_warm_from'] !== null
+            && (!is_string($payload['segments_warm_from']) || !preg_match('/^[a-z0-9_:]{1,32}$/', $payload['segments_warm_from']))) {
+            $errors['segments_warm_from'] = 'An insight\'s suggestion.warm_from (qp:utm_source, device, geo…), sent with the matching segments; null cancels it.';
+        }
+        $fields = array_diff(array_keys($payload), ['expected_version']);
+        if ($fields === [] && $errors === []) {
+            throw new ValidationException('Nothing to change', ['body' => 'Send at least one of: site_key, segments_warm_from, ' . implode(', ', self::EXPERIMENT_FIELDS) . '.']);
+        }
+        $errors += self::expectedVersionError($payload);
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
+        }
+
+        return $this->experimentWrite($key, 'update', '', $payload, $dryRun);
+    }
+
+    /**
+     * sections (replaced wholesale) or goal, with the expected_version.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function replacePart(string $key, string $part, array $payload, bool $dryRun): array
+    {
+        $key = self::experimentKey($key);
+        PayloadKeys::refuseUnknown($payload, [$part, 'expected_version'], 'the experiment\'s ' . $part);
+        $errors = self::expectedVersionError($payload);
+        if ($part === 'sections' && !self::isList($payload['sections'] ?? null)) {
+            $errors['sections'] = 'Required: the whole list of sections, each with its variants; it replaces what the experiment has.';
+        } elseif ($part === 'goal' && !is_array($payload['goal'] ?? null)) {
+            $errors['goal'] = 'Required: the goal, as an object ({"type": "conversion"}, {"type": "payout"} on Maxx Pro…).';
+        }
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
+        }
+
+        return $this->experimentWrite($key, 'set_' . $part, '/' . $part, $payload, $dryRun);
+    }
+
+    /**
+     * publish (running: visitors start seeing variants), pause (visitors get
+     * the control page) and archive. Publish needs the expected_version, so
+     * it publishes what was read; pause and archive read the current one when
+     * it is left out, since stopping is never stale.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function setStatus(string $key, string $action, array $payload, bool $dryRun): array
+    {
+        $key = self::experimentKey($key);
+        PayloadKeys::refuseUnknown($payload, ['expected_version'], 'a ' . $action);
+        $status = ['publish' => 'running', 'pause' => 'paused', 'archive' => 'archived'][$action];
+        if ($action === 'publish' || array_key_exists('expected_version', $payload)) {
+            $errors = self::expectedVersionError($payload);
+            if ($errors !== []) {
+                throw new ValidationException('Validation failed', $errors);
+            }
+        }
+        $current = null;
+        if (!array_key_exists('expected_version', $payload)) {
+            $current = $this->experiment($key);
+            $payload['expected_version'] = (int) ($current['version'] ?? $current['config_version'] ?? 0);
+        }
+
+        return $this->experimentWrite($key, $action, '/status', ['status' => $status] + $payload, $dryRun, $current);
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function deleteExperiment(string $key, array $payload, bool $dryRun): array
+    {
+        $key = self::experimentKey($key);
+        PayloadKeys::refuseUnknown($payload, [], 'a delete');
+        if ($dryRun) {
+            return ['data' => self::preview('delete', 'POST', '/experiments/' . $key . '/delete', [], $this->experiment($key))];
+        }
+        $answer = $this->write('/experiments/' . $key . '/delete', []);
+
+        return ['data' => ['deleted' => true, 'experiment_key' => $key] + $answer];
+    }
+
+    /** @param array<string, mixed> $params */
+    public function changes(string $key, array $params): array
+    {
+        $key = self::experimentKey($key);
+        self::refuseParams($params, ['since_id', 'limit'], 'the change feed');
+        $query = [
+            'since_id' => (string) QueryInt::param($params, 'since_id', 0, 0, PHP_INT_MAX),
+            'limit' => (string) QueryInt::param($params, 'limit', 200, 1, 500),
+        ];
+
+        return ['data' => $this->read('/experiments/' . $key . '/changes', $query)];
+    }
+
+    /** @param array<string, mixed> $params */
+    public function stats(string $key, array $params): array
+    {
+        $key = self::experimentKey($key);
+        self::refuseParams($params, ['days'], 'experiment stats');
+
+        return ['data' => $this->read('/experiments/' . $key . '/stats', ['days' => (string) QueryInt::param($params, 'days', 30, 1, 180)])];
+    }
+
+    /** insights (segment discovery) and live (today's edge counters). */
+    public function readPart(string $key, string $part): array
+    {
+        return ['data' => $this->read('/experiments/' . self::experimentKey($key) . '/' . $part)];
+    }
+
+    /**
+     * A link that opens the experiment's page in Maxx's on-page editor. The
+     * editor saves drafts only; publishing stays a write here.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function editLink(string $key, array $payload): array
+    {
+        $key = self::experimentKey($key);
+        PayloadKeys::refuseUnknown($payload, [], 'an edit link');
+
+        return ['data' => $this->write('/experiments/' . $key . '/edit-link', [])];
+    }
+
+    // ── Forwarding ─────────────────────────────────────────────────────────
+
+    /**
+     * @param array<string, mixed> $body
+     * @param ?array<string, mixed> $current the record, when already read
+     */
+    private function experimentWrite(string $key, string $action, string $suffix, array $body, bool $dryRun, ?array $current = null): array
+    {
+        $path = '/experiments/' . $key . $suffix;
+        if ($dryRun) {
+            return ['data' => self::preview($action, 'POST', $path, $body, $current ?? $this->experiment($key))];
+        }
+
+        return ['data' => self::withWarnings($this->write($path, $body))];
+    }
+
+    /** @return array<string, mixed> */
+    private function experiment(string $key): array
+    {
+        $experiment = $this->read('/experiments/' . $key . '/config')['experiment'] ?? null;
+        if (!is_array($experiment)) {
+            throw new UpstreamUnavailableException('Maxx answered without the experiment.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+        }
+
+        return $experiment;
+    }
+
+    /** @return ?array<string, mixed> */
+    private function findSite(string $siteKey): ?array
+    {
+        foreach ($this->read('/sites')['sites'] ?? [] as $site) {
+            if (is_array($site) && ($site['site_key'] ?? null) === $siteKey) {
+                return $site;
+            }
+        }
+        throw new NotFoundException('Maxx site ' . $siteKey . ' not found; p202 maxx site list shows yours.');
+    }
+
+    /**
+     * @param array<string, string> $query
+     * @return array<string, mixed>
+     */
+    private function read(string $path, array $query = []): array
+    {
+        return $this->answer(fn (MaxxClient $c): array => $c->get($path, $query));
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    private function write(string $path, array $body): array
+    {
+        return $this->answer(fn (MaxxClient $c): array => $c->post($path, $body));
+    }
+
+    /**
+     * Maxx's answer, mapped: its data on success, else the exception for it.
+     *
+     * @param callable(MaxxClient): array{status: int, body: ?array<string, mixed>} $call
+     * @return array<string, mixed>
+     */
+    private function answer(callable $call): array
+    {
+        $client = $this->client();
+        try {
+            ['status' => $status, 'body' => $body] = $call($client);
+        } catch (PairingRequestException | \RuntimeException $e) { // not reached, or no https request could be made
+            throw new UpstreamUnavailableException('Maxx could not be reached from this server; check it can make outbound HTTPS connections, then try again.', UpstreamUnavailableException::RETRY_AFTER, ['upstream' => self::UPSTREAM, 'reason' => 'unreachable'], $e);
+        }
+
+        if ($status >= 200 && $status < 300 && is_array($body) && ($body['valid'] ?? false) === true) {
+            return is_array($body['data'] ?? null) ? $body['data'] : [];
+        }
+
+        throw self::refusal($status, $body);
+    }
+
+    /** @param ?array<string, mixed> $body */
+    public static function refusal(int $status, ?array $body): \Throwable
+    {
+        $code = is_string($body['code'] ?? null) ? $body['code'] : '';
+        $message = is_string($body['message'] ?? null) && $body['message'] !== '' ? $body['message']
+            : (is_string($body['error'] ?? null) && $body['error'] !== '' ? $body['error'] : 'Maxx refused the request.');
+        $details = ['upstream' => self::UPSTREAM, 'reason' => $code !== '' ? strtolower($code) : 'http_' . $status];
+
+        if ($body === null || $status >= 500 || $status < 400) {
+            $retryAfter = $status === 503 ? UpstreamUnavailableException::RETRY_AFTER : null;
+
+            return new UpstreamUnavailableException(
+                $retryAfter !== null ? 'Maxx is unavailable just now; try again in a minute.' : 'Maxx answered with something this install cannot use (HTTP ' . $status . ').',
+                $retryAfter,
+                $details
+            );
+        }
+        if ($status === 429) {
+            return new TooManyRequestsException('Maxx is limiting requests from this account; wait a minute, then try again.', UpstreamUnavailableException::RETRY_AFTER, ['details' => $details]);
+        }
+        if ($status === 404) {
+            return new NotFoundException($message . ($code === 'SITE_NOT_FOUND' ? ' p202 maxx site list shows yours.' : ' p202 maxx experiment list shows yours.'));
+        }
+        if ($status === 401) {
+            return new ConflictException(
+                'Maxx refused this install\'s Prosper202 customer API key. Save a current key in Personal settings, then try again.',
+                ['upstream' => self::UPSTREAM, 'reason' => 'key_refused']
+            );
+        }
+        if ($status === 409) {
+            foreach (['current_version', 'expected_version', 'changes_since'] as $field) {
+                if (array_key_exists($field, $body)) {
+                    $details[$field] = $body[$field];
+                }
+            }
+            $hint = $code === 'VERSION_CONFLICT' ? ' Read the experiment again (p202 maxx experiment get), check changes_since, then retry with its version.' : '';
+
+            return new ConflictException($message . $hint, $details);
+        }
+        if ($status === 403 || in_array($code, self::STATE_CODES, true)) {
+            $hint = match ($code) {
+                'UPGRADE_REQUIRED', 'PERMISSION_DENIED' => ' Your Maxx plan does not include this; Maxx Starter (also included with Prosper202 Pro) reads and writes tests, and Maxx Pro adds the Pro controls.',
+                default => '',
+            };
+
+            return new ConflictException($message . $hint, $details);
+        }
+
+        return new ValidationException($message, [self::FIELD_CODES[$code] ?? 'body' => $message]);
+    }
+
+    private function client(): MaxxClient
+    {
+        if ($this->client !== null) {
+            return $this->client;
+        }
+        $key = CapabilitiesController::licenceKeyFor($this->db, $this->userId);
+        if ($key === null) {
+            throw new UpstreamUnavailableException('This install could not read its Prosper202 customer API key just now; try again.', UpstreamUnavailableException::RETRY_AFTER, ['upstream' => self::UPSTREAM, 'reason' => 'key_unreadable']);
+        }
+        if ($key === '') {
+            throw new ConflictException(
+                'Maxx needs this install\'s Prosper202 customer API key, and none is saved. Save it in Personal settings, then try again.',
+                ['upstream' => self::UPSTREAM, 'reason' => 'no_customer_key']
+            );
+        }
+
+        return $this->client = new MaxxClient($key);
+    }
+
+    // ── Checks ─────────────────────────────────────────────────────────────
+
+    /**
+     * @param array<string, mixed> $body
+     * @param ?array<string, mixed> $record
+     * @return array<string, mixed>
+     */
+    private static function preview(string $action, string $method, string $path, array $body, ?array $record): array
+    {
+        return [
+            'dry_run' => true,
+            'action' => $action,
+            'record' => $record,
+            'change' => ['method' => $method, 'path' => MaxxClient::PATH . $path, 'body' => $body === [] ? new \stdClass() : $body],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $answer
+     * @return array<string, mixed>
+     */
+    private static function withWarnings(array $answer): array
+    {
+        $experiment = is_array($answer['experiment'] ?? null) ? $answer['experiment'] : $answer;
+        $warnings = $answer['warnings'] ?? [];
+
+        return $warnings === [] ? $experiment : $experiment + ['warnings' => $warnings];
+    }
+
+    /**
+     * Shapes Maxx would refuse anyway, refused here by field so a caller
+     * learns which one before a request leaves the install.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, string>
+     */
+    private static function experimentFieldErrors(array $payload): array
+    {
+        $errors = [];
+        if (array_key_exists('name', $payload) && (!is_string($payload['name']) || trim($payload['name']) === '')) {
+            $errors['name'] = 'What to call the experiment, as text.';
+        }
+        if (array_key_exists('url_rules', $payload) && !self::isList($payload['url_rules'])) {
+            $errors['url_rules'] = 'A list of rules matching the pages the test runs on ([{"type": "exact", "value": "https://example.com/offer"}]).';
+        }
+        if (array_key_exists('sections', $payload) && !self::isList($payload['sections'])) {
+            $errors['sections'] = 'A list of sections, each with its variants.';
+        }
+        if (array_key_exists('goal', $payload) && $payload['goal'] !== null && !is_array($payload['goal'])) {
+            $errors['goal'] = 'The goal, as an object ({"type": "conversion"}).';
+        }
+        if (array_key_exists('segments', $payload) && $payload['segments'] !== null && !is_array($payload['segments'])) {
+            $errors['segments'] = 'A segments definition, as an object; null clears segmentation.';
+        }
+        if (array_key_exists('attribution_window_hours', $payload)
+            && (!is_int($payload['attribution_window_hours']) || $payload['attribution_window_hours'] < 1)) {
+            $errors['attribution_window_hours'] = 'Whole hours, 1 or more (default 168, a week).';
+        }
+        if (array_key_exists('algorithm', $payload) && !in_array($payload['algorithm'], ['fast', 'auto', 'deep', 'contextual'], true)) {
+            $errors['algorithm'] = 'One of: fast, auto, deep, contextual.';
+        }
+
+        return $errors;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, string>
+     */
+    private static function expectedVersionError(array $payload): array
+    {
+        $version = $payload['expected_version'] ?? null;
+
+        return is_int($version) && $version >= 0 ? [] : ['expected_version' => 'Required: the experiment\'s version as last read (p202 maxx experiment get shows it), so a change made since is not overwritten.'];
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @param list<string> $accepted
+     */
+    private static function refuseParams(array $params, array $accepted, string $what): void
+    {
+        $unknown = array_diff(array_keys($params), $accepted);
+        if ($unknown !== []) {
+            throw new ValidationException('Unknown parameter', [(string) reset($unknown) => 'Not a parameter of ' . $what . ($accepted === [] ? '; it takes none.' : '. Valid: ' . implode(', ', $accepted))]);
+        }
+    }
+
+    private static function isList(mixed $value): bool
+    {
+        return is_array($value) && array_is_list($value);
+    }
+
+    private static function isTextList(mixed $value): bool
+    {
+        return self::isList($value) && array_filter($value, 'is_string') === $value;
+    }
+
+    private static function siteKey(string $key): string
+    {
+        if (!preg_match(self::SITE_KEY, $key)) {
+            throw new NotFoundException('Maxx site ' . $key . ' not found: a site key looks like p202_…; p202 maxx site list shows yours.');
+        }
+
+        return $key;
+    }
+
+    private static function experimentKey(string $key): string
+    {
+        if (!preg_match(self::EXPERIMENT_KEY, $key)) {
+            throw new NotFoundException('Maxx experiment ' . $key . ' not found: an experiment key looks like exp_…; p202 maxx experiment list shows yours.');
+        }
+
+        return $key;
+    }
+}

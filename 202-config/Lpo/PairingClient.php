@@ -229,6 +229,19 @@ final class PairingClient
      */
     private function curlTransport(string $method, string $url, ?string $jsonBody, array $extraHeaders = []): array
     {
+        return self::httpsExchange($method, $url, $jsonBody, $extraHeaders);
+    }
+
+    /**
+     * The one HTTPS request to the SaaS control plane, shared with MaxxClient:
+     * https only, redirects never followed, strict TLS, short timeouts.
+     *
+     * @param list<string> $extraHeaders extra "Name: value" request headers
+     * @return array{0: int, 1: string} [status code, response body]
+     * @throws PairingRequestException KIND_TRANSPORT when nothing came back
+     */
+    public static function httpsExchange(string $method, string $url, ?string $jsonBody, array $extraHeaders = []): array
+    {
         if (!str_starts_with($url, 'https://')) {
             throw new RuntimeException('Pairing requests must use https:// (got ' . $url . ')');
         }

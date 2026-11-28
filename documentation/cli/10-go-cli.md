@@ -605,6 +605,35 @@ update`), a sync that is off, another currency, a request OpenAI refused
 ledger refused (`spend`). A run that stops at its budget or leaves a row out
 says "Not complete"; the next run goes on.
 
+## Maxx (Landing Page Optimizer)
+
+`p202 maxx` runs Maxx tests from the command line: the sites Maxx serves and
+the experiments that test a landing page's sections against each other. It
+goes through the install (`/api/v3/maxx`, [Maxx API](../api/31-maxx.md)),
+which asks Maxx with the install's Prosper202 customer API key, so Maxx
+Starter reads, and Maxx Pro, Scale, Agency and Prosper202 Pro also create,
+edit and publish.
+
+```bash
+p202 maxx site list
+p202 maxx site create --name "Docs" --primary-domain example.com --allowed-origin https://example.com
+p202 maxx site connect p202_abcdefgh1234        # this install's conversions reach Maxx
+p202 maxx experiment create --site-key p202_abcdefgh1234 --name "Banner position" \
+  --url-rules '[{"type":"prefix","value":"https://example.com/docs"}]' \
+  --sections "$(cat sections.json)" --goal '{"type":"conversion"}' --dry-run
+p202 maxx experiment get exp_abcdefgh1234       # shows its version
+p202 maxx experiment publish exp_abcdefgh1234 --expected-version 3
+p202 maxx experiment stats exp_abcdefgh1234 --days 14
+p202 maxx experiment pause exp_abcdefgh1234
+```
+
+Every write takes `--dry-run`, which says what would be sent and sends
+nothing. `update`, `set-sections`, `set-goal` and `publish` need
+`--expected-version`, the version `get` shows: when someone changed the
+experiment since, the command exits 1 naming the current version and what
+changed. `delete` asks first (`--force` skips it). `edit-link` answers a
+short-lived link to Maxx's visual editor for a person to open.
+
 ## Config Defaults
 
 Set per-profile defaults for frequently used flags.
@@ -690,6 +719,18 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   `staged_excludes` (the ones `--staged` does not offer), `hosted_omits`
   (arguments the hosted server leaves out) and `words` (the words each tool
   is found by).
+- The `maxx_*` tools (deferred: `get_more_tools` finds them by "landing page
+  test", "a/b test", "maxx" and the like) run Maxx from the install, as
+  `p202 maxx` does: `maxx_site_list`, `_create`, `_seen`, `_rotate_ingest`,
+  `_revoke`, `_connect`, and `maxx_experiment_list`, `_get`, `_create`,
+  `_update`, `_set_sections`, `_set_goal`, `_publish`, `_pause`,
+  `_archive`, `_delete`, `_changes`, `_stats`, `_insights`, `_live` and
+  `_edit_link`. Every write takes `dry_run: true`, and every write but
+  `maxx_experiment_edit_link` can be proposed with `--staged`. The hosted
+  server offers them too, to connections approved with the `maxx` area
+  (connect again if yours was approved before 1.9.81). Tracking202 also
+  runs a Maxx-only MCP server on Maxx itself; both reach the same sites and
+  experiments.
 - With `--staged`, a write returns a change id and changes nothing; you apply
   it with `p202 change apply <id>`. The assistant is not offered the apply and
   discard tools.
