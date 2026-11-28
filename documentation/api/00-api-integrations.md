@@ -733,6 +733,7 @@ checked: put it where only the server's user can write.
 | Setup | Landing-page code, conversion pixels and postback URLs, a traffic source's custom variables, an account's pixels | [Setup](27-setup.md) |
 | Reports | Summary, breakdown, timeseries, daypart, weekpart | [Reports](11-reports.md) |
 | Spend Ledger | What each ad platform billed per ad per hour: write (with `?dry_run=1`) and read | [Spend Ledger](29-spend-ledger.md) |
+| Maxx | The landing page optimizer's sites and experiments: create, edit, publish, pause, read stats (with `?dry_run=1`) | [Maxx](31-maxx.md) |
 | Rotators | CRUD + nested rules, criteria, redirects | [Rotators](12-rotators.md) |
 | Attribution | Models, snapshots, exports | [Attribution](13-attribution.md) |
 | LTV | Customers, revenue, subscriptions, products, custom fields, companies, webhooks; LTV reads (summary, cohorts, MRR, predict, ABM) | [LTV](20-ltv.md) |
