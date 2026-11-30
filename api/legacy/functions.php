@@ -99,8 +99,8 @@ function runReports($db, $vars, $user, $timezone, string $version): array
             $date_from = $timestamps['from'];
             $date_to = $timestamps['to'];
         } else {
-            $date_from = mktime(0, 0, 0, (int)date('m', time()), (int)date('d', time()), (int)date('Y', time()));
-            $date_to = mktime(23, 59, 59, (int)date('m', time()), (int)date('d', time()), (int)date('Y', time()));
+            $date_from = \Prosper202\Report\LocalDay::start((int)date('Y', time()), (int)date('m', time()), (int)date('d', time()), date_default_timezone_get());
+            $date_to = \Prosper202\Report\LocalDay::end((int)date('Y', time()), (int)date('m', time()), (int)date('d', time()), date_default_timezone_get());
         }
 
         $window = [$user, $date_from, $date_to, $cid, $c1, $c2, $c3, $c4];
@@ -616,14 +616,14 @@ function getTimestamp($datefrom, $dateto): array
     $from_day = trim($from[1]);
     $from_year = trim($from[2]);
 
-    $date_from = mktime(0, 0, 0, (int)$from_month, (int)$from_day, (int)$from_year);
+    $date_from = \Prosper202\Report\LocalDay::start((int)$from_year, (int)$from_month, (int)$from_day, date_default_timezone_get());
 
     $to = explode('/', (string) $dateto);
     $to_month = trim($to[0]);
     $to_day = trim($to[1]);
     $to_year = trim($to[2]);
 
-    $date_to = mktime(23, 59, 59, (int)$to_month, (int)$to_day, (int)$to_year);
+    $date_to = \Prosper202\Report\LocalDay::end((int)$to_year, (int)$to_month, (int)$to_day, date_default_timezone_get());
 
     $date['from'] = $date_from;
     $date['to'] = $date_to;

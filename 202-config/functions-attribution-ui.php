@@ -48,9 +48,9 @@ const P202_ATTR_DEFAULT_RANGE = 'last30';
 function p202_attr_window(?string $range, string $from, string $to, int $now): array
 {
     $presets = p202_attr_ranges();
-    $today = (int) mktime(0, 0, 0, (int) date('n', $now), (int) date('j', $now), (int) date('Y', $now));
-    $endOf = static fn (int $dayStart): int => (int) mktime(23, 59, 59, (int) date('n', $dayStart), (int) date('j', $dayStart), (int) date('Y', $dayStart));
-    $daysBack = static fn (int $n): int => (int) mktime(0, 0, 0, (int) date('n', $today), (int) date('j', $today) - $n, (int) date('Y', $today));
+    $today = (int) \Prosper202\Report\LocalDay::start((int) date('Y', $now), (int) date('n', $now), (int) date('j', $now), date_default_timezone_get());
+    $endOf = static fn (int $dayStart): int => (int) \Prosper202\Report\LocalDay::end((int) date('Y', $dayStart), (int) date('n', $dayStart), (int) date('j', $dayStart), date_default_timezone_get());
+    $daysBack = static fn (int $n): int => (int) \Prosper202\Report\LocalDay::start((int) date('Y', $today), (int) date('n', $today), (int) date('j', $today) - $n, date_default_timezone_get());
     $error = null;
 
     if ($range === null || $range === '') {
@@ -83,10 +83,10 @@ function p202_attr_window(?string $range, string $from, string $to, int $now): a
         'last14' => [$daysBack(14), $endOf($today)],
         'last30' => [$daysBack(30), $endOf($today)],
         'last90' => [$daysBack(90), $endOf($today)],
-        'thismonth' => [(int) mktime(0, 0, 0, (int) date('n', $now), 1, (int) date('Y', $now)),
-            (int) mktime(23, 59, 59, (int) date('n', $now) + 1, 0, (int) date('Y', $now))],
-        'lastmonth' => [(int) mktime(0, 0, 0, (int) date('n', $now) - 1, 1, (int) date('Y', $now)),
-            (int) mktime(23, 59, 59, (int) date('n', $now), 0, (int) date('Y', $now))],
+        'thismonth' => [(int) \Prosper202\Report\LocalDay::start((int) date('Y', $now), (int) date('n', $now), 1, date_default_timezone_get()),
+            (int) \Prosper202\Report\LocalDay::end((int) date('Y', $now), (int) date('n', $now) + 1, 0, date_default_timezone_get())],
+        'lastmonth' => [(int) \Prosper202\Report\LocalDay::start((int) date('Y', $now), (int) date('n', $now) - 1, 1, date_default_timezone_get()),
+            (int) \Prosper202\Report\LocalDay::end((int) date('Y', $now), (int) date('n', $now), 0, date_default_timezone_get())],
     };
 
     return ['range' => $range, 'from' => $start, 'to' => $end,
@@ -100,7 +100,7 @@ function p202_attr_parse_day(string $value): ?int
         return null;
     }
 
-    return (int) mktime(0, 0, 0, (int) $m[2], (int) $m[3], (int) $m[1]);
+    return (int) \Prosper202\Report\LocalDay::start((int) $m[1], (int) $m[2], (int) $m[3], date_default_timezone_get());
 }
 
 /**

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Tracking202\Report;
 
-use DateTimeImmutable;
 use DateTimeZone;
+use Prosper202\Report\LocalDay;
 
 /**
  * The report pages' named windows (today, yesterday, last7 ... alltime) as
@@ -24,8 +24,9 @@ use DateTimeZone;
  *    after a spring-forward midnight resolved to the day before yesterday,
  *    and "last 7 days" started a day early.
  *
- * The starts are api/v3 TimeBound::period()'s, calendar arithmetic in the
- * zone (tests/Report/ReportWindowTest holds the two to each other). The ends
+ * The starts are api/v3 TimeBound::period()'s, calendar days in the zone
+ * (Prosper202\Report\LocalDay; tests/Report/ReportWindowTest holds the two
+ * to each other). The ends
  * are the pages' own: the end of the last whole day of a past period, and of
  * today for one that runs to now, where TimeBound stops at the second asked
  * — no click is later than now, so they count the same clicks. lastN is the
@@ -55,27 +56,22 @@ final class ReportWindow
             throw new \InvalidArgumentException("ReportWindow: '$preset' is not a date range the calendar offers");
         }
         $tz = new DateTimeZone($zone);
-        $today = (new DateTimeImmutable('@' . $now))->setTimezone($tz)->setTime(0, 0, 0);
-        $endOf = static fn (DateTimeImmutable $day): int => $day->modify('+1 day')->getTimestamp() - 1;
-        $endOfToday = $endOf($today);
-        $month = $today->modify('first day of this month');
-        $year = $today->setDate((int) $today->format('Y'), 1, 1);
+        [$y, $m, $d] = LocalDay::of($now, $tz);
+        $start = static fn (int $year, int $month, int $day): int => LocalDay::start($year, $month, $day, $tz);
+        $endOfToday = $start($y, $m, $d + 1) - 1;
 
         if (isset(self::ROLLING_DAYS[$preset])) {
-            return ['from' => $today->modify('-' . self::ROLLING_DAYS[$preset] . ' days')->getTimestamp(), 'to' => $endOfToday];
+            return ['from' => $start($y, $m, $d - self::ROLLING_DAYS[$preset]), 'to' => $endOfToday];
         }
 
         [$from, $to] = match ($preset) {
-            'today' => [$today->getTimestamp(), $endOfToday],
-            'yesterday' => [$today->modify('-1 day')->getTimestamp(), $today->getTimestamp() - 1],
-            'thismonth' => [$month->getTimestamp(), $endOfToday],
-            'lastmonth' => [$month->modify('-1 month')->getTimestamp(), $month->getTimestamp() - 1],
-            'thisyear' => [$year->getTimestamp(), $endOfToday],
-            'lastyear' => [$year->modify('-1 year')->getTimestamp(), $year->getTimestamp() - 1],
-            'alltime' => [
-                (new DateTimeImmutable('@' . ($registeredAt ?? $now)))->setTimezone($tz)->setTime(0, 0, 0)->getTimestamp(),
-                $endOfToday,
-            ],
+            'today' => [$start($y, $m, $d), $endOfToday],
+            'yesterday' => [$start($y, $m, $d - 1), $start($y, $m, $d) - 1],
+            'thismonth' => [$start($y, $m, 1), $endOfToday],
+            'lastmonth' => [$start($y, $m - 1, 1), $start($y, $m, 1) - 1],
+            'thisyear' => [$start($y, 1, 1), $endOfToday],
+            'lastyear' => [$start($y - 1, 1, 1), $start($y, 1, 1) - 1],
+            'alltime' => [LocalDay::startOf($registeredAt ?? $now, $tz), $endOfToday],
         };
 
         return ['from' => $from, 'to' => $to];

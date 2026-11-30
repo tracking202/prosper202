@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\ValidationException;
+use Prosper202\Report\LocalDay;
 
 /**
  * time_from / time_to as a list or report reads them.
@@ -78,25 +79,25 @@ final class TimeBound
             return [null, null];
         }
 
-        $today = (new \DateTimeImmutable('@' . $now))
-            ->setTimezone(new \DateTimeZone($timezone()))
-            ->setTime(0, 0, 0);
+        // Day starts come from LocalDay: a midnight the zone skips or
+        // repeats is not what DateTime's setTime() and modify() land on.
+        $zone = new \DateTimeZone($timezone());
+        [$y, $m, $d] = LocalDay::of($now, $zone);
+        $start = static fn (int $year, int $month, int $day): int => LocalDay::start($year, $month, $day, $zone);
         if (isset(self::ROLLING_DAYS[$period])) {
             // Calendar days, as the pages count them: midnight N days ago.
-            return [$today->modify('-' . self::ROLLING_DAYS[$period] . ' days')->getTimestamp(), $now];
+            return [$start($y, $m, $d - self::ROLLING_DAYS[$period]), $now];
         }
-        $month = $today->modify('first day of this month');
-        $year = $today->setDate((int) $today->format('Y'), 1, 1);
 
         return match ($period) {
-            'today'     => [$today->getTimestamp(), $now],
+            'today'     => [$start($y, $m, $d), $now],
             // Calendar arithmetic, not 86400 seconds: across a DST change
             // yesterday is 23 or 25 hours long.
-            'yesterday' => [$today->modify('-1 day')->getTimestamp(), $today->getTimestamp() - 1],
-            'thismonth' => [$month->getTimestamp(), $now],
-            'lastmonth' => [$month->modify('-1 month')->getTimestamp(), $month->getTimestamp() - 1],
-            'thisyear'  => [$year->getTimestamp(), $now],
-            'lastyear'  => [$year->modify('-1 year')->getTimestamp(), $year->getTimestamp() - 1],
+            'yesterday' => [$start($y, $m, $d - 1), $start($y, $m, $d) - 1],
+            'thismonth' => [$start($y, $m, 1), $now],
+            'lastmonth' => [$start($y, $m - 1, 1), $start($y, $m, 1) - 1],
+            'thisyear'  => [$start($y, 1, 1), $now],
+            'lastyear'  => [$start($y - 1, 1, 1), $start($y, 1, 1) - 1],
         };
     }
 
@@ -143,9 +144,11 @@ final class TimeBound
             if (!checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
                 throw new ValidationException('Invalid ' . $field, [$field => "$text is not a date"]);
             }
-            $time = $field === 'time_to' ? '23:59:59' : '00:00:00';
-
-            return (new \DateTimeImmutable("$text $time", new \DateTimeZone($timezone())))->getTimestamp();
+            // The day's last second is the one before the next day starts,
+            // not 23:59:59, which a zone can show twice (LocalDay).
+            return $field === 'time_to'
+                ? LocalDay::end((int) $m[1], (int) $m[2], (int) $m[3], $timezone())
+                : LocalDay::start((int) $m[1], (int) $m[2], (int) $m[3], $timezone());
         }
         if (preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/D', $text) === 1) {
             // Seconds are optional; Z is +00:00.

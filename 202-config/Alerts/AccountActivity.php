@@ -49,10 +49,7 @@ final class AccountActivity
     /** The start of the day $now falls on in $timezone. */
     public static function dayStart(int $now, string $timezone): int
     {
-        return (new \DateTimeImmutable('@' . $now))
-            ->setTimezone(new \DateTimeZone($timezone))
-            ->setTime(0, 0)
-            ->getTimestamp();
+        return \Prosper202\Report\LocalDay::startOf($now, $timezone);
     }
 
     public static function read(Connection $conn, int $userId, int $now): self

@@ -39,13 +39,30 @@ final class AccountZone
         return self::isZone($timezone) ? $timezone : 'UTC';
     }
 
-    /** True when $name is a zone PHP lists by exactly that name. */
+    /**
+     * True when $name is a zone PHP lists by exactly that name and can open.
+     * A PHP built on the system's zone files lists every file in their
+     * directory, `leapseconds` and `tzdata.zi` among them, and DateTimeZone
+     * throws for those.
+     */
     public static function isZone(string $name): bool
     {
         static $zones = null;
         $zones ??= array_flip(\DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC));
+        if (!isset($zones[$name])) {
+            return false;
+        }
+        static $opens = [];
+        if (!isset($opens[$name])) {
+            try {
+                new \DateTimeZone($name);
+                $opens[$name] = true;
+            } catch (\Exception) {
+                $opens[$name] = false;
+            }
+        }
 
-        return isset($zones[$name]);
+        return $opens[$name];
     }
 
     /** The account's zone; a read that fails throws (it is not an account in UTC). */

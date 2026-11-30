@@ -334,12 +334,8 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
     {
         $months = max(1, min(24, $months));
         $now = $now ?? time();
-        $windowStart = (new \DateTimeImmutable('@' . $now))
-            ->setTimezone(new \DateTimeZone($timezone))
-            ->modify('first day of this month')
-            ->setTime(0, 0, 0)
-            ->modify('-' . ($months - 1) . ' months')
-            ->getTimestamp();
+        [$year, $month] = \Prosper202\Report\LocalDay::of($now, $timezone);
+        $windowStart = \Prosper202\Report\LocalDay::start($year, $month - ($months - 1), 1, $timezone);
 
         // Bucket = whole months between acquisition and the revenue event, on
         // the account's wall clock (clamped at 0: idempotent imports can

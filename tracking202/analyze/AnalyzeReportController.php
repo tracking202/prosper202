@@ -243,8 +243,8 @@ final class AnalyzeReportController
         if ($window !== null && $window['range'] === ReportFilterInput::RANGE_CUSTOM) {
             [$fy, $fm, $fd] = $window['from'];
             [$ty, $tm, $td] = $window['to'];
-            $from = (int) mktime(0, 0, 0, $fm, $fd, $fy);
-            $to = (int) mktime(23, 59, 59, $tm, $td, $ty);
+            $from = (int) \Prosper202\Report\LocalDay::start($fy, $fm, $fd, date_default_timezone_get());
+            $to = (int) \Prosper202\Report\LocalDay::end($ty, $tm, $td, date_default_timezone_get());
         } else {
             // A preset, or the stored window: the suggestions came from the
             // window on screen, so resolve against that one.

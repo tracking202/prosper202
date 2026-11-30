@@ -210,13 +210,8 @@ function RunHourlyCronJob()
     //check to run the hourly cronjob
     $now = time();
 
-    $today_day = date('j', $now);
-    $today_month = date('n', $now);
-    $today_year = date('Y', $now);
-    $today_hour = date('G', $now);
-
     //the click_time is recorded at the start of the hour
-    $cronjob_time = mktime((int)$today_hour, 0, 0, (int)$today_month, (int)$today_day, (int)$today_year);
+    $cronjob_time = \Prosper202\Cron\CronRun::hourKey($now);
     $mysql['cronjob_time'] = $db->real_escape_string((string)$cronjob_time);
     // cronjob_type is char(5): a longer name is stored cut short and never
     // matches the check below, so the hour's row was never found and this
@@ -672,20 +667,8 @@ function RunSecondsCronjob()
     //check to run the 1minute cronjob
     $now = time();
 
-    $everySeconds = 60; // Changed to 60 seconds for performance
-
-    $today_second = date('s', $now);
-    $today_minute = date('i', $now);
-    $today_hour = date('G', $now);
-    $today_day = date('j', $now);
-    $today_month = date('n', $now);
-    $today_year = date('Y', $now);
-
-    $today_second = (int)ceil((int)$today_second / $everySeconds);
-    if ($today_second == 0) $today_second++;
-
-    //record cronjob time
-    $cronjob_time = mktime((int)$today_hour, (int)$today_minute, (int)$today_second, (int)$today_month, (int)$today_day, (int)$today_year);
+    //record cronjob time: one key a minute
+    $cronjob_time = \Prosper202\Cron\CronRun::minuteKey($now);
 
     $mysql['cronjob_time'] = $db->real_escape_string((string)$cronjob_time);
     // 'secon', not 'second': cronjob_type is char(5), and a six-letter

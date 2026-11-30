@@ -131,7 +131,7 @@ function p202_report_parse_date(string $value): ?array
  * `range` is a preset key of p202_report_ranges() or P202_RANGE_CUSTOM; a
  * custom window needs both dates, the first no later than the second, and is
  * stored as the classic writer stored one: an empty preset, the first day's
- * 00:00:00 and the last day's 23:59:59 in the current timezone (the caller
+ * first second and the last day's last (LocalDay) in the current timezone (the caller
  * sets the user's first, as set_user_prefs.php does).
  *
  * @return array{columns: array<string, string>, errors: array<string, string>}
@@ -170,8 +170,8 @@ function p202_report_range_columns(string $range, ?string $from, ?string $to): a
         return ['columns' => [], 'errors' => $errors];
     }
 
-    $start = mktime(0, 0, 0, $days['from']['month'], $days['from']['day'], $days['from']['year']);
-    $end = mktime(23, 59, 59, $days['to']['month'], $days['to']['day'], $days['to']['year']);
+    $start = \Prosper202\Report\LocalDay::start($days['from']['year'], $days['from']['month'], $days['from']['day'], date_default_timezone_get());
+    $end = \Prosper202\Report\LocalDay::end($days['to']['year'], $days['to']['month'], $days['to']['day'], date_default_timezone_get());
     if ($start > $end) {
         return ['columns' => [], 'errors' => ['range' => 'The start date is after the end date.']];
     }

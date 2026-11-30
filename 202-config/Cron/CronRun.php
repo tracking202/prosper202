@@ -49,4 +49,27 @@ final class CronRun
 
         return ($query[self::PAGE_PING_PARAM] ?? null) !== self::PAGE_PING_VALUE;
     }
+
+    /**
+     * The key the hourly tier records its run under: the first second of
+     * $now's hour on PHP's clock, taken from the instant. Read back off the
+     * wall clock (mktime() of the date's parts) it was one key for both
+     * passes through the hour a zone repeats when its clocks go back, and
+     * the tier did not run in the second.
+     */
+    public static function hourKey(int $now): int
+    {
+        return $now - self::floorMod($now + (int) date('Z', $now), 3600);
+    }
+
+    /** The minute tier's key: the second second of $now's minute, as it always was. */
+    public static function minuteKey(int $now): int
+    {
+        return $now - self::floorMod($now + (int) date('Z', $now), 60) + 1;
+    }
+
+    private static function floorMod(int $value, int $by): int
+    {
+        return (($value % $by) + $by) % $by;
+    }
 }

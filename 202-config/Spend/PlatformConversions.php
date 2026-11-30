@@ -197,8 +197,10 @@ final class PlatformConversions
             }
             $days = array_map(static fn (array $r): string => (string) $r['day'], $zoneRows);
             $tz = new \DateTimeZone($zone);
-            $from = (new \DateTimeImmutable(min($days) . ' 00:00:00', $tz))->getTimestamp();
-            $to = (new \DateTimeImmutable(max($days) . ' 00:00:00', $tz))->modify('+1 day')->getTimestamp() - 1;
+            [$fy, $fm, $fd] = array_map(intval(...), explode('-', min($days)));
+            [$ty, $tm, $td] = array_map(intval(...), explode('-', max($days)));
+            $from = \Prosper202\Report\LocalDay::start($fy, $fm, $fd, $tz);
+            $to = \Prosper202\Report\LocalDay::end($ty, $tm, $td, $tz);
             $setRows = [];
             foreach ($sets as $set) {
                 $setRows[] = 'SELECT ' . $set['set_no'] . ' AS set_no, ' . $set['network_id'] . ' AS network_id';

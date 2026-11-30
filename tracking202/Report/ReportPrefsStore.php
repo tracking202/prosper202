@@ -122,11 +122,8 @@ final class ReportPrefsStore
                 [$ty, $tm, $td] = $window['to'];
                 // In the user's timezone, which the page set before calling,
                 // exactly as set_user_prefs.php stores a custom window.
-                $from = mktime(0, 0, 0, $fm, $fd, $fy);
-                $to = mktime(23, 59, 59, $tm, $td, $ty);
-                if ($from === false || $to === false) {
-                    throw new RuntimeException('The custom window\'s days could not be turned into times.');
-                }
+                $from = \Prosper202\Report\LocalDay::start($fy, $fm, $fd, date_default_timezone_get());
+                $to = \Prosper202\Report\LocalDay::end($ty, $tm, $td, date_default_timezone_get());
                 $set['user_pref_time_predefined'] = '';
                 $set['user_pref_time_from'] = $from;
                 $set['user_pref_time_to'] = $to;

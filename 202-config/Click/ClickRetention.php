@@ -160,11 +160,7 @@ final class ClickRetention
             throw new \InvalidArgumentException('automatic deletion keeps 1 to ' . self::MAX_DAYS . ' days, not ' . $days);
         }
 
-        return (new \DateTimeImmutable('@' . $now))
-            ->setTimezone(new \DateTimeZone(date_default_timezone_get()))
-            ->setTime(0, 0)
-            ->modify('-' . $days . ' days')
-            ->getTimestamp();
+        return \Prosper202\Report\LocalDay::startOf($now, date_default_timezone_get(), -$days);
     }
 
     /**

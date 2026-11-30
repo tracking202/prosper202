@@ -32,7 +32,7 @@ use Tracking202\Report\ReportFilterInput;
  * report reads, and repriced a click that arrived on another day when the
  * range held only its re-click.
  *
- * The days are the account's days: parse() reads them with mktime(), in the
+ * The days are the account's days: parse() reads them with LocalDay, in the
  * process's default time zone, which the caller sets to the account's first
  * (the page through AUTH::set_timezone(), the API around the call).
  */
@@ -153,8 +153,8 @@ final class CpcUpdate
         if (isset($days['from'], $days['to'])) {
             [$fy, $fm, $fd] = $days['from'];
             [$ty, $tm, $td] = $days['to'];
-            $values['from_time'] = (int) mktime(0, 0, 0, $fm, $fd, $fy);
-            $values['to_time'] = (int) mktime(23, 59, 59, $tm, $td, $ty);
+            $values['from_time'] = (int) \Prosper202\Report\LocalDay::start($fy, $fm, $fd, date_default_timezone_get());
+            $values['to_time'] = (int) \Prosper202\Report\LocalDay::end($ty, $tm, $td, date_default_timezone_get());
             if ($values['from_time'] > $values['to_time']) {
                 $errors['to'] = 'The last day is before the first day.';
             }

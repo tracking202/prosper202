@@ -492,8 +492,8 @@ final class SpendSync
             return [null, true];
         }
         $zone = new \DateTimeZone($connection->timezone);
-        $start = (new \DateTimeImmutable('@' . $from))->setTimezone($zone)->setTime(0, 0);
-        $end = (new \DateTimeImmutable('@' . $to))->setTimezone($zone)->setTime(0, 0);
+        $start = new \DateTimeImmutable('@' . \Prosper202\Report\LocalDay::startOf($from, $zone));
+        $end = new \DateTimeImmutable('@' . \Prosper202\Report\LocalDay::startOf($to, $zone));
         if ($end <= $start) {
             return [null, true];
         }

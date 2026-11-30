@@ -94,7 +94,7 @@ if (isset($_POST['user_pref_time_predefined']) && $_POST['user_pref_time_predefi
 		if ($fromDate === null) {
 			$error['date'] = $dateError;
 		} else {
-			$clean['user_pref_time_from'] = mktime(0, 0, 0, $fromDate[1], $fromDate[2], $fromDate[0]);
+			$clean['user_pref_time_from'] = \Prosper202\Report\LocalDay::start($fromDate[0], $fromDate[1], $fromDate[2], date_default_timezone_get());
 		}
 	}
 
@@ -104,7 +104,7 @@ if (isset($_POST['user_pref_time_predefined']) && $_POST['user_pref_time_predefi
 		if ($toDate === null) {
 			$error['date'] = $dateError;
 		} else {
-			$clean['user_pref_time_to'] = mktime(23, 59, 59, $toDate[1], $toDate[2], $toDate[0]);
+			$clean['user_pref_time_to'] = \Prosper202\Report\LocalDay::end($toDate[0], $toDate[1], $toDate[2], date_default_timezone_get());
 		}
 	}
 }

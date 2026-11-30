@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\ValidationException;
+use Prosper202\Report\LocalDay;
 
 /**
  * The window a report compares itself with (`compare=previous`): the one
@@ -103,11 +104,11 @@ final class PreviousWindow
      */
     private static function daysBefore(string $fromDate, string $toDate, \DateTimeZone $zone): array
     {
-        $first = new \DateTimeImmutable(trim($fromDate) . ' 00:00:00', $zone);
-        $last = new \DateTimeImmutable(trim($toDate) . ' 00:00:00', $zone);
-        $days = (int) $first->diff($last)->days + 1;
+        [$fy, $fm, $fd] = array_map(intval(...), explode('-', trim($fromDate)));
+        [$ty, $tm, $td] = array_map(intval(...), explode('-', trim($toDate)));
+        $days = intdiv((int) gmmktime(0, 0, 0, $tm, $td, $ty) - (int) gmmktime(0, 0, 0, $fm, $fd, $fy), 86400) + 1;
 
-        return [$first->modify("-$days days")->getTimestamp(), $first->getTimestamp() - 1];
+        return [LocalDay::start($fy, $fm, $fd - $days, $zone), LocalDay::start($fy, $fm, $fd, $zone) - 1];
     }
 
     /** A moment one unit of the period earlier, on the account's wall clock. */
@@ -124,6 +125,12 @@ final class PreviousWindow
             'thisyear', 'lastyear' => self::monthsBack($at, 12),
             default => throw new \LogicException("No previous window for period $period"),
         };
+
+        // The start of a day steps back to the start of a day: a day whose
+        // midnight the zone skips starts at 01:00, the one before it did not.
+        if (LocalDay::startOf($t, $zone) === $t) {
+            return LocalDay::start((int) $stepped->format('Y'), (int) $stepped->format('n'), (int) $stepped->format('j'), $zone);
+        }
 
         return $stepped->getTimestamp();
     }
