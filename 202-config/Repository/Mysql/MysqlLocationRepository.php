@@ -46,7 +46,7 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
     /** The site domain row a URL is filed under, as it is stored. */
     public static function storedDomainHost(string $url): string
     {
-        $host = self::extractDomainHost($url);
+        $host = self::extractDomainHost(self::utf8($url));
 
         return $host === ''
             ? ''
@@ -55,7 +55,20 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
 
     public static function storedSiteUrl(string $url): string
     {
-        return StoredText::bytes($url, self::SITE_URL_BYTES);
+        return StoredText::bytes(self::utf8($url), self::SITE_URL_BYTES);
+    }
+
+    /**
+     * A referer or destination as a utf8mb4 column keeps it: a byte that is
+     * no UTF-8 as '?', which ClickRequest::text() makes of one in a value.
+     * These URLs arrive unread (a Referer header, a decoded `url=`), and
+     * sent as they came the server stored its own '?' under a permissive
+     * sql_mode, which the next lookup of the same URL never matched (a row
+     * a click), and refused the row under a strict one (the click).
+     */
+    private static function utf8(string $url): string
+    {
+        return mb_scrub($url, 'UTF-8');
     }
 
     /** An address filed through 202_ips_v6 rather than by its text. */

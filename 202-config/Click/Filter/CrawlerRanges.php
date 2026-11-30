@@ -9,6 +9,9 @@ namespace Prosper202\Click\Filter;
  * Level 3 and PSI blocks FILTER::checkNetrange() has always held, moved here
  * unchanged so the API's address test asks the same list. IPv4 only, as
  * before: ip2long() answers false for an IPv6 address, which no range holds.
+ * An IPv4 address that arrived as IPv4-mapped IPv6 (::ffff:66.249.64.1, a
+ * dual-stack listener's REMOTE_ADDR) is asked as IPv4, the form the filter
+ * list and the address test compare (AddressRange::packedForMatch()).
  * The fifth Google range is written as a signed 32-bit number and so never
  * matches on a 64-bit PHP; it is the second range's twin (3512041472 is
  * -782925824 unsigned), so nothing is missed. Kept as it was.
@@ -21,6 +24,10 @@ final class CrawlerRanges
 
     public static function contains(string $address): bool
     {
+        $packed = AddressRange::packedForMatch($address);
+        if ($packed !== null && strlen($packed) === 4) {
+            $address = (string) inet_ntop($packed);
+        }
         $ip_address = ip2long($address);
 
         /* google1 */

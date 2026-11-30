@@ -200,6 +200,23 @@ final class ClickFilterIntegrationTest extends TestCase
         );
     }
 
+    /** A dual-stack listener reports an IPv4 crawler as ::ffff:a.b.c.d; the click and the address test agree on it. */
+    public function testACrawlerArrivingAsAnIpv4MappedAddressIsFilteredAsTheAddressTestSays(): void
+    {
+        $mapped = '::ffff:' . self::crawler();
+        $conn = new Connection(self::$db);
+        self::$ids[$mapped] = (new MysqlLocationRepository($conn))->findOrCreateIp($mapped);
+
+        $verdict = self::click($mapped);
+        self::assertTrue($verdict->filtered);
+        self::assertSame(\Prosper202\Click\Filter\ClickFilterVerdict::CRAWLER_RANGE, $verdict->reason);
+
+        $packed = \Prosper202\Click\Filter\AddressRange::packedForMatch($mapped);
+        self::assertIsString($packed);
+        $tested = (new \Prosper202\Click\Filter\ClickFilterTester($conn))->test(self::OWNER, $packed);
+        self::assertSame([true, 'crawler_range'], [$tested['filtered'], $tested['reason']]);
+    }
+
     public function testASwitchedOffCheckCountsWhatItFiltered(): void
     {
         self::store()->saveSettings(self::OWNER, new ClickFilterSettings(false, false, false));

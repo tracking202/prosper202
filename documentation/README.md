@@ -123,3 +123,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Adaptive manual click deletion](tools--resources/adaptive-click-deletion.md)
 - [Common Network SubID Parameters](tools--resources/999-common-network-subid-parameters.md)
 
+
+### Invariants
+
+- [The click path and identity](invariants/click.md) — the rules the click path relies on (ids, tokens, cache keys, the click filter, visits), each proved, tested or broken with its input

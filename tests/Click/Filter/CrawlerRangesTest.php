@@ -55,7 +55,8 @@ final class CrawlerRangesTest extends TestCase
     {
         $filtered = 0;
         foreach (self::addresses() as $address) {
-            $was = self::before($address);
+            // An IPv4 address written as IPv6 is asked as IPv4 (CrawlerRangesInvariantTest).
+            $was = self::before(str_starts_with($address, '::ffff:') ? substr($address, 7) : $address);
             self::assertSame($was, CrawlerRanges::contains($address), $address);
             $filtered += $was ? 1 : 0;
         }
@@ -66,6 +67,6 @@ final class CrawlerRangesTest extends TestCase
     {
         self::assertTrue(CrawlerRanges::contains(long2ip(self::RANGES[0][0])));
         self::assertFalse(CrawlerRanges::contains(long2ip(self::RANGES[0][0] - 1)));
-        self::assertFalse(CrawlerRanges::contains('::ffff:' . long2ip(self::RANGES[0][0])), 'IPv6, as before');
+        self::assertFalse(CrawlerRanges::contains('2001:db8::1'), 'IPv6, as before');
     }
 }
