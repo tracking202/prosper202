@@ -24,13 +24,18 @@ final class MysqlSubscriptionRepository
     /** A subscription's lifecycle states; GET /ltv/subscriptions filters by them. */
     public const STATUSES = ['trialing', 'active', 'past_due', 'paused', 'canceled'];
 
-    /** Months per interval unit, for normalizing amounts to MRR. */
-    private const MONTHS_PER_INTERVAL = [
-        'day' => 0.0328542,   // 1 / 30.4375
-        'week' => 0.2299795,  // 7 / 30.4375
-        'month' => 1.0,
-        'year' => 12.0,
-    ];
+    /** Months per calendar interval unit, for normalizing amounts to MRR. */
+    private const MONTHS_PER_INTERVAL = ['month' => 1, 'year' => 12];
+
+    /**
+     * Days per fixed interval unit, and the days of the average month
+     * (365.25 / 12). Whole days are counted before the division, so one
+     * period written two ways (7 days, 1 week) is one MRR: as rounded
+     * months per unit (0.0328542, 0.2299795) it was 43.48216 and 43.48214
+     * for 10.00, and 1.00 a day was 30.43751 a month.
+     */
+    private const DAYS_PER_INTERVAL = ['day' => 1, 'week' => 7];
+    private const DAYS_PER_MONTH = 30.4375;
 
     public function __construct(
         private Connection $conn,
@@ -371,6 +376,17 @@ final class MysqlSubscriptionRepository
                                 (string) $sub['billing_interval'],
                                 (int) $sub['billing_interval_count']
                             );
+                        // The period upsert() refuses: one that ends at or
+                        // before it starts reads as lapsed the moment it is
+                        // written, and the sweep moves a paid subscription on.
+                        if ($newPeriodEnd <= $occurredAt) {
+                            throw new LtvInputException(
+                                'current_period_end',
+                                'current_period_end must be after the renewal\'s occurred_at (' . $occurredAt
+                                    . '), which starts the period it pays for',
+                                'Must be after occurred_at: the end of the period this renewal pays for'
+                            );
+                        }
                         self::assertStorableTime(
                             $newPeriodEnd,
                             'current_period_end',
@@ -464,7 +480,10 @@ final class MysqlSubscriptionRepository
      */
     public static function normalizeMrr(float $amount, string $interval, int $intervalCount): float
     {
-        $months = (self::MONTHS_PER_INTERVAL[$interval] ?? 1.0) * max(1, $intervalCount);
+        $count = max(1, $intervalCount);
+        $months = isset(self::DAYS_PER_INTERVAL[$interval])
+            ? self::DAYS_PER_INTERVAL[$interval] * $count / self::DAYS_PER_MONTH
+            : (self::MONTHS_PER_INTERVAL[$interval] ?? 1) * $count;
 
         return round($amount / $months, 5);
     }

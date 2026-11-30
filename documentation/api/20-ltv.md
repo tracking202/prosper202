@@ -222,7 +222,8 @@ p202 ltv revenue record --customer-id 42 --amount 49 --event-type refund --idemp
 `POST /ltv/subscriptions/{external_sub_id}/events` records what happened to
 it: `event_type` `renewal` (adds a renewal to the ledger — `amount`, or the
 subscription's own — extends the paid-through period to
-`current_period_end` or one interval on, and reactivates it), `refund`
+`current_period_end`, which must be after the renewal's `occurred_at`, or
+one interval on, and reactivates it), `refund`
 (negative revenue) or `cancel` (no money moves). `transaction_id` or
 `idempotency_key` makes a retried renewal or refund a replay, answered with
 `"changed": false`. The key (the `idempotency_key`, else the

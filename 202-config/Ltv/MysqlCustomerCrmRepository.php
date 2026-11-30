@@ -302,7 +302,6 @@ final class MysqlCustomerCrmRepository
                 ['202_customer_aliases', 'customer_id', true],
                 ['202_revenue_events', 'customer_id', true],
                 ['202_conversion_logs', 'customer_id', true],
-                ['202_subscriptions', 'customer_id', true],
                 ['202_engagement_events', 'customer_id', true],
                 ['202_personalization_tokens', 'customer_id', true],
                 ['202_clicks_tracking', 'customer_id', false],
@@ -316,6 +315,13 @@ final class MysqlCustomerCrmRepository
                 }
                 $this->conn->executeUpdate($stmt);
             }
+            // A subscription that changes owner changed: stamped, as an upsert
+            // that moves one stamps it.
+            $stmt = $this->conn->prepareWrite(
+                'UPDATE 202_subscriptions SET customer_id = ?, updated_at = ? WHERE customer_id = ? AND user_id = ?'
+            );
+            $this->conn->bind($stmt, 'iiii', [$terminalTarget, $now, $sourceId, $userId]);
+            $this->conn->executeUpdate($stmt);
 
             // 202_offer_recommendations also carries customer_id but cannot use
             // the plain repoint above: it has UNIQUE (user_id, customer_id,
@@ -530,9 +536,8 @@ final class MysqlCustomerCrmRepository
 
     /**
      * Recompute one customer's cached rollups from the ledger and
-     * subscriptions (same definitions as the ltv_maintenance sweep). Voids
-     * of non-order events carry a 'void-nc:%' external_ref, so only voids of
-     * real orders subtract from the order count here.
+     * subscriptions (same definitions as the ltv_maintenance sweep; the
+     * order count is MysqlCustomerRepository::orderCountSql()).
      */
     public function reconcileCustomer(int $userId, int $customerId, int $now): void
     {
@@ -542,9 +547,7 @@ final class MysqlCustomerCrmRepository
                 SELECT customer_id,
                     SUM(amount) AS revenue,
                     SUM(CASE WHEN event_type IN ('refund','chargeback') THEN -amount ELSE 0 END) AS refunded,
-                    SUM(CASE WHEN event_type IN ('purchase','renewal','one_time') THEN 1
-                             WHEN event_type = 'adjustment' AND external_ref LIKE 'void:%' THEN -1
-                             ELSE 0 END) AS orders
+                    " . MysqlCustomerRepository::orderCountSql() . " AS orders
                 FROM 202_revenue_events WHERE customer_id = ? GROUP BY customer_id
              ) e ON e.customer_id = c.customer_id
              LEFT JOIN (

@@ -454,15 +454,18 @@ final class MysqlCustomerRepository
     /**
      * Apply explicit rollup deltas (used for compensating events, e.g. a
      * conversion soft-delete voiding its purchase: orderDelta -1, negative
-     * amountDelta).
+     * amountDelta). Each amount is added as the ledger's column stores it
+     * (the cast insertRevenueEvent()'s bind makes): added as a double, an
+     * amount with a sixth decimal (47.5 then -0.000015) left the cache a
+     * 0.00001 off the ledger's sum until the reconcile.
      */
     public function adjustRollups(int $userId, int $customerId, int $orderDelta, float $amountDelta, float $refundDelta, int $occurredAt, int $now): void
     {
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_customers SET
                 order_count = GREATEST(0, CAST(order_count AS SIGNED) + ?),
-                total_revenue = total_revenue + ?,
-                refunded_amount = GREATEST(0, refunded_amount + ?),
+                total_revenue = total_revenue + CAST(? AS DECIMAL(16,5)),
+                refunded_amount = GREATEST(0, refunded_amount + CAST(? AS DECIMAL(16,5))),
                 last_activity_time = GREATEST(last_activity_time, ?),
                 updated_at = ?
              WHERE customer_id = ? AND user_id = ?'
@@ -822,6 +825,25 @@ final class MysqlCustomerRepository
             }
             error_log('LTV company stamp skipped for customer ' . $customerId . ': ' . $e->getMessage());
         }
+    }
+
+    /**
+     * A customer's order count from the ledger, as one SUM() over
+     * 202_revenue_events: an order event counts one, and the void of one
+     * takes it back. A void is this install's own event: its external_ref
+     * starts 'void:' ('void-nc:' for the void of an event that was no order)
+     * and its idempotency_key starts 'void:', a prefix no caller's key may
+     * have (RESERVED_IDEMPOTENCY_PREFIXES). The external_ref alone is the
+     * caller's to choose on POST /ltv/revenue, so it alone decides nothing.
+     * Every reconcile reads the count here, so they cannot disagree with
+     * each other or with what applyEventToRollups() and the void wrote.
+     */
+    public static function orderCountSql(): string
+    {
+        return "SUM(CASE WHEN event_type IN ('" . implode("','", self::ORDER_EVENT_TYPES) . "') THEN 1
+                         WHEN event_type = 'adjustment' AND external_ref LIKE 'void:%'
+                              AND idempotency_key LIKE 'void:%' THEN -1
+                         ELSE 0 END)";
     }
 
     /**

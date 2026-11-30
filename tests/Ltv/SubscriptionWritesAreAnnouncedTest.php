@@ -27,6 +27,11 @@ final class SubscriptionWritesAreAnnouncedTest extends TestCase
         ],
         '202-config/Ltv/LtvMaintenance.php' => [1, 'the sweep queues it in the batch\'s transaction (sweepBatch())'],
         '202-config/User/UserDataPurge.php' => [1, 'the account is deleted, its webhooks with it: nobody to tell'],
+        '202-config/Ltv/MysqlCustomerCrmRepository.php' => [
+            1,
+            'merge() moves the source\'s subscriptions to the target: no status changes, and'
+                . ' LtvController::mergeCustomer() queues customer.updated naming merged_from',
+        ],
     ];
 
     public function testEveryWriteOfASubscriptionRowIsListed(): void
