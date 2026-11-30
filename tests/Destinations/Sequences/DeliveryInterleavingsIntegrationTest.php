@@ -33,6 +33,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
 {
     use QueueWorld {
         setUp as private worldSetUp;
+        tearDown as private worldTearDown;
     }
 
     private const NOW = 1_800_000_000;
@@ -41,6 +42,14 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
 
     private static ?SteppingMysqli $a = null;
     private static ?SteppingMysqli $b = null;
+
+    /** A schedule that failed may have left an actor's transaction open: ended here, before the next test's setUp() needs its tables. */
+    protected function tearDown(): void
+    {
+        self::$a?->rollback();
+        self::$b?->rollback();
+        $this->worldTearDown();
+    }
 
     protected function setUp(): void
     {
