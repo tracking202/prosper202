@@ -100,7 +100,20 @@ final class IdempotentCreate
             $this->stateStore->releaseIdempotent($scope, $key);
             throw $e;
         }
-        $this->stateStore->putIdempotent($scope, $key, $response, $fingerprint);
+        try {
+            $this->stateStore->putIdempotent($scope, $key, $response, $fingerprint);
+        } catch (\Throwable $e) {
+            // The row exists and the request is answered with it (CLAUDE.md
+            // #13); its key has nothing to replay, so it is spent as unknown
+            // from the next retry on, not "in flight" until the claim ages.
+            error_log('p202: the response of a create under an Idempotency-Key could not be recorded: ' . $e->getMessage());
+            try {
+                $this->stateStore->markIdempotentIndeterminate($scope, $key);
+            } catch (\Throwable $unsettled) {
+                error_log('p202: nor could its key be marked spent; the claim ages into "unknown": ' . $unsettled->getMessage());
+            }
+        }
+
         return $response;
     }
 }

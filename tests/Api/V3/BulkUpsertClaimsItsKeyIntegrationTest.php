@@ -193,6 +193,8 @@ final class BulkUpsertClaimsItsKeyIntegrationTest extends TestCase
         try {
             $failing->bulkUpsert($rows);
             self::fail('a batch on a closed connection was answered');
+        } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+            throw $e;
         } catch (\Throwable $e) {
             self::assertNotInstanceOf(ConflictException::class, $e, $e->getMessage());
         }

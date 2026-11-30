@@ -795,6 +795,13 @@ class ServerStateStore implements QuotaStore
         }
 
         if (count($items) > self::IDEMPOTENCY_RETENTION) {
+            // A claim within its TTL is a request still running: forgotten,
+            // its key is given to a second request while the first writes.
+            // They are a TTL's worth at most, and are kept past the count.
+            $now = time();
+            $held = array_filter($items, static fn (mixed $item): bool => is_array($item)
+                && IdempotencyRecordState::ofRecord($item) === IdempotencyRecordState::Claimed
+                && $now - IdempotencyRecordState::claimedAt($item) <= self::IDEMPOTENCY_CLAIM_TTL_SECONDS);
             $keep = $items[$keepKey] ?? null;
             uasort($items, static function (mixed $a, mixed $b): int {
                 $left = is_array($a) ? (int)($a['stored_at'] ?? 0) : 0;
@@ -805,6 +812,7 @@ class ServerStateStore implements QuotaStore
             if ($keep !== null && !isset($items[$keepKey])) {
                 $items[$keepKey] = $keep;
             }
+            $items += $held;
         }
 
         return $items;

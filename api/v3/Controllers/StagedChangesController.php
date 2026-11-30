@@ -346,7 +346,7 @@ final class StagedChangesController
             throw new ConflictException(sprintf(
                 "Change %s is %s, not staged — nothing to apply.",
                 $changeId,
-                (string)($change['status'] ?? 'unknown')
+                self::statusText($change)
             ));
         }
         if (time() > (int)($change['expires_at_epoch'] ?? 0)) {
@@ -469,7 +469,7 @@ final class StagedChangesController
             error_log(sprintf(
                 'p202: staged change %s was applied, but its record is %s and was not marked applied.',
                 $changeId,
-                $now === null ? 'gone' : (string)($now['status'] ?? 'unreadable')
+                $now === null ? 'gone' : self::statusText($now)
             ));
         }
 
@@ -559,7 +559,7 @@ final class StagedChangesController
             throw new ConflictException(sprintf(
                 "Change %s is %s, not staged — nothing to discard.",
                 $changeId,
-                (string)($change['status'] ?? 'unknown')
+                self::statusText($change)
             ));
         }
 
@@ -602,6 +602,14 @@ final class StagedChangesController
     private static function isClaimable(array $change): bool
     {
         return StagedChangeStatus::ofChange($change) === StagedChangeStatus::Staged;
+    }
+
+    /** The stored status, for a message; one that is no text (a hand-edited ledger) is said so, not cast. */
+    private static function statusText(array $change): string
+    {
+        $status = $change['status'] ?? null;
+
+        return is_string($status) && $status !== '' ? $status : 'unreadable';
     }
 
     /** A claim whose process is past STALE_APPLYING_SECONDS without resolving. */
