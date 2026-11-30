@@ -115,6 +115,22 @@ final class NestedBodyValuesAreCheckedTest extends TestCase
                 'calls' => 'upsert',
             ],
         ],
+        'MaxxController::replacePart' => [
+            'goal' => [
+                'why' => 'Free-form by design here: Maxx\'s own schema, forwarded whole to Maxx, which checks every key and value and refuses one by field (a 422 naming it, MaxxController::refusal()). This only refuses what is not an object.',
+                'contains' => ['MaxxController::refusal' => 'self::FIELD_CODES[$code] ?? \'body\''],
+            ],
+        ],
+        'MaxxController::experimentFieldErrors' => [
+            'goal' => [
+                'why' => 'Free-form by design here: Maxx\'s own schema, forwarded whole to Maxx, which checks every key and value and refuses one by field (a 422 naming it, MaxxController::refusal()). This only refuses what is not an object.',
+                'contains' => ['MaxxController::refusal' => 'self::FIELD_CODES[$code] ?? \'body\''],
+            ],
+            'segments' => [
+                'why' => 'Free-form by design here: Maxx\'s own schema, forwarded whole to Maxx, which checks every key and value and refuses one by field (a 422 naming it, MaxxController::refusal()). This only refuses what is not an object.',
+                'contains' => ['MaxxController::refusal' => 'self::FIELD_CODES[$code] ?? \'body\''],
+            ],
+        ],
         'LtvController::createIntegration' => [
             'config' => [
                 'why' => 'Free-form by design: the provider\'s own settings, stored as sent and read by nothing '
