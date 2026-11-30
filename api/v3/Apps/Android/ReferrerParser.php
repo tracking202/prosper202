@@ -48,6 +48,8 @@ final class ReferrerParser
     {
         $fields = array_fill_keys([...self::UTM, 'gclid'], null);
         $tokens = [];
+        // utm_content whole: Meta's envelope is longer than the column, and cut it is not JSON.
+        $content = null;
         $pairs = trim($referrer) === '' ? [] : explode('&', $referrer);
         foreach ($pairs as $pair) {
             if ($pair === '') {
@@ -61,11 +63,14 @@ final class ReferrerParser
                 continue;
             }
             if (array_key_exists($name, $fields) && $fields[$name] === null && $value !== '') {
+                if ($name === 'utm_content') {
+                    $content = $value;
+                }
                 $fields[$name] = self::cap($value);
             }
         }
 
-        $meta = $fields['utm_content'] !== null && self::isMetaEnvelope($fields['utm_content']);
+        $meta = $content !== null && self::isMetaEnvelope($content);
         if ($tokens !== []) {
             $class = 'ours';
         } elseif (self::isOrganic($pairs)) {
