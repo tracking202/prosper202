@@ -142,12 +142,14 @@ there is nothing to join and no Google quota is spent.
   the combination with `get_resource_metadata` first, and drop the segment
   for a plain total.
 - Expected differences, before calling one a fault: Prosper202 reports a
-  conversion on its click's day. Check how Google dates the metric you
-  chose (its description in `get_resource_metadata`) and say which you
-  used. Google also counts by its conversion actions' settings (one or
-  every conversion, their windows, view-through), and a conversion
-  Prosper202 sends to Google arrives later and may not be in Google's
-  figures yet.
+  conversion on its click's day, and so does `metrics.conversions` with
+  `segments.date`; `metrics.conversions_by_conversion_date` dates it by the
+  conversion instead, so compare with the first. `metrics.conversions`
+  counts only the actions marked to count in Google's Conversions column
+  (`metrics.all_conversions` counts every action). Google also counts by
+  its actions' settings (one or every conversion, their windows,
+  view-through), and a conversion Prosper202 sends to Google arrives later
+  and may not be in Google's figures yet.
 - Where Prosper202 sends conversions to Google: `destination_list` and
   `destination_deliveries` (local `p202 mcp` only, loaded through
   `get_more_tools`) give each delivery's status and why one was withheld.
