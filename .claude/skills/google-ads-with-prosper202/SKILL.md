@@ -72,7 +72,7 @@ carry before choosing a recipe, and tell the user what is missing.
 | On the Prosper202 click | Set by | Joins to Google's |
 | --- | --- | --- |
 | `gclid` | Google's auto-tagging (`customer.auto_tagging_enabled`); Prosper202 stores it on arrival | `click_view.gclid` |
-| traffic-source variable `ad_id` | a variable with parameter `ad_id` and placeholder `{creative}` | `ad_group_ad.ad.id` |
+| traffic-source variable `ad_id` | a variable with parameter `ad_id` and placeholder `{adgroupid}` | `ad_group.id` (spend, section 4) |
 | `c1` | a variable with parameter `c1` and placeholder `{campaignid}` | `campaign.id` |
 | `c2` | parameter `c2`, placeholder `{adgroupid}` | `ad_group.id` |
 | keyword (`t202kw`) | parameter `t202kw`, placeholder `{keyword}` | `ad_group_criterion.keyword.text` |
@@ -84,12 +84,14 @@ carry before choosing a recipe, and tell the user what is missing.
   token's default rather than adding a parameter.
 - How to set it, only on the user's yes: Setup › Traffic Sources › the
   source's variables (Super user or Admin), or
-  `p202 ppc-network variable create <ppc_network_id> --name 'Ad id' --parameter ad_id --placeholder '{creative}'`.
+  `p202 ppc-network variable create <ppc_network_id> --name 'Ad group id' --parameter ad_id --placeholder '{adgroupid}'`.
   The Tracking202 connector has no tool for this. Links already running in
   ads change only when the ad's tracking template is pasted again, and
   clicks before the change carry nothing.
 - `ad_id` is the parameter Prosper202's spend ledger matches spend to clicks
-  by, so the same variable also lets Google spend cost the clicks (section 4).
+  by, with each UTC hour. Google reports hours for an ad group but not for
+  an ad, so for Google `ad_id` carries the ad group id, not the ad's
+  (`{creative}`), and an hour's spend is shared by that ad group's clicks.
 - Get Links gives a landing-page tracker a Google Ads final URL and a
   parallel-tracking template (`pt.php`, ending in `&lpurl={lpurl}`); the
   template carries the variables too. Parallel tracking needs auto-tagging.
@@ -185,18 +187,17 @@ there is nothing to join and no Google quota is spent.
 ## 4. Optional: Google spend as Prosper202's cost (writes)
 
 Only when the user asks for Prosper202's reports to carry Google's cost, and
-only for links that carry `ad_id={creative}`. It is a write to the install,
+only for links that carry `ad_id={adgroupid}`. It is a write to the install,
 so show what it would record and wait for their yes.
 
-1. Google: `search` on `ad_group_ad`, fields `customer.id`, `campaign.id`,
-   `ad_group.id`, `ad_group_ad.ad.id`, `segments.date`, `segments.hour`,
-   `metrics.impressions`, `metrics.clicks`, `metrics.cost_micros`;
-   condition the window and `metrics.cost_micros > 0`. Confirm with
-   `get_resource_metadata` that `segments.hour` is selectable with these
-   on `ad_group_ad`; if it is not, stop: the ledger takes hours, not days.
-2. One row per ad and hour: `platform` `google_ads`, `account_ref` the
-   customer id, `campaign_ref`, `ad_group_ref`, `ad_ref` the ad id,
-   `hour_start` the UTC hour, `spend` = `cost_micros` / 1,000,000 written as
+1. Google: `search` on `ad_group` (`segments.hour` is not selectable on
+   `ad_group_ad`), fields `customer.id`, `campaign.id`, `ad_group.id`,
+   `segments.date`, `segments.hour`, `metrics.impressions`,
+   `metrics.clicks`, `metrics.cost_micros`; condition the window and
+   `metrics.cost_micros > 0`.
+2. One row per ad group and hour: `platform` `google_ads`, `account_ref`
+   the customer id, `campaign_ref`, `ad_group_ref` and `ad_ref` both the ad
+   group id, `hour_start` the UTC hour, `spend` = `cost_micros` / 1,000,000 written as
    a string with up to six decimals, `currency` the customer's.
 3. `hour_start` is UTC. Google's date and hour are the customer's time
    zone: convert each hour by the offset in force at that hour, not by one
