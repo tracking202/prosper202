@@ -1378,7 +1378,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         return [$click->clickId, $click->clickIdPublic, $click->clickCloaking, $click->clickIn, $click->clickOut];
     }
 
-    /** @param list<int|string> $values */
+    /** @param list<int|string|null> $values null binds SQL NULL */
     private function write(string $sql, string $types, array $values): void
     {
         $stmt = $this->conn->prepareWrite($sql);
