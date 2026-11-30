@@ -62,15 +62,16 @@ final class DeliveryRows
     }
 
     /**
-     * Take a pending row for one try: its try counted, and not due again
-     * before the try's backoff. $attempts is the count the caller read;
-     * false when the row has moved on since.
+     * Take a pending row that is due for one try: its try counted, and not
+     * due again before the try's backoff. $attempts is the count the caller
+     * read; false when the row has moved on since. Due is asked here too: a
+     * wait gives its try back, which is the count another run may have read.
      */
     public function claim(int $userId, int $deliveryId, int $attempts, int $now): bool
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET attempts = ?, next_attempt_at = ? WHERE delivery_id = ? AND user_id = ? AND status = ? AND attempts = ?');
-        $this->conn->bind($stmt, 'iiiisi', [$attempts + 1, $now + NotificationOutbox::backoff($attempts + 1), $deliveryId, $userId, DeliveryStatus::Pending->value, $attempts]);
+            . '` SET attempts = ?, next_attempt_at = ? WHERE delivery_id = ? AND user_id = ? AND status = ? AND attempts = ? AND next_attempt_at <= ?');
+        $this->conn->bind($stmt, 'iiiisii', [$attempts + 1, $now + NotificationOutbox::backoff($attempts + 1), $deliveryId, $userId, DeliveryStatus::Pending->value, $attempts, $now]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
