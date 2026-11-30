@@ -1014,6 +1014,39 @@ try {
             $r->post('/{id}/campaigns/{objectId}/event-settings', fn($ctx) => $crud($cls)->attachEventSettings(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
         }, [$setupSection]);
 
+        // ── Maxx: the landing page optimizer, run from this install ──────
+        // Sites and experiments live on Maxx (Tracking202's control plane);
+        // MaxxController forwards each call to Maxx's agent API with the
+        // install's Prosper202 customer API key, so Maxx decides what the
+        // key's plan may do. Setup's, like the landing pages Maxx tests.
+        // {siteKey} and {key} are Maxx's own keys, checked against their
+        // shape before they go into a request path. Every write previews
+        // with ?dry_run=1 and stages with ?staged=1.
+        $router->group('/maxx', function (Router $r) use ($crud, $payload, $queryParams) {
+            $cls = \Api\V3\Controllers\MaxxController::class;
+            $r->get('/sites', fn() => $crud($cls)->listSites($queryParams));
+            $r->post('/sites', fn() => ['_status' => writeDryRunRequested($queryParams) ? 200 : 201] + $crud($cls)->createSite($payload, writeDryRunRequested($queryParams)));
+            $r->get('/sites/{siteKey}/seen', fn($ctx) => $crud($cls)->siteSeen((string) $ctx['siteKey']));
+            $r->post('/sites/{siteKey}/rotate-ingest', fn($ctx) => $crud($cls)->siteAction((string) $ctx['siteKey'], 'rotate-ingest', $payload, writeDryRunRequested($queryParams)));
+            $r->post('/sites/{siteKey}/revoke', fn($ctx) => $crud($cls)->siteAction((string) $ctx['siteKey'], 'revoke', $payload, writeDryRunRequested($queryParams)));
+            $r->post('/sites/{siteKey}/connect', fn($ctx) => $crud($cls)->siteAction((string) $ctx['siteKey'], 'connect', $payload, writeDryRunRequested($queryParams)));
+            $r->get('/experiments', fn() => $crud($cls)->listExperiments($queryParams));
+            $r->post('/experiments', fn() => ['_status' => writeDryRunRequested($queryParams) ? 200 : 201] + $crud($cls)->createExperiment($payload, writeDryRunRequested($queryParams)));
+            $r->get('/experiments/{key}', fn($ctx) => $crud($cls)->getExperiment((string) $ctx['key']));
+            $r->patch('/experiments/{key}', fn($ctx) => $crud($cls)->updateExperiment((string) $ctx['key'], $payload, writeDryRunRequested($queryParams)));
+            $r->delete('/experiments/{key}', fn($ctx) => tap($crud($cls), fn($c) => $c->deleteExperiment((string) $ctx['key'], $payload, false)));
+            $r->put('/experiments/{key}/sections', fn($ctx) => $crud($cls)->replacePart((string) $ctx['key'], 'sections', $payload, writeDryRunRequested($queryParams)));
+            $r->put('/experiments/{key}/goal', fn($ctx) => $crud($cls)->replacePart((string) $ctx['key'], 'goal', $payload, writeDryRunRequested($queryParams)));
+            $r->post('/experiments/{key}/publish', fn($ctx) => $crud($cls)->setStatus((string) $ctx['key'], 'publish', $payload, writeDryRunRequested($queryParams)));
+            $r->post('/experiments/{key}/pause', fn($ctx) => $crud($cls)->setStatus((string) $ctx['key'], 'pause', $payload, writeDryRunRequested($queryParams)));
+            $r->post('/experiments/{key}/archive', fn($ctx) => $crud($cls)->setStatus((string) $ctx['key'], 'archive', $payload, writeDryRunRequested($queryParams)));
+            $r->get('/experiments/{key}/changes', fn($ctx) => $crud($cls)->changes((string) $ctx['key'], $queryParams));
+            $r->get('/experiments/{key}/stats', fn($ctx) => $crud($cls)->stats((string) $ctx['key'], $queryParams));
+            $r->get('/experiments/{key}/insights', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'insights'));
+            $r->get('/experiments/{key}/live', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'live'));
+            $r->post('/experiments/{key}/edit-link', fn($ctx) => $crud($cls)->editLink((string) $ctx['key'], $payload));
+        }, [$setupSection]);
+
         // ── API capabilities ────────────────────────────────────────────
         // The principal is who the key acts as and what it may do: the probe
         // an agent makes first, and the only way a key holder learns its own
@@ -1679,6 +1712,7 @@ try {
                 'goals'         => '/goals/{id|validate|evaluate}',
                 'destinations'  => '/destinations[/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
+                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
                 'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
@@ -1705,6 +1739,7 @@ try {
         }
         $previewRouter->delete('/destinations/{id}', fn($ctx) => $crud(\Api\V3\Controllers\DestinationsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/ad-connections/{id}', fn($ctx) => $crud(\Api\V3\Controllers\AdConnectionsController::class)->deletePreview(PathId::of($ctx)));
+        $previewRouter->delete('/maxx/experiments/{key}', fn($ctx) => $crud(\Api\V3\Controllers\MaxxController::class)->deleteExperiment((string) $ctx['key'], [], true));
         $previewRouter->delete('/conversions/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ConversionsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/rotators/{id}', fn($ctx) => $crud(\Api\V3\Controllers\RotatorsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/rotators/{id}/rules/{ruleId}', fn($ctx) => $crud(\Api\V3\Controllers\RotatorsController::class)->deleteRulePreview(PathId::of($ctx), PathId::of($ctx, 'ruleId')));
@@ -1839,6 +1874,20 @@ try {
         $r->post('/ads/{objectId}/template', $writePreview);
         $r->post('/campaigns/{objectId}/event-settings', $writePreview);
     });
+    // Maxx: every write previews (MaxxController), sending Maxx reads only.
+    $writePreviewRouter->group('/maxx', function (Router $r) use ($writePreview) {
+        $r->post('/sites', $writePreview);
+        $r->post('/sites/{siteKey}/rotate-ingest', $writePreview);
+        $r->post('/sites/{siteKey}/revoke', $writePreview);
+        $r->post('/sites/{siteKey}/connect', $writePreview);
+        $r->post('/experiments', $writePreview);
+        $r->patch('/experiments/{key}', $writePreview);
+        $r->put('/experiments/{key}/sections', $writePreview);
+        $r->put('/experiments/{key}/goal', $writePreview);
+        $r->post('/experiments/{key}/publish', $writePreview);
+        $r->post('/experiments/{key}/pause', $writePreview);
+        $r->post('/experiments/{key}/archive', $writePreview);
+    });
     // ── Staged writes ───────────────────────────────────────────────
     // `?staged=1` on an operator-surface write records it as a proposal
     // (server-issued change id) instead of executing it; a person applies
@@ -1927,6 +1976,23 @@ try {
         $r->post('/ads/{objectId}/activate', $stageable);
         $r->post('/ads/{objectId}/template', $stageable);
         $r->post('/campaigns/{objectId}/event-settings', $stageable);
+    });
+    // Maxx's writes: a propose-only key (an AI connection's) proposes a
+    // publish or a new test and a person applies it through the same route,
+    // which forwards it to Maxx with the install's key at apply time.
+    $stageableRouter->group('/maxx', function (Router $r) use ($stageable) {
+        $r->post('/sites', $stageable);
+        $r->post('/sites/{siteKey}/rotate-ingest', $stageable);
+        $r->post('/sites/{siteKey}/revoke', $stageable);
+        $r->post('/sites/{siteKey}/connect', $stageable);
+        $r->post('/experiments', $stageable);
+        $r->patch('/experiments/{key}', $stageable);
+        $r->put('/experiments/{key}/sections', $stageable);
+        $r->put('/experiments/{key}/goal', $stageable);
+        $r->post('/experiments/{key}/publish', $stageable);
+        $r->post('/experiments/{key}/pause', $stageable);
+        $r->post('/experiments/{key}/archive', $stageable);
+        $r->delete('/experiments/{key}', $stageable);
     });
     $stageableRouter->group('/users', function (Router $r) use ($stageable) {
         $r->post('', $stageable);
