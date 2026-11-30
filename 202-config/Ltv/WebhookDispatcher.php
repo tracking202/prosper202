@@ -204,6 +204,8 @@ final class WebhookDispatcher
         $claimed = 0;
         /** @var array<int, true> $deferredHooks */
         $deferredHooks = [];
+        /** @var array<int, true> $died webhooks a failure of this run spent the last attempt of: the batch read them active */
+        $died = [];
         do {
             $batch = $repo->duePending($asOf, self::BATCH, $afterDueAt, $afterId);
             foreach ($batch as $delivery) {
@@ -226,7 +228,7 @@ final class WebhookDispatcher
                 $claimed++;
 
                 $webhookStatus = WebhookStatus::tryFrom((string) $delivery['webhook_status']);
-                if ($webhookStatus === WebhookStatus::Dead && $repo->holdDelivery($deliveryId, time())) {
+                if (($webhookStatus === WebhookStatus::Dead || isset($died[$webhookId])) && $repo->holdDelivery($deliveryId, time())) {
                     // Kept for a revival (MysqlWebhookRepository::revive()), not tried.
                     $report['held']++;
                     continue;
@@ -252,6 +254,9 @@ final class WebhookDispatcher
                     error_log('ltv_webhooks: delivery ' . $deliveryId . ' to webhook ' . $webhookId . ' was '
                         . ($success ? 'delivered' : 'tried') . ' but was no longer pending, so its outcome was'
                         . ' not recorded');
+                } elseif (!$success && (int) $delivery['attempts'] + 1 >= MysqlWebhookRepository::MAX_ATTEMPTS) {
+                    // holdDelivery() asks the webhook itself, so a wrong guess here only costs that question.
+                    $died[$webhookId] = true;
                 }
 
                 if ($success) {
