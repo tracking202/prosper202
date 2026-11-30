@@ -447,7 +447,13 @@ class AppRegistrationsController extends Controller
      */
     private function assertIntegrityUsable(int $id, array $payload, array $current): void
     {
-        if (array_key_exists('integrity_cloud_project_number', $payload) && $payload['integrity_cloud_project_number'] === null) {
+        // A null for a registration that has no number clears nothing: it is
+        // the null its GET answered, sent back (a full PUT, `p202 sync`).
+        if (
+            array_key_exists('integrity_cloud_project_number', $payload)
+            && $payload['integrity_cloud_project_number'] === null
+            && ($current['integrity_cloud_project_number'] ?? null) !== null
+        ) {
             throw new ValidationException('The Cloud project number cannot be cleared', [
                 'integrity_cloud_project_number' => 'cannot be cleared (null): send another project number to replace it. '
                     . 'To stop Play Integrity, set integrity_mode to off; the SDK then requests no token and the number is unused.',

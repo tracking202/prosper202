@@ -1321,7 +1321,11 @@ abstract class Controller
         // the duplicate the key was sent to prevent.
         $requestHash = ServerStateStore::idempotencyFingerprint('bulk-upsert:' . $this->tableName(), ['rows' => $rows]);
         $scope = ServerStateStore::idempotencyScopeForUser($this->userId);
-        $lookup = $this->stateStore()->lookupIdempotent($scope, $idempotencyKey, $requestHash);
+        // Claimed, not looked up: a look followed by the write at the end left
+        // the whole batch between them, and a retry racing the request it
+        // retries found nothing and stored every row again (IdempotentCreate
+        // holds a single create the same way).
+        $lookup = $this->stateStore()->reserveIdempotent($scope, $idempotencyKey, $requestHash);
         if ($lookup['state'] === 'mismatch') {
             throw (new ValidationException(
                 'This Idempotency-Key was already used for a different request. Resend the original '
@@ -1334,6 +1338,19 @@ abstract class Controller
             $existing = $lookup['response'];
             $existing['idempotent_replay'] = true;
             return $existing;
+        }
+        if ($lookup['state'] === 'in_flight') {
+            throw (new ConflictException(
+                'A request with this Idempotency-Key is still in flight; retry once it completes '
+                . 'to receive the recorded response.'
+            ))->coded(ErrorCode::IDEMPOTENCY_IN_FLIGHT);
+        }
+        if ($lookup['state'] !== 'claimed') {
+            throw (new ConflictException(
+                'A previous request with this Idempotency-Key did not finish, so which of its rows were '
+                . 'stored is unknown and this key can be neither replayed nor reused. Look the rows up, '
+                . 'then send the ones that are missing under a new Idempotency-Key.'
+            ))->coded(ErrorCode::IDEMPOTENCY_INDETERMINATE);
         }
 
         $results = [];
@@ -1353,6 +1370,8 @@ abstract class Controller
                     [$answers, $outcome] = $this->upsertChunk($chunk);
                 } catch (\Throwable $e) {
                     if (!$mayStand) {
+                        // Nothing was stored: the key is free for the retry.
+                        $this->stateStore()->releaseIdempotent($scope, $idempotencyKey);
                         throw $e;
                     }
                     self::logBulkFailure('chunk rolled back', $e);
@@ -1390,11 +1409,13 @@ abstract class Controller
             'summary' => $summary,
             'idempotent_replay' => false,
         ];
+        // The answer first: a failed counter must not leave the key claimed
+        // with rows stored and no answer to replay.
+        $this->stateStore()->putIdempotent($scope, $idempotencyKey, $response, $requestHash);
         $this->stateStore()->incrementMetric('bulk_upsert_created', (int)$summary['created']);
         $this->stateStore()->incrementMetric('bulk_upsert_updated', (int)$summary['updated']);
         $this->stateStore()->incrementMetric('bulk_upsert_skipped', (int)$summary['skipped']);
         $this->stateStore()->incrementMetric('bulk_upsert_errors', (int)$summary['error']);
-        $this->stateStore()->putIdempotent($scope, $idempotencyKey, $response, $requestHash);
 
         return $response;
     }
@@ -1825,15 +1846,24 @@ abstract class Controller
         if ($raw === false) {
             throw new ValidationException('Invalid cursor', ['cursor' => 'Malformed cursor']);
         }
+        // Only what encodeOffsetCursor() writes is a cursor. The offset was
+        // read as max(0, (int) ($decoded['offset'] ?? 0)), so `e30` ({}),
+        // {"offset":-5} and {"offset":"x"} each answered page one: a pager
+        // handed a damaged cursor restarted instead of stopping.
         $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
+        if (
+            !is_array($decoded)
+            || array_keys($decoded) !== ['offset', 'expires_at']
+            || !is_int($decoded['offset']) || $decoded['offset'] < 0
+            || !is_int($decoded['expires_at'])
+        ) {
             throw new ValidationException('Invalid cursor', ['cursor' => 'Malformed cursor']);
         }
-        if (!empty($decoded['expires_at']) && (int)$decoded['expires_at'] < time()) {
+        if ($decoded['expires_at'] < time()) {
             throw new ValidationException('Cursor expired', ['cursor' => 'Cursor has expired']);
         }
 
-        return max(0, (int)($decoded['offset'] ?? 0));
+        return $decoded['offset'];
     }
 
     /**

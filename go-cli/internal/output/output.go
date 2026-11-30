@@ -388,7 +388,8 @@ func renderTable(items []interface{}, opts Opts) {
 
 	headers := make([]string, len(keys))
 	for i, k := range keys {
-		headers[i] = truncate(headerFor(k, opts.RawHeaders), opts.Wide)
+		// A key is the answer's text too: one holding a tab or a newline would open a column or a row.
+		headers[i] = truncate(terminalCell(headerFor(k, opts.RawHeaders)), opts.Wide)
 	}
 	fmt.Fprintln(w, strings.Join(headers, "\t"))
 
@@ -531,7 +532,7 @@ func renderObject(obj map[string]interface{}) {
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, k := range keys {
-		fmt.Fprintf(w, "%s:\t%s\n", k, terminalCell(formatValue(obj[k])))
+		fmt.Fprintf(w, "%s:\t%s\n", terminalCell(k), terminalCell(formatValue(obj[k])))
 	}
 	// Flushing a table to a closed stdout is not actionable.
 	_ = w.Flush()

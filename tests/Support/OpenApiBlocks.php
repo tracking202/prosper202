@@ -160,6 +160,35 @@ final class OpenApiBlocks
         return $this->child($property['line'], 'enum') !== null;
     }
 
+    /**
+     * A property's declared JSON type and whether it may be null: `type:
+     * string` with `nullable: true`, or the 3.1 list `type: [string, 'null']`.
+     * A property with no readable type (a `$ref`, a composed schema) is
+     * refused by line rather than read as untyped.
+     *
+     * @param array{line: int, text: string} $property
+     * @return array{type: string, nullable: bool}
+     */
+    public function typeOf(array $property): array
+    {
+        $type = $this->scalar($property['line'], 'type');
+        if ($type === null) {
+            throw new RuntimeException('line ' . ($property['line'] + 1) . ': the property declares no type this reader follows');
+        }
+        $nullable = $this->scalar($property['line'], 'nullable') === 'true';
+        if (str_starts_with($type, '[')) {
+            $names = array_map(static fn (string $n): string => trim($n, " '\""), explode(',', trim($type, '[]')));
+            $nullable = $nullable || in_array('null', $names, true);
+            $names = array_values(array_diff($names, ['null']));
+            if (count($names) !== 1) {
+                throw new RuntimeException('line ' . ($property['line'] + 1) . ": type $type names more than one type");
+            }
+            $type = $names[0];
+        }
+
+        return ['type' => $type, 'nullable' => $nullable];
+    }
+
     /** The line number (1-based) of a component schema's head. */
     public function componentLine(string $name): int
     {

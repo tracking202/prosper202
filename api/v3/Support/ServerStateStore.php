@@ -7,6 +7,7 @@ namespace Api\V3\Support;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\SyncException;
+use Api\V3\Exception\ValidationException;
 use Prosper202\Database\InstallId;
 
 class ServerStateStore implements QuotaStore
@@ -804,12 +805,20 @@ class ServerStateStore implements QuotaStore
 
         $startSeq = 1;
         if ($cursor !== null && $cursor !== '') {
+            // Only what this method hands out is a cursor: `e30` ({}) and
+            // {"next_seq":"x"} used to start again from the first change.
             $decoded = $this->decodeCursor($cursor);
-            $expiresAt = (int)($decoded['expires_at'] ?? 0);
-            if ($expiresAt > 0 && $expiresAt < time()) {
-                throw new DatabaseException('Cursor expired');
+            if (
+                array_keys($decoded) !== ['next_seq', 'expires_at']
+                || !is_int($decoded['next_seq']) || $decoded['next_seq'] < 1
+                || !is_int($decoded['expires_at'])
+            ) {
+                throw new ValidationException('Invalid cursor', ['cursor' => 'Malformed cursor']);
             }
-            $startSeq = max(1, (int)($decoded['next_seq'] ?? 1));
+            if ($decoded['expires_at'] < time()) {
+                throw new ValidationException('Cursor expired', ['cursor' => 'Cursor has expired']);
+            }
+            $startSeq = $decoded['next_seq'];
         }
 
         $filtered = [];
@@ -2488,13 +2497,15 @@ class ServerStateStore implements QuotaStore
         if ($padLen !== 0) {
             $padded .= str_repeat('=', 4 - $padLen);
         }
+        // The cursor is the request's: one that does not decode is a 422,
+        // where DatabaseException answered a 500 for a client's own typo.
         $raw = base64_decode($padded, true);
         if ($raw === false) {
-            throw new DatabaseException('Invalid cursor');
+            throw new ValidationException('Invalid cursor', ['cursor' => 'Malformed cursor']);
         }
         $decoded = json_decode($raw, true);
         if (!is_array($decoded)) {
-            throw new DatabaseException('Invalid cursor');
+            throw new ValidationException('Invalid cursor', ['cursor' => 'Malformed cursor']);
         }
         return $decoded;
     }
