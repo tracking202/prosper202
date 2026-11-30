@@ -219,6 +219,8 @@ final readonly class ClickRecord
         public int $publisherUserId = 0,
         // 202_clicks_publisher: the public id (t202id) of the link a credited click came on, 0 when not known
         public int $publisherTrackerPublicId = 0,
+        // 202_click_request_flags: the request headers bot checks read, null when not taken
+        public ?RequestHeaderFlags $requestFlags = null,
     ) {
         foreach (['clickId' => $clickId, 'userId' => $userId, 'clickTime' => $clickTime] as $field => $value) {
             if ($value < 1) {

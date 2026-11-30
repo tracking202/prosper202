@@ -120,6 +120,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         });
         $this->recordFilterReason($click);
         $this->recordPublisher($click);
+        $this->recordRequestFlags($click);
         $this->recordLastSeen($click);
         $this->link($click);
     }
@@ -1280,6 +1281,52 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             error_log('Prosper202 publisher credit: click ' . $click->clickId . '\'s publisher (user '
                 . $click->publisherUserId . ') was not recorded: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * The request headers bot checks read (RequestHeaderFlags), written as the
+     * publisher is: after the click commits, a failure logged and never the
+     * click's. Until the 1.9.81 upgrade makes the table, nothing is written.
+     * A re-click keeps its first visit's.
+     */
+    private function recordRequestFlags(ClickRecord $click): void
+    {
+        $flags = $click->requestFlags;
+        if ($flags === null) {
+            return;
+        }
+        try {
+            $this->write(
+                'INSERT INTO 202_click_request_flags (click_id, entry, http_version, fetch_dest,'
+                    . ' fetch_mode, fetch_site, ch_platform, chrome_major, flags, requested_with)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'iiiiiiiiis',
+                [
+                    $click->clickId, $flags->entry, $flags->httpVersion, $flags->fetchDest, $flags->fetchMode,
+                    $flags->fetchSite, $flags->chPlatform, $flags->chromeMajor, $flags->flags, $flags->requestedWith,
+                ]
+            );
+        } catch (\Throwable $e) {
+            if (self::requestFlagsTableMissing($e)) {
+                return;
+            }
+            error_log('Prosper202 request flags: click ' . $click->clickId . '\'s request headers were not recorded: '
+                . $e->getMessage());
+        }
+    }
+
+    private static function requestFlagsTableMissing(\Throwable $e): bool
+    {
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            if (
+                Connection::isMysqlError($current, 1146, '')
+                && str_contains($current->getMessage(), TableRegistry::CLICK_REQUEST_FLAGS)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

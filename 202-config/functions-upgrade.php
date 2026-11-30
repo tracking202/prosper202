@@ -5823,6 +5823,8 @@ class UPGRADE
                 // LandingPageSplitTest).
                 \Prosper202\Database\Tables\CampaignTables::landingPageSplitTests(),
                 \Prosper202\Database\Tables\ClickTables::clickOpenAiRefs(),
+                // The request headers bot checks read (Prosper202\Click\RequestHeaderFlags).
+                \Prosper202\Database\Tables\ClickTables::clickRequestFlags(),
                 \Prosper202\Database\Tables\MiscTables::landingPageOpenAiPixel(),
                 // The sealed integration secrets store and its record of changes (0H6C).
                 \Prosper202\Database\Tables\SecretTables::integrationSecrets(),

@@ -26,7 +26,10 @@ use Tests\Support\SourceScan;
 final class RequestSchemeSourceTest extends TestCase
 {
     /** @var array<string, string> repo-relative file => why it reads SERVER_PROTOCOL */
-    private const ALLOWED = [];
+    private const ALLOWED = [
+        '202-config/Click/RequestHeaderFlags.php' => 'stores the HTTP version as a bot signal; the scheme comes'
+            . ' from RequestSignals::requestIsHttps()',
+    ];
 
     /** @return list<int> the lines of $source that read SERVER_PROTOCOL */
     private static function reads(string $source): array

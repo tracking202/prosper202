@@ -35,6 +35,7 @@ final class ClickTables
             self::clickLatestVisits(),
             self::clickConsentRefusals(),
             self::clickOpenAiRefs(),
+            self::clickRequestFlags(),
             self::reClickBackfill(),
             self::clicksFilterReason(),
             self::clicksPublisher(),
@@ -319,6 +320,32 @@ final class ClickTables
                 `click_id` bigint(20) unsigned NOT NULL,
                 `obref` varchar(255) COLLATE utf8mb4_bin NOT NULL,
                 `recorded_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The request headers bot checks read, for a click from 1.9.81 on
+     * (Prosper202\Click\RequestHeaderFlags): one row per click, written by
+     * MysqlClickRepository, deleted with the click (ClickRetention). Codes,
+     * bits and an app's package name only: no raw header is kept.
+     */
+    public static function clickRequestFlags(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CLICK_REQUEST_FLAGS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_REQUEST_FLAGS . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `entry` tinyint(3) unsigned NOT NULL,
+                `http_version` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `fetch_dest` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `fetch_mode` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `fetch_site` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `ch_platform` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `chrome_major` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `flags` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `requested_with` varchar(128) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
                 PRIMARY KEY (`click_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

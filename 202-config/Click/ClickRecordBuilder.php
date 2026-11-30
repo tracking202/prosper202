@@ -29,9 +29,13 @@ final class ClickRecordBuilder
      * @param array<string, mixed> $mysql
      * @throws InvalidArgumentException naming the key whose value its column cannot hold
      */
-    public static function fromLegacyArray(array $mysql, int $clickId, ?ClickIdentity $identity = null): ClickRecord
-    {
-        return self::build($mysql, $clickId, $identity, null);
+    public static function fromLegacyArray(
+        array $mysql,
+        int $clickId,
+        ?ClickIdentity $identity = null,
+        ?RequestHeaderFlags $requestFlags = null
+    ): ClickRecord {
+        return self::build($mysql, $clickId, $identity, null, false, $requestFlags);
     }
 
     /**
@@ -47,7 +51,8 @@ final class ClickRecordBuilder
         array $mysql,
         int $clickId,
         ?ClickIdentity $identity = null,
-        bool $campaignRows = false
+        bool $campaignRows = false,
+        ?RequestHeaderFlags $requestFlags = null
     ): ClickRecord {
         $route = new RotatorRoute(
             self::int($mysql, 'rotator_id'),
@@ -55,7 +60,7 @@ final class ClickRecordBuilder
             self::int($mysql, 'rule_redirect_id'),
         );
 
-        return self::build($mysql, $clickId, $identity, $route, $campaignRows);
+        return self::build($mysql, $clickId, $identity, $route, $campaignRows, $requestFlags);
     }
 
     /** @param array<string, mixed> $mysql */
@@ -64,7 +69,8 @@ final class ClickRecordBuilder
         int $clickId,
         ?ClickIdentity $identity,
         ?RotatorRoute $route,
-        bool $redirectorCampaignRows = false
+        bool $redirectorCampaignRows = false,
+        ?RequestHeaderFlags $requestFlags = null
     ): ClickRecord {
         $campaignRows = $route === null || $redirectorCampaignRows;
 
@@ -123,6 +129,7 @@ final class ClickRecordBuilder
             clickFilterEntryId: self::int($mysql, 'click_filter_entry_id'),
             publisherUserId: self::int($mysql, 'publisher_user_id'),
             publisherTrackerPublicId: self::int($mysql, 'publisher_tracker_id_public'),
+            requestFlags: $requestFlags,
         );
     }
 

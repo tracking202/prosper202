@@ -606,7 +606,13 @@ $rtrResolveRedirect = function () use ($db, &$redirect_site_url, $click_id, $use
 };
 // Built outside the try: a record the builder refuses is a bug, not a
 // database failure, and the uncaught handler logs it as one.
-$rtrClick = \Prosper202\Click\ClickRecordBuilder::forRedirector($mysql, (int) $click_id, $rtrIdentity, $rtrCampaignRows);
+$rtrClick = \Prosper202\Click\ClickRecordBuilder::forRedirector(
+    $mysql,
+    (int) $click_id,
+    $rtrIdentity,
+    $rtrCampaignRows,
+    \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_REDIRECTOR)
+);
 try {
     // The site URL lookup caches the ids of the rows it inserts: held until
     // the transaction commits, and dropped with a rollback.
