@@ -256,6 +256,7 @@ final readonly class Auth
         'events',
         'destinations',
         'ad-connections',
+        'maxx',
         'users',
         'system',
         'sync',
