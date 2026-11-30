@@ -1391,8 +1391,8 @@ class ServerStateStore implements QuotaStore
             if (empty($job['job_id'])) {
                 continue;
             }
-            $status = (string)($job['status'] ?? '');
-            if ($statuses !== [] && !in_array($status, $statuses, true)) {
+            // Read as a state: a status no case names is listed only unfiltered.
+            if ($statuses !== [] && !in_array(SyncJobState::ofRecord($job)?->value, $statuses, true)) {
                 continue;
             }
             $rows[] = $job;

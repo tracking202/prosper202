@@ -110,10 +110,8 @@ class SyncController
         \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::JOB_FIELDS, 'a sync job', self::NOT_JOB_FIELDS);
         [$source, $target] = $this->resolveProfiles($payload);
         $entity = trim((string)($payload['entity'] ?? 'all'));
-        $this->enforceQueueLimit($source, $target);
 
         $options = $this->resolveSyncOptions($payload);
-        $this->validatePruneToken($source, $target, $options);
         $idempotencyKey = (string)(\Api\V3\RequestContext::header('idempotency-key') ?? '');
         // Read before anything is stored, so a refused value queues nothing,
         // and fingerprinted with the rest, so a key reused with another
@@ -146,6 +144,11 @@ class SyncController
 
         $jobPayload['request_hash'] = $requestHash;
         try {
+            // Asked once the key is this request's: a replay is answered
+            // with the job its key queued, however full the pair's queue is
+            // by then, and does not spend its prune token a second time.
+            $this->enforceQueueLimit($source, $target);
+            $this->validatePruneToken($source, $target, $options);
             // The keys are sealed in the job file and dropped when it ends
             // (SyncProfileKeys); the fingerprint above is of the request as sent.
             $jobPayload['source'] = $this->keys()->seal($source, 'source');
@@ -174,8 +177,11 @@ class SyncController
                 throw $e;
             }
         }
-        $this->store->incrementMetric('jobs_started', 1);
-        $this->store->appendJobEvent((string)$job['job_id'], 'info', 'Job queued', ['entity' => $entity]);
+        $this->noted(
+            (string)$job['job_id'],
+            fn () => $this->store->incrementMetric('jobs_started', 1),
+            fn () => $this->store->appendJobEvent((string)$job['job_id'], 'info', 'Job queued', ['entity' => $entity]),
+        );
 
         return ['_status' => 202] + $response;
     }
@@ -257,11 +263,13 @@ class SyncController
             return ['cancel_requested' => true];
         });
         if ($asked['changed']) {
-            if ($asked['from'] === SyncJobState::Queued) {
-                $this->store->incrementMetric('jobs_cancelled', 1);
-                $this->appendAuditForJob($asked['job']);
-            }
-            $this->store->appendJobEvent($jobId, 'warning', 'Job cancelled by request');
+            $ended = $asked['from'] === SyncJobState::Queued;
+            $this->noted(
+                $jobId,
+                fn () => $ended ? $this->store->incrementMetric('jobs_cancelled', 1) : null,
+                fn () => $ended ? $this->appendAuditForJob($asked['job']) : null,
+                fn () => $this->store->appendJobEvent($jobId, 'warning', 'Job cancelled by request'),
+            );
         }
 
         return ['data' => $this->sanitizeJobForResponse($asked['job'])];
@@ -282,6 +290,25 @@ class SyncController
         }
 
         return $result;
+    }
+
+    /**
+     * What is recorded about a state once it is saved: a counter, the audit
+     * record, an event. One that cannot be written is logged and the others
+     * still are; the operation answers with the state it saved either way
+     * (CLAUDE.md #13).
+     *
+     * @param callable(): mixed ...$notes
+     */
+    private function noted(string $jobId, callable ...$notes): void
+    {
+        foreach ($notes as $note) {
+            try {
+                $note();
+            } catch (\Throwable $e) {
+                SyncFailure::report($e, 'job ' . $jobId . ', after its state was saved');
+            }
+        }
     }
 
     /**
@@ -512,18 +539,22 @@ class SyncController
                         return null;
                     }
 
-                    return ['status' => SyncJobState::Cancelled] + self::keysDropped($stored);
+                    return ['status' => SyncJobState::Cancelled, 'next_run_at' => null] + self::keysDropped($stored);
                 });
                 if ($cancelled['changed']) {
-                    $this->store->appendJobEvent($jobId, 'warning', 'Job cancelled before execution');
-                    $this->store->incrementMetric('jobs_cancelled', 1);
-                    $this->appendAuditForJob($cancelled['job']);
+                    $this->noted(
+                        $jobId,
+                        fn () => $this->store->appendJobEvent($jobId, 'warning', 'Job cancelled before execution'),
+                        fn () => $this->store->incrementMetric('jobs_cancelled', 1),
+                        fn () => $this->appendAuditForJob($cancelled['job']),
+                    );
                 }
 
                 return $cancelled['job'];
             }
-            // Ended or started between the read above and the lock.
-            if (SyncJobState::ofRecord($job) !== SyncJobState::Queued) {
+            // Ended or started between the read above and the lock; or tried
+            // by another run, which failed and left it waiting its next turn.
+            if (SyncJobState::ofRecord($job) !== SyncJobState::Queued || (int)($job['next_run_at'] ?? 0) > time()) {
                 return $job;
             }
 
@@ -637,9 +668,12 @@ class SyncController
                     ] + self::keysDropped($stored);
                 });
                 if ($ended['changed']) {
-                    $this->store->incrementMetric(self::END_METRICS[$ended['job']['status']], 1);
-                    $this->store->appendJobEvent($jobId, 'info', 'Job completed', ['status' => $ended['job']['status']]);
-                    $this->appendAuditForJob($ended['job']);
+                    $this->noted(
+                        $jobId,
+                        fn () => $this->store->incrementMetric(self::END_METRICS[$ended['job']['status']], 1),
+                        fn () => $this->store->appendJobEvent($jobId, 'info', 'Job completed', ['status' => $ended['job']['status']]),
+                        fn () => $this->appendAuditForJob($ended['job']),
+                    );
                 } else {
                     // Taken as lost and ended while this run went on (a host
                     // that cannot see this one's lock): that end stands.
@@ -694,7 +728,7 @@ class SyncController
                 $attempts = (int)($stored['attempts'] ?? 1);
                 $maxAttempts = max(1, (int)($stored['max_attempts'] ?? 3));
                 if ((bool)($stored['cancel_requested'] ?? false)) {
-                    return $fields + ['status' => SyncJobState::Cancelled] + self::keysDropped($stored);
+                    return $fields + ['status' => SyncJobState::Cancelled, 'next_run_at' => null] + self::keysDropped($stored);
                 }
                 if ($retryable && $attempts < $maxAttempts) {
                     // Queued again after a try; or still queued, when the
@@ -706,20 +740,21 @@ class SyncController
 
                 return $fields + ['status' => SyncJobState::Failed, 'next_run_at' => null] + self::keysDropped($stored);
             });
-            if ($stopped['changed']) {
-                $state = SyncJobState::ofStored($stopped['job']['status'], 'Sync job ' . $jobId);
-                if ($state === SyncJobState::Queued) {
-                    $this->store->incrementMetric('jobs_retried', 1);
-                } else {
-                    $this->store->incrementMetric(self::END_METRICS[$state->value], 1);
-                    $this->appendAuditForJob($stopped['job']);
-                }
-            }
-            $this->store->appendJobEvent(
+            $state = SyncJobState::ofStored($stopped['job']['status'], 'Sync job ' . $jobId);
+            $this->noted(
                 $jobId,
-                'error',
-                'Job execution error',
-                ['error' => $error] + ($conflict !== null ? ['conflict' => $conflict] : [])
+                fn () => match (true) {
+                    !$stopped['changed'] => null,
+                    $state === SyncJobState::Queued => $this->store->incrementMetric('jobs_retried', 1),
+                    default => $this->store->incrementMetric(self::END_METRICS[$state->value], 1),
+                },
+                fn () => $stopped['changed'] && $state->isTerminal() ? $this->appendAuditForJob($stopped['job']) : null,
+                fn () => $this->store->appendJobEvent(
+                    $jobId,
+                    'error',
+                    'Job execution error',
+                    ['error' => $error] + ($conflict !== null ? ['conflict' => $conflict] : [])
+                ),
             );
         } finally {
             $releaseLock();
@@ -858,10 +893,13 @@ class SyncController
             return $ended['job'];
         }
         $job = $ended['job'];
-        $this->store->appendJobEvent($jobId, 'error', 'Job run lost', ['error' => $job['error']]);
-        $this->store->incrementMetric(self::END_METRICS[$job['status']], 1);
-        $this->store->incrementMetric('jobs_abandoned', 1);
-        $this->appendAuditForJob($job);
+        $this->noted(
+            $jobId,
+            fn () => $this->store->appendJobEvent($jobId, 'error', 'Job run lost', ['error' => $job['error']]),
+            fn () => $this->store->incrementMetric(self::END_METRICS[$job['status']], 1),
+            fn () => $this->store->incrementMetric('jobs_abandoned', 1),
+            fn () => $this->appendAuditForJob($job),
+        );
 
         return $job;
     }
