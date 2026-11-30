@@ -403,6 +403,7 @@ var mcpDeferredAnswerSources = map[string]string{
 	"ad-campaign":   "AdCampaignsController.php",
 	"spend":         "SpendLedgerController.php",
 	"ppc-account":   "PpcAccountPixelsController.php",
+	"maxx":          "MaxxController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -463,15 +464,18 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,destination_test,ad_connection_list,ad_connection_check,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
-		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete" {
+		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link" {
 		t.Errorf("--deferred lists %s", got)
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ppc_account_pixel_list" {
+	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ppc_account_pixel_list,"+
+		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,ad_connection_list,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
-		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete" {
+		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}
 	for _, name := range names("mcp", "tools") {
@@ -489,7 +493,9 @@ func TestMCPDeferredToolsSayWhenTheyReachOut(t *testing.T) {
 	}
 	for _, tool := range tools {
 		// The test fire, the connection check and every campaign tool make the install call OpenAI.
-		want := tool.Name == "destination_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_")
+		// Every Maxx tool makes the install call Maxx, on Tracking202.
+		want := tool.Name == "destination_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
+			strings.HasPrefix(tool.Name, "maxx_")
 		if tool.Annotations.OpenWorldHint != want {
 			t.Errorf("%s openWorldHint %v, want %v", tool.Name, tool.Annotations.OpenWorldHint, want)
 		}
@@ -511,6 +517,12 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 		// A pause or an activate changes what OpenAI serves at once, and a pixel's
 		// change or removal changes what the account reports: a client should ask first.
 		destructive := map[string]bool{"ad_campaign_pause": true, "ad_campaign_activate": true, "ppc_account_pixel_update": true, "ppc_account_pixel_delete": true}
+		// A Maxx change reaches visitors at once (a publish, a pause, new sections), or ends something for
+		// good (a revoke, an archive, a delete, a rotated postback token): a client should ask first.
+		for _, name := range []string{"maxx_site_rotate_ingest", "maxx_site_revoke", "maxx_experiment_update", "maxx_experiment_set_sections",
+			"maxx_experiment_set_goal", "maxx_experiment_publish", "maxx_experiment_pause", "maxx_experiment_archive", "maxx_experiment_delete"} {
+			destructive[name] = true
+		}
 		if want := destructive[tool.Name]; tool.Annotations.DestructiveHint != want {
 			t.Errorf("%s destructiveHint %v, want %v", tool.Name, tool.Annotations.DestructiveHint, want)
 		}
