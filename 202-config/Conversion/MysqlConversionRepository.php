@@ -439,7 +439,19 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             );
             $this->conn->bind($targetStmt, 'is', [$clickId, $transactionId]);
             $target = $this->conn->fetchOne($targetStmt);
-            if ($target !== null && (int) $target['deleted'] === 0) {
+            // A row below 0 is a correction, not a sale. The same negative
+            // amount sent again found its own first row here and took it
+            // back a second time; it is that row's repeat (tx:<id> below).
+            // A reversal asked for by name has nothing to take back from it.
+            $targetIsCorrection = $target !== null && Amount::toUnits((string) $target['click_payout']) < 0;
+            if ($targetIsCorrection && $wantsReversal && (int) $target['deleted'] === 0) {
+                throw new ReversalException(
+                    'Conversion ' . (int) $target['conv_id'] . ' (transaction id "' . $transactionId . '") on click ' . $clickId
+                    . ' is an amount below 0, not a sale: there is nothing of it to reverse.',
+                    ReversalException::CONFLICT
+                );
+            }
+            if ($target !== null && (int) $target['deleted'] === 0 && !$targetIsCorrection) {
                 $reverses = $target;
             } elseif ($target === null && $wantsReversal && !empty($data['reverses_carried_value'])) {
                 $reverses = $this->carriedValue($ledger, $clickId, $userId);

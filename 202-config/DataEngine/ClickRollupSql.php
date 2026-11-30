@@ -43,6 +43,9 @@ final class ClickRollupSql
     private const CAMPAIGN_JOIN = 'LEFT OUTER JOIN 202_aff_campaigns AS 2ac'
         . ' ON (2c.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2c.user_id)';
 
+    /** What 202_dataengine.payout, a decimal(8,2), holds. */
+    private const PAYOUT_MAX = '999999.99';
+
     /**
      * Insert column => SELECT expression. Order is significant: the INSERT
      * column list and the SELECT list are generated from the same map, so
@@ -96,7 +99,11 @@ final class ClickRollupSql
         'clicks' => '1 AS clicks',
         'click_out' => '2cr.click_out AS click_out',
         'leads' => '2c.click_lead AS leads',
-        'payout' => '2c.click_payout AS payout',
+        // 202_dataengine.payout is decimal(8,2) and a click's value decimal(11,5):
+        // one from 999999.995 rounded past it, and under a strict sql_mode failed
+        // the rollup of every click in its hour. Held at the column's limit, as
+        // the Spy copy is; income below is the figure reports add, and is exact.
+        'payout' => 'GREATEST(LEAST(2c.click_payout, ' . self::PAYOUT_MAX . '), -' . self::PAYOUT_MAX . ') AS payout',
         'income' => 'IF (2c.click_lead>0,2c.click_payout,0) AS income',
         'cost' => '2c.click_cpc AS cost',
     ];

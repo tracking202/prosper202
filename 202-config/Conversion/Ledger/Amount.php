@@ -38,7 +38,8 @@ final class Amount
     public static function toUnits(int|float|string $value): int
     {
         if (is_int($value)) {
-            return $value * self::FACTOR;
+            // Read as its digits: $value * FACTOR is a float from 10^14 up.
+            $value = (string) $value;
         }
         if (is_float($value)) {
             if (!is_finite($value)) {

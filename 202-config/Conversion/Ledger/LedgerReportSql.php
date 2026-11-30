@@ -17,9 +17,9 @@ namespace Prosper202\Conversion\Ledger;
  * superseded_reason" is exactly the calculator's winners. A reversal counts
  * when it is payable and live and its target counts, or its target is a
  * live pre-ledger row while the click's legacy_baseline row counts (rule 4).
- * LedgerReportSqlIntegrationTest runs both over the same rows, written
- * through the real repository in every shape the rules name, and requires
- * the same set.
+ * LedgerMoneyInvariantsIntegrationTest runs both over the same rows, after
+ * every step of generated histories written through the real repository,
+ * and requires the same set.
  *
  * Every report part is one counted row. Clicks, click-throughs, leads and
  * cost belong to the click, not to a conversion, so exactly one part of

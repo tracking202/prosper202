@@ -39,6 +39,9 @@ final class ExchangeRateCache
     public const LEAST_RATE = 0.000001;
     public const GREATEST_RATE = 1000000.0;
 
+    /** convert() is exact up to here, the largest amount a row holds (decimal(11,5)). */
+    private const EXACT_UNITS = 99999999999;
+
     private function __construct()
     {
     }
@@ -98,7 +101,23 @@ final class ExchangeRateCache
      */
     public static function convert(int $units, string $rate): int
     {
-        return (int) round($units * (float) $rate);
+        // Exact for what the rate column and a conversion row hold: the
+        // float product, pre-rounded by round(), came out one unit high
+        // from 100,000.00000 up. Anything wider is past a row's range
+        // either way, and is refused by whoever writes it.
+        $abs = abs($units);
+        if ($abs > self::EXACT_UNITS || preg_match('/^(\d{1,7})(?:\.(\d{1,10}))?$/D', $rate, $m) !== 1) {
+            return (int) round($units * (float) $rate);
+        }
+        $whole = (int) $m[1];
+        $fraction = (int) str_pad($m[2] ?? '', 10, '0');
+        // $abs * $fraction / 10^10 in two halves, each product below 2^63.
+        $high = intdiv($abs, 100000) * $fraction;
+        $rest = ($high % 100000) * 100000 + ($abs % 100000) * $fraction;
+        $result = $abs * $whole + intdiv($high, 100000) + intdiv($rest, 10000000000)
+            + ($rest % 10000000000 >= 5000000000 ? 1 : 0);
+
+        return $units < 0 ? -$result : $result;
     }
 
     /**

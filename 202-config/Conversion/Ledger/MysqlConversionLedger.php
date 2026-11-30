@@ -20,6 +20,16 @@ use Prosper202\Database\Connection;
  */
 final class MysqlConversionLedger
 {
+    /**
+     * 202_clicks_spy.click_payout is DECIMAL(8,2), the Spy view's two
+     * decimals. A value from 999999.995 rounds past what it holds (a strict
+     * sql_mode refused the whole conversion), so the copy is held at its
+     * limit, as CpcUpdate holds the copy of a CPC.
+     */
+    public const SPY_MAX = '999999.99';
+
+    private const SPY_PAYOUT = 'GREATEST(LEAST(CAST(? AS DECIMAL(11,5)), ' . self::SPY_MAX . '), -' . self::SPY_MAX . ')';
+
     public function __construct(private Connection $conn)
     {
     }
@@ -376,7 +386,8 @@ final class MysqlConversionLedger
         foreach (['202_clicks', '202_clicks_spy'] as $table) {
             if ($value->lead) {
                 $stmt = $this->conn->prepareWrite(
-                    'UPDATE ' . $table . ' SET click_lead = 1, click_payout = ? WHERE click_id = ?'
+                    'UPDATE ' . $table . ' SET click_lead = 1, click_payout = '
+                    . ($table === '202_clicks_spy' ? self::SPY_PAYOUT : '?') . ' WHERE click_id = ?'
                 );
                 $this->conn->bind($stmt, 'si', [Amount::fromUnits((int) $value->valueUnits), $clickId]);
             } else {
