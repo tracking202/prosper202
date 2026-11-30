@@ -198,7 +198,17 @@ class AttributionController
             $this->audit($id, 'model_updated', ['fields' => array_keys($payload), 'recompute' => $computes && $changed]);
         });
 
-        return $this->getModel($id);
+        // As in createModel(): the update is committed, so the read after it never answers "not saved".
+        try {
+            return $this->getModel($id);
+        } catch (\Throwable $e) {
+            throw new WriteCommittedException(
+                'attribution model',
+                $e,
+                'Attribution model ' . $id . ' was updated, but the request could not be finished afterwards. '
+                    . 'Read it (GET /attribution/models/' . $id . ') rather than taking the update as not saved.'
+            );
+        }
     }
 
     public function deleteModelPreview(int $id): array
@@ -586,7 +596,16 @@ class AttributionController
             );
         }
 
-        return $this->getExport($id);
+        try {
+            return $this->getExport($id);
+        } catch (\Throwable $e) {
+            throw new WriteCommittedException(
+                'attribution export',
+                $e,
+                'Export ' . $id . ' was queued again, but the request could not be finished afterwards. '
+                    . 'Read it (GET /attribution/exports/' . $id . ') rather than taking the retry as not made.'
+            );
+        }
     }
 
     public function deleteExportPreview(int $id): array

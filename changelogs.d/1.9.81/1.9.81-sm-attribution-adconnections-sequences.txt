@@ -1,0 +1,1 @@
+-- Fixed: PUT /attribution/models/{id} and POST /attribution/exports/{id}/retry answered a plain server error when the read after their committed write failed, so a client could not tell the model was saved or the export queued again. Both now answer WRITE_COMMITTED, as creating a model does: the write stands, read the record rather than sending the request again.
