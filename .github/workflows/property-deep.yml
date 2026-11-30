@@ -1,0 +1,99 @@
+name: Property and fuzz deep run
+
+# Pull requests run each property test at its normal count and each Go fuzz
+# target on its seed inputs only. This run looks further: every property test
+# at 25 times its count on a fresh seed, and every fuzz target exploring new
+# inputs for a minute. A failure prints the seed (P202_PROPERTY_SEED) or
+# uploads the failing fuzz input, either of which replays it locally.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Multiplier for every property test's run count
+        default: '25'
+      fuzztime:
+        description: How long each Go fuzz target explores
+        default: '60s'
+
+permissions:
+  contents: read
+
+jobs:
+  php-properties:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.3'
+          extensions: mysqli, pdo, pdo_mysql, memcached, :memcache, mbstring, curl, zip, dom, xml, gd, zlib
+
+      - name: Install dependencies
+        env:
+          COMPOSER_ALLOW_SUPERUSER: 1
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          composer config -g github-oauth.github.com "${GITHUB_TOKEN}"
+          composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Run the unit suite with every property test multiplied
+        env:
+          P202_PROPERTY_RUNS: ${{ inputs.runs || '25' }}
+        run: vendor/bin/phpunit --configuration phpunit.ci.xml --exclude-group integration --no-coverage
+
+  go-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: go-cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.4'   # matches go-cli/go.mod
+          cache-dependency-path: go-cli/go.sum
+
+      # `go test -fuzz` takes one target in one package, so each is run alone.
+      # Finding none is a failure: a run that fuzzed nothing must not pass.
+      - name: Fuzz every target
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '60s' }}
+        run: |
+          set -euo pipefail
+          found=0
+          failed=0
+          for pkg in $(go list ./...); do
+            targets=$(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true)
+            for target in $targets; do
+              found=$((found + 1))
+              echo "::group::$pkg $target"
+              if ! go test -run '^$' -fuzz "^${target}\$" -fuzztime "$FUZZTIME" "$pkg"; then
+                failed=$((failed + 1))
+                echo "::error::$target in $pkg found a failing input"
+              fi
+              echo "::endgroup::"
+            done
+          done
+          echo "fuzzed $found targets, $failed failed"
+          if [ "$found" -eq 0 ]; then
+            echo "::error::no fuzz target was found"
+            exit 1
+          fi
+          [ "$failed" -eq 0 ]
+
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failing-inputs
+          path: go-cli/**/testdata/fuzz/**
+          if-no-files-found: ignore

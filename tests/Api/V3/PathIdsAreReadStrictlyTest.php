@@ -35,6 +35,8 @@ final class PathIdsAreReadStrictlyTest extends TestCase
         ['#^/apps/\{id\}/installs/\{uuid\}$#', 'uuid', "an Android install's uuid"],
         ['#^/users/\{id\}/api-keys/\{keyId\}$#', 'keyId', 'an API key is a string'],
         ['#^/ad-connections/\{id\}/(campaigns|ad-groups|ads)/\{objectId\}(/|$)#', 'objectId', "an ad platform's own id (cmpn_…), checked by OpenAiAdsCampaigns::objectId() before it reaches a request"],
+        ['#^/maxx/sites/\{siteKey\}(/|$)#', 'siteKey', "a Maxx site's own key (p202_…), checked against MaxxController::SITE_KEY before it reaches a request"],
+        ['#^/maxx/experiments/\{key\}(/|$)#', 'key', "a Maxx experiment's own key (exp_…), checked against MaxxController::EXPERIMENT_KEY before it reaches a request"],
     ];
 
     /**
