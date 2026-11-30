@@ -266,6 +266,8 @@ tags:
     description: Ad platforms (GA4 first) the account's conversions are sent to from this server, a test fire, and each one's delivery log (scopes destinations:read / destinations:write; role permission access_to_setup_section)
   - name: Ad Connections
     description: Ad platform accounts (ChatGPT Ads) reached through their own API with the operator's key, checked and set up from here (scopes ad-connections:read / ad-connections:write; role permission access_to_setup_section)
+  - name: Maxx
+    description: Maxx (the landing page optimizer) sites and experiments, run at Maxx with the install's Prosper202 customer API key (scopes maxx:read / maxx:write; role permission access_to_setup_section). Maxx Starter and up read; Maxx Pro, Scale, Agency and Prosper202 Pro (which includes Maxx Starter) also create, change and publish
   - name: Events
     description: Web events — what a click went on to do, reported by click id and evaluated by its campaign's goals (also `event=` on pixels and postbacks, and `p202.track()` on landing pages)
 
@@ -7159,6 +7161,886 @@ paths:
           $ref: "#/components/responses/UpstreamUnreadable"
         "503":
           $ref: "#/components/responses/UpstreamUnavailable"
+
+  # ─── Maxx ────────────────────────────────────────────────────────────
+
+  /maxx/sites:
+    get:
+      tags: [Maxx]
+      summary: List the account's Maxx sites
+      description: |
+        Each site's key, status, the snippet that goes on its pages and its postback URL template.
+      operationId: listMaxxSites
+      responses:
+        "200":
+          description: Sites
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+    post:
+      tags: [Maxx]
+      summary: Create a Maxx site
+      description: |
+        A site is the domain Maxx tests run on. Answers 201 with the site, its snippet and postback URL template; with `?dry_run=1`, 200 and what would be sent.
+      operationId: createMaxxSite
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: {type: string}
+                primary_domain: {type: string, nullable: true}
+                allowed_origins: {type: array, nullable: true, items: {type: string}}
+      responses:
+        "201":
+          description: The site (or, with dry_run, what would be sent)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/sites/{siteKey}/seen:
+    parameters:
+      - {name: siteKey, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9]{2,8}_[A-Za-z0-9]{8,64}$"}, description: "The Maxx site's key (p202_…)"}
+    get:
+      tags: [Maxx]
+      summary: Whether the site's snippet has been seen
+      description: |
+        When Maxx last heard from the snippet on the site's pages.
+      operationId: getMaxxSiteSeen
+      responses:
+        "200":
+          description: The heartbeat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/sites/{siteKey}/rotate-ingest:
+    parameters:
+      - {name: siteKey, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9]{2,8}_[A-Za-z0-9]{8,64}$"}, description: "The Maxx site's key (p202_…)"}
+    post:
+      tags: [Maxx]
+      summary: Give the site a new postback token
+      description: |
+        The postback URL template changes; the old token stops counting conversions. With `?dry_run=1`, the site as it stands and what would be sent.
+      operationId: rotateMaxxSiteIngest
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      responses:
+        "200":
+          description: The site (or, with dry_run, what would be sent)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/sites/{siteKey}/revoke:
+    parameters:
+      - {name: siteKey, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9]{2,8}_[A-Za-z0-9]{8,64}$"}, description: "The Maxx site's key (p202_…)"}
+    post:
+      tags: [Maxx]
+      summary: Revoke the site
+      description: |
+        Its snippet stops serving tests. Maxx has no un-revoke. With `?dry_run=1`, the site as it stands and what would be sent.
+      operationId: revokeMaxxSite
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      responses:
+        "200":
+          description: The site (or, with dry_run, what would be sent)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/sites/{siteKey}/connect:
+    parameters:
+      - {name: siteKey, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9]{2,8}_[A-Za-z0-9]{8,64}$"}, description: "The Maxx site's key (p202_…)"}
+    post:
+      tags: [Maxx]
+      summary: Connect the site to this install
+      description: |
+        A Tier-0 link so this install's conversions reach Maxx. With `?dry_run=1`, the site as it stands and what would be sent.
+      operationId: connectMaxxSite
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [install_url]
+              properties:
+                install_url: {type: string, description: "This install's address, http(s)://…"}
+      responses:
+        "200":
+          description: The site (or, with dry_run, what would be sent)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments:
+    get:
+      tags: [Maxx]
+      summary: List the account's Maxx experiments
+      description: |
+        Each one's key, name, status, site and version.
+      operationId: listMaxxExperiments
+      responses:
+        "200":
+          description: Experiments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+    post:
+      tags: [Maxx]
+      summary: Create a Maxx experiment
+      description: |
+        A draft on one of the account's sites until it is published. Answers 201; with `?dry_run=1`, 200 and what would be sent.
+      operationId: createMaxxExperiment
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [site_key, name]
+              properties:
+                site_key: {type: string}
+                name: {type: string}
+                url_rules: {type: array, items: {type: object, additionalProperties: true}, description: "The pages the test runs on"}
+                sections: {type: array, items: {type: object, additionalProperties: true}, description: "Each section the test changes, with its variants"}
+                segments: {type: object, nullable: true, additionalProperties: true, description: "Maxx's segments definition; null clears segmentation"}
+                goal: {type: object, nullable: true, additionalProperties: true, description: "What counts as a win ({type: conversion}; payout needs Maxx Pro)"}
+                attribution_window_hours: {type: integer, minimum: 1, description: "Default 168 (a week)"}
+                algorithm: {type: string, enum: [fast, auto, deep, contextual]}
+      responses:
+        "201":
+          description: The experiment, with any warnings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    get:
+      tags: [Maxx]
+      summary: Read a Maxx experiment
+      description: |
+        Its compiled config: `version` (send it as expected_version), url_rules, sections, segments, goal, algorithm, and any on-page editor draft.
+      operationId: getMaxxExperiment
+      responses:
+        "200":
+          description: The experiment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+    patch:
+      tags: [Maxx]
+      summary: Change a Maxx experiment
+      description: |
+        Only the fields sent change. With `?dry_run=1`, the experiment as it stands and what would be sent.
+      operationId: updateMaxxExperiment
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_version]
+              properties:
+                expected_version: {type: integer, minimum: 0, description: "The experiment's version as last read (GET /maxx/experiments/{key} `version`)"}
+                site_key: {type: string}
+                name: {type: string}
+                url_rules: {type: array, items: {type: object, additionalProperties: true}, description: "The pages the test runs on"}
+                sections: {type: array, items: {type: object, additionalProperties: true}, description: "Each section the test changes, with its variants"}
+                segments: {type: object, nullable: true, additionalProperties: true, description: "Maxx's segments definition; null clears segmentation"}
+                goal: {type: object, nullable: true, additionalProperties: true, description: "What counts as a win ({type: conversion}; payout needs Maxx Pro)"}
+                attribution_window_hours: {type: integer, minimum: 1, description: "Default 168 (a week)"}
+                algorithm: {type: string, enum: [fast, auto, deep, contextual]}
+                segments_warm_from: {type: string, nullable: true, description: "An insight's suggestion.warm_from, sent with the matching segments"}
+      responses:
+        "200":
+          description: The experiment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+    delete:
+      tags: [Maxx]
+      summary: Delete a Maxx experiment
+      description: |
+        Drafts and archived experiments only. With `?dry_run=1`, the experiment and what would be sent; nothing is deleted.
+      operationId: deleteMaxxExperiment
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the experiment and answer what would be sent to Maxx; nothing is sent"}
+      responses:
+        "204":
+          description: Deleted
+        "200":
+          description: With dry_run, what would be deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/sections:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    put:
+      tags: [Maxx]
+      summary: Replace a Maxx experiment's sections
+      description: |
+        With `?dry_run=1`, the experiment as it stands and what would be sent.
+      operationId: replaceMaxxExperimentSections
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sections, expected_version]
+              properties:
+                sections: {type: array, items: {type: object, additionalProperties: true}, description: "Each section the test changes, with its variants"}
+                expected_version: {type: integer, minimum: 0, description: "The experiment's version as last read (GET /maxx/experiments/{key} `version`)"}
+      responses:
+        "200":
+          description: The experiment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/goal:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    put:
+      tags: [Maxx]
+      summary: Set a Maxx experiment's goal
+      description: |
+        With `?dry_run=1`, the experiment as it stands and what would be sent.
+      operationId: setMaxxExperimentGoal
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [goal, expected_version]
+              properties:
+                goal: {type: object, additionalProperties: true, description: "What counts as a win ({type: conversion}; payout needs Maxx Pro)"}
+                expected_version: {type: integer, minimum: 0, description: "The experiment's version as last read (GET /maxx/experiments/{key} `version`)"}
+      responses:
+        "200":
+          description: The experiment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/publish:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    post:
+      tags: [Maxx]
+      summary: Publish a Maxx experiment
+      description: |
+        It starts running: visitors start seeing variants. Needs the expected_version, so what is published is what was read. With `?dry_run=1`, the experiment as it stands and what would be sent.
+      operationId: publishMaxxExperiment
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_version]
+              properties:
+                expected_version: {type: integer, minimum: 0, description: "The experiment's version as last read (GET /maxx/experiments/{key} `version`)"}
+      responses:
+        "200":
+          description: The experiment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/pause:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    post:
+      tags: [Maxx]
+      summary: Pause a Maxx experiment
+      description: |
+        Visitors get the control page. Without expected_version the current one is read, since stopping is never stale. With `?dry_run=1`, the experiment as it stands and what would be sent.
+      operationId: pauseMaxxExperiment
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expected_version: {type: integer, minimum: 0, description: "The experiment's version as last read (GET /maxx/experiments/{key} `version`)"}
+      responses:
+        "200":
+          description: The experiment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/archive:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    post:
+      tags: [Maxx]
+      summary: Archive a Maxx experiment
+      description: |
+        It stops for good. Without expected_version the current one is read. With `?dry_run=1`, the experiment as it stands and what would be sent.
+      operationId: archiveMaxxExperiment
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read what it changes and answer what would be sent to Maxx; nothing is sent"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expected_version: {type: integer, minimum: 0, description: "The experiment's version as last read (GET /maxx/experiments/{key} `version`)"}
+      responses:
+        "200":
+          description: The experiment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "500":
+          description: "The change was sent to Maxx but its answer was lost or unusable, so it may have been made (code write_committed): look it up before sending it again"
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/changes:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    get:
+      tags: [Maxx]
+      summary: A Maxx experiment's change feed
+      description: |
+        Who changed what and when, people's edits in the dashboard included, after since_id.
+      operationId: listMaxxExperimentChanges
+      parameters:
+        - {name: since_id, in: query, required: false, schema: {type: integer, minimum: 0}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 500, default: 200}}
+      responses:
+        "200":
+          description: Changes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/stats:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    get:
+      tags: [Maxx]
+      summary: A Maxx experiment's daily results
+      description: |
+        Visitors and conversions by variant, by day.
+      operationId: getMaxxExperimentStats
+      parameters:
+        - {name: days, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 180, default: 30}}
+      responses:
+        "200":
+          description: Daily rollups
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/insights:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    get:
+      tags: [Maxx]
+      summary: Segments Maxx found worth splitting by
+      description: |
+        Segment discovery: each suggestion with its warm_from for PATCH segments_warm_from.
+      operationId: getMaxxExperimentInsights
+      responses:
+        "200":
+          description: Insights
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/live:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    get:
+      tags: [Maxx]
+      summary: Today's live counters for a Maxx experiment
+      description: |
+        From Maxx's edge, cached briefly; `status: unavailable` when they cannot be read.
+      operationId: getMaxxExperimentLive
+      responses:
+        "200":
+          description: Live counters
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/edit-link:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    post:
+      tags: [Maxx]
+      summary: A link to Maxx's on-page editor
+      description: |
+        Opens the experiment's page in the editor, which saves drafts only. The link expires (expires_in seconds).
+      operationId: createMaxxExperimentEditLink
+      responses:
+        "200":
+          description: The editor link
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
 
   # ─── Destinations ────────────────────────────────────────────────────
 

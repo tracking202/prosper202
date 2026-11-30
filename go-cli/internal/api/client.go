@@ -698,6 +698,14 @@ func (c *Client) Patch(path string, body interface{}) ([]byte, error) {
 	return c.do("PATCH", path, nil, body)
 }
 
+// PatchDryRun asks a PATCH whose route previews (`?dry_run=1` on PATCH
+// /maxx/experiments/{key}) what it would change, and changes nothing. Like
+// PutDryRun, a server without the route answers 404, so no capability is
+// asked first; a dry run is a read, so --staged never stamps it.
+func (c *Client) PatchDryRun(path string, body interface{}) ([]byte, error) {
+	return c.do("PATCH", path, map[string]string{"dry_run": "1"}, body)
+}
+
 func (c *Client) Delete(path string) error {
 	_, err := c.do("DELETE", path, nil, nil)
 	return err

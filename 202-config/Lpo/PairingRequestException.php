@@ -24,6 +24,9 @@ final class PairingRequestException extends RuntimeException
      * @param ?int $httpStatus response status for KIND_HTTP, null otherwise
      * @param ?string $serverMessage a human-readable error the SaaS sent in
      *        its JSON body ({"error": ...} / {"message": ...}), if any
+     * @param bool $mayHaveArrived KIND_TRANSPORT only: the connection was made
+     *        and the request had started to go out before the failure (a read
+     *        timeout, a dropped connection), so the SaaS may have acted on it
      */
     public function __construct(
         string $detail,
@@ -31,8 +34,18 @@ final class PairingRequestException extends RuntimeException
         private readonly string $url,
         private readonly ?int $httpStatus = null,
         private readonly ?string $serverMessage = null,
+        private readonly bool $mayHaveArrived = false,
     ) {
         parent::__construct($detail);
+    }
+
+    /**
+     * Whether the SaaS may have received the request: a write that failed
+     * this way may have been made, so sending it again could make it twice.
+     */
+    public function mayHaveArrived(): bool
+    {
+        return $this->mayHaveArrived;
     }
 
     /**
