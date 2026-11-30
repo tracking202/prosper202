@@ -75,6 +75,7 @@ carry before choosing a recipe, and tell the user what is missing.
 | traffic-source variable `ad_id` | a variable with parameter `ad_id` and placeholder `{adgroupid}` | `ad_group.id` (spend, section 4) |
 | `c1` | a variable with parameter `c1` and placeholder `{campaignid}` | `campaign.id` |
 | `c2` | parameter `c2`, placeholder `{adgroupid}` | `ad_group.id` |
+| `c3` | parameter `c3`, placeholder `{creative}` | `ad_group_ad.ad.id` |
 | keyword (`t202kw`) | parameter `t202kw`, placeholder `{keyword}` | `ad_group_criterion.keyword.text` |
 
 - How to read it: `click_get` on a recent click of the account shows its
@@ -92,6 +93,10 @@ carry before choosing a recipe, and tell the user what is missing.
   by, with each UTC hour. Google reports hours for an ad group but not for
   an ad, so for Google `ad_id` carries the ad group id, not the ad's
   (`{creative}`), and an hour's spend is shared by that ad group's clicks.
+  A breakdown by ad (`c3`, or `text_ad` where each Google ad has its own
+  tracker) still works, and its cost is each ad's clicks' share of their ad
+  group's hours: an estimate, not Google's cost for the ad, which Google
+  gives only by day (`ad_group_ad` with `segments.date`).
 - Get Links gives a landing-page tracker a Google Ads final URL and a
   parallel-tracking template (`pt.php`, ending in `&lpurl={lpurl}`); the
   template carries the variables too. Parallel tracking needs auto-tagging.
