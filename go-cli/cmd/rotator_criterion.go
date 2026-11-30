@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"net/netip"
 	"regexp"
 	"strings"
 )
@@ -19,18 +20,27 @@ const criterionEveryone = "ALL"
 func criterionValues(stored string) []string {
 	values := []string{}
 	for _, v := range strings.Split(stored, ",") {
-		if v = strings.TrimSpace(v); v != "" {
+		if v = criterionTrim(v); v != "" {
 			values = append(values, v)
 		}
 	}
 	return values
 }
 
+// criterionTrim is PHP's trim(), which is what the redirects trim a value
+// with: space, tab, newline, carriage return, vertical tab and NUL.
+// strings.TrimSpace also takes a form feed and the Unicode spaces (a pasted
+// no-break space), which the redirects keep on the value, so `rotator test`
+// read "ALL" + no-break space as every visitor where the redirects read no one.
+func criterionTrim(value string) string {
+	return strings.Trim(value, " \t\n\r\v\x00")
+}
+
 // criterionMatchesEveryone is whether a criterion with these values matches
 // every visitor: one of them is ALL, in any case, whatever the statement.
 func criterionMatchesEveryone(values []string) bool {
 	for _, v := range values {
-		if strings.EqualFold(strings.TrimSpace(v), criterionEveryone) {
+		if strings.EqualFold(criterionTrim(v), criterionEveryone) {
 			return true
 		}
 	}
@@ -47,6 +57,51 @@ func criterionNormalize(stored string) string {
 		}
 	}
 	return strings.Join(values, ",")
+}
+
+// criterionCompared is a value as two installs' rules are compared
+// (Criterion::compared()): by what the redirects read, so a row stored as
+// typed ("us", "Mobile", "2001:DB8::1") and the same rule as the other
+// install's writer stores it are one. A country that names its code is its
+// code, a device is in lower case, an address is in one spelling; a value
+// holding ALL is as criterionNormalize leaves it.
+func criterionCompared(criterionType, stored string) string {
+	values := criterionValues(stored)
+	if criterionMatchesEveryone(values) {
+		return criterionNormalize(stored)
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		switch criterionType {
+		case "country":
+			if code, ok := criterionCountryCode(v); ok {
+				v = code
+			}
+		case "device":
+			v = asciiLower(v)
+		case "ip":
+			// As the server reads one (FILTER_VALIDATE_IP): no zone.
+			if addr, err := netip.ParseAddr(v); err == nil && addr.Zone() == "" {
+				v = addr.String()
+			}
+		}
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// asciiLower is PHP's strtolower(): A to Z only, as the redirects compare a device.
+func asciiLower(value string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, value)
 }
 
 // criterionCountryPattern is a country value that names a country by its

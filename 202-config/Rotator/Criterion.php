@@ -172,6 +172,32 @@ final class Criterion
         return implode(',', array_values(array_unique($values)));
     }
 
+    /**
+     * A value as two installs' rules are compared (SyncEngine and `p202
+     * diff`, whose Go twin holds to tests/fixtures/rotator-criterion-values.json):
+     * by what the redirects read, so a row stored as typed (`us`, `Mobile`,
+     * `2001:DB8::1`) and the same rule as stored() writes it on the other
+     * install are one. A country that names its code is its code, a device
+     * is in lower case, an address is canonical; a value holding ALL is as
+     * normalize() leaves it. A country named without its code is compared
+     * as typed: the redirects match it to nobody.
+     */
+    public static function compared(string $type, string $value): string
+    {
+        $values = self::values($value);
+        if (self::matchesEveryone($values)) {
+            return self::normalize($value);
+        }
+        $values = match ($type) {
+            'country' => array_map(static fn (string $v): string => self::countryCode($v) ?? $v, $values),
+            'device' => array_map(strtolower(...), $values),
+            'ip' => array_map(static fn (string $v): string => IpCriterion::canonical($v) ?? $v, $values),
+            default => $values,
+        };
+
+        return implode(',', array_values(array_unique($values)));
+    }
+
     /** One country value as stored: Name(CC) when it names a country without its code in brackets. */
     private static function storedCountry(string $value): string
     {

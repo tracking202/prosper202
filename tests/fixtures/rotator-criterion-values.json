@@ -13,7 +13,12 @@
     {"stored": " , ", "values": [], "everyone": false, "normalized": "", "writer": "the API as sent"},
     {"stored": "ALLEN(US)", "values": ["ALLEN(US)"], "everyone": false, "normalized": "ALLEN(US)", "writer": "a value that begins with ALL is not ALL"},
     {"stored": "Mall", "values": ["Mall"], "everyone": false, "normalized": "Mall", "writer": "nor is one that contains it"},
-    {"stored": "mobile,tablet", "values": ["mobile", "tablet"], "everyone": false, "normalized": "mobile,tablet", "writer": "the page"}
+    {"stored": "mobile,tablet", "values": ["mobile", "tablet"], "everyone": false, "normalized": "mobile,tablet", "writer": "the page"},
+    {"stored": "\u00a0ALL", "values": ["\u00a0ALL"], "everyone": false, "normalized": "\u00a0ALL", "writer": "a pasted no-break space stays on the value: the redirects trim as PHP's trim() does (space, tab, newline, carriage return, vertical tab, NUL), so this is not ALL"},
+    {"stored": "ALL\f", "values": ["ALL\f"], "everyone": false, "normalized": "ALL\f", "writer": "nor is a form feed trimmed"},
+    {"stored": "\u2003ALL", "values": ["\u2003ALL"], "everyone": false, "normalized": "\u2003ALL", "writer": "nor any other Unicode space"},
+    {"stored": "\u0000ALL\u000b", "values": ["ALL"], "everyone": true, "normalized": "ALL", "writer": "NUL and vertical tab are trimmed"},
+    {"stored": " \u00a0 , US", "values": ["\u00a0", "US"], "everyone": false, "normalized": "\u00a0,US", "writer": "a value that is only a no-break space is a value"}
   ],
   "countries_about": "A country criterion against one visitor, from Germany (GeoIP: country Germany, country_code DE): CriterionMatcher::criterion() in the PHP tree (tests/Rotator/CountryCriterionValuesTest.php), rotatorDestination() in go-cli (p202 rotator test; go-cli/cmd/verify_test.go).",
   "countries_visitor": {"country": "Germany", "country_code": "DE"},
@@ -41,5 +46,29 @@
     {"stored": "Germany(DE)", "statement": "", "matches": false, "why": "nor does no statement"},
     {"stored": "France(FR)", "statement": "IS_NOT", "matches": false, "why": "statements are read as written"},
     {"stored": "ALL", "statement": "isnt", "matches": true, "why": "ALL matches every visitor whatever the statement"}
+  ],
+  "compared_about": "Two values of one criterion type as two installs' rules are compared (Criterion::compared() in SyncEngine's plan, criterionCompared() in p202 diff): same is whether they read as one value, which is whether the redirects read them alike.",
+  "compared": [
+    {"type": "country", "a": "us", "b": "United States(US)", "same": true, "why": "a bare code and the Name(CC) the writers store name one country"},
+    {"type": "country", "a": "US, de", "b": "United States(US),Germany(DE)", "same": true, "why": "each value by its code"},
+    {"type": "country", "a": "USA(US)", "b": "US", "same": true, "why": "whatever name stands before the code"},
+    {"type": "country", "a": "us,US", "b": "US", "same": true, "why": "a country listed twice is listed once"},
+    {"type": "country", "a": "all", "b": "ALL", "same": true, "why": "every visitor in any case"},
+    {"type": "country", "a": "US", "b": "CA", "same": false, "why": "two countries"},
+    {"type": "country", "a": "Germany", "b": "Germany(DE)", "same": false, "why": "a country named without its code is compared as typed: the redirects match it to nobody"},
+    {"type": "country", "a": "\u00a0us", "b": "US", "same": false, "why": "a no-break space is part of the value, which then names no code"},
+    {"type": "device", "a": "Mobile", "b": "mobile", "same": true, "why": "a device is compared in any case"},
+    {"type": "device", "a": "MOBILE , Tablet", "b": "mobile,tablet", "same": true, "why": "each value"},
+    {"type": "device", "a": "\u00c9cran", "b": "\u00e9cran", "same": false, "why": "only A to Z fold, as strcasecmp() folds them"},
+    {"type": "ip", "a": "2001:DB8::77", "b": "2001:db8:0:0::77", "same": true, "why": "one address however it is spelled"},
+    {"type": "ip", "a": " 203.0.113.5 ,2001:db8::1", "b": "203.0.113.5,2001:DB8:0::1", "same": true, "why": "each address of a list"},
+    {"type": "ip", "a": "::2:3", "b": "0:0:0:0:0:0:2:3", "same": true, "why": "an address the two trees spell differently is still one address in each"},
+    {"type": "ip", "a": "fe80::1%eth0", "b": "fe80::1", "same": false, "why": "an address with a zone is no address to the redirects"},
+    {"type": "ip", "a": "FE80::1%eth0", "b": "fe80::1%eth0", "same": false, "why": "and is compared as typed, as any value that is no address is"},
+    {"type": "ip", "a": "::ffff:1.2.3.4", "b": "1.2.3.4", "same": false, "why": "an IPv4-mapped address is not the IPv4 address"},
+    {"type": "ip", "a": "1.2.3.4", "b": "1.2.3.5", "same": false, "why": "two addresses"},
+    {"type": "c1", "a": "a , b", "b": "a,b", "same": true, "why": "values are trimmed"},
+    {"type": "c1", "a": "A", "b": "a", "same": false, "why": "a c1 value is compared as written"},
+    {"type": "browser", "a": "Chrome", "b": "chrome", "same": false, "why": "so is a browser"}
   ]
 }

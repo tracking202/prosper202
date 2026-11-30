@@ -31,6 +31,7 @@ on:
       - 'tests/fixtures/summary-totals/**'
       - '202-config/Database/Tables/MiscTables.php'
       - 'tests/fixtures/rotator-criterion-values.json'
+      - 'tests/fixtures/sync-diff-cases.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
   pull_request:
     paths:
@@ -53,6 +54,7 @@ on:
       - 'tests/fixtures/summary-totals/**'
       - '202-config/Database/Tables/MiscTables.php'
       - 'tests/fixtures/rotator-criterion-values.json'
+      - 'tests/fixtures/sync-diff-cases.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
 
 # A new push to a pull request cancels that PR's older run, which no longer

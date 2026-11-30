@@ -92,7 +92,8 @@ final class IpCriterion
         return $ips['value'] === '' ? 'An IP address rule needs at least one address.' : null;
     }
 
-    private static function canonical(string $value): ?string
+    /** One address in the form both sides are compared in, or null when it is none. */
+    public static function canonical(string $value): ?string
     {
         $value = trim($value);
         if ($value === '' || filter_var($value, FILTER_VALIDATE_IP) === false) {

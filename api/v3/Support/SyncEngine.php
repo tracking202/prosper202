@@ -9,6 +9,7 @@ use Api\V3\Exception\SyncException;
 use Api\V3\Exception\SyncRecordException;
 use Api\V3\Exception\ValidationException;
 use Prosper202\Http\HttpUrlPrefix;
+use Prosper202\Rotator\Criterion;
 
 class SyncEngine
 {
@@ -974,7 +975,9 @@ class SyncEngine
             foreach ($rule['redirects'] as $r) {
                 $redirect = [
                     'redirect_url' => $r['redirect_url'] ?? '',
-                    'weight' => $r['weight'] ?? 100,
+                    // A destination stored with no weight takes no share of a split
+                    // (getSplitTestValue()); sent as 100, the API's default, it took most of it.
+                    'weight' => $this->scalarString($r['weight'] ?? null) === '' ? 0 : $r['weight'],
                     'name' => $r['name'] ?? '',
                     'redirect_campaign' => 0,
                     'redirect_lp' => 0,
@@ -1463,6 +1466,14 @@ class SyncEngine
         return 'id:' . $rawId;
     }
 
+    /**
+     * A redirector's rules as two installs' are compared: in the order the
+     * redirects try them, which is part of what the set says (RuleOrder), so
+     * the same rules tried in another order are a difference. Each rule is
+     * compared by what the redirects do with it: active or not (status 1; a
+     * NULL status is inactive, and the sync writes it as 0), and its
+     * criteria and destinations whatever order they are listed in.
+     */
     private function normalizeRulesForComparison(mixed $rawRules, array $lookups): array
     {
         if (!is_array($rawRules) || count($rawRules) === 0) {
@@ -1477,21 +1488,11 @@ class SyncEngine
             $normalized[] = [
                 'rule_name' => $this->scalarString($rule['rule_name'] ?? null),
                 'splittest' => $this->scalarString($rule['splittest'] ?? null),
-                'status' => $this->scalarString($rule['status'] ?? null),
+                'status' => $this->scalarString($rule['status'] ?? null) === '1' ? '1' : '0',
                 'criteria' => $this->normalizeRuleCriteria($rule['criteria'] ?? []),
                 'redirects' => $this->normalizeRuleRedirects($rule['redirects'] ?? [], $lookups),
             ];
         }
-
-        usort($normalized, function (array $left, array $right): int {
-            $a = $this->scalarString($left['rule_name'])
-                . '|' . $this->scalarString($left['status'])
-                . '|' . $this->scalarString($left['splittest']);
-            $b = $this->scalarString($right['rule_name'])
-                . '|' . $this->scalarString($right['status'])
-                . '|' . $this->scalarString($right['splittest']);
-            return $a <=> $b;
-        });
 
         return $normalized;
     }
@@ -1508,24 +1509,16 @@ class SyncEngine
             if (!is_array($criterion)) {
                 continue;
             }
+            $type = $this->scalarString($criterion['type'] ?? null);
             $normalized[] = [
-                'type' => $this->scalarString($criterion['type'] ?? null),
+                'type' => $type,
                 'statement' => $this->scalarString($criterion['statement'] ?? null),
-                'value' => $this->scalarString($criterion['value'] ?? null),
+                // As the redirects read it: the target stores a value in its own form.
+                'value' => Criterion::compared($type, $this->scalarString($criterion['value'] ?? null)),
             ];
         }
 
-        usort($normalized, function (array $left, array $right): int {
-            $a = $this->scalarString($left['type'])
-                . '|' . $this->scalarString($left['statement'])
-                . '|' . $this->scalarString($left['value']);
-            $b = $this->scalarString($right['type'])
-                . '|' . $this->scalarString($right['statement'])
-                . '|' . $this->scalarString($right['value']);
-            return $a <=> $b;
-        });
-
-        return $normalized;
+        return self::inOneOrder($normalized);
     }
 
     private function normalizeRuleRedirects(mixed $rawRedirects, array $lookups): array
@@ -1543,22 +1536,35 @@ class SyncEngine
                 'redirect_url' => $this->scalarString($redirect['redirect_url'] ?? null),
                 'redirect_campaign' => $this->remapForeignKey($redirect, 'redirect_campaign', $lookups['campaigns']['by_id'] ?? []),
                 'redirect_lp' => $this->remapForeignKey($redirect, 'redirect_lp', $lookups['landing_pages']['by_id'] ?? []),
-                'weight' => $this->scalarString($redirect['weight'] ?? null),
+                'weight' => self::comparedWeight($this->scalarString($redirect['weight'] ?? null)),
                 'name' => $this->scalarString($redirect['name'] ?? null),
             ];
         }
 
-        usort($normalized, function (array $left, array $right): int {
-            $a = $this->scalarString($left['name'])
-                . '|' . $this->scalarString($left['weight'])
-                . '|' . $this->scalarString($left['redirect_url']);
-            $b = $this->scalarString($right['name'])
-                . '|' . $this->scalarString($right['weight'])
-                . '|' . $this->scalarString($right['redirect_url']);
-            return $a <=> $b;
-        });
+        return self::inOneOrder($normalized);
+    }
 
-        return $normalized;
+    /** A destination's weight as compared: none is 0, which is the share the redirects give it and what the sync sends. */
+    private static function comparedWeight(string $weight): string
+    {
+        return $weight === '' ? '0' : $weight;
+    }
+
+    /**
+     * Entries whose order means nothing, in one order whatever order they
+     * were listed in: by every field. A key of some fields left two entries
+     * that differ in another in the order listed, and the same entries
+     * listed in another order compared as changed.
+     *
+     * @param list<array<string, string>> $entries
+     * @return list<array<string, string>>
+     */
+    private static function inOneOrder(array $entries): array
+    {
+        $key = static fn (array $entry): string => json_encode(array_values($entry), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        usort($entries, static fn (array $left, array $right): int => strcmp($key($left), $key($right)));
+
+        return $entries;
     }
 
     /** @param array<string, array<string, array<string, string>>> $lookups */
@@ -1739,8 +1745,11 @@ class SyncEngine
         $this->sortRecursive($left);
         $this->sortRecursive($right);
 
-        return json_encode($left, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
-            === json_encode($right, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $leftJson = json_encode($left, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $rightJson = json_encode($right, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        // Two records that cannot be encoded are both false, which is not "equal" (CLAUDE.md #1).
+        return $leftJson !== false && $rightJson !== false && $leftJson === $rightJson;
     }
 
     /** @param array<string, mixed> $row */
@@ -1777,15 +1786,12 @@ class SyncEngine
 
         $out = [];
         foreach ($sorted as $key) {
-            $left = $a[$key] ?? null;
-            $right = $b[$key] ?? null;
-            if (is_array($left) || is_array($right)) {
-                if (!$this->comparableEqual(['value' => $left], ['value' => $right])) {
-                    $out[] = $key;
-                }
-                continue;
-            }
-            if ($this->scalarString($left) !== $this->scalarString($right)) {
+            // As comparableEqual() compares the records: a field read another
+            // way (NULL and '' as one) left a changed record naming no field.
+            if (
+                array_key_exists($key, $a) !== array_key_exists($key, $b)
+                || !$this->comparableEqual(['value' => $a[$key] ?? null], ['value' => $b[$key] ?? null])
+            ) {
                 $out[] = $key;
             }
         }

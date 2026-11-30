@@ -454,36 +454,30 @@ func normalizeComparableRecord(entity string, row map[string]interface{}, lookup
 	return out
 }
 
+// normalizeRulesForComparison is a redirector's rules as two installs' are
+// compared (SyncEngine::normalizeRulesForComparison()): in the order the
+// redirects try them, which is part of what the set says, so the same rules
+// tried in another order are a difference. A rule is active with status 1
+// and inactive otherwise (a NULL status is, and a sync writes it as 0).
 func normalizeRulesForComparison(rawRules interface{}, lookups entityLookups) []interface{} {
 	rulesSlice := toInterfaceSlice(rawRules)
-	if len(rulesSlice) == 0 {
-		return []interface{}{}
-	}
-
-	normalized := make([]map[string]interface{}, 0, len(rulesSlice))
+	out := make([]interface{}, 0, len(rulesSlice))
 	for _, item := range rulesSlice {
 		rule, ok := item.(map[string]interface{})
 		if !ok {
 			continue
 		}
-		normalized = append(normalized, map[string]interface{}{
+		status := "0"
+		if scalarString(rule["status"]) == "1" {
+			status = "1"
+		}
+		out = append(out, map[string]interface{}{
 			"rule_name": scalarString(rule["rule_name"]),
 			"splittest": scalarString(rule["splittest"]),
-			"status":    scalarString(rule["status"]),
+			"status":    status,
 			"criteria":  normalizeCriteria(rule["criteria"]),
 			"redirects": normalizeRedirects(rule["redirects"], lookups),
 		})
-	}
-
-	sort.SliceStable(normalized, func(i, j int) bool {
-		left := scalarString(normalized[i]["rule_name"]) + "|" + scalarString(normalized[i]["status"]) + "|" + scalarString(normalized[i]["splittest"])
-		right := scalarString(normalized[j]["rule_name"]) + "|" + scalarString(normalized[j]["status"]) + "|" + scalarString(normalized[j]["splittest"])
-		return left < right
-	})
-
-	out := make([]interface{}, len(normalized))
-	for i, rule := range normalized {
-		out[i] = rule
 	}
 	return out
 }
@@ -501,25 +495,15 @@ func normalizeCriteria(raw interface{}) []interface{} {
 		if !ok {
 			continue
 		}
+		criterionType := scalarString(criterion["type"])
 		result = append(result, map[string]interface{}{
-			"type":      scalarString(criterion["type"]),
+			"type":      criterionType,
 			"statement": scalarString(criterion["statement"]),
-			// As the redirects read it: "all" on one install is "ALL" on the other.
-			"value": criterionNormalize(scalarString(criterion["value"])),
+			// As the redirects read it: "all" or "us" on one install is "ALL" or "United States(US)" on the other.
+			"value": criterionCompared(criterionType, criterionStoredValue(criterion["value"])),
 		})
 	}
-
-	sort.SliceStable(result, func(i, j int) bool {
-		left := scalarString(result[i]["type"]) + "|" + scalarString(result[i]["statement"]) + "|" + scalarString(result[i]["value"])
-		right := scalarString(result[j]["type"]) + "|" + scalarString(result[j]["statement"]) + "|" + scalarString(result[j]["value"])
-		return left < right
-	})
-
-	out := make([]interface{}, len(result))
-	for i, criterion := range result {
-		out[i] = criterion
-	}
-	return out
+	return inOneOrder(result, "type", "statement", "value")
 }
 
 func normalizeRedirects(raw interface{}, lookups entityLookups) []interface{} {
@@ -538,20 +522,52 @@ func normalizeRedirects(raw interface{}, lookups entityLookups) []interface{} {
 			"redirect_url":      scalarString(redirect["redirect_url"]),
 			"redirect_campaign": remapForeignKeyValue(redirect["redirect_campaign"], lookups.campaigns),
 			"redirect_lp":       remapForeignKeyValue(redirect["redirect_lp"], lookups.landingPages),
-			"weight":            scalarString(redirect["weight"]),
+			"weight":            comparedWeight(scalarString(redirect["weight"])),
 			"name":              scalarString(redirect["name"]),
 		})
 	}
+	return inOneOrder(result, "name", "weight", "redirect_url", "redirect_campaign", "redirect_lp")
+}
 
-	sort.SliceStable(result, func(i, j int) bool {
-		left := scalarString(result[i]["name"]) + "|" + scalarString(result[i]["weight"]) + "|" + scalarString(result[i]["redirect_url"])
-		right := scalarString(result[j]["name"]) + "|" + scalarString(result[j]["weight"]) + "|" + scalarString(result[j]["redirect_url"])
-		return left < right
-	})
+// criterionStoredValue is a criterion's value as the install answered it. A
+// string is left as it is for criterionValues to trim as the redirects do:
+// scalarString trims the Unicode spaces too, which they keep.
+func criterionStoredValue(raw interface{}) string {
+	if value, ok := raw.(string); ok {
+		return value
+	}
+	return scalarString(raw)
+}
 
-	out := make([]interface{}, len(result))
-	for i, redirect := range result {
-		out[i] = redirect
+// comparedWeight is a destination's weight as compared: none is 0, which is
+// the share the redirects give it and what a sync sends.
+func comparedWeight(weight string) string {
+	if weight == "" {
+		return "0"
+	}
+	return weight
+}
+
+// inOneOrder is entries whose order means nothing, in one order whatever
+// order they were listed in: by every field (fields names them all). A key
+// of some fields left two entries that differ in another in the order
+// listed, and the same entries listed in another order compared as changed.
+func inOneOrder(entries []map[string]interface{}, fields ...string) []interface{} {
+	key := func(entry map[string]interface{}) string {
+		// Each field with its length before it, so no two entries share a key.
+		var key strings.Builder
+		for _, field := range fields {
+			value := scalarString(entry[field])
+			key.WriteString(strconv.Itoa(len(value)))
+			key.WriteByte(':')
+			key.WriteString(value)
+		}
+		return key.String()
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return key(entries[i]) < key(entries[j]) })
+	out := make([]interface{}, len(entries))
+	for i, entry := range entries {
+		out[i] = entry
 	}
 	return out
 }

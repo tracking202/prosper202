@@ -855,32 +855,41 @@ class RotatorsController
         if (!$typed) {
             return null;
         }
+        $value = implode(',', $values);
         // ALL matches every visitor whatever the type, so the type's own form
         // is not asked of a value holding it: an IP criterion of ALL, which
         // the redirects read as every visitor, was refused as no address.
-        if (Criterion::matchesEveryone($values)) {
-            return $stated ? ['type' => $type, 'statement' => $statement, 'value' => implode(',', $values)] : null;
-        }
-        $value = implode(',', $values);
-        // An IP criterion is a list of single addresses, stored in canonical
-        // form; one that is not an address (a typo, a range) would never
-        // match, so it is refused by name.
-        if ($type === 'ip') {
-            $refused = IpCriterion::refusal($value);
-            if ($refused !== null) {
-                $refuse('An IP criterion lists single addresses', ["$at.value" => $refused]);
+        if (!Criterion::matchesEveryone($values)) {
+            // An IP criterion is a list of single addresses, stored in canonical
+            // form; one that is not an address (a typo, a range) would never
+            // match, so it is refused by name.
+            if ($type === 'ip') {
+                $refused = IpCriterion::refusal($value);
+                if ($refused !== null) {
+                    $refuse('An IP criterion lists single addresses', ["$at.value" => $refused]);
+                    return null;
+                }
+                $value = IpCriterion::normalize($value)['value'];
+            } elseif (($refused = Criterion::refusal($type, $value)) !== null) {
+                // An IP range or a fixed set's value that would never match.
+                $refuse('A ' . $type . ' criterion cannot hold this value', ["$at.value" => $refused]);
                 return null;
             }
-            $value = IpCriterion::normalize($value)['value'];
-        } elseif (($refused = Criterion::refusal($type, $value)) !== null) {
-            // An IP range or a fixed set's value that would never match.
-            $refuse('A ' . $type . ' criterion cannot hold this value', ["$at.value" => $refused]);
+            // A country typed as a code or a name is stored as Name(CC), a
+            // device in lower case, an address in canonical form: the forms
+            // the redirects have always matched.
+            $value = Criterion::stored($type, $value);
+        }
+        // The column is TEXT, and the value is measured as stored (a list of
+        // country codes grows into names). Under the pages' empty sql_mode a
+        // longer value was cut there, mid-value, and the save answered as stored.
+        if (strlen($value) > self::CRITERION_VALUE_BYTES) {
+            $refuse('A criterion value is too long', ["$at.value" => 'At most ' . self::CRITERION_VALUE_BYTES
+                . ' bytes as stored, which is what a rule keeps; split the list over more rules']);
             return null;
         }
 
-        // A country typed as a code or a name is stored as Name(CC), a
-        // device in lower case: the forms the redirects have always matched.
-        return $stated ? ['type' => $type, 'statement' => $statement, 'value' => Criterion::stored($type, $value)] : null;
+        return $stated ? ['type' => $type, 'statement' => $statement, 'value' => $value] : null;
     }
 
     /**
@@ -1046,6 +1055,9 @@ class RotatorsController
     /** The most rules a set takes, and criteria or destinations a rule. */
     private const MAX_RULES = 200;
     private const MAX_ENTRIES = 100;
+
+    /** What 202_rotator_rules_criteria.value (TEXT) keeps, in bytes. */
+    private const CRITERION_VALUE_BYTES = 65535;
 
     /**
      * Replace the redirector's rule set with the one sent, in one
