@@ -138,9 +138,10 @@ there is nothing to join and no Google quota is spent.
 - Google: `search` on `customer` (or `campaign` for per campaign), fields
   `segments.date`, `segments.conversion_action_name`,
   `metrics.conversions`, `metrics.conversions_value`.
-- `segments.conversion_action_name` limits what else can be selected; check
-  the combination with `get_resource_metadata` first, and drop the segment
-  for a plain total.
+- `segments.conversion_action_name` can be selected on `customer` and
+  `campaign` with `segments.date` and the conversion metrics, but not with
+  `metrics.cost_micros` or `metrics.clicks`: ask for cost in its own query.
+  Drop the segment for a plain total.
 - Expected differences, before calling one a fault: Prosper202 reports a
   conversion on its click's day, and so does `metrics.conversions` with
   `segments.date`; `metrics.conversions_by_conversion_date` dates it by the
