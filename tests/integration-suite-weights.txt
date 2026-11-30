@@ -14,3 +14,6 @@
 43 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "(dense|sparse)
 42 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "medium|::testChangesAfterTheRollupWasSummedAreReadExactlyUntilItIsSummedAgain$
 41 tests/Attribution/RollupMatchesFullComputationTest.php *
+30 tests/Api/V3/AccountIsolationServedIntegrationTest.php
+10 tests/Api/V3/UserManagementLadderIntegrationTest.php
+8 tests/Auth/SignInThrottleCountsEveryNameIntegrationTest.php

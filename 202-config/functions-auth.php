@@ -1137,6 +1137,28 @@ class AUTH
         if (_mysqli_query($sql) === false) {
             return;
         }
+        // The key is this sign-in's only while the user is where the sign-in
+        // read them: a new password, a switch-off or a removal committed
+        // since deleted the user's keys before this one was stored.
+        try {
+            $current = self::signInIsAtTheUsersGeneration($mysql['user_id']);
+        } catch (\RuntimeException $e) {
+            error_log('remember-me: ' . $e->getMessage());
+            $current = false;
+        }
+        if (!$current) {
+            try {
+                \Prosper202\User\RememberMeKeys::revokeOne(
+                    new \Prosper202\Database\Connection($db),
+                    (int) $_SESSION['user_own_id'],
+                    $auth_key
+                );
+            } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+                // Its cookie is never sent, so the row signs nobody in.
+                error_log('remember-me: ' . $e->getMessage());
+            }
+            return;
+        }
         try {
             $secret = self::get_user_secret_key($_SESSION['user_own_id']);
         } catch (\RuntimeException $e) {
@@ -1160,6 +1182,28 @@ class AUTH
             'httponly' => true,
             'samesite' => 'Lax',
         ]);
+    }
+
+    /**
+     * Whether the user may act and is at the session generation this
+     * session began at, read now. A locking read: it waits for a change that
+     * is still open and answers what that change committed, so a key stored
+     * before the read is either seen by the change's delete or refused here.
+     * A read that fails throws.
+     */
+    private static function signInIsAtTheUsersGeneration(string $escapedUserId): bool
+    {
+        $sql = 'SELECT user_session_generation FROM 202_users WHERE user_id = "' . $escapedUserId
+            . '" AND user_deleted = 0 AND user_active = 1 LOCK IN SHARE MODE';
+        $result = _mysqli_query($sql);
+        if (!$result instanceof mysqli_result) {
+            throw new \RuntimeException('Reading the session generation of user ' . (int) $escapedUserId
+                . ' failed (logged by _mysqli_query())');
+        }
+        $row = $result->fetch_assoc();
+        $generation = is_array($row) ? ($row['user_session_generation'] ?? null) : null;
+
+        return is_numeric($generation) && (int) $generation === self::sessionGeneration();
     }
 
     /**

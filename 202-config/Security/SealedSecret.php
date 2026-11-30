@@ -44,7 +44,7 @@ final class SealedSecret
     public static function open(string $sealed, #[\SensitiveParameter] string $key, string $aad, string $notCiphertext, string $doesNotOpen): string
     {
         $raw = str_starts_with($sealed, 'v1.') ? base64_decode(substr($sealed, 3), true) : false;
-        if ($raw === false || strlen($raw) < 29) {
+        if ($raw === false || strlen($raw) < 28) {
             throw new \RuntimeException($notCiphertext);
         }
         $plaintext = openssl_decrypt(substr($raw, 28), self::CIPHER, $key, OPENSSL_RAW_DATA, substr($raw, 0, 12), substr($raw, 12, 16), $aad);
