@@ -990,7 +990,8 @@ ORDER BY 2st.ppc_network_id, name,
 
         // Thrown, not exit(): the cron job logs it and runs its other jobs.
         $db = self::$db;
-        $delayed_result = $db->query("SELECT * FROM 202_dirty_hours where processed != 1");
+        // deleted = 1: a row a pass took and did not finish, which is rolled up again.
+        $delayed_result = $db->query("SELECT * FROM 202_dirty_hours where processed != 1 OR deleted = 1");
         if ($delayed_result === false) {
             throw new QueryException(self::failedStep($db, 'read of the dirty hours'));
         }
@@ -1006,17 +1007,23 @@ ORDER BY 2st.ppc_network_id, name,
                 $snippet .= " AND 2ac.aff_campaign_id =" . $value('aff_campaign_id');
             }
 
+            // Taken before the rollup reads a click, and removed after it only
+            // while still taken: a writer that queues the same range again
+            // in between arms the row (deleted = 0), and it stays for the
+            // next run, since its change may be one the rollup did not read.
+            // Marked done by id after the rollup, such a mark was deleted
+            // with the pass's own.
+            if (!$db->query("UPDATE 202_dirty_hours SET deleted = 1 WHERE id=" . $delayed_row['id'])) {
+                throw new QueryException(self::failedStep($db, 'take of dirty hour ' . (int) $delayed_row['id']));
+            }
+
+            // A rollup that fails leaves the row taken, for the next run.
             $this->getSummary($value('click_time_from'), $value('click_time_to'), $snippet);
 
-            // Left unmarked, the hour is rolled up again next run.
-            if (!$db->query("UPDATE 202_dirty_hours set processed='1', deleted='1' where id=" . $delayed_row['id'])) {
-                throw new QueryException(self::failedStep($db, 'mark of dirty hour ' . (int) $delayed_row['id']));
+            if (!$db->query("DELETE FROM 202_dirty_hours WHERE id=" . $delayed_row['id'] . " AND deleted = 1")) {
+                throw new QueryException(self::failedStep($db, 'removal of dirty hour ' . (int) $delayed_row['id']));
             }
             flush();
-        }
-
-        if (!$db->query("DELETE FROM 202_dirty_hours where deleted=1")) {
-            throw new QueryException(self::failedStep($db, 'cleanup of the dirty hours'));
         }
     }
 

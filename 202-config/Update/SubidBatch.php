@@ -836,7 +836,12 @@ final class SubidBatch
 
     private function markDirtyHours(int $userId, int $networkId, int $campaignId, int $from): void
     {
-        $dirty = $this->conn->prepareWrite('INSERT IGNORE INTO 202_dirty_hours SET ppc_account_id = 0, aff_campaign_id = ?, aff_network_id = ?, landing_page_id = 0, user_id = ?, click_time_from = ?, click_time_to = ?');
+        $dirty = $this->conn->prepareWrite(
+            'INSERT INTO 202_dirty_hours SET ppc_account_id = 0, aff_campaign_id = ?, aff_network_id = ?, landing_page_id = 0,'
+            . ' user_id = ?, click_time_from = ?, click_time_to = ?'
+            // A row already there is armed again, as every writer of the queue arms it.
+            . ' ON DUPLICATE KEY UPDATE processed = 0, deleted = 0'
+        );
         $this->conn->bind($dirty, 'iiiii', [$campaignId, $networkId, $userId, $from, time()]);
         $this->conn->executeUpdate($dirty);
     }

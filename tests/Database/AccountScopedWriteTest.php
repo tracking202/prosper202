@@ -376,7 +376,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
         '202-config/class-dataengine.php' => [
             'no user_id tie | 202_dirty_hours | id = {$delayed_row[\'id\']}' => 'the data engine\'s (cron) own queue and job rows',
-            'no user_id tie | 202_dirty_hours | deleted = 1' => 'the data engine\'s (cron) own queue and job rows',
+            'no user_id tie | 202_dirty_hours | id = {$delayed_row[\'id\']} AND deleted = 1' => 'the data engine\'s (cron) own queue and job rows',
             'owned through its parent | 202_dataengine_job | time_from = \'{$from}\' AND time_to = \'{$to}\'' => 'the data engine\'s (cron) own queue and job rows',
             'owned through its parent | 202_dataengine_job | time_from = \'{$from}\' AND time_to = \'{$to}\' #2' => 'the data engine\'s (cron) own queue and job rows',
             'owned through its parent | 202_dataengine_job | time_from = \'{$from}\' AND time_to = \'{$to}\' #3' => 'the data engine\'s (cron) own queue and job rows',

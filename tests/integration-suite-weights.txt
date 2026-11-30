@@ -14,3 +14,4 @@
 43 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "(dense|sparse)
 42 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "medium|::testChangesAfterTheRollupWasSummedAreReadExactlyUntilItIsSummedAgain$
 41 tests/Attribution/RollupMatchesFullComputationTest.php *
+12 tests/Attribution/RollupPlanCoversTheRangeIntegrationTest.php

@@ -123,3 +123,6 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Adaptive manual click deletion](tools--resources/adaptive-click-deletion.md)
 - [Common Network SubID Parameters](tools--resources/999-common-network-subid-parameters.md)
 
+### Invariants
+
+- [Derived data](invariants/rollup.md) — what the click rollup, attribution credits and rollup, and the v3 report queries rely on, and how each rule was proved or tested
