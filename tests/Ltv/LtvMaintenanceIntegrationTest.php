@@ -484,6 +484,23 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertSame(LtvMaintenance::DAILY_JOBS, $report['jobs']);
     }
 
+    /** SEQB-LTV-13: a delivery whose webhook is gone can never be sent; the purge removes it and no other. */
+    public function testThePurgeRemovesDeliveriesWhoseWebhookIsGone(): void
+    {
+        self::q('INSERT INTO 202_ltv_webhooks SET webhook_id = 71, user_id = ' . self::USER . ", webhook_url = 'https://hooks.example/a', webhook_secret = 's', subscribed_events = '', status = 'active', created_at = 1, updated_at = 1");
+        foreach ([[71, self::USER], [72, self::USER], [71, self::USER + 1]] as $i => [$webhook, $user]) {
+            self::q('INSERT INTO 202_ltv_webhook_deliveries SET delivery_id = ' . (900 + $i) . ", webhook_id = $webhook, user_id = $user, event_name = 'revenue.recorded',"
+                . " payload = '{}', status = 'pending', attempts = 0, next_attempt_at = 1, created_at = 1, updated_at = 1");
+        }
+
+        $report = self::maintain([LtvMaintenance::PURGE]);
+
+        self::assertSame(2, $report['orphan_deliveries'], LtvMaintenance::summary($report));
+        self::assertSame([['delivery_id' => '900']], self::$db->query('SELECT delivery_id FROM 202_ltv_webhook_deliveries ORDER BY delivery_id')->fetch_all(MYSQLI_ASSOC),
+            'the one whose webhook (of its own account) exists is kept; another account\'s webhook of the same id is not its');
+        self::assertSame(0, self::maintain([LtvMaintenance::PURGE])['orphan_deliveries'], 'and a second run finds none');
+    }
+
     public function testAJobNotOnTheListIsRefusedBeforeAnythingRuns(): void
     {
         $s = self::subscription(self::customer(), 'active', time() - 10 * self::DAY);

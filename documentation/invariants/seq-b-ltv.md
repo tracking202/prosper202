@@ -46,10 +46,11 @@ those cuts.
 | SEQB-LTV-10 | A revival answers what it did (`revived`, `requeued`, `attempts_reset`, `held` are the rows it changed) and writes only that webhook's deliveries: with requeue, a failed one queued within seven days is pending, untried and due at its queueing, and a pending one's attempts start again; without, every pending one is failed, held. An active webhook, another account's, or none: nothing is written. | `reviveLocked()` | PROVED-EXHAUSTIVE (WEXH); TESTED (WSEQ) | WSEQ `apply()` revive |
 | SEQB-LTV-11 | An event is queued once for each of the account's webhooks that is active or dead and takes the event, for no other, and the count answered is the rows added. | `enqueueFor()`, `subscribers()` | PROVED-EXHAUSTIVE (WEXH); TESTED (WSEQ) | WSEQ `apply()` enqueue |
 | SEQB-LTV-12 | A delivery is not POSTed to a webhook that is dead when the POST begins. | The comment of `enqueue()`: "A dead webhook's delivery is held by the dispatcher rather than sent" | COUNTEREXAMPLE, fixed. TESTED after the fix (WSEQ asks the webhook's status as each POST begins) | See "Counterexamples". WSEQ "was POSTed to a webhook that was dead when the POST began" |
-| SEQB-LTV-13 | Every delivery's webhook exists. | `duePending()` joins the webhook: a delivery without one is read by no run | COUNTEREXAMPLE, not fixed | See "Counterexamples" |
+| SEQB-LTV-13 | Every delivery's webhook exists. | `duePending()` joins the webhook: a delivery without one is read by no run | COUNTEREXAMPLE, fixed. PROVED-MODEL after the fix (an enqueue against a webhook's delete, every schedule); the purge of rows already stored is TESTED | See "Counterexamples". SCHED `testAnEventQueuedAcrossAWebhooksDelete` (asserts no schedule leaves one); `LtvMaintenanceIntegrationTest::testThePurgeRemovesDeliveriesWhoseWebhookIsGone` |
 | SEQB-LTV-14 | Of two runs at once without the dispatcher's lock, exactly one POSTs a delivery (the claim decides), the delivery ends as that POST did, and the other run answers for nothing. | `claimDelivery()` | PROVED-MODEL (4 answer pairs × a first and a last attempt) | SCHED `testExactlyOneOfTwoRunsPostsADelivery` |
 | SEQB-LTV-15 | Of two runs under the dispatcher's lock, one runs at a time: the one that finds it held does nothing and answers null. | `WebhookDispatcher::runExclusive()` | PROVED-MODEL | SCHED `testOfTwoRunsUnderTheLockOneRunsAtATime` |
 | SEQB-LTV-16 | A revival changes deliveries only between runs: under a run it is refused (`LtvConflictException`) with nothing changed, or it ran wholly before or after. | `WebhookDispatcher::betweenRuns()` | PROVED-MODEL (2 answers × requeue or not) | SCHED `testAWebhookRevivedUnderARun` |
+| SEQB-LTV-28 | A run records an attempt only under its own claim: once a later run has claimed the delivery (the first claim lapsed), the first run's record, hold and failure write nothing. | `recordAttempt()`, `holdDelivery()` | COUNTEREXAMPLE, fixed (a schema change). PROVED-MODEL after the fix: two runs five minutes apart, 4 answer pairs, every schedule; the attempts counted are exactly those of runs that held their claim when they recorded, and the delivery is delivered exactly when such a run was answered so | SCHED `testARunWhoseClaimLapsedNeverTakesBackWhatALaterRunRecorded` |
 
 ## Subscriptions
 
@@ -111,39 +112,49 @@ as failed and asks `holdDelivery()` for their later deliveries too;
 a wrong guess sends as before. Found by WSEQ; planting the old condition
 fails both of its sequence tests.
 
-### SEQB-LTV-13, not fixed: an event queued while its webhook is deleted leaves a delivery with no webhook
+### SEQB-LTV-13, fixed: an event queued while its webhook was deleted left a delivery with no webhook
 
-`enqueue()` reads the account's subscribed webhooks and then inserts a
-delivery for each; `delete()` deletes the webhook's deliveries and then the
-webhook, in two statements and no transaction. Every schedule of the two was
-run against the real code (each step is named by the statement it stopped
-before): in 6 of the 10 a pending delivery is left for a webhook that no
-longer exists, wherever the insert falls after the deliveries were deleted:
+`enqueue()` read the account's subscribed webhooks and then inserted a
+delivery for each; `delete()` deleted the webhook's deliveries and then the
+webhook. In 6 of the 10 schedules of the two a pending delivery was left for
+a webhook that no longer existed; no run reads it and no page lists it.
 
-```
-enqueue reads the webhooks | delete deletes the deliveries | delete deletes the webhook | enqueue inserts
-   => queued 1; webhooks 0, deliveries [{"status":"pending","attempts":"0"}], POSTs by the next run 0
-```
+Fix (owner, 2026-12-01): each insert selects its row from the webhook
+(`INSERT … SELECT … FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ?
+AND status IN ('active', 'dead')`, `enqueueFor()` and `enqueueEach()`), which
+share-locks the webhook row, and `delete()` deletes the webhook first: an
+insert after the webhook's delete queues nothing, and one before it is
+removed by the delete's second statement. `removeOrphanDeliveries()` in the
+maintenance PURGE removes rows already stored (and any a process stopped
+between the delete's two statements leaves). The answer of an enqueue is the
+rows it inserted. `testAnEventQueuedAcrossAWebhooksDelete` failed on the old
+code (6 orphans) and asserts none now; `LtvStatusWritesTest` reads an
+`INSERT … SELECT` select list as a tuple, with two planted shapes.
 
-The delivery is read by no run (`duePending()` joins its webhook), so it is
-never sent; `expireUnsent()` marks it failed, expired, after seven days, and
-the row stays. It belongs to no webhook the settings page lists, so no count
-shows it. The cost is one inert row for each event queued in that window.
-`testAnEventQueuedAcrossAWebhooksDelete` counts the schedules that leave one
-and fails when there are none, and holds that the next run neither POSTs the
-row nor fails on it.
+### SEQB-LTV-28, fixed: a run whose claim lapsed recorded over a later run's attempt
 
-Not fixed: closing it means the insert asking for the webhook in its own
-statement and the delete removing the webhook before its deliveries, or a
-lock both take. That changes what the two statements lock on the event path
-(CLAUDE.md #36), which is the owner's to weigh against a row that harms nothing.
+`claimDelivery()` held a delivery for 300 seconds by its due time, and
+`recordAttempt()` wrote by `delivery_id` and `status = 'pending'` only. A run
+whose request outlived the claim recorded its answer after a later run had
+claimed and tried the delivery: the failure was counted twice, and at the
+fifth attempt a webhook was marked dead one attempt early. Executed with the
+explorer before the fix (`[a:write a:post a:write b:write b:post a:end
+b:write b:end]`, both runs failing: 6 attempts counted for 5 held claims).
+
+Fix: `claimDelivery()` writes a random token (`claim_token`) and returns it;
+`recordAttempt()` and `holdDelivery()` name it in their WHERE and clear it,
+so a run that lost its claim writes nothing (a late success is logged, and
+the receiver deduplicates by the message id). The design is the destination
+deliveries' (SEQB-DD-17). Schema: `202_ltv_webhook_deliveries.claim_token
+BIGINT UNSIGNED NULL` after `attempts`, in `LtvTables::ltvWebhookDeliveries()`
+and reconciled by the 1.9.81 rung; stored rows get NULL.
+`LtvDeliveryClaimTokenUpgradeIntegrationTest` upgrades a 1.9.80 table with
+rows (edge values included), compares `information_schema.COLUMNS` and
+`STATISTICS` with a fresh install, and runs the rung twice.
 
 ## Decisions for the owner
 
-1. SEQB-LTV-13: is an inert delivery row for a deleted webhook worth a
-   locking read on the event path, or should a cleanup (the maintenance run)
-   remove deliveries whose webhook is gone?
-2. A run's report counts `delivered` or `failed` for a POST whose outcome
+1. A run's report counts `delivered` or `failed` for a POST whose outcome
    could not be recorded because the row had been moved meanwhile (it logs
    the delivery). Under the dispatcher's lock only a webhook's delete or an
    expiry can do that; the count is then of POSTs made, not of rows written.
@@ -183,3 +194,6 @@ the named test failed.
 | a sweep's cancel not dated | SSEQ; SEXH |
 | a cancel that changes a canceled subscription | SSEQ |
 | a sweep that cancels before the cancel window is over | SSEQ; SEXH |
+| the old enqueue and delete (the webhook's deliveries deleted first, inserts not asking for the webhook) | SCHED `testAnEventQueuedAcrossAWebhooksDelete` (6 orphans) |
+| `recordAttempt()` not held to the claim's token (the old code) | SCHED `testARunWhoseClaimLapsedNeverTakesBackWhatALaterRunRecorded` (3 answer pairs) |
+| the 1.9.81 rung without `ltvWebhookDeliveries()` | `LtvDeliveryClaimTokenUpgradeIntegrationTest` |

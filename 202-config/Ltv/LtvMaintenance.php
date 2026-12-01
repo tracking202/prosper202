@@ -40,7 +40,8 @@ use Prosper202\Database\Connection;
  * - TRANSITIONS: each account's next-offer transition counts rebuilt from the
  *   ledger, and recommendation conversions stamped.
  * - COMPANIES: customers with a company string and no company attached.
- * - PURGE: personalization tokens past their replay window.
+ * - PURGE: personalization tokens past their replay window, and webhook
+ *   deliveries whose webhook was deleted (none can be sent).
  *
  * 202-cronjobs/index.php runs the sweep in its hourly tier (HOURLY_SECONDS)
  * and the rest in its daily one (DAILY_SECONDS); 202-cronjobs/ltv_maintenance.php
@@ -56,7 +57,7 @@ use Prosper202\Database\Connection;
  *     jobs: list<string>, past_due: int, canceled: int, lapsed_trials: int, lapsed_pauses: int,
  *     swept_customers: int, announced: int, unannounced: int,
  *     reconciled: int, checked: int, full: bool, transitions: int, recommendation_conversions: int,
- *     companies_linked: int, company_strings: int, tokens_purged: int,
+ *     companies_linked: int, company_strings: int, tokens_purged: int, orphan_deliveries: int,
  *     more: list<string>, failed: array<string, string>
  * }
  */
@@ -211,6 +212,7 @@ final class LtvMaintenance
             'companies_linked' => 0,
             'company_strings' => 0,
             'tokens_purged' => 0,
+            'orphan_deliveries' => 0,
             'more' => [],
             'failed' => [],
         ];
@@ -621,6 +623,15 @@ final class LtvMaintenance
             $purged = $tokens->purgeExpired($now, self::PURGE_BATCH);
             $report['tokens_purged'] += $purged;
         } while ($purged === self::PURGE_BATCH);
+        $webhooks = new MysqlWebhookRepository($this->conn);
+        do {
+            if ($this->outOfTime()) {
+                return false;
+            }
+            $this->batches++;
+            $removed = $webhooks->removeOrphanDeliveries(self::PURGE_BATCH);
+            $report['orphan_deliveries'] += $removed;
+        } while ($removed === self::PURGE_BATCH);
 
         return true;
     }
@@ -664,7 +675,8 @@ final class LtvMaintenance
                 . (int) $report['company_strings'] . ' names converged';
         }
         if (in_array(self::PURGE, $jobs, true)) {
-            $parts[] = 'personalization ' . (int) $report['tokens_purged'] . ' expired tokens removed';
+            $parts[] = 'personalization ' . (int) $report['tokens_purged'] . ' expired tokens removed, '
+                . (int) $report['orphan_deliveries'] . ' webhook deliveries of deleted webhooks removed';
         }
         $line = implode('; ', $parts);
         $more = $report['more'];
@@ -688,7 +700,7 @@ final class LtvMaintenance
     public static function didWork(array $report): bool
     {
         $changed = ['past_due', 'canceled', 'swept_customers', 'reconciled', 'companies_linked', 'company_strings',
-            'tokens_purged'];
+            'tokens_purged', 'orphan_deliveries'];
         foreach ($changed as $count) {
             if ($report[$count] > 0) {
                 return true;

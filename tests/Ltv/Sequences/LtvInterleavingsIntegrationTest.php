@@ -223,10 +223,33 @@ final class LtvInterleavingsIntegrationTest extends TestCase
                 $delivery = array_values($state['deliveries'])[0];
                 $posts = array_column($world['posts'], 'answer');
                 self::assertContains(count($posts), [1, 2]);
-                self::assertLessThanOrEqual(MysqlWebhookRepository::MAX_ATTEMPTS - 2 + count($posts), $delivery['attempts'], 'more attempts counted than POSTs made');
-                if (in_array('S', $posts, true)) {
-                    self::assertSame('delivered', $delivery['status'], 'the receiver took it, in ' . implode(' ', $trace));
+                // A run's writes are its claim and then its record. A run whose claim another run took
+                // before it recorded has lost it, and writes nothing (CLAUDE.md #13: the row is the later run's).
+                // A seam is named before its statement: the nth write runs in the run's segment after that label.
+                $write = static function (string $run, int $n) use ($trace): ?int {
+                    $label = array_keys($trace, $run . ':write', true)[$n - 1] ?? null;
+                    if ($label === null) {
+                        return null;
+                    }
+                    foreach ($trace as $i => $step) {
+                        if ($i > $label && str_starts_with($step, $run . ':')) {
+                            return $i;
+                        }
+                    }
+
+                    return null;
+                };
+                $held = [];
+                foreach ($world['posts'] as $post) {
+                    $other = $post['run'] === 'a' ? 'b' : 'a';
+                    $retaken = in_array($other, array_column($world['posts'], 'run'), true) ? $write($other, 1) : null;
+                    if ($retaken === null || $retaken < $write($post['run'], 1) || $retaken > $write($post['run'], 2)) {
+                        $held[] = $post['answer'];
+                    }
                 }
+                self::assertSame(MysqlWebhookRepository::MAX_ATTEMPTS - 2 + count($held), $delivery['attempts'],
+                    'the attempts counted are those of runs that held their claim when they recorded, in ' . implode(' ', $trace));
+                self::assertSame(in_array('S', $held, true), $delivery['status'] === 'delivered', 'delivered exactly when a run that held its claim was answered so, in ' . implode(' ', $trace));
                 self::assertSame($delivery['status'] === 'failed' ? 'dead' : 'active', $state['hooks'][$world['hook']], 'dead exactly when a failure spent the last attempt, in ' . implode(' ', $trace));
             },
             4,
@@ -293,10 +316,9 @@ final class LtvInterleavingsIntegrationTest extends TestCase
     }
 
     /**
-     * An event queued while its webhook is deleted. A delivery whose
-     * webhook is gone is read by no run (SEQB-LTV-13, catalogued): this
-     * counts the schedules that leave one, and holds that the next run
-     * neither POSTs it nor fails on it.
+     * An event queued while its webhook is deleted: in no schedule is a
+     * delivery left without its webhook (SEQB-LTV-13), and the next run
+     * POSTs nothing.
      */
     public function testAnEventQueuedAcrossAWebhooksDelete(): void
     {
@@ -327,8 +349,8 @@ final class LtvInterleavingsIntegrationTest extends TestCase
             }
         );
 
-        self::assertGreaterThanOrEqual(6, $out['schedules']);
-        self::assertGreaterThan(0, $orphans, 'SEQB-LTV-13 as catalogued: when this is 0 a delivery is no longer queued for a webhook deleted meanwhile, and "every delivery has its webhook" can be asserted');
+        self::assertGreaterThanOrEqual(3, $out['schedules']);
+        self::assertSame(0, $orphans, 'a delivery was left for a webhook deleted meanwhile (SEQB-LTV-13)');
     }
 
     /**

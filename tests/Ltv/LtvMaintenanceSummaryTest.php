@@ -32,6 +32,7 @@ final class LtvMaintenanceSummaryTest extends TestCase
             'companies_linked' => 0,
             'company_strings' => 0,
             'tokens_purged' => 0,
+            'orphan_deliveries' => 0,
             'more' => [],
             'failed' => [],
         ];
@@ -74,7 +75,7 @@ final class LtvMaintenanceSummaryTest extends TestCase
         self::assertSame(
             'rollups 1 of 9 customers corrected (active in 48 hours); offer transitions 0 pairs, 0 recommendation'
                 . ' conversions stamped; companies 0 customers attached, 0 names converged; personalization 0'
-                . ' expired tokens removed; out of time, next run: companies, purge; FAILED: transitions',
+                . ' expired tokens removed, 0 webhook deliveries of deleted webhooks removed; out of time, next run: companies, purge; FAILED: transitions',
             LtvMaintenance::summary(self::report([
                 'jobs' => LtvMaintenance::DAILY_JOBS, 'reconciled' => 1, 'checked' => 9,
                 'more' => [LtvMaintenance::COMPANIES, LtvMaintenance::PURGE],
@@ -87,6 +88,7 @@ final class LtvMaintenanceSummaryTest extends TestCase
     {
         self::assertFalse(LtvMaintenance::didWork(self::report(['checked' => 40])));
         self::assertTrue(LtvMaintenance::didWork(self::report(['canceled' => 1])));
+        self::assertTrue(LtvMaintenance::didWork(self::report(['orphan_deliveries' => 1])));
         self::assertTrue(LtvMaintenance::didWork(self::report(['more' => [LtvMaintenance::SWEEP]])));
         self::assertTrue(LtvMaintenance::didWork(self::report(['failed' => [LtvMaintenance::SWEEP => 'x']])));
     }

@@ -410,11 +410,16 @@ final class LtvDatabaseIntegrationTest extends TestCase
         $repo = new \Prosper202\Ltv\MysqlWebhookRepository(self::$conn);
 
         // First worker wins the claim; an overlapping worker must lose it.
-        self::assertTrue($repo->claimDelivery($deliveryId, 1700000100));
-        self::assertFalse($repo->claimDelivery($deliveryId, 1700000100), 'second claim within the window must lose');
+        $first = $repo->claimDelivery($deliveryId, 1700000100);
+        self::assertNotNull($first);
+        self::assertNull($repo->claimDelivery($deliveryId, 1700000100), 'second claim within the window must lose');
 
-        // After the claim window lapses (crashed worker), it is claimable again.
-        self::assertTrue($repo->claimDelivery($deliveryId, 1700000100 + 301));
+        // After the claim window lapses (crashed worker), it is claimable again, under another token.
+        $second = $repo->claimDelivery($deliveryId, 1700000100 + 301);
+        self::assertNotNull($second);
+        self::assertNotSame($first, $second);
+        self::assertFalse($repo->recordAttempt($deliveryId, 1, $first, true, 200, 'ok'), 'the lapsed claim writes nothing');
+        self::assertTrue($repo->recordAttempt($deliveryId, 1, $second, true, 200, 'ok'));
     }
 
     public function testNegativePayoutConversionLedgersAsAdjustment(): void

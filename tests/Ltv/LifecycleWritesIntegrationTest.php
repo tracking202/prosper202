@@ -136,6 +136,15 @@ final class LifecycleWritesIntegrationTest extends TestCase
             . ' WHERE delivery_id = ' . $id);
     }
 
+    /** A dispatcher's claim of a due delivery, at now. */
+    private static function claim(int $deliveryId): int
+    {
+        $claim = self::webhooks()->claimDelivery($deliveryId, time());
+        self::assertNotNull($claim, 'the delivery was due and claimed');
+
+        return $claim;
+    }
+
     private static function webhookStatus(int $id): ?string
     {
         return self::row('SELECT status FROM 202_ltv_webhooks WHERE webhook_id = ' . $id)['status'];
@@ -144,9 +153,11 @@ final class LifecycleWritesIntegrationTest extends TestCase
     public function testAFailureRecordedLateDoesNotTakeADeliveredDeliveryBack(): void
     {
         [$webhookId, $deliveryId] = self::queued();
-        self::webhooks()->recordAttempt($deliveryId, $webhookId, true, 200, 'ok');
+        $lapsed = self::claim($deliveryId);
+        self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = 0 WHERE delivery_id = ' . $deliveryId);
+        self::assertTrue(self::webhooks()->recordAttempt($deliveryId, $webhookId, self::claim($deliveryId), true, 200, 'ok'));
         // A run whose claim lapsed while another delivered it, recording its own timeout.
-        self::webhooks()->recordAttempt($deliveryId, $webhookId, false, null, 'curl: timed out');
+        self::assertFalse(self::webhooks()->recordAttempt($deliveryId, $webhookId, $lapsed, false, null, 'curl: timed out'));
 
         self::assertSame(
             ['status' => 'delivered', 'attempts' => '1', 'last_response_body' => 'ok'],
@@ -158,11 +169,12 @@ final class LifecycleWritesIntegrationTest extends TestCase
     public function testAFailureRecordedLateOnAnExpiredDeliveryNeitherRequeuesItNorKillsItsWebhook(): void
     {
         [$webhookId, $deliveryId] = self::queued();
+        $claim = self::claim($deliveryId);
         self::q('UPDATE 202_ltv_webhook_deliveries SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1)
-            . ', created_at = ' . (time() - 8 * 86400) . ' WHERE delivery_id = ' . $deliveryId);
+            . ', next_attempt_at = 0, created_at = ' . (time() - 8 * 86400) . ' WHERE delivery_id = ' . $deliveryId);
         self::assertSame(1, self::webhooks()->expireUnsent(time(), time() - 7 * 86400, WebhookDispatcher::EXPIRED_REASON, 10));
 
-        self::webhooks()->recordAttempt($deliveryId, $webhookId, false, 500, 'late');
+        self::assertFalse(self::webhooks()->recordAttempt($deliveryId, $webhookId, $claim, false, 500, 'late'));
 
         self::assertSame(
             [
@@ -179,9 +191,10 @@ final class LifecycleWritesIntegrationTest extends TestCase
     {
         [$webhookId, $deliveryId] = self::queued();
         self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE webhook_id = " . $webhookId);
-        self::assertTrue(self::webhooks()->holdDelivery($deliveryId, time()));
+        $claim = self::claim($deliveryId);
+        self::assertTrue(self::webhooks()->holdDelivery($deliveryId, time(), $claim));
 
-        self::webhooks()->recordAttempt($deliveryId, $webhookId, true, 200, 'ok');
+        self::assertFalse(self::webhooks()->recordAttempt($deliveryId, $webhookId, $claim, true, 200, 'ok'));
 
         self::assertSame('failed', self::delivery($deliveryId)['status']);
         self::assertSame(MysqlWebhookRepository::HELD_REASON, self::delivery($deliveryId)['last_response_body']);
@@ -190,10 +203,14 @@ final class LifecycleWritesIntegrationTest extends TestCase
     public function testAnAttemptRecordedOnAPendingDeliverySaysItWasRecorded(): void
     {
         [$webhookId, $deliveryId] = self::queued();
-        self::assertTrue(self::webhooks()->recordAttempt($deliveryId, $webhookId, false, 500, 'no'));
+        $first = self::claim($deliveryId);
+        self::assertTrue(self::webhooks()->recordAttempt($deliveryId, $webhookId, $first, false, 500, 'no'));
         self::assertSame(['status' => 'pending', 'attempts' => '1', 'last_response_body' => 'no'], self::delivery($deliveryId));
-        self::assertTrue(self::webhooks()->recordAttempt($deliveryId, $webhookId, true, 200, 'ok'));
-        self::assertFalse(self::webhooks()->recordAttempt($deliveryId, $webhookId, true, 200, 'again'));
+        self::assertFalse(self::webhooks()->recordAttempt($deliveryId, $webhookId, $first, true, 200, 'twice'), 'an attempt is recorded once under its claim');
+        self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = 0 WHERE delivery_id = ' . $deliveryId);
+        $second = self::claim($deliveryId);
+        self::assertTrue(self::webhooks()->recordAttempt($deliveryId, $webhookId, $second, true, 200, 'ok'));
+        self::assertFalse(self::webhooks()->recordAttempt($deliveryId, $webhookId, $second, true, 200, 'again'));
         self::assertSame(['status' => 'delivered', 'attempts' => '2', 'last_response_body' => 'ok'], self::delivery($deliveryId));
     }
 
@@ -202,7 +219,7 @@ final class LifecycleWritesIntegrationTest extends TestCase
         [$webhookId, $deliveryId] = self::queued();
         self::q('UPDATE 202_ltv_webhook_deliveries SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1)
             . ' WHERE delivery_id = ' . $deliveryId);
-        self::webhooks()->recordAttempt($deliveryId, $webhookId, false, 500, 'no');
+        self::webhooks()->recordAttempt($deliveryId, $webhookId, self::claim($deliveryId), false, 500, 'no');
 
         self::assertSame('failed', self::delivery($deliveryId)['status']);
         self::assertSame('dead', self::webhookStatus($webhookId));
@@ -221,7 +238,9 @@ final class LifecycleWritesIntegrationTest extends TestCase
                 self::conn(),
                 time() + 30,
                 static function (array $delivery) use ($webhookId): array {
-                    self::webhooks()->recordAttempt((int) $delivery['delivery_id'], $webhookId, true, 200, 'ok');
+                    // The claim lapses and another run claims and delivers it.
+                    self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = 0 WHERE delivery_id = ' . (int) $delivery['delivery_id']);
+                    self::webhooks()->recordAttempt((int) $delivery['delivery_id'], $webhookId, self::claim((int) $delivery['delivery_id']), true, 200, 'ok');
 
                     return [false, null, 'curl: timed out'];
                 }

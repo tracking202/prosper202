@@ -174,12 +174,13 @@ final class AccountViewsTest extends TestCase
 
         // The fake reports 0 affected rows — the lost-claim case — so the
         // dispatcher must be told NOT to post this delivery.
-        self::assertFalse($repo->claimDelivery(9, 1700000000));
+        self::assertNull($repo->claimDelivery(9, 1700000000));
 
         $claims = $write->statementsContaining('SET next_attempt_at = ?');
         self::assertCount(1, $claims);
-        self::assertSame('iii', $claims[0]->boundTypes);
-        self::assertSame([1700000300, 9, 1700000000], $claims[0]->boundValues, 'claim window, delivery, now');
+        self::assertSame('iiii', $claims[0]->boundTypes);
+        self::assertSame([1700000300, 9, 1700000000], [$claims[0]->boundValues[0], $claims[0]->boundValues[2], $claims[0]->boundValues[3]], 'claim window, delivery, now');
+        self::assertGreaterThan(0, $claims[0]->boundValues[1], 'the claim writes its token');
         self::assertStringContainsString("status = 'pending' AND next_attempt_at <= ?", $claims[0]->sql, 'only due pending rows are claimable');
     }
 

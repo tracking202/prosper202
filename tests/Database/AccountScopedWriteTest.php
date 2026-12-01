@@ -329,10 +329,10 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Ltv/MysqlWebhookRepository.php' => [
             'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? AND status = \'pending\' AND next_attempt_at <= ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
             'no user_id tie | 202_ltv_webhook_deliveries | status = \'pending\' AND next_attempt_at <= ? AND created_at < ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? AND status = \'pending\'' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? AND status = \'pending\' #2' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
+            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? AND status = \'pending\' AND claim_token = ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
+            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? AND status = \'pending\' AND claim_token = ? #2' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
             'no user_id tie | 202_ltv_webhooks | webhook_id = ? AND status = \'active\'' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | d.delivery_id = ? AND d.status = \'pending\' AND w.status = \'dead\'' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
+            'no user_id tie | 202_ltv_webhook_deliveries | d.delivery_id = ? AND d.status = \'pending\' AND d.claim_token = ? AND w.status = \'dead\'' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
         ],
         '202-config/Messaging/MessagingService.class.php' => [
             'no user_id tie | 202_messaging_events | id = ?' => 'the messaging sync\'s outcome of an event it read for this service\'s account to send',

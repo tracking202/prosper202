@@ -221,14 +221,15 @@ final class WebhookDispatcher
                     $report['deferred']++;
                     continue;
                 }
-                if (!$repo->claimDelivery($deliveryId, time())) {
+                $claim = $repo->claimDelivery($deliveryId, time());
+                if ($claim === null) {
                     $report['taken']++;
                     continue;
                 }
                 $claimed++;
 
                 $webhookStatus = WebhookStatus::tryFrom((string) $delivery['webhook_status']);
-                if (($webhookStatus === WebhookStatus::Dead || isset($died[$webhookId])) && $repo->holdDelivery($deliveryId, time())) {
+                if (($webhookStatus === WebhookStatus::Dead || isset($died[$webhookId])) && $repo->holdDelivery($deliveryId, time(), $claim)) {
                     // Kept for a revival (MysqlWebhookRepository::revive()), not tried.
                     $report['held']++;
                     continue;
@@ -237,7 +238,7 @@ final class WebhookDispatcher
                     // A stored status no case names (the column's `disabled`):
                     // this delivery is not sent, and the attempt is spent. Nothing
                     // was sent, so an attempt someone else's move refused loses nothing.
-                    $repo->recordAttempt($deliveryId, $webhookId, false, null, DeliveryStatus::WEBHOOK_NOT_ACTIVE);
+                    $repo->recordAttempt($deliveryId, $webhookId, $claim, false, null, DeliveryStatus::WEBHOOK_NOT_ACTIVE);
                     $report['failed']++;
                     continue;
                 }
@@ -249,10 +250,10 @@ final class WebhookDispatcher
                     [$success, $statusCode, $responseBody] = [false, null, 'error: ' . $e->getMessage()];
                 }
                 $responseBody = DeliveryReason::redactSafely($responseBody, (string) ($delivery['webhook_secret'] ?? ''));
-                if (!$repo->recordAttempt($deliveryId, $webhookId, $success, $statusCode, $responseBody)) {
-                    // Moved by someone else since the claim: its row is theirs.
+                if (!$repo->recordAttempt($deliveryId, $webhookId, $claim, $success, $statusCode, $responseBody)) {
+                    // Moved, or claimed again once this claim lapsed, since the claim: its row is theirs.
                     error_log('ltv_webhooks: delivery ' . $deliveryId . ' to webhook ' . $webhookId . ' was '
-                        . ($success ? 'delivered' : 'tried') . ' but was no longer pending, so its outcome was'
+                        . ($success ? 'delivered' : 'tried') . ' but was no longer pending under this run\'s claim, so its outcome was'
                         . ' not recorded');
                 } elseif (!$success && (int) $delivery['attempts'] + 1 >= MysqlWebhookRepository::MAX_ATTEMPTS) {
                     // holdDelivery() asks the webhook itself, so a wrong guess here only costs that question.

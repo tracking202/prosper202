@@ -532,6 +532,7 @@ final class LtvTables
                 `payload` mediumtext NOT NULL,
                 `status` enum('pending','delivered','failed') NOT NULL DEFAULT 'pending',
                 `attempts` int(10) unsigned NOT NULL DEFAULT '0',
+                `claim_token` bigint(20) unsigned DEFAULT NULL,
                 `next_attempt_at` int(10) unsigned NOT NULL DEFAULT '0',
                 `last_status_code` int(11) DEFAULT NULL,
                 `last_response_body` varchar(1000) DEFAULT NULL,

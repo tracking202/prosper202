@@ -52,7 +52,7 @@ final class LtvStatusWritesTest extends TestCase
 
     /** INSERTs whose VALUES the scan cannot read, by file: [how many, what they insert]. */
     private const UNREAD_VALUES = [
-        self::WEBHOOKS => [1, 'enqueueEach(): one tuple per delivery, each (…, \'pending\', 0, …), repeated'],
+        self::WEBHOOKS => [1, 'enqueueEach(): one SELECT per delivery from its webhook, each (…, \'pending\', 0, …), joined by UNION ALL'],
     ];
 
     /** Files that read a status in PHP and compare it with a case, never a literal. */
@@ -176,6 +176,16 @@ final class LtvStatusWritesTest extends TestCase
             self::WEBHOOKS,
             "\$s = 'INSERT INTO 202_ltv_webhook_deliveries (webhook_id, status) VALUES (?, \\'failed\\')';",
             'creates a row as "failed"',
+        ];
+        yield 'a row selected into a state that is not initial' => [
+            self::WEBHOOKS,
+            "\$s = 'INSERT INTO 202_ltv_webhook_deliveries (webhook_id, status) SELECT w.webhook_id, \\'failed\\' FROM 202_ltv_webhooks w';",
+            'creates a row as "failed"',
+        ];
+        yield 'a row selected elsewhere' => [
+            'api/v3/x.php',
+            "\$s = 'INSERT INTO 202_ltv_webhook_deliveries (webhook_id, status) SELECT w.webhook_id, \\'pending\\' FROM 202_ltv_webhooks w';",
+            'outside 202-config/Ltv/MysqlWebhookRepository.php',
         ];
         yield 'an INSERT … SET' => [
             self::WEBHOOKS,
@@ -329,6 +339,12 @@ final class LtvStatusWritesTest extends TestCase
                 : [];
         }
         [$lifecycle, $owner] = self::LIFECYCLES[$table];
+        // INSERT … SELECT: the select list is read as a tuple, position by position (no nested parentheses).
+        if (preg_match('/\A\(([^)]*)\)\s*SELECT\s+([^()]*?)\s+FROM\s/is', $rest, $select) === 1) {
+            $rest = '(' . $select[1] . ') VALUES (' . $select[2] . ')';
+        } elseif (preg_match('/\A\(([^)]*)\)\s*(' . preg_quote(AssembledStrings::UNREAD, '/') . '.*)\z/is', $rest, $assembled) === 1) {
+            $rest = '(' . $assembled[1] . ') VALUES ' . $assembled[2];
+        }
         if (preg_match('/\A\(([^)]*)\)\s*VALUES\s*(.*)\z/is', $rest, $parts) !== 1) {
             return preg_match('/\bstatus\b/i', $rest) === 1 || str_contains($rest, AssembledStrings::UNREAD)
                 ? [['problem', "$at: whether this writes $table.status cannot be read (name the columns, then"

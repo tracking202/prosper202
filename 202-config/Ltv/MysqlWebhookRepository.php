@@ -7,7 +7,6 @@ namespace Prosper202\Ltv;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookRefused;
 use Prosper202\Database\Connection;
-use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Webhooks\StandardWebhook;
 use RuntimeException;
 
@@ -263,23 +262,62 @@ final class MysqlWebhookRepository
         return ['webhookId' => $webhookId, 'secret' => $secret];
     }
 
+    /**
+     * The webhook first, then its deliveries: an enqueue asks for the
+     * webhook in its own insert (SEQB-LTV-13), so once the webhook is gone
+     * nothing more is queued for it, and every delivery queued before is
+     * there for the second statement. A process stopped between the two
+     * leaves deliveries the maintenance purge removes
+     * (removeOrphanDeliveries()).
+     */
     public function delete(int $userId, int $webhookId): void
     {
-        $stmt = $this->conn->prepareWrite(
-            'DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND user_id = ?'
-        );
-        $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
-        $this->conn->executeUpdate($stmt);
-
         $stmt = $this->conn->prepareWrite(
             'DELETE FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ?'
         );
         $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
         if ($this->conn->executeUpdate($stmt) === 0) {
-            // Typed so callers map exactly this to 404; DB failures above
+            // Typed so callers map exactly this to 404; DB failures
             // throw plain RuntimeException and must not read as "gone".
             throw new RecordNotFoundException('Webhook not found');
         }
+
+        $stmt = $this->conn->prepareWrite(
+            'DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND user_id = ?'
+        );
+        $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /**
+     * Delete up to $limit deliveries whose webhook no longer exists: none
+     * can be sent (duePending() joins the webhook), and no page lists them.
+     * Answers how many were deleted.
+     */
+    public function removeOrphanDeliveries(int $limit): int
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT d.delivery_id, d.user_id FROM 202_ltv_webhook_deliveries d
+             LEFT JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id
+             WHERE w.webhook_id IS NULL ORDER BY d.delivery_id LIMIT ' . max(1, $limit)
+        );
+        $byAccount = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $byAccount[(int) $row['user_id']][] = (int) $row['delivery_id'];
+        }
+        $removed = 0;
+        foreach ($byAccount as $userId => $ids) {
+            // Asked again in the delete: the statement says what it removes, and whose.
+            $del = $this->conn->prepareWrite(
+                'DELETE FROM 202_ltv_webhook_deliveries WHERE user_id = ? AND delivery_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
+                 AND NOT EXISTS (SELECT 1 FROM 202_ltv_webhooks w WHERE w.webhook_id = 202_ltv_webhook_deliveries.webhook_id
+                     AND w.user_id = 202_ltv_webhook_deliveries.user_id)'
+            );
+            $this->conn->bind($del, str_repeat('i', count($ids) + 1), [$userId, ...$ids]);
+            $removed += $this->conn->executeUpdate($del);
+        }
+
+        return $removed;
     }
 
     /**
@@ -325,27 +363,28 @@ final class MysqlWebhookRepository
             throw new RuntimeException('Failed to encode webhook payload for ' . $eventName);
         }
 
+        $queued = 0;
         foreach ($webhooks as $webhook) {
-            $ins = $this->conn->prepareWrite(
-                "INSERT INTO 202_ltv_webhook_deliveries
-                    (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)"
-            );
-            $this->conn->bind($ins, 'iissiii', [
-                (int) $webhook['webhook_id'],
-                $userId,
-                $eventName,
-                $body,
-                $now,
-                $now,
-                $now,
-            ]);
-            $this->conn->execute($ins);
-            $ins->close();
+            $ins = $this->conn->prepareWrite('INSERT INTO 202_ltv_webhook_deliveries
+                    (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at) '
+                . self::FROM_ITS_WEBHOOK);
+            $this->conn->bind($ins, 'iissiiiii', [(int) $webhook['webhook_id'], $userId, $eventName, $body, $now, $now, $now, (int) $webhook['webhook_id'], $userId]);
+            $queued += $this->conn->executeUpdate($ins);
         }
 
-        return count($webhooks);
+        return $queued;
     }
+
+    /**
+     * One delivery's values, selected from its webhook: the insert asks
+     * for the webhook in its own statement and share-locks it, so a webhook
+     * deleted first gets nothing queued, and one deleted after waits for the
+     * insert and then deletes what it queued (SEQB-LTV-13). Binds: webhook_id,
+     * user_id, event, payload, next_attempt_at, created_at, updated_at, then
+     * webhook_id and user_id again for the webhook it is selected from.
+     */
+    private const FROM_ITS_WEBHOOK = "SELECT ?, ?, ?, ?, 'pending', 0, ?, ?, ? FROM 202_ltv_webhooks w
+        WHERE w.webhook_id = ? AND w.user_id = ? AND w.status IN ('active', 'dead')";
 
     /**
      * The body of one event, the same for every webhook it is queued for:
@@ -441,22 +480,24 @@ final class MysqlWebhookRepository
                 $rows[] = [(int) $webhook['webhook_id'], $userId, $eventName, $body, $now, $now, $now];
             }
         }
+        $queued = 0;
         foreach (array_chunk($rows, self::ENQUEUE_ROWS) as $chunk) {
+            // Each row selected from its webhook, as enqueueFor() inserts one: a webhook deleted meanwhile gets none.
             $ins = $this->conn->prepareWrite(
                 'INSERT INTO 202_ltv_webhook_deliveries
                     (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at,
-                     created_at, updated_at)
-                 VALUES ' . implode(', ', array_fill(0, count($chunk), "(?, ?, ?, ?, 'pending', 0, ?, ?, ?)"))
+                     created_at, updated_at) '
+                . implode(' UNION ALL ', array_fill(0, count($chunk), self::FROM_ITS_WEBHOOK))
             );
-            $this->conn->bind($ins, str_repeat('iissiii', count($chunk)), array_merge(...$chunk));
-            $written = $this->conn->executeUpdate($ins);
-            if ($written !== count($chunk)) {
-                throw new QueryException('Queued ' . $written . ' of ' . count($chunk) . ' ' . $eventName
-                    . ' deliveries');
+            $binds = [];
+            foreach ($chunk as $row) {
+                array_push($binds, ...[...$row, $row[0], $row[1]]);
             }
+            $this->conn->bind($ins, str_repeat('iissiiiii', count($chunk)), $binds);
+            $queued += $this->conn->executeUpdate($ins);
         }
 
-        return count($rows);
+        return $queued;
     }
 
     /**
@@ -559,18 +600,21 @@ final class MysqlWebhookRepository
      * the arbiter under overlapping cron runs: exactly one worker's UPDATE
      * matches, so a delivery can never be POSTed twice. A worker that
      * crashes mid-delivery leaves the row pending and it retries after the
-     * claim window lapses.
+     * claim window lapses. Returns the claim's token (claim_token), which
+     * every write of this attempt names: once a later run has claimed the
+     * delivery, this run's writes match nothing. Null when not claimed.
      */
-    public function claimDelivery(int $deliveryId, int $now, int $claimSeconds = 300): bool
+    public function claimDelivery(int $deliveryId, int $now, int $claimSeconds = 300): ?int
     {
+        $token = random_int(1, PHP_INT_MAX);
         $stmt = $this->conn->prepareWrite(
             "UPDATE 202_ltv_webhook_deliveries
-             SET next_attempt_at = ?
+             SET next_attempt_at = ?, claim_token = ?
              WHERE delivery_id = ? AND status = 'pending' AND next_attempt_at <= ?"
         );
-        $this->conn->bind($stmt, 'iii', [$now + $claimSeconds, $deliveryId, $now]);
+        $this->conn->bind($stmt, 'iiii', [$now + $claimSeconds, $token, $deliveryId, $now]);
 
-        return $this->conn->executeUpdate($stmt) === 1;
+        return $this->conn->executeUpdate($stmt) === 1 ? $token : null;
     }
 
     /**
@@ -628,13 +672,15 @@ final class MysqlWebhookRepository
      * failed and the endpoint is marked dead (visible state, no silent
      * infinite retry).
      *
-     * False when the delivery is no longer pending and nothing was written:
-     * someone else moved it since this run claimed it (another run delivered
-     * it once the claim lapsed, an expiry or a hold set it aside, its webhook
-     * was deleted). Its row is theirs: a delivered one is not made pending
-     * again, and a late failure does not count against the webhook.
+     * False when the delivery is no longer pending under this run's claim
+     * ($claim, claimDelivery()'s token) and nothing was written: someone else
+     * moved it since this run claimed it (another run claimed it once the
+     * claim lapsed, an expiry or a hold set it aside, its webhook was
+     * deleted). Its row is theirs: a delivered one is not made pending
+     * again, a late failure does not count against the webhook, and a late
+     * success is the receiver's to deduplicate by the message id.
      */
-    public function recordAttempt(int $deliveryId, int $webhookId, bool $success, ?int $statusCode, string $responseBody): bool
+    public function recordAttempt(int $deliveryId, int $webhookId, int $claim, bool $success, ?int $statusCode, string $responseBody): bool
     {
         $now = time();
         // A receiver's body is any bytes. Cut mid-character, or not UTF-8 at
@@ -646,10 +692,10 @@ final class MysqlWebhookRepository
             $stmt = $this->conn->prepareWrite(
                 "UPDATE 202_ltv_webhook_deliveries
                  SET status = 'delivered', attempts = attempts + 1,
-                     last_status_code = ?, last_response_body = ?, updated_at = ?
-                 WHERE delivery_id = ? AND status = 'pending'"
+                     last_status_code = ?, last_response_body = ?, updated_at = ?, claim_token = NULL
+                 WHERE delivery_id = ? AND status = 'pending' AND claim_token = ?"
             );
-            $this->conn->bind($stmt, 'isii', [$statusCode, $truncated, $now, $deliveryId]);
+            $this->conn->bind($stmt, 'isiii', [$statusCode, $truncated, $now, $deliveryId, $claim]);
 
             return $this->conn->executeUpdate($stmt) === 1;
         }
@@ -664,17 +710,18 @@ final class MysqlWebhookRepository
             "UPDATE 202_ltv_webhook_deliveries
              SET status = IF(attempts + 1 >= ?, 'failed', 'pending'),
                  next_attempt_at = ? + (POW(2, LEAST(attempts + 1, 10)) * 60),
-                 last_status_code = ?, last_response_body = ?, updated_at = ?,
+                 last_status_code = ?, last_response_body = ?, updated_at = ?, claim_token = NULL,
                  attempts = attempts + 1
-             WHERE delivery_id = ? AND status = 'pending'"
+             WHERE delivery_id = ? AND status = 'pending' AND claim_token = ?"
         );
-        $this->conn->bind($stmt, 'iiisii', [
+        $this->conn->bind($stmt, 'iiisiii', [
             self::MAX_ATTEMPTS,
             $now,
             $statusCode,
             $truncated,
             $now,
             $deliveryId,
+            $claim,
         ]);
         if ($this->conn->executeUpdate($stmt) !== 1) {
             return false;
@@ -704,17 +751,18 @@ final class MysqlWebhookRepository
      * its attempts as they were, HELD_REASON as its last response, never
      * tried. The webhook is asked again in the same statement, so one
      * revived since the dispatcher read the delivery is left pending
-     * (false), and the dispatcher sends it.
+     * (false), and the dispatcher sends it. $claim, the dispatcher's claim
+     * token, holds it to that claim as recordAttempt() is.
      */
-    public function holdDelivery(int $deliveryId, int $now): bool
+    public function holdDelivery(int $deliveryId, int $now, int $claim): bool
     {
         $stmt = $this->conn->prepareWrite(
             "UPDATE 202_ltv_webhook_deliveries d
              JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id
-             SET d.status = 'failed', d.last_status_code = NULL, d.last_response_body = ?, d.updated_at = ?
-             WHERE d.delivery_id = ? AND d.status = 'pending' AND w.status = 'dead'"
+             SET d.status = 'failed', d.last_status_code = NULL, d.last_response_body = ?, d.updated_at = ?, d.claim_token = NULL
+             WHERE d.delivery_id = ? AND d.status = 'pending' AND d.claim_token = ? AND w.status = 'dead'"
         );
-        $this->conn->bind($stmt, 'sii', [self::HELD_REASON, $now, $deliveryId]);
+        $this->conn->bind($stmt, 'siii', [self::HELD_REASON, $now, $deliveryId, $claim]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
