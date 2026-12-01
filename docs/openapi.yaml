@@ -4882,6 +4882,17 @@ paths:
         1.9.80 stored it are in no row). Names of visitor-authored
         dimensions (keyword, city, region, isp, browser, platform, device,
         ip, referer, referer_url, c1-c4, utm_*) are sanitized on the way out.
+
+        `goals` adds a goal funnel: each row's `goals` lists, step by step,
+        how many of the row's clicks reached the goal (`reached`), how many
+        reached it and every step before it in any order (`continued`), the
+        rates per 100 of the row's clicks (`rate`) and of the step before's
+        `continued` (`step_rate`), and the clicks lost from the step before
+        (`drop_off`). A step counts every live outcome of the click or of its
+        PurLink subjects, whenever it was reached; an install's outcomes are
+        in the app report. The answer's `goals` names the steps and
+        `goal_totals` gives the funnel over every click the window and the
+        filters select, including those in no row.
       operationId: reportBreakdown
       parameters:
         - name: breakdown
@@ -4947,6 +4958,19 @@ paths:
             type: string
             default: DESC
             enum: [ASC, DESC]
+        - name: goals
+          in: query
+          description: >-
+            Goal ids in funnel order, comma separated, at most 10, each one of
+            the account's goals (archived ones too). A malformed list, a goal
+            named twice or another account's goal is a 422 naming `goals`.
+            It asks what reading goals asks, the `goals:read` scope and Setup
+            (`access_to_setup_section`), and is a 403 without them; a role
+            without campaign figures reads `reached`, `continued` and
+            `drop_off` as null.
+          schema:
+            type: string
+            example: "12,13,14"
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/offset"
         - $ref: "#/components/parameters/period"
@@ -4994,6 +5018,11 @@ paths:
                             rotator_id:
                               type: integer
                               description: "`rotator_rule` rows only: the rule's rotator."
+                            goals:
+                              type: array
+                              description: With `goals` only, one entry per step in its order.
+                              items:
+                                $ref: "#/components/schemas/GoalFunnelStep"
                         - $ref: "#/components/schemas/ReportMetrics"
                   breakdown:
                     type: string
@@ -5015,6 +5044,33 @@ paths:
                     type: integer
                     description: The rows skipped before this page.
                     example: 0
+                  goals:
+                    type: array
+                    description: With `goals` only, the steps in funnel order.
+                    items:
+                      type: object
+                      properties:
+                        goal_id:
+                          type: integer
+                        name:
+                          type: string
+                        scope:
+                          type: string
+                          enum: [campaign, registration, account]
+                        scope_id:
+                          type: integer
+                        archived:
+                          type: boolean
+                  goal_totals:
+                    type: object
+                    description: With `goals` only, the funnel over every click the window and the filters select.
+                    properties:
+                      total_clicks:
+                        type: integer
+                      goals:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/GoalFunnelStep"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -8904,7 +8960,7 @@ paths:
       - $ref: "#/components/parameters/resourceId"
     get:
       tags: [Goals]
-      summary: List the campaigns paying for a goal
+      summary: List the campaigns a goal is set on, paid or tracked
       operationId: listGoalCampaigns
       responses:
         "200":
@@ -8924,13 +8980,22 @@ paths:
       - {name: campaignId, in: path, required: true, schema: {type: integer}}
     put:
       tags: [Goals]
-      summary: Make a campaign pay for a goal, or change its terms
+      summary: Make a campaign count and pay for a goal, or change its terms
       description: |
-        `payout` (null = the goal's own value) and `notify_traffic_source`
-        (default true). A campaign's own goal attaches only to that campaign;
-        registration and account goals attach to any of the caller's
-        campaigns, and are evaluated for its clicks from the moment they are
-        attached. Stageable.
+        Shares the goal with the campaign: any goal of the caller's (a
+        campaign's own goal, another campaign's, an app's or the account's)
+        can be set on any of the caller's campaigns, and is evaluated for its
+        clicks from the moment it is set. A funnel's goals are defined once
+        and set on each campaign that feeds it.
+
+        `payable` (default true) says whether the campaign pays for it;
+        `false` counts it there without paying: `payout` may only be null and
+        `notify_traffic_source` only false. It is refused for the campaign's own goal
+        (which always counts there; DELETE stops paying for it) and for the
+        built-in install goal. `payout` (null = the goal's own value) and
+        `notify_traffic_source` (default true). Changing a row from paid to
+        tracked or back keeps the time it started counting (`created_at`).
+        Stageable.
       operationId: setGoalCampaign
       requestBody:
         content:
@@ -8938,6 +9003,7 @@ paths:
             schema:
               type: object
               properties:
+                payable: {type: boolean, description: "Default true; false counts the goal on the campaign without paying"}
                 payout: {type: string, nullable: true, description: "Decimal amount, at most 5 places"}
                 notify_traffic_source: {type: boolean}
       responses:
@@ -8963,9 +9029,72 @@ paths:
       parameters:
         - $ref: "#/components/parameters/dryRun"
       tags: [Goals]
-      summary: Stop a campaign paying for a goal
-      description: Its outcomes on that campaign are tracked, not paid, from now on; conversions already recorded are kept.
+      summary: Stop a campaign paying for or counting a goal
+      description: >-
+        The campaign's own goal (and an account goal that counts on every
+        campaign) stays in its set, tracked, not paid; any other goal stops
+        counting on its clicks. Outcomes and conversions already recorded
+        are kept.
       operationId: removeGoalCampaign
+      responses:
+        "200":
+          description: Dry-run preview (`dry_run=1`)
+        "204":
+          description: Removed
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /goals/{id}/every-campaign:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    put:
+      tags: [Goals]
+      summary: Count an account goal on every campaign
+      description: |
+        From now on every campaign's clicks reach the account goal,
+        campaigns made later included; it is tracked on each, and paid only
+        where a campaign pays for it (PUT /goals/{id}/campaigns/{campaignId}).
+        Already on, it keeps the time it started (`every_campaign_since`).
+        A campaign with no goals of its own that pays for none keeps
+        recording other `event=` postbacks as plain conversions; an event
+        this goal takes (its trigger, `where` conditions holding) is counted
+        by the goal there, tracked, not paid; one that reaches no outcome yet
+        is still recorded as the plain conversion.
+        Body `{}`. Asks `manage_attribution_models`, like the account goal's
+        other writes. Stageable.
+      operationId: setGoalEveryCampaign
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: The goal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The goal is archived, or the built-in install goal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      parameters:
+        - $ref: "#/components/parameters/dryRun"
+      tags: [Goals]
+      summary: Stop an account goal counting on every campaign
+      description: >-
+        From now on it counts only on the campaigns set on it one by one.
+        Outcomes and conversions already recorded are kept.
+      operationId: removeGoalEveryCampaign
       responses:
         "200":
           description: Dry-run preview (`dry_run=1`)
@@ -9239,7 +9368,10 @@ paths:
         manage even when it is you; `user_timezone` is Personal Settings', so
         your own needs the `access_to_personal_settings` permission. A new
         `user_pass` (8-72 characters) is re-hashed; changing your own needs
-        `current_password` too (422 naming it when missing or wrong).
+        `current_password` too (422 naming it when missing or wrong), and so
+        does changing your own `user_email` to another address, since the
+        lost-password page mails its reset there. Your email as stored, sent
+        back in a GET body, needs none.
       operationId: updateUser
       requestBody:
         required: true
@@ -18666,6 +18798,11 @@ components:
           description: The redirect of that rule the click was sent to.
         click_id_public:
           type: string
+          description: >-
+            The id the click's cloaked link (cl.php?pci=) and way out (pci.php?pci=)
+            carry, as text. From 1.9.80 a new click's is 19 digits, a 1, the click id
+            in twelve digits and a keyed suffix, so it names no other click; a click
+            from before keeps the old, shorter id. Empty or 0 for a click given none.
         click_cloaking:
           type: integer
         click_in:
@@ -20367,6 +20504,27 @@ components:
         limit:
           type: integer
 
+    GoalFunnelStep:
+      type: object
+      description: One step of a breakdown's goal funnel, over the clicks it is for.
+      properties:
+        goal_id:
+          type: integer
+        reached:
+          type: integer
+          description: The clicks that reached this goal.
+        continued:
+          type: integer
+          description: The clicks that reached this goal and every step before it, in any order.
+        rate:
+          type: number
+          description: "`reached` per 100 clicks, to four places."
+        step_rate:
+          type: number
+          description: "`continued` per 100 of the step before's `continued` (of the clicks, for the first step)."
+        drop_off:
+          type: integer
+          description: The step before's `continued` (the clicks, for the first step) less this step's.
     ReportMetrics:
       type: object
       properties:
@@ -21321,7 +21479,9 @@ components:
           type: string
           format: email
           maxLength: 100
-          description: Another account's email is a 422.
+          description: >-
+            Another account's email is a 422. Changing your own to another
+            address needs `current_password`.
         user_pass:
           type: string
           minLength: 8
@@ -21335,8 +21495,10 @@ components:
         current_password:
           type: string
           description: >-
-            Required with `user_pass` when you change your own password;
-            not sent when resetting another user's.
+            Your password as it is now. Required with `user_pass` when you
+            change your own password, and with `user_email` when you change
+            your own email to another address (422 naming it when missing or
+            wrong); not sent when an admin changes another user's.
         user_timezone:
           type: string
           description: >-
@@ -22093,6 +22255,8 @@ components:
         definition_valid: {type: boolean}
         effective_at: {type: integer}
         archived_at: {type: integer, nullable: true}
+        every_campaign: {type: boolean, description: "An account goal that counts on every campaign"}
+        every_campaign_since: {type: integer, nullable: true, description: "When it started counting on every campaign"}
         created_at: {type: integer}
         updated_at: {type: integer}
         campaigns: {type: array, items: {$ref: "#/components/schemas/GoalCampaignTerm"}}
@@ -22127,6 +22291,7 @@ components:
         campaign_id: {type: integer}
         goal_id: {type: integer}
         campaign_name: {type: string, nullable: true}
+        payable: {type: boolean, description: "false: the goal counts on the campaign and is not paid there"}
         payout_mode: {type: string, nullable: true, enum: [replace, accumulate, null]}
         payout: {type: string, nullable: true}
         notify_traffic_source: {type: boolean}

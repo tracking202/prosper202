@@ -57,8 +57,8 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// for by the two report tools' notes it replaced; items on
 	// tracker_create_with_url and tracker_update (many trackers in one call)
 	// about 410; report_summary's compare and report_timeseries' group_by
-	// about 360.
-	const budget = 101272
+	// about 360; report_breakdown's goal funnel (goals) about 160.
+	const budget = 101472
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
@@ -404,6 +404,8 @@ var mcpDeferredAnswerSources = map[string]string{
 	"spend":         "SpendLedgerController.php",
 	"ppc-account":   "PpcAccountPixelsController.php",
 	"maxx":          "MaxxController.php",
+	"goal":          "GoalsController.php",
+	"user":          "UsersController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -465,17 +467,20 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,destination_test,ad_connection_list,ad_connection_check,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link" {
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,"+
+		"goal_list,goal_get,goal_create,goal_update,goal_outcomes,api_key_create,identity_key_get" {
 		t.Errorf("--deferred lists %s", got)
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ppc_account_pixel_list,"+
-		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live" {
+		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,"+
+		"goal_list,goal_get,goal_outcomes" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,ad_connection_list,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live" {
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,"+
+		"goal_list,goal_get,goal_create,goal_update,goal_outcomes" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}
 	for _, name := range names("mcp", "tools") {
@@ -514,9 +519,11 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 	seen := map[string]bool{}
 	for _, tool := range tools {
 		seen[tool.Name] = true
-		// A pause or an activate changes what OpenAI serves at once, and a pixel's
-		// change or removal changes what the account reports: a client should ask first.
-		destructive := map[string]bool{"ad_campaign_pause": true, "ad_campaign_activate": true, "ppc_account_pixel_update": true, "ppc_account_pixel_delete": true}
+		// A pause or an activate changes what OpenAI serves at once, a pixel's
+		// change or removal changes what the account reports, and a goal edit
+		// replaces its definition for the events still to come: a client should ask first.
+		destructive := map[string]bool{"ad_campaign_pause": true, "ad_campaign_activate": true, "ppc_account_pixel_update": true, "ppc_account_pixel_delete": true,
+			"goal_update": true}
 		// A Maxx change reaches visitors at once (a publish, a pause, new sections), or ends something for
 		// good (a revoke, an archive, a delete, a rotated postback token): a client should ask first.
 		for _, name := range []string{"maxx_site_rotate_ingest", "maxx_site_revoke", "maxx_experiment_update", "maxx_experiment_set_sections",
