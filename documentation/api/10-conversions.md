@@ -365,10 +365,10 @@ deactivated account or of a role that no longer reads campaign data, alike.
 | Field | Type | Required | Description |
 | ----- | ---- | -------- | ----------- |
 | `click_id` | integer | Yes | The click to attribute this conversion to |
-| `payout` | decimal | No | Override payout (defaults to the click's campaign payout). At most what one conversion holds, -999999.99999 to 999999.99999 once rounded to five places (`click_payout` is `decimal(11,5)`); a larger one is a `422` naming `payout`, not a value cut to the column |
+| `payout` | decimal | No | Override payout (defaults to the click's campaign payout). At most what one conversion holds, -999999.99999 to 999999.99999 once rounded to five places (`click_payout` is `decimal(11,5)`); a larger one is a `422` naming `payout`, not a value cut to the column. Rounding to five places is half away from zero; a JSON number is a floating-point number first, so see "Amounts sent as numbers" below. For a reversal: at most what is left of the sale (`422`, code `reversal_exceeds_sale`) |
 | `transaction_id` | string | No | Deduplication key: a string of at most 255 bytes, or a JSON integer up to 9223372036854775807 read as its digits. A longer number, a fraction, `true` or an object is a `422` naming it; send a longer number as a string, because JSON decoding makes it a floating-point number, which cannot tell `12345678901234567891` from `12345678901234567892` |
 | `conv_time` | integer | No | Unix timestamp (defaults to now) |
-| `status` | string | No | Only `"reversed"`: records a reversal of the click's conversion with this `transaction_id` instead of a new conversion (a sale is reversed once; `404` when the click has no such conversion) |
+| `status` | string | No | Only `"reversed"`: records a reversal of the click's conversion with this `transaction_id` instead of a new conversion (a sale is reversed once; `404` when the click has no such conversion; `422`, code `reversal_not_a_sale`, when that conversion is an amount below 0, a correction and not a sale) |
 | `reversal_id` | string | No | With `status: "reversed"`, the network's id for the reversal (a non-empty string of at most 255 bytes, or a JSON integer, as `transaction_id`); without that status it is a 422, since the body would otherwise record a new sale |
 | `customer_id` | integer | No | The LTV customer the revenue belongs to; it wins over `customer_ref`. Anything but a positive id (`0`, `""`) is a `422` |
 | `customer_ref` | string | No | Your id for the customer: resolved to one, or a customer is created for it. `"0"` is an id like any other; a blank one is a `422`, as is anything but a string or a JSON integer (read as its digits), or one past 255 characters |
@@ -405,6 +405,40 @@ click's plain conversion) is refused with `409`, naming it in
 `Idempotency-Key` sent with it is not spent. A different sale needs its own
 `transaction_id`. A `409` without `details` is about the `Idempotency-Key`
 instead: a request holding it is still in flight, or one did not finish.
+
+### A reversal takes back at most what is left of its sale
+
+A reversal (`"status": "reversed"`, or a negative `payout` under the
+`transaction_id` of a sale on file) that states more than is left of its sale
+is refused, and nothing is written:
+
+```json
+{"error": true, "status": 422, "code": "reversal_exceeds_sale",
+ "message": "Conversion 41 (transaction id \"S-1\") on click 12345 has 3.00000 USD left to reverse, and this reversal states 10.00000 USD. Send at most 3.00000, or no amount to reverse all that is left. Nothing was recorded.",
+ "field_errors": {"payout": "…"}}
+```
+
+Send at most what is left, or no `payout` to take back all of it. A
+reversal of a conversion that is itself an amount below 0 (a correction) is
+refused with code `reversal_not_a_sale`, naming `transaction_id`. The same
+rule holds for postbacks (a `422` with the message), pixels (the Inbound Log
+keeps the refusal and its reason) and for `p202 conversion import` (the row fails with the
+message; the other rows are sent). Payment notifications and Shopify refunds
+state amounts the sender cannot correct, so there a refund of more than is
+left takes back what is left instead. Before 1.9.81 a
+reversal was taken as stated, so a $10 reversal of a $3 sale left the click
+at -$7.
+
+### Amounts sent as numbers
+
+An amount is rounded to five decimal places, half away from zero. Sent as a
+string (`"payout": "1.000004999"`), its digits are read exactly: 1.00000.
+Sent as a JSON number, it is a floating-point number before the server sees
+it, which is read to eight decimal places and then rounded to five; a number
+of nine or more decimals within 0.000000005 below a half is therefore rounded
+up (`1.000004999` is recorded as 1.00001). An amount of eight or fewer
+decimals is read as its digits either way. Send an amount of more than eight
+decimals as a string.
 
 ### A click a redirector link re-clicked
 

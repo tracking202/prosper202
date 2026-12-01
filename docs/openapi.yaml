@@ -184,6 +184,8 @@ info:
     | `sync_limit` | 422 | Sync: an answer, a list or the sync's time reached its cap |
     | `sync_key_unreadable` | 422 | Sync: the job's stored key cannot be opened; send the request again |
     | `sync_record_unusable` | 422 | Sync: one record cannot be written as the source holds it; the next run reads it the same |
+    | `reversal_exceeds_sale` | 422 | `POST /conversions`: a reversal states more than is left of its sale; the message names what is left |
+    | `reversal_not_a_sale` | 422 | `POST /conversions`: the reversal's transaction id names an amount below 0, a correction, not a sale |
     | `rate_limited` | 429 | A limit refused the request; wait `retry_after_seconds` |
     | `client_error` | 4xx | Any other 4xx |
     | `server_error` | 500 | The server failed; nothing in the request is known to be wrong |
@@ -3110,7 +3112,14 @@ paths:
         conversion records a reversal that nets against it (a $3 sale
         reversed is $0). A sale can be reversed once: a second reversal with a
         different `reversal_id` is a 422 naming the first, and a reversal of a
-        transaction id the click does not have is a 404.
+        transaction id the click does not have is a 404. A reversal takes
+        back at most what is left of its sale: one whose `payout` states
+        more is a 422 with code `reversal_exceeds_sale` naming `payout`, its
+        message says what is left, and nothing is written (send at most that,
+        or no `payout` to reverse all of it). A transaction id whose
+        conversion is an amount below 0 (a correction) has no sale to
+        reverse: a reversal of it is a 422 with code `reversal_not_a_sale`
+        naming `transaction_id`.
       operationId: createConversion
       requestBody:
         required: true
@@ -17420,6 +17429,8 @@ components:
             - sync_pair_busy
             - sync_worker_lost
             - sync_internal
+            - reversal_exceeds_sale
+            - reversal_not_a_sale
 
     ScopeRefusal:
       description: >-
@@ -19296,7 +19307,7 @@ components:
           oneOf:
             - type: string
             - type: number
-          description: The payout of every line that gives none (a plain decimal from 0 to 999999.99). Omitted, those lines record the campaign's.
+          description: The payout of every line that gives none (a plain decimal from 0 to 999999.99999). Omitted, those lines record the campaign's.
           example: "4.25"
         timezone:
           type: string
@@ -20083,7 +20094,16 @@ components:
             `payout`, never stored cut to the column. When omitted: the
             click's current value in a `replace` campaign, the campaign payout
             in an `accumulate` campaign. For a reversal, the amount reversed
-            (default: all of the sale).
+            (default: all of the sale), at most what is left of the sale (a
+            422 with code `reversal_exceeds_sale`).
+
+            Rounding: a string is read digit by digit and rounded to five
+            places, half away from zero, so `"1.000004999"` is 1.00000. A
+            JSON number is decoded to floating point first and rounded to
+            eight places before five, so a number of nine or more decimals
+            within 0.000000005 below a half (`1.000004999`) is rounded up
+            (1.00001). Send an amount of more than eight decimals as a
+            string to have its digits read exactly.
         transaction_id:
           type: string
           maxLength: 255

@@ -218,6 +218,10 @@ if (is_numeric($mysql['click_id'])) {
 		} catch (\Prosper202\Conversion\Ledger\AmountOutOfRange $amountError) {
 			// The pixel answers its image either way; the inbound log says why nothing was recorded (Y5N2).
 			\Prosper202\InboundLog\RequestLog::current()?->refuse('amount_out_of_range', $amountError->getMessage(), 422);
+		} catch (\Prosper202\Conversion\Ledger\ReversalException $reversalError) {
+			// A reversal the ledger refused (more than is left of its sale, none on
+			// file): not a failure to retry; the inbound log keeps the ledger's reason.
+			\Prosper202\InboundLog\RequestLog::current()?->refuse(null, $reversalError->getMessage(), 422);
 		} catch (\Throwable $conversionError) {
 			error_log('gpx: conversion recording failed for click ' . $mysql['click_id'] . ': ' . $conversionError->getMessage());
 			\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The conversion could not be recorded just now.');

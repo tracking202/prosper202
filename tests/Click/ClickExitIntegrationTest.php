@@ -164,7 +164,7 @@ final class ClickExitIntegrationTest extends TestCase
 
     private const UNTOUCHED = [
         'aff_campaign_id' => '4', 'click_payout' => '2.50000', 'rotator_id' => '0', 'rule_id' => '0',
-        'spy_campaign' => '4', 'spy_payout' => '2.50', 'click_out' => '0', 'click_cloaking' => '-1',
+        'spy_campaign' => '4', 'spy_payout' => '2.50000', 'click_out' => '0', 'click_cloaking' => '-1',
         'click_outbound_site_url_id' => '42', 'click_redirect_site_url_id' => '44',
         'click_landing_site_url_id' => '41', 'click_cloaking_site_url_id' => '43', 'routes' => '0', 'marks' => '0',
     ];
@@ -942,7 +942,7 @@ final class ClickExitIntegrationTest extends TestCase
         self::assertSame(['click_payout' => '7.25000'], $seenInside);
         self::assertSame(array_replace(self::UNTOUCHED, [
             'aff_campaign_id' => (string) self::$campaign, 'click_payout' => '7.25000',
-            'spy_campaign' => (string) self::$campaign, 'spy_payout' => '7.25', 'click_out' => '1',
+            'spy_campaign' => (string) self::$campaign, 'spy_payout' => '7.25000', 'click_out' => '1',
             'click_cloaking' => '1', 'click_outbound_site_url_id' => '61', 'click_redirect_site_url_id' => '62',
         ]), self::state($clickId));
     }

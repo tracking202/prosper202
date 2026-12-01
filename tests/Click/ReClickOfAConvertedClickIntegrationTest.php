@@ -152,7 +152,7 @@ final class ReClickOfAConvertedClickIntegrationTest extends TestCase
         self::assertSame(
             [[
                 'click_time' => (string) $at, 'aff_campaign_id' => (string) self::RE_CLICKED, 'clicks' => '1',
-                'leads' => '1', 'payout' => '3.00', 'income' => '3.00000',
+                'leads' => '1', 'payout' => '3.00000', 'income' => '3.00000',
             ]],
             self::rows("SELECT click_time, aff_campaign_id, clicks, leads, payout, income FROM 202_dataengine"
                 . " WHERE click_id = $clickId"),

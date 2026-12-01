@@ -46,7 +46,7 @@ var prefFlags = []prefFlag{
 	{name: "user_daily_email", desc: "No effect since 1.9.79: Tracking202 switched the hosted daily email report off (still accepted, and stored)", values: dailyEmailHours},
 	{name: "user_keyword_searched_or_bidded", desc: "Keyword to record: the one searched or the one bid on", values: []string{"searched", "bidded"}},
 	{name: "user_pref_referer_data", desc: "Referer to record: the browser's, or the t202ref link parameter", values: []string{"browser", "t202ref"}},
-	{name: "user_pref_dynamic_bid", desc: "Click cost: 0 from the tracker's setup, 1 from the t202b link parameter (0 to 99.99; any other bid costs the tracker's)", values: binaryValues},
+	{name: "user_pref_dynamic_bid", desc: "Click cost: 0 from the tracker's setup, 1 from the t202b link parameter (0 to 99.99999; any other bid costs the tracker's)", values: binaryValues},
 	{name: "user_pref_privacy", desc: "Privacy mode: disabled, eu (European traffic only) or all traffic", values: []string{"disabled", "eu", "all"}},
 	{name: "user_pref_same_ip_fallback", desc: "When a pixel names no click: 1 credits your latest click from the visitor's IP address in the last 30 days (a guess, matched by same_ip), 0 credits none", values: binaryValues},
 	{name: "user_pref_click_id_params", desc: "Postback parameters your networks send an ad click id back in, comma-separated (aff_sub3): read when a postback's SubID is empty (\"\" for none)", clear: true},

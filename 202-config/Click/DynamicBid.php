@@ -13,11 +13,10 @@ namespace Prosper202\Click;
 final class DynamicBid
 {
     /**
-     * The largest bid both click tables hold: 202_clicks_spy.click_cpc is a
-     * DECIMAL(4,2), which a strict sql_mode refuses 99.995 in (measured), and
-     * the spy row is written with the click's.
+     * The largest bid both click tables hold: click_cpc is a DECIMAL(7,5) in
+     * 202_clicks and in 202_clicks_spy, whose row is written with the click's.
      */
-    private const MAX = 99.99;
+    private const MAX = 99.99999;
 
     private function __construct()
     {

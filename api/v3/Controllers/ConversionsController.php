@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\ErrorCode;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
@@ -570,7 +571,7 @@ class ConversionsController
             if ($e->kind === \Prosper202\Conversion\Ledger\ReversalException::NO_TARGET) {
                 throw new NotFoundException($e->getMessage());
             }
-            throw new ValidationException($e->getMessage(), ['transaction_id' => $e->getMessage()]);
+            throw self::reversalRefused($e);
         } catch (\Prosper202\Conversion\LtvDataWithoutCustomer $e) {
             throw new ValidationException($e->getMessage(), $e->fieldErrors());
         } catch (\Prosper202\Ltv\LtvInputException $e) {
@@ -769,6 +770,24 @@ class ConversionsController
             ['transaction_id' => 'Already recorded as conversion ' . $convId . ' with a different '
                 . implode(', ', array_keys($differences)) . '; a different sale needs its own transaction_id']
         );
+    }
+
+    /**
+     * A reversal the ledger refused as a conflict, answered 422 with the field
+     * at fault and, for the refusals that have one, their own stable code:
+     * more than is left of its sale (`payout`, reversal_exceeds_sale), or a
+     * transaction id that names a row below 0 (reversal_not_a_sale).
+     */
+    private static function reversalRefused(\Prosper202\Conversion\Ledger\ReversalException $e): ValidationException
+    {
+        $field = $e->reason === \Prosper202\Conversion\Ledger\ReversalException::EXCEEDS_SALE ? 'payout' : 'transaction_id';
+        $refusal = new ValidationException($e->getMessage(), [$field => $e->getMessage()], $e);
+
+        return match ($e->reason) {
+            \Prosper202\Conversion\Ledger\ReversalException::EXCEEDS_SALE => $refusal->coded(ErrorCode::REVERSAL_EXCEEDS_SALE),
+            \Prosper202\Conversion\Ledger\ReversalException::NOT_A_SALE => $refusal->coded(ErrorCode::REVERSAL_NOT_A_SALE),
+            default => $refusal,
+        };
     }
 
     /**

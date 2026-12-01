@@ -363,6 +363,15 @@ func HintFor(err error) string {
 			return "Nothing was written: the click already has a conversion under that transaction id, and this request states a different sale. " +
 				"A re-send must state what was recorded (`p202 click conversions <click_id>` shows it); a different sale needs its own " +
 				"--transaction-id; `p202 conversion create --click-id <id> --status reversed --transaction-id <id>` takes the recorded one back."
+		// A reversal of more than is left of its sale, or of a transaction id
+		// whose conversion is an amount below 0: refused for good as sent.
+		case apiErr.Status == 422 && apiErr.Code == "reversal_exceeds_sale":
+			return "Nothing was written: a reversal takes back at most what is left of its sale, which the message names. " +
+				"Send --payout of at most that amount, or leave --payout out to reverse all that is left; " +
+				"`p202 click conversions <click_id>` shows the sale and its reversals."
+		case apiErr.Status == 422 && apiErr.Code == "reversal_not_a_sale":
+			return "Nothing was written: that transaction id names an amount below 0 (a correction), not a sale, so there is nothing to reverse. " +
+				"`p202 click conversions <click_id>` shows it; to offset it, record a sale with its own --transaction-id."
 		case apiErr.Status == 422 && len(apiErr.FieldErrors) > 0:
 			return "Fix the field(s) listed above and retry."
 		case apiErr.Status == 400 || apiErr.Status == 422:

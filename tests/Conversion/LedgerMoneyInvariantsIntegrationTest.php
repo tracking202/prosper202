@@ -191,24 +191,28 @@ final class LedgerMoneyInvariantsIntegrationTest extends TestCase
         self::assertSame($value->lead ? 1 : 0, (int) $state['clicks']['click_lead'], "$after: click_lead");
         if ($value->lead) {
             self::assertSame(Amount::fromUnits((int) $value->valueUnits), (string) $state['clicks']['click_payout'], "$after: click_payout is not its rows' value");
-            self::assertSame(self::spyCopyOf((int) $value->valueUnits), (string) $state['spy']['click_payout'], "$after: the Spy copy of the value");
+            self::assertSame(Amount::fromUnits((int) $value->valueUnits), (string) $state['spy']['click_payout'], "$after: the Spy copy of the value");
         }
         self::assertSame(array_keys($value->counted), array_keys(ClickValueCalculator::countedAsStored($rows)), "$after: the stored marks");
 
         $sql = self::$db->query('SELECT cl.conv_id, cl.click_payout FROM 202_conversion_logs cl WHERE cl.click_id = ' . $clickId
             . ' AND ' . LedgerReportSql::countedPredicate('cl') . ' ORDER BY cl.conv_id')->fetch_all(MYSQLI_ASSOC);
         self::assertSame(array_keys($value->counted), array_map(static fn (array $r): int => (int) $r['conv_id'], $sql), "$after: the reports' counted rows");
+
+        // MONEY-19: no sale has live reversals worth more than it.
+        $taken = [];
+        foreach ($rows as $r) {
+            if ($r->reversesConvId !== null && !$r->deleted) {
+                $taken[$r->reversesConvId] = ($taken[$r->reversesConvId] ?? 0) + abs($r->amountUnits);
+            }
+        }
+        foreach ($rows as $r) {
+            if (isset($taken[$r->convId])) {
+                self::assertLessThanOrEqual(abs($r->amountUnits), $taken[$r->convId], "$after: conversion {$r->convId}'s reversals take back more than it");
+            }
+        }
         $sum = array_sum(array_map(static fn (array $r): int => Amount::toUnits((string) $r['click_payout']), $sql));
         self::assertSame($value->lead ? $value->valueUnits : 0, $value->lead ? $sum : 0, "$after: the reports' rows do not add up to the click");
-    }
-
-    /** A value at the Spy view's two decimals (half away from zero), held at what its decimal(8,2) holds. */
-    private static function spyCopyOf(int $units): string
-    {
-        $cents = intdiv(abs($units) + 500, 1000);
-        $cents = min($cents, (int) str_replace('.', '', MysqlConversionLedger::SPY_MAX));
-
-        return ($units < 0 && $cents > 0 ? '-' : '') . intdiv($cents, 100) . '.' . str_pad((string) ($cents % 100), 2, '0', STR_PAD_LEFT);
     }
 
     /** @return array<string, mixed> */
@@ -361,16 +365,18 @@ final class LedgerMoneyInvariantsIntegrationTest extends TestCase
     }
 
     /**
-     * MONEY-17. Every amount a conversion row holds can be recorded: the
-     * narrower copies of a click's value (the Spy view's and the report
-     * row's `payout`, both decimal(8,2)) are held at their limit. From
-     * 999999.995 the first refused the whole conversion under a strict
-     * sql_mode, and the second failed the rollup of every click in the hour.
+     * MONEY-20, MONEY-21. Every amount a conversion row holds can be
+     * recorded, and its click's copies hold it exactly: the Spy view's and
+     * the report row's `payout` are as wide as the click's value. As
+     * decimal(8,2), a value from 999999.995 refused the whole conversion
+     * under a strict sql_mode, and failed the rollup of every click in its
+     * hour.
      *
      * @dataProvider amountsAtTheTopOfTheRange
      */
-    public function testAnAmountAtTheTopOfTheRangeIsRecordedAndItsHourStillRollsUp(string $amount, string $copy): void
+    public function testAnAmountAtTheTopOfTheRangeIsRecordedAndItsHourStillRollsUp(string $amount): void
     {
+        $copy = Amount::fromUnits(Amount::toUnits($amount));
         $neighbour = $this->click(1);
         $clickId = $this->click(1);
         $recorded = $this->repo->record(self::USER, [
@@ -396,16 +402,125 @@ final class LedgerMoneyInvariantsIntegrationTest extends TestCase
         self::assertSame([(string) $neighbour, (string) $clickId], $rolled);
     }
 
-    /** @return array<string, array{string, string}> */
+    /** @return array<string, array{string}> */
     public static function amountsAtTheTopOfTheRange(): array
     {
         return [
-            'below the copies\' limit' => ['999999.99', '999999.99'],
-            'rounds down' => ['999999.99499', '999999.99'],
-            'rounds past the limit' => ['999999.995', '999999.99'],
-            'the largest' => ['999999.99999', '999999.99'],
-            'the smallest' => ['-999999.99999', '-999999.99'],
+            'what decimal(8,2) held' => ['999999.99'],
+            'past two decimals' => ['999999.99499'],
+            'rounded past decimal(8,2)' => ['999999.995'],
+            'the largest' => ['999999.99999'],
+            'the smallest' => ['-999999.99999'],
         ];
+    }
+
+    /**
+     * MONEY-19. A reversal never takes back more than is left of its sale:
+     * one stating more, as a reversal or as an amount below 0 under the
+     * sale's id, is refused naming what is left, and nothing is written. As
+     * much as is left, or no amount, is recorded.
+     *
+     * @dataProvider modes
+     */
+    public function testAReversalOfMoreThanIsLeftOfItsSaleIsRefusedNamingWhatIsLeft(int $campaign, PayoutMode $mode): void
+    {
+        $clickId = $this->click($campaign);
+        $record = fn (array $data): array => $this->repo->record(self::USER, $data + ['click_id' => $clickId, 'source' => 'api', 'skip_ltv' => true], MatchMethod::CLICK_ID);
+        $sale = $record(['transaction_id' => 'S', 'payout' => '3']);
+
+        foreach (['reversed' => ['reversal' => true, 'payout' => '10'], 'below 0' => ['payout' => '-3.00001']] as $form => $ask) {
+            try {
+                $record(['transaction_id' => 'S'] + $ask);
+                self::fail("$form: a reversal of more than its sale was recorded");
+            } catch (ReversalException $e) {
+                self::assertSame([ReversalException::CONFLICT, ReversalException::EXCEEDS_SALE, '3.00000'], [$e->kind, $e->reason, $e->remaining], $form);
+                self::assertStringContainsString('Conversion ' . $sale['convId'] . ' (transaction id "S") on click ' . $clickId
+                    . ' has 3.00000 USD left to reverse', $e->getMessage(), $form);
+            }
+            self::assertSame(['3.00000', 1], [(string) $this->state($clickId)['clicks']['click_payout'], $this->state($clickId)['rows']], "$form: written");
+        }
+
+        $reversal = $record(['transaction_id' => 'S', 'payout' => '-3']);
+        self::assertFalse($reversal['duplicate']);
+        self::assertSame('0.00000', (string) $this->state($clickId)['clicks']['click_payout']);
+        $this->assertTheClickIsItsRows($clickId, $mode, 'all of it');
+
+        // An amountless reversal of another sale takes back all of it.
+        $record(['transaction_id' => 'T', 'payout' => '7.5']);
+        $record(['transaction_id' => 'T', 'reversal' => true]);
+        $this->assertTheClickIsItsRows($clickId, $mode, 'an amountless reversal');
+    }
+
+    /**
+     * MONEY-19 on a converted sale: a postback states its reversal in the
+     * currency it stated the sale in, and is held to the amount stated.
+     */
+    public function testAPostbackReversalOfAConvertedSaleIsHeldToTheAmountItStated(): void
+    {
+        self::fixture("REPLACE INTO 202_exchange_rates SET from_currency='EUR', to_currency='USD', rate=1.1000000000, fetched_at=" . time());
+        $clickId = $this->click(3);
+        $record = fn (array $data): array => $this->repo->record(self::USER, $data + ['click_id' => $clickId, 'source' => 'postback', 'skip_ltv' => true], MatchMethod::CLICK_ID);
+        $record(['transaction_id' => 'S', 'payout' => '9']);
+        self::assertSame('9.90000', (string) $this->state($clickId)['clicks']['click_payout']);
+
+        try {
+            // 9.9 is what was recorded, in USD; the sale was sent as 9 EUR.
+            $record(['transaction_id' => 'S', 'reversal' => true, 'payout' => '9.9']);
+            self::fail('a reversal of more than was sent was recorded');
+        } catch (ReversalException $e) {
+            self::assertSame([ReversalException::EXCEEDS_SALE, '9.00000'], [$e->reason, $e->remaining]);
+            self::assertStringContainsString('has 9.00000 EUR left to reverse, and this reversal states 9.90000 EUR', $e->getMessage());
+        }
+        $record(['transaction_id' => 'S', 'reversal' => true, 'payout' => '9']);
+        self::assertSame('0.00000', (string) $this->state($clickId)['clicks']['click_payout']);
+    }
+
+    /**
+     * MONEY-19 for the callers that cap (payment notifications): more than
+     * the sale takes back the sale, never more, and is recorded.
+     */
+    public function testACappedReversalTakesBackTheWholeSaleAndNoMore(): void
+    {
+        $clickId = $this->click(2);
+        $record = fn (array $data): array => $this->repo->record(self::USER, $data + ['click_id' => $clickId, 'source' => 'api', 'skip_ltv' => true], MatchMethod::CLICK_ID);
+        $record(['transaction_id' => 'O', 'payout' => '2']);
+        $record(['transaction_id' => 'S', 'payout' => '3']);
+        $record(['transaction_id' => 'S', 'reversal' => true, 'payout' => '10', 'cap_at_sale' => true]);
+        self::assertSame('2.00000', (string) $this->state($clickId)['clicks']['click_payout']);
+        $this->assertTheClickIsItsRows($clickId, PayoutMode::ACCUMULATE, 'capped');
+    }
+
+    /**
+     * MONEY-19 and MONEY-16 as the API answers them: a 422 with a stable
+     * code, naming the field and, for the first, what is left of the sale.
+     */
+    public function testTheApiAnswersAReversalItRefusesWithItsCode(): void
+    {
+        $api = new \Api\V3\Controllers\ConversionsController(self::$db, self::USER);
+        $clickId = $this->click(1);
+        $negative = $this->click(1);
+        $api->create(['click_id' => $clickId, 'transaction_id' => 'S', 'payout' => 3]);
+        $api->create(['click_id' => $negative, 'transaction_id' => 'N', 'payout' => -5]);
+
+        foreach (
+            [
+                'more than the sale' => [['click_id' => $clickId, 'transaction_id' => 'S', 'status' => 'reversed', 'payout' => 10], 'reversal_exceeds_sale', 'payout', 'has 3.00000 USD left to reverse'],
+                'more than the sale, as an amount below 0' => [['click_id' => $clickId, 'transaction_id' => 'S', 'payout' => -10], 'reversal_exceeds_sale', 'payout', 'Send at most 3.00000'],
+                'a correction, not a sale' => [['click_id' => $negative, 'transaction_id' => 'N', 'status' => 'reversed'], 'reversal_not_a_sale', 'transaction_id', 'is an amount below 0, not a sale'],
+            ] as $case => [$body, $code, $field, $says]
+        ) {
+            try {
+                $api->create($body);
+                self::fail("$case: recorded");
+            } catch (\Api\V3\Exception\ValidationException $e) {
+                $answer = $e->toArray();
+                self::assertSame([422, $code], [$answer['status'], $answer['code']], $case);
+                self::assertSame([$field], array_keys($answer['field_errors']), $case);
+                self::assertStringContainsString($says, $answer['message'], $case);
+            }
+        }
+        self::assertSame('3.00000', (string) $this->state($clickId)['clicks']['click_payout']);
+        self::assertSame(1, $this->state($clickId)['rows']);
     }
 
     /**

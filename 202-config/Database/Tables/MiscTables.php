@@ -328,7 +328,7 @@ final class MiscTables
                 `clicks` bigint(21) NOT NULL DEFAULT '0',
                 `click_out` decimal(25,0) DEFAULT NULL,
                 `leads` decimal(25,0) DEFAULT NULL,
-                `payout` decimal(8,2) NOT NULL,
+                `payout` decimal(11,5) NOT NULL,
                 `income` decimal(35,5) DEFAULT NULL,
                 `cost` decimal(29,5) DEFAULT NULL,
                 PRIMARY KEY (`click_id`,`click_time`),

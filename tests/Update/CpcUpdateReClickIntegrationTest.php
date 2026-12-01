@@ -220,11 +220,11 @@ final class CpcUpdateReClickIntegrationTest extends TestCase
         ], self::costs(), 'every visit of a chosen click, whatever its own day or account;'
             . ' O, re-clicked on day 1, keeps its cost');
         self::assertSame([
-            self::R => ['1.00', '1.00'],
-            self::S => ['1.00'],
-            self::Q => ['1.00', '1.00'],
-            self::O => ['0.25', '0.25'],
-            self::THEIRS => ['0.25'],
+            self::R => ['1.00000', '1.00000'],
+            self::S => ['1.00000'],
+            self::Q => ['1.00000', '1.00000'],
+            self::O => ['0.25000', '0.25000'],
+            self::THEIRS => ['0.25000'],
         ], self::costs('202_clicks_spy'), 'and their 202_clicks_spy copies');
     }
 
@@ -310,9 +310,9 @@ final class CpcUpdateReClickIntegrationTest extends TestCase
         self::assertSame(3, $result['updated']);
         self::assertSame(['99.99999', '99.99999'], self::costs()[self::R]);
         self::assertSame(
-            ['99.99', '99.99'],
+            ['99.99999', '99.99999'],
             self::costs('202_clicks_spy')[self::R],
-            'DECIMAL(4,2): the most it holds, not a refusal'
+            'DECIMAL(7,5), as wide as 202_clicks.click_cpc: the copy is the click\'s CPC'
         );
     }
 
@@ -325,10 +325,10 @@ final class CpcUpdateReClickIntegrationTest extends TestCase
         self::checkAndUpdate(self::values(self::DAY1, self::DAY1, '0.50', self::fromAccountA()));
 
         self::assertSame([
-            self::R => ['0.50'],
-            self::S => ['0.50'],
-            self::Q => ['0.50', '0.50'],
-            self::O => ['0.25'],
+            self::R => ['0.50000'],
+            self::S => ['0.50000'],
+            self::Q => ['0.50000', '0.50000'],
+            self::O => ['0.25000'],
         ], self::costs('202_clicks_spy'), 'S\'s copy is the oldest the view holds');
     }
 

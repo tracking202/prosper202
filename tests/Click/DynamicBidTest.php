@@ -24,7 +24,8 @@ final class DynamicBidTest extends TestCase
         yield 'a trailing point' => ['2.', '2.00000'];
         yield 'past five decimals, rounded' => ['0.123456', '0.12346'];
         yield 'zero' => ['0', '0.00000'];
-        yield 'the largest the spy row holds' => ['99.99', '99.99000'];
+        yield 'the largest the click columns hold' => ['99.99999', '99.99999'];
+        yield 'past the Spy view\'s old two decimals' => ['99.995', '99.99500'];
         // Refused: the click costs its tracker's CPC.
         yield 'absent' => [null, null];
         yield 'empty' => ['', null];
@@ -33,7 +34,7 @@ final class DynamicBidTest extends TestCase
         yield 'negative' => ['-1', null];
         yield 'a space' => [' 2', null];
         yield 'a comma' => ['1,5', null];
-        yield 'more than the spy row holds' => ['99.995', null];
+        yield 'more than the click columns hold' => ['99.999995', null];
         yield 'past a float' => ['1' . str_repeat('0', 400), null];
         yield 'a list' => [['1.25'], null];
         yield 'two dollar signs, then a number' => ['$$1', '1.00000'];
@@ -86,6 +87,6 @@ final class DynamicBidTest extends TestCase
         unlink($log);
 
         self::assertSame(1, substr_count($written, 'p202 click: the bid'), $written);
-        self::assertStringContainsString('the bid "150" (t202b) is not a plain decimal from 0 to 99.99', $written);
+        self::assertStringContainsString('the bid "150" (t202b) is not a plain decimal from 0 to 99.99999', $written);
     }
 }

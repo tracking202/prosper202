@@ -319,7 +319,7 @@ final class ReClickedConversionIntegrationTest extends TestCase
             . ' WHERE click_id = ' . self::CLICK)->fetch_all(MYSQLI_ASSOC);
         self::assertSame(
             [['aff_campaign_id' => '12', 'click_time' => (string) self::LATEST_TIME, 'leads' => '1',
-                'payout' => '7.00']],
+                'payout' => '7.00000']],
             $report,
             'the click is reported once, as its latest visit, with the lead'
         );

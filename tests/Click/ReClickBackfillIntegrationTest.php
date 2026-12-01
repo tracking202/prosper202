@@ -233,7 +233,7 @@ final class ReClickBackfillIntegrationTest extends TestCase
             self::rows('202_clicks', self::CONVERTED, 'aff_campaign_id, ' . self::SOURCE)
         );
         self::assertSame(
-            [['1', '3', '0.25', '0', '0', '1', '3.00'], ['2', '3', '0.25', '0', '0', '1', '3.00']],
+            [['1', '3', '0.25000', '0', '0', '1', '3.00000'], ['2', '3', '0.25000', '0', '0', '1', '3.00000']],
             self::rows('202_clicks_spy', self::CONVERTED, 'aff_campaign_id, ' . self::SOURCE)
         );
         self::assertSame(

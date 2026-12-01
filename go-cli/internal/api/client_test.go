@@ -582,6 +582,25 @@ func TestHintForAKeyThatRecordedADifferentRequest(t *testing.T) {
 	}
 }
 
+// A reversal the ledger refuses as sent says what a re-send may state; "fix
+// the field and retry" would not say how much is left or what to send.
+func TestHintForAReversalTheLedgerRefuses(t *testing.T) {
+	h := HintFor(&APIError{Status: 422, Code: "reversal_exceeds_sale", Message: "Conversion 4 (transaction id \"S\") on click 9 has 3.00000 USD left to reverse",
+		FieldErrors: map[string]string{"payout": "Conversion 4 has 3.00000 USD left to reverse"}})
+	for _, want := range []string{"Nothing was written", "at most that amount", "leave --payout out", "p202 click conversions"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("more than the sale: hint %q lacks %q", h, want)
+		}
+	}
+	h = HintFor(&APIError{Status: 422, Code: "reversal_not_a_sale", Message: "Conversion 4 is an amount below 0, not a sale",
+		FieldErrors: map[string]string{"transaction_id": "Conversion 4 is an amount below 0, not a sale"}})
+	for _, want := range []string{"Nothing was written", "not a sale", "p202 click conversions", "--transaction-id"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("not a sale: hint %q lacks %q", h, want)
+		}
+	}
+}
+
 // A body (or If-Match) read from an older version of the record is a 409
 // that says so; the generic 409 hint ("a matching record already exists,
 // update it") is wrong advice for it.

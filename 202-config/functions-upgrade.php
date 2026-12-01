@@ -1424,6 +1424,54 @@ if (!function_exists('_upgrade_ppc_variable_network_width')) {
     }
 }
 
+if (!function_exists('_upgrade_money_copy_widths')) {
+    /**
+     * The copies of a click's value and CPC as wide as what they copy, for
+     * the 1.9.81 rung: 202_clicks_spy.click_payout and 202_dataengine.payout
+     * from decimal(8,2) to 202_clicks.click_payout's decimal(11,5), and
+     * 202_clicks_spy.click_cpc from decimal(4,2) to 202_clicks.click_cpc's
+     * decimal(7,5), written as the installer declares them. The whole digits
+     * are the same, so every stored value is kept as it is. A column of any
+     * other type is reported and left alone, never narrowed; a failed read
+     * is not "already wide" (CLAUDE.md #11), and fails the step.
+     */
+    function _upgrade_money_copy_widths(): bool
+    {
+        // Each column as ClickTables::clicksSpy() and MiscTables::dataengine()
+        // declare it (MoneyCopyWidthsUpgradeIntegrationTest holds the two
+        // equal); the reconciler cannot read the Spy table's definition.
+        $copies = [
+            ['202_clicks_spy', 'click_payout', 'decimal(8,2)', 'decimal(11,5)', "`click_payout` decimal(11,5) NOT NULL DEFAULT '0.00000'"],
+            ['202_clicks_spy', 'click_cpc', 'decimal(4,2)', 'decimal(7,5)', '`click_cpc` decimal(7,5) NOT NULL'],
+            ['202_dataengine', 'payout', 'decimal(8,2)', 'decimal(11,5)', '`payout` decimal(11,5) NOT NULL'],
+        ];
+        $ok = true;
+        foreach ($copies as [$table, $name, $narrow, $wide, $ddl]) {
+            $read = _upgrade_query("SHOW COLUMNS FROM `$table` LIKE '$name'");
+            $column = $read instanceof mysqli_result ? $read->fetch_assoc() : null;
+            if (!is_array($column)) {
+                _upgrade_note("could not read $table.$name; the step will retry.");
+                $ok = false;
+                continue;
+            }
+            $type = strtolower(trim((string) ($column['Type'] ?? '')));
+            if ($type === $wide) {
+                continue;
+            }
+            if ($type !== $narrow) {
+                _upgrade_note("$table.$name is $type, neither $narrow nor $wide; not modified automatically.");
+                continue;
+            }
+            if (_upgrade_query("ALTER TABLE `$table` MODIFY COLUMN " . $ddl) === false) {
+                _upgrade_note("failed to widen $table.$name; the step will retry.");
+                $ok = false;
+            }
+        }
+
+        return $ok;
+    }
+}
+
 if (!function_exists('_upgrade_measurement_tables')) {
     /**
      * Create the measurement tables — the app registry and the Apple
@@ -5797,7 +5845,11 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             $grants_ok = _upgrade_publisher_grants();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok;
+            // The Spy view's and the report row's copies of a click's value
+            // and CPC, as wide as the click's own columns: a value the click
+            // holds fits its copies (_upgrade_money_copy_widths()).
+            $widths_ok = _upgrade_money_copy_widths();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $widths_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5841,8 +5893,9 @@ class UPGRADE
                 }
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
-                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
-                    . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
+                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
+                    . ' each account could credit not granted, or a copy of a click\'s value or CPC not widened;'
+                    . ' leaving version at 1.9.80 so the next run retries.');
             }
         }
 

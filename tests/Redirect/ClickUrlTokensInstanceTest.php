@@ -292,7 +292,7 @@ final class ClickUrlTokensInstanceTest extends TestCase
      * on each of the four scripts that read one, through the script's own
      * wiring: three threw a TypeError on every bid (number_format() of a
      * string under strict_types), and the click was lost. A bid that is no
-     * plain decimal from 0 to 99.99 costs the tracker's CPC (DynamicBid).
+     * plain decimal from 0 to 99.99999 costs the tracker's CPC (DynamicBid).
      * The landing pages read the account's setting cached for three minutes
      * when memcache is on: run this without it, as CI does.
      */

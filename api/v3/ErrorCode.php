@@ -51,6 +51,8 @@ final class ErrorCode
     public const SYNC_PAIR_BUSY = 'sync_pair_busy';
     public const SYNC_WORKER_LOST = 'sync_worker_lost';
     public const SYNC_INTERNAL = 'sync_internal';
+    public const REVERSAL_EXCEEDS_SALE = 'reversal_exceeds_sale';
+    public const REVERSAL_NOT_A_SALE = 'reversal_not_a_sale';
 
     /** The code an answer with this status carries when nothing more specific was said. */
     private const BY_STATUS = [

@@ -173,4 +173,76 @@ final class AmountInvariantsTest extends TestCase
             5000
         );
     }
+
+    /**
+     * MONEY-06, the bound the API documents: a JSON number of eight or fewer
+     * decimals is read as its digits are, within a row's range. Exhaustive
+     * over digits 6 to 8 at the wholes and leading digits below, both signs;
+     * generated over the rest.
+     */
+    public function testAJsonNumberOfEightDecimalsIsReadAsItsDigits(): void
+    {
+        $check = static function (string $text): void {
+            self::assertSame(Amount::toUnits($text), Amount::toUnits(json_decode($text, false, 512, JSON_THROW_ON_ERROR)), $text . ' as JSON');
+        };
+        $domain = static function (): iterable {
+            foreach (['0', '1', '999999'] as $whole) {
+                foreach (['00000', '00001', '12345', '49999', '99999'] as $lead) {
+                    for ($tail = 0; $tail < 1000; $tail++) {
+                        foreach (['', '-'] as $sign) {
+                            yield $sign . $whole . '.' . $lead . str_pad((string) $tail, 3, '0', STR_PAD_LEFT);
+                        }
+                    }
+                }
+            }
+        };
+        self::assertSame(30000, Property::exhaust('a JSON number of eight decimals reads as its digits', $domain(), $check));
+        Property::forAll(
+            'a JSON number of eight decimals reads as its digits, within a row\'s range',
+            static function (Randomizer $r): string {
+                $n = $r->getInt(-99999999999999, 99999999999999);
+                $digits = str_pad((string) abs($n), 9, '0', STR_PAD_LEFT);
+
+                return ($n < 0 ? '-' : '') . substr($digits, 0, -8) . '.' . substr($digits, -8);
+            },
+            $check,
+            1000
+        );
+    }
+
+    /**
+     * MONEY-06, and where it stops: with a ninth decimal, a JSON number is
+     * read as its digits are except just below a half, where it is rounded
+     * up once more (its eight-decimal text reaches the half). Exhaustive over
+     * digits 6 to 9 at the wholes and leading digits below, both signs.
+     */
+    public function testANinthDecimalChangesTheReadingOnlyJustBelowAHalf(): void
+    {
+        self::assertSame([100001, 100000], [Amount::toUnits(1.000004999), Amount::toUnits('1.000004999')], 'the documented example');
+        $differ = 0;
+        $domain = static function (): iterable {
+            foreach (['0', '1', '999999'] as $whole) {
+                foreach (['00000', '12345', '99999'] as $lead) {
+                    for ($tail = 0; $tail < 10000; $tail++) {
+                        foreach (['', '-'] as $sign) {
+                            yield [$sign . $whole . '.' . $lead . str_pad((string) $tail, 4, '0', STR_PAD_LEFT), $tail];
+                        }
+                    }
+                }
+            }
+        };
+        $checked = Property::exhaust('a ninth decimal moves the reading only within 0.000000005 below a half', $domain(), static function (array $in) use (&$differ): void {
+            [$text, $tail] = $in;
+            $asDigits = Amount::toUnits($text);
+            $asNumber = Amount::toUnits(json_decode($text, false, 512, JSON_THROW_ON_ERROR));
+            if ($asNumber === $asDigits) {
+                return;
+            }
+            $differ++;
+            self::assertTrue($tail >= 4995 && $tail <= 4999, $text . ' is read as ' . $asNumber . ', not ' . $asDigits . ', away from a half');
+            self::assertSame($asDigits + (str_starts_with($text, '-') ? -1 : 1), $asNumber, $text . ': one unit further from 0');
+        });
+        self::assertSame(180000, $checked);
+        self::assertGreaterThan(0, $differ, 'the bound is real: some number just below a half is read up');
+    }
 }

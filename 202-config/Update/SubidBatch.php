@@ -58,8 +58,8 @@ final class SubidBatch
     public const DUPLICATE_IN_LIST = 'duplicate_in_list';
     public const INVALID_LINE = 'invalid_line';
 
-    /** The largest payout a click's report row holds (202_dataengine.payout is decimal(8,2)). */
-    private const PAYOUT_MAX = '999999.99';
+    /** The largest payout a conversion and a click's report row hold (click_payout and 202_dataengine.payout are decimal(11,5)). */
+    private const PAYOUT_MAX = '999999.99999';
 
     /** 202_conversion_logs.transaction_id is varchar(255). */
     private const TRANSACTION_ID_MAX = 255;

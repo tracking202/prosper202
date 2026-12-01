@@ -123,8 +123,7 @@ final class SubidLinesTest extends TestCase
         yield 'exponent' => ['1e3', 'is not a number'];
         yield 'negative' => ['-5', 'is negative'];
         yield 'a million' => ['1000000', 'too large'];
-        yield 'rounds to a million in the report' => ['999999.995', 'too large'];
-        yield 'past the report column' => ['999999.99001', 'too large'];
+        yield 'past what a conversion holds' => ['1000000.00001', 'too large'];
         yield 'twenty digits' => ['99999999999999999999', 'too large'];
         yield 'six decimals' => ['1.123456', 'is not a number'];
     }
@@ -278,6 +277,9 @@ final class SubidLinesTest extends TestCase
         self::assertNull(SubidBatch::payoutError('999999.99'));
         self::assertNull(SubidBatch::payoutError('999999.99000'));
         self::assertNull(SubidBatch::payoutError('0999999.98999'));
+        // As much as a conversion holds: the report row's copy is as wide (decimal(11,5)).
+        self::assertNull(SubidBatch::payoutError('999999.995'));
+        self::assertNull(SubidBatch::payoutError('999999.99999'));
         self::assertNotNull(SubidBatch::payoutError('12,50'));
         self::assertNotNull(SubidBatch::payoutError(''));
     }

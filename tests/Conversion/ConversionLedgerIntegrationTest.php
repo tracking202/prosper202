@@ -137,7 +137,7 @@ final class ConversionLedgerIntegrationTest extends TestCase
         $a = $this->record(100, ['payout' => '5', 'transaction_id' => 'A']);
         $b = $this->record(100, ['payout' => '10', 'transaction_id' => 'B']);
 
-        self::assertSame(['lead' => 1, 'payout' => '10.00000', 'spy_payout' => '10.00'], $this->clickState(100));
+        self::assertSame(['lead' => 1, 'payout' => '10.00000', 'spy_payout' => '10.00000'], $this->clickState(100));
         $rows = $this->rows(100);
         self::assertSame((string) $b['convId'], (string) $rows[0]['superseded_by']);
         self::assertSame('replace', $rows[0]['superseded_reason']);
@@ -234,7 +234,7 @@ final class ConversionLedgerIntegrationTest extends TestCase
 
         $rev = $this->record(100, ['transaction_id' => 'S-1', 'reversal' => true]);
         self::assertFalse($rev['duplicate']);
-        self::assertSame(['lead' => 1, 'payout' => '0.00000', 'spy_payout' => '0.00'], $this->clickState(100));
+        self::assertSame(['lead' => 1, 'payout' => '0.00000', 'spy_payout' => '0.00000'], $this->clickState(100));
         $row = $this->rows(100)[1];
         self::assertSame('-3.00000', $row['click_payout']);
         self::assertSame((string) $sale['convId'], (string) $row['reverses_conv_id']);
@@ -301,7 +301,7 @@ final class ConversionLedgerIntegrationTest extends TestCase
             source='postback', dedupe_key='tx:OLD-1', superseded_reason='pre_ledger'");
 
         $this->record(100, ['transaction_id' => 'OLD-1', 'reversal' => true]);
-        self::assertSame(['lead' => 1, 'payout' => '0.00000', 'spy_payout' => '0.00'], $this->clickState(100));
+        self::assertSame(['lead' => 1, 'payout' => '0.00000', 'spy_payout' => '0.00000'], $this->clickState(100));
     }
 
     public function testAPreLedgerClickInAnAccumulatingCampaignAddsToItsOldValue(): void
@@ -564,13 +564,13 @@ final class ConversionLedgerIntegrationTest extends TestCase
         self::assertNull($this->reportRow(100), 'no report row before anything happens');
 
         $a = $this->record(100, ['payout' => '5', 'transaction_id' => 'A']);
-        self::assertSame(['leads' => 1, 'payout' => '5.00'], $this->reportRow(100), 'recorded: the report sees the lead');
+        self::assertSame(['leads' => 1, 'payout' => '5.00000'], $this->reportRow(100), 'recorded: the report sees the lead');
 
         $b = $this->record(100, ['payout' => '12', 'transaction_id' => 'B']);
-        self::assertSame('12.00', $this->reportRow(100)['payout'], 'replaced: the report sees the new value');
+        self::assertSame('12.00000', $this->reportRow(100)['payout'], 'replaced: the report sees the new value');
 
         $this->repo->softDelete((int) $b['convId'], 1);
-        self::assertSame('5.00', $this->reportRow(100)['payout'], 'deleted: the report falls back');
+        self::assertSame('5.00000', $this->reportRow(100)['payout'], 'deleted: the report falls back');
 
         $this->repo->softDelete((int) $a['convId'], 1);
         self::assertSame(0, $this->reportRow(100)['leads'], 'the last one deleted: no longer a lead in the report');
@@ -603,7 +603,7 @@ final class ConversionLedgerIntegrationTest extends TestCase
         self::$db->query('DELETE FROM 202_attribution_pending');
 
         $later = $this->record(101, ['payout' => '10', 'transaction_id' => 'S-2']);
-        self::assertSame(['lead' => 1, 'payout' => '10.00000', 'spy_payout' => '10.00'], $this->clickState(101), 'S-2 replaced S-1 and its reversal');
+        self::assertSame(['lead' => 1, 'payout' => '10.00000', 'spy_payout' => '10.00000'], $this->clickState(101), 'S-2 replaced S-1 and its reversal');
         $pending = self::$db->query('SELECT conv_id, reason FROM 202_attribution_pending ORDER BY conv_id')->fetch_all(MYSQLI_ASSOC);
         self::assertSame(
             [(string) $sale['convId'], (string) $rev['convId'], (string) $later['convId']],
@@ -614,7 +614,7 @@ final class ConversionLedgerIntegrationTest extends TestCase
 
         self::$db->query('DELETE FROM 202_attribution_pending');
         $this->repo->softDelete((int) $later['convId'], 1);
-        self::assertSame(['lead' => 1, 'payout' => '0.00000', 'spy_payout' => '0.00'], $this->clickState(101), 'S-1 counts again, net of its reversal');
+        self::assertSame(['lead' => 1, 'payout' => '0.00000', 'spy_payout' => '0.00000'], $this->clickState(101), 'S-1 counts again, net of its reversal');
         $pending = self::$db->query('SELECT conv_id FROM 202_attribution_pending ORDER BY conv_id')->fetch_all(MYSQLI_ASSOC);
         self::assertSame(
             [(string) $sale['convId'], (string) $rev['convId'], (string) $later['convId']],
@@ -694,7 +694,7 @@ final class ConversionLedgerIntegrationTest extends TestCase
         $api->delete($saleId);
 
         self::assertSame(
-            ['lead' => 0, 'payout' => '0.00000', 'spy_payout' => '0.00'],
+            ['lead' => 0, 'payout' => '0.00000', 'spy_payout' => '0.00000'],
             $this->clickState(100),
             'the ledger counts neither row'
         );

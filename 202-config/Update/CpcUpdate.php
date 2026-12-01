@@ -78,13 +78,6 @@ final class CpcUpdate
     /** The clicks one write names. */
     private const CHUNK = 1000;
 
-    /**
-     * 202_clicks_spy.click_cpc is DECIMAL(4,2), the Spy view's two decimals.
-     * A CPC above MAX is refused; from 99.995 to MAX it rounds past what the
-     * column holds, and the copy is held at this.
-     */
-    private const SPY_MAX = '99.99';
-
     /** The method-of-promotion values, with what each means. */
     public const METHODS = [
         '' => 'Direct links and landing pages',
@@ -629,7 +622,7 @@ final class CpcUpdate
             return;
         }
         $stmt = $conn->prepareWrite(
-            'UPDATE 202_clicks_spy SET click_cpc = LEAST(CAST(? AS DECIMAL(7,5)), ' . self::SPY_MAX . ')'
+            'UPDATE 202_clicks_spy SET click_cpc = ?'
             . ' WHERE user_id = ? AND click_id IN (' . implode(', ', array_fill(0, count($held), '?')) . ')'
         );
         $conn->bind($stmt, 'si' . str_repeat('i', count($held)), array_merge([$cpc, $userId], $held));

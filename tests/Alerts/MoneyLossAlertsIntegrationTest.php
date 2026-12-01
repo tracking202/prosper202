@@ -59,6 +59,8 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     private static int $now = 0;
     private static int $clickId = 978110000;
     private static int $convId = 0;
+    /** @var array<int, ?int> other accounts a run would reach: user_id => their own enabled flag, null without a row */
+    private static array $setAside = [];
 
     /** @var list<array<int, mixed>> */
     private array $posted = [];
@@ -75,6 +77,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
             return;
         }
         self::cleanUp();
+        self::setOthersAside();
         // Noon yesterday in the account's zone, not time(): the runs reach
         // hours past $now and must stay in its local day, which time() leaves
         // whenever CI runs in that day's last hours.
@@ -189,6 +192,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     {
         if (self::$db !== null) {
             self::cleanUp();
+            self::restoreOthers();
             self::$db->close();
             self::$db = null;
         }
@@ -853,6 +857,39 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
             self::q('INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_account_id, aff_campaign_id,'
                 . ' landing_page_id, clicks, click_filtered, payout, cost) VALUES ' . implode(', ', $chunk));
         }
+    }
+
+    /**
+     * A run reaches every active account of the install, and the scratch
+     * database is shared with other suites' accounts: the counts asserted
+     * here are this file's three. The others are switched off for the class
+     * and given back as they were.
+     */
+    private static function setOthersAside(): void
+    {
+        $rows = self::$db->query('SELECT u.user_id, s.enabled FROM 202_users u'
+            . ' LEFT JOIN 202_alert_settings s ON s.user_id = u.user_id'
+            . ' WHERE u.user_active = 1 AND u.user_deleted = 0 AND (s.user_id IS NULL OR s.enabled <> 0)'
+            . ' AND u.user_id NOT IN (' . self::USERS . ')');
+        if ($rows === false) {
+            throw new \RuntimeException('reading the other accounts failed: ' . self::$db->error);
+        }
+        foreach ($rows->fetch_all(MYSQLI_ASSOC) as $row) {
+            $user = (int) $row['user_id'];
+            self::$setAside[$user] = $row['enabled'] === null ? null : (int) $row['enabled'];
+            self::q("INSERT INTO 202_alert_settings SET user_id = $user, enabled = 0, updated_at = 0"
+                . ' ON DUPLICATE KEY UPDATE enabled = 0');
+        }
+    }
+
+    private static function restoreOthers(): void
+    {
+        foreach (self::$setAside as $user => $enabled) {
+            self::q($enabled === null
+                ? "DELETE FROM 202_alert_settings WHERE user_id = $user"
+                : "UPDATE 202_alert_settings SET enabled = $enabled WHERE user_id = $user");
+        }
+        self::$setAside = [];
     }
 
     private static function cleanUp(): void

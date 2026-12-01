@@ -231,7 +231,7 @@ final class ReClickRollupIntegrationTest extends TestCase
     }
 
     /** @return array<string, string|null> the row the click's latest visit rolls up to */
-    private static function latestRow(string $leads = '0', string $payout = '2.50', string $income = '0.00000'): array
+    private static function latestRow(string $leads = '0', string $payout = '2.50000', string $income = '0.00000'): array
     {
         return [
             'click_time' => (string) self::latestVisitTime(), 'aff_campaign_id' => (string) self::LATEST_CAMPAIGN,
@@ -246,7 +246,7 @@ final class ReClickRollupIntegrationTest extends TestCase
         return [
             'click_time' => (string) self::firstVisitTime(), 'aff_campaign_id' => (string) self::FIRST_CAMPAIGN,
             'ppc_account_id' => (string) self::FIRST_ACCOUNT, 'clicks' => '1', 'leads' => '0',
-            'payout' => '1.00', 'income' => '0.00000', 'cost' => '0.75000',
+            'payout' => '1.00000', 'income' => '0.00000', 'cost' => '0.75000',
         ];
     }
 
@@ -350,7 +350,7 @@ final class ReClickRollupIntegrationTest extends TestCase
         self::q('UPDATE 202_clicks SET click_lead = 1, click_payout = 4 WHERE click_id = ' . self::CLICK);
         ClickRollupSql::rollUpClick(new Connection(self::requireScratch()), self::CLICK);
 
-        self::assertSame([self::latestRow('1', '4.00', '4.00000')], self::reportRows(self::CLICK));
+        self::assertSame([self::latestRow('1', '4.00000', '4.00000')], self::reportRows(self::CLICK));
     }
 
     /** A click rolled up by id leaves no row at an earlier visit that a rollup before 1.9.79 wrote. @dataProvider clickRollups */
@@ -658,7 +658,7 @@ final class ReClickRollupIntegrationTest extends TestCase
         self::assertCount(1, $rows);
         $third = array_replace(
             self::latestRow(),
-            ['aff_campaign_id' => (string) self::THIRD_CAMPAIGN, 'payout' => '3.00']
+            ['aff_campaign_id' => (string) self::THIRD_CAMPAIGN, 'payout' => '3.00000']
         );
         self::assertContains($rows[0], [self::latestRow(), $third], 'one visit\'s values, every column');
     }

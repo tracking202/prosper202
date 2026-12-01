@@ -15,6 +15,7 @@ use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\PayoutMode;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\Ledger\ReversalLimit;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\Ledger\SourceRef;
 use Prosper202\Conversion\Ledger\SupersededReason;
@@ -448,7 +449,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 throw new ReversalException(
                     'Conversion ' . (int) $target['conv_id'] . ' (transaction id "' . $transactionId . '") on click ' . $clickId
                     . ' is an amount below 0, not a sale: there is nothing of it to reverse.',
-                    ReversalException::CONFLICT
+                    ReversalException::CONFLICT,
+                    ReversalException::NOT_A_SALE
                 );
             }
             if ($target !== null && (int) $target['deleted'] === 0 && !$targetIsCorrection) {
@@ -585,37 +587,59 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     ReversalException::NO_TARGET
                 );
             }
-            $amountUnits = -min(abs($explicitPayout ?? $left), $left);
-            $money = ['currency' => $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN];
+            $currency = $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN;
+            $amountUnits = -ReversalLimit::take(
+                $explicitPayout,
+                $left,
+                !empty($data['cap_at_sale']),
+                'The value click ' . $clickId . ' carried from before the upgrade',
+                self::currencyLabel($currency)
+            );
+            $money = ['currency' => $currency];
         } elseif ($shopifyPartial) {
             // The click transaction serializes refunds. Sum all live reversals,
             // including those made by another source, before limiting this one.
-            $prior = $this->conn->prepareWrite(
-                'SELECT click_payout FROM 202_conversion_logs WHERE reverses_conv_id = ? AND user_id = ? AND deleted = 0'
-            );
-            $this->conn->bind($prior, 'ii', [(int) $reverses['conv_id'], $userId]);
-            $left = max(0, Amount::toUnits((string) $reverses['click_payout']));
-            foreach ($this->conn->fetchAll($prior) as $row) {
-                $left -= abs(Amount::toUnits((string) $row['click_payout']));
-            }
+            // A sale below 0 has nothing to refund (ReversalLimit counts sizes).
+            $left = Amount::toUnits((string) $reverses['click_payout']) > 0
+                ? ReversalLimit::remaining(Amount::toUnits((string) $reverses['click_payout']), $this->liveReversalUnits((int) $reverses['conv_id'], $userId))
+                : 0;
             if ($left <= 0) {
                 throw new ReversalException('Nothing remains of this sale to refund.', ReversalException::CONFLICT);
             }
-            $amountUnits = -min(abs($explicitPayout ?? $left), $left);
             // A refund is in its sale's currency, as every reversal is.
-            $money = ['currency' => $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN];
+            $currency = $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN;
+            // Shopify states each refund as its own; past what is left it is capped.
+            $amountUnits = -ReversalLimit::take($explicitPayout, $left, true, 'Shopify order "' . $transactionId . '"', self::currencyLabel($currency));
+            $money = ['currency' => $currency];
         } elseif ($reverses !== null) {
-            // Capped here, under the click's lock: a caller's own read of the
+            // Limited here, under the click's lock: a caller's own read of the
             // sale, made before the lock, misses a sale still committing (R4CE).
+            // A second live reversal of this sale was refused above, so what is
+            // left of it is all of it. A postback or pixel on a converted sale
+            // states its amount in the currency the sale was stated in, and is
+            // held to the amount stated; anything else to the amount recorded.
             $saleUnits = abs(Amount::toUnits((string) $reverses['click_payout']));
-            if (!empty($data['cap_at_sale']) && $explicitPayout !== null && abs($explicitPayout) > $saleUnits) {
-                $explicitPayout = $saleUnits;
+            $saleMoney = $stamped ? $this->rowMoney((int) $reverses['conv_id']) : null;
+            $sentInCampaignCurrency = in_array($source, self::CONVERTED_SOURCES, true);
+            $inStated = $explicitPayout !== null && $saleMoney !== null && $saleMoney['stated_units'] !== null && $sentInCampaignCurrency;
+            $taken = ReversalLimit::take(
+                $explicitPayout,
+                ReversalLimit::remaining(
+                    $inStated ? (int) $saleMoney['stated_units'] : $saleUnits,
+                    $this->liveReversalUnits((int) $reverses['conv_id'], $userId, $inStated)
+                ),
+                !empty($data['cap_at_sale']),
+                'Conversion ' . (int) $reverses['conv_id'] . ' (transaction id "' . $transactionId . '") on click ' . $clickId,
+                self::currencyLabel($inStated ? (string) $saleMoney['stated_currency'] : ($saleMoney['currency'] ?? RowCurrency::UNKNOWN))
+            );
+            if ($explicitPayout !== null) {
+                $explicitPayout = $taken;
             }
             $money = $this->reversalMoney(
                 $explicitPayout,
                 Amount::toUnits((string) $reverses['click_payout']),
-                $stamped ? $this->rowMoney((int) $reverses['conv_id']) : null,
-                in_array($source, self::CONVERTED_SOURCES, true)
+                $saleMoney,
+                $sentInCampaignCurrency
             );
             $amountUnits = $money['units'];
         } elseif ($explicitPayout !== null) {
@@ -990,16 +1014,38 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             return 0;
         }
         // Signed: 1.9.56 could leave a click below 0, which leaves nothing.
-        $left = Amount::toUnits((string) $baseline['click_payout']);
+        $value = Amount::toUnits((string) $baseline['click_payout']);
+
+        return $value > 0 ? ReversalLimit::remaining($value, $this->liveReversalUnits((int) $baseline['conv_id'], $userId)) : 0;
+    }
+
+    /**
+     * What each live reversal of a row took back, in units, read under the
+     * click's lock: as recorded, or as stated (a converted sale's reversals
+     * keep the amount sent beside the amount recorded).
+     *
+     * @return list<int>
+     */
+    private function liveReversalUnits(int $convId, int $userId, bool $stated = false): array
+    {
         $stmt = $this->conn->prepareWrite(
-            'SELECT click_payout FROM 202_conversion_logs WHERE reverses_conv_id = ? AND user_id = ? AND deleted = 0'
+            'SELECT click_payout' . ($stated ? ', stated_amount' : '') . ' FROM 202_conversion_logs'
+            . ' WHERE reverses_conv_id = ? AND user_id = ? AND deleted = 0'
         );
-        $this->conn->bind($stmt, 'ii', [(int) $baseline['conv_id'], $userId]);
+        $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+        $units = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
-            $left -= abs(Amount::toUnits((string) $row['click_payout']));
+            $amount = $stated && $row['stated_amount'] !== null ? $row['stated_amount'] : $row['click_payout'];
+            $units[] = Amount::toUnits((string) $amount);
         }
 
-        return max(0, $left);
+        return $units;
+    }
+
+    /** A row's currency as a refusal names it: its code, or nothing when it is not known. */
+    private static function currencyLabel(string $currency): string
+    {
+        return $currency === RowCurrency::UNKNOWN ? '' : $currency;
     }
 
     /**

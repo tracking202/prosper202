@@ -195,7 +195,7 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_daily_email` | hour `00`-`23`, or `""` for never; **no effect since 1.9.79**, when Tracking202 switched the hosted daily email report off. Still accepted and stored, so existing scripts are not refused | nowhere (Personal settings until 1.9.79) |
 | `user_keyword_searched_or_bidded` | `searched`, `bidded` | Personal settings |
 | `user_pref_referer_data` | `browser`, `t202ref` | Personal settings |
-| `user_pref_dynamic_bid` | `0` (cost from the tracker), `1` (from the `t202b` parameter: a bid from 0 to 99.99, or the tracker's CPC for any other) | Personal settings |
+| `user_pref_dynamic_bid` | `0` (cost from the tracker), `1` (from the `t202b` parameter: a bid from 0 to 99.99999, or the tracker's CPC for any other) | Personal settings |
 | `user_pref_privacy` | `disabled`, `eu`, `all` (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
 | `user_pref_same_ip_fallback` | `1` (a pixel that names no click credits your latest click from the visitor's IP address), `0` (it credits none); see [Same-IP fallback](#same-ip-fallback-user_pref_same_ip_fallback) below | Personal settings |
 | `user_pref_click_id_params` | the postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`), or `""` for none; see [Ad click id parameters](#ad-click-id-parameters-user_pref_click_id_params) below | Personal settings |

@@ -196,7 +196,7 @@ final class MysqlClickRepositoryIntegrationTest extends TestCase
         self::assertColumns('202_clicks', $clickId, $core + [
             'click_cpc' => '0.12500', 'click_payout' => '2.50000', 'rotator_id' => '0', 'rule_id' => '0',
         ]);
-        self::assertColumns('202_clicks_spy', $clickId, $core + ['click_cpc' => '0.13', 'click_payout' => '2.50']);
+        self::assertColumns('202_clicks_spy', $clickId, $core + ['click_cpc' => '0.12500', 'click_payout' => '2.50000']);
         self::assertColumns('202_clicks_advance', $clickId, [
             'keyword_id' => '5', 'ip_id' => '11', 'country_id' => '12',
         ]);
@@ -422,7 +422,7 @@ final class MysqlClickRepositoryIntegrationTest extends TestCase
             'click_cpc' => '0.12500', 'click_payout' => '1.25000', 'rotator_id' => '17', 'rule_id' => '19',
         ], "AND click_time = $at");
         self::assertColumns('202_clicks_spy', $clickId, $clickRow + [
-            'click_cpc' => '0.13', 'click_payout' => '1.25',
+            'click_cpc' => '0.12500', 'click_payout' => '1.25000',
         ], "AND click_time = $at");
         self::assertColumns('202_clicks_advance', $clickId, [
             'text_ad_id' => '33', 'keyword_id' => '5', 'ip_id' => '23', 'country_id' => '22', 'region_id' => '24',
@@ -626,7 +626,7 @@ final class MysqlClickRepositoryIntegrationTest extends TestCase
 
         $source = ['ppc_account_id' => '3', 'aff_campaign_id' => '14'];
         self::assertColumns('202_clicks', $clickId, $source + ['click_cpc' => '0.25000'], "AND click_time = $at");
-        self::assertColumns('202_clicks_spy', $clickId, $source + ['click_cpc' => '0.25'], "AND click_time = $at");
+        self::assertColumns('202_clicks_spy', $clickId, $source + ['click_cpc' => '0.25000'], "AND click_time = $at");
     }
 
     /**
@@ -637,8 +637,8 @@ final class MysqlClickRepositoryIntegrationTest extends TestCase
     public static function leads(): iterable
     {
         yield 'a row written since the click was last recomputed is no lead'
-            => [[1, '4.50'], [0, '0'], '4.50000', '4.50'];
-        yield 'of two leads before the ledger, the latest' => [[1, '4.50'], [1, '5.00'], '5.00000', '5.00'];
+            => [[1, '4.50'], [0, '0'], '4.50000', '4.50000'];
+        yield 'of two leads before the ledger, the latest' => [[1, '4.50'], [1, '5.00'], '5.00000', '5.00000'];
     }
 
     /**

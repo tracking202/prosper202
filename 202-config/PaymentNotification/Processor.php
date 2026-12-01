@@ -13,6 +13,7 @@ use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\Ledger\ReversalLimit;
 use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Conversion\PurLinkCampaignChanged;
 use Prosper202\Database\Connection;
@@ -390,10 +391,11 @@ final class Processor
         // comes before it, and a sale still committing reads as none (R4CE).
         $amount = $n->amount;
         $by = $amount ?? 'its full amount';
-        if ($amount !== null && $sale !== null && abs(Amount::toUnits($amount)) > $sale['units']) {
+        $taken = $amount !== null && $sale !== null ? ReversalLimit::take(Amount::toUnits($amount), $sale['units'], true, '') : null;
+        if ($taken !== null && $taken < abs(Amount::toUnits((string) $amount))) {
             $by = self::units($sale['units']) . ', the whole sale: this ' . $n->event . ' states ' . $amount
                 . ', more than the sale recorded';
-            $amount = Amount::fromUnits($sale['units']);
+            $amount = Amount::fromUnits($taken);
         }
         // A sale credited before the upgrade left no row to name: the writer
         // takes its refund back from the value the click carried over, capped
@@ -854,7 +856,7 @@ final class Processor
         $stored = $this->storedReversal($reversalId, $owner);
         // Capped as the reversal was: a refund stating more than its sale took back the whole sale.
         $cap = $shopifyPartial ? $this->shopifyRemainingBefore($reversalId, $owner, $stored['sale']) : $stored['sale'];
-        $stated = $n->amount !== null ? min(abs(Amount::toUnits($n->amount)), $cap) : $cap;
+        $stated = ReversalLimit::take($n->amount !== null ? Amount::toUnits($n->amount) : null, $cap, true, '');
         $by = self::units($stored['reversed']);
         if ($another || $stated !== $stored['reversed']) {
             $states = '; this ' . $n->event . ($another ? ' is another notification than that reversal\'s and' : '')
@@ -907,11 +909,11 @@ final class Processor
             . ' WHERE current.conv_id = ? AND current.user_id = ?'
         );
         $conn->bind($stmt, 'ii', [$reversalId, $owner]);
-        foreach ($conn->fetchAll($stmt) as $row) {
-            $sale -= abs(Amount::toUnits((string) $row['click_payout']));
-        }
 
-        return max(0, $sale);
+        return ReversalLimit::remaining(
+            $sale,
+            array_map(static fn (array $row): int => Amount::toUnits((string) $row['click_payout']), $conn->fetchAll($stmt))
+        );
     }
 
     /**
@@ -974,7 +976,7 @@ final class Processor
     private function deletedReversalOfAnotherAmount(Notification $n, int $reversalId, int $owner): bool
     {
         $stored = $this->storedReversal($reversalId, $owner);
-        $stated = $n->amount !== null ? min(abs(Amount::toUnits($n->amount)), $stored['sale']) : $stored['sale'];
+        $stated = ReversalLimit::take($n->amount !== null ? Amount::toUnits($n->amount) : null, $stored['sale'], true, '');
 
         return $stored['deleted'] && $stated !== $stored['reversed'];
     }

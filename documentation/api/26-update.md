@@ -170,7 +170,7 @@ way): another currency's sign, a thousands separator or decimal comma in the pay
 (`1,250` and `12,50` split into two fields; write `1250` or `12.50`; a
 whole-number payout followed by a transaction id of up to three digits is
 refused for the same reason, so write that payout as `12.00`), a payout
-above 999999.99 (the most a click's report row holds), a negative amount, a date that does not exist, is in the future or is before
+above 999999.99999 (the most a conversion holds), a negative amount, a date that does not exist, is in the future or is before
 its click, more than four fields.
 
 ```bash
