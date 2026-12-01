@@ -314,8 +314,8 @@ final class AttributionExportsIntegrationTest extends TestCase
         $this->scenario();
         $id = $this->api()->createExport([])['data']['export_id'];
         $store = new ExportStore($this->conn);
-        self::assertTrue($store->claim($id, $this->now));
-        self::assertFalse($store->claim($id, $this->now), 'a second runner cannot take it');
+        self::assertNotNull($store->claim($id, $this->now));
+        self::assertNull($store->claim($id, $this->now), 'a second runner cannot take it');
         self::assertSame(0, $this->runner()->run(10)['completed'], 'nor does the runner, while it is running');
 
         // The runner that took it died: after STALE_AFTER it is pending again.
@@ -332,14 +332,15 @@ final class AttributionExportsIntegrationTest extends TestCase
         // another run reclaimed it as stale and put it back to pending.
         $this->scenario();
         $id = (int) $this->api()->createExport(['webhook_url' => 'https://93.184.216.34/p202'])['data']['export_id'];
-        self::assertTrue((new ExportStore($this->conn))->claim($id, $this->now));
+        $claim = (new ExportStore($this->conn))->claim($id, $this->now);
+        self::assertNotNull($claim);
         $this->onDeliver = function () use ($id): void {
             self::$db->query("UPDATE 202_attribution_exports SET status = 'pending', queued_at = " . ($this->now + 3600) . " WHERE export_id = $id");
             $this->onDeliver = null;
         };
         $this->answers = [['status' => 200]];
 
-        self::assertSame('lost', $this->runner()->runClaimed($id), 'a job this run no longer owns is not reported completed');
+        self::assertSame('lost', $this->runner()->runClaimed($claim), 'a job this run no longer owns is not reported completed');
         self::assertCount(1, $this->deliveries, 'the delivery happened; only the ending was refused');
         self::assertSame('pending', self::row($id)['status'], 'and the other run\'s state stands');
         self::assertNull(self::row($id)['completed_at']);
@@ -353,7 +354,8 @@ final class AttributionExportsIntegrationTest extends TestCase
         $this->scenario();
         $id = (int) $this->api()->createExport([])['data']['export_id'];
         $store = new ExportStore($this->conn);
-        self::assertTrue($store->claim($id, $this->now));
+        $claim = $store->claim($id, $this->now);
+        self::assertNotNull($claim);
         $filesBefore = self::files();
         $deleted = false;
         $clock = function () use ($id, &$deleted): int {
@@ -364,7 +366,7 @@ final class AttributionExportsIntegrationTest extends TestCase
             return $this->now;
         };
 
-        self::assertSame('lost', $this->runner($clock)->runClaimed($id));
+        self::assertSame('lost', $this->runner($clock)->runClaimed($claim));
         self::assertTrue($deleted, 'the row was deleted under the run');
         self::assertSame($filesBefore, self::files(), 'no file of the deleted job is left on disk');
     }
@@ -384,7 +386,8 @@ final class AttributionExportsIntegrationTest extends TestCase
         $id = (int) $this->api()->createExport(['model_id' => $linear])['data']['export_id'];
         $asCompare = (int) $this->api()->createExport(['compare_model_id' => $linear])['data']['export_id'];
         $store = new ExportStore($this->conn);
-        self::assertTrue($store->claim($id, $this->now));
+        $claim = $store->claim($id, $this->now);
+        self::assertNotNull($claim);
         $filesBefore = self::files();
 
         try {
@@ -396,14 +399,14 @@ final class AttributionExportsIntegrationTest extends TestCase
         self::assertSame('1', (string) self::scalar("SELECT COUNT(*) FROM 202_attribution_models WHERE model_id = $linear"), 'the model is kept');
         self::assertSame('2', (string) self::scalar("SELECT COUNT(*) FROM 202_attribution_exports WHERE export_id IN ($id, $asCompare)"), 'and its exports');
 
-        self::assertSame('completed', $this->runner()->runClaimed($id), 'the run that held it finishes as its own');
+        self::assertSame('completed', $this->runner()->runClaimed($claim), 'the run that held it finishes as its own');
         $file = self::$dir . '/' . self::row($id)['file_path'];
         self::assertFileExists($file);
 
         $this->api()->deleteModel($linear);
         self::assertFileDoesNotExist($file, 'the delete took the finished job\'s file');
         self::assertSame($filesBefore, self::files(), 'and no file of the model is left');
-        self::assertFalse($store->claim($asCompare, $this->now), 'a claim after the delete finds no row');
+        self::assertNull($store->claim($asCompare, $this->now), 'a claim after the delete finds no row');
         self::assertSame(0, $this->runner()->run(10)['completed']);
     }
 

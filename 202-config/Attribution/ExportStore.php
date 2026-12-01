@@ -11,8 +11,9 @@ use Prosper202\Database\Connection;
  *
  * A job's status is an ExportStatus and is written only here. Every move is
  * one UPDATE that names the state it leaves, so two runners cannot both take
- * a job and a run that lost its job cannot end it; each says whether it
- * landed.
+ * a job; every write of a run also names its claim (ExportClaim: the attempt
+ * and the start), so a run that lost its job writes nothing. Each says
+ * whether it landed.
  */
 final class ExportStore
 {
@@ -93,17 +94,33 @@ final class ExportStore
         return array_map(static fn (array $r): int => (int) $r['export_id'], $this->conn->fetchAll($stmt));
     }
 
-    /** Take a due job; false when another runner took it first or it is not due. */
-    public function claim(int $exportId, int $now): bool
+    /**
+     * Take a due job; null when another runner took it first or it is not
+     * due. The attempt is the count this UPDATE wrote, read from the same
+     * statement (LAST_INSERT_ID(expr)), so no later claim can be read in its
+     * place.
+     */
+    public function claim(int $exportId, int $now): ?ExportClaim
     {
         $stmt = $this->conn->prepareWrite(
-            'UPDATE 202_attribution_exports SET status = ?, started_at = ?, attempts = attempts + 1, updated_at = ?
+            'UPDATE 202_attribution_exports SET status = ?, started_at = ?, attempts = LAST_INSERT_ID(attempts + 1), updated_at = ?
              WHERE export_id = ? AND status = ? AND queued_at <= ?'
         );
         [$to, $from] = self::move(ExportStatus::Pending, ExportStatus::Running);
         $this->conn->bind($stmt, 'siiisi', [$to, $now, $now, $exportId, $from, $now]);
+        $this->conn->execute($stmt);
+        $affected = (int) $stmt->affected_rows;
+        $attempt = (int) $stmt->insert_id;
+        $stmt->close();
+        if ($affected !== 1) {
+            return null;
+        }
+        if ($attempt < 1) {
+            // The job is running and nothing says under which attempt: no write of this run could name it.
+            throw new \RuntimeException('export ' . $exportId . ' was claimed and its attempt could not be read');
+        }
 
-        return $this->conn->executeUpdate($stmt) === 1;
+        return new ExportClaim($exportId, $attempt, $now);
     }
 
     /**
@@ -129,59 +146,65 @@ final class ExportStore
         return $this->conn->executeUpdate($stmt);
     }
 
-    public function recordFile(int $exportId, string $fileName, int $rows): void
+    public function recordFile(ExportClaim $claim, string $fileName, int $rows): void
     {
         $stmt = $this->conn->prepareWrite(
-            'UPDATE 202_attribution_exports SET file_path = ?, rows_exported = ?, updated_at = ? WHERE export_id = ? AND status = ?'
+            'UPDATE 202_attribution_exports SET file_path = ?, rows_exported = ?, updated_at = ?
+             WHERE export_id = ? AND status = ? AND attempts = ? AND started_at = ?'
         );
-        $this->conn->bind($stmt, 'siiis', [$fileName, $rows, time(), $exportId, ExportStatus::Running->value]);
+        $this->conn->bind($stmt, 'siiisii', [$fileName, $rows, time(), ...self::held($claim, ExportStatus::Running->value)]);
         if ($this->conn->executeUpdate($stmt) !== 1) {
-            throw new \RuntimeException('export ' . $exportId . ' is no longer running; its file was not recorded');
+            throw new \RuntimeException('export ' . $claim->exportId . ' is no longer held by this run; its file was not recorded');
         }
     }
 
     /**
-     * The three transitions out of `running` below are conditional on the
-     * job still being running, which is this runner's ownership of it: a
-     * job reclaimed as stale by another run, or deleted with its account or
+     * The three transitions out of `running` below name the run's claim: a
+     * job reclaimed as stale and taken again, or deleted with its account or
      * model, matches no row. Each says whether it landed, so the runner can
      * tell "done" from "no longer mine" instead of reporting both as done.
      */
-    public function complete(int $exportId, ?int $webhookStatus, int $now): bool
+    public function complete(ExportClaim $claim, ?int $webhookStatus, int $now): bool
     {
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_attribution_exports SET status = ?, webhook_status_code = ?, last_error = NULL, completed_at = ?, updated_at = ?
-             WHERE export_id = ? AND status = ?'
+             WHERE export_id = ? AND status = ? AND attempts = ? AND started_at = ?'
         );
         [$to, $from] = self::move(ExportStatus::Running, ExportStatus::Completed);
-        $this->conn->bind($stmt, 'siiiis', [$to, $webhookStatus, $now, $now, $exportId, $from]);
+        $this->conn->bind($stmt, 'siiiisii', [$to, $webhookStatus, $now, $now, ...self::held($claim, $from)]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
     /** Back to pending, to be tried again from $retryAt. */
-    public function deferRetry(int $exportId, string $error, ?int $webhookStatus, int $retryAt, int $now): bool
+    public function deferRetry(ExportClaim $claim, string $error, ?int $webhookStatus, int $retryAt, int $now): bool
     {
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_attribution_exports SET status = ?, last_error = ?, webhook_status_code = ?, queued_at = ?, updated_at = ?
-             WHERE export_id = ? AND status = ?'
+             WHERE export_id = ? AND status = ? AND attempts = ? AND started_at = ?'
         );
         [$to, $from] = self::move(ExportStatus::Running, ExportStatus::Pending);
-        $this->conn->bind($stmt, 'ssiiiis', [$to, mb_substr($error, 0, 2000), $webhookStatus, $retryAt, $now, $exportId, $from]);
+        $this->conn->bind($stmt, 'ssiiiisii', [$to, mb_substr($error, 0, 2000), $webhookStatus, $retryAt, $now, ...self::held($claim, $from)]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
-    public function fail(int $exportId, string $error, ?int $webhookStatus, int $now): bool
+    public function fail(ExportClaim $claim, string $error, ?int $webhookStatus, int $now): bool
     {
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_attribution_exports SET status = ?, last_error = ?, webhook_status_code = ?, completed_at = ?, updated_at = ?
-             WHERE export_id = ? AND status = ?'
+             WHERE export_id = ? AND status = ? AND attempts = ? AND started_at = ?'
         );
         [$to, $from] = self::move(ExportStatus::Running, ExportStatus::Failed);
-        $this->conn->bind($stmt, 'ssiiiis', [$to, mb_substr($error, 0, 2000), $webhookStatus, $now, $now, $exportId, $from]);
+        $this->conn->bind($stmt, 'ssiiiisii', [$to, mb_substr($error, 0, 2000), $webhookStatus, $now, $now, ...self::held($claim, $from)]);
 
         return $this->conn->executeUpdate($stmt) === 1;
+    }
+
+    /** @return array{0: int, 1: string, 2: int, 3: int} the values a run's WHERE binds: the job, running, and its claim */
+    private static function held(ExportClaim $claim, string $running): array
+    {
+        return [$claim->exportId, $running, $claim->attempt, $claim->startedAt];
     }
 
     /** A failed job, queued again from now with its attempts reset. False when it is not failed. */

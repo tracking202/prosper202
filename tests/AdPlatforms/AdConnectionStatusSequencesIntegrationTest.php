@@ -26,8 +26,8 @@ use Tests\Support\SteppedActors;
  * stored status is one the enum names and changes by a listed move; another
  * account's call and a call on a deleted connection write nothing; a check
  * the platform did not answer leaves the status; keyAnswered() answers true
- * exactly when it undid a refusal; and what recordCheck() answers is whether
- * the connection is there, which is not whether the check was recorded.
+ * exactly when it undid a refusal; and recordCheck() and
+ * recordUnansweredCheck() answer whether the check was recorded.
  *
  * @group integration
  */
@@ -131,12 +131,13 @@ final class AdConnectionStatusSequencesIntegrationTest extends TestCase
         switch ($op[0]) {
             case 'recordCheck':
                 // Recorded for a status the enum names, and, when the account is described, only for the connection's own.
-                if ($there && $named && $op[4] !== 'other') {
+                $recorded = $there && $named && $op[4] !== 'other';
+                if ($recorded) {
                     $error = $op[3] === 'key_refused' ? 'refused at ' . $now : null;
                     $rows[$id] = array_replace($row, ['status' => $op[3], 'error' => $error, 'checked' => $now], $op[4] === 'same' ? ['name' => 'Northwind ' . $now] : []);
                 }
 
-                return [$rows, $there];
+                return [$rows, $recorded];
             case 'recordUnansweredCheck':
                 if ($there) {
                     $rows[$id] = array_replace($row, ['error' => 'no answer at ' . $now, 'checked' => $now]);
@@ -299,12 +300,7 @@ final class AdConnectionStatusSequencesIntegrationTest extends TestCase
                         [$ba, $firstB] = self::expect($world['rows'], $b, $id, 2000);
                         [$ba, $secondA] = self::expect($ba, $a, $id, 1000);
                         $got = [self::stored(), $ended['A'][1], $ended['B'][1]];
-                        // A check answers whether the connection is there once it has written (SEQC-A05): a delete
-                        // that lands between its write and its read makes that false for a check that was recorded.
-                        $wrote = static fn (string $who): int => (int) array_key_first(array_filter($trace, static fn (string $step): bool => str_starts_with($step, "$who runs it")));
-                        if ($a[0] === 'delete' && $got === [$ba, true, false] && $wrote('B') < $wrote('A')) {
-                            return;
-                        }
+                        // A check answers whether it was recorded (SEQC-A03): a delete after its write leaves it true.
                         self::assertContains($got, [[$ab, $first, $second], [$ba, $secondA, $firstB]], 'neither order of the two leaves this: ' . json_encode($got));
                     },
                     null,

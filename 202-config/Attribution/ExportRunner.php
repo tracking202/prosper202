@@ -78,11 +78,12 @@ final class ExportRunner
                 if (($this->clock)() >= $deadline) {
                     break 2;
                 }
-                if (!$this->store->claim($exportId, ($this->clock)())) {
+                $claim = $this->store->claim($exportId, ($this->clock)());
+                if ($claim === null) {
                     continue;
                 }
                 $took++;
-                $report[$this->runClaimed($exportId)]++;
+                $report[$this->runClaimed($claim)]++;
             }
             if ($took === 0) {
                 break;
@@ -97,11 +98,12 @@ final class ExportRunner
      *
      * @return 'completed'|'failed'|'retrying'|'lost'
      */
-    public function runClaimed(int $exportId): string
+    public function runClaimed(ExportClaim $claim): string
     {
+        $exportId = $claim->exportId;
         $row = $this->store->rowById($exportId);
-        if ($row === null || $row['status'] !== ExportStatus::Running->value) {
-            return 'failed';
+        if ($row === null || $row['status'] !== ExportStatus::Running->value || (int) $row['attempts'] !== $claim->attempt) {
+            return $this->ended($exportId, false, 'failed');
         }
         $now = ($this->clock)();
 
@@ -110,7 +112,7 @@ final class ExportRunner
         } catch (QueryException $e) {
             throw $e;
         } catch (\Throwable $e) {
-            return $this->ended($exportId, $this->store->fail($exportId, $e->getMessage(), null, $now), 'failed');
+            return $this->ended($exportId, $this->store->fail($claim, $e->getMessage(), null, $now), 'failed');
         }
 
         try {
@@ -118,10 +120,10 @@ final class ExportRunner
         } catch (QueryException $e) {
             throw $e;
         } catch (\Throwable $e) {
-            return $this->ended($exportId, $this->store->fail($exportId, $e->getMessage(), null, ($this->clock)()), 'failed');
+            return $this->ended($exportId, $this->store->fail($claim, $e->getMessage(), null, ($this->clock)()), 'failed');
         }
         try {
-            $this->store->recordFile($exportId, $name, max(0, substr_count($body, "\n") - 1));
+            $this->store->recordFile($claim, $name, max(0, substr_count($body, "\n") - 1));
         } catch (QueryException $e) {
             // Whether the UPDATE landed is unknown (a connection lost after
             // the commit looks the same), so the file stays: if the row
@@ -145,18 +147,18 @@ final class ExportRunner
 
         $url = (string) ($row['webhook_url'] ?? '');
         if ($url === '') {
-            return $this->ended($exportId, $this->store->complete($exportId, null, ($this->clock)()), 'completed');
+            return $this->ended($exportId, $this->store->complete($claim, null, ($this->clock)()), 'completed');
         }
 
-        $attempt = (int) $row['attempts'];
+        $attempt = $claim->attempt;
         $result = $this->sender->send($url, (string) $row['webhook_secret'], $body, $exportId, $attempt);
         $now = ($this->clock)();
         if ($result->delivered) {
-            return $this->ended($exportId, $this->store->complete($exportId, $result->status, $now), 'completed');
+            return $this->ended($exportId, $this->store->complete($claim, $result->status, $now), 'completed');
         }
         if ($result->retryable && $attempt < self::MAX_ATTEMPTS) {
             $landed = $this->store->deferRetry(
-                $exportId,
+                $claim,
                 (string) $result->error . ' The file is ready; delivery is tried again (attempt ' . ($attempt + 1) . ' of ' . self::MAX_ATTEMPTS . ').',
                 $result->status,
                 $now + 60 * (2 ** ($attempt - 1)),
@@ -168,7 +170,7 @@ final class ExportRunner
 
         return $this->ended(
             $exportId,
-            $this->store->fail($exportId, (string) $result->error . ' The file is ready to download.', $result->status, $now),
+            $this->store->fail($claim, (string) $result->error . ' The file is ready to download.', $result->status, $now),
             'failed'
         );
     }

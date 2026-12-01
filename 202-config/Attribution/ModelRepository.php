@@ -58,6 +58,26 @@ final class ModelRepository
         return $this->conn->fetchOne($stmt);
     }
 
+    /**
+     * The row, read with a shared lock held until the caller's transaction
+     * ends: what is committed now, and no delete or status change of it can
+     * commit before the caller does.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function rowShared(int $userId, int $modelId): ?array
+    {
+        if (!$this->conn->inTransaction()) {
+            throw new \LogicException('Attribution model ' . $modelId . ' was asked to be share-locked outside a transaction; the lock would end with its statement.');
+        }
+        $stmt = $this->conn->prepareWrite(
+            'SELECT ' . self::COLUMNS . ' FROM 202_attribution_models WHERE user_id = ? AND model_id = ? LIMIT 1 LOCK IN SHARE MODE'
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $modelId]);
+
+        return $this->conn->fetchOne($stmt);
+    }
+
     /** @return array<string, mixed>|null */
     public function defaultRow(int $userId): ?array
     {
@@ -140,6 +160,43 @@ final class ModelRepository
     }
 
     /**
+     * Of the models the worker computed, the ids still active, each row
+     * share-locked until the caller's transaction ends: an edit that
+     * switches one off or deletes it waits for the credits written under
+     * this lock and then deletes them, and one that went first is seen here,
+     * so no credits are written for it (SEQC-M04).
+     *
+     * One statement per model, by primary key, the account's default last.
+     * Every transaction that locks two model rows locks the default last
+     * (an update making a model the default locks that model, then clears
+     * the old default), so a worker waiting here never holds a row such an
+     * update waits for.
+     *
+     * @param list<Model> $models
+     * @return list<int>
+     */
+    public function lockStillActive(int $userId, array $models): array
+    {
+        if (!$this->conn->inTransaction()) {
+            throw new \LogicException('Attribution models were asked to be locked for credits outside a transaction; the lock would end with its statement.');
+        }
+        usort($models, static fn (Model $a, Model $b): int => [$a->isDefault, $a->id] <=> [$b->isDefault, $b->id]);
+        $active = [];
+        foreach ($models as $model) {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT status FROM 202_attribution_models WHERE model_id = ? AND user_id = ? LOCK IN SHARE MODE'
+            );
+            $this->conn->bind($stmt, 'ii', [$model->id, $userId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row !== null && (string) $row['status'] === ModelStatus::Active->value) {
+                $active[] = $model->id;
+            }
+        }
+
+        return $active;
+    }
+
+    /**
      * active → invalid, with the model's credits removed. With $asRead (the
      * row whose definition failed), only while the model still holds that
      * definition: an edit made since is not marked for what it replaced.
@@ -180,6 +237,7 @@ final class ModelRepository
      * @param array<string, float> $config
      * @throws InvalidModelConfig when the definition does not validate
      * @throws \DomainException for a state no model is created in, or a default that is not active
+     * @throws \LogicException for $isDefault outside the caller's transaction
      * @throws \Prosper202\Lifecycle\UnknownState for a status that is not one
      */
     public function insert(int $userId, string $name, string $slug, ModelType $type, array $config, int $lookbackDays, ModelStatus|string $status, bool $isDefault): int
@@ -191,6 +249,7 @@ final class ModelRepository
         self::refuseDefaultThatIsNot($status, $isDefault);
         $config = ModelConfig::normalize($type, $config);
         ModelConfig::lookbackDays($lookbackDays);
+        $this->refuseDefaultOutsideATransaction($isDefault, 'a new attribution model');
         $now = time();
         if ($isDefault) {
             $this->clearDefault($userId);
@@ -232,6 +291,7 @@ final class ModelRepository
      * @throws \Prosper202\Lifecycle\IllegalTransition
      * @throws \Prosper202\Lifecycle\UnknownState for a status, asked for or stored, that is not one
      * @throws \DomainException for a default that is not active, or a move to invalid (markInvalid()'s alone)
+     * @throws \LogicException for $isDefault outside the caller's transaction
      */
     public function update(int $userId, int $modelId, string $name, string $slug, ModelType $type, array $config, int $lookbackDays, ModelStatus|string $status, bool $isDefault, bool $recompute, ?ModelStatus $from = null): bool
     {
@@ -252,6 +312,7 @@ final class ModelRepository
         self::refuseDefaultThatIsNot($status, $isDefault);
         $config = ModelConfig::normalize($type, $config);
         ModelConfig::lookbackDays($lookbackDays);
+        $this->refuseDefaultOutsideATransaction($isDefault, 'attribution model ' . $modelId);
         $recompute = $recompute && $status->computes();
 
         $write = function () use ($userId, $modelId, $from, $name, $slug, $type, $config, $lookbackDays, $status, $isDefault, $recompute): bool {
@@ -348,10 +409,12 @@ final class ModelRepository
         return (int) ($row['c'] ?? 0);
     }
 
-    public function slugTaken(int $userId, string $slug, ?int $exceptModelId = null): ?int
+    /** With $locking, a shared-lock read: the committed row, which a plain read inside a transaction may not see yet. */
+    public function slugTaken(int $userId, string $slug, ?int $exceptModelId = null, bool $locking = false): ?int
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT model_id FROM 202_attribution_models WHERE user_id = ? AND model_slug = ? AND model_id <> ? LIMIT 1'
+            . ($locking ? ' LOCK IN SHARE MODE' : '')
         );
         $this->conn->bind($stmt, 'isi', [$userId, $slug, $exceptModelId ?? 0]);
         $row = $this->conn->fetchOne($stmt);
@@ -382,6 +445,21 @@ final class ModelRepository
     {
         if ($isDefault && !$status->computes()) {
             throw new \DomainException('The default attribution model must be active; it was asked to be ' . $status->value . '.');
+        }
+    }
+
+    /**
+     * Making a model the default clears the old one first, in a statement of
+     * its own: outside the caller's transaction that clear would commit
+     * alone, and a write refused after it would leave the account with no
+     * default. Refused before anything is written.
+     */
+    private function refuseDefaultOutsideATransaction(bool $isDefault, string $what): void
+    {
+        if ($isDefault && !$this->conn->inTransaction()) {
+            throw new \LogicException(
+                'Making ' . $what . ' the default needs the caller\'s transaction (Connection::transaction()): the old default is cleared first, and alone that clear would commit.'
+            );
         }
     }
 

@@ -7,7 +7,9 @@ namespace Tests\Attribution;
 use Api\V3\Controllers\AttributionController;
 use Api\V3\HttpException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Attribution\AttributionWorker;
 use Prosper202\Attribution\DefaultModel;
+use Prosper202\Attribution\ExportClaim;
 use Prosper202\Attribution\ExportStatus;
 use Prosper202\Attribution\ExportStore;
 use Prosper202\Attribution\ModelRepository;
@@ -245,12 +247,13 @@ final class StatusInterleavingsIntegrationTest extends TestCase
     {
         $run = static fn (string $who): callable => static function (array $ids) use ($who): array {
             $store = self::store($who);
-            if (!$store->claim($ids['job'], 2000)) {
+            $claim = $store->claim($ids['job'], 2000);
+            if ($claim === null) {
                 return ['claimed' => false];
             }
-            $store->recordFile($ids['job'], $who . '.csv', 1);
+            $store->recordFile($claim, $who . '.csv', 1);
 
-            return ['claimed' => true, 'completed' => $store->complete($ids['job'], null, 2100)];
+            return ['claimed' => true, 'completed' => $store->complete($claim, null, 2100)];
         };
 
         $seen = $this->explore(
@@ -269,38 +272,42 @@ final class StatusInterleavingsIntegrationTest extends TestCase
         self::assertGreaterThanOrEqual(6, $seen['schedules']);
     }
 
-    public function testAJobReclaimedFromARunThatLivesIsEndedOnce(): void
+    /** SEQC-E05: a run that lost its job writes nothing, and the run that took it ends it. */
+    public function testAJobReclaimedFromARunThatLivesIsEndedOnceByTheRunThatHoldsIt(): void
     {
-        // A holds the job (claimed at 1500); B's run finds it stale, takes it again and completes it.
+        // A holds the job (claimed at 1500, its first attempt); B's run finds it stale, takes it again and completes it.
         $seen = $this->explore(
-            'a job reclaimed from a run that still lives is ended exactly once',
+            'a job reclaimed from a run that still lives is ended exactly once, by the run that holds it',
             $this->world($this->withJob('running')),
             [
                 'A' => static function (array $ids): array {
                     $store = self::store('A');
+                    $claim = new ExportClaim($ids['job'], 1, 1500);
                     try {
-                        $store->recordFile($ids['job'], 'A.csv', 1);
+                        $store->recordFile($claim, 'A.csv', 1);
                     } catch (\RuntimeException) {
                         return ['ended' => false];
                     }
 
-                    return ['ended' => $store->fail($ids['job'], 'the webhook said 400', 400, 9000)];
+                    return ['ended' => $store->fail($claim, 'the webhook said 400', 400, 9000)];
                 },
                 'B' => static function (array $ids): array {
                     $store = self::store('B');
                     $reclaimed = $store->reclaimStale(9000, 600, 3);
-                    $claimed = $store->claim($ids['job'], 9000);
+                    $claim = $store->claim($ids['job'], 9000);
 
-                    return ['reclaimed' => $reclaimed, 'claimed' => $claimed, 'ended' => $claimed && $store->complete($ids['job'], null, 9100)];
+                    return ['reclaimed' => $reclaimed, 'claimed' => $claim !== null, 'attempt' => $claim?->attempt, 'ended' => $claim !== null && $store->complete($claim, null, 9100)];
                 },
             ],
             static function (array $ids, array $ended): void {
                 [$a, $b] = [$ended['A'][1], $ended['B'][1]];
-                $row = self::all("SELECT status, attempts FROM 202_attribution_exports WHERE export_id = {$ids['job']}")[0];
+                $row = self::all("SELECT status, attempts, file_path FROM 202_attribution_exports WHERE export_id = {$ids['job']}")[0];
                 self::assertSame($b['reclaimed'] === 1, $b['claimed'], 'B takes the job exactly when it reclaimed it');
                 self::assertSame($b['claimed'] ? 2 : 1, (int) $row['attempts']);
-                // One end lands. Which run's it is, the status cannot say (SEQC-E08): after B's claim the job is `running` for both.
+                self::assertSame($b['claimed'] ? 2 : null, $b['attempt'], 'the claim names the attempt it counted');
                 self::assertSame(1, (int) $a['ended'] + (int) $b['ended'], 'the job was ended exactly once');
+                self::assertSame($b['claimed'], $b['ended'], 'B took the job and its end did not land');
+                self::assertSame(!$b['claimed'], $a['ended'], 'A ended a job it no longer held');
                 self::assertSame($a['ended'] ? 'failed' : 'completed', $row['status']);
             }
         );
@@ -313,7 +320,7 @@ final class StatusInterleavingsIntegrationTest extends TestCase
             'a runner takes a job or its model is deleted, never both',
             $this->world($this->withJob()),
             [
-                'runner' => static fn (array $ids): bool => self::store('A')->claim($ids['job'], 2000),
+                'runner' => static fn (array $ids): bool => self::store('A')->claim($ids['job'], 2000) !== null,
                 'delete' => static fn (array $ids) => self::api('B')->deleteModel($ids['X']),
             ],
             static function (array $ids, array $ended): void {
@@ -428,5 +435,160 @@ final class StatusInterleavingsIntegrationTest extends TestCase
             }
         );
         self::assertGreaterThan(0, $seen['waits']);
+    }
+
+    /** The worker's next run credits model $model's conversions again, as an edit of it asks. */
+    private static function recompute(string $model): callable
+    {
+        return static function (array $ids) use ($model): array {
+            self::fixture('UPDATE 202_attribution_models SET recompute_requested_at = ' . time() . ", recompute_cursor = 0 WHERE model_id = {$ids[$model]}");
+
+            return $ids;
+        };
+    }
+
+    private static function worker(): callable
+    {
+        return static fn (array $ids) => (new AttributionWorker(new Connection(self::actor('A'))))->run(30, 200);
+    }
+
+    /** SEQC-M04: a model switched off while the worker credits a conversion keeps no credits. */
+    public function testAModelSwitchedOffWhileTheWorkerCreditsAConversionKeepsNoCredits(): void
+    {
+        $seen = $this->explore(
+            'a model switched off while the worker credits a conversion has no credits',
+            $this->world(self::recompute('X')),
+            [
+                'worker' => self::worker(),
+                'off' => static fn (array $ids): array => self::api('B')->updateModel($ids['X'], ['status' => 'inactive']),
+            ],
+            static function (array $ids, array $ended): void {
+                self::assertSame(['returned', 'returned'], [$ended['worker'][0], $ended['off'][0]], 'neither is refused its lock');
+                self::assertSame('inactive', self::status($ids['X']));
+            }
+        );
+        self::assertGreaterThan(0, $seen['waits'], 'some schedule has the edit wait for the credits');
+    }
+
+    /** SEQC-M04, for a deleted model: its credits go with it. */
+    public function testAModelDeletedWhileTheWorkerCreditsAConversionLeavesNoCredits(): void
+    {
+        $seen = $this->explore(
+            'a model deleted while the worker credits a conversion leaves no credits behind',
+            $this->world(self::recompute('Y')),
+            [
+                'worker' => self::worker(),
+                'delete' => static fn (array $ids) => self::api('B')->deleteModel($ids['X']),
+            ],
+            static function (array $ids, array $ended): void {
+                self::assertSame(['returned', 'returned'], [$ended['worker'][0], $ended['delete'][0]], 'neither is refused its lock');
+                self::assertSame(0, (int) self::scalar("SELECT COUNT(*) FROM 202_attribution_credits WHERE model_id = {$ids['X']}"), 'credits name a model that was deleted');
+            }
+        );
+        self::assertGreaterThan(0, $seen['waits']);
+    }
+
+    /**
+     * The worker's locks and an update that makes another model the default
+     * (it locks that model, then the old default): the worker locks the
+     * default last, so neither waits for the other in a circle.
+     */
+    public function testAModelMadeTheDefaultWhileTheWorkerCreditsAConversionWaitsInNoCircle(): void
+    {
+        $seen = $this->explore(
+            'a model made the default while the worker credits a conversion: both answered, one default',
+            $this->world(self::recompute('Y')),
+            [
+                'worker' => self::worker(),
+                'default' => static fn (array $ids): array => self::api('B')->updateModel($ids['Y'], ['is_default' => true]),
+            ],
+            static function (array $ids, array $ended): void {
+                self::assertSame(['returned', 'returned'], [$ended['worker'][0], $ended['default'][0]], 'neither is refused its lock');
+                self::assertSame($ids['Y'], self::defaultId());
+            }
+        );
+        self::assertGreaterThan(0, $seen['waits']);
+    }
+
+    /** SEQC-E04: an export queued while its model is deleted is refused, or deleted with it. */
+    public function testAnExportQueuedWhileItsModelIsDeletedIsRefusedOrDeletedWithIt(): void
+    {
+        $seen = $this->explore(
+            'an export queued while its model is deleted is refused or deleted with it',
+            $this->world(),
+            [
+                'queue' => static fn (array $ids): array => self::api('A')->createExport(['model_id' => $ids['X'], 'period' => 'today']),
+                'delete' => static fn (array $ids) => self::api('B')->deleteModel($ids['X']),
+            ],
+            static function (array $ids, array $ended): void {
+                self::assertSame('returned', $ended['delete'][0], 'the delete is answered');
+                if ($ended['queue'][0] === 'threw') {
+                    self::assertInstanceOf(\Api\V3\Exception\ValidationException::class, $ended['queue'][1], 'refused as naming no model');
+                    self::assertArrayHasKey('model_id', $ended['queue'][1]->getFieldErrors());
+                }
+                $left = (int) self::scalar('SELECT COUNT(*) FROM 202_attribution_exports e LEFT JOIN 202_attribution_models m ON m.model_id = e.model_id WHERE m.model_id IS NULL');
+                self::assertSame(0, $left, 'an export names a model that is gone');
+            }
+        );
+        self::assertGreaterThan(0, $seen['waits']);
+    }
+
+    /** SEQC-E04's lock order: an export comparing with the model that is being made the default waits in no circle. */
+    public function testAnExportQueuedWhileItsComparisonIsMadeTheDefaultWaitsInNoCircle(): void
+    {
+        $this->explore(
+            'an export of the default compared with the model being made the default: both answered',
+            $this->world(),
+            [
+                'queue' => static fn (array $ids): array => self::api('A')->createExport(['model_id' => $ids['D'], 'compare_model_id' => $ids['Y'], 'period' => 'today']),
+                'default' => static fn (array $ids): array => self::api('B')->updateModel($ids['Y'], ['is_default' => true]),
+            ],
+            static function (array $ids, array $ended): void {
+                self::assertSame(['returned', 'returned'], [$ended['queue'][0], $ended['default'][0]], 'neither is refused its lock');
+                self::assertSame(1, (int) self::scalar('SELECT COUNT(*) FROM 202_attribution_exports'));
+            }
+        );
+    }
+
+    /** SEQC-M11: one name asked for twice at once is one model and one conflict, never a server failure. */
+    public function testTwoModelsCreatedWithOneNameAreOneModelAndOneConflict(): void
+    {
+        $create = static fn (string $who): callable => static fn (array $ids): array => self::api($who)->createModel(['model_name' => 'Same name', 'model_type' => 'linear']);
+        $seen = $this->explore(
+            'two models created with one name are one model and one conflict',
+            $this->world(),
+            ['A' => $create('A'), 'B' => $create('B')],
+            static function (array $ids, array $ended): void {
+                self::assertSame(1, (int) self::scalar("SELECT COUNT(*) FROM 202_attribution_models WHERE model_slug = 'same-name'"));
+                self::assertNameTakenOnce($ended);
+            }
+        );
+        self::assertGreaterThan(0, $seen['waits'], 'some schedule has the second insert meet the first one\'s key');
+    }
+
+    /** SEQC-M11 for a rename: two models renamed to one name at once. */
+    public function testTwoModelsRenamedToOneNameAreOneRenameAndOneConflict(): void
+    {
+        $rename = static fn (string $who, string $model): callable => static fn (array $ids): array => self::api($who)->updateModel($ids[$model], ['model_name' => 'Same name']);
+        $this->explore(
+            'two models renamed to one name are one rename and one conflict',
+            $this->world(),
+            ['A' => $rename('A', 'X'), 'B' => $rename('B', 'Y')],
+            static function (array $ids, array $ended): void {
+                self::assertSame(1, (int) self::scalar("SELECT COUNT(*) FROM 202_attribution_models WHERE model_slug = 'same-name'"));
+                self::assertNameTakenOnce($ended);
+            }
+        );
+    }
+
+    /** @param array<string, array{0: string, 1: mixed}> $ended */
+    private static function assertNameTakenOnce(array $ended): void
+    {
+        $refused = array_filter($ended, static fn (array $e): bool => $e[0] === 'threw');
+        self::assertCount(1, $refused, 'one of the two is answered');
+        $e = array_values($refused)[0][1];
+        self::assertInstanceOf(\Api\V3\Exception\ConflictException::class, $e);
+        self::assertSame(\Api\V3\ErrorCode::NAME_TAKEN, $e->errorCode());
+        self::assertSame(409, $e->getHttpStatus());
     }
 }

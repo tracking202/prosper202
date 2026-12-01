@@ -7,6 +7,7 @@ namespace Tests\Attribution;
 use Api\V3\Controllers\AttributionController;
 use Api\V3\Exception\ConflictException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Attribution\ExportClaim;
 use Prosper202\Attribution\ExportStatus;
 use Prosper202\Attribution\ExportStore;
 use Prosper202\Attribution\ModelType;
@@ -26,6 +27,9 @@ use Tests\Support\SteppedActors;
  * - every stored status is an ExportStatus and a change is a listed move;
  * - a method answers true exactly when its write landed, and a write that
  *   did not land changed nothing;
+ * - a run's write lands only while the job is running under the claim it
+ *   names (the attempt and the start), so a run that lost its job writes
+ *   nothing;
  * - `attempts` rises by one with each claim and falls only to 0, when a
  *   person queues a failed job again;
  * - a completed job is never written again;
@@ -118,6 +122,10 @@ final class ExportStatusSequencesIntegrationTest extends TestCase
             13, 14 => ['reclaimStale', $now, [0, 600, 600][$r->getInt(0, 2)], $r->getInt(1, 3)],
             15 => ['deleteModel', $r->getInt(0, 1)],
         };
+        if (in_array($op[0], ['recordFile', 'complete', 'deferRetry', 'fail'], true)) {
+            // Whose run writes: the claim the job is held under, or one a reclaim took from (an earlier attempt, another start).
+            $op['as'] = [0, 0, 0, 1, 2][$r->getInt(0, 4)];
+        }
         if ($r->getInt(0, 5) === 0) {
             $op['fail'] = [$r->getInt(1, 3), ['refused', 'gone'][$r->getInt(0, 1)]];
         }
@@ -154,6 +162,9 @@ final class ExportStatusSequencesIntegrationTest extends TestCase
         $id = in_array($op[0], ['insert', 'reclaimStale', 'deleteModel'], true) ? 0 : ($op[1] === 5 || $ids === [] ? self::MISSING : $ids[$op[1] % count($ids)]);
         $job = $jobs[$id] ?? null;
         $is = static fn (ExportStatus $s): bool => $job !== null && $job['status'] === $s->value;
+        $as = $op['as'] ?? 0;
+        $claim = new ExportClaim($id, (int) ($job['attempts'] ?? 1) - ($as === 1 ? 1 : 0), (int) ($job['started'] ?? 0) - ($as === 2 ? 1 : 0));
+        $holds = $is(ExportStatus::Running) && $as === 0;
 
         // What the lifecycle says the operation does: its answer, and the jobs after it.
         $expected = $jobs;
@@ -170,26 +181,26 @@ final class ExportStatusSequencesIntegrationTest extends TestCase
                 }
                 break;
             case 'recordFile':
-                if ($is(ExportStatus::Running)) {
+                if ($holds) {
                     $expected[$id] = array_replace($job, ['file' => 'export.csv']);
                 } else {
                     $refused = \RuntimeException::class;
                 }
                 break;
             case 'complete':
-                $answer = $is(ExportStatus::Running);
+                $answer = $holds;
                 if ($answer) {
                     $expected[$id] = array_replace($job, ['status' => 'completed', 'completed' => $op[2], 'error' => false]);
                 }
                 break;
             case 'deferRetry':
-                $answer = $is(ExportStatus::Running);
+                $answer = $holds;
                 if ($answer) {
                     $expected[$id] = array_replace($job, ['status' => 'pending', 'queued' => $op[3], 'error' => true]);
                 }
                 break;
             case 'fail':
-                $answer = $is(ExportStatus::Running);
+                $answer = $holds;
                 if ($answer) {
                     $expected[$id] = array_replace($job, ['status' => 'failed', 'completed' => $op[2], 'error' => true]);
                 }
@@ -242,11 +253,11 @@ final class ExportStatusSequencesIntegrationTest extends TestCase
         try {
             $got = match ($op[0]) {
                 'insert' => $store->insert(1, $queuedFor, null, 'campaign', 0, 10, null, null, $op[2]),
-                'claim' => $store->claim($id, $op[2]),
-                'recordFile' => $store->recordFile($id, 'export.csv', 3),
-                'complete' => $store->complete($id, null, $op[2]),
-                'deferRetry' => $store->deferRetry($id, 'the webhook said 503', 503, $op[3], $op[2]),
-                'fail' => $store->fail($id, 'the webhook said 400', 400, $op[2]),
+                'claim' => self::claimed($store->claim($id, $op[2]), $id, (int) ($job['attempts'] ?? 0) + 1, $op[2]),
+                'recordFile' => $store->recordFile($claim, 'export.csv', 3),
+                'complete' => $store->complete($claim, null, $op[2]),
+                'deferRetry' => $store->deferRetry($claim, 'the webhook said 503', 503, $op[3], $op[2]),
+                'fail' => $store->fail($claim, 'the webhook said 400', 400, $op[2]),
                 'retry' => $store->retry($op[2], $id),
                 'delete' => $store->delete($op[2], $id),
                 'reclaimStale' => $store->reclaimStale($op[1], $op[2], $op[3]),
@@ -319,6 +330,16 @@ final class ExportStatusSequencesIntegrationTest extends TestCase
         $world['jobs'] = $after;
     }
 
+    /** A claim's answer as whether it took the job, once it is seen to name the attempt it counted and the start it stamped. */
+    private static function claimed(?ExportClaim $claim, int $id, int $attempt, int $now): bool
+    {
+        if ($claim !== null) {
+            self::assertEquals(new ExportClaim($id, $attempt, $now), $claim, 'the claim names the attempt it counted and the start it stamped');
+        }
+
+        return $claim !== null;
+    }
+
     private static function modelExists(int $model): bool
     {
         return (int) self::scalar("SELECT COUNT(*) FROM 202_attribution_models WHERE model_id = $model") === 1;
@@ -329,6 +350,7 @@ final class ExportStatusSequencesIntegrationTest extends TestCase
     {
         $ops = [
             ['claim', 0, 5000], ['claim', 0, 10], ['recordFile', 0], ['complete', 0, 5000], ['deferRetry', 0, 5000, 5060], ['fail', 0, 5000],
+            ['recordFile', 0, 'as' => 1], ['complete', 0, 5000, 'as' => 2], ['deferRetry', 0, 5000, 5060, 'as' => 1], ['fail', 0, 5000, 'as' => 2],
             ['retry', 0, 1], ['retry', 0, 2], ['delete', 0, 1], ['delete', 0, 2],
             ['reclaimStale', 5000, 600, 1], ['reclaimStale', 5000, 600, 3], ['reclaimStale', 5000, 4500, 3], ['deleteModel', 1],
         ];
@@ -345,7 +367,7 @@ final class ExportStatusSequencesIntegrationTest extends TestCase
             $this->jobIn($world, $status);
             $this->apply($world, $op);
         });
-        self::assertSame(4 * 14, $checked);
+        self::assertSame(4 * 18, $checked);
 
         // A status no case names: nothing moves it, nothing claims it, and a person can still delete it.
         foreach ($ops as $op) {
@@ -353,13 +375,15 @@ final class ExportStatusSequencesIntegrationTest extends TestCase
             $id = $this->jobIn($world, '');
             $before = self::stored();
             $store = new ExportStore($this->conn);
+            // The facts jobIn gives a job stored '': the claim a run of it would name.
+            $claim = new ExportClaim($id, 2, 2000);
             try {
                 $got = match ($op[0]) {
-                    'claim' => $store->claim($id, $op[2]),
-                    'recordFile' => $store->recordFile($id, 'export.csv', 3),
-                    'complete' => $store->complete($id, null, $op[2]),
-                    'deferRetry' => $store->deferRetry($id, 'x', 503, $op[3], $op[2]),
-                    'fail' => $store->fail($id, 'x', 400, $op[2]),
+                    'claim' => $store->claim($id, $op[2]) !== null,
+                    'recordFile' => $store->recordFile($claim, 'export.csv', 3),
+                    'complete' => $store->complete($claim, null, $op[2]),
+                    'deferRetry' => $store->deferRetry($claim, 'x', 503, $op[3], $op[2]),
+                    'fail' => $store->fail($claim, 'x', 400, $op[2]),
                     'retry' => $store->retry($op[2], $id),
                     'delete' => $store->delete($op[2], $id),
                     'reclaimStale' => $store->reclaimStale($op[1], $op[2], $op[3]),

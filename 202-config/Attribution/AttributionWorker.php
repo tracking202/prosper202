@@ -705,9 +705,13 @@ final class AttributionWorker
             $this->store->saveJourney($convId, $userId, $convTime, $journey);
         }
 
+        // Read without a lock above: only the models still active now get credits, and they stay so until this commits.
+        $still = $this->models->lockStillActive($userId, $models);
         $credits = [];
         foreach ($models as $model) {
-            $credits[$model->id] = CreditCalculator::credits($model, $journey, $convTime, $amount);
+            if (in_array($model->id, $still, true)) {
+                $credits[$model->id] = CreditCalculator::credits($model, $journey, $convTime, $amount);
+            }
         }
         $this->store->saveCredits($convId, $userId, $convTime, $credits);
 

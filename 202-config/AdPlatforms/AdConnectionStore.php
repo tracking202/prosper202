@@ -119,7 +119,8 @@ final class AdConnectionStore
     /**
      * What a check the platform answered found: the account as it describes it now (null when it was not read), what
      * it said of the key, and the error to show (null clears it). The connection takes that status from the same one
-     * or from one that may move to it. False when the account has no such connection.
+     * or from one that may move to it. Whether the check was recorded: false when the account has no such connection,
+     * when the account described is another ad account's, and when the connection holds a status no case names.
      *
      * @param array{ref: string, name: string, currency: string, timezone: string}|null $account
      */
@@ -139,29 +140,74 @@ final class AdConnectionStore
                 . ' WHERE connection_id = ? AND user_id = ? AND account_ref = ? AND deleted_at IS NULL AND status IN (' . $held . ')');
             $this->conn->bind($stmt, 'sssssiiiis' . str_repeat('s', count($from)), [$account['name'], $account['currency'], $account['timezone'], $status->value, $error, $now, $now, $connectionId, $userId, $account['ref'], ...$from]);
         }
-        $this->conn->executeUpdate($stmt);
+        if ($this->conn->executeUpdate($stmt) === 1) {
+            return true;
+        }
 
-        // Not the affected rows: a check that changed nothing within the second reads as one that matched no row.
-        $row = $this->row($userId, $connectionId);
+        // No row changed: none matched, or the one that did already held every value written (the same check again
+        // within the second), which the row read now tells apart.
+        $row = $this->current($userId, $connectionId);
         if ($row !== null && AdConnectionStatus::tryFrom((string) $row['status']) === null) {
             error_log('ad connections: connection ' . $connectionId . ' holds a status that is not one (' . mb_substr((string) $row['status'], 0, 40)
                 . '), so its check was not recorded; set it to ' . AdConnectionStatus::Connected->value . ' and check again');
         }
+        $holds = ['status' => $status->value, 'last_error' => $error, 'checked_at' => (string) $now];
+        if ($account !== null) {
+            $holds += ['account_ref' => $account['ref'], 'name' => $account['name'], 'currency' => $account['currency'], 'timezone' => $account['timezone']];
+        }
 
-        return $row !== null;
+        return self::holds($row, $holds);
+    }
+
+    /**
+     * Whether the row holds each value as written, byte for byte: a column the UPDATE set to what it held already.
+     *
+     * @param array<string, mixed>|null $row
+     * @param array<string, ?string> $values
+     */
+    private static function holds(?array $row, array $values): bool
+    {
+        if ($row === null) {
+            return false;
+        }
+        foreach ($values as $column => $value) {
+            $stored = $row[$column] ?? null;
+            if (($stored === null ? null : (string) $stored) !== $value) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The row as the write connection sees it: the read after a write is the writer's, never a replica's.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function current(int $userId, int $connectionId): ?array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT ' . self::COLUMNS . ' FROM `' . TableRegistry::AD_CONNECTIONS . '` WHERE connection_id = ? AND user_id = ? AND deleted_at IS NULL LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$connectionId, $userId]);
+
+        return $this->conn->fetchOne($stmt);
     }
 
     /**
      * A check the platform did not answer: the error and the time are recorded and the status stands, in the one
-     * statement, since an outage says nothing of the key. False when the account has no such connection.
+     * statement, since an outage says nothing of the key. Whether it was recorded: false when the account has no such
+     * connection.
      */
     public function recordUnansweredCheck(int $userId, int $connectionId, string $error, int $now): bool
     {
+        $error = mb_substr($error, 0, 255);
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::AD_CONNECTIONS . '` SET last_error = ?, checked_at = ?, updated_at = ? WHERE connection_id = ? AND user_id = ? AND deleted_at IS NULL');
-        $this->conn->bind($stmt, 'siiii', [mb_substr($error, 0, 255), $now, $now, $connectionId, $userId]);
-        $this->conn->executeUpdate($stmt);
+        $this->conn->bind($stmt, 'siiii', [$error, $now, $now, $connectionId, $userId]);
+        if ($this->conn->executeUpdate($stmt) === 1) {
+            return true;
+        }
 
-        return $this->row($userId, $connectionId) !== null;
+        return self::holds($this->current($userId, $connectionId), ['last_error' => $error, 'checked_at' => (string) $now]);
     }
 
     /**

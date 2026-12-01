@@ -271,28 +271,31 @@ final class UserDeletionPurgesAttributionTest extends TestCase
 
         $worker = self::connect();
         $workerConn = new \Prosper202\Database\Connection($worker);
-        $worker->begin_transaction();
-        $held = $worker->prepare(AttributionWorker::USER_LOCK_SQL);
-        $userId = 1;
-        $held->bind_param('i', $userId);
-        $this->assertTrue($held->execute());
-        $held->get_result();
-        $held->close();
+        // In the worker's own transaction, as AttributionWorker::processPending() runs it: the credits' model locks hold until it commits.
+        [$child, $pipes] = $workerConn->transaction(function () use ($worker, $workerConn, $pending): array {
+            $held = $worker->prepare(AttributionWorker::USER_LOCK_SQL);
+            $userId = 1;
+            $held->bind_param('i', $userId);
+            $this->assertTrue($held->execute());
+            $held->get_result();
+            $held->close();
 
-        $child = proc_open(
-            [PHP_BINARY, __DIR__ . '/fixtures/delete-user.php', '1', $this->exportDir],
-            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes
-        );
-        $this->assertIsResource($child);
-        // Long enough for the purge to reach its first statement and, locked
-        // last, to run every DELETE before it blocked.
-        usleep(1_500_000);
+            $child = proc_open(
+                [PHP_BINARY, __DIR__ . '/fixtures/delete-user.php', '1', $this->exportDir],
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes
+            );
+            $this->assertIsResource($child);
+            // Long enough for the purge to reach its first statement and, locked
+            // last, to run every DELETE before it blocked.
+            usleep(1_500_000);
 
-        // The worker writes the journey and credits and commits.
-        $this->assertSame('credited', (new AttributionWorker($workerConn))->processConversion($pending, 'recorded'));
-        $this->assertGreaterThan(0, (int) $worker->query("SELECT COUNT(*) FROM 202_attribution_journey_meta WHERE conv_id = $pending")->fetch_row()[0]);
-        $worker->commit();
+            // The worker writes the journey and credits and commits.
+            $this->assertSame('credited', (new AttributionWorker($workerConn))->processConversion($pending, 'recorded'));
+            $this->assertGreaterThan(0, (int) $worker->query("SELECT COUNT(*) FROM 202_attribution_journey_meta WHERE conv_id = $pending")->fetch_row()[0]);
+
+            return [$child, $pipes];
+        });
         $worker->close();
 
         $out = (string) stream_get_contents($pipes[1]);

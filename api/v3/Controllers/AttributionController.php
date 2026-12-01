@@ -107,7 +107,7 @@ class AttributionController
                     ['model_id' => $taken]
                 ))->coded(ErrorCode::NAME_TAKEN);
             }
-            $id = $this->models->insert($this->userId, $name, $slug, $type, $config, $lookback, $status, $isDefault);
+            $id = $this->nameTakenAsConflict($name, $slug, null, fn (): int => $this->models->insert($this->userId, $name, $slug, $type, $config, $lookback, $status, $isDefault));
             $this->audit($id, 'model_created', ['model_type' => $type->value, 'is_default' => $isDefault]);
 
             return $id;
@@ -191,7 +191,13 @@ class AttributionController
                 || $lookback !== (int) $row['lookback_days']
                 || ($computes && !$from->computes());
 
-            if (!$this->models->update($this->userId, $id, $name, $slug, $type, $config, $lookback, $status, $isDefault, $computes && $changed, $from)) {
+            $written = $this->nameTakenAsConflict(
+                $name,
+                $slug,
+                $id,
+                fn (): bool => $this->models->update($this->userId, $id, $name, $slug, $type, $config, $lookback, $status, $isDefault, $computes && $changed, $from)
+            );
+            if (!$written) {
                 // The row is locked and was read as $from, so this is not expected; never answered as saved.
                 throw new ConflictException('Model ' . $id . ' changed while it was being updated; read it and send the update again.', ['model_id' => $id]);
             }
@@ -531,7 +537,24 @@ class AttributionController
 
         [$webhookUrl, $secret] = self::webhook($payload);
 
-        $id = (new ExportStore($this->conn))->insert($this->userId, $modelId, $compareId, $groupBy, $from, $to, $webhookUrl, $secret, $runAt);
+        // The models are read again with a shared lock in the insert's
+        // transaction: a delete (or a switch off) of one either commits
+        // first and is seen here, or waits for the job and takes it with
+        // the model (SEQC-E04). The default is locked last (see
+        // ModelRepository::lockStillActive()).
+        $defaultId = (int) $default['model_id'];
+        $id = $this->conn->transaction(function () use ($modelId, $compareId, $defaultId, $groupBy, $from, $to, $webhookUrl, $secret, $runAt): int {
+            $read = [[$modelId, 'model_id']];
+            if ($compareId !== null) {
+                $read[] = [$compareId, 'compare_model_id'];
+            }
+            usort($read, static fn (array $a, array $b): int => [$a[0] === $defaultId, $a[0]] <=> [$b[0] === $defaultId, $b[0]]);
+            foreach ($read as [$readId, $field]) {
+                $this->reportableModel($readId, $field, true);
+            }
+
+            return (new ExportStore($this->conn))->insert($this->userId, $modelId, $compareId, $groupBy, $from, $to, $webhookUrl, $secret, $runAt);
+        });
 
         try {
             $this->audit($modelId, 'export_created', ['export_id' => $id, 'group_by' => $groupBy, 'webhook' => $webhookUrl !== null]);
@@ -771,9 +794,9 @@ class AttributionController
      *
      * @return array<string, mixed>
      */
-    private function reportableModel(int $id, string $field): array
+    private function reportableModel(int $id, string $field, bool $shareLock = false): array
     {
-        $row = $this->models->row($this->userId, $id);
+        $row = $shareLock ? $this->models->rowShared($this->userId, $id) : $this->models->row($this->userId, $id);
         if ($row === null) {
             throw new ValidationException('Unknown ' . $field, [$field => 'No model ' . $id . ' in this account; list them with GET /attribution/models']);
         }
@@ -787,6 +810,37 @@ class AttributionController
         }
 
         return $row;
+    }
+
+    /**
+     * A write of a model's name (create or update), with a duplicate key on
+     * the name answered as the conflict the check before it would have
+     * given: two requests with one name at once both pass slugTaken(), and
+     * the second meets the UNIQUE key (SEQC-M11). Which key it met is asked
+     * of the table, with a locking read that sees the committed row, never
+     * of the server's words.
+     *
+     * @template T
+     * @param callable(): T $write
+     * @return T
+     */
+    private function nameTakenAsConflict(string $name, string $slug, ?int $exceptModelId, callable $write): mixed
+    {
+        try {
+            return $write();
+        } catch (\Throwable $e) {
+            if (!Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+                throw $e;
+            }
+            $taken = $this->models->slugTaken($this->userId, $slug, $exceptModelId, true);
+            if ($taken === null) {
+                throw $e;
+            }
+            throw (new ConflictException(
+                'A model named like "' . $name . '" already exists (model ' . $taken . '); update it, or choose another name.',
+                ['model_id' => $taken]
+            ))->coded(ErrorCode::NAME_TAKEN);
+        }
     }
 
     /**

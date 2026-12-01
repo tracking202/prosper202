@@ -368,7 +368,7 @@ final class ModelStatusSequencesIntegrationTest extends TestCase
                 'report' => $api->breakdown(['group_by' => 'campaign']),
                 // The store takes any id (the controller asks first); the sequence queues for models that exist.
                 'queueExport' => $was !== null ? (new ExportStore($conn))->insert(1, $id, null, 'campaign', 0, 10, null, null, 1000) : null,
-                'claimExport' => array_map(static fn (int $e): bool => (new ExportStore($conn))->claim($e, 2000), array_keys($exportsBefore)),
+                'claimExport' => array_map(static fn (int $e): bool => (new ExportStore($conn))->claim($e, 2000) !== null, array_keys($exportsBefore)),
             };
         } catch (\Throwable $e) {
             $threw = $e;

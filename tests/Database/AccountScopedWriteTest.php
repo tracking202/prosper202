@@ -227,10 +227,10 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Attribution/ExportStore.php' => [
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = ? AND queued_at <= ?' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
             'no user_id tie | 202_attribution_exports | status = ? AND started_at < ?' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
-            'no user_id tie | 202_attribution_exports | export_id = ? AND status = ?' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
-            'no user_id tie | 202_attribution_exports | export_id = ? AND status = ? #2' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
-            'no user_id tie | 202_attribution_exports | export_id = ? AND status = ? #3' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
-            'no user_id tie | 202_attribution_exports | export_id = ? AND status = ? #4' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
+            'no user_id tie | 202_attribution_exports | export_id = ? AND status = ? AND attempts = ? AND started_at = ?' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
+            'no user_id tie | 202_attribution_exports | export_id = ? AND status = ? AND attempts = ? AND started_at = ? #2' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
+            'no user_id tie | 202_attribution_exports | export_id = ? AND status = ? AND attempts = ? AND started_at = ? #3' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
+            'no user_id tie | 202_attribution_exports | export_id = ? AND status = ? AND attempts = ? AND started_at = ? #4' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
         ],
         '202-config/Click/ClickRetention.php' => [
             'table built at runtime | {{$table}} | DELETE FROM {{$table}} WHERE click_id IN ( {$in} )' => self::R_RETENTION,

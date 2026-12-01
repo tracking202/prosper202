@@ -78,6 +78,31 @@ final class AdConnectionStatusIntegrationTest extends TestCase
         $this->store()->recordCheck(1, $id, null, 'paused', null, 200);
     }
 
+    /**
+     * SEQC-A03: the answer is whether the check was recorded. The same check
+     * again within the second changes no row and is recorded; one describing
+     * another ad account, or on a deleted connection, is not.
+     */
+    public function testACheckAnswersWhetherItWasRecorded(): void
+    {
+        $id = $this->connection();
+        $account = ['name' => 'Northwind EU'] + self::ACCOUNT;
+        self::assertTrue($this->store()->recordCheck(1, $id, $account, AdConnectionStatus::Connected, null, 200));
+        self::assertTrue($this->store()->recordCheck(1, $id, $account, AdConnectionStatus::Connected, null, 200), 'the same check again within the second is recorded');
+        self::assertTrue($this->store()->recordCheck(1, $id, null, AdConnectionStatus::KeyRefused, 'refused', 300));
+        self::assertTrue($this->store()->recordCheck(1, $id, null, AdConnectionStatus::KeyRefused, 'refused', 300), 'and so is a refusal found again');
+        self::assertTrue($this->store()->recordUnansweredCheck(1, $id, 'OpenAI answered 503', 350));
+        self::assertTrue($this->store()->recordUnansweredCheck(1, $id, 'OpenAI answered 503', 350), 'and an outage found again');
+
+        self::assertFalse($this->store()->recordCheck(1, $id, ['ref' => 'act_other'] + $account, AdConnectionStatus::Connected, null, 400), 'another ad account\'s description is not recorded');
+        self::assertSame(['key_refused', 'OpenAI answered 503', 350], self::stored($id));
+
+        self::fixture("UPDATE 202_ad_connections SET deleted_at = 450 WHERE connection_id = $id");
+        self::assertFalse($this->store()->recordCheck(1, $id, null, AdConnectionStatus::Connected, null, 500));
+        self::assertFalse($this->store()->recordUnansweredCheck(1, $id, 'OpenAI answered 503', 500));
+        self::assertSame(['key_refused', 'OpenAI answered 503', 350], self::stored($id));
+    }
+
     public function testACheckThePlatformDidNotAnswerLeavesTheStatus(): void
     {
         $id = $this->connection();
@@ -113,7 +138,7 @@ final class AdConnectionStatusIntegrationTest extends TestCase
         $log = (string) tempnam(sys_get_temp_dir(), 'p202-adconn-log');
         $before = ini_set('error_log', $log);
         try {
-            self::assertTrue($this->store()->recordCheck(1, $id, null, AdConnectionStatus::Connected, null, 200), 'the connection is there');
+            self::assertFalse($this->store()->recordCheck(1, $id, null, AdConnectionStatus::Connected, null, 200), 'the check was not recorded');
             self::assertFalse($this->store()->keyAnswered(1, $id, 300));
             $shown = $this->store()->get(1, $id)['status'];
         } finally {

@@ -163,6 +163,36 @@ final class ModelStatusIntegrationTest extends TestCase
         self::assertSame([['model_id' => (string) $default, 'status' => 'active']], self::all('SELECT model_id, status FROM 202_attribution_models WHERE is_default = 1'));
     }
 
+    /**
+     * Making a model the default clears the old one first: outside a
+     * transaction that clear would commit alone. Refused, by name, before
+     * anything is written, from either writer.
+     */
+    public function testMakingAModelTheDefaultOutsideATransactionIsRefusedAndWritesNothing(): void
+    {
+        $config = ModelConfig::normalize(ModelType::LINEAR, []);
+        $default = $this->defaultModelId();
+        $model = $this->addModel('Linear', ModelType::LINEAR);
+        $before = self::all('SELECT model_id, model_name, status, is_default, updated_at FROM 202_attribution_models ORDER BY model_id');
+        $writes = [
+            'insert' => fn () => $this->repo()->insert(1, 'New default', 'new-default', ModelType::LINEAR, $config, 30, ModelStatus::Active, true),
+            'update' => fn () => $this->repo()->update(1, $model, 'Linear', 'linear', ModelType::LINEAR, $config, 30, ModelStatus::Active, true, false),
+        ];
+        foreach ($writes as $which => $write) {
+            try {
+                $write();
+                self::fail("$which made a model the default outside a transaction");
+            } catch (\LogicException $e) {
+                self::assertStringContainsString('the default needs the caller\'s transaction', $e->getMessage(), $which);
+            }
+            self::assertSame($before, self::all('SELECT model_id, model_name, status, is_default, updated_at FROM 202_attribution_models ORDER BY model_id'), "$which wrote");
+        }
+        self::assertSame($default, $this->defaultModelId());
+
+        // Not the default: no transaction is needed.
+        self::assertTrue($this->repo()->update(1, $model, 'Renamed', 'renamed', ModelType::LINEAR, $config, 30, ModelStatus::Active, false, false));
+    }
+
     public function testAnInvalidModelBecomesActiveByAnEditThatStoresAValidDefinition(): void
     {
         $model = $this->addModel('Decay', ModelType::TIME_DECAY, ['half_life_hours' => 12.0]);
