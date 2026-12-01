@@ -33,7 +33,7 @@ final class ChatGptCampaignsOfCampaign
     {
         $stmt = $conn->prepareRead(
             'SELECT ac.connection_id, cv.variable AS campaign_ref, COUNT(DISTINCT c.click_id) AS clicks'
-            . ' FROM 202_clicks c'
+            . ' FROM ' . LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") . ' c'
             . ' JOIN 202_ad_connections ac ON ac.ppc_account_id = c.ppc_account_id AND ac.user_id = c.user_id'
             . "   AND ac.platform = 'openai_ads' AND ac.deleted_at IS NULL"
             . ' JOIN 202_ppc_accounts pa ON pa.ppc_account_id = c.ppc_account_id AND pa.user_id = c.user_id'
@@ -43,7 +43,7 @@ final class ChatGptCampaignsOfCampaign
             . ' JOIN 202_custom_variables cv ON cv.custom_variable_id = vs.variables'
             . ' JOIN 202_ppc_network_variables pv ON pv.ppc_variable_id = cv.ppc_variable_id AND pv.ppc_network_id = pn.ppc_network_id'
             . '   AND pv.parameter = ?'
-            . ' WHERE c.user_id = ? AND c.aff_campaign_id = ? AND c.click_time >= ? AND ' . LatestVisit::isLatest('c')
+            . ' WHERE c.user_id = ? AND c.aff_campaign_id = ? AND c.click_time >= ?'
             . ' GROUP BY ac.connection_id, cv.variable ORDER BY clicks DESC, ac.connection_id, cv.variable LIMIT 20'
         );
         $conn->bind($stmt, 'siii', [self::PARAMETER, $userId, $affCampaignId, $since]);

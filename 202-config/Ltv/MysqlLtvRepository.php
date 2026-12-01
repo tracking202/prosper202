@@ -254,27 +254,26 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
         // acquired customer, ltv_cac = revenue returned per ad dollar. The
         // spend subquery renders before the scope joins, so its binds come
         // first.
-        $latest = LatestVisit::isLatest('ck');
-        $spendWhere = 'sc.user_id = ? AND '
-            . LatestVisit::isLatest('sc');
-        $spendTypes = 'i';
-        $spendBinds = [$query->userId];
+        // One row of each click (LatestVisit::rowEach()): a customer's first
+        // click and the spend count a click once, however many of its rows
+        // share its latest second.
+        $userId = $query->userId;
+        $firstClicks = LatestVisit::rowEach(
+            "v.click_id IN (SELECT fc.first_click_id FROM 202_customers fc WHERE fc.user_id = $userId)"
+        );
+        $spendWhere = "v.user_id = $userId";
         if ($query->timeFrom !== null) {
-            $spendWhere .= ' AND sc.click_time >= ?';
-            $spendTypes .= 'i';
-            $spendBinds[] = $query->timeFrom;
+            $spendWhere .= ' AND v.click_time >= ' . (int) $query->timeFrom;
         }
         if ($query->timeTo !== null) {
-            $spendWhere .= ' AND sc.click_time <= ?';
-            $spendTypes .= 'i';
-            $spendBinds[] = $query->timeTo;
+            $spendWhere .= ' AND v.click_time <= ' . (int) $query->timeTo;
         }
         $spendJoin = "LEFT JOIN (
                 SELECT sc.{$bd['spend_col']} AS dim_id, SUM(sc.click_cpc) AS spend
-                FROM 202_clicks sc
-                WHERE {$spendWhere}
+                FROM " . LatestVisit::rowEachSecond($spendWhere) . " sc
                 GROUP BY sc.{$bd['spend_col']}
             ) sp ON sp.dim_id = {$bd['id']}";
+        $acquisitionJoin = str_replace('INNER JOIN 202_clicks ck', 'INNER JOIN ' . $firstClicks . ' ck', $bd['join']);
 
         $sql = "SELECT
                 {$bd['id']} AS id,
@@ -292,16 +291,16 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                 CASE WHEN COUNT(*) > 0 THEN COALESCE(sp.spend, 0) / COUNT(*) ELSE 0 END AS cac,
                 CASE WHEN COALESCE(sp.spend, 0) > 0 THEN SUM(c.total_revenue) / sp.spend ELSE 0 END AS ltv_cac
             FROM 202_customers c
-            {$bd['join']}
+            {$acquisitionJoin}
             {$spendJoin}
             {$joins}
-            {$where} AND {$latest}
+            {$where}
             GROUP BY {$bd['id']}, {$bd['name']}, sp.spend
             ORDER BY total_revenue DESC, {$bd['id']} ASC
             LIMIT ? OFFSET ?";
 
-        $binds = array_merge($spendBinds, $binds, [$limit, $offset]);
-        $types = $spendTypes . $types . 'ii';
+        $binds = array_merge($binds, [$limit, $offset]);
+        $types = $types . 'ii';
 
         $stmt = $this->conn->prepareRead($sql);
         $this->conn->bind($stmt, $types, $binds);

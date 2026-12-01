@@ -148,16 +148,59 @@ built hour of every account (`AttributionRollup::markEveryBuiltHour()`,
 one row per account; a second run adds nothing). Reports compute the marked
 hours exactly until the worker sums them again, a day per transaction.
 
-The same shape outside the attribution reports is listed, not fixed, in
-`ClickSumsReadOneRowEachTest` (LTV engagement, fraud undo, redirector
-breakdown, traffic source owners, ChatGPT campaigns) and in
-`ClickRowCountsTakeTheLatestVisitTest` where `isLatest()` is held in a
-variable (`MysqlLtvRepository::breakdown`, the legacy API report, the
-Android install report). `JourneyBuilder` reads `click_bot` of any latest
-row of a click (`DISTINCT` keeps the touch once); with two rows of one
-second, one a bot, it can take a touch the breakdowns count as a bot. The
-202_dataengine rollup folds the two rows by its key, the last written
-winning, which may be a different row from `rowEach()`'s.
+Swept: every other sum over clicks that read `isLatest()` reads one row of
+each click too, each with a case of two rows in one second that fails on
+the old code: the LTV acquisition breakdown (customers by first click, and
+spend) and the four engagement views (`tests/Ltv/ReClickCountsOnceIntegrationTest`),
+the redirector breakdown and the legacy API reports
+(`tests/Report/ReClickCountsOnceIntegrationTest`), the Android install report
+(`InstallReportIntegrationTest::testAnInstallOnAClickWithTwoRowsInOneSecondCountsOnce`)
+and the fraud scoring's day count (`IpqsScoringIntegrationTest`). The ChatGPT
+campaigns read counts `COUNT(DISTINCT c.click_id)`, which counts a click once
+already; it reads one row as well, so a click is under one source.
+`TrafficSourceOwners::withCounts()` counts `COUNT(DISTINCT)` of clicks and
+conversions on a source's rows for an admin's repair, which is about rows,
+and is left as it is. `ClickSumsReadOneRowEachTest` lists nothing and fails
+on any sum that ANDs `isLatest()`; `ClickRowCountsTakeTheLatestVisitTest`'s
+list of sums holding it in a variable lost those five.
+
+A click with no record of its latest visit and rows at several seconds
+counts at each second in the cost part (`rowEachSecond()`): counting it
+once there would read every row of every click in range by `click_id`,
+which probes every partition (the 1 s to 80 s that `isLatest()` exists to
+avoid). The backfill does not guarantee the record: before 1.9.81 a click it
+stepped over kept none. It now records the latest visit of a click it steps
+over when that alone can be written (`ReClickBackfill::recordSteppedOver()`,
+`ReClickBackfillIntegrationTest::testASteppedOverClickIsRecordedAtItsLatestVisit`,
+which fails on the old code), so what remains counted at each second is a
+click the walk has not reached yet, a click whose rows name two accounts
+(left for the owner, CLAUDE.md #27), and a click whose record write itself
+fails (logged).
+
+`JourneyBuilder` reads `click_bot` of any latest row of a click (`DISTINCT`
+keeps the touch once); with two rows of one second, one a bot, it can take a
+touch the breakdowns count as a bot. The 202_dataengine rollup folds the two
+rows by its key, the last written winning, which may be a different row from
+`rowEach()`'s.
+
+Measured on MariaDB 10.11 in this shared sandbox, 1,000,000 clicks and
+last-touch conversions over 23 days, 1,000 clicks with a second row in their
+second, one account, `202_clicks` not partitioned:
+
+| Path | Before | After |
+|------|--------|-------|
+| Breakdown served by the rollup (campaign, source, keyword, country, day; whole and mid-hour edges) | | 0.01 to 0.16 s |
+| Full computation (click cohort, or no rollup) | 8.9 to 13.0 s | 17.8 to 22.1 s |
+| Every hour marked dirty (after the 1.9.81 upgrade, until re-summed) | | 41 to 45 s |
+| Worker re-sum of the 576 marked hours | | 212 s, in budgeted runs |
+
+Before, the full computation also summed the 1,000 tied credits twice
+(1,001,000 against totals of 1,000,000). The served path, the common one, is
+inside the 2 s target. The full computation was past it before and is about
+twice as slow now (the window over each range's rows); no form with the same
+answers that avoids ranking the rows was found. The post-upgrade window is the
+cost of marking every built hour: reports read exactly, at full-computation
+speed, until the worker has summed them again.
 
 ## Merge note: ROLLUP-01 on top of `1.9.81-sm-dataengine-queues`
 

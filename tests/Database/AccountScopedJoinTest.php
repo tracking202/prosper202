@@ -81,6 +81,7 @@ final class AccountScopedJoinTest extends TestCase
     private const ONE_ROW_EACH = 'one row of each click a credit or journey names (LatestVisit::rowEach()), joined by the click as the 202_clicks join it replaced: ' . self::JOURNEY_TOUCH;
     private const ONE_ROW_EACH_SUBQUERY = 'the clicks LatestVisit::rowEach() reads: those the account\'s own credits (`xm.user_id = $userId` on their model) or own journeys (`xm.user_id = $userId`) name; the join on the click is the JOURNEY_TOUCH one';
     private const ONE_ROW_EACH_WHERE = 'LatestVisit::rowEach()\'s derived table: $where is the caller\'s (an account\'s credits, journeys or clicks), each caller listed under its own file';
+    private const ONE_ROW_EACH_READ = 'one row of each click (LatestVisit::rowEach()/rowEachSecond()), whose $where names the account (`v.user_id = ` the account, or the account\'s own installs\' or customers\' clicks), joined on the click with the account tie the 202_clicks join it replaced had';
     private const VISITOR_CLICK = 'the click of the account\'s own visitor row (`cv.user_id = ?`): 202_clicks_visitor is keyed by click_id and written for the click with the click\'s owner (IdentityGraph::attachClick())';
     private const CREDIT_CONVERSION = 'the conversion a credit belongs to; the WHERE returned beside this join (creditSource(), effectiveSource()) is `cl.user_id = ?`';
     private const MODEL_OVERRIDE = 'read only for attribution_model_id, which picks a model only through `om.user_id = cl.user_id` (or `om.user_id = %d`): a campaign names only its own account\'s models (CampaignsController::attributionModelLink(), aff_campaigns.php), so another account\'s campaign selects none; kept the same in AttributionReports::creditSource(), AttributionRollup::effectiveSource() and CURRENT_OVERRIDES_SQL, which RollupMatchesFullComputationTest holds equal';
@@ -116,7 +117,6 @@ final class AccountScopedJoinTest extends TestCase
     private const CUSTOMER_FIELD_FILTER = 'a custom-field filter join (`cfv0`…) on the values of the account\'s own customers (`c.user_id = ?` in buildCustomerScope()), with the field id bound';
     private const CUSTOMER_ROWS = 'revenue events and subscriptions of one customer id, which is the account\'s (checked by the outer WHERE or the caller): both are written only for a customer resolved within their account (insertRevenueEvent(), MysqlSubscriptionRepository::upsert() checks customerBelongsToUser())';
     private const EVENT_LINES = 'a revenue event\'s own line items (or a line item\'s event): line items are written only with their event and its user (MysqlCustomerRepository::insertLineItems(), the reversal copies `SELECT user_id … FROM` the original), and the driving rows are the account\'s';
-    private const LTV_SPEND = 'the spend subquery\'s WHERE is $spendWhere, built two statements up as `user_id = ?` and time bounds';
     private const LTV_PRODUCT_SCOPE = 'the line items\' WHERE is $pcWhereClause, built above as `li.user_id = ?` and time bounds';
     private const LTV_PRODUCTS = 'the product of the account\'s own line items: a line item names only a product upserted for its account (MysqlCustomerRepository::upsertProduct($userId, …)); $mrrSubquery is the per-product MRR join after it, scoped `s.user_id = ?`';
     private const REVENUE_CONVERSION = 'the conversion of the account\'s own revenue event (`re.user_id = ?` or `r.user_id`): a revenue event is written for its conversion in the same account (MysqlConversionRepository::recordLocked())';
@@ -145,9 +145,6 @@ final class AccountScopedJoinTest extends TestCase
     private const ROLLUP_TABLE = 'the rollup table the caller names (202_dataengine, or 202_dataengine_new in the'
         . ' upgrade), tied in the same ON (`de.user_id = 2c.user_id`): the scan cannot read a table name to check it'
         . ' against';
-    private const ENGAGEMENT_LATEST = 'the subquery\'s WHERE is `cu2.user_id = ?`, the account; its runtime part is'
-        . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in 202_click_latest_visits, which'
-        . ' has no account';
 
     /**
      * Category (b): reads that join an account-owned table without tying
@@ -158,6 +155,12 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        'api/v3/Apps/Android/InstallReport.php' => [
+            'table built at runtime | LatestVisit::rowEach(\'v.click_id IN (SELECT ii.click_id FROM 202_app_installs ii WHERE ii.user_id = \' . $this->userId . \')\') | LEFT JOIN {LatestVisit::rowEach(\'v.click_id IN (SELECT ii.click_id FROM 202_app_installs ii WHERE ii.user_id = \'.$this->userId.\')\')} c ON c.click_id = i.click_id AND c' => self::ONE_ROW_EACH_READ,
+            'condition built at runtime | 202_app_installs | i.install_row_id = o.subject_id AND i.user_id = o.user_id {$this->clickJoin()}' => self::ONE_ROW_EACH_READ,
+            'condition built at runtime | 202_app_installs | i.install_row_id = o.subject_id AND i.user_id = o.user_id {$this->clickJoin()} #2' => self::ONE_ROW_EACH_READ,
+            'condition built at runtime | 202_app_installs | i.install_row_id = o.subject_id AND i.user_id = o.user_id {$this->clickJoin()} #3' => self::ONE_ROW_EACH_READ,
+        ],
         '202-config/Click/AdClickIdIndex.php' => [
             'no user_id tie | 202_clicks | v.click_id = x.click_id AND v.click_time >= ?' =>
                 'clicksWith(): asks only whether the click an index row names was visited in the window, before'
@@ -279,7 +282,9 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_subscriptions | customer_id = ?' => self::CUSTOMER_ROWS,
         ],
         '202-config/Ltv/MysqlLtvRepository.php' => [
-            'condition built at runtime | 202_clicks | {{$spendWhere}}' => self::LTV_SPEND,
+            'subquery table built at runtime | LatestVisit::rowEachSecond($spendWhere) | AS spend FROM {LatestVisit::rowEachSecond($spendWhere)} sc GROUP BY sc.{{$bd[\'spend_col\']}} ) sp ON sp' => self::ONE_ROW_EACH_READ,
+            'no ON clause | 202_clicks | INNER JOIN 202_clicks ck' => self::ONE_ROW_EACH_READ,
+            'table built at runtime | $firstClicks | INNER JOIN {$firstClicks} ck' => self::ONE_ROW_EACH_READ,
             'no user_id tie | 202_revenue_line_items | li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL' => self::EVENT_LINES,
             'subquery without a WHERE | 202_revenue_line_items | 202_revenue_line_items' => self::LTV_PRODUCT_SCOPE,
             'no user_id tie | 202_revenue_events | re.event_id = li.event_id {{$customerJoin}} {{$pcWhereClause}}' => self::EVENT_LINES,
@@ -287,9 +292,11 @@ final class AccountScopedJoinTest extends TestCase
             'alias built at runtime | 202_customer_field_values | {$alias}' => self::CUSTOMER_FIELD_FILTER,
         ],
         '202-config/Ltv/MysqlEngagementRepository.php' => [
-            'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company IS NOT NULL AND'
-                . ' cu2.company <> \'\' AND cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}'
-                => self::ENGAGEMENT_LATEST,
+            'table built at runtime | LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") | 202_clicks_tracking ct JOIN {LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since")} c ON c.click_id = ct.click_id AND' => self::ONE_ROW_EACH_READ,
+            'subquery with runtime text before its WHERE | 202_customers | LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since")' => self::ONE_ROW_EACH_READ,
+            'table built at runtime | LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") | . customer_id JOIN {LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since")} c ON c.click_id = ct.click_id AND' => self::ONE_ROW_EACH_READ,
+            'table built at runtime | LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") | 202_clicks_tracking ct JOIN {LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since")} c ON c.click_id = ct.click_id AND #2' => self::ONE_ROW_EACH_READ,
+            'table built at runtime | LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") | 202_clicks_tracking ct JOIN {LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since")} c ON c.click_id = ct.click_id AND #3' => self::ONE_ROW_EACH_READ,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
@@ -394,10 +401,7 @@ final class AccountScopedJoinTest extends TestCase
                 . 'AND `2st`.click_time <= ? AND `2st`.{$column} IN ( {$marks} )' => self::DATA_SCOPE,
         ],
         'tracking202/Report/RotatorBreakdown.php' => [
-            'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? '
-                . 'AND c.click_time <= ? AND {LatestVisit::isLatest(\'c\')} {UserPrefFilters::showFilter($show, \'c.\')}' =>
-                'the bound account and window precede the Show filter, which only appends AND conditions; '
-                . 'counted.user_id is tied to the rotator\'s owner; RotatorBreakdownIntegrationTest checks foreign IDs',
+            'subquery table built at runtime | LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time BETWEEN $from AND $to") | AS cost FROM {LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time BETWEEN $from AND $to")} AS c INNER JOIN 202_clicks_rotator AS cr ON cr.' => self::ONE_ROW_EACH_READ,
         ],
         'tracking202/ajax/click_history.php' => [
             'no user_id tie | 202_conversion_logs | cvl.click_id = `2c`.click_id' => self::SAME_CLICK_CONVERSIONS,

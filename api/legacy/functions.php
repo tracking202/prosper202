@@ -241,8 +241,13 @@ function reportQuery(
     $mysql['c3'] = $db->real_escape_string(is_scalar($c3) ? (string) $c3 : '');
     $mysql['c4'] = $db->real_escape_string(is_scalar($c4) ? (string) $c4 : '');
 
+    // A click re-clicked through the redirector is one click, one row of its
+    // latest visit (LatestVisit::rowEachSecond()): the groups listed and the
+    // figures counted read that row.
+    $visitRows = \Prosper202\Click\LatestVisit::rowEachSecond('v.user_id = ' . $mysql['user_id']
+        . ' AND v.click_time > ' . $mysql['date_from'] . ' AND v.click_time < ' . $mysql['date_to']);
     $report_sql = "SELECT *
-				FROM   	202_clicks AS 2c
+				FROM   	$visitRows AS 2c
 				LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)";
 
     //If referers report type
@@ -283,11 +288,8 @@ function reportQuery(
         }
     }
 
-    // A click re-clicked through the redirector is one click, its latest
-    // visit's: the groups listed and the figures counted read that row.
-    $latest = " AND " . \Prosper202\Click\LatestVisit::isLatest('2c');
     $report_sql .= " WHERE 2c.user_id='" . $mysql['user_id'] . "'"
-        . " AND click_time > " . $mysql['date_from'] . " AND click_time < " . $mysql['date_to'] . $latest;
+        . " AND click_time > " . $mysql['date_from'] . " AND click_time < " . $mysql['date_to'];
 
     //If C variables are set
     if ($mysql['c1'] !== '') {
@@ -343,7 +345,7 @@ function reportQuery(
 							SUM(2c.click_lead) AS leads,
 							SUM(2c.click_payout*2c.click_lead) AS income
 					   FROM
-							202_clicks AS 2c
+							$visitRows AS 2c
 					   LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)";
 
             //If referers report type
@@ -383,8 +385,7 @@ function reportQuery(
             //If any other
             $click_sql .= " LEFT OUTER JOIN 202_clicks_record AS 2cr ON (2cr.click_id = 2c.click_id)"
                 . " WHERE 2c.user_id='" . $mysql['user_id'] . "'"
-                . " AND click_time > '" . $mysql['date_from'] . "' AND click_time < '" . $mysql['date_to'] . "'"
-                . $latest;
+                . " AND click_time > '" . $mysql['date_from'] . "' AND click_time < '" . $mysql['date_to'] . "'";
 
             //If C variables are set
             if ($mysql['c1'] !== '') {

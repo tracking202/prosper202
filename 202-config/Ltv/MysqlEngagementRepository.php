@@ -17,7 +17,7 @@ use Prosper202\Database\Connection;
  * browsing into account-level interest: which offers is each target account
  * engaging with, how often, and how recently.
  *
- * A click is counted once, at its latest visit (LatestVisit::isLatest()): a
+ * A click is counted once, one row of its latest visit (LatestVisit::rowEachSecond()): a
  * redirector re-click is the same click, now on the offer it was sent to.
  */
 final class MysqlEngagementRepository
@@ -159,10 +159,11 @@ final class MysqlEngagementRepository
                     MAX(c.click_time) AS last_seen,
                     SUM(c.click_lead) AS conversions
              FROM 202_clicks_tracking ct
-             JOIN 202_clicks c ON c.click_id = ct.click_id AND c.user_id = ?
+             JOIN ' . LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") . ' c
+                ON c.click_id = ct.click_id AND c.user_id = ?
              LEFT JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = c.aff_campaign_id AND ac.user_id = c.user_id
              LEFT JOIN 202_landing_pages lp ON lp.landing_page_id = c.landing_page_id AND lp.user_id = c.user_id
-             WHERE ct.customer_id = ? AND c.click_time >= ? AND ' . LatestVisit::isLatest('c') . '
+             WHERE ct.customer_id = ? AND c.click_time >= ?
              GROUP BY c.aff_campaign_id, ac.aff_campaign_name, lp.landing_page_nickname
              ORDER BY last_seen DESC
              LIMIT ?'
@@ -208,10 +209,11 @@ final class MysqlEngagementRepository
                         SUBSTRING_INDEX(GROUP_CONCAT(ac.aff_campaign_name ORDER BY c.click_time DESC SEPARATOR ','), ',', 1) AS top_campaign_name
                  FROM 202_customers cu2
                  JOIN 202_clicks_tracking ct ON ct.customer_id = cu2.customer_id
-                 JOIN 202_clicks c ON c.click_id = ct.click_id AND c.user_id = cu2.user_id AND c.click_time >= ?
+                 JOIN " . LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") . " c
+                    ON c.click_id = ct.click_id AND c.user_id = cu2.user_id AND c.click_time >= ?
                  LEFT JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = c.aff_campaign_id AND ac.user_id = c.user_id
                  WHERE cu2.user_id = ? AND cu2.company IS NOT NULL AND cu2.company <> ''
-                   AND cu2.merged_into_customer_id IS NULL AND " . LatestVisit::isLatest('c') . "
+                   AND cu2.merged_into_customer_id IS NULL
                  GROUP BY cu2.company
              ) eng ON eng.company = cu.company
              LEFT JOIN (
@@ -429,8 +431,9 @@ final class MysqlEngagementRepository
         $clickStmt = $this->conn->prepareRead(
             'SELECT COUNT(*) AS clicks, MAX(c.click_time) AS last_click
              FROM 202_clicks_tracking ct
-             JOIN 202_clicks c ON c.click_id = ct.click_id AND c.user_id = ?
-             WHERE ct.customer_id = ? AND c.click_time >= ? AND ' . LatestVisit::isLatest('c')
+             JOIN ' . LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") . ' c
+                ON c.click_id = ct.click_id AND c.user_id = ?
+             WHERE ct.customer_id = ? AND c.click_time >= ?'
         );
         $this->conn->bind($clickStmt, 'iii', [$userId, $customerId, $since]);
         $clicks = $this->conn->fetchOne($clickStmt) ?? [];
@@ -481,8 +484,8 @@ final class MysqlEngagementRepository
              LEFT JOIN (
                  SELECT ct.customer_id, COUNT(*) AS clicks, MAX(c.click_time) AS last_click
                  FROM 202_clicks_tracking ct
-                 JOIN 202_clicks c ON c.click_id = ct.click_id AND c.user_id = ? AND c.click_time >= ?
-                 WHERE " . LatestVisit::isLatest('c') . "
+                 JOIN " . LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") . " c
+                    ON c.click_id = ct.click_id AND c.user_id = ? AND c.click_time >= ?
                  GROUP BY ct.customer_id
              ) eng ON eng.customer_id = cu.customer_id
              LEFT JOIN (

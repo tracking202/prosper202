@@ -191,6 +191,23 @@ final class ReClickCountsOnceIntegrationTest extends TestCase
         );
     }
 
+    /**
+     * A second row of X in its latest second (written before 1.9.79) is the
+     * same click: every figure above is unchanged (LatestVisit::rowEach();
+     * rollup.md ROLLUP-17).
+     */
+    public function testTwoRowsOfAClickInOneSecondCountOnce(): void
+    {
+        $x = self::X;
+        self::q("INSERT INTO 202_clicks SELECT * FROM 202_clicks WHERE click_id = $x AND click_time = " . (self::$t + 600) . ' LIMIT 1');
+        try {
+            $this->testTheAcquisitionBreakdownCountsEachCustomerOnceUnderTheLatestVisit();
+            $this->testTheEngagementViewsCountTheClickOnce();
+        } finally {
+            self::q("DELETE FROM 202_clicks WHERE click_id = $x AND click_time = " . (self::$t + 600) . ' LIMIT 1');
+        }
+    }
+
     public function testTheBrowsedCampaignCountsEachClickOnceUnderItsLatestVisit(): void
     {
         $recommendations = new MysqlRecommendationRepository(self::conn());

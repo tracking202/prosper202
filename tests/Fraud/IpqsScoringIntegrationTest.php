@@ -210,6 +210,11 @@ final class IpqsScoringIntegrationTest extends TestCase
         self::assertSame(self::FRAUD, self::filtered($theirs));
         $conn = new Connection(self::$db);
         self::assertSame(['scored' => 2, 'filtered' => 3], \Prosper202\Fraud\FraudVerdictUndo::lastDay($conn, self::OWNER, $this->now));
+        // A second row of a click in its second (written before 1.9.79) is the same click: still three
+        // (LatestVisit::rowEachSecond(); rollup.md ROLLUP-17).
+        self::q("INSERT INTO 202_clicks SELECT * FROM 202_clicks WHERE click_id = $first LIMIT 1");
+        self::assertSame(['scored' => 2, 'filtered' => 3], \Prosper202\Fraud\FraudVerdictUndo::lastDay($conn, self::OWNER, $this->now));
+        self::q("DELETE FROM 202_clicks WHERE click_id = $first LIMIT 1");
 
         $undo = new \Prosper202\Fraud\FraudVerdictUndo($conn);
         self::assertNull($undo->undo(self::OWNER, $theirs), 'another account\'s click is not undone');

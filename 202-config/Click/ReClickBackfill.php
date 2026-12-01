@@ -44,8 +44,9 @@ use Prosper202\DataEngine\ClickRollupSql;
  * percentage alone read as a walk under way. Once it has failed with an
  * error of its own in STEP_OVER_RUNS runs over at least STEP_OVER_SECONDS,
  * with no run getting past it, the failure is the click's (a value its rows
- * hold): it is logged, counted and stepped over, and stays counted at each
- * visit, as every click the walk has not reached is. An error of the moment
+ * hold): it is logged, counted and stepped over, its rows left as they are
+ * and its latest visit recorded where that alone can be written
+ * (recordSteppedOver()). An error of the moment
  * (MOMENT_ERRNOS: a lock, a timeout, a lost connection, a server that will
  * not write) stops the run at the click the same way and counts towards
  * nothing, however long it lasts, as does an error of the install
@@ -56,7 +57,9 @@ use Prosper202\DataEngine\ClickRollupSql;
  * that failed so. A click whose rows name more than one account is left as it
  * is, logged, and counted.
  *
- * Two of a click's rows in its latest second are both its latest visit. The
+ * A click stepped over keeps its rows, and its latest visit is recorded
+ * when that alone can be written (recordSteppedOver()), so reports count it
+ * once. Two of a click's rows in its latest second are both its latest visit. The
  * walk leaves them as they are (the table has no key to tell which of the
  * two the visitor made last); a sum reads one of them
  * (LatestVisit::rowEach()), and the report rollup, keyed by click and time,
@@ -193,6 +196,7 @@ final class ReClickBackfill
                     $own = self::isTheClicks($e);
                     if ($own && $this->stepsOver($state, $clickId)) {
                         self::logFailure($clickId, $e, $state['failed_runs'] + 1);
+                        $this->recordSteppedOver($clickId);
                         $done['skipped_clicks']++;
                         $skipped = $clickId;
                         continue;
@@ -224,6 +228,44 @@ final class ReClickBackfill
         } while ($failed === null && $stopped === null && !$finished && ($this->clock)() < $deadline);
 
         return $out;
+    }
+
+    /**
+     * A click stepped over keeps its rows as they are, but its latest visit
+     * is recorded when that can be done on its own: then every report counts
+     * it once, at that visit, as it counts every click the walk repaired
+     * (LatestVisit). A click whose rows name more than one account is not
+     * stepped over: repairVisits() answers it before it writes, and the walk
+     * leaves it as it is (whose it is is not the walk's to pick). A click
+     * whose record cannot be written counts at each visit and is logged.
+     */
+    private function recordSteppedOver(int $clickId): void
+    {
+        try {
+            $recorded = (new \Prosper202\Conversion\Ledger\MysqlConversionLedger($this->conn))->clickTransaction(
+                $clickId,
+                null,
+                function (?array $locked) use ($clickId): bool {
+                    if ($locked === null) {
+                        return false;
+                    }
+                    LatestVisit::refresh($this->conn, $clickId);
+                    \Prosper202\Report\RollupDirty::clickOfAnyAccount($this->conn, $clickId);
+
+                    return true;
+                }
+            );
+            if ($recorded) {
+                ClickRollupSql::rollUpClick($this->conn, $clickId);
+
+                return;
+            }
+            error_log('p202 re-click backfill: click ' . $clickId . ' left as it is: its latest visit was not recorded either'
+                . ' (it has no row to lock); it counts at each visit');
+        } catch (\Throwable $e) {
+            error_log('p202 re-click backfill: click ' . $clickId . ' left as it is: its latest visit was not recorded either ('
+                . $e->getMessage() . '); it counts at each visit');
+        }
     }
 
     /**
@@ -524,7 +566,7 @@ final class ReClickBackfill
         error_log('p202 re-click backfill: click ' . $clickId . ' could not be brought to its first visit\'s'
             . ' source and its latest visit (' . $e::class . ': ' . p202FailedQueryMessage($errno, $message)
             . ($steppedOverAfter === null ? '); the next run starts with it'
-                : '); stepped over after failing with its own error in ' . $steppedOverAfter . ' runs, so it is'
-                . ' counted at each of its visits'));
+                : '); stepped over after failing with its own error in ' . $steppedOverAfter . ' runs, its rows'
+                . ' left as they are'));
     }
 }

@@ -56,16 +56,6 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
         '202-config/Click/ClickRetention.php::clicksOlderThan' => [1, 'COUNT_EXPIRED, each click once.'],
         '202-config/Click/ReClickBackfill.php::reClickedClicks' => [1, 'Finds the re-clicked clicks by counting each'
             . ' click\'s visits (HAVING COUNT(*) > 1): it counts visits on purpose.'],
-        '202-config/Ltv/MysqlLtvRepository.php::breakdown' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
-            . ' $spendWhere.'],
-        'api/legacy/functions.php::reportQuery' => [1, 'Each group\'s figures append isLatest(\'2c\'), held in'
-            . ' $latest, in a later statement.'],
-        'api/v3/Apps/Android/InstallReport.php::installGroups' => [2, 'The WHERE is buildFilters()\' list, whose'
-            . ' second condition is isLatest(\'c\'), joined with AND.'],
-        'api/v3/Apps/Android/InstallReport.php::goalGroups' => [1, 'The WHERE is buildFilters()\' list, whose'
-            . ' second condition is isLatest(\'c\'), joined with AND.'],
-        'api/v3/Apps/Android/InstallReport.php::totals' => [2, 'The WHERE is buildFilters()\' list, whose second'
-            . ' condition is isLatest(\'c\'), joined with AND.'],
         'api/v3/Controllers/AdministrationController.php::retentionState' => [1, 'COUNT(DISTINCT click_id): each'
             . ' click once.'],
         'api/v3/Controllers/ClicksController.php::{main}' => [1, 'list() (a keyword, so read as {main}): GET /clicks'
@@ -73,7 +63,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
     ];
 
     /** The list only shrinks: raise this only with a reason a reviewer accepts. */
-    private const CEILING = 11;
+    private const CEILING = 6;
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 

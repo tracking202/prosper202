@@ -226,6 +226,35 @@ final class InstallReportIntegrationTest extends TestCase
         self::assertSame(['Level 3' => 1, 'Tutorial' => 1, 'install' => 2], array_sort_keys($installs));
     }
 
+    /**
+     * Two rows of U1's click in one second (written before 1.9.79) are one
+     * click: its install counts once (LatestVisit::rowEach(); rollup.md
+     * ROLLUP-17), in the campaign grouping, the totals and the goal rows.
+     */
+    public function testAnInstallOnAClickWithTwoRowsInOneSecondCountsOnce(): void
+    {
+        $this->seed();
+        $this->campaign(31, null);
+        $this->click(100, 31, 1, self::CLICK_TIME + 3600);
+        $this->click(100, 31, 1, self::CLICK_TIME + 3600);
+
+        $byCampaign = self::jsonRound($this->report(['platform' => 'android', 'group_by' => 'campaign']))['data'];
+        $campaigns = [];
+        foreach ($byCampaign['groups'] as $g) {
+            $key = (string) ($g['aff_campaign_id'] ?? 'none');
+            $campaigns[$key] = [$g['received'], $g['installs'], $g['goals_reached']];
+        }
+        ksort($campaigns);
+        self::assertSame(['30' => [1, 1, 1], '31' => [1, 1, 3], 'none' => [2, 0, 0]], $campaigns);
+
+        $t = self::jsonRound($this->report(['platform' => 'android', 'group_by' => 'registration']))['data']['totals'];
+        self::assertSame([4, 2, 4], [$t['received'], $t['installs'], $t['goals_reached']]);
+
+        $goals = $this->report(['platform' => 'android', 'group_by' => 'goal', 'registration_id' => '5']);
+        $installs = array_column(self::jsonRound($goals)['data']['groups'], 'installs', 'goal_name');
+        self::assertSame(['Level 3' => 1, 'Tutorial' => 1, 'install' => 2], array_sort_keys($installs));
+    }
+
     public function testTheGoalRowsAreTheFunnel(): void
     {
         $this->seed();

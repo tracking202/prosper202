@@ -186,6 +186,23 @@ final class ReClickCountsOnceIntegrationTest extends TestCase
         self::assertSame(2, (int) $pages['totals']['clicks']);
     }
 
+    /**
+     * A second row of X in its latest second (written before 1.9.79) is the
+     * same click: the redirector breakdown and the legacy reports are
+     * unchanged (LatestVisit::rowEachSecond(); rollup.md ROLLUP-17).
+     */
+    public function testTwoRowsOfAClickInOneSecondCountOnce(): void
+    {
+        $x = self::X;
+        self::q("INSERT INTO 202_clicks SELECT * FROM 202_clicks WHERE click_id = $x AND click_time = " . (self::$now + 600) . ' LIMIT 1');
+        try {
+            $this->testTheRotatorBreakdownCountsTheClickOnceUnderTheRouteItHolds();
+            $this->testTheLegacyReportsCountTheClickOnce();
+        } finally {
+            self::q("DELETE FROM 202_clicks WHERE click_id = $x AND click_time = " . (self::$now + 600) . ' LIMIT 1');
+        }
+    }
+
     /** @return array<string, mixed> the report, from a process of its own that inherits P202_TEST_DB_* */
     private function legacy(string $type, string $id, string $name): array
     {

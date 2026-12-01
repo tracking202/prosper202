@@ -81,16 +81,16 @@ final class RotatorBreakdown
         // One pass over the window: every click of the account that went
         // through one of its rotators, by the rotator and the rule it
         // matched (0: no rule matched, the rotator's default). A re-clicked
-        // click counts once, at its latest visit, under the route it holds.
+        // click counts once, one row of its latest visit
+        // (LatestVisit::rowEachSecond()), under the route it holds.
         $stmt = $this->conn->prepareRead(
             'SELECT counted.rotator_id, counted.rule_id, counted.clicks, counted.leads, counted.income, counted.cost'
             . ' FROM (SELECT c.user_id, cr.rotator_id, cr.rule_id,'
             . ' COUNT(*) AS clicks, SUM(c.click_lead) AS leads,'
             . ' SUM(c.click_payout * c.click_lead) AS income, SUM(c.click_cpc) AS cost'
-            . ' FROM 202_clicks AS c'
+            . ' FROM ' . LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time BETWEEN $from AND $to") . ' AS c'
             . ' INNER JOIN 202_clicks_rotator AS cr ON cr.click_id = c.click_id'
             . ' WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ?'
-            . ' AND ' . LatestVisit::isLatest('c')
             . UserPrefFilters::showFilter($show, 'c.')
             . ' GROUP BY c.user_id, cr.rotator_id, cr.rule_id) AS counted'
             . ' INNER JOIN 202_rotators AS ro ON ro.id = counted.rotator_id AND ro.user_id = counted.user_id'

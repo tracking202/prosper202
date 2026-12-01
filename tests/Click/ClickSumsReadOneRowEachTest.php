@@ -18,29 +18,20 @@ use Tests\Support\SourceScan;
  *
  * Read as ClickRowCountsTakeTheLatestVisitTest reads it: a statement that
  * calls SUM, COUNT or AVG, reads a bare 202_clicks and is not a read of one
- * click. One that ANDs isLatest() into it is listed in TWICE_FOR_TIED_ROWS
- * with how many such statements its function makes; the list only shrinks.
+ * click. None may name isLatest(); a COUNT(DISTINCT …) alone is not a sum.
  * A condition held in a variable is not read here: those statements are
- * the ones ClickRowCountsTakeTheLatestVisitTest lists, and the ones it lists
- * as holding isLatest() in a variable count tied rows twice as well
- * (MysqlLtvRepository::breakdown, api/legacy reportQuery, InstallReport).
+ * the ones ClickRowCountsTakeTheLatestVisitTest lists.
  */
 final class ClickSumsReadOneRowEachTest extends TestCase
 {
-    private const OPEN = 'Counts two rows of a click in one second twice; outside the attribution reports, not moved yet.';
-
-    /** file::function => statements it makes that sum with isLatest(). Held exactly. */
-    private const TWICE_FOR_TIED_ROWS = [
-        '202-config/AdPlatforms/OpenAiAds/ChatGptCampaignsOfCampaign.php::since' => [1, self::OPEN],
-        '202-config/Fraud/FraudVerdictUndo.php::lastDay' => [1, self::OPEN],
-        '202-config/Ltv/MysqlEngagementRepository.php::customerEngagement' => [1, self::OPEN],
-        '202-config/Ltv/MysqlEngagementRepository.php::abmBreakdown' => [1, self::OPEN],
-        '202-config/Ltv/MysqlEngagementRepository.php::customerEngagementAggregates' => [1, self::OPEN],
-        '202-config/Ltv/MysqlEngagementRepository.php::abmCompanyDetail' => [1, self::OPEN],
-        '202-config/Setup/TrafficSourceOwners.php::withCounts' => [2, 'Counts how many clicks name a traffic source,'
-            . ' for an admin\'s repair: a click twice in one second is counted twice. ' . self::OPEN],
-        'tracking202/Report/RotatorBreakdown.php::rotators' => [1, self::OPEN],
-    ];
+    /**
+     * file::function => statements it makes that sum with isLatest(), with
+     * why each counts a click once anyway. Held exactly; it only shrinks,
+     * and is empty.
+     *
+     * @var array<string, array{int, string}>
+     */
+    private const TWICE_FOR_TIED_ROWS = [];
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 
@@ -80,6 +71,8 @@ final class ClickSumsReadOneRowEachTest extends TestCase
             . " . LatestVisit::isLatest('c');"));
         self::assertSame(0, $seen("\$s = 'SELECT SUM(c.click_cpc) FROM ' . LatestVisit::rowEach('v.user_id = 1') . ' c';"));
         self::assertSame(0, $seen("\$s = 'SELECT c.click_id FROM 202_clicks c WHERE ' . LatestVisit::isLatest('c');"));
+        self::assertSame(0, $seen("\$s = 'SELECT COUNT(DISTINCT c.click_id) FROM 202_clicks c WHERE ' . LatestVisit::isLatest('c');"));
+        self::assertSame(1, $seen("\$s = 'SELECT COUNT(DISTINCT c.click_id), SUM(c.click_cpc) FROM 202_clicks c WHERE ' . LatestVisit::isLatest('c');"));
         self::assertSame(0, $seen("\$s = 'SELECT COUNT(*) FROM 202_clicks c WHERE c.click_id = ? AND ' . LatestVisit::isLatest('c');"));
     }
 
@@ -89,7 +82,9 @@ final class ClickSumsReadOneRowEachTest extends TestCase
         $found = [];
         $functions = null;
         foreach (AssembledStrings::of($source) as ['line' => $line, 'text' => $text, 'calls' => $calls]) {
-            if (preg_match(self::COUNTS, $text) !== 1) {
+            // COUNT(DISTINCT …) counts a value once however many rows carry it: not a sum over rows
+            // (TrafficSourceOwners::withCounts() counts clicks and conversions so).
+            if (preg_match(self::COUNTS, (string) preg_replace('/\bCOUNT\s*\(\s*DISTINCT\b[^()]*\)/i', '', $text)) !== 1) {
                 continue;
             }
             if (SingleClickReadsNameTheirVisitTest::tablesRead($text)['clicks'] === []

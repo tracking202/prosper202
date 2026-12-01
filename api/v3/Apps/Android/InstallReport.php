@@ -123,10 +123,14 @@ final class InstallReport
 
     /**
      * Joined for the campaign dimension and filter: the click's campaign, the
-     * owner's own clicks only. Every statement that joins it reads the
-     * filters (buildFilters()), which keep the click's latest visit.
+     * owner's own clicks only, one row of each click (LatestVisit::rowEach()),
+     * so an install on a click with two rows in its latest second counts once.
      */
-    private const CLICK_JOIN = 'LEFT JOIN 202_clicks c ON c.click_id = i.click_id AND c.user_id = i.user_id';
+    private function clickJoin(): string
+    {
+        return 'LEFT JOIN ' . LatestVisit::rowEach('v.click_id IN (SELECT ii.click_id FROM 202_app_installs ii WHERE ii.user_id = '
+            . $this->userId . ')') . ' c ON c.click_id = i.click_id AND c.user_id = i.user_id';
+    }
 
     /** An outcome's ledger row, which its revenue is read from (revenue()). */
     private const LEDGER_JOIN =
@@ -194,7 +198,7 @@ final class InstallReport
         $expr = $mode['expr'];
         $order = $mode['kind'] === 'day' ? 'grp DESC' : 'received DESC, grp';
         $sql = 'SELECT ' . $expr . ' AS grp, ' . self::metricList($gate)
-            . ' FROM 202_app_installs i ' . self::CLICK_JOIN
+            . ' FROM 202_app_installs i ' . $this->clickJoin()
             . ' WHERE ' . implode(' AND ', $where)
             . ' GROUP BY grp ORDER BY ' . $order . ' LIMIT ?';
         $rows = $this->fetchAll($sql, $types . 'i', [...$binds, $limit + 1]);
@@ -222,7 +226,7 @@ final class InstallReport
 
         foreach (['match_states' => 'i.match_state', 'integrity_states' => 'i.integrity_state'] as $field => $column) {
             $sql = 'SELECT ' . $expr . ' AS grp, ' . $column . ' AS state, COUNT(*) AS n'
-                . ' FROM 202_app_installs i ' . self::CLICK_JOIN
+                . ' FROM 202_app_installs i ' . $this->clickJoin()
                 . ' WHERE ' . implode(' AND ', $scopedWhere)
                 . ' GROUP BY grp, state';
             foreach ($this->fetchAll($sql, $scopedTypes, $scopedBinds) as $row) {
@@ -239,7 +243,7 @@ final class InstallReport
             . ' COALESCE(SUM(CASE WHEN o.payable = 1 THEN ' . self::revenue() . ' END), 0) AS revenue'
             . ' FROM 202_goal_outcomes o'
             . ' JOIN 202_app_installs i ON i.install_row_id = o.subject_id AND i.user_id = o.user_id '
-            . self::CLICK_JOIN . ' ' . self::LEDGER_JOIN . ' ' . $joins
+            . $this->clickJoin() . ' ' . self::LEDGER_JOIN . ' ' . $joins
             . " WHERE o.user_id = ? AND o.subject_type = 'install' AND o.superseded_at IS NULL AND " . $gate
             . ' AND ' . implode(' AND ', $scopedWhere)
             . ' GROUP BY grp, o.goal_id';
@@ -293,7 +297,7 @@ final class InstallReport
             . ' COALESCE(SUM(CASE WHEN ' . $gate . ' AND o.payable = 1 THEN ' . self::revenue() . ' END), 0) AS revenue'
             . ' FROM 202_goal_outcomes o'
             . ' JOIN 202_app_installs i ON i.install_row_id = o.subject_id AND i.user_id = o.user_id '
-            . self::CLICK_JOIN . ' ' . self::LEDGER_JOIN . ' ' . $joins
+            . $this->clickJoin() . ' ' . self::LEDGER_JOIN . ' ' . $joins
             . " WHERE o.user_id = ? AND o.subject_type = 'install' AND o.superseded_at IS NULL"
             . ' AND ' . implode(' AND ', $where)
             . ' GROUP BY o.goal_id ORDER BY installs DESC, o.goal_id LIMIT ?';
@@ -345,7 +349,7 @@ final class InstallReport
     {
         $whereSql = implode(' AND ', $where);
         $rows = $this->fetchAll(
-            'SELECT ' . self::metricList($gate) . ' FROM 202_app_installs i ' . self::CLICK_JOIN . ' WHERE ' . $whereSql,
+            'SELECT ' . self::metricList($gate) . ' FROM 202_app_installs i ' . $this->clickJoin() . ' WHERE ' . $whereSql,
             $types,
             $binds
         );
@@ -354,7 +358,7 @@ final class InstallReport
 
         foreach (['match_states' => 'i.match_state', 'integrity_states' => 'i.integrity_state'] as $field => $column) {
             $joins = \Prosper202\Attribution\CountedAmount::reversalsJoin('lc');
-            $sql = 'SELECT ' . $column . ' AS state, COUNT(*) AS n FROM 202_app_installs i ' . self::CLICK_JOIN
+            $sql = 'SELECT ' . $column . ' AS state, COUNT(*) AS n FROM 202_app_installs i ' . $this->clickJoin()
                 . ' WHERE ' . $whereSql . ' GROUP BY state';
             foreach ($this->fetchAll($sql, $types, $binds) as $row) {
                 $totals[$field][(string)$row['state']] = (int)$row['n'];
@@ -366,7 +370,7 @@ final class InstallReport
             . ' COALESCE(SUM(CASE WHEN o.payable = 1 THEN ' . self::revenue() . ' END), 0) AS revenue'
             . ' FROM 202_goal_outcomes o'
             . ' JOIN 202_app_installs i ON i.install_row_id = o.subject_id AND i.user_id = o.user_id '
-            . self::CLICK_JOIN . ' ' . self::LEDGER_JOIN . ' ' . $joins
+            . $this->clickJoin() . ' ' . self::LEDGER_JOIN . ' ' . $joins
             . " WHERE o.user_id = ? AND o.subject_type = 'install' AND o.superseded_at IS NULL AND " . $gate
             . ' AND ' . $whereSql . ' GROUP BY o.goal_id',
             'i' . $types,
@@ -391,9 +395,9 @@ final class InstallReport
      */
     private function buildFilters(array $params): array
     {
-        // An install on a re-clicked click is one row, at the latest visit;
-        // one with no click row keeps its NULLs (NOT EXISTS over a NULL id).
-        $where = ['i.user_id = ?', LatestVisit::isLatest('c')];
+        // An install on a re-clicked click is one row, its click's
+        // (clickJoin()); one with no click row keeps its NULLs.
+        $where = ['i.user_id = ?'];
         $binds = [$this->userId];
         $types = 'i';
 

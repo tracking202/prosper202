@@ -145,10 +145,9 @@ final class FraudVerdictUndo
         $scored = $conn->prepareRead('SELECT COUNT(*) AS n FROM 202_ipqs_scores WHERE user_id = ? AND scored_at >= ?');
         $conn->bind($scored, 'ii', [$userId, $since]);
         $filtered = $conn->prepareRead(
-            'SELECT COUNT(*) AS n FROM 202_clicks AS c FORCE INDEX (user_click_time)'
+            'SELECT COUNT(*) AS n FROM ' . LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time >= $since") . ' AS c'
             . ' JOIN 202_clicks_filter_reason AS fr ON fr.click_id = c.click_id'
             . ' WHERE c.user_id = ? AND c.click_time >= ? AND c.click_filtered = 1 AND fr.filter_reason = ?'
-            . ' AND ' . LatestVisit::isLatest('c')
         );
         $conn->bind($filtered, 'iis', [$userId, $since, ClickFilterVerdict::FRAUD_SCORE]);
 

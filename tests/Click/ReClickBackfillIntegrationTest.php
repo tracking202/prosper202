@@ -379,8 +379,9 @@ final class ReClickBackfillIntegrationTest extends TestCase
     }
 
     /**
-     * Two rows in a click's latest second are both its latest visit: counted,
-     * and left as they are, since nothing says which the visitor made last.
+     * Two rows in a click's latest second are both its latest visit, and are
+     * left as they are, since nothing says which the visitor made last; a sum
+     * reads one of them (LatestVisit::rowEach()).
      */
     public function testTwoRowsInTheLatestSecondAreCountedNotFolded(): void
     {
@@ -555,7 +556,7 @@ final class ReClickBackfillIntegrationTest extends TestCase
         );
 
         self::assertTrue($this->walk()['finished'] ?? null);
-        self::assertNull(self::recorded(32), 'the stepped-over click keeps no record: it counts at each visit');
+        self::assertNull(self::recorded(32), 'the stepped-over click\'s record could not be written either: it counts at each visit');
         self::assertSame($legacy, self::rows('202_clicks', 32, self::SOURCE), 'and keeps its rows as they were');
         self::assertNotNull(self::recorded(33));
         self::assertNotNull(self::recorded(34));
@@ -573,6 +574,39 @@ final class ReClickBackfillIntegrationTest extends TestCase
         self::assertCount(1, $skips, $this->logged());
         self::assertStringContainsString('p202 re-click backfill: click 32 ', $skips[0]);
         self::assertStringContainsString('after failing with its own error in ' . ($runs + 1) . ' runs', $skips[0]);
+    }
+
+    /**
+     * A click stepped over for an error of its own keeps its rows as they
+     * were, and its latest visit is recorded when that alone can be written,
+     * so reports count it once (rollup.md ROLLUP-17): the repair's rewrite of
+     * its rows is refused here, the record is not.
+     */
+    public function testASteppedOverClickIsRecordedAtItsLatestVisit(): void
+    {
+        $at = self::NOW - 86400;
+        self::legacyReClicked(32, $at, 1, '3.00');
+        self::mark();
+        self::q("CREATE TRIGGER p202_test_rewrite_refused BEFORE UPDATE ON 202_clicks FOR EACH ROW"
+            . " BEGIN IF NEW.click_id = 32 THEN SIGNAL SQLSTATE '45000'"
+            . " SET MESSAGE_TEXT = 'refused by the test'; END IF; END");
+        $legacy = self::rows('202_clicks', 32, self::SOURCE);
+        try {
+            for ($run = 0; $run < ReClickBackfill::STEP_OVER_RUNS; $run++) {
+                self::assertSame(32, $this->walk(PHP_INT_MAX, self::NOW + $run)['failed_click_id'] ?? null);
+                self::assertNull(self::recorded(32), "run $run records nothing: the click is retried");
+            }
+            $past = $this->walk(PHP_INT_MAX, self::NOW + ReClickBackfill::STEP_OVER_SECONDS);
+        } finally {
+            self::q('DROP TRIGGER IF EXISTS p202_test_rewrite_refused');
+        }
+        self::assertSame(1, $past['skipped_clicks'] ?? null);
+        self::assertSame($legacy, self::rows('202_clicks', 32, self::SOURCE), 'its rows as they were');
+        self::assertSame((string) ($at + 3600), self::recorded(32), 'its latest visit recorded');
+        $counted = self::$db->query('SELECT COUNT(*) FROM ' . \Prosper202\Click\LatestVisit::rowEachSecond('v.click_id = 32') . ' c');
+        self::assertInstanceOf(\mysqli_result::class, $counted, self::$db->error);
+        self::assertSame('1', (string) $counted->fetch_row()[0], 'and a sum counts it once');
+        self::assertSame('1', (string) self::$db->query('SELECT COUNT(*) FROM 202_attribution_rollup_dirty_clicks WHERE click_id = 32')->fetch_row()[0]);
     }
 
     /**
