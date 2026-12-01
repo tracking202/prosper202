@@ -101,6 +101,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
     public const KIND_CORRECTION = 'correction';
     public const KIND_RETRACTION = 'retraction';
     private const NO_CORRECTION_URL = 'no correction URL is configured for this traffic source; a sent postback cannot be recalled';
+    /** Why a waiting message was stopped by a later amendment of its outcome at its place (supersede()). */
+    public const SUPERSEDED = 'a later amendment of this outcome was recorded here before this was sent; it is sent instead';
 
     /** @var callable(string): (bool|PostbackResult) */
     private $fetch;
@@ -298,8 +300,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
      * so its `reached` already exists and is never queued a second time.
      * Decided per destination, in the caller's transaction:
      * - its open retraction (the latest, with no correction after it)
-     *   pending and unattempted, or `suppressed`: cancelled — it never went
-     *   out, so the network still holds the value it was told;
+     *   `suppressed`, or pending and unattempted after a message that was
+     *   delivered: cancelled — it never went out, so the network still
+     *   holds the value it was told;
+     * - pending and unattempted after a message that was not delivered (the
+     *   retraction stopped it, supersede()): a `correction` with previous
+     *   value 0 tells the value again, and stops the retraction;
      * - delivered (sent, failed, or pending after an attempt — any of which
      *   may have landed): a retrying one is stopped, since a later success
      *   would zero what the correction restores, and a `correction` with
@@ -323,7 +329,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $at = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $key = (int) $row['pixel_id'] . ':' . (int) $row['destination'];
-            $at[$key] ??= ['pixel' => (int) $row['pixel_id'], 'destination' => (int) $row['destination'], 'reached' => null, 'retraction' => null, 'corrected' => false];
+            $at[$key] ??= ['pixel' => (int) $row['pixel_id'], 'destination' => (int) $row['destination'], 'reached' => null, 'retraction' => null, 'corrected' => false, 'rows' => []];
+            $at[$key]['rows'][] = $row;
             $kind = (string) $row['kind'];
             if ($kind === self::KIND_REACHED) {
                 $at[$key]['reached'] = $row;
@@ -343,9 +350,17 @@ final class NotificationOutbox implements OutcomeNotificationSink
             if ($retraction !== null && $status !== NotificationStatus::Cancelled) {
                 $id = (int) $retraction['notification_id'];
                 $attempts = (int) $retraction['attempts'];
-                if ($status === NotificationStatus::Suppressed || ($status === NotificationStatus::Pending && $attempts === 0)) {
+                if ($status === NotificationStatus::Suppressed || ($status === NotificationStatus::Pending && $attempts === 0 && self::heardBefore($d['rows'], $id))) {
                     $this->moveLocked($id, $status, $attempts, NotificationStatus::Cancelled,
                         'the outcome was revived before this retraction went out; the network still holds its value');
+                    continue;
+                }
+                if ($status === NotificationStatus::Pending && $attempts === 0) {
+                    // The message before the retraction was stopped by it (supersede()) or did not
+                    // land: the network may hold nothing, so the value is told again, after
+                    // anything still out. amend() stops the retraction.
+                    $this->amend($userId, $convId, $d['pixel'], $d['destination'], self::KIND_CORRECTION, $convId, '0',
+                        'conversion ' . $convId . ' was revived before its retraction went out, and the message before it was not delivered', $now);
                     continue;
                 }
                 $due = $now;
@@ -376,6 +391,24 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 }
             }
         }
+    }
+
+    /**
+     * Whether the message recorded at a place just before row $id was
+     * delivered (sent): then the network holds what it said.
+     *
+     * @param list<array<string, mixed>> $rows one conversion's rows at one place, in id order
+     */
+    private static function heardBefore(array $rows, int $id): bool
+    {
+        $before = null;
+        foreach ($rows as $row) {
+            if ((int) $row['notification_id'] < $id) {
+                $before = $row;
+            }
+        }
+
+        return $before !== null && self::statusOf($before) === NotificationStatus::Sent;
     }
 
     /**
@@ -446,7 +479,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
             // suppressed) still names the row the network heard of.
             [$lastConv, $retracted] = $d['last'] ?? [$priorConvIds[0], false];
             $this->amend($userId, $newConvId, $d['pixel'], $d['destination'], self::KIND_CORRECTION, $lastConv,
-                $retracted ? '0' : null, 'this goal and n were announced by conversion ' . $lastConv, $now);
+                $retracted ? '0' : null, 'this goal and n were announced by conversion ' . $lastConv, $now, null, $priorConvIds);
         }
 
         return true;
@@ -706,8 +739,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
      * otherwise. $previousValue null means $originalConvId's value; the
      * ledger is read only for a URL, so a suppressed amendment needs no row.
      * $due, when it is not now, is the first moment it may be sent.
+     * $earlierConvIds are the outcome's other rows whose messages at this
+     * place a queued amendment follows (supersede()).
+     *
+     * @param list<int> $earlierConvIds
      */
-    private function amend(int $userId, int $convId, int $pixelId, int $destination, string $kind, int $originalConvId, ?string $previousValue, string $why, int $now, ?int $due = null): void
+    private function amend(int $userId, int $convId, int $pixelId, int $destination, string $kind, int $originalConvId, ?string $previousValue, string $why, int $now, ?int $due = null, array $earlierConvIds = []): void
     {
         $gen = $this->conn->prepareWrite(
             'SELECT COALESCE(MAX(generation) + 1, 0) AS g FROM 202_notification_pending
@@ -718,10 +755,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
 
         $template = ($this->correctionUrl)($pixelId, $destination);
         if ($template === null || trim($template) === '') {
+            // Nothing will be sent, so nothing waiting is stopped for it: the network's last word stays the one it can still get.
             $status = NotificationStatus::Suppressed;
             $url = '';
             $note = mb_strimwidth(self::NO_CORRECTION_URL . ' (' . $why . ')', 0, 255, '…', 'UTF-8');
         } else {
+            $due = $this->supersede([$convId, $originalConvId, ...$earlierConvIds], $pixelId, $destination, $kind, max($now, $due ?? $now));
             $row = $this->conversion($convId);
             $holds = $kind === self::KIND_RETRACTION ? '0.00' : self::money($row['value']);
             $status = NotificationStatus::Pending;
@@ -755,6 +794,43 @@ final class NotificationOutbox implements OutcomeNotificationSink
             throw new \RuntimeException('the ' . $kind . ' of conversion ' . $convId . ' at pixel ' . $pixelId . ' destination ' . $destination
                 . ' (generation ' . $generation . ') was not recorded');
         }
+    }
+
+    /**
+     * Before an amendment of an outcome is recorded at one place: every
+     * message about the outcome there that still waits (pending, tried or
+     * not) is stopped, since it would land after the amendment and the
+     * network would end holding the older word (SEQB-NO-14). One whose send
+     * may be out now cannot be stopped, so the amendment is not due until
+     * that send has ended (sendEndsBy()): it follows, never precedes. Read
+     * FOR UPDATE: a worker's claim of a row read here waits for the commit,
+     * and then finds it stopped. Returns when the amendment may be sent.
+     *
+     * @param list<int> $convIds the outcome's rows: the amended one and those it follows
+     */
+    private function supersede(array $convIds, int $pixelId, int $destination, string $by, int $due): int
+    {
+        $convIds = array_values(array_unique($convIds));
+        $stmt = $this->conn->prepareWrite(
+            'SELECT notification_id, status, attempts, next_attempt_at FROM 202_notification_pending
+             WHERE conv_id IN (' . implode(',', array_fill(0, count($convIds), '?')) . ') AND pixel_id = ? AND destination = ?
+             ORDER BY notification_id FOR UPDATE'
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($convIds)) . 'ii', [...$convIds, $pixelId, $destination]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $attempts = (int) $row['attempts'];
+            $status = self::statusOf($row);
+            // A sent or failed row's latest send has ended (its answer is what moved it); a waiting or stopped one's may be out.
+            if ($attempts > 0 && in_array($status, [NotificationStatus::Pending, NotificationStatus::Cancelled], true)) {
+                $due = max($due, self::sendEndsBy((int) $row['next_attempt_at'], $attempts));
+            }
+            if ($status === NotificationStatus::Pending) {
+                $this->moveLocked((int) $row['notification_id'], NotificationStatus::Pending, $attempts, NotificationStatus::Cancelled,
+                    self::SUPERSEDED . ' (' . $by . ')');
+            }
+        }
+
+        return $due;
     }
 
     /**

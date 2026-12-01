@@ -165,11 +165,12 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
         OutboxFacts::between($world['table'], $table, 'segment ' . count($trace) . ' (' . end($trace) . ')');
         $world['table'] = $table;
         foreach ($world['flying'] as $name => $flight) {
+            $out = array_key_first(array_filter($table, static fn (array $row): bool => $row['url'] === $flight['url']));
             foreach ($table as $id => $row) {
                 $sameOutcome = in_array($row['conv'], [self::CONV, self::NEXT_CONV], true);
-                self::assertFalse($sameOutcome && $row['kind'] === NotificationOutbox::KIND_CORRECTION && $row['status'] === 'pending' && $row['next'] <= $flight['now']
-                    && self::told($flight['url'])['kind'] === NotificationOutbox::KIND_RETRACTION,
-                    "correction $id is due while $name's fetch of the retraction it answers is still out");
+                // SEQB-NO-14: what was recorded after a message whose fetch is out follows it, never precedes it.
+                self::assertFalse($sameOutcome && $id > $out && $row['status'] === 'pending' && $row['next'] <= $flight['now'],
+                    "{$row['kind']} $id is due while $name's fetch of $out, recorded before it, is still out");
             }
         }
     }
@@ -242,9 +243,8 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
     /**
      * A second run a backoff later, while the first run's fetch is still
      * out: each fetch goes out under its own claim and every counted try is
-     * one fetch. A delivery is the row's end unless the other run had
-     * already failed it (SEQB-NO-15: failed is final here, and the first
-     * run then says `sent` for a row that says `failed`).
+     * one fetch. A delivery is the row's end, even after the other run had
+     * failed it (SEQB-NO-15: failed moves to sent).
      *
      * @dataProvider twoAnswers
      */
@@ -260,13 +260,13 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
                 self::assertSame(count($world['fetches']), $row['attempts'], 'every counted try is one fetch');
                 $delivered = in_array('D', array_column($world['fetches'], 'answer'), true);
                 $said = ['sent' => $answers['a']['sent'] + $answers['b']['sent'], 'failed' => $answers['a']['failed'] + $answers['b']['failed']];
-                self::assertSame($said['failed'] === 1, $row['status'] === 'failed', 'the row is failed exactly when a run says it failed it');
-                if ($delivered && $row['status'] === 'failed') {
+                self::assertSame($delivered, $row['status'] === 'sent', 'the row says sent exactly when a network took a fetch (CLAUDE.md #13, SEQB-NO-15)');
+                if (!$delivered) {
+                    self::assertSame($said['failed'] === 1, $row['status'] === 'failed', 'undelivered, the row is failed exactly when a run says it failed it');
+                } elseif ($said['failed'] === 1) {
+                    // A run failed the row, and the other's delivery came back after: it is recorded.
                     $deliveredToAFailedRow++;
-
-                    return;
                 }
-                self::assertSame($delivered, $row['status'] === 'sent', 'the row says sent exactly when a network took a fetch (CLAUDE.md #13)');
                 self::assertSame(count(array_keys(array_column($world['fetches'], 'answer'), 'D', true)) > 0 ? 1 : 0, min(1, $said['sent']));
             },
             4,
@@ -275,7 +275,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
 
         self::assertSame([0, ['a' => 4, 'b' => 4]], [$out['blocked'], $out['segments']]);
         self::assertSame($one === 'D' && $other === 'R', $deliveredToAFailedRow > 0,
-            'SEQB-NO-15 as catalogued: a delivery after the other run failed the row is met exactly when the first run delivers and the later one is refused');
+            'the schedules reach a delivery after the other run failed the row (SEQB-NO-15) exactly when the first run delivers and the later one is refused');
     }
 
     /** @return array<string, array{0: string}> */
@@ -302,9 +302,11 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
                 self::assertLessThanOrEqual(1, $fetched);
                 self::assertCount($fetched, $rows['retraction'], 'a retraction is recorded exactly when the reached was fetched');
                 self::assertSame([], $rows['correction']);
-                self::assertSame(
-                    $fetched === 0 ? ['cancelled', 0] : [['D' => 'sent', 'F' => 'pending', 'R' => 'failed'][$answer], 1],
-                    [$rows['reached'][0]['status'], $rows['reached'][0]['attempts']]
+                // A tried reached still waiting is stopped by the retraction (SEQB-NO-14); one refused before the retirement read it stays failed.
+                self::assertContains(
+                    [$rows['reached'][0]['status'], $rows['reached'][0]['attempts']],
+                    $fetched === 0 ? [['cancelled', 0]] : ['D' => [['sent', 1]], 'F' => [['cancelled', 1]], 'R' => [['failed', 1], ['cancelled', 1]]][$answer],
+                    'the reached after ' . json_encode($answers['worker'])
                 );
                 foreach ($rows['retraction'] as $retraction) {
                     self::assertSame(['pending', 0, 'https://a.example/fix?conv=1000&v=0.00&k=retraction&prev=4.00'], [$retraction['status'], $retraction['attempts'], $retraction['url']]);
@@ -316,7 +318,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
 
         self::assertGreaterThan(0, $out['blocked'], 'some schedules have the worker write the row the retirement holds');
         self::assertGreaterThanOrEqual(5, $out['schedules']);
-        self::assertSame(['worker' => 4, 'retire' => 3], $out['segments']);
+        self::assertSame(['worker' => 4, 'retire' => 4], $out['segments'], 'a retirement that stops the tried reached writes once more');
     }
 
     /**
@@ -343,19 +345,20 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
                     self::assertSame(['cancelled', 0], [$new['status'], $new['attempts']], 'the old row went out, so the replacement does not announce itself');
                     self::assertCount(1, $rows['correction']);
                     self::assertSame('https://a.example/fix?conv=1001&v=7.50&k=correction&prev=4.00', $rows['correction'][0]['url']);
+                    self::assertNotSame('pending', $old['status'], 'the old reached does not wait to land after its correction (SEQB-NO-14)');
                 } else {
                     self::assertSame('cancelled', $old['status'], 'the old row never went out and is stopped');
                     self::assertSame([], $rows['correction']);
                     self::assertSame(['pending', 0], [$new['status'], $new['attempts']], 'the replacement announces itself');
                 }
             },
-            5,
+            6,
             self::afterStep(...)
         );
 
         self::assertGreaterThan(0, $out['blocked']);
         self::assertGreaterThanOrEqual(5, $out['schedules']);
-        self::assertLessThanOrEqual(5, max($out['segments']));
+        self::assertLessThanOrEqual(6, max($out['segments']));
     }
 
     /**
@@ -421,5 +424,91 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
 
         self::assertGreaterThan(0, $out['blocked'], 'the second retirement waits for the first one\'s lock');
         self::assertSame(2, $out['schedules'], 'one wholly before the other, either way round');
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: int, 3: int}> */
+    public static function amendedUnder(): array
+    {
+        $cases = [];
+        foreach (['D', 'F', 'R'] as $answer) {
+            foreach (['retire', 'replace'] as $amend) {
+                foreach (['untried' => 0, 'retrying' => 1] as $state => $attempts) {
+                    foreach (['at the same moment' => 0, 'later' => 1000] as $when => $later) {
+                        $cases["$answer, $amend, $state, $when"] = [$answer, $amend, $attempts, $later];
+                    }
+                }
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * SEQB-NO-14: an outcome amended (retired, or replaced) while a worker
+     * may be sending its `reached`, untried or retrying: once the outbox has
+     * run dry, the last message the network took for the outcome is the
+     * latest one recorded that went out, and the network holds the ledger's
+     * value. In every schedule, and then in every run after.
+     *
+     * @dataProvider amendedUnder
+     */
+    public function testTheLastWordANetworkHearsIsTheLatestRecorded(string $answer, string $amend, int $attempts, int $later): void
+    {
+        $out = RowSchedules::explore(
+            static fn (): \ArrayObject => self::world($attempts === 0 ? [] : ['attempts' => 1], $attempts === 0 ? null : static function (): void {
+                // Tried once a backoff ago, and due again now.
+                self::fixture('UPDATE 202_notification_pending SET next_attempt_at = ' . (self::NOW - 5) . " WHERE kind = 'reached'");
+            }),
+            [
+                'worker' => self::worker('worker', self::$a, $answer),
+                'amend' => self::writing(self::$b, $amend === 'retire'
+                    ? static fn (NotificationOutbox $o) => $o->onReplaced(1, self::CONV, null)
+                    : static function (NotificationOutbox $o): void {
+                        $o->queueReached(1, self::NEXT_CONV, 100, 'Goal', '7.50000', 'goal:1:' . self::NEXT_CONV, (string) self::NEXT_CONV);
+                        $o->onReplaced(1, self::CONV, self::NEXT_CONV);
+                        $o->onAnnouncedBefore(1, self::NEXT_CONV, [self::CONV]);
+                    }, self::NOW + $later),
+            ],
+            static function (\ArrayObject $world, array $answers) use ($amend): void {
+                self::settled($world, $answers);
+                $heard = array_values(array_filter($world['fetches'], static fn (array $f): bool => $f['answer'] === 'D'));
+                // Run dry: every later run, a backoff apart, against a network that takes everything.
+                for ($run = 1; $run <= 12 && in_array('pending', array_column(OutboxFacts::read(self::$db), 'status'), true); $run++) {
+                    $at = self::NOW + $run * 25_000;
+                    self::outbox(self::$db, static fn (): int => $at, static function (string $url) use (&$heard): PostbackResult {
+                        $heard[] = ['url' => $url] + self::told($url);
+
+                        return PostbackResult::delivered(200);
+                    })->sendDue(100);
+                }
+                $table = OutboxFacts::read(self::$db);
+                OutboxFacts::now($table);
+                self::assertNotContains('pending', array_column($table, 'status'), 'the outbox ran dry');
+                $story = json_encode(array_map(static fn (array $h): string => $h['kind'] . ' ' . $h['conv'] . '=' . $h['value'], $heard))
+                    . ' rows ' . json_encode(array_map(static fn (array $r): string => $r['kind'] . ' ' . $r['conv'] . ' ' . $r['status'] . '/' . $r['attempts'], $table));
+                $wentOut = array_keys(array_filter($table, static fn (array $row): bool => $row['status'] === 'sent'));
+                $live = array_keys(array_filter($table, static fn (array $row): bool => $row['status'] !== 'cancelled'));
+                if ($live !== [] && $table[max($live)]['status'] === 'failed') {
+                    // The latest message was refused by the sender (the worker's answer R): nothing could tell the network.
+                    self::assertSame('R', $world['fetches'][0]['answer'] ?? null, $story);
+
+                    return;
+                }
+                if ($heard === []) {
+                    self::assertSame([], $wentOut, "nothing was heard, and nothing says sent: $story");
+                    self::assertSame('retire', $amend, "a replaced outcome is announced: $story");
+
+                    return;
+                }
+                $last = end($heard);
+                self::assertSame(max($live), max($wentOut), "the latest message recorded and not stopped went out: $story");
+                self::assertSame($table[max($wentOut)]['url'], $last['url'], "the last message heard is the latest recorded: $story");
+                self::assertSame($amend === 'retire' ? '0.00' : '7.50', $last['value'], "the network holds the ledger's value: $story");
+            },
+            6,
+            self::afterStep(...)
+        );
+
+        self::assertGreaterThan(0, $out['schedules']);
     }
 }

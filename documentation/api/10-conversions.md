@@ -504,7 +504,11 @@ reversal afterwards changes nothing further. The traffic-source postbacks
 queued for the conversion are settled in the same transaction, as the goals
 engine settles an outcome it retires: one not yet sent is cancelled, one
 that may have gone out gets a retraction (sent to the pixel's correction URL
-where one is set, recorded `suppressed` otherwise). `?dry_run=1` answers what the
+where one is set, recorded `suppressed` otherwise). A queued retraction or
+correction stops every earlier postback of the outcome still waiting at that
+URL (a retry included), and waits for one being sent at that moment, so the
+traffic source hears the latest word last. A postback the sender failed is
+recorded `sent` if a send of it still under way is delivered after all. `?dry_run=1` answers what the
 delete will do without doing it; a sale with live reversals lists them under
 `cascade` (`{"resource": "conversions", "count", "ids", "effect":
 "reversal_stops_netting"}`) and says so in `note`.

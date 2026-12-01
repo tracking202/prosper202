@@ -23,7 +23,7 @@ enum NotificationStatus: string implements State
     /** Waiting for its first send, being sent, or backing off after a failed one. */
     case Pending = 'pending';
     case Sent = 'sent';
-    /** Refused by the sender, or out of attempts. It may still have landed. */
+    /** Refused by the sender, or out of attempts. It may still have landed, and says sent once a late delivery is heard. */
     case Failed = 'failed';
     /** Stopped: its outcome was replaced, retired or revived first. */
     case Cancelled = 'cancelled';
@@ -40,8 +40,11 @@ enum NotificationStatus: string implements State
             // Sent: the send in flight when the cancel landed was delivered,
             // and the row says what the network holds (CLAUDE.md #13).
             self::Cancelled => [self::Pending, self::Sent],
+            // Sent: a send that outlived its claim was delivered after a later
+            // run failed the row (SEQB-NO-15), as Destinations\DeliveryStatus allows.
+            self::Failed => [self::Sent],
             self::Suppressed => [self::Cancelled],
-            self::Sent, self::Failed, self::Withheld => [],
+            self::Sent, self::Withheld => [],
         };
     }
 

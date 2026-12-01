@@ -51,8 +51,6 @@ final class OutboxSequencesIntegrationTest extends TestCase
             'refused' => [],
             // How many workers died sending each row.
             'died' => [],
-            // Tripwires for the catalogued counterexamples: how often each was met.
-            'known' => ['SEQB-NO-14' => 0],
         ]);
     }
 
@@ -334,19 +332,13 @@ final class OutboxSequencesIntegrationTest extends TestCase
                 if (array_intersect(['failed', 'withheld', 'suppressed'], array_column($rows, 'status')) !== []) {
                     continue;
                 }
-                // SEQB-NO-14, catalogued and not fixed: nothing orders the rows of one outcome at one place, so a row
-                // recorded earlier that is retried lands after a later one. Where that happened the network holds the
-                // older word, and the rule below is not asked.
+                // SEQB-NO-14: what was recorded later lands later. A run sends in id order, so (sent_at, id) is the
+                // order the network took the rows in; it is the order they were recorded in.
                 $sent = array_filter($rows, static fn (array $row): bool => $row['status'] === 'sent');
                 $latest = 0;
-                $overtaken = false;
-                foreach ($sent as $row) {
-                    $overtaken = $overtaken || $row['sent_at'] < $latest;
+                foreach ($sent as $id => $row) {
+                    self::assertGreaterThanOrEqual($latest, $row['sent_at'], "$what: notification $id of outcome $o at $place landed after a row recorded later");
                     $latest = max($latest, $row['sent_at']);
-                }
-                if ($overtaken) {
-                    $world['known'] = ['SEQB-NO-14' => $world['known']['SEQB-NO-14'] + 1];
-                    continue;
                 }
                 $told = $world['net'][$o][$place] ?? [];
                 $held = $told === [] ? null : end($told)['value'];
@@ -375,16 +367,14 @@ final class OutboxSequencesIntegrationTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
-    /** The generator reaches every state, and meets the catalogued counterexample: the sequences above are not vacuous. */
-    public function testTheSequencesReachEveryStateAndTheKnownCounterexample(): void
+    /** The generator reaches every state: the sequences above are not vacuous. */
+    public function testTheSequencesReachEveryState(): void
     {
         $r = new Randomizer(new \Random\Engine\Mt19937(20261130));
         $seen = [];
-        $known = 0;
         $world = self::fresh();
         for ($i = 0; $i < 2500; $i++) {
             if ($i % 50 === 0) {
-                $known += $world['known']['SEQB-NO-14'];
                 $world = self::fresh();
             }
             self::apply($world, [$i % 50 === 0 ? 'create' : self::KINDS[$r->getInt(0, count(self::KINDS) - 1)], [$r->getInt(0, 999), $r->getInt(0, 999), $r->getInt(0, 999), $r->getInt(0, 999)]], $i);
@@ -394,12 +384,10 @@ final class OutboxSequencesIntegrationTest extends TestCase
         }
         ksort($seen);
         self::assertSame([
-            // Never `correction cancelled`: nothing stops a correction once recorded (SEQB-NO-14).
-            'correction failed', 'correction pending', 'correction sent', 'correction suppressed', 'correction withheld',
+            'correction cancelled', 'correction failed', 'correction pending', 'correction sent', 'correction suppressed', 'correction withheld',
             'reached cancelled', 'reached failed', 'reached pending', 'reached sent', 'reached withheld',
             'retraction cancelled', 'retraction failed', 'retraction pending', 'retraction sent', 'retraction suppressed',
         ], array_keys($seen));
-        self::assertGreaterThan(0, $known, 'SEQB-NO-14 as catalogued: when this is 0 a row is no longer overtaken by a later one, and heldIsTheLedgers() can ask its rule everywhere');
     }
 
     /** Conversion 1000 announced at the three places, its rows of $kind then forced to a stored state. */
@@ -481,7 +469,12 @@ final class OutboxSequencesIntegrationTest extends TestCase
                 $recorded = $rows[$amendment] ?? [];
                 $corrects = self::PLACES[$place][3];
                 self::assertSame(
-                    $fate === NotificationStatus::RETIRED_CANCEL ? ['cancelled', 0] : [$case['status'], $case['attempts']],
+                    match (true) {
+                        $fate === NotificationStatus::RETIRED_CANCEL => ['cancelled', 0],
+                        // A tried reached still waiting is stopped where an amendment is queued after it (SEQB-NO-14).
+                        $case['status'] === 'pending' && $corrects => ['cancelled', $case['attempts']],
+                        default => [$case['status'], $case['attempts']],
+                    },
                     [$reached['status'], $reached['attempts']],
                     "$place: the reached row"
                 );

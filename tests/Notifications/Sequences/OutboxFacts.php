@@ -75,13 +75,26 @@ final class OutboxFacts
                 Assert::assertContains($state, [NotificationStatus::Suppressed, NotificationStatus::Cancelled], "notification $id is {$row['status']} with no address");
                 Assert::assertSame(0, $row['attempts'], "notification $id has no address and a try counted");
             }
-            if ($row['kind'] === NotificationOutbox::KIND_REACHED && $state === NotificationStatus::Cancelled) {
-                Assert::assertSame(0, $row['attempts'], "notification $id: a reached is stopped only before any try");
+            if ($row['kind'] === NotificationOutbox::KIND_REACHED && $state === NotificationStatus::Cancelled && $row['attempts'] > 0) {
+                // A reached is stopped after a try only by a later amendment of its outcome at its place (SEQB-NO-14).
+                Assert::assertStringStartsWith(NotificationOutbox::SUPERSEDED, (string) $row['error'], "notification $id: a reached is stopped after a try only by a later amendment");
             }
             if (in_array($state, [NotificationStatus::Sent, NotificationStatus::Failed], true)) {
                 Assert::assertGreaterThan(0, $row['attempts'], "notification $id is {$row['status']} and no try was counted");
             }
             $generations[$row['conv'] . ':' . $row['pixel'] . ':' . $row['destination'] . ':' . $row['kind']][] = $row['generation'];
+        }
+        foreach ($reachable ? $rows : [] as $id => $row) {
+            if ($row['status'] !== NotificationStatus::Pending->value) {
+                continue;
+            }
+            foreach ($rows as $later => $other) {
+                // SEQB-NO-14: a queued amendment stops what waits before it at its place, so nothing of the outcome waits to land after it.
+                Assert::assertFalse($later > $id && $other['conv'] === $row['conv'] && $other['pixel'] === $row['pixel'] && $other['destination'] === $row['destination']
+                    && $other['kind'] !== NotificationOutbox::KIND_REACHED
+                    && !in_array($other['status'], [NotificationStatus::Cancelled->value, NotificationStatus::Suppressed->value], true),
+                    "notification $id ({$row['kind']}) still waits beside $later, a later {$other['kind']} ({$other['status']}) of the same conversion at the same place");
+            }
         }
         foreach ($reachable ? $generations : [] as $key => $list) {
             Assert::assertSame(range(0, count($list) - 1), $list, "the generations at $key are numbered from 0 in the order they were recorded");

@@ -18,7 +18,7 @@ final class NotificationStatusTest extends TestCase
     private const TABLE = [
         'pending' => ['sent', 'failed', 'cancelled', 'withheld'],
         'sent' => [],
-        'failed' => [],
+        'failed' => ['sent'],
         'cancelled' => ['pending', 'sent'],
         'suppressed' => ['cancelled'],
         'withheld' => [],
@@ -36,11 +36,11 @@ final class NotificationStatusTest extends TestCase
         self::assertSame(array_keys(self::TABLE), NotificationStatus::values());
     }
 
-    public function testSentFailedAndWithheldAreTerminal(): void
+    public function testSentAndWithheldAreTerminal(): void
     {
         foreach (NotificationStatus::cases() as $state) {
             self::assertSame(
-                in_array($state, [NotificationStatus::Sent, NotificationStatus::Failed, NotificationStatus::Withheld], true),
+                in_array($state, [NotificationStatus::Sent, NotificationStatus::Withheld], true),
                 $state->isTerminal(),
                 $state->value
             );
@@ -71,10 +71,10 @@ final class NotificationStatusTest extends TestCase
         $from->moveTo($to);
     }
 
-    public function testAnUpdateToSentNamesPendingAndCancelledOnly(): void
+    public function testAnUpdateToSentNamesPendingFailedAndCancelledOnly(): void
     {
         self::assertSame(
-            ['sql' => 'status IN (?, ?)', 'binds' => ['pending', 'cancelled'], 'types' => 'ss'],
+            ['sql' => 'status IN (?, ?, ?)', 'binds' => ['pending', 'failed', 'cancelled'], 'types' => 'sss'],
             NotificationStatus::whereMayMoveTo(NotificationStatus::Sent, 'status')
         );
         self::assertSame([NotificationStatus::Pending], NotificationStatus::sources(NotificationStatus::Failed));
