@@ -7,6 +7,7 @@
  * log row (SignInLog::append()), then AUTH::end_sign_in_attempt().
  *
  * env:  P202_TEST_DB_HOST/PORT/USER/PASS/NAME, P202_TBR_NAME, P202_TBR_PASS,
+ *       P202_TBR_ADDRESS: the client's address (one per process when unset),
  *       P202_TBR_READY: a file this process creates once it is connected,
  *       P202_TBR_GO: a file it waits for before the attempt, so a parent
  *       starts every attempt at once
@@ -55,10 +56,10 @@ for ($i = 0; $i < 3000 && !is_file($go); $i++) {
 $out = ['checked' => false, 'accepted' => false, 'uncaught' => null];
 try {
     $name = (string) getenv('P202_TBR_NAME');
-    $address = '198.51.100.' . getmypid() % 250;
+    $address = (string) (getenv('P202_TBR_ADDRESS') ?: '198.51.100.' . getmypid() % 250);
     $begun = AUTH::begin_sign_in_attempt($db, $name, $address);
-    if ($begun['failure'] !== null || $begun['busy']) {
-        throw new RuntimeException($begun['failure'] ?? 'busy');
+    if ($begun['refused']) {
+        throw new RuntimeException($begun['failure'] ?? 'refused: waited for the lock');
     }
     // 202-login.php's order: the count, the check, the log row, then the lock let go.
     if (!$begun['throttled']) {

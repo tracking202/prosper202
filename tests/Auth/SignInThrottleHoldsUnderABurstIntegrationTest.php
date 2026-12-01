@@ -30,6 +30,7 @@ final class SignInThrottleHoldsUnderABurstIntegrationTest extends TestCase
     private const NAME = 'inv995019';
     private const PASS = 'the right password';
     private const BURST = 40;
+    private const ADDRESS = '192.0.2.77';
 
     public static function setUpBeforeClass(): void
     {
@@ -60,7 +61,7 @@ final class SignInThrottleHoldsUnderABurstIntegrationTest extends TestCase
     private static function clean(): void
     {
         self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
-        self::q("DELETE FROM 202_users_log WHERE user_name = '" . self::NAME . "'");
+        self::q("DELETE FROM 202_users_log WHERE user_name LIKE '" . self::NAME . "%' OR ip_address = '" . self::ADDRESS . "'");
     }
 
     private static function failures(): int
@@ -84,18 +85,25 @@ final class SignInThrottleHoldsUnderABurstIntegrationTest extends TestCase
      *
      * @return list<array{checked: bool, accepted: bool, uncaught: ?string}>
      */
-    private static function burst(int $count, string $password): array
+    private static function burst(int $count, string $password, ?string $address = null): array
     {
         $dir = sys_get_temp_dir() . '/p202-tbr-' . bin2hex(random_bytes(6));
         self::assertTrue(mkdir($dir, 0700));
         $go = $dir . '/go';
         $env = getenv();
         $env['P202_TBR_NAME'] = self::NAME;
+        if ($address !== null) {
+            $env['P202_TBR_ADDRESS'] = $address;
+        }
         $env['P202_TBR_PASS'] = $password;
         $env['P202_TBR_GO'] = $go;
         $running = [];
         for ($i = 0; $i < $count; $i++) {
             $env['P202_TBR_READY'] = "$dir/ready-$i";
+            if ($address !== null) {
+                // One address, a different name each: only the address's limit applies.
+                $env['P202_TBR_NAME'] = self::NAME . '-nobody-' . $i;
+            }
             $proc = proc_open(
                 [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'log_errors=0', __DIR__ . '/fixtures/throttle-burst-runner.php'],
                 [1 => ['file', "$dir/out-$i", 'w'], 2 => ['file', "$dir/err-$i", 'w']],
@@ -164,5 +172,51 @@ final class SignInThrottleHoldsUnderABurstIntegrationTest extends TestCase
         [$rightButLate] = self::burst(1, self::PASS);
         self::assertFalse($rightButLate['checked'], 'the lockout holds for the right password too, as before');
         self::assertSame(10, self::failures());
+    }
+
+    public function testFortyAtOnceFromOneAddressAtManyNamesAfterFortyNineFailuresGetOne(): void
+    {
+        $log = SignInLog::on(self::$db);
+        for ($i = 0; $i < \AUTH::RATE_LIMIT_MAX_PER_IP - 1; $i++) {
+            $log->append('someone-' . $i, self::ADDRESS, SignInOutcome::Failed, [], '');
+        }
+        $results = self::burst(self::BURST, 'a wrong guess', self::ADDRESS);
+
+        self::assertSame(1, self::checked($results), 'one attempt was left of the address\'s fifty');
+        $count = self::$db->query("SELECT COUNT(*) FROM 202_users_log WHERE ip_address = '" . self::ADDRESS . "' AND "
+            . SignInOutcome::Failed->sqlCondition())->fetch_row()[0];
+        self::assertSame(\AUTH::RATE_LIMIT_MAX_PER_IP, (int) $count);
+    }
+
+    /** An attempt the throttle cannot read is refused, never let through (CLAUDE.md #11). */
+    public function testAThrottleThatCannotBeReadRefusesTheAttempt(): void
+    {
+        $name = 'p202_fix_auth_unread_' . bin2hex(random_bytes(3)) . '_test';
+        self::q("CREATE DATABASE `$name`");
+        try {
+            $other = new \mysqli(
+                (string) getenv('P202_TEST_DB_HOST'),
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                $name,
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+            // No 202_users: the account cannot be found.
+            $begun = \AUTH::begin_sign_in_attempt($other, self::NAME, self::ADDRESS);
+            self::assertTrue($begun['refused']);
+            self::assertStringContainsString('could not be read', (string) $begun['failure']);
+            self::assertSame([], $begun['locks'], 'the address lock taken first is let go');
+            // 202_users but no log: the count cannot be read.
+            $other->query(\Prosper202\Database\Tables\UserTables::users()->createStatement);
+            $begun = \AUTH::begin_sign_in_attempt($other, self::NAME, self::ADDRESS);
+            self::assertTrue($begun['refused']);
+            self::assertStringContainsString('202_users_log', (string) $begun['failure']);
+            $free = $other->query("SELECT IS_FREE_LOCK(CONCAT('p202-sign-in:', SHA1(CONCAT(DATABASE(), CHAR(0), 'address:"
+                . self::ADDRESS . "'))))")->fetch_row()[0];
+            self::assertSame(1, (int) $free, 'no lock is left held');
+            $other->close();
+        } finally {
+            self::q("DROP DATABASE `$name`");
+        }
     }
 }

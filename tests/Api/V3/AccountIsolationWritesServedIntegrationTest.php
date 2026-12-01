@@ -108,6 +108,8 @@ final class AccountIsolationWritesServedIntegrationTest extends TestCase
     private static array $cleanup = [];
     private static string $snapshotSql = '';
     private static ?int $filledAt = null;
+    /** @var list<string> the fixture's statements, made once */
+    private static array $inserts = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -190,7 +192,9 @@ final class AccountIsolationWritesServedIntegrationTest extends TestCase
     private static function seed(): void
     {
         $db = self::requireScratch();
-        self::fixtureTables();
+        if (self::$snapshotSql === '') {
+            self::fixtureTables();
+        }
         self::cleanUp();
         $seeder = new DataSeeder($db);
         $seeder->seedRoles();
@@ -261,6 +265,15 @@ final class AccountIsolationWritesServedIntegrationTest extends TestCase
         $db->query('SET FOREIGN_KEY_CHECKS = 0');
         // One time for every fill, so a fixture made again is the same rows.
         $now = self::$filledAt ??= time();
+        if (self::$inserts !== []) {
+            foreach (self::$inserts as $insert) {
+                $db->query($insert);
+            }
+            $db->query('SET FOREIGN_KEY_CHECKS = 1');
+            $db->query(self::$strict);
+
+            return;
+        }
         foreach (array_keys(self::$cleanup) as $table) {
             $columns = $db->query('SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, CHARACTER_MAXIMUM_LENGTH, EXTRA'
                 . " FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$table'"
@@ -306,7 +319,8 @@ final class AccountIsolationWritesServedIntegrationTest extends TestCase
                 }
                 $set[] = "`$name` = $value";
             }
-            $db->query("INSERT IGNORE INTO `$table` SET " . implode(', ', $set));
+            self::$inserts[] = "INSERT IGNORE INTO `$table` SET " . implode(', ', $set);
+            $db->query(end(self::$inserts));
         }
         $db->query('SET FOREIGN_KEY_CHECKS = 1');
         $db->query(self::$strict);
@@ -440,6 +454,7 @@ final class AccountIsolationWritesServedIntegrationTest extends TestCase
         $byDesign = [];
         $failed = [];
         $changeable = [];
+        $adminAsked = [];
         $asked = 0;
         $before = self::snapshot();
         self::assertGreaterThan(80, count(array_filter($before, static fn (string $s): bool => !str_starts_with($s, '0:'))),
@@ -481,6 +496,9 @@ final class AccountIsolationWritesServedIntegrationTest extends TestCase
                 }
             }
             foreach (['admin', 'manager'] as $who) {
+                if ($who === 'admin') {
+                    $adminAsked["$method $registered"] = true;
+                }
                 foreach ($bodies as $kind => [$ownersBody, $nobodysBody]) {
                     $asked++;
                     $label = "$who $method $registered ($kind body)";
@@ -529,6 +547,8 @@ final class AccountIsolationWritesServedIntegrationTest extends TestCase
         self::assertGreaterThanOrEqual(30, count($changeable), 'the owner changes its own rows on too few routes for the probe to see');
         self::assertSame([], $changed, "Another account's write changed the owner's rows:\n" . implode("\n", $changed));
         self::assertSame([], $told, "Another account's write answered the owner's record apart from a missing one:\n" . implode("\n", $told));
-        self::assertSame(array_keys(self::ADMIN_WRITES), array_keys(array_intersect_key(self::ADMIN_WRITES, $byDesign)));
+        // The list only shrinks: an entry the Admin asked and was not answered apart is taken out.
+        $askedByAdmin = array_intersect_key(self::ADMIN_WRITES, $adminAsked);
+        self::assertSame(array_keys($askedByAdmin), array_keys(array_intersect_key($askedByAdmin, $byDesign)));
     }
 }

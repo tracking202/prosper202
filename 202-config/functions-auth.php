@@ -1347,92 +1347,109 @@ class AUTH
         return false;
     }
 
-    /** Seconds a sign-in waits for another attempt at the same account before it is refused. */
+    /** Seconds a sign-in waits for another attempt at the same address or account before it is refused. */
     public const SIGN_IN_LOCK_WAIT = 10;
 
     /**
-     * Asks the throttle for a sign-in attempt, holding the account's sign-in
-     * lock until end_sign_in_attempt() (documentation/invariants/auth.md,
-     * AUTH-19). The count, the password check and the log row of one
-     * account's attempts then run one at a time, so every attempt counts the
+     * Asks the throttle for a sign-in attempt, holding the address's and the
+     * account's sign-in locks until end_sign_in_attempt()
+     * (documentation/invariants/auth.md, AUTH-19). The count, the password
+     * check and the log row of the attempts from one address, and of those
+     * at one account, then run one at a time, so every attempt counts the
      * failures logged by the ones before it: at most RATE_LIMIT_MAX_PER_USER
-     * failed password checks per account fall in one window, whatever the
-     * concurrency. The caller writes the attempt's log row (SignInLog), then
-     * calls end_sign_in_attempt(); the lock also ends with the connection.
+     * failed checks per account and RATE_LIMIT_MAX_PER_IP per address fall in
+     * one window, whatever the concurrency. The caller writes the attempt's
+     * log row (SignInLog), then calls end_sign_in_attempt(); the locks also
+     * end with the connection.
      *
-     * The lock is the account's, found as the sign-in finds it
-     * (LOGIN_SELECT's condition), and named for this database and the user
-     * id, since a lock name is the server's, not the database's. A name that
-     * finds no account takes no lock: no password is checked for it.
+     * The address lock is taken first and the account lock second, here
+     * alone, so two attempts never hold one each while waiting for the
+     * other. Each lock is named for this database and its subject (a lock
+     * name is the server's, not the database's). The account is found as
+     * the sign-in finds it (LOGIN_SELECT's condition); a name that finds no
+     * account takes no account lock, since no password is checked for it.
      *
-     * An attempt that waits SIGN_IN_LOCK_WAIT seconds is refused (`busy`). A
-     * lock or count that cannot be read lets the attempt through as the
-     * throttle did before (a broken database must not lock out the admin who
-     * would fix it) and says why in `failure`.
+     * `refused` is set when an attempt cannot be held to the limits: it
+     * waited SIGN_IN_LOCK_WAIT seconds, or a lock, the account or the count
+     * could not be read (CLAUDE.md #11). `failure` says why when it is not
+     * a wait. A refused attempt checks no password and is not logged.
      *
-     * @return array{lock: ?int, throttled: bool, busy: bool, failure: ?string}
+     * @return array{locks: list<string>, throttled: bool, refused: bool, failure: ?string}
      */
     public static function begin_sign_in_attempt(\mysqli $db, string $username, string $ip): array
     {
-        $failure = null;
-        $lock = null;
+        $begun = ['locks' => [], 'throttled' => false, 'refused' => false, 'failure' => null];
         try {
+            $ip = trim($ip);
+            $subjects = $ip === '' ? [] : ['address:' . $ip];
             $account = self::sign_in_account($db, trim($username));
             if ($account !== null) {
-                $stmt = $db->prepare("SELECT GET_LOCK(CONCAT('p202-sign-in:', SHA1(CONCAT(DATABASE(), ':', ?))), ?) AS taken");
-                if (!$stmt) {
-                    throw new \RuntimeException('Unable to prepare the sign-in lock: ' . $db->error);
-                }
-                self::bind($stmt, 'ii', $account, self::SIGN_IN_LOCK_WAIT);
-                self::execute($stmt, 'Unable to take the sign-in lock');
-                $row = self::resultOf($stmt, 'Unable to read the sign-in lock')->fetch_assoc();
-                $stmt->close();
-                $taken = $row['taken'] ?? null;
-                if ($taken === null) {
-                    throw new \RuntimeException('the sign-in lock answered NULL');
-                }
-                if ((int) $taken !== 1) {
-                    return ['lock' => null, 'throttled' => false, 'busy' => true, 'failure' => null];
-                }
-                $lock = $account;
+                $subjects[] = 'account:' . $account;
             }
+            foreach ($subjects as $subject) {
+                if (!self::take_sign_in_lock($db, $subject)) {
+                    self::end_sign_in_attempt($db, $begun);
+
+                    return ['locks' => [], 'throttled' => false, 'refused' => true, 'failure' => null];
+                }
+                $begun['locks'][] = $subject;
+            }
+            $begun['throttled'] = self::is_rate_limited($db, $username, $ip);
         } catch (\Throwable $e) {
-            $failure = 'the sign-in lock was not taken: ' . $e->getMessage();
-        }
-        try {
-            $throttled = self::is_rate_limited($db, $username, $ip);
-        } catch (\Throwable $e) {
-            return ['lock' => $lock, 'throttled' => false, 'busy' => false,
-                'failure' => trim(($failure ?? '') . ' Rate limit check failed: ' . $e->getMessage())];
+            self::end_sign_in_attempt($db, $begun);
+
+            return ['locks' => [], 'throttled' => false, 'refused' => true,
+                'failure' => 'the sign-in throttle could not be read: ' . $e->getMessage()];
         }
 
-        return ['lock' => $lock, 'throttled' => $throttled, 'busy' => false, 'failure' => $failure];
+        return $begun;
     }
 
     /**
-     * Releases the lock begin_sign_in_attempt() took, once the attempt's log
-     * row is written. Never throws: a lock not released ends with the
-     * connection.
+     * Releases the locks begin_sign_in_attempt() took, the last first, once
+     * the attempt's log row is written. Never throws: a lock not released
+     * ends with the connection.
      *
-     * @param array{lock: ?int} $begun
+     * @param array{locks: list<string>} $begun
      */
     public static function end_sign_in_attempt(\mysqli $db, array $begun): void
     {
-        if ($begun['lock'] === null) {
-            return;
-        }
-        try {
-            $stmt = $db->prepare("SELECT RELEASE_LOCK(CONCAT('p202-sign-in:', SHA1(CONCAT(DATABASE(), ':', ?)))) AS released");
-            if (!$stmt) {
-                throw new \RuntimeException($db->error);
+        foreach (array_reverse($begun['locks']) as $subject) {
+            try {
+                $stmt = $db->prepare('SELECT RELEASE_LOCK(' . self::SIGN_IN_LOCK_NAME . ') AS released');
+                if (!$stmt) {
+                    throw new \RuntimeException($db->error);
+                }
+                self::bind($stmt, 's', $subject);
+                self::execute($stmt, 'Unable to release the sign-in lock');
+                self::resultOf($stmt, 'Unable to read the sign-in lock release')->free();
+                $stmt->close();
+            } catch (\Throwable $e) {
+                error_log('Prosper202: a sign-in lock was not released (it ends with the connection): ' . $e->getMessage());
             }
-            self::bind($stmt, 'i', $begun['lock']);
-            self::execute($stmt, 'Unable to release the sign-in lock');
-            self::resultOf($stmt, 'Unable to read the sign-in lock release')->free();
-            $stmt->close();
-        } catch (\Throwable $e) {
-            error_log('Prosper202: the sign-in lock was not released (it ends with the connection): ' . $e->getMessage());
         }
+    }
+
+    /** A sign-in lock's name: this database and the subject, hashed to fit GET_LOCK's 64 characters. */
+    private const SIGN_IN_LOCK_NAME = "CONCAT('p202-sign-in:', SHA1(CONCAT(DATABASE(), CHAR(0), ?)))";
+
+    /** Whether the lock was taken; false when it waited SIGN_IN_LOCK_WAIT seconds. Throws when it cannot be asked. */
+    private static function take_sign_in_lock(\mysqli $db, string $subject): bool
+    {
+        $stmt = $db->prepare('SELECT GET_LOCK(' . self::SIGN_IN_LOCK_NAME . ', ?) AS taken');
+        if (!$stmt) {
+            throw new \RuntimeException('Unable to prepare the sign-in lock: ' . $db->error);
+        }
+        self::bind($stmt, 'si', $subject, self::SIGN_IN_LOCK_WAIT);
+        self::execute($stmt, 'Unable to take the sign-in lock');
+        $row = self::resultOf($stmt, 'Unable to read the sign-in lock')->fetch_assoc();
+        $stmt->close();
+        $taken = $row['taken'] ?? null;
+        if ($taken === null) {
+            throw new \RuntimeException('the sign-in lock answered NULL');
+        }
+
+        return (int) $taken === 1;
     }
 
     /** The user id the sign-in would check a password for, as LOGIN_SELECT finds it, or null. */

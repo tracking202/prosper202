@@ -80,20 +80,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		$error['user'] = ($error['user'] ?? '') . ' Please enter a password.';
 	}
 
-	// Brute-force throttle: one account's attempts are counted, checked and
-	// logged one at a time under its sign-in lock, so requests in flight
-	// together cannot all pass the count (AUTH::begin_sign_in_attempt()). It
-	// fails open when the lock or the log cannot be read, and says so.
-	$begun = ['lock' => null, 'throttled' => false, 'busy' => false, 'failure' => null];
+	// Brute-force throttle: the attempts from one address, and those at one
+	// account, are counted, checked and logged one at a time under their
+	// sign-in locks, so requests in flight together cannot all pass the count
+	// (AUTH::begin_sign_in_attempt()). An attempt the throttle cannot hold to
+	// its limits is refused.
+	$begun = ['locks' => [], 'throttled' => false, 'refused' => false, 'failure' => null];
 	if (!$error) {
 		$begun = AUTH::begin_sign_in_attempt($db, $username, $login_ip);
 		$rate_limited = $begun['throttled'];
-		if ($begun['failure'] !== null) {
-			prosper_log('login', 'Sign-in throttle: ' . $begun['failure']);
-		}
-		if ($begun['busy']) {
+		if ($begun['refused']) {
 			$error['user'] = 'Your sign-in could not be completed. Please try again in a moment.';
-			prosper_log('login', 'Sign-in of username ' . $username . ' waited too long for another attempt at the account');
+			prosper_log('login', 'Sign-in of username ' . $username . ' refused: '
+				. ($begun['failure'] ?? 'it waited too long for another attempt at the address or account'));
 		}
 		if ($rate_limited) {
 			$error['user'] = 'Too many failed login attempts. Please wait a few minutes and try again.';
@@ -156,10 +155,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		}
 	}
 
-	// Don't record throttled, busy or CSRF-rejected attempts: no credentials
+	// Don't record throttled, refused or CSRF-rejected attempts: no credentials
 	// were checked, and logging them would extend the rolling window and keep a
 	// legitimate user locked out indefinitely.
-	if (!$rate_limited && !$begun['busy'] && $csrf_ok) {
+	if (!$rate_limited && !$begun['refused'] && $csrf_ok) {
 		$login_outcome = $sign_in_not_completed
 			? SignInOutcome::NotCompleted
 			: (empty($error) ? SignInOutcome::Passed : SignInOutcome::Failed);
