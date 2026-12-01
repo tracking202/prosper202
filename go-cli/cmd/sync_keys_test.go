@@ -109,3 +109,28 @@ func TestSyncAndImportCarryATrackersPublicId(t *testing.T) {
 		}
 	}
 }
+
+// ROTATOR-19: a tracker is its public id, so one whose cost changed is
+// updated in place, not created again beside the target's.
+func TestSyncUpdatesATrackerWhoseCostChanged(t *testing.T) {
+	tracker := func(id int, cpc string) map[string]interface{} {
+		return map[string]interface{}{"tracker_id": id, "tracker_id_public": "555", "aff_campaign_id": nil, "click_cpc": cpc, "click_cpa": nil, "click_cloaking": "-1"}
+	}
+	source := newEntityDataServer(t, map[string][]map[string]interface{}{"trackers": {tracker(1, "0.25")}})
+	defer source.Close()
+	target, capture := newSyncServer(t, map[string][]map[string]interface{}{"trackers": {tracker(71, "0.10")}})
+	defer target.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfigWithProfiles(t, tmp, "source", map[string]map[string]interface{}{
+		"source": {"url": source.URL, "api_key": "source-key-123456"},
+		"target": {"url": target.URL, "api_key": "target-key-123456"},
+	})
+
+	if _, _, err := executeCommand("sync", "trackers", "--from", "source", "--to", "target", "--force-update", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if capture.PostCalls != 0 || capture.PutCalls != 1 || capture.Writes[0].Path != "/api/v3/trackers/71" || capture.Writes[0].Body["click_cpc"] != "0.25" {
+		t.Errorf("want one update of tracker 71 to 0.25, got %+v", capture.Writes)
+	}
+}

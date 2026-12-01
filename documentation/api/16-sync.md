@@ -222,9 +222,11 @@ A sync matches each source record with one target record by a key, never
 by id (ids are each install's own): an affiliate network, traffic source,
 PPC account or text ad by its name, a campaign by `aff_campaign_name`, a
 landing page by its URL (with `https://` before a bare host, as stored), a
-redirector by `public_id`, and a tracker by `tracker_id_public` together
-with the records it names (each by its key) and its `click_cpc`,
-`click_cpa` and `click_cloaking`. A reference is carried by the referenced
+redirector by `public_id`, and a tracker by `tracker_id_public`, which its
+links resolve by (a tracker with none, by the records it names, each by its
+key, and its `click_cpc`, `click_cpa` and `click_cloaking`). A tracker whose
+cost or references changed on the source is the same tracker, updated on the
+target. A reference is carried by the referenced
 record's key the same way.
 
 Two records of one side that share a key cannot be told apart, so a sync
@@ -238,10 +240,7 @@ with `collision_mode: manual` answers the same 422 a run stops with.
 A redirector or tracker is created on the target with the source's public
 id. One another record of the target install holds, in any account, is
 refused (`public_id_taken`, naming the id) and that record fails; it is
-never created under another id, which no later sync could match. Since a
-tracker's cost is part of its key, a tracker whose cost changed on the
-source is a new tracker to the sync, and its create is refused that way
-while the old one holds the public id.
+never created under another id, which no later sync could match.
 
 A redirector's rules reach the target as the redirects read them on the
 source. A country value the redirects match to nobody that the target's

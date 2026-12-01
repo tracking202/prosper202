@@ -1005,7 +1005,7 @@ var naturalKeyFields = map[string]string{
 	"landing-pages": "landing_page_url",
 	"text-ads":      "text_ad_name",
 	"rotators":      "public_id",
-	"trackers":      "tracker_id_public, campaign, ppc account, landing page, text ad, rotator, click_cpc, click_cpa and click_cloaking",
+	"trackers":      "tracker_id_public (or, for a tracker with none, its campaign, ppc account, landing page, text ad, rotator, click_cpc, click_cpa and click_cloaking)",
 }
 
 // duplicatedKey is a key more than one record of one side holds.

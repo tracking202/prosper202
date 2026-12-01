@@ -72,7 +72,7 @@ final class SyncKeysAreUniqueTest extends TestCase
             ], 'https://lp.example.com/a'],
             'text-ads' => ['text-ads', [['text_ad_id' => 3, 'text_ad_name' => 'Ad'], ['text_ad_id' => 4, 'text_ad_name' => 'Ad']], 'Ad'],
             'rotators' => ['rotators', [['id' => 3, 'public_id' => '777', 'name' => 'a'], ['id' => 4, 'public_id' => '777', 'name' => 'b']], 'pub=777'],
-            'trackers' => ['trackers', [$tracker(3), $tracker(4)], 'pub=555|'],
+            'trackers' => ['trackers', [$tracker(3), $tracker(4)], '"pub=555"'],
         ];
     }
 
@@ -152,6 +152,37 @@ final class SyncKeysAreUniqueTest extends TestCase
         [$engine] = $this->engine(['campaigns' => $rows], []); // one engine reads its two sides once
         $error = $this->refusal(fn () => $engine->buildPlan($this->profile(), $this->profile(), 'campaigns', ['fail_on_collision' => true]));
         $this->assertStringContainsString('the source holds 3 campaigns with aff_campaign_name "Offer" (ids 3, 4, 5)', $error->getMessage());
+    }
+
+    /** Trackers with no public id are keyed by what they hold: two that hold the same are refused too. */
+    public function testTwoTrackersWithNoPublicIdThatHoldTheSameStopTheSync(): void
+    {
+        $tracker = static fn (int $id): array => ['tracker_id' => $id, 'tracker_id_public' => null, 'click_cpc' => '0.10'];
+        [$engine, $target] = $this->engine(['trackers' => [$tracker(3), $tracker(4)]], []);
+
+        $error = $this->refusal(fn () => $engine->execute($this->profile(), $this->profile(), 'trackers'));
+
+        $this->assertStringContainsString('the source holds 2 trackers with tracker_id_public (or, for a tracker with none,', $error->getMessage());
+        $this->assertStringContainsString('"pub=|campaign=|', $error->getMessage());
+        $this->assertSame([], $this->writes($target));
+    }
+
+    /**
+     * ROTATOR-19: a tracker is its public id, so one whose cost changed on
+     * the source is updated in place on the target. Keyed by its cost too,
+     * it read as a new tracker, whose create the target refused while the
+     * old one held the public id.
+     */
+    public function testATrackerWhoseCostChangedIsUpdatedInPlace(): void
+    {
+        $tracker = static fn (int $id, string $cpc): array => ['tracker_id' => $id, 'tracker_id_public' => '555',
+            'aff_campaign_id' => null, 'click_cpc' => $cpc, 'click_cpa' => null, 'click_cloaking' => '-1'];
+        [$engine, $target] = $this->engine(['trackers' => [$tracker(1, '0.25')]], ['trackers' => [$tracker(71, '0.10')]]);
+
+        $result = $engine->execute($this->profile(), $this->profile(), 'trackers', ['force_update' => true])['results']['trackers'];
+
+        $this->assertSame([0, 1, 0], [$result['created'], $result['updated'], $result['failed']], json_encode($result) ?: '');
+        $this->assertSame([['PUT', 'http://target.example/api/v3/trackers/71']], $this->writes($target));
     }
 
     /** Records whose keys differ are carried as before. */

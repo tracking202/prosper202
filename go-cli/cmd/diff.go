@@ -405,9 +405,14 @@ func naturalKeyForEntity(entity string, row map[string]interface{}, lookups enti
 		return "pub=" + scalarString(row["public_id"])
 	case "trackers":
 		// The server's key (SyncEngine::naturalKeyForEntity()), held to it by
-		// the tracker cases of tests/fixtures/sync-diff-cases.json (ROTATOR-19).
+		// the tracker cases of tests/fixtures/sync-diff-cases.json (ROTATOR-19):
+		// the public id, which links resolve by; for a tracker with none, what
+		// it holds.
+		if public := scalarString(row["tracker_id_public"]); public != "" && public != "0" {
+			return "pub=" + public
+		}
 		return strings.Join([]string{
-			"pub=" + scalarString(row["tracker_id_public"]),
+			"pub=",
 			"campaign=" + remapForeignKey(row, "aff_campaign_id", lookups.campaigns),
 			"ppc_account=" + remapForeignKey(row, "ppc_account_id", lookups.ppcAccounts),
 			"landing_page=" + remapForeignKey(row, "landing_page_id", lookups.landingPages),

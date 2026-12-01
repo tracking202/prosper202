@@ -62,7 +62,7 @@ class SyncEngine
         'landing-pages' => 'landing_page_url',
         'text-ads' => 'text_ad_name',
         'rotators' => 'public_id',
-        'trackers' => 'tracker_id_public, campaign, ppc account, landing page, text ad, rotator, click_cpc, click_cpa and click_cloaking',
+        'trackers' => 'tracker_id_public (or, for a tracker with none, its campaign, ppc account, landing page, text ad, rotator, click_cpc, click_cpa and click_cloaking)',
     ];
 
     private const array FK_DEPENDENCIES = [
@@ -1468,6 +1468,13 @@ class SyncEngine
             case 'rotators':
                 return 'pub=' . $this->scalarString($row['public_id'] ?? null);
             case 'trackers':
+                // The public id is what a tracker's links resolve by, so it is the
+                // tracker; a change of cost or reference is a change to it. Only a
+                // tracker with none is keyed by what it holds.
+                $public = $this->scalarString($row['tracker_id_public'] ?? null);
+                if ($public !== '' && $public !== '0') {
+                    return 'pub=' . $public;
+                }
                 $campaign = $this->remapForeignKey($row, 'aff_campaign_id', $lookups['campaigns']['by_id'] ?? []);
                 $account = $this->remapForeignKey($row, 'ppc_account_id', $lookups['ppc_accounts']['by_id'] ?? []);
                 $landing = $this->remapForeignKey($row, 'landing_page_id', $lookups['landing_pages']['by_id'] ?? []);
@@ -1475,7 +1482,7 @@ class SyncEngine
                 $rotator = $this->remapForeignKey($row, 'rotator_id', $lookups['rotators']['by_id'] ?? []);
 
                 return implode('|', [
-                    'pub=' . $this->scalarString($row['tracker_id_public'] ?? null),
+                    'pub=',
                     'campaign=' . $campaign,
                     'ppc_account=' . $account,
                     'landing_page=' . $landing,
