@@ -35,8 +35,8 @@ const P202_ATTR_DEFAULT_RANGE = 'last30';
 /**
  * The window a range picker's values mean, in the current time zone (the
  * account's, which connect.php sets): whole days, from the first day's
- * midnight to the last day's 23:59:59. The "last N days" presets run from N
- * days before today's midnight through the end of today, as the classic
+ * first second to the last day's last (LocalDay). The "last N days" presets
+ * run from N days before today's start through the end of today, as the classic
  * calendar counts them.
  *
  * A present but unreadable date is refused with a sentence, never quietly

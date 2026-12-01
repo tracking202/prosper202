@@ -100,9 +100,10 @@ final class CpcUpdate
      * Read an Update CPC request: which clicks, over which days, at what CPC.
      *
      * Pure: the caller has set the account's timezone (the days are the
-     * account's days, 00:00:00 to 23:59:59). Ids are 0 for "all"; every id
-     * that is not a whole number is refused under its field rather than read
-     * as 0, which would widen the update to every click (error pattern #11:
+     * account's days, each from its first second to its last, LocalDay).
+     * Ids are 0 for "all"; every id that is not a whole number is refused
+     * under its field rather than read as 0, which would widen the update to
+     * every click (error pattern #11:
      * a value that cannot be read must not resolve to the widest reading).
      *
      * @param array<string, mixed> $in the page's $_GET or $_POST, or the API's normalised body

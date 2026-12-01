@@ -27,8 +27,22 @@ namespace Prosper202\Report;
  */
 final class LocalTime
 {
-    /** How far past now the list of offset changes reaches. */
-    private const int HORIZON_SECONDS = 2 * 366 * 86400;
+    /**
+     * How far past now the list of offset changes reaches. A time later than
+     * that takes the last listed offset, which a change after it would make
+     * wrong, so a writer that takes a time from a caller refuses one past
+     * latestConvertible() (documentation/invariants/time.md, TIME-16).
+     * Reaching further is not free: every arm is a comparison some rows make
+     * and SQL every report carries, each year adding two in a zone with
+     * daylight saving.
+     */
+    public const int HORIZON_SECONDS = 2 * 366 * 86400;
+
+    /** The latest time this converts with the offset in force at it, as of $now. */
+    public static function latestConvertible(int $now): int
+    {
+        return $now + self::HORIZON_SECONDS;
+    }
 
     /**
      * The column's wall-clock DATETIME in $timezone.
@@ -96,7 +110,7 @@ final class LocalTime
     public static function offsets(string $timezone, int $now): array
     {
         $zone = new \DateTimeZone($timezone);
-        $transitions = $zone->getTransitions(0, $now + self::HORIZON_SECONDS);
+        $transitions = $zone->getTransitions(0, self::latestConvertible($now));
         if ($transitions === false || $transitions === []) {
             // getLocation() is false for exactly those; a named zone whose
             // history PHP could not list is not one offset forever.

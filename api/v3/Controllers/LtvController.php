@@ -35,6 +35,7 @@ use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\RevenueReplay;
 use Prosper202\Ltv\SubscriptionNotFoundException;
+use Prosper202\Report\LocalTime;
 
 /**
  * /ltv endpoints: realized + predictive LTV reads, customer CRM management,
@@ -609,6 +610,11 @@ class LtvController
             // adjustment.
             MysqlCustomerRepository::assertAmountSignMatchesType($eventType, $amount);
 
+            $now = time();
+            // No later than the reports can date it in the account's zone (TIME-16).
+            $occurredAt = QueryInt::param($payload, 'occurred_at', $now, 0, LocalTime::latestConvertible($now),
+                'a unix time no more than 732 days ahead; leave it out for now');
+
             $accountCurrency = $this->customers->accountCurrency($this->userId);
             $currency = strtoupper(trim((string) ($payload['currency'] ?? $accountCurrency)));
             if ($currency !== $accountCurrency) {
@@ -618,8 +624,6 @@ class LtvController
                 );
             }
 
-            $now = time();
-            $occurredAt = QueryInt::param($payload, 'occurred_at', $now, 0, 4294967295, 'a unix time; leave it out for now');
             $items = $payload['items'] ?? [];
 
             $idempotencyKey = isset($payload['idempotency_key']) && trim((string) $payload['idempotency_key']) !== ''

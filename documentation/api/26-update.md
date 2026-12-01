@@ -52,9 +52,11 @@ the same thing.
 
 ## Update CPC — `POST /clicks/cpc`
 
-Sets the cost of past clicks: every click of the account between `from`
-00:00:00 and `to` 23:59:59 **in the account's time zone** (`user_timezone`,
-answered as `timezone`), narrowed by any filter. Two steps.
+Sets the cost of past clicks: every click of the account on the days `from`
+through `to` **in the account's time zone** (`user_timezone`, answered as
+`timezone`), each date the whole local day however long it is (23 or 25 hours
+where the clocks change, starting at 01:00 where they skip midnight), narrowed
+by any filter. Two steps.
 
 A click a redirector link re-clicked has a row for each visit, and every row
 carries the cost of its first visit

@@ -22,6 +22,7 @@ use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\Report\LocalTime;
 
 class ConversionsController
 {
@@ -452,12 +453,15 @@ class ConversionsController
         // Read strictly: (int) made "12abc" click 12 and "abc" no click, and
         // a conv_time of "2026-10-07" the 2026th second of 1970.
         $clickId = QueryInt::required($payload, 'click_id', 1, PHP_INT_MAX, 'the click the conversion is recorded on');
+        $now = time();
 
         $data = [
             'click_id' => $clickId,
             // A string or an integer by now (referenceErrors()).
             'transaction_id' => (string)($payload['transaction_id'] ?? ''),
-            'conv_time' => QueryInt::param($payload, 'conv_time', time(), 0, 2147483647, 'a unix time; leave it out for now'),
+            // No later than the reports can date it in the account's zone (TIME-16).
+            'conv_time' => QueryInt::param($payload, 'conv_time', $now, 0, LocalTime::latestConvertible($now),
+                'a unix time no more than 732 days ahead; leave it out for now'),
             // Provenance: written through the API, by this key (a digest of
             // it; the breakdown names the key from it).
             'source' => \Prosper202\Conversion\Ledger\ConversionSource::API->value,

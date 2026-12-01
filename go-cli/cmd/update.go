@@ -343,8 +343,9 @@ func newClickUpdateCPCCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update-cpc",
 		Short: "Set what a set of past clicks cost, after counting them",
-		Long: "Sets the cost (CPC) of the account's clicks between --from 00:00:00 and --to 23:59:59 in\n" +
-			"the account's time zone, narrowed by any of the id filters and --method-of-promotion.\n\n" +
+		Long: "Sets the cost (CPC) of the account's clicks on the days --from through --to in the\n" +
+			"account's time zone, each date the whole local day however long it is (23 or 25 hours\n" +
+			"where the clocks change), narrowed by any of the id filters and --method-of-promotion.\n\n" +
 			"It counts the clicks first (POST /clicks/cpc?dry_run=1) and says how many, then asks\n" +
 			"(--force skips the question; --dry-run stops after the count). The update carries the\n" +
 			"count and the highest click id it saw, and the server writes only if those clicks still\n" +

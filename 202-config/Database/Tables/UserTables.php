@@ -302,7 +302,7 @@ final class UserTables
                 `api_key` varchar(250) NOT NULL DEFAULT '',
                 `scope` text DEFAULT NULL,
                 `label` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-                `created_at` int(10) NOT NULL,
+                `created_at` bigint(20) NOT NULL,
                 `key_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
                 `key_prefix` varchar(16) DEFAULT NULL,
                 `watcher_token` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
@@ -322,7 +322,7 @@ final class UserTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AUTH_KEYS . "` (
                 `user_id` mediumint(8) NOT NULL,
                 `auth_key` varchar(64) NOT NULL,
-                `expires` int(11) NOT NULL,
+                `expires` bigint(20) NOT NULL,
                 KEY `202_auth_keys_user_id_auth_key` (`user_id`,`auth_key`),
                 KEY `202_auth_keys_expires` (`expires`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"

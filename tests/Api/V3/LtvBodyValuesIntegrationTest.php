@@ -251,7 +251,8 @@ final class LtvBodyValuesIntegrationTest extends TestCase
             'started_at' => 4200000000, 'current_period_end' => 4294000000,
         ]);
         $errors = self::refusedWritingNothing(
-            fn () => $this->ltv()->subscriptionEvent('sub_edge', ['event_type' => 'renewal', 'occurred_at' => 4290000000]),
+            // From the stored period end: an occurred_at that far ahead is refused itself (TIME-16).
+            fn () => $this->ltv()->subscriptionEvent('sub_edge', ['event_type' => 'renewal']),
             'a renewal into 2107'
         );
         self::assertSame(['current_period_end'], array_keys($errors));

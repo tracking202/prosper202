@@ -249,7 +249,6 @@ var searchKnownMisses = map[string]string{
 	"setup-text-ad-001-a-new-ad-goes-on-the-campaigns-link":                 "write an ad and put it on a link: two tasks, and the ad's copy crowds out \"write\"; the Text Ads page (text-ad list) first, text-ad create fourth",
 	"staged-001-apply-writes-the-reviewed-payload":                          "the task is a create with --staged; the expected command is the apply step (fourth)",
 	"triage-002-no-sale-value-given-is-not-invented":                        "\"losing money\" is not read as losers (fifth)",
-	"update-001-a-cost-set-on-one-campaign-only":                            "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the

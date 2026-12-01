@@ -1424,6 +1424,71 @@ if (!function_exists('_upgrade_ppc_variable_network_width')) {
     }
 }
 
+if (!function_exists('_upgrade_unix_time_columns_wide')) {
+    /**
+     * The unix-time columns that were signed INT, widened to the BIGINT the
+     * installer declares, for the 1.9.81 rung (documentation/invariants/
+     * time.md, TIME-15): a signed INT ends at 2038-01-19 03:14:07 UTC.
+     * Signed, so `conv_time - click_time` stays signed arithmetic as before;
+     * every stored value is kept. One ALTER per table: each copies its table
+     * (neither MySQL nor MariaDB changes a type in place), partitions kept.
+     * A failed read is not "already wide" (CLAUDE.md #11).
+     */
+    function _upgrade_unix_time_columns_wide(): bool
+    {
+        $tables = [
+            '202_conversion_logs' => [\Prosper202\Database\Tables\ConversionTables::conversionLogs(), ['click_time', 'conv_time']],
+            '202_dataengine' => [\Prosper202\Database\Tables\MiscTables::dataengine(), ['click_time']],
+            '202_cronjobs' => [\Prosper202\Database\Tables\CoreTables::cronjobs(), ['cronjob_time']],
+            '202_sessions' => [\Prosper202\Database\Tables\CoreTables::sessions(), ['expires']],
+            '202_auth_keys' => [\Prosper202\Database\Tables\UserTables::authKeys(), ['expires']],
+            '202_api_keys' => [\Prosper202\Database\Tables\UserTables::apiKeys(), ['created_at']],
+            '202_forecast_events' => [\Prosper202\Database\Tables\MiscTables::forecastEvents(), ['created_at', 'updated_at']],
+        ];
+        $read = _upgrade_query("SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS"
+            . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('" . implode("','", array_keys($tables)) . "')");
+        if (!$read instanceof \mysqli_result) {
+            _upgrade_note('could not read the unix-time columns to widen; the step will retry.');
+
+            return false;
+        }
+        $live = [];
+        while (is_array($row = $read->fetch_assoc())) {
+            $live[strtolower((string) $row['TABLE_NAME']) . '.' . strtolower((string) $row['COLUMN_NAME'])]
+                = strtolower((string) $row['DATA_TYPE']);
+        }
+        $read->free();
+
+        $ok = true;
+        foreach ($tables as $table => [$definition, $columns]) {
+            $ddl = \Prosper202\Database\SchemaReconciler::requiredColumns($definition);
+            $modify = [];
+            foreach ($columns as $column) {
+                $type = $live[$table . '.' . $column] ?? null;
+                if ($type === 'bigint') {
+                    continue;
+                }
+                if (!in_array($type, ['tinyint', 'smallint', 'mediumint', 'int'], true)) {
+                    _upgrade_note($table . '.' . $column . ' is ' . ($type === null ? 'missing' : '"' . $type . '"')
+                        . ', not an integer this step widens; the step will retry.');
+                    $ok = false;
+                    continue;
+                }
+                $modify[] = 'MODIFY COLUMN ' . $ddl[$column];
+            }
+            if ($modify === []) {
+                continue;
+            }
+            if (_upgrade_query('ALTER TABLE `' . $table . '` ' . implode(', ', $modify)) === false) {
+                _upgrade_note('failed to widen the unix-time columns of ' . $table . '; the step will retry.');
+                $ok = false;
+            }
+        }
+
+        return $ok;
+    }
+}
+
 if (!function_exists('_upgrade_measurement_tables')) {
     /**
      * Create the measurement tables — the app registry and the Apple
@@ -5797,7 +5862,10 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             $grants_ok = _upgrade_publisher_grants();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok;
+            // The nine unix-time columns that were signed INT, BIGINT as
+            // installed, so they outlast 2038-01-19 (TIME-15).
+            $wide_ok = _upgrade_unix_time_columns_wide();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $wide_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5841,8 +5909,9 @@ class UPGRADE
                 }
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
-                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
-                    . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
+                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
+                    . ' each account could credit not granted, or a unix-time column not widened; leaving version'
+                    . ' at 1.9.80 so the next run retries.');
             }
         }
 

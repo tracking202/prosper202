@@ -363,6 +363,11 @@ func HintFor(err error) string {
 			return "Nothing was written: the click already has a conversion under that transaction id, and this request states a different sale. " +
 				"A re-send must state what was recorded (`p202 click conversions <click_id>` shows it); a different sale needs its own " +
 				"--transaction-id; `p202 conversion create --click-id <id> --status reversed --transaction-id <id>` takes the recorded one back."
+		// A conversion's or revenue event's time past what the reports can
+		// date in the account's zone (LocalTime::latestConvertible()).
+		case apiErr.Status == 422 && fieldErrorsSay(apiErr, "no more than 732 days ahead"):
+			return "Nothing was written. A time is accepted up to 732 days after now, as far ahead as reports can date it in the account's time zone: " +
+				"send when it happened (--occurred-at or --conv-time, unix seconds), or leave the flag out to use now."
 		case apiErr.Status == 422 && len(apiErr.FieldErrors) > 0:
 			return "Fix the field(s) listed above and retry."
 		case apiErr.Status == 400 || apiErr.Status == 422:

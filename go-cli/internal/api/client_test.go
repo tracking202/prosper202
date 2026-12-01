@@ -582,6 +582,21 @@ func TestHintForAKeyThatRecordedADifferentRequest(t *testing.T) {
 	}
 }
 
+// A time past what the reports can date (TIME-16) names the limit and the
+// flags that send a time, not only "fix the fields".
+func TestHintForATimeTooFarAhead(t *testing.T) {
+	for _, field := range []string{"occurred_at", "conv_time"} {
+		h := HintFor(&APIError{Status: 422, Message: "Invalid " + field, FieldErrors: map[string]string{
+			field: "A whole number, 0 to 1860000000: a unix time no more than 732 days ahead; leave it out for now",
+		}})
+		for _, want := range []string{"Nothing was written", "732 days", "--occurred-at", "--conv-time", "leave the flag out"} {
+			if !strings.Contains(h, want) {
+				t.Errorf("%s: hint lacks %q: %q", field, want, h)
+			}
+		}
+	}
+}
+
 // A body (or If-Match) read from an older version of the record is a 409
 // that says so; the generic 409 hint ("a matching record already exists,
 // update it") is wrong advice for it.

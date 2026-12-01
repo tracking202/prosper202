@@ -444,8 +444,9 @@ p202 conversion undo-upload 7 --dry-run
 p202 conversion undo-upload 7
 ```
 
-- **`click update-cpc`** sets the cost of the account's clicks between
-  `--from` 00:00:00 and `--to` 23:59:59 in the account's time zone, narrowed by
+- **`click update-cpc`** sets the cost of the account's clicks on the days
+  `--from` through `--to` in the account's time zone, each date the whole local
+  day however long it is (23 or 25 hours where the clocks change), narrowed by
   `--aff-network-id`, `--aff-campaign-id`, `--ppc-network-id`,
   `--ppc-account-id`, `--landing-page-id`, `--text-ad-id` (0 = every one) and
   `--method-of-promotion directlink|landingpage`. The check answers how many

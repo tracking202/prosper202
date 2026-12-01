@@ -16,7 +16,7 @@ final class ZoneDatabase
     public const NOW = 1_796_000_000;
 
     /** As far as LocalTime lists changes past NOW. */
-    public const HORIZON = self::NOW + 2 * 366 * 86400;
+    public const HORIZON = self::NOW + \Prosper202\Report\LocalTime::HORIZON_SECONDS;
 
     /** @return list<string> every name AccountZone::isZone() accepts */
     public static function zones(): array

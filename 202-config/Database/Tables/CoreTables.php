@@ -52,7 +52,7 @@ final class CoreTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SESSIONS . "` (
                 `session_id` varchar(100) NOT NULL DEFAULT '',
                 `session_data` text NOT NULL,
-                `expires` int(11) NOT NULL DEFAULT '0',
+                `expires` bigint(20) NOT NULL DEFAULT '0',
                 PRIMARY KEY (`session_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -64,7 +64,7 @@ final class CoreTables
             TableRegistry::CRONJOBS,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CRONJOBS . "` (
                 `cronjob_type` char(5) NOT NULL,
-                `cronjob_time` int(11) NOT NULL,
+                `cronjob_time` bigint(20) NOT NULL,
                 KEY `cronjob_type` (`cronjob_type`,`cronjob_time`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

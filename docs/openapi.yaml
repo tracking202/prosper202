@@ -3838,9 +3838,10 @@ paths:
       summary: Set what a set of past clicks cost (Update CPC)
       description: |
         The Update CPC page as one call in two steps. The clicks are the
-        account's clicks made between `from` 00:00:00 and `to` 23:59:59 in
-        the account's time zone (`user_timezone`; answered as `timezone`),
-        narrowed by any of the id filters (0 or absent: every one) and by
+        account's clicks made on the days `from` through `to` in the account's
+        time zone (`user_timezone`; answered as `timezone`), each date the
+        whole local day however long it is (23 or 25 hours where the clocks
+        change), narrowed by any of the id filters (0 or absent: every one) and by
         `method_of_promotion`. Every filter id must be the account's: another
         account's id is a 422, never widened to "every".
 
@@ -13998,8 +13999,10 @@ paths:
                 occurred_at:
                   type: integer
                   minimum: 0
-                  maximum: 4294967295
-                  description: A unix time in seconds; left out, now. "2026-10-07" is a 422 (it was cast to 2026).
+                  description: >-
+                    A unix time in seconds; left out, now. "2026-10-07" is a 422 (it was cast to 2026).
+                    At most 732 days after now, as far ahead as reports date a time in the account's
+                    time zone; a later one is a 422 naming occurred_at and the limit.
                 current_period_end:
                   type: integer
                   minimum: 0
@@ -14069,6 +14072,11 @@ paths:
                   description: Defaults to the account currency
                 occurred_at:
                   type: integer
+                  minimum: 0
+                  description: >-
+                    A unix time in seconds; left out, now. At most 732 days after now, as far ahead as
+                    reports date a time in the account's time zone; a later one is a 422 naming
+                    occurred_at and the limit.
                 items:
                   type: array
                   items:
@@ -19198,11 +19206,11 @@ components:
       properties:
         from:
           type: string
-          description: The first day, YYYY-MM-DD, in the account's time zone (from 00:00:00).
+          description: The first day, YYYY-MM-DD, in the account's time zone (from the day's first second).
           example: "2026-10-01"
         to:
           type: string
-          description: The last day, YYYY-MM-DD, in the account's time zone (to 23:59:59).
+          description: The last day, YYYY-MM-DD, in the account's time zone (to the day's last second, however long the day is).
           example: "2026-10-07"
         cpc:
           description: |
@@ -20099,7 +20107,11 @@ components:
             12345678901234567891 from 12345678901234567892.
         conv_time:
           type: integer
-          description: Conversion timestamp (defaults to current time)
+          minimum: 0
+          description: >-
+            Conversion timestamp, unix seconds (defaults to current time). At most 732 days after
+            now, as far ahead as reports date a time in the account's time zone; a later one is a
+            422 naming conv_time and the limit.
         status:
           type: string
           enum: [reversed]

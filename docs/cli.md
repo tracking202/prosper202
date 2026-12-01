@@ -761,8 +761,9 @@ p202 click update-cpc --from 2026-10-01 --to 2026-10-07 --cpc 0.25 --aff-campaig
 p202 click update-cpc --from 2026-10-07 --to 2026-10-07 --cpc 0.00125 --ppc-account-id 3 --method-of-promotion directlink --force
 ```
 
-The UI's Update CPC. The clicks are the account's between `--from` 00:00:00
-and `--to` 23:59:59 in the account's time zone, narrowed by `--aff-network-id`,
+The UI's Update CPC. The clicks are the account's on the days `--from` through
+`--to` in the account's time zone, each date the whole local day however long it
+is (23 or 25 hours where the clocks change), narrowed by `--aff-network-id`,
 `--aff-campaign-id`, `--ppc-network-id`, `--ppc-account-id`,
 `--landing-page-id`, `--text-ad-id` (0 = every one) and
 `--method-of-promotion`. It counts them first and asks (`--force` skips the

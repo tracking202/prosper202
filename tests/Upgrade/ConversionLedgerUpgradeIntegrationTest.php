@@ -280,6 +280,11 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
             $reconciler->getApplied()
         );
         $this->assertSame([], $reconciler->getUnreconciled());
+        // click_time and conv_time BIGINT, as the 1.9.81 rung widens them
+        // (TIME-15; UnixTimeColumnsUpgradeIntegrationTest runs that rung).
+        $declared = SchemaReconciler::requiredColumns(ConversionTables::conversionLogs());
+        $this->assertTrue($db->query('ALTER TABLE 202_conversion_logs MODIFY COLUMN ' . $declared['click_time']
+            . ', MODIFY COLUMN ' . $declared['conv_time']), $db->error);
 
         // The reconciler compares names and nullability, not types or
         // collations; install == upgrade needs the whole column. A table

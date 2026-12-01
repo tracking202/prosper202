@@ -43,6 +43,13 @@ All report endpoints accept the window and the filters the Analyze pages offer:
 | `referer` | string | Clicks whose referring URL **contains** this text, case-insensitive; at most 255 characters |
 | `publisher_id` | integer or `none` | Clicks a publisher link credited to this publisher (a user id, the `id` of a `breakdown=publisher` row); `none` is the clicks credited to no publisher |
 
+A date is the whole local day however long it is: 23 or 25 hours where the
+clocks change, and from 01:00 where they skip midnight. Where the clocks went
+back across midnight, a date happened twice (America/Goose_Bay,
+America/St_Johns, America/Moncton and Antarctica/Casey, all before 2011): the
+repeated stretch is counted on the later date, so a report of the earlier date
+ends at its first midnight.
+
 An id filter of `0` or an empty value is no filter, as the pages' menus send
 it; so is an empty `keyword`, `referer`, `ip`, `show` or
 `method_of_promotion`. Filters combine (all must hold).

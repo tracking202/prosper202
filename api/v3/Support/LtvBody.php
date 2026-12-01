@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Prosper202\Ltv\MysqlCustomerRepository;
+use Prosper202\Report\LocalTime;
 
 /**
  * The values of the objects nested in the LTV writes, read strictly at the
@@ -99,7 +100,8 @@ final class LtvBody
         'started_at' => [0, self::UINT_MAX, 'a unix time in seconds'],
         'current_period_start' => [0, self::UINT_MAX, 'a unix time in seconds'],
         'current_period_end' => [0, self::UINT_MAX, 'a unix time in seconds'],
-        'occurred_at' => [0, self::UINT_MAX, 'a unix time in seconds; leave it out for now'],
+        // Its max is LocalTime::latestConvertible(), as of the request (whole()).
+        'occurred_at' => [0, self::UINT_MAX, 'a unix time no more than 732 days ahead; leave it out for now'],
         'sort_order' => [0, self::UINT_MAX, 'where the field is listed, lowest first'],
     ];
 
@@ -312,11 +314,12 @@ final class LtvBody
      * @param array<array-key, mixed> $event
      * @return array<string, string>
      */
-    public static function subscriptionEvent(array $event): array
+    public static function subscriptionEvent(array $event, ?int $now = null): array
     {
         $errors = [];
         self::number($event, 'amount', $errors, self::EVENT_AMOUNT);
-        self::whole($event, 'occurred_at', $errors);
+        // No later than the reports can date it in the account's zone (TIME-16).
+        self::whole($event, 'occurred_at', $errors, LocalTime::latestConvertible($now ?? time()));
         self::whole($event, 'current_period_end', $errors);
         self::text($event, 'transaction_id', 255, $errors);
         self::text($event, 'idempotency_key', PHP_INT_MAX, $errors);
@@ -417,9 +420,10 @@ final class LtvBody
      * @param array<array-key, mixed> $object
      * @param array<string, string> $errors
      */
-    private static function whole(array $object, string $key, array &$errors): ?int
+    private static function whole(array $object, string $key, array &$errors, ?int $max = null): ?int
     {
-        [$min, $max, $what] = self::WHOLE[$key];
+        [$min, $declared, $what] = self::WHOLE[$key];
+        $max = min($max ?? $declared, $declared);
         if (!array_key_exists($key, $object) || $object[$key] === null) {
             return null;
         }

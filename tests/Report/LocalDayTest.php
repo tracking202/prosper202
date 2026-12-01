@@ -159,4 +159,37 @@ final class LocalDayTest extends TestCase
         self::assertSame('2026-11-01T00:00:00-04:00', date_create('@' . LocalDay::start(2026, 11, 1, $havana))->setTimezone($havana)->format('c'));
         self::assertSame(25 * 3600, LocalDay::end(2026, 11, 1, $havana) - LocalDay::start(2026, 11, 1, $havana) + 1);
     }
+
+    /**
+     * Where the clocks go back across midnight a date happens twice, and no
+     * interval is that day: LocalDay::end() is the second before the next
+     * date's first, so the repeated stretch is counted on the later date.
+     * Accepted (documentation/invariants/time.md, TIME-05): PHP lists it only
+     * in these zones and only before 2011. This fails if any zone gains such
+     * a change, in its history or in the rule it follows to 2100, so the
+     * decision is made again then.
+     */
+    public function testTheDatesThatHappenTwiceAreTheListedOnesAndAllBefore2011(): void
+    {
+        $listed = ['America/Goose_Bay', 'America/Moncton', 'America/St_Johns', 'Antarctica/Casey'];
+        // The names of the same zones a PHP built on its own zone list carries.
+        $aliases = ['Canada/Newfoundland' => 'America/St_Johns'];
+        $found = [];
+        $latest = '';
+        foreach (ZoneDatabase::zones() as $name) {
+            $zone = new \DateTimeZone($name);
+            foreach (array_slice($zone->getTransitions(0, 4_102_444_800) ?: [], 1) as $transition) {
+                $ts = (int) $transition['ts'];
+                $after = ZoneDatabase::date($ts, $zone);
+                if ($after < ZoneDatabase::date($ts - 1, $zone)) {
+                    $found[$aliases[$name] ?? $name] = true;
+                    $latest = max($latest, $after);
+                }
+            }
+        }
+        $found = array_keys($found);
+        sort($found);
+        self::assertSame($listed, $found, 'the zones where a date happens twice');
+        self::assertLessThan('2011-01-01', $latest, 'and none after 2010');
+    }
 }
