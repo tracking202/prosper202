@@ -396,7 +396,7 @@ minutes.
   "data": {
     "base_url": "https://track.example.com/",
     "integrations": [
-      { "integration": "clickbank", "name": "ClickBank", "label": "INS URL", "url": "https://track.example.com/tracking202/static/cb202.php", "secret_stored": true, "verified": false },
+      { "integration": "clickbank", "name": "ClickBank", "label": "INS URL", "url": "https://track.example.com/tracking202/static/cb202.php", "secret_stored": true, "verified": false, "url_warning": null },
       { "integration": "jvzoo", "name": "JVZoo", "label": "Affiliate IPN URL", "url": "https://track.example.com/tracking202/static/jvzoo.php?role=affiliate", "secret_stored": true,
         "no_role_url": { "read_as": "affiliate", "vendor_no_affiliate": 0, "refused": 0, "as_affiliate": 0, "as_vendor": 0, "conflict": 0, "more": false } },
       { "integration": "jvzoo_vendor", "name": "JVZoo", "label": "Vendor JVZIPN URL", "url": "https://track.example.com/tracking202/static/jvzoo.php?role=vendor", "secret_stored": true },
@@ -417,7 +417,9 @@ when none is set, the host the request arrived at) and the install's path, as
 the API integrations page builds it for the signed-in user. `secret_stored`
 says whether the caller has stored the key each notification is checked with (null: it needs
 none); PayKickstart's `keys_stored` counts its IPN secret keys, one for each
-PayKickstart campaign. The secrets are never served — `PUT
+PayKickstart campaign. ClickBank's `url_warning` is null when its INS URL is
+`https://`, and otherwise the warning the page shows: ClickBank encrypts its
+notification but does not sign it, so the INS URL should be https. The secrets are never served — `PUT
 /users/{id}/preferences` sets them, and its `GET` answers each only as
 `{"stored": true}` or `{"stored": false}`.
 

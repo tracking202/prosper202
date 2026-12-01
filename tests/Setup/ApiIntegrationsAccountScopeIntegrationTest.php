@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\PaymentNotification\ClickBank\ClickBankCipher;
 use Prosper202\Setup\DniNetworks;
 
 /**
@@ -162,9 +163,15 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
      *
      * @param array<string, string> $get
      * @param array<string, mixed> $post a POST's fields, when it is one
+     * @param array<string, string> $server $_SERVER values laid over the runner's request
      */
-    private static function page(string $page, array $get = [], array $post = [], int $user = self::USER): string
-    {
+    private static function page(
+        string $page,
+        array $get = [],
+        array $post = [],
+        int $user = self::USER,
+        array $server = []
+    ): string {
         self::requireScratch();
         $closed = 'http://127.0.0.1:9';
         $env = [
@@ -173,6 +180,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
             'P202_TEST_GET' => (string) json_encode((object) $get),
             'P202_TEST_POST' => (string) json_encode((object) $post),
             'P202_TEST_SHOWN_SECRET' => self::SHOWN_SECRET,
+            'P202_TEST_SERVER' => (string) json_encode((object) $server),
             // A settings form posts the version of what it showed: open the page first, as a browser does.
             'P202_TEST_OPEN_FIRST' => $post === [] ? '' : (string) json_encode((object) $get),
             'https_proxy' => $closed, 'HTTPS_PROXY' => $closed, 'http_proxy' => $closed, 'HTTP_PROXY' => $closed,
@@ -217,6 +225,19 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertIsArray($row);
 
         return array_map('strval', $row);
+    }
+
+    /** LTV-05: the ClickBank card warns when the INS URL it shows is not https, and only then. */
+    public function testTheClickBankCardWarnsAboutAnInsUrlThatIsNotHttps(): void
+    {
+        $warning = htmlspecialchars(ClickBankCipher::PLAIN_URL_WARNING, ENT_QUOTES, 'UTF-8');
+        $plain = self::page(self::PAGE);
+        self::assertMatchesRegularExpression('#<pre class="p202-code__value">http://[^<]*/tracking202/static/cb202\.php</pre>#', $plain);
+        self::assertSame(1, substr_count($plain, $warning), 'shown once, on the ClickBank card');
+
+        $secure = self::page(self::PAGE, [], [], self::USER, ['HTTPS' => 'on', 'SERVER_PORT' => '443']);
+        self::assertMatchesRegularExpression('#<pre class="p202-code__value">https://[^<]*/tracking202/static/cb202\.php</pre>#', $secure);
+        self::assertStringNotContainsString($warning, $secure);
     }
 
     public function testThePageListsTheAccountsOwnNetworksAndNoKey(): void

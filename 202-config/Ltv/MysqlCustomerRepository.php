@@ -836,15 +836,14 @@ final class MysqlCustomerRepository
      * have (RESERVED_IDEMPOTENCY_PREFIXES). The external_ref alone is the
      * caller's to choose on POST /ltv/revenue, so it alone decides nothing.
      * Every reconcile reads the count here, so they cannot disagree with
-     * each other or with what applyEventToRollups() and the void wrote.
+     * each other or with what applyEventToRollups() and the void wrote. A
+     * constant, so the structural scans read the statements that embed it;
+     * OrderCountSqlTest holds its list to ORDER_EVENT_TYPES.
      */
-    public static function orderCountSql(): string
-    {
-        return "SUM(CASE WHEN event_type IN ('" . implode("','", self::ORDER_EVENT_TYPES) . "') THEN 1
+    public const ORDER_COUNT_SQL = "SUM(CASE WHEN event_type IN ('purchase','renewal','one_time') THEN 1
                          WHEN event_type = 'adjustment' AND external_ref LIKE 'void:%'
                               AND idempotency_key LIKE 'void:%' THEN -1
                          ELSE 0 END)";
-    }
 
     /**
      * Guard for CALLER-SUPPLIED idempotency keys on the public API surfaces

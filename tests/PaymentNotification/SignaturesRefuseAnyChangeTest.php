@@ -28,11 +28,7 @@ use Tests\Support\Property;
  * character of a signed value or of the signature replaced does not. A
  * signature that is absent or empty is refused by name, never compared.
  *
- * A search over generated requests, not a proof: JVZoo's cverify is 32
- * bits and Zaxaa's an MD5, so a change that keeps the signature exists and
- * is only improbable. What a signature does NOT cover (a value moved to
- * another field's name, PayKickstart's dropped "0", ClickBank's ciphertext)
- * is in documentation/invariants/ltv.md, with the scripts in tests/proofs/ltv.
+ * A search over generated requests, not a proof.
  */
 final class SignaturesRefuseAnyChangeTest extends TestCase
 {

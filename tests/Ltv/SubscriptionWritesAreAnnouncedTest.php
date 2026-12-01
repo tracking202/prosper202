@@ -29,8 +29,8 @@ final class SubscriptionWritesAreAnnouncedTest extends TestCase
         '202-config/User/UserDataPurge.php' => [1, 'the account is deleted, its webhooks with it: nobody to tell'],
         '202-config/Ltv/MysqlCustomerCrmRepository.php' => [
             1,
-            'merge() moves the source\'s subscriptions to the target: no status changes, and'
-                . ' LtvController::mergeCustomer() queues customer.updated naming merged_from',
+            'merge() moves the source\'s subscriptions to the target and queues subscription.changed (upsert) for'
+                . ' each in the merge\'s transaction',
         ],
     ];
 
@@ -69,6 +69,13 @@ final class SubscriptionWritesAreAnnouncedTest extends TestCase
             '/->enqueue\(\s*\$userId,\s*\'subscription\.changed\'/',
             self::body(self::read('202-config/Ltv/LtvMaintenance.php'), 'sweepBatch'),
             'the sweep no longer queues subscription.changed for what it writes'
+        );
+        self::assertMatchesRegularExpression(
+            '/->enqueueEach\(\$userId, \'subscription\.changed\', array_map\(\s*static fn \(int \$id\): array =>'
+                . '\s*\[\s*\'subscription_id\' => \$id, \'customer_id\' => \$terminalTarget, \'action\' => \'upsert\',\s*\],'
+                . '\s*\$moved\s*\)\);/',
+            self::body(self::read('202-config/Ltv/MysqlCustomerCrmRepository.php'), 'merge'),
+            'a customer merge no longer queues subscription.changed for each subscription it moves'
         );
     }
 

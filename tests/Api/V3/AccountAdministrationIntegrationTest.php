@@ -12,6 +12,7 @@ use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\InboundLog\Entry;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\PaymentNotification\ClickBank\ClickBankCipher;
 use Prosper202\PaymentNotification\HeldNotifications;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
@@ -461,6 +462,29 @@ final class AccountAdministrationIntegrationTest extends TestCase
             @unlink($dir . '/GeoIP2-ISP.mmdb');
             @rmdir($dir);
         }
+    }
+
+    /**
+     * LTV-05: ClickBank's INS is not authenticated beyond its encryption, so
+     * an INS URL that is not https is served with the warning the page shows.
+     */
+    public function testTheClickBankUrlCarriesAWarningWhenItIsNotHttps(): void
+    {
+        self::q("UPDATE 202_users_pref SET user_tracking_domain = '' WHERE user_id = " . self::ADMIN);
+        $root = dirname(__DIR__, 3);
+        $plain = array_column($this->admin()->integrations([
+            'HTTP_HOST' => 'track.example.com', 'SERVER_PORT' => 80, 'DOCUMENT_ROOT' => $root,
+        ])['data']['integrations'], null, 'integration');
+        self::assertSame('http://track.example.com/tracking202/static/cb202.php', $plain['clickbank']['url']);
+        self::assertSame(ClickBankCipher::PLAIN_URL_WARNING, $plain['clickbank']['url_warning']);
+        self::assertArrayNotHasKey('url_warning', $plain['paykickstart'], 'ClickBank only');
+
+        $secure = array_column($this->admin()->integrations([
+            'HTTP_HOST' => 'track.example.com', 'HTTPS' => 'on', 'SERVER_PORT' => 443, 'DOCUMENT_ROOT' => $root,
+        ])['data']['integrations'], null, 'integration');
+        self::assertSame('https://track.example.com/tracking202/static/cb202.php', $secure['clickbank']['url']);
+        self::assertArrayHasKey('url_warning', $secure['clickbank']);
+        self::assertNull($secure['clickbank']['url_warning']);
     }
 
     /**

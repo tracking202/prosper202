@@ -99,7 +99,14 @@ it up for itself, under **Account › API integrations › ClickBank**:
 3. In ClickBank, paste the page's INS URL
    (`https://<your tracking domain>/tracking202/static/cb202.php`), choose
    version 8.0, and press **Test URL**: the test marks the key Verified on the
-   page and posts to your Slack webhook, if you have one.
+   page and posts to your Slack webhook, if you have one. Use the `https://`
+   URL: the page warns when the URL it shows is `http://`.
+
+**Use an `https://` INS URL.** ClickBank encrypts each notification with
+your secret key but does not sign it, so notifications should reach the
+install only over https. Account › API integrations shows a warning on the
+ClickBank card when the INS URL it shows is `http://`; serve the install over
+https (or save your tracking domain with `https://`) and paste that URL.
 
 What each notification does, and the status ClickBank's INS log shows for it
 (ClickBank sends a notification again every four hours, five times, until it
@@ -191,9 +198,11 @@ report`) are unchanged by this: they count a conversion on its click's day.
 
 Each IPN is logged in the server's error log in one line: the outcome, the
 event, the click, the transaction and the account, never a key or the
-buyer's details. Use an `https://` IPN URL: PayKickstart's signature covers the
-values of an IPN but not which field each one is in, so whoever holds a signed
-IPN can move its values between fields.
+buyer's details.
+
+Use an `https://` IPN URL, so that a signed IPN is not readable on its way
+to the install: PayKickstart's signature covers the values of an IPN but not
+which field each one is in.
 
 For an **affiliate** promoting PayKickstart products: PayKickstart's Affiliate
 IPN cannot update conversions. It carries no click (PayKickstart allows no
@@ -267,7 +276,7 @@ is sent again every hour for 72 hours):
 | a notification with no click (no `caffitid` on the affiliate URL, a tid that is not a click id, no `subid` in `cvendthru` on the vendor URL) | nothing; the answer names the field the URL reads and the link's `?tid=[[subid]]` or `?subid=[[subid]]` that fills it | `200 no_click` |
 | a click that is not one of the account's | nothing; the answer names the field it came in | `404` |
 | a `cverify` no stored key verifies | nothing | `403` |
-| a malformed field (a `ctranstime` that is not a Unix time among them), a field JVZIPN v1 does not post, a `?role=` that is neither `affiliate` nor `vendor` | nothing | `400`, naming it |
+| a malformed field (a `ctranstime` that is not a Unix time among them), a field JVZIPN v1 does not post or one it posts missing, a value holding a `\|`, a `?role=` that is neither `affiliate` nor `vendor` | nothing; the inbound log keeps the notification and the reason | `400`, naming it |
 | a notification that arrives while the database's upgrade has not run | nothing | `503`, naming the upgrade |
 
 A few things JVZoo's documentation leaves to the receiver:
@@ -286,9 +295,12 @@ A few things JVZoo's documentation leaves to the receiver:
   Purchase Mode) is a real sale at a test price and is recorded; refund it in
   JVZoo and the refund reverses it.
 - **The signature.** `cverify` is 8 hex digits (32 bits) and covers the values
-  but not the field names, so Prosper202 takes only the fields JVZIPN v1
-  documents. Use an `https://` URL, so that no one between JVZoo and the
-  install can read a signed notification.
+  joined by `|`, but not the field names. Prosper202 takes a notification
+  only with exactly the fields JVZIPN v1 documents, every one of them present,
+  and no value holding a `|`, so that each signed value belongs to one field;
+  a buy link variable or a buyer's name holding a `|` is refused for that
+  reason. Use an `https://` URL, so that no one between JVZoo and the install
+  can read a signed notification.
 
 Each notification is logged in the server's error log in one line: the
 outcome, the type, the click, the receipt and the account, never the key or

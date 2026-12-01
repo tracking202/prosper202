@@ -168,6 +168,16 @@ scenario() { # name saved-domain expected-base why [curl header args...]
     local ins="${expect}tracking202/static/cb202.php"
     eq "$(grab "$OUT/ai.html" '<label class="form-label">INS URL</label><div class="p202-code mb-3"><pre class="p202-code__value">([^<]*)</pre>')" "$ins" "API integrations shows the ClickBank INS URL $ins"
     eq "$(python3 -c 'import json,sys; print(next(e["url"] for e in json.load(open(sys.argv[1]))["data"]["integrations"] if e["integration"] == "clickbank"))' "$OUT/ai.json")" "$ins" "as GET /system/integrations does"
+    # ClickBank's INS is encrypted, not signed: an http INS URL is warned about on both (LTV-05).
+    local warned
+    warned=$(python3 -c 'import json,sys; w=next(e for e in json.load(open(sys.argv[1]))["data"]["integrations"] if e["integration"] == "clickbank")["url_warning"]; print("none" if w is None else w[:28])' "$OUT/ai.json")
+    if [ "${expect%%://*}" = https ]; then
+        eq "$warned" "none" "an https INS URL carries no url_warning"
+        if grep -qF 'This INS URL is not https.' "$OUT/ai.html"; then bad "the page warns about an https INS URL"; else ok "and the page shows no warning"; fi
+    else
+        eq "$warned" "This INS URL is not https." "an http INS URL carries url_warning"
+        has "$OUT/ai.html" 'This INS URL is not https. ClickBank encrypts its notifications but does not sign them' "and the page shows it"
+    fi
 
     if [ -n "$CLI" ] && [ "$#" -eq 0 ]; then
         eq "$(HOME="$CLI_HOME" "$CLI" tracker get-url "$DL" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["direct_url"])')" "$dl" "p202 tracker get-url $DL answers the same link"

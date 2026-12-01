@@ -797,7 +797,8 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
         $fields = ['caffitid' => (string) $click, 'ctransaction' => 'SALE', 'ctransamount' => '47.00',
             'ctransreceipt' => 'JVZ-RECEIPT-1956', 'ctranstime' => (string) time(), 'ccustname' => 'Pat Doe',
             'ccustemail' => 'pat@example.com', 'cproditem' => '1956', 'cprodtitle' => 'Coffee subscription',
-            'cprodtype' => 'STANDARD', 'ctranspaymentmethod' => 'PYPL', 'cvendthru' => ''];
+            'cprodtype' => 'STANDARD', 'ctranspaymentmethod' => 'PYPL', 'cvendthru' => '', 'ccustcc' => 'US',
+            'ccuststate' => 'CA', 'ctransaffiliate' => '17', 'ctransvendor' => '873381', 'cupsellreceipt' => ''];
         ksort($fields, SORT_STRING);
         $fields['cverify'] = strtoupper(substr(sha1(implode('|', $fields) . '|' . self::JVZIPN_KEY), 0, 8));
         [$status, $headers, $body] = self::http('/tracking202/static/jvzoo.php', [], $fields);

@@ -16,6 +16,7 @@ use Prosper202\Database\Connection;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\GeoIp\RefreshStore;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\PaymentNotification\ClickBank\ClickBankCipher;
 use Prosper202\PaymentNotification\CurrencyMismatch;
 use Prosper202\PaymentNotification\HeldNotifications;
 use Prosper202\PaymentNotification\HeldReplay;
@@ -742,6 +743,7 @@ final class AdministrationController
                 ];
                 if ($key === 'clickbank') {
                     $entry['verified'] = (int) ($prefs['cb_verified'] ?? 0) === 1;
+                    $entry['url_warning'] = ClickBankCipher::plainUrlWarning($entry['url']);
                 }
                 if ($secret === JVZooKey::COLUMN) {
                     // The key the endpoint signs with: one it cannot use is not stored.

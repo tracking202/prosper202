@@ -40,21 +40,20 @@ use Prosper202\PaymentNotification\Verification;
  * INS, whose test is `TEST`, so that is read as one. Any other type is
  * refused by name.
  *
- * Only the fields JVZIPN v1 documents are taken. The signature joins values
- * without their names, so a field added or removed moves values between
- * names without changing it. With no field added, text moves only between
- * neighbours in name order, across a "|": a field that gains it gains the
- * "|", which none read here accepts (the receipt, the amount, the type and
- * the tid are each read to their documented shape), and the one read here
- * that can hold a "|" of its own, cvendthru, carries the buy link's
- * variables, which the buyer could have chosen anyway (CLAUDE.md #17).
+ * The signature joins the values in name order, each followed by "|", with
+ * no names, so it names one notification only when the field boundaries
+ * cannot move: a notification is taken only with exactly the fields JVZIPN
+ * v1 documents, every one of them present (an empty value is still a
+ * field), and no value holding a "|". Then the signed string splits back
+ * into one value per field (CLAUDE.md #17). Anything else is refused as
+ * malformed, naming the field, before a value is read.
  *
  * JVZIPN v2 is not taken: its cverify covers five fields, neither the
  * amount nor the tid, so anyone holding one notification could change both.
  */
 final class JVZooAdapter implements ProviderAdapter, NotesHowItReadTheRequest
 {
-    /** Every field JVZIPN v1 posts (it always sends all of them; cupsellreceipt has a value for an upsell). */
+    /** Every field JVZIPN v1 posts, each required (cupsellreceipt has a value for an upsell). */
     public const FIELDS = [
         'caffitid', 'ccustcc', 'ccustemail', 'ccustname', 'ccuststate', 'cproditem', 'cprodtitle', 'cprodtype',
         'ctransaction', 'ctransaffiliate', 'ctransamount', 'ctranspaymentmethod', 'ctransreceipt', 'ctranstime',
@@ -283,6 +282,8 @@ final class JVZooAdapter implements ProviderAdapter, NotesHowItReadTheRequest
             );
         }
 
+        self::refuseMovableBoundaries($fields);
+
         $type = self::text($fields, 'ctransaction');
         if ($type === null) {
             throw self::malformed('The notification carries no ctransaction.');
@@ -358,6 +359,39 @@ final class JVZooAdapter implements ProviderAdapter, NotesHowItReadTheRequest
             $this->clickId($fields, $type, $receipt),
             $occurredAt
         );
+    }
+
+    /**
+     * The fields the cverify covers (all but cverify) must each be present
+     * and hold no "|", or the values could be moved between names under the
+     * same signature. A list is left to text(), which refuses it by name.
+     *
+     * @param array<array-key, mixed> $fields
+     */
+    private static function refuseMovableBoundaries(array $fields): void
+    {
+        $signed = array_values(array_diff(self::FIELDS, ['cverify']));
+        $missing = array_values(array_filter(
+            $signed,
+            static fn (string $name): bool => !array_key_exists($name, $fields)
+        ));
+        if ($missing !== []) {
+            throw self::malformed(
+                'The notification carries no ' . implode(', ', $missing) . '. JVZIPN v1 posts every one of its'
+                . ' fields, and its cverify covers their values without their names, so a notification missing one'
+                . ' could be another\'s values moved between fields; nothing was recorded.'
+            );
+        }
+        foreach ($signed as $name) {
+            $value = $fields[$name];
+            if (is_string($value) && str_contains($value, '|')) {
+                throw self::malformed(
+                    $name . ' is "' . self::shown($value) . '", which holds a "|". The cverify joins the values with'
+                    . ' "|" and without their names, so a value holding one could be two fields\' values; nothing'
+                    . ' was recorded.'
+                );
+            }
+        }
     }
 
     /**

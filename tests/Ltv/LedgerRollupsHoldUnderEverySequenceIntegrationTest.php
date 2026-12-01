@@ -351,6 +351,34 @@ final class LedgerRollupsHoldUnderEverySequenceIntegrationTest extends TestCase
     {
         self::assertNotNull(self::$db);
         $db = self::$db;
+        // One write of each kind first, held to the same rules, so every kind
+        // is taken whatever the seed draws (a refund event is drawn rarely
+        // with a body it accepts).
+        $api = new LtvController($db, self::USER);
+        self::truncate();
+        $now = time();
+        foreach ([
+            ['op' => 'revenue', 'body' => ['customer_ref' => 'ann', 'event_type' => 'purchase', 'amount' => 47.5]],
+            ['op' => 'revenue', 'body' => ['customer_ref' => 'ann', 'event_type' => 'refund', 'amount' => 7]],
+            ['op' => 'revenue', 'body' => ['customer_ref' => 'ann', 'event_type' => 'chargeback', 'amount' => 1]],
+            ['op' => 'revenue', 'body' => ['customer_ref' => 'bob', 'event_type' => 'adjustment', 'amount' => 2]],
+            ['op' => 'subscription', 'body' => ['external_sub_id' => 'S1', 'customer_ref' => 'bob', 'amount' => 30,
+                'current_period_start' => $now - 86400, 'current_period_end' => $now + 86400]],
+            ['op' => 'event', 'sub' => 'S1', 'body' => ['event_type' => 'renewal', 'transaction_id' => 'T-1']],
+            ['op' => 'event', 'sub' => 'S1', 'body' => ['event_type' => 'refund', 'amount' => 9.99, 'transaction_id' => 'T-2']],
+            ['op' => 'merge', 'source' => 'bob', 'target' => 'ann'],
+            ['op' => 'event', 'sub' => 'S1', 'body' => ['event_type' => 'cancel']],
+            ['op' => 'sweep'],
+        ] as $i => $op) {
+            $kind = $op['op'] . (isset($op['body']['event_type']) ? ':' . $op['body']['event_type'] : '');
+            $taken = self::$taken[$kind] ?? 0;
+            $before = self::unstamped();
+            self::apply($api, $op);
+            self::assertSame($taken + 1, self::$taken[$kind] ?? 0, 'the directed ' . $kind . ' was taken');
+            self::assertChangedRowsAreStamped($before, 'directed step ' . $i . ' (' . $kind . ')');
+            self::assertInvariants($api, 'directed step ' . $i . ' (' . $kind . ')');
+        }
+        self::$taken = [];
         Property::forAllSequences(
             'LTV rollups, MRR, cohorts and merge pointers hold after every write',
             static function () use ($db): LtvController {
@@ -368,12 +396,8 @@ final class LedgerRollupsHoldUnderEverySequenceIntegrationTest extends TestCase
             40,
             14
         );
-        foreach ([
-            'revenue:purchase', 'revenue:refund', 'revenue:chargeback', 'revenue:adjustment', 'subscription',
-            'event:renewal', 'event:refund', 'event:cancel', 'merge', 'sweep',
-        ] as $kind) {
-            self::assertGreaterThan(0, self::$taken[$kind] ?? 0, 'the sequences took a ' . $kind);
-        }
+        // The directed steps above take every kind; the generated ones are not all refusals.
+        self::assertGreaterThan(0, array_sum(self::$taken), 'the generated sequences took no write');
     }
 
     /**
@@ -467,6 +491,92 @@ final class LedgerRollupsHoldUnderEverySequenceIntegrationTest extends TestCase
         $ledger = self::rows('SELECT SUM(amount) AS revenue FROM 202_revenue_events WHERE user_id = ' . self::USER)[0];
         self::assertSame('47.49998', $ledger['revenue']);
         self::assertSame(['total_revenue' => '47.49998', 'refunded_amount' => '0.00002'], $cache);
+    }
+
+    /**
+     * LTV-20: a merge moves the source's subscriptions to the target and
+     * announces each as subscription.changed (action upsert, the target's
+     * customer id), as an upsert that moves one does, in the merge's
+     * transaction; the target's own subscription is not announced.
+     */
+    public function testAMergeAnnouncesEachSubscriptionItMoves(): void
+    {
+        self::assertNotNull(self::$db);
+        self::truncate();
+        self::q('INSERT INTO 202_ltv_webhooks SET user_id = ' . self::USER . ", webhook_url = 'https://hooks.example/p202',"
+            . " webhook_secret = 'whsec-merge', subscribed_events = 'subscription.changed', status = 'active',"
+            . ' created_at = 1, updated_at = 1');
+        $api = new LtvController(self::$db, self::USER);
+        $ids = [];
+        foreach (['S1' => 'ann', 'S2' => 'ann', 'S3' => 'bob'] as $sub => $ref) {
+            $ids[$sub] = (int) $api->upsertSubscription(['external_sub_id' => $sub, 'customer_ref' => $ref, 'amount' => 30])['data']['subscriptionId'];
+        }
+        $customer = static fn (string $ref): int => (int) self::rows(
+            "SELECT customer_id FROM 202_customer_aliases WHERE user_id = " . self::USER . " AND alias_value = '" . $ref . "'"
+        )[0]['customer_id'];
+        [$ann, $bob] = [$customer('ann'), $customer('bob')];
+        self::q('DELETE FROM 202_ltv_webhook_deliveries');
+
+        $api->mergeCustomer($bob, ['source_customer_id' => $ann]);
+
+        $announced = [];
+        foreach (self::rows("SELECT payload FROM 202_ltv_webhook_deliveries WHERE event_name = 'subscription.changed'") as $row) {
+            $data = json_decode((string) $row['payload'], true, 16, JSON_THROW_ON_ERROR)['data'];
+            $announced[$data['subscription_id']] = [$data['customer_id'], $data['action']];
+        }
+        ksort($announced);
+        self::assertSame([$ids['S1'] => [$bob, 'upsert'], $ids['S2'] => [$bob, 'upsert']], $announced);
+        self::assertSame(
+            [['customer_id' => (string) $bob]],
+            self::rows('SELECT DISTINCT customer_id FROM 202_subscriptions')
+        );
+    }
+
+    /**
+     * LTV-13, accepted: a renewal's ledger key is `sub:<id>:<type>:key:<k>`
+     * from an idempotency_key and `sub:<id>:<type>:<t>` from a
+     * transaction_id, so the transaction id `key:abc` and the idempotency key
+     * `abc` are one key. Which comes second is refused 422 naming the field
+     * its key came from, records nothing, and the first stands; documented in
+     * documentation/api/20-ltv.md. Another subscription or event type, or an
+     * id with no such prefix, is its own key.
+     */
+    public function testATransactionIdSpelledAsAScopedIdempotencyKeyIsRefusedNotRecorded(): void
+    {
+        self::assertNotNull(self::$db);
+        self::truncate();
+        $api = new LtvController(self::$db, self::USER);
+        foreach (['S1', 'S2'] as $sub) {
+            $api->upsertSubscription(['external_sub_id' => $sub, 'customer_ref' => 'ann', 'amount' => 30]);
+        }
+        $renewals = static fn (): string => self::rows(
+            "SELECT COUNT(*) AS n FROM 202_revenue_events WHERE event_type = 'renewal'"
+        )[0]['n'];
+        $refused = static function (array $event, string $field) use ($api): string {
+            try {
+                $api->subscriptionEvent('S1', ['event_type' => 'renewal'] + $event);
+            } catch (ValidationException $e) {
+                self::assertSame(422, $e->getCode());
+                self::assertSame([$field], array_keys($e->getFieldErrors()));
+
+                return $e->getMessage();
+            }
+            self::fail('recorded: ' . json_encode($event));
+        };
+
+        $api->subscriptionEvent('S1', ['event_type' => 'renewal', 'idempotency_key' => 'abc']);
+        self::assertStringContainsString('sent "key:abc"', $refused(['transaction_id' => 'key:abc'], 'transaction_id'));
+        self::assertSame('1', $renewals());
+
+        $api->subscriptionEvent('S1', ['event_type' => 'renewal', 'transaction_id' => 'key:xyz']);
+        $refused(['idempotency_key' => 'xyz'], 'idempotency_key');
+        self::assertSame('2', $renewals());
+
+        // Not the same key: another subscription, another event type, no prefix.
+        $api->subscriptionEvent('S2', ['event_type' => 'renewal', 'transaction_id' => 'key:abc']);
+        $api->subscriptionEvent('S1', ['event_type' => 'refund', 'amount' => 1, 'transaction_id' => 'key:abc']);
+        $api->subscriptionEvent('S1', ['event_type' => 'renewal', 'transaction_id' => 'abc']);
+        self::assertSame('4', $renewals());
     }
 
     /** A renewal's period ends after the renewal, as an upsert's period ends after it starts. */

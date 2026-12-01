@@ -33,7 +33,7 @@ use Prosper202\Database\Connection;
  *   MysqlCustomerRepository::applyEventToRollups():
  *     total_revenue   = SUM(amount) over all events (voids/refunds negative)
  *     refunded_amount = SUM(-amount) over refund/chargeback events
- *     order_count     = MysqlCustomerRepository::orderCountSql(): orders less
+ *     order_count     = MysqlCustomerRepository::ORDER_COUNT_SQL: orders less
  *                       this install's voids of orders
  *     mrr / active_subscription_count = the subscriptions with status active
  * - TRANSITIONS: each account's next-offer transition counts rebuilt from the
@@ -496,7 +496,7 @@ final class LtvMaintenance
                 SELECT customer_id,
                        SUM(amount) AS revenue,
                        SUM(CASE WHEN event_type IN ('refund','chargeback') THEN -amount ELSE 0 END) AS refunded,
-                       " . MysqlCustomerRepository::orderCountSql() . " AS orders
+                       " . MysqlCustomerRepository::ORDER_COUNT_SQL . " AS orders
                 FROM 202_revenue_events
                 WHERE user_id = ? AND customer_id IN ({$in})
                 GROUP BY customer_id

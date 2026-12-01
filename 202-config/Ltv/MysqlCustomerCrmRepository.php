@@ -315,13 +315,30 @@ final class MysqlCustomerCrmRepository
                 }
                 $this->conn->executeUpdate($stmt);
             }
-            // A subscription that changes owner changed: stamped, as an upsert
-            // that moves one stamps it.
+            // A subscription that changes owner changed: stamped, and announced
+            // as subscription.changed in this transaction, as an upsert that
+            // moves one is (action upsert) and as the sweep announces what it
+            // writes (CLAUDE.md #25). The rows are locked as the UPDATE would.
+            $stmt = $this->conn->prepareWrite(
+                'SELECT subscription_id FROM 202_subscriptions WHERE customer_id = ? AND user_id = ?
+                 ORDER BY subscription_id FOR UPDATE'
+            );
+            $this->conn->bind($stmt, 'ii', [$sourceId, $userId]);
+            $moved = array_map(
+                static fn (array $row): int => (int) $row['subscription_id'],
+                $this->conn->fetchAll($stmt)
+            );
             $stmt = $this->conn->prepareWrite(
                 'UPDATE 202_subscriptions SET customer_id = ?, updated_at = ? WHERE customer_id = ? AND user_id = ?'
             );
             $this->conn->bind($stmt, 'iiii', [$terminalTarget, $now, $sourceId, $userId]);
             $this->conn->executeUpdate($stmt);
+            (new MysqlWebhookRepository($this->conn))->enqueueEach($userId, 'subscription.changed', array_map(
+                static fn (int $id): array => [
+                    'subscription_id' => $id, 'customer_id' => $terminalTarget, 'action' => 'upsert',
+                ],
+                $moved
+            ));
 
             // 202_offer_recommendations also carries customer_id but cannot use
             // the plain repoint above: it has UNIQUE (user_id, customer_id,
@@ -537,7 +554,7 @@ final class MysqlCustomerCrmRepository
     /**
      * Recompute one customer's cached rollups from the ledger and
      * subscriptions (same definitions as the ltv_maintenance sweep; the
-     * order count is MysqlCustomerRepository::orderCountSql()).
+     * order count is MysqlCustomerRepository::ORDER_COUNT_SQL).
      */
     public function reconcileCustomer(int $userId, int $customerId, int $now): void
     {
@@ -547,7 +564,7 @@ final class MysqlCustomerCrmRepository
                 SELECT customer_id,
                     SUM(amount) AS revenue,
                     SUM(CASE WHEN event_type IN ('refund','chargeback') THEN -amount ELSE 0 END) AS refunded,
-                    " . MysqlCustomerRepository::orderCountSql() . " AS orders
+                    " . MysqlCustomerRepository::ORDER_COUNT_SQL . " AS orders
                 FROM 202_revenue_events WHERE customer_id = ? GROUP BY customer_id
              ) e ON e.customer_id = c.customer_id
              LEFT JOIN (

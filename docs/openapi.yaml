@@ -1103,6 +1103,14 @@ paths:
                             verified:
                               type: boolean
                               description: ClickBank only
+                            url_warning:
+                              type: string
+                              nullable: true
+                              description: >-
+                                ClickBank only. Null when the INS URL is https; otherwise
+                                the warning Account › API integrations shows: ClickBank
+                                encrypts its notification but does not sign it, so the INS
+                                URL should be https.
                             secret_set_at:
                               type: integer
                               nullable: true
@@ -14005,7 +14013,7 @@ paths:
                   minimum: 0
                   maximum: 4294967295
                   description: A renewal's new paid-through time; left out, one billing period past the later of the
-                    old period end and occurred_at.
+                    old period end and occurred_at. At or before occurred_at is a 422 naming current_period_end.
                 idempotency_key:
                   type: string
                   description: Makes a retried renewal or refund a replay (`changed` false). Another amount,
@@ -14015,7 +14023,8 @@ paths:
                   type: string
                   maxLength: 255
                   description: The billing system's charge id; without an idempotency_key it makes a retry a replay,
-                    and another amount, occurred_at or currency under it is a 422 naming transaction_id.
+                    and another amount, occurred_at or currency under it is a 422 naming transaction_id. One spelled
+                    key:<k> shares its key with the idempotency_key <k>, and whichever arrives second is a 422.
               required:
               - event_type
               additionalProperties: false

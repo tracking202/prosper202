@@ -14,10 +14,24 @@ namespace Prosper202\PaymentNotification\ClickBank;
  * cb202.php decrypted with AES-128-CBC until 1.9.79, which reads only the
  * first 16 bytes of that key: no notification encrypted as ClickBank's
  * sample decrypts it ever decrypted there.
+ *
+ * ClickBank encrypts the notification and does not sign it, so the INS URL
+ * should be https: the URL the operator is shown carries a warning when it
+ * is not (plainUrlWarning()).
  */
 final class ClickBankCipher
 {
     public const CIPHER = 'AES-256-CBC';
+
+    public const PLAIN_URL_WARNING = 'This INS URL is not https. ClickBank encrypts its notifications but does not'
+        . ' sign them, so they should reach this install only over https. Serve this install over https and paste'
+        . ' the https:// INS URL into ClickBank.';
+
+    /** The warning for an INS URL handed to the operator, or null when it is https. */
+    public static function plainUrlWarning(string $url): ?string
+    {
+        return str_starts_with(strtolower($url), 'https://') ? null : self::PLAIN_URL_WARNING;
+    }
 
     private function __construct()
     {

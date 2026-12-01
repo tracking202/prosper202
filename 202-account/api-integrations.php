@@ -12,6 +12,7 @@
 
 declare(strict_types=1);
 
+use Prosper202\PaymentNotification\ClickBank\ClickBankCipher;
 use Prosper202\PaymentNotification\JVZoo\JVZooKey;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
@@ -1434,6 +1435,9 @@ template_top('API Integrations');
 					<?php } else { ?>
 						<?php if ($integration['endpoint'] !== null) {
 							echo $endpoint($integration['endpoint'][0], $integration['endpoint'][1]);
+							$plainInsUrl = $isClickbank
+								? ClickBankCipher::plainUrlWarning($integration['endpoint'][1]) : null;
+							echo $plainInsUrl !== null ? p202_flash('warn', $plainInsUrl) : '';
 						} ?>
 						<p class="mb-3"><span class="text-secondary"><?php echo $e($integration['label']); ?>:</span>
 							<span data-saved-secret><?php echo $e($savedHint); ?></span></p>

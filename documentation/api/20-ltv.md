@@ -207,7 +207,9 @@ p202 ltv revenue record --customer-id 42 --amount 49 --event-type refund --idemp
 `POST /ltv/subscriptions` creates or updates a subscription keyed by
 `external_sub_id`, your billing system's id; sending it again updates it
 (and may move it to another customer). MRR is `amount` normalized to a month
-(a trial carries none).
+(a trial carries none): a `day` or `week` interval is counted in days and
+divided by 30.4375, the days of the average month, so 7 days and 1 week have
+one MRR; a `year` is 12 months.
 
 | Field | |
 |---|---|
@@ -222,7 +224,8 @@ p202 ltv revenue record --customer-id 42 --amount 49 --event-type refund --idemp
 `POST /ltv/subscriptions/{external_sub_id}/events` records what happened to
 it: `event_type` `renewal` (adds a renewal to the ledger — `amount`, or the
 subscription's own — extends the paid-through period to
-`current_period_end`, which must be after the renewal's `occurred_at`, or
+`current_period_end`, which must be after the renewal's `occurred_at` (at or
+before it is a `422` naming `current_period_end`), or
 one interval on, and reactivates it), `refund`
 (negative revenue) or `cancel` (no money moves). `transaction_id` or
 `idempotency_key` makes a retried renewal or refund a replay, answered with
@@ -231,7 +234,13 @@ one interval on, and reactivates it), `refund`
 `occurred_at` or `currency`, or another `transaction_id` under an
 `idempotency_key`, is a `422` naming the field the key came from, and
 records nothing. Left out, the amount, time and currency are not compared
-(they mean the subscription's amount, now and the account's currency). An
+(they mean the subscription's amount, now and the account's currency). The
+two kinds of key share one space on a subscription and event type: a
+`transaction_id` spelled `key:<k>` is the key the `idempotency_key` `<k>`
+makes (and `keyh:` or `txnh:` followed by 64 hex digits the key of a key or
+id too long to store whole). Whichever of the two arrives second is a `422`
+naming its field and records nothing; send such a transaction id under an
+`idempotency_key` of your own. An
 unknown subscription is a `404`. Percent-encode an id that holds a
 character a path escapes.
 
@@ -489,7 +498,10 @@ and their counts) and `inbound_log_kept_per_account`. See [Money-loss
 alerts](../features/money-loss-alerts.md).
 
 `subscription.changed` carries `{subscription_id, customer_id, action}`:
-`upsert`, `renewal`, `cancel` or `refund` for a write through the API, and
+`upsert`, `renewal`, `cancel` or `refund` for a write through the API,
+`upsert` for each subscription a customer merge moves to the surviving
+customer (whose id it carries; the merge itself is `customer.updated` with
+`merged_from`), and
 `upsert` (to `past_due`) or `cancel` when the hourly sweep moves a
 subscription that stopped renewing, a trial no first charge reached, or a
 pause past its end (see [When a subscription stops

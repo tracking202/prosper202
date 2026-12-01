@@ -206,6 +206,35 @@ final class JVZooIpnIntegrationTest extends TestCase
         self::assertSame($status, Response::status($outcome->kind));
     }
 
+    /**
+     * LTV-03: a notification missing fields the cverify covers is refused 400
+     * naming them, records nothing, and the inbound log keeps it on the
+     * account with the reason.
+     */
+    public function testASignedSaleWithItsValuesMovedAlongIsRefusedAndLogged(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $sale = JVZooAdapterTest::signed(self::fields(), self::KEY);
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver($sale));
+
+        $moved = $sale;
+        unset($moved['ctranspaymentmethod'], $moved['ctranstime']);
+        $moved['ctransreceipt'] = $sale['ctranspaymentmethod'];
+        $moved['ctransvendor'] = $sale['ctransreceipt'];
+        $moved['cupsellreceipt'] = $sale['ctranstime'];
+        $moved['cvendthru'] = $sale['ctransvendor'] . '|' . $sale['cupsellreceipt'] . '|' . $sale['cvendthru'];
+        $outcome = $this->deliver($moved);
+
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $outcome);
+        self::assertStringStartsWith('The notification carries no ctranspaymentmethod, ctranstime.', $outcome->message);
+        self::assertSame([self::RECEIPT], array_column(self::conversions(), 'transaction_id'));
+        $rows = (new \Prosper202\InboundLog\InboundLog(self::requireScratch()))
+            ->list(self::ACCOUNT, false, ['endpoint' => 'jvzoo', 'outcome' => 'malformed']);
+        self::assertCount(1, $rows);
+        self::assertSame(400, $rows[0]['http_status']);
+        self::assertSame($outcome->message, $rows[0]['reason']);
+    }
+
     public function testAnAffiliatesSaleIsRecordedOnTheTidsClickUnderItsReceiptAtItsAmount(): void
     {
         $outcome = $this->post(self::fields(['cvendthru' => 'subid=' . self::SECOND_CLICK]), self::KEY);

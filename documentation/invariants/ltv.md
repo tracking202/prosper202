@@ -8,12 +8,10 @@ verdicts are the words of the brief that asked for this: `PROVED-EXHAUSTIVE`
 (generated cases, no counterexample: not a proof), `COUNTEREXAMPLE`,
 `ALREADY-HELD`.
 
-How to run what is named here. A test:
+How to run what is named here:
 `php phpunit-9.phar --configuration phpunit.ci.xml --no-coverage <file>`, and
 for a file in the group `integration` add `--group integration` and point
-`P202_TEST_DB_*` at a scratch database. A script under `tests/proofs/ltv/`:
-`php <script>`; each exits 1 while its counterexample stands. CI runs the
-tests. CI does not run the scripts.
+`P202_TEST_DB_*` at a scratch database. CI runs the tests.
 
 ## Summary
 
@@ -21,9 +19,9 @@ tests. CI does not run the scripts.
 | --- | --- | --- |
 | LTV-01 | A JVZoo, PayKickstart or Zaxaa notification verifies under its secret, and with one character of a signed value, of the signature or of the secret replaced it does not | TESTED |
 | LTV-02 | A Shopify webhook verifies for its body, and for no body or signature one byte away | TESTED |
-| LTV-03 | A JVZIPN's cverify names one notification | COUNTEREXAMPLE, not fixed |
-| LTV-04 | A PayKickstart hash names one notification | COUNTEREXAMPLE, documented in the code, cannot be fixed here |
-| LTV-05 | A ClickBank notification with any bit changed is refused | COUNTEREXAMPLE, cannot be fixed here |
+| LTV-03 | A JVZIPN's cverify names one notification | COUNTEREXAMPLE, fixed; now PROVED-ARGUMENT |
+| LTV-04 | A PayKickstart hash names one notification | ACCEPTED |
+| LTV-05 | A ClickBank notification with any bit changed is refused | ACCEPTED; an http INS URL is warned about |
 | LTV-06 | An absent or empty signature is refused as unverified, never compared | PROVED-EXHAUSTIVE |
 | LTV-07 | A signature a receiver computes is compared only in constant time | PROVED-EXHAUSTIVE |
 | LTV-08 | An amount is read exactly or refused | PROVED-EXHAUSTIVE |
@@ -31,14 +29,14 @@ tests. CI does not run the scripts.
 | LTV-10 | The same notification delivered twice changes nothing the second time | ALREADY-HELD |
 | LTV-11 | A Zaxaa payment re-aimed at another click, or with digits moved between its receipt and amount, is refused | ALREADY-HELD |
 | LTV-12 | Two different held notifications, or two different bodies, never share a dedupe key | PROVED-EXHAUSTIVE |
-| LTV-13 | A subscription event's ledger key names one (field, value) | COUNTEREXAMPLE, not fixed |
+| LTV-13 | A subscription event's ledger key names one (field, value) | COUNTEREXAMPLE, ACCEPTED: the 422 documented and pinned |
 | LTV-14 | A customer's cached rollups are the ledger's sums, and the reconcile agrees with the ingest path | COUNTEREXAMPLE (two), fixed |
 | LTV-15 | A merged customer holds nothing, nothing names it, its pointer ends at a customer that is not merged, and the account's revenue is unchanged by the merge | TESTED |
 | LTV-16 | The account's MRR is one number however it is asked | TESTED |
 | LTV-17 | A cohort's months sum to its total, and the cohorts to the summary | PROVED-ARGUMENT |
 | LTV-18 | A subscription's period ends after it starts | COUNTEREXAMPLE, fixed |
 | LTV-19 | A second sweep at the same time moves nothing | TESTED |
-| LTV-20 | A customer or subscription row that changed has its updated_at written | COUNTEREXAMPLE, fixed |
+| LTV-20 | A customer or subscription row that changed has its updated_at written, and a moved subscription is announced | COUNTEREXAMPLE (two), fixed |
 | LTV-21 | One billing period has one MRR however it is written | COUNTEREXAMPLE, fixed |
 | LTV-22 | The next period boundary is after the one it advances | PROVED-EXHAUSTIVE |
 | LTV-23 | The ledger and the identity graph read a customer id alike, and two ids never share a canonical form | PROVED-EXHAUSTIVE |
@@ -48,7 +46,8 @@ tests. CI does not run the scripts.
 | LTV-27 | An alias names one customer of an account, whatever the collation folds | ALREADY-HELD |
 
 Seven proved exhaustively, two by argument, six tested, four already held,
-eight counterexamples (four fixed here, four left for a decision).
+six counterexamples (five fixed, LTV-03 now proved by argument; LTV-13
+accepted), two accepted (LTV-04, LTV-05).
 
 ## Payment notifications
 
@@ -62,8 +61,7 @@ names none. Relied on at `JVZooAdapter.php:215`, `PayKickstartAdapter.php:137`,
 
 `tests/PaymentNotification/SignaturesRefuseAnyChangeTest.php`,
 `testASignedFormVerifiesAndAnyChangedCharacterDoesNot`: 300 generated forms
-for each provider. Not a proof and cannot be one: JVZoo's cverify is 32 bits
-and Zaxaa's an MD5. What the signatures do not cover is LTV-03 and LTV-04.
+for each provider. Not a proof.
 
 ### LTV-02 A Shopify webhook verifies for its body only: TESTED
 
@@ -73,103 +71,48 @@ byte of the body or one character of the signature changed. The header is
 trimmed before it is compared, so white space around a signature is not a
 change.
 
-### LTV-03 A JVZIPN's cverify names one notification: COUNTEREXAMPLE, not fixed
+### LTV-03 A JVZIPN's cverify names one notification: COUNTEREXAMPLE, fixed; PROVED-ARGUMENT
 
-Required: two requests that verify under one cverify read as the same
-notification. The class comment of `JVZooAdapter` claims it ("With no field
-added, text moves only between neighbours … a field that gains it gains the
-'|', which none read here accepts").
+Required: two requests that verify under one cverify and are both taken are
+the same notification. Relied on by `JVZooAdapter::parse()`.
 
-Input, executed: a signed sale (`ctranspaymentmethod=PYPL`,
-`ctransreceipt=5CA16795AA047184W`, `ctranstime=1700000000`,
-`ctransvendor=873381`, empty `cupsellreceipt` and `cvendthru`). Drop
-`ctranspaymentmethod` and `ctranstime`, and set `ctransreceipt=PYPL`,
-`ctransvendor=5CA16795AA047184W`, `cupsellreceipt=1700000000`,
-`cvendthru=873381||`. The hashed message is the same bytes. A second form
-keeps all but `cupsellreceipt`: `ctranspaymentmethod=PYPL|5CA16795AA047184W`,
-`ctransreceipt=1700000000`, `ctranstime=873381`.
+Fixed in 1.9.81: `parse()` refuses, before it reads a value, a notification
+missing any of the 17 fields the cverify covers (every field of
+`JVZooAdapter::FIELDS` but `cverify`) and one whose value in any of them
+holds a "|"; both are `400 malformed` naming the field, kept in the inbound
+log with the reason. The field list is the one the repository transcribes
+from JVZoo's table of post parameters
+(`JVZooAdapterTest::testEveryFieldTheArticleListsIsKnownAndNoOther`); no
+vendor document is in the tree and JVZoo's site was not fetched, so that
+JVZoo always posts all 17 is that table's claim, not observed here.
 
-```
-$ php tests/proofs/ltv/jvzoo_resegmentation.php
-as JVZoo sent it   message 23159c04…  verified yes  read as: sale of transaction 5CA16795AA047184W at 47.00 on click 42
-two fields dropped message 23159c04…  verified yes  read as: sale of transaction PYPL at 47.00 on click 42
-one field dropped  message 23159c04…  verified yes  read as: sale of transaction 1700000000 at 47.00 on click 42
-COUNTEREXAMPLE: one cverify, more than one transaction id.
-```
+The argument. The cverify is over `v1|v2|…|v17|` in field-name order
+(`JVZooSignature::message()`, `JVZooSignatureTest`). Premises: (1) the field
+set is exactly the 17 names: no other is taken
+(`testAFieldTheNotificationNeedsIsReadExactlyOrRefusedByName`) and none is
+missing (`testEveryFieldTheCverifyCoversIsPresentAndHoldsNoSeparator`, each
+removed, for four types and both roles); (2) no value holds "|" (same test).
+Then the string has exactly 17 "|" and the i-th value is the text between
+the (i-1)-th and the i-th, so the string determines every value.
+`JVZooIpnIntegrationTest::testASignedSaleWithItsValuesMovedAlongIsRefusedAndLogged`
+holds it through the receiver and the database; it and the adapter test
+failed on the code before the fix.
 
-Through `Receiver` and a real database (a method added to
-`JVZooIpnIntegrationTest` for the run and removed after it):
+### LTV-04 A PayKickstart hash names one notification: ACCEPTED
 
-```
-ORIGINAL: recorded | Recorded transaction 5CA16795AA047184W on click 99050101 at 47.00.
-FORGED:   recorded | Recorded transaction PYPL on click 99050101 at 47.00.
-  row: click 99050101 transaction 5CA16795AA047184W payout 47.00000
-  row: click 99050101 transaction PYPL payout 47.00000
-```
+Not closable by a receiver: it is PayKickstart's signing scheme. What an
+operator needs (an `https://` IPN URL) is in the PayKickstart section of
+`documentation/tutorials-and-guides/09-3rd-party-integrations.md`.
 
-Why: the adapter refuses a field JVZIPN v1 does not post but not a
-notification missing one it does, and `ctranspaymentmethod`, `ctransvendor`,
-`cupsellreceipt` and `ctransaffiliate` are read to no shape, so they absorb a
-"|" or a neighbour's value while `ctransreceipt` takes a value of its own
-shape.
+### LTV-05 A changed ClickBank notification is refused: ACCEPTED
 
-Reach: the public JVZIPN URL, by anyone holding one signed notification (the
-path between JVZoo and an http URL, a log, a forwarded request). Cost: money
-counted twice, a sale recorded again on the same click at the same amount
-under another transaction id, at least twice more per notification held
-(the two forms above).
-
-Not fixed. A complete fix requires every documented field to be present and
-refuses "|" in the four unread fields; then, with no "|" in a value, the
-segmentation is unique. Requiring presence would refuse every real
-notification if JVZoo omits a field this code believes it always sends, which
-only a live JVZoo account can show. The owner decides.
-
-### LTV-04 A PayKickstart hash names one notification: COUNTEREXAMPLE, documented
-
-`PayKickstartSignature`'s header says the hash covers the values and not
-their names, and that no receiver can close it. The adapter cannot refuse
-unknown fields (PayKickstart posts every `custom_` variable of the checkout
-link). Executed:
-
-```
-$ php tests/proofs/ltv/paykickstart_values_move.php
-as PayKickstart sent it    verified yes  read as: sale of PK-TXN-1 at 47 on click 42
-values under other names   verified yes  read as: sale of PK-TXN-1 at 9.99 on click 7
-```
-
-Reach and cost as LTV-03, and worse: the amount and the click both move, to
-any other signed value of the right shape that sorts before them. What the
-processor then does with it was not executed here. No fix here. The existing
-advice stands: the IPN URL is https.
-
-### LTV-05 A changed ClickBank notification is refused: COUNTEREXAMPLE, cannot be fixed here
-
-Required: a notification with any bit of its ciphertext or IV changed does
-not verify. ClickBank's INS authenticates only by decrypting (AES-256-CBC, no
-MAC) into JSON that names a `transactionType`, and `ClickBankCipher::decrypt()`
-reads the noise a changed block leaves leniently
-(`JSON_INVALID_UTF8_SUBSTITUTE`), so a changed bit that only renames a key is
-an order with that field absent.
-
-```
-$ php tests/proofs/ltv/clickbank_ciphertext_malleability.php
-as ClickBank sent it:  refund of CWOGBZLN by 7.00, dated 2023-10-05T19:47:51+00:00
-6272 single-bit changes of the ciphertext or IV; 272 still read as a verified notification:
-   157  refund of CWOGBZLN by 7.00, dated 2023-10-05T19:47:51+00:00   (unchanged reading)
-   110  refund of CWOGBZLN by 7.00, dated on arrival   <-- a different reading
-     5  refund of CWOGBZLN by the whole sale, dated 2023-10-05T19:47:51+00:00   <-- a different reading
-```
-
-Reach: the public INS URL, by whoever holds one ciphertext. Cost: a partial
-refund recorded as a refund of the whole sale (an absent amount means all of
-it), and a sale or refund dated when it arrived. The receipt and the click
-were not changed by any single bit in this order; a chosen change needs the
-block before the target to fall inside one string, which depends on the
-order ClickBank writes the fields in. This is the provider's scheme and no
-receiver can close it. Decision for the owner: say so in `ClickBankCipher`'s
-comment and on the integration's page (the INS URL must be https), as
-PayKickstart's is said.
+Not closable by a receiver: ClickBank's INS is encrypted and not signed. An
+INS URL that is not https carries `ClickBankCipher::PLAIN_URL_WARNING` on
+Account › API integrations and as `url_warning` on `GET /system/integrations`
+(`AccountAdministrationIntegrationTest::testTheClickBankUrlCarriesAWarningWhenItIsNotHttps`,
+`ApiIntegrationsAccountScopeIntegrationTest::testTheClickBankCardWarnsAboutAnInsUrlThatIsNotHttps`,
+`tests/live/https-links.sh`); the ClickBank section of the user
+documentation says to use https.
 
 ### LTV-06 An absent or empty signature is refused by name: PROVED-EXHAUSTIVE
 
@@ -244,7 +187,7 @@ to one list.
 
 ## The ledger
 
-### LTV-13 A subscription event's key names one (field, value): COUNTEREXAMPLE, not fixed
+### LTV-13 A subscription event's key names one (field, value): COUNTEREXAMPLE, ACCEPTED
 
 `MysqlSubscriptionRepository::recordEvent()` keys a renewal or refund
 `sub:<id>:<type>:key:<idempotency_key>` or `sub:<id>:<type>:<transaction_id>`
@@ -252,12 +195,10 @@ to one list.
 `key:abc` and the idempotency key `abc` are one key; so are `keyh:<sha256>`
 and `txnh:<sha256>` against a long key or id.
 
-```
-$ php tests/proofs/ltv/subscription_key_collision.php
-renewal with idempotency_key "abc": event 1
-renewal with transaction_id "key:abc": refused: This transaction_id already recorded event 1 on this subscription for a different request (transaction_id recorded none, sent "key:abc"). …
-renewals in the ledger: 1 (two different payments were sent)
-```
+A renewal with `idempotency_key` `abc`, then one with `transaction_id`
+`key:abc`: the second is refused (`This transaction_id already recorded event
+1 on this subscription for a different request (transaction_id recorded none,
+sent "key:abc")`), and the ledger holds one renewal for two payments.
 
 Reach: `POST /ltv/subscriptions/{id}/events`, by the account's own billing
 system. Cost: a renewal that is another payment is refused 422 and cannot be
@@ -265,10 +206,14 @@ recorded under its own transaction id. Nothing is dropped unseen, since
 `RevenueReplay` compares the transaction id. It needs a transaction id that
 starts `key:`, `keyh:` or `txnh:`.
 
-Not fixed: writing the transaction-id key another way (`…:txn:<id>`) makes
-every renewal already stored under the old key unfindable by its retry, which
-would then be recorded twice. That is a stored-key migration, the owner's to
-choose.
+Accepted: the 422 stays. Rewriting the transaction-id key (`…:txn:<id>`)
+would make every renewal stored under the old key unfindable by its retry.
+`LedgerRollupsHoldUnderEverySequenceIntegrationTest::testATransactionIdSpelledAsAScopedIdempotencyKeyIsRefusedNotRecorded`
+pins it in both orders (the second is a 422 naming its own field, nothing is
+recorded) and that another subscription, another event type or an id without
+the prefix is its own key. `documentation/api/20-ltv.md` and the OpenAPI
+description of `transaction_id` say it, with the way out (send such an id
+under an idempotency key of one's own).
 
 ### LTV-14 The rollups are the ledger's sums: COUNTEREXAMPLE (two), fixed
 
@@ -288,7 +233,7 @@ whose `external_ref` starts `void:` (the collation folds case) as this
 install's void of an order, and `external_ref` is the caller's. Cost: a wrong
 order count, AOV and repeat rate, appearing a day after the write. Fixed: a
 void is the event that also carries the reserved idempotency key
-(`MysqlCustomerRepository::orderCountSql()`, the one place every reconcile
+(`MysqlCustomerRepository::ORDER_COUNT_SQL`, the one place every reconcile
 reads the count). Both directions are held:
 `testACallersExternalRefIsNotAVoid` and
 `testADeletedConversionsVoidStillTakesItsOrderOff`.
@@ -350,9 +295,11 @@ current_period_start`; the renewal did not. Input: a renewal with
 starts now and ends 50,000 seconds earlier, and the next hourly sweep marks
 the subscription that was just paid for `past_due`. Reach: `POST
 /ltv/subscriptions/{id}/events`. Fixed: refused 422 naming
-`current_period_end`; documented in `documentation/api/20-ltv.md`.
-`testARenewalCannotEndItsPeriodBeforeItStarts`, and the sequence test asserts
-it of every row.
+`current_period_end`; documented in `documentation/api/20-ltv.md` and the
+OpenAPI description of `current_period_end`.
+`testARenewalCannotEndItsPeriodBeforeItStarts` refuses an end before and one
+equal to `occurred_at` (seen failing with `<` planted for `<=`), and the
+sequence test asserts it of every row.
 
 ### LTV-19 A second sweep moves nothing: TESTED
 
@@ -373,9 +320,13 @@ changed. Fixed in `merge()`. For `202_customers` the static half is
 
 The fix made that statement visible to `SubscriptionWritesAreAnnouncedTest`,
 which could not see it while its table name was built at run time: a merge
-moves subscriptions and queues `customer.updated`, not
-`subscription.changed`. It is listed there as it is; whether a moved
-subscription should be announced is the owner's.
+moved subscriptions and queued only `customer.updated`, and the page's merge
+(`tracking202/ajax/ltv_customer.php`) queued nothing. Fixed: `merge()` locks
+the source's subscriptions, moves them, and queues `subscription.changed`
+(action `upsert`, the surviving customer's id) for each in its own
+transaction, as the sweep does, so both callers announce it.
+`testAMergeAnnouncesEachSubscriptionItMoves` (seen failing before), and
+`SubscriptionWritesAreAnnouncedTest` lists the merge as an announcing writer.
 
 ### LTV-21 One period, one MRR: COUNTEREXAMPLE, fixed
 
@@ -385,8 +336,9 @@ were constants rounded to seven decimals. Cost: an MRR off in the fifth
 significant digit. Fixed: whole days are counted, then divided by 30.4375.
 `tests/Ltv/SubscriptionPeriodsAndMrrTest.php`: for 14 amounts and 6 counts,
 n weeks equal 7n days and n years equal 12n months, a month's amount is its
-own MRR, and MRR never falls as the amount rises. A stored subscription
-keeps its MRR until it is next written.
+own MRR, and MRR never falls as the amount rises (seen failing with the old
+rounded constants planted). The rule is in `documentation/api/20-ltv.md`. A
+stored subscription keeps its MRR until it is next written.
 
 ### LTV-22 The next boundary is later: PROVED-EXHAUSTIVE
 
@@ -415,8 +367,7 @@ signed; false with a byte of the body, a character of the id or of the
 signature, or the time changed, and with no signature; a secret's library
 form yields the same key. 300 generated messages.
 `SignaturesRefuseAnyChangeTest::testAnOutboundWebhookVerifiesAndAnyChangeDoesNot`.
-The older `X-P202-Signature` covers the body alone, with no time, so a
-receiver checking only it accepts a replay; it is sent through 1.9.82.
+The older `X-P202-Signature` is sent through 1.9.82.
 
 ### LTV-25 What is signed names one message: PROVED-ARGUMENT
 
@@ -440,14 +391,10 @@ uniq_user_idempotency (user_id, idempotency_key)`, the key
 the SHA-256 of the canonical value's bytes, so the collation cannot fold two
 values together; `LtvDatabaseIntegrationTest::testAliasTypesNormalizeOnEveryResolutionPath`.
 
-## Decisions for the owner
+## Decisions taken
 
-1. LTV-03: require every JVZIPN v1 field and refuse "|" in the four unread
-   ones, or accept the risk as PayKickstart's is accepted and correct the
-   class comment.
-2. LTV-05: say in the ClickBank integration that the notification is not
-   authenticated beyond its encryption and the URL must be https.
-3. LTV-13: migrate the transaction-id key of subscription events to a form
-   that cannot collide, or leave the refusal.
-4. LTV-20: whether a merge announces `subscription.changed` for the
-   subscriptions it moves.
+1. LTV-03: fixed (every field required, "|" refused).
+2. LTV-04, LTV-05: accepted; the operator documentation says to use https.
+   LTV-13: accepted, the 422 documented and pinned.
+3. LTV-20: a merge announces `subscription.changed` for each subscription it
+   moves.

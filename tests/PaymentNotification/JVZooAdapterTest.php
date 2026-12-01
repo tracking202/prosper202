@@ -220,7 +220,6 @@ final class JVZooAdapterTest extends TestCase
     {
         return [
             'an affiliate sale with no tid' => [['caffitid' => ''], JVZooRole::AFFILIATE, 'carries no caffitid'],
-            'no tid field at all' => [['caffitid' => null], JVZooRole::AFFILIATE, 'carries no caffitid'],
             'a vendor sale with no variables' => [
                 ['cvendthru' => ''],
                 JVZooRole::VENDOR,
@@ -417,7 +416,23 @@ final class JVZooAdapterTest extends TestCase
                 $moved(['cprodtype'], ['ctransaction' => 'STANDARD|SALE']),
                 OutcomeKind::MALFORMED,
             ],
-            'the next value moved into the tid' => [$moved(['ccustcc'], ['caffitid' => '|US']), OutcomeKind::NO_CLICK],
+            'the next value moved into the tid' => [$moved(['ccustcc'], ['caffitid' => '|US']), OutcomeKind::MALFORMED],
+            // LTV-03: fields missing under the same cverify.
+            'two fields dropped, the receipt another value' => [
+                $moved(['ctranspaymentmethod', 'ctranstime'], [
+                    'ctransreceipt' => 'PYPL', 'ctransvendor' => '5CA16795AA047184W', 'cupsellreceipt' => '1700000000',
+                    'cvendthru' => '873381||',
+                ]),
+                OutcomeKind::MALFORMED,
+            ],
+            // LTV-03: one field missing, another holding a "|".
+            'one unread field dropped, the receipt the time' => [
+                $moved(['cupsellreceipt'], [
+                    'ctranspaymentmethod' => 'PYPL|5CA16795AA047184W', 'ctransreceipt' => '1700000000',
+                    'ctranstime' => '873381', 'ctransvendor' => '',
+                ]),
+                OutcomeKind::MALFORMED,
+            ],
         ];
         foreach ($variants as $name => [$fields, $kind]) {
             self::assertSame(
@@ -429,6 +444,45 @@ final class JVZooAdapterTest extends TestCase
             $refusal = self::refusal(static fn () => $adapter->parse(self::request($fields)));
             self::assertSame($kind, $refusal->outcome->kind, $name);
         }
+    }
+
+    /**
+     * LTV-03: the cverify names one notification only when every field it
+     * covers is there and no value holds its separator. Each field missing,
+     * and each holding a "|", is refused by name, whatever the type and role.
+     */
+    public function testEveryFieldTheCverifyCoversIsPresentAndHoldsNoSeparator(): void
+    {
+        $signed = array_values(array_diff(JVZooAdapter::FIELDS, ['cverify']));
+        self::assertCount(17, $signed);
+        foreach ([JVZooRole::AFFILIATE, JVZooRole::VENDOR] as $role) {
+            foreach (['SALE', 'RFND', 'TEST', 'CANCEL-REBILL'] as $type) {
+                $sale = self::sale(['ctransaction' => $type, 'cvendthru' => 'subid=42']);
+                self::assertNotNull((new JVZooAdapter($role))->parse(self::request($sale)), $type);
+                foreach ($signed as $name) {
+                    $without = array_diff_key($sale, [$name => 1]);
+                    $refusal = self::refusal(static fn () => (new JVZooAdapter($role))->parse(self::request($without)));
+                    self::assertSame(OutcomeKind::MALFORMED, $refusal->outcome->kind, $name . ' missing');
+                    self::assertStringStartsWith(
+                        'The notification carries no ' . $name . '. JVZIPN v1 posts every one of its fields',
+                        $refusal->outcome->message
+                    );
+
+                    foreach (['|', 'a|', '|a', 'a||b'] as $value) {
+                        $piped = [$name => $value] + $sale;
+                        $refusal = self::refusal(static fn () => (new JVZooAdapter($role))->parse(self::request($piped)));
+                        self::assertSame(OutcomeKind::MALFORMED, $refusal->outcome->kind, $name . ' ' . $value);
+                        self::assertStringStartsWith(
+                            $name . ' is "' . $value . '", which holds a "|".',
+                            $refusal->outcome->message
+                        );
+                    }
+                }
+            }
+        }
+        // Empty is a value, not an absence: the sale with empty unread fields is read.
+        $empty = self::sale(['cupsellreceipt' => '', 'ctranspaymentmethod' => '', 'ctransvendor' => '', 'ccustname' => '']);
+        self::assertSame('5CA16795AA047184W', (new JVZooAdapter(JVZooRole::AFFILIATE))->parse(self::request($empty))->transactionId);
     }
 
     /**
