@@ -10,7 +10,10 @@ use PHPUnit\Framework\TestCase;
  * The 1.9.80 -> 1.9.81 rung widens the nine unix-time columns that were
  * signed INT to the signed BIGINT the installer now declares
  * (documentation/invariants/time.md, TIME-15; the reconciler retypes no
- * column, so _upgrade_unix_time_columns_wide() does). Afterwards each table
+ * column, so _upgrade_unix_time_columns_wide() does), and turns the
+ * messaging tables' four TIMESTAMP columns into BIGINT unix seconds, each
+ * value the instant it held whatever the connection's zone, a zero value 0
+ * and NULL NULL (TIME-21, _upgrade_messaging_times_unix()). Afterwards each table
  * is the fresh install's, every stored value is as it was (the INT range's
  * ends and a conversion logged before its click included), a second after
  * 2038-01-19 03:14:07 UTC is stored under a strict mode, and a second run
@@ -38,6 +41,21 @@ final class UnixTimeColumnsUpgradeIntegrationTest extends TestCase
         '202_auth_keys' => ["`expires` int(11) NOT NULL"],
         '202_api_keys' => ["`created_at` int(10) NOT NULL"],
         '202_forecast_events' => ["`created_at` int(11) NOT NULL", "`updated_at` int(11) NOT NULL"],
+        '202_messaging_sync' => ["`last_sync` timestamp NULL DEFAULT NULL", "`last_success` timestamp NULL DEFAULT NULL"],
+        '202_messaging_events' => ["`occurred_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP"],
+        '202_messaging_attributes' => ["`updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"],
+    ];
+
+    /**
+     * What the messaging rows hold, as the instants the TIMESTAMPs were
+     * written as under a session zone of -07:00: New York's two 01:30 of
+     * 2026-11-01 (05:30Z and 06:30Z), the last second a TIMESTAMP holds, the
+     * first after 1970, a zero value and NULL.
+     */
+    private const MESSAGING = [
+        'sync' => [['990915', '1793514600', null], ['990916', '0', '2147483647']],
+        'events' => [['tf15-a', '1793511000'], ['tf15-b', '0']],
+        'attributes' => [['990915', '1']],
     ];
 
     /** @var list<string>|null 202_version as this class found it, put back after */
@@ -90,6 +108,9 @@ final class UnixTimeColumnsUpgradeIntegrationTest extends TestCase
         self::q("DELETE FROM 202_auth_keys WHERE user_id = $u");
         self::q("DELETE FROM 202_api_keys WHERE user_id = $u");
         self::q("DELETE FROM 202_forecast_events WHERE user_id = $u");
+        self::q("DELETE FROM 202_messaging_sync WHERE user_id IN ($u, 990916)");
+        self::q("DELETE FROM 202_messaging_events WHERE user_id = $u");
+        self::q("DELETE FROM 202_messaging_attributes WHERE user_id = $u");
     }
 
     /** The seven tables as the installer makes them, whatever a run before left. */
@@ -180,6 +201,43 @@ final class UnixTimeColumnsUpgradeIntegrationTest extends TestCase
         self::q("INSERT INTO 202_cronjobs SET cronjob_type = 'tf15b', cronjob_time = 0");
         self::q("INSERT INTO 202_sessions SET session_id = 'tf15-1', session_data = '', expires = 2147483647");
         self::q("INSERT INTO 202_sessions SET session_id = 'tf15-2', session_data = '', expires = 0");
+
+        // The messaging rows, written as text under -07:00 with the empty
+        // sql_mode a zero date needs.
+        self::q("SET SESSION sql_mode='', time_zone='-07:00'");
+        try {
+            self::q("INSERT INTO 202_messaging_sync SET user_id = $u, last_sync = '2026-10-31 23:30:00', last_success = NULL");
+            self::q("INSERT INTO 202_messaging_sync SET user_id = 990916, last_sync = '0000-00-00 00:00:00', last_success = '2038-01-18 20:14:07'");
+            self::q("INSERT INTO 202_messaging_events SET user_id = $u, event_name = 'tf15', client_token = 'tf15-a', occurred_at = '2026-10-31 22:30:00'");
+            self::q("INSERT INTO 202_messaging_events SET user_id = $u, event_name = 'tf15', client_token = 'tf15-b', occurred_at = '0000-00-00 00:00:00'");
+            self::q("INSERT INTO 202_messaging_attributes SET user_id = $u, data = '{}', updated_at = '1969-12-31 17:00:01'");
+        } finally {
+            self::q("SET SESSION time_zone = 'SYSTEM'");
+            self::q(self::$strict);
+        }
+    }
+
+    /**
+     * The messaging times, as the instants they hold: read with
+     * UNIX_TIMESTAMP() while TIMESTAMP, as they are once BIGINT.
+     *
+     * @return array<string, list<list<string|null>>>
+     */
+    private static function messagingInstants(bool $timestamp): array
+    {
+        $u = self::USER;
+        $at = static fn (string $c): string => $timestamp ? "UNIX_TIMESTAMP($c)" : $c;
+        $rows = static fn (string $sql): array => array_map(
+            static fn (array $r): array => array_map(static fn ($v): ?string => $v === null ? null : (string) $v, $r),
+            self::$db->query($sql)->fetch_all(MYSQLI_NUM)
+        );
+
+        return [
+            'sync' => $rows('SELECT user_id, ' . $at('last_sync') . ', ' . $at('last_success')
+                . " FROM 202_messaging_sync WHERE user_id IN ($u, 990916) ORDER BY user_id"),
+            'events' => $rows('SELECT client_token, ' . $at('occurred_at') . " FROM 202_messaging_events WHERE user_id = $u ORDER BY client_token"),
+            'attributes' => $rows('SELECT user_id, ' . $at('updated_at') . " FROM 202_messaging_attributes WHERE user_id = $u"),
+        ];
     }
 
     /** @return array<string, list<list<string>>> */
@@ -203,6 +261,7 @@ final class UnixTimeColumnsUpgradeIntegrationTest extends TestCase
         self::seed();
         $before = self::stored_values();
         self::assertSame('-500', $before['conversion_logs'][2][3], 'a conversion before its click subtracts signed');
+        self::assertSame(self::MESSAGING, self::messagingInstants(true), 'the TIMESTAMPs hold the instants written');
         self::stored('1.9.80');
 
         [$out, $err] = self::upgrade();
@@ -214,6 +273,7 @@ final class UnixTimeColumnsUpgradeIntegrationTest extends TestCase
             self::assertSame(self::$fresh[$table], self::shape($table), "the upgraded $table is the installed one");
         }
         self::assertSame($before, self::stored_values(), 'every value is kept, and conv_time - click_time is still signed');
+        self::assertSame(self::MESSAGING, self::messagingInstants(false), 'each messaging time is the instant it held, 0000-00-00 is 0, NULL is NULL');
 
         // A second past the signed INT's end, under the strict mode a MySQL 8 server runs.
         $u = self::USER;
@@ -234,6 +294,41 @@ final class UnixTimeColumnsUpgradeIntegrationTest extends TestCase
             self::assertSame(self::$fresh[$table], self::shape($table));
         }
         self::assertSame($after, self::stored_values());
+        self::assertSame(self::MESSAGING, self::messagingInstants(false));
+    }
+
+    /**
+     * The conversion reads the instant, not the text: run on a connection
+     * in +05:30, where the TIMESTAMPs read as other wall clocks, it stores
+     * the same seconds. A run stopped after it made its copy column is
+     * finished by the next.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testTheMessagingTimesAreTheSameInstantsOnAnyConnectionAndAfterAnInterruptedRun(): void
+    {
+        self::narrow();
+        self::seed();
+        self::q("ALTER TABLE 202_messaging_sync ADD COLUMN `last_sync_p202_unix` bigint(20) DEFAULT NULL AFTER `last_sync`");
+        self::q("UPDATE 202_messaging_sync SET last_sync_p202_unix = 12345");
+        require_once dirname(__DIR__, 2) . '/202-config/functions-upgrade.php';
+        $GLOBALS['db'] = self::$db;
+        $log = sys_get_temp_dir() . '/p202-tf15-' . getmypid() . '.log';
+        ini_set('error_log', $log);
+        self::q("SET SESSION time_zone = '+05:30'");
+        try {
+            $converted = _upgrade_messaging_times_unix();
+        } finally {
+            self::q("SET SESSION time_zone = 'SYSTEM'");
+        }
+        $logged = (string) @file_get_contents($log);
+        @unlink($log);
+        self::assertTrue($converted, $logged);
+        self::assertSame(self::MESSAGING, self::messagingInstants(false));
+        foreach (['202_messaging_sync', '202_messaging_events', '202_messaging_attributes'] as $table) {
+            self::assertSame(self::$fresh[$table], self::shape($table), "$table is the installed one");
+        }
     }
 
     /** A column that is not an integer is not the step's to retype: it says so and the version stays. */

@@ -113,7 +113,8 @@ final class ApiUsage
             }
             $service = new MessagingService($db, $userId, []);
             $meta = ['client' => $client];
-            if (!$service->hasEventSince('api_used', date('Y-m-d 00:00:00'), $meta)) {
+            // Today in PHP's zone, the day dayKey() names.
+            if (!$service->hasEventSince('api_used', \Prosper202\Report\LocalDay::startOf(time(), date_default_timezone_get()), $meta)) {
                 $service->recordEvent('api_used', $meta, 'analytics');
             }
             if ($apcu) {

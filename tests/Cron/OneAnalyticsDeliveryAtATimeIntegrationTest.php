@@ -120,7 +120,7 @@ final class OneAnalyticsDeliveryAtATimeIntegrationTest extends TestCase
         foreach (self::TOKENS as $token) {
             self::row('202_messaging_events', [
                 'user_id' => self::USER, 'event_name' => 'event_' . $token, 'client_token' => $token,
-                'delivery_status' => 'pending',
+                'delivery_status' => 'pending', 'occurred_at' => time(),
             ]);
         }
         self::assertFalse(CronLock::isHeld(self::lockPath()), 'no delivery is running when the test starts');

@@ -116,8 +116,8 @@ final class CoreTables
             TableRegistry::MESSAGING_SYNC,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::MESSAGING_SYNC . "` (
                 `user_id` mediumint(8) unsigned NOT NULL,
-                `last_sync` timestamp NULL DEFAULT NULL,
-                `last_success` timestamp NULL DEFAULT NULL,
+                `last_sync` bigint(20) DEFAULT NULL,
+                `last_success` bigint(20) DEFAULT NULL,
                 `sync_cursor` varchar(100) DEFAULT NULL,
                 `error_count` int(11) NOT NULL DEFAULT '0',
                 `last_error` text,
@@ -137,7 +137,7 @@ final class CoreTables
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `event_name` varchar(255) NOT NULL,
                 `metadata` json DEFAULT NULL,
-                `occurred_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `occurred_at` bigint(20) NOT NULL,
                 `client_token` varchar(64) NOT NULL,
                 `tier` enum('essential','analytics') NOT NULL DEFAULT 'analytics',
                 `delivery_status` enum('pending','sent','failed','withheld') NOT NULL DEFAULT 'pending',
@@ -158,7 +158,7 @@ final class CoreTables
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `data` json DEFAULT NULL,
                 `dirty` tinyint(1) NOT NULL DEFAULT '0',
-                `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                `updated_at` bigint(20) NOT NULL DEFAULT '0',
                 `withheld` tinyint(1) NOT NULL DEFAULT '0',
                 `consent_version` bigint unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`user_id`)

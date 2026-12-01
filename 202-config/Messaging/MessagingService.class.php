@@ -543,12 +543,8 @@ class MessagingService
         if ($row === null || $row['last_sync'] === null) {
             return 0;
         }
-        $last = strtotime((string) $row['last_sync']);
-        if ($last === false) {
-            return 0;
-        }
 
-        return max(0, $throttle - (time() - $last));
+        return max(0, $throttle - (time() - (int) $row['last_sync']));
     }
 
     // ---------------------------------------------------------------------
@@ -597,7 +593,7 @@ class MessagingService
             throw new \RuntimeException('MessagingService: failed to encode attributes: ' . json_last_error_msg());
         }
 
-        $now  = date('Y-m-d H:i:s');
+        $now  = time();
         $version = $this->captureFence['version'];
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_messaging_attributes (user_id, data, dirty, updated_at, consent_version)
@@ -605,7 +601,7 @@ class MessagingService
              ON DUPLICATE KEY UPDATE data = VALUES(data), dirty = 1, updated_at = VALUES(updated_at),
                                      consent_version = VALUES(consent_version), withheld = 0'
         );
-        $this->conn->bind($stmt, 'issiii', [$this->userId, $json, $now, $version, $version, $this->userId]);
+        $this->conn->bind($stmt, 'isiiii', [$this->userId, $json, $now, $version, $version, $this->userId]);
         $this->conn->executeUpdate($stmt);
 
         // Keep the in-memory identity fresh for a sync later this request.
@@ -645,7 +641,7 @@ class MessagingService
         }
 
         $token = $this->generateToken();
-        $now   = date('Y-m-d H:i:s');
+        $now   = time();
         $version = $this->captureFence['version'] ?? 0;
         $stmt  = $this->conn->prepareWrite(
             "INSERT INTO 202_messaging_events
@@ -653,7 +649,7 @@ class MessagingService
              SELECT ?, ?, ?, ?, ?, 'pending', ?, ? FROM DUAL
               WHERE ? = 'essential' OR " . self::NOT_REVOKED_SINCE
         );
-        $this->conn->bind($stmt, 'isssssisii', [$this->userId, $name, $metaJson, $now, $token, $tier, $version, $tier, $version, $this->userId]);
+        $this->conn->bind($stmt, 'ississisii', [$this->userId, $name, $metaJson, $now, $token, $tier, $version, $tier, $version, $this->userId]);
         $this->conn->executeUpdate($stmt);
     }
 
@@ -698,7 +694,8 @@ class MessagingService
                 '_consent_version' => (int) $row['consent_version'],
                 'name'             => (string) $row['event_name'],
                 'metadata'         => $metadata,
-                'occurred_at'      => (string) $row['occurred_at'],
+                // Unix seconds stored; the portal is sent the UTC wall clock.
+                'occurred_at'      => gmdate('Y-m-d H:i:s', (int) $row['occurred_at']),
                 'client_token'     => (string) $row['client_token'],
                 'tier'             => (string) $row['tier'],
             ];
@@ -799,12 +796,12 @@ class MessagingService
     }
 
     /**
-     * Whether this event was recorded at or after $since (Y-m-d H:i:s), with
+     * Whether this event was recorded at or after $since (unix seconds), with
      * exactly this metadata when given.
      *
      * @param array<string,mixed>|null $metadata
      */
-    public function hasEventSince(string $name, string $since, ?array $metadata = null): bool
+    public function hasEventSince(string $name, int $since, ?array $metadata = null): bool
     {
         // Metadata is compared in PHP, decoded, so no JSON cast is involved. A
         // failed read is not "already recorded": it is logged and answers false.
@@ -812,7 +809,7 @@ class MessagingService
             $stmt = $this->conn->prepareRead(
                 'SELECT metadata FROM 202_messaging_events WHERE user_id = ? AND event_name = ? AND occurred_at >= ?'
             );
-            $this->conn->bind($stmt, 'iss', [$this->userId, $name, $since]);
+            $this->conn->bind($stmt, 'isi', [$this->userId, $name, $since]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 if ($metadata === null) {
                     return true;
@@ -951,24 +948,24 @@ class MessagingService
 
     private function markSyncStart(): void
     {
-        $now  = date('Y-m-d H:i:s');
+        $now  = time();
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_messaging_sync (user_id, last_sync) VALUES (?, ?)
              ON DUPLICATE KEY UPDATE last_sync = VALUES(last_sync)'
         );
-        $this->conn->bind($stmt, 'is', [$this->userId, $now]);
+        $this->conn->bind($stmt, 'ii', [$this->userId, $now]);
         $this->conn->executeUpdate($stmt);
     }
 
     private function recordSyncSuccess(): void
     {
-        $now  = date('Y-m-d H:i:s');
+        $now  = time();
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_messaging_sync (user_id, last_sync, last_success, error_count, last_error)
              VALUES (?, ?, ?, 0, NULL)
              ON DUPLICATE KEY UPDATE last_success = VALUES(last_success), error_count = 0, last_error = NULL'
         );
-        $this->conn->bind($stmt, 'iss', [$this->userId, $now, $now]);
+        $this->conn->bind($stmt, 'iii', [$this->userId, $now, $now]);
         $this->conn->executeUpdate($stmt);
     }
 

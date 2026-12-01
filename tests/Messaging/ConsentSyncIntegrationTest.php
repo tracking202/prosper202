@@ -273,8 +273,8 @@ final class ConsentSyncIntegrationTest extends TestCase
             'a held user\'s analytics capture is refused where it is written');
         // Rows left from before (an older version wrote them unchecked): the
         // transport boundary is the defense.
-        $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, tier) VALUES ("
-            . self::USER_ID . ", 'page_viewed', 'held-row', 'analytics')"));
+        $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, tier, occurred_at) VALUES ("
+            . self::USER_ID . ", 'page_viewed', 'held-row', 'analytics', " . time() . ")"));
         $this->assertTrue($db->query("INSERT INTO 202_messaging_attributes (user_id, data, dirty, consent_version) VALUES ("
             . self::USER_ID . ", '{\"clicks_30d\":9}', 1, 99)"));
 
@@ -519,8 +519,8 @@ final class ConsentSyncIntegrationTest extends TestCase
     {
         $db = self::$db;
         $this->assertTrue($db->query("UPDATE 202_users_pref SET email_marketing_consent = 'denied' WHERE user_id = " . self::USER_ID));
-        $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, tier) VALUES ("
-            . self::USER_ID . ", 'queued', 't1', 'essential')"));
+        $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, tier, occurred_at) VALUES ("
+            . self::USER_ID . ", 'queued', 't1', 'essential', " . time() . ")"));
         foreach ([
             'ALTER TABLE 202_users_pref DROP COLUMN consent_version, DROP COLUMN consent_acked_version, DROP COLUMN analytics_revoked_version',
             'ALTER TABLE 202_messaging_events DROP COLUMN consent_version',
@@ -545,8 +545,8 @@ final class ConsentSyncIntegrationTest extends TestCase
     {
         $db = self::$db;
         $this->assertTrue(ConsentPolicy::rememberGeo($db, self::USER_ID, false));
-        $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, tier, delivery_status) VALUES ("
-            . self::USER_ID . ", 'before_consent', 'w1', 'analytics', 'withheld')"));
+        $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, tier, delivery_status, occurred_at) VALUES ("
+            . self::USER_ID . ", 'before_consent', 'w1', 'analytics', 'withheld', " . time() . ")"));
         $this->assertTrue($db->query("INSERT INTO 202_messaging_attributes (user_id, data, withheld) VALUES ("
             . self::USER_ID . ", '{}', 1)"));
         $this->assertSame([], MessagingService::usersWithPendingDelivery($db), 'withheld rows wait for nothing');

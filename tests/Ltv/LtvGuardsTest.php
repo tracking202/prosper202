@@ -212,9 +212,40 @@ final class LtvGuardsTest extends TestCase
 
     public function testAdvancePeriodUsesCalendarMonths(): void
     {
-        $jan31 = (int) mktime(0, 0, 0, 1, 15, 2026);
-        $advanced = MysqlSubscriptionRepository::advancePeriod($jan31, 'month', 1);
+        $jan15 = (int) mktime(0, 0, 0, 1, 15, 2026);
+        $advanced = MysqlSubscriptionRepository::advancePeriod($jan15, 'month', 1, date_default_timezone_get());
         self::assertSame((int) mktime(0, 0, 0, 2, 15, 2026), $advanced);
+    }
+
+    /**
+     * A period advances on the account's wall clock whatever PHP's default
+     * zone is: the API never sets it, so it is the server's php.ini
+     * (documentation/invariants/time.md, TIME-22).
+     */
+    public function testAdvancePeriodStepsInTheAccountsZoneNotPhpsDefault(): void
+    {
+        $before = date_default_timezone_get();
+        $ny = new \DateTimeZone('America/New_York');
+        $at = static fn (string $local, \DateTimeZone $z): int => (new \DateTimeImmutable($local, $z))->getTimestamp();
+        try {
+            foreach (['America/New_York', 'Pacific/Auckland', 'Asia/Kolkata', 'UTC'] as $phpZone) {
+                date_default_timezone_set($phpZone);
+                // 2026-03-08: New York's clocks go forward; UTC's do not.
+                $t = $at('2026-03-08 00:00:00', new \DateTimeZone('UTC'));
+                self::assertSame(86400, MysqlSubscriptionRepository::advancePeriod($t, 'day', 1, 'UTC') - $t, "php.ini $phpZone, account UTC");
+                $t = $at('2026-03-08 00:00:00', $ny);
+                self::assertSame(82800, MysqlSubscriptionRepository::advancePeriod($t, 'day', 1, 'America/New_York') - $t, "php.ini $phpZone, account New York");
+                // Three months local, across the change, land on local midnight.
+                $t = $at('2026-01-15 00:00:00', $ny);
+                self::assertSame($at('2026-04-15 00:00:00', $ny), MysqlSubscriptionRepository::advancePeriod($t, 'month', 3, 'America/New_York'), "php.ini $phpZone");
+                $t = $at('2026-01-31 00:00:00', new \DateTimeZone('Asia/Kolkata'));
+                self::assertSame($at('2026-03-03 00:00:00', new \DateTimeZone('Asia/Kolkata')), MysqlSubscriptionRepository::advancePeriod($t, 'month', 1, 'Asia/Kolkata'), "php.ini $phpZone");
+                self::assertSame($at('2027-01-31 00:00:00', new \DateTimeZone('Asia/Kolkata')), MysqlSubscriptionRepository::advancePeriod($t, 'year', 1, 'Asia/Kolkata'));
+                self::assertSame($t + 14 * 86400, MysqlSubscriptionRepository::advancePeriod($t, 'week', 2, 'Asia/Kolkata'));
+            }
+        } finally {
+            date_default_timezone_set($before);
+        }
     }
 
     public function testWebhookGuardRejectsNonHttpsAndPrivateAddresses(): void

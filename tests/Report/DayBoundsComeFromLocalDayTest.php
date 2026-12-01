@@ -33,7 +33,6 @@ final class DayBoundsComeFromLocalDayTest extends TestCase
     /** file => why its wall-clock literal is not a day's bound */
     private const ALLOWED = [
         '202-config/Report/LocalTime.php' => "the DATETIME the SQL counts seconds from, read in no zone",
-        '202-config/Messaging/ApiUsage.class.php' => "a DATETIME string compared with a stored one, in PHP's zone on both sides; once a day, nothing is counted from it",
         '202-account/administration.php' => 'a formatted time compared with 00:00:00 to choose a label',
     ];
 

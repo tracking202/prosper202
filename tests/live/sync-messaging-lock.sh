@@ -135,8 +135,8 @@ wait_asked() { # $1 = how many requests, within five seconds
 seed() {
     : > "$STUB/requests.log"
     Q "DELETE FROM 202_messaging_events; DELETE FROM 202_messaging_attributes; DELETE FROM 202_messaging_sync;
-       INSERT INTO 202_messaging_events (user_id, event_name, client_token, delivery_status)
-       VALUES ($USER_ID, 'live_one', 'sml-one', 'pending'), ($USER_ID, 'live_two', 'sml-two', 'pending')"
+       INSERT INTO 202_messaging_events (user_id, event_name, client_token, delivery_status, occurred_at)
+       VALUES ($USER_ID, 'live_one', 'sml-one', 'pending', UNIX_TIMESTAMP()), ($USER_ID, 'live_two', 'sml-two', 'pending', UNIX_TIMESTAMP())"
 }
 events()  { Q "SELECT GROUP_CONCAT(CONCAT(delivery_status, '/', sync_attempts) ORDER BY id) FROM 202_messaging_events"; }
 tokens()  { "$PHP" -r 'foreach (file($argv[1]) as $l) { $b = json_decode(json_decode($l, true)["body"], true); echo implode(",", array_column($b["events"] ?? [], "client_token")), ";"; }' "$STUB/requests.log"; }

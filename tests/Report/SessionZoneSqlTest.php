@@ -38,8 +38,8 @@ use Tests\Support\SourceScan;
  *
  * What this cannot see: a TIMESTAMP column is converted through the
  * connection's zone on every read and write, so DATE(created_at) over one
- * reads the zone without naming a function here — the messaging tables have
- * TIMESTAMP columns, and their readers do their date work in PHP. SQL that
+ * reads the zone without naming a function here (the schema has no
+ * TIMESTAMP column since 1.9.81: UnixTimeColumnsOutlast2038Test). SQL that
  * reaches MySQL through anything but a PHP string (a .sql file, a stored
  * routine) is not read. testTheScanSeesEverySpelling plants each spelling
  * the scan claims.
@@ -68,6 +68,12 @@ final class SessionZoneSqlTest extends TestCase
             // to the pre-login page's token checks for an upgrade from a
             // release this old.
             'FROM_UNIXTIME()' => 'an editable default on the pre-1.9.3 upgrade form',
+        ],
+        '202-config/functions-upgrade.php' => [
+            // _upgrade_messaging_times_unix(): UNIX_TIMESTAMP() of a TIMESTAMP
+            // column answers the instant it stores, on every connection
+            // (UnixTimeColumnsUpgradeIntegrationTest runs it under two zones).
+            'UNIX_TIMESTAMP(x)' => 'of a TIMESTAMP column, which is its stored instant',
         ],
     ];
 

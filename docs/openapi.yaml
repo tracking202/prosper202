@@ -13933,6 +13933,10 @@ paths:
                   type: integer
                   minimum: 0
                   maximum: 4294967295
+                  description: >-
+                    Left out, one billing period past current_period_start, counted in calendar
+                    days, weeks, months or years on the account's time zone (a month from
+                    15 January 00:00 there is 15 February 00:00 there).
                 grace_days:
                   type: integer
                   minimum: 0
@@ -14008,7 +14012,7 @@ paths:
                   minimum: 0
                   maximum: 4294967295
                   description: A renewal's new paid-through time; left out, one billing period past the later of the
-                    old period end and occurred_at.
+                    old period end and occurred_at, counted in calendar units on the account's time zone.
                 idempotency_key:
                   type: string
                   description: Makes a retried renewal or refund a replay (`changed` false). Another amount,

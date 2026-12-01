@@ -317,8 +317,8 @@ final class MessagingServiceIntegrationTest extends TestCase
             (new \MessagingService($db, 3, []))->recordEvent('deactivated_user_event');
             (new \MessagingService($db, 4, []))->recordEvent('deleted_user_event');
             // User 2 has only a delivered event; user 8 one out of attempts.
-            $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, delivery_status) VALUES (2, 'old', 't2', 'sent')"));
-            $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, delivery_status, sync_attempts) VALUES (8, 'poison', 't8', 'pending', 5)"));
+            $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, delivery_status, occurred_at) VALUES (2, 'old', 't2', 'sent', " . time() . ")"));
+            $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, delivery_status, sync_attempts, occurred_at) VALUES (8, 'poison', 't8', 'pending', 5, " . time() . ")"));
 
             $this->assertSame([1, 6], \MessagingService::usersWithPendingDelivery($db));
             $this->assertSame(

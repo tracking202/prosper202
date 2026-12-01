@@ -123,7 +123,7 @@ final class OfferProfile
             $row = self::one($conn,
                 "SELECT COUNT(*) c FROM `202_messaging_events`
                   WHERE user_id = ? AND event_name = 'login' AND tier = 'essential' AND occurred_at >= ?",
-                'is', [$userId, date('Y-m-d H:i:s', $since)]);
+                'ii', [$userId, $since]);
             if ($row !== null) {
                 $out['login_cadence'] = self::loginCadence((int) ($row['c'] ?? 0));
             }

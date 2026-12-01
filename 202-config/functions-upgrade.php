@@ -1489,6 +1489,96 @@ if (!function_exists('_upgrade_unix_time_columns_wide')) {
     }
 }
 
+if (!function_exists('_upgrade_messaging_times_unix')) {
+    /**
+     * The messaging tables' four TIMESTAMP columns as the BIGINT unix seconds
+     * the installer declares, for the 1.9.81 rung (documentation/invariants/
+     * time.md, TIME-21): a TIMESTAMP ends at 2038-01-19 03:14:07 UTC.
+     *
+     * A TIMESTAMP holds an instant and is converted through the connection's
+     * zone only when read as text, so each value is copied with
+     * UNIX_TIMESTAMP() of the column, which answers the stored instant on
+     * every connection: NULL stays NULL and a zero value (0000-00-00) is 0.
+     * MODIFY would read the text and keep the digits as a number. The copy
+     * goes into a column beside it that then takes the name, in one ALTER
+     * with any key over the column (a dropped column leaves its keys short);
+     * a copy column a run left behind is dropped and made again. A failed
+     * read is not "already converted" (CLAUDE.md #11).
+     */
+    function _upgrade_messaging_times_unix(): bool
+    {
+        $tables = [
+            '202_messaging_sync' => [\Prosper202\Database\Tables\CoreTables::messagingSync(), ['last_sync', 'last_success']],
+            '202_messaging_events' => [\Prosper202\Database\Tables\CoreTables::messagingEvents(), ['occurred_at']],
+            '202_messaging_attributes' => [\Prosper202\Database\Tables\CoreTables::messagingAttributes(), ['updated_at']],
+        ];
+        $in = "('" . implode("','", array_keys($tables)) . "')";
+        $read = _upgrade_query('SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS'
+            . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN $in");
+        $keys = _upgrade_query('SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME FROM information_schema.STATISTICS'
+            . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN $in");
+        if (!$read instanceof \mysqli_result || !$keys instanceof \mysqli_result) {
+            _upgrade_note('could not read the messaging tables\' time columns to convert; the step will retry.');
+
+            return false;
+        }
+        $live = [];
+        while (is_array($row = $read->fetch_assoc())) {
+            $live[strtolower((string) $row['TABLE_NAME']) . '.' . strtolower((string) $row['COLUMN_NAME'])]
+                = strtolower((string) $row['DATA_TYPE']);
+        }
+        $read->free();
+        $keyed = [];
+        while (is_array($row = $keys->fetch_assoc())) {
+            $keyed[strtolower((string) $row['TABLE_NAME']) . '.' . strtolower((string) $row['COLUMN_NAME'])][] = (string) $row['INDEX_NAME'];
+        }
+        $keys->free();
+
+        $ok = true;
+        foreach ($tables as $table => [$definition, $columns]) {
+            $ddl = \Prosper202\Database\SchemaReconciler::requiredColumns($definition);
+            $declaredKeys = \Prosper202\Database\SchemaReconciler::requiredIndexes($definition);
+            foreach ($columns as $column) {
+                $copy = $column . '_p202_unix';
+                $type = $live[$table . '.' . $column] ?? null;
+                if ($type === 'bigint' && !isset($live[$table . '.' . $copy])) {
+                    continue;
+                }
+                if ($type !== 'timestamp') {
+                    _upgrade_note($table . '.' . $column . ' is ' . ($type === null ? 'missing' : '"' . $type . '"')
+                        . ', not a TIMESTAMP this step converts; the step will retry.');
+                    $ok = false;
+                    continue;
+                }
+                if (isset($live[$table . '.' . $copy])
+                    && _upgrade_query("ALTER TABLE `$table` DROP COLUMN `$copy`") === false) {
+                    _upgrade_note("failed to drop $table.$copy, left by an earlier run; the step will retry.");
+                    $ok = false;
+                    continue;
+                }
+                $swap = [];
+                $readd = [];
+                foreach (array_unique($keyed[$table . '.' . $column] ?? []) as $index) {
+                    $swap[] = "DROP KEY `$index`";
+                    if (isset($declaredKeys[$index])) {
+                        $readd[] = 'ADD ' . $declaredKeys[$index];
+                    }
+                }
+                $swap[] = "DROP COLUMN `$column`";
+                $swap[] = "CHANGE COLUMN `$copy` " . $ddl[$column];
+                if (_upgrade_query("ALTER TABLE `$table` ADD COLUMN `$copy` bigint(20) DEFAULT NULL AFTER `$column`") === false
+                    || _upgrade_query("UPDATE `$table` SET `$copy` = UNIX_TIMESTAMP(`$column`)") === false
+                    || _upgrade_query("ALTER TABLE `$table` " . implode(', ', [...$swap, ...$readd])) === false) {
+                    _upgrade_note("failed to convert $table.$column to unix seconds; the step will retry.");
+                    $ok = false;
+                }
+            }
+        }
+
+        return $ok;
+    }
+}
+
 if (!function_exists('_upgrade_measurement_tables')) {
     /**
      * Create the measurement tables — the app registry and the Apple
@@ -5865,7 +5955,10 @@ class UPGRADE
             // The nine unix-time columns that were signed INT, BIGINT as
             // installed, so they outlast 2038-01-19 (TIME-15).
             $wide_ok = _upgrade_unix_time_columns_wide();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $wide_ok;
+            // The messaging tables' TIMESTAMP columns as unix seconds, each
+            // value the same instant (TIME-21).
+            $messaging_ok = _upgrade_messaging_times_unix();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $wide_ok && $messaging_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5910,7 +6003,7 @@ class UPGRADE
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
                     . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
-                    . ' each account could credit not granted, or a unix-time column not widened; leaving version'
+                    . ' each account could credit not granted, or a unix-time column not widened or converted; leaving version'
                     . ' at 1.9.80 so the next run retries.');
             }
         }

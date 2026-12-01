@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Database\Connection;
+use Prosper202\Report\AccountZone;
 use RuntimeException;
 
 /**
@@ -87,7 +88,8 @@ final class MysqlSubscriptionRepository
         $now = time();
         $startedAt = (int) ($payload['started_at'] ?? $now);
         $periodStart = (int) ($payload['current_period_start'] ?? $startedAt);
-        $periodEnd = (int) ($payload['current_period_end'] ?? self::advancePeriod($periodStart, $interval, $intervalCount));
+        $periodEnd = (int) ($payload['current_period_end']
+            ?? self::advancePeriod($periodStart, $interval, $intervalCount, AccountZone::read($this->conn, $userId)));
         if ($periodEnd <= $periodStart) {
             throw new LtvInputException('current_period_end', 'current_period_end must be after current_period_start');
         }
@@ -237,8 +239,13 @@ final class MysqlSubscriptionRepository
         $now = time();
         $occurredAt = (int) ($payload['occurred_at'] ?? $now);
         $currency = $this->validateCurrency($userId, $payload['currency'] ?? null);
+        // The zone a renewal without a stated period end advances in, read
+        // before the transaction's lock.
+        $zone = $eventType === 'renewal' && !isset($payload['current_period_end'])
+            ? AccountZone::read($this->conn, $userId)
+            : null;
 
-        return $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
+        return $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now, $zone): array {
             // Lock the subscription row so concurrent renewals serialize.
             $stmt = $this->conn->prepareWrite(
                 'SELECT subscription_id, customer_id, amount, billing_interval, billing_interval_count,
@@ -369,7 +376,8 @@ final class MysqlSubscriptionRepository
                             : self::advancePeriod(
                                 max((int) $sub['current_period_end'], $occurredAt),
                                 (string) $sub['billing_interval'],
-                                (int) $sub['billing_interval_count']
+                                (int) $sub['billing_interval_count'],
+                                $zone ?? throw new \LogicException('a renewal advanced with no zone read')
                             );
                         self::assertStorableTime(
                             $newPeriodEnd,
@@ -470,21 +478,26 @@ final class MysqlSubscriptionRepository
     }
 
     /**
-     * Advance a period boundary by one billing interval. Month/year use
-     * calendar arithmetic; day/week are fixed spans.
+     * Advance a period boundary by one billing interval, in calendar units on
+     * the account's wall clock ($timezone, as the LTV pages and cohorts read
+     * the account's dates): a month from 15 January 00:00 there is 15
+     * February 00:00 there, and a day across a change of offset is 23 or 25
+     * hours. Never PHP's default zone, which is the server's php.ini on the
+     * API (documentation/invariants/time.md, TIME-22). A month from the 31st
+     * overflows as PHP's calendar does (31 January + 1 month is 3 March).
      */
-    public static function advancePeriod(int $from, string $interval, int $intervalCount): int
+    public static function advancePeriod(int $from, string $interval, int $intervalCount, string $timezone): int
     {
         $count = max(1, $intervalCount);
-        $advanced = match ($interval) {
-            'day' => strtotime("+{$count} day", $from),
-            'week' => strtotime("+{$count} week", $from),
-            'month' => strtotime("+{$count} month", $from),
-            'year' => strtotime("+{$count} year", $from),
-            default => strtotime("+{$count} month", $from),
-        };
+        $unit = in_array($interval, ['day', 'week', 'month', 'year'], true) ? $interval : 'month';
+        $advanced = (new \DateTimeImmutable('@' . $from))
+            ->setTimezone(new \DateTimeZone($timezone))
+            ->modify("+{$count} {$unit}");
+        if ($advanced === false) {
+            throw new RuntimeException("Could not advance $from by $count $unit in $timezone");
+        }
 
-        return $advanced !== false ? $advanced : $from + $count * 2630016; // ~1 month fallback
+        return $advanced->getTimestamp();
     }
 
     /**

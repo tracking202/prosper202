@@ -15,8 +15,9 @@ use PHPUnit\Framework\TestCase;
  * _upgrade_unix_time_columns_wide(), UnixTimeColumnsUpgradeIntegrationTest);
  * none is left, and a new table cannot add one.
  *
- * A TIMESTAMP column ends at the same second (TIME-21). The ones in
- * TIMESTAMPS are that today, a decision for the owner; the list only shrinks.
+ * A TIMESTAMP column ends at the same second (TIME-21): the messaging
+ * tables' four are unix seconds from 1.9.81 (_upgrade_messaging_times_unix()),
+ * and the schema has none.
  *
  * Reads the table definitions' text: a column is a unix time by its name
  * (`…_time`, `…_at`, `…_until`, `…_since`, `expires`, and the few in NAMED).
@@ -26,14 +27,6 @@ use PHPUnit\Framework\TestCase;
 final class UnixTimeColumnsOutlast2038Test extends TestCase
 {
     private const NAMED = ['expires', 'range_start', 'range_end', 'current_period_start', 'current_period_end', 'time_stamp'];
-
-    /** table.column of every TIMESTAMP in the schema */
-    private const TIMESTAMPS = [
-        '202_messaging_attributes.updated_at',
-        '202_messaging_events.occurred_at',
-        '202_messaging_sync.last_success',
-        '202_messaging_sync.last_sync',
-    ];
 
     /** @return iterable<array{string, string}> table name and each line of its definition */
     private static function lines(): iterable
@@ -75,7 +68,7 @@ final class UnixTimeColumnsOutlast2038Test extends TestCase
         self::assertSame([], $signed, 'A unix time is INT UNSIGNED or BIGINT.');
     }
 
-    public function testTheTimestampColumnsAreTheOnesListed(): void
+    public function testNoColumnIsATimestamp(): void
     {
         $found = [];
         foreach (self::lines() as [$table, $line]) {
@@ -83,7 +76,6 @@ final class UnixTimeColumnsOutlast2038Test extends TestCase
                 $found[] = $table . '.' . strtolower($m[1]);
             }
         }
-        sort($found);
-        self::assertSame(self::TIMESTAMPS, $found, 'A TIMESTAMP ends at 2038-01-19 03:14:07 UTC (TIME-21); the list only shrinks.');
+        self::assertSame([], $found, 'A TIMESTAMP ends at 2038-01-19 03:14:07 UTC (TIME-21): store unix seconds in a BIGINT.');
     }
 }
