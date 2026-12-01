@@ -148,11 +148,11 @@ var campaignOptimizeCmd = &cobra.Command{
 		}
 		fmt.Fprintf(os.Stderr, "\nCampaign %d — %.0f clicks, %.0f conv (%s), EPC $%.3f, break-even CPC $%.3f\n",
 			selfID, clicks, leads, rates, epc, be)
-		fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f − cost $%.2f = $%.2f  (%s)\n", income, cost, net,
-			map[bool]string{true: "PROFITABLE", false: "LOSING"}[net >= 0])
+		verdict, advice := optimizeVerdict(clicks, leads, income, cost, net)
+		fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f − cost $%.2f = $%.2f  (%s)\n", income, cost, net, verdict)
 		switch {
-		case net >= 0:
-			fmt.Fprintln(os.Stderr, "Recommendation: profitable — scale the winning sources (`report winners`).")
+		case advice != "":
+			fmt.Fprintln(os.Stderr, "Recommendation: "+advice)
 		case len(best) == 0 || best[0].epc <= epc:
 			// Routing this traffic to an offer that earns less per click would lose more, so none is named.
 			losers := fmt.Sprintf("p202 report losers --aff-campaign-id %d", selfID)
@@ -180,6 +180,24 @@ var campaignOptimizeCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// optimizeVerdict names a campaign's P&L and, for every verdict but LOSING (whose advice depends on the
+// other offers), what to do about it. Profitable means it earned more than a recorded cost.
+func optimizeVerdict(clicks, leads, income, cost, net float64) (string, string) {
+	switch {
+	case clicks == 0 && leads == 0 && income == 0 && cost == 0:
+		return "NO DATA", "no clicks, sales or cost in this window: there is nothing to judge. Widen the window (--period last30), or check that the campaign's links carry traffic."
+	case cost == 0 && income == 0 && leads == 0:
+		return "NO COST RECORDED", "no sales, and no cost recorded for these clicks: nothing says whether this traffic earns or loses. Record what it costs (the tracker's CPC or the spend ledger, `p202 spend list`) before scaling or cutting it."
+	case cost == 0:
+		return "NO COST RECORDED", fmt.Sprintf("revenue $%.2f, but no cost is recorded for these clicks, so its profit is unknown. Record what the traffic costs (the tracker's CPC or the spend ledger, `p202 spend list`) before scaling it.", income)
+	case net > 0:
+		return "PROFITABLE", "profitable — scale the winning sources (`report winners`)."
+	case net == 0:
+		return "BREAK-EVEN", "it earned exactly what it cost: neither scale nor cut on this window; look at the sources that win and lose (`report winners`, `report losers`)."
+	}
+	return "LOSING", ""
 }
 
 // campaignRowID reads a campaign breakdown row's id: the internal campaign id, which rotator create's
