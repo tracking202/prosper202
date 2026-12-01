@@ -543,8 +543,9 @@ if ($cloaking_on == true) {
 	$mysql['click_cloaking_site_url_id'] = (string) $locationRepo->findOrCreateClickSiteUrl($cloaking_site_url);
 }
 // Landing Page Optimizer: the t202ctx token is minted ONLY when the
-// destination comes from the type='lp' branch below (p202-edge-sync §3.3) —
-// never for campaign/url/auto_monetizer targets (offer URLs must not carry it).
+// destination is the operator's landing page — a type='lp' rule or the
+// rotator's default landing page below (p202-edge-sync §3.3) — never for
+// campaign/url/auto_monetizer targets (offer URLs must not carry it).
 $t202ctx_lp_destination = false;
 // Whether the visitor goes to the operator's own landing page (a rule or the
 // rotator's default pointing at one) rather than an offer: only then do the
@@ -568,6 +569,7 @@ if ($rule['aff_campaign_id'] != null) {
 		$redirect_site_url = $rule['default_url'];
 	} else if ($rule['default_lp'] != null) {
 		$redirect_site_url = $rule['landing_page_url'];
+		$t202ctx_lp_destination = true;
 		$rtrToOwnLandingPage = true;
 	}
 }
@@ -659,89 +661,48 @@ try {
 	$t202ctx_token = '';
 	if ($t202ctx_lp_destination) {
 		try {
-			$t202ctx_pref = false;
-			$t202ctx_sql = "SELECT lpo_status, lpo_bridge_config, lpo_ctx_kw FROM 202_users_pref WHERE user_id='".$mysql['user_id']."'";
-			// key mirrored by lpo_ctx_pref_cache_bust() (202-account/
-			// api-integrations.php) — keep the SELECT text in sync
-			$t202ctx_cache_key = md5($t202ctx_sql . systemHash());
-			if (!empty($GLOBALS['memcacheWorking'])) {
-				$t202ctx_cached = $GLOBALS['memcache']->get($t202ctx_cache_key);
-				if ($t202ctx_cached !== false) {
-					$t202ctx_pref = unserialize((string)$t202ctx_cached, ['allowed_classes' => false]);
-				}
-			}
-			if ($t202ctx_pref === false) {
-                // Logged by _mysqli_query(): the token is optional, so a failed
-                // read (a pre-upgrade schema without the Landing Page
-                // Optimizer columns) leaves the redirect as it was.
-                $t202ctx_result = _mysqli_query($db, $t202ctx_sql);
-				if ($t202ctx_result instanceof mysqli_result) {
-					$t202ctx_pref = $t202ctx_result->fetch_assoc();
-					if (!empty($GLOBALS['memcacheWorking']) && is_array($t202ctx_pref)) {
-						setCache($t202ctx_cache_key, serialize($t202ctx_pref), 60 * 3);
-					}
-				}
-			}
-			if (is_array($t202ctx_pref) && ($t202ctx_pref['lpo_status'] ?? '') === 'active') {
-				$t202ctx_state = json_decode((string)($t202ctx_pref['lpo_bridge_config'] ?? ''), true);
-				$t202ctx_key_hex = is_array($t202ctx_state) ? (string)($t202ctx_state['ctx_key'] ?? '') : '';
-				if (preg_match('/^[0-9a-f]{64}$/', $t202ctx_key_hex) === 1) {
-                    $t202ctx_click = [
-                        'acc' => (int) $ppc_account, 'kw' => $keyword,
-                        'c1' => $c1, 'c2' => $c2, 'c3' => $c3, 'c4' => $c4,
-                    ];
-                    if ($reClick !== null) {
-                        // The claims are the click's as stored: its first
-                        // visit's traffic source, its keyword, and the c1-c4
-                        // the re-click did not bring.
-                        $t202ctx_conn = \Prosper202\Repository\LookupRepositoryFactory::connection($db);
-                        $t202ctx_read = $t202ctx_conn->prepareWrite(
-                            'SELECT c.ppc_account_id, kw.keyword, t1.c1, t2.c2, t3.c3, t4.c4 FROM '
-                                . \Prosper202\Click\LatestVisit::of('?') . ' AS c'
-                                . ' LEFT JOIN 202_clicks_advance AS a ON a.click_id = c.click_id'
-                                . ' LEFT JOIN 202_keywords AS kw ON kw.keyword_id = a.keyword_id'
-                                . ' LEFT JOIN 202_clicks_tracking AS t ON t.click_id = c.click_id'
-                                . ' LEFT JOIN 202_tracking_c1 AS t1 ON t1.c1_id = t.c1_id'
-                                . ' LEFT JOIN 202_tracking_c2 AS t2 ON t2.c2_id = t.c2_id'
-                                . ' LEFT JOIN 202_tracking_c3 AS t3 ON t3.c3_id = t.c3_id'
-                                . ' LEFT JOIN 202_tracking_c4 AS t4 ON t4.c4_id = t.c4_id'
-                                . ' WHERE c.user_id = ?'
-                        );
-                        $t202ctx_conn->bind($t202ctx_read, 'ii', [(int) $click_id, (int) $user_id]);
-                        $t202ctx_row = $t202ctx_conn->fetchOne($t202ctx_read);
-                        if ($t202ctx_row === null) {
-                            throw new \RuntimeException('Re-clicked click ' . (int) $click_id . ' has no row');
-                        }
-                        $t202ctx_click = ['acc' => (int) $t202ctx_row['ppc_account_id']];
-                        $t202ctx_columns = ['kw' => 'keyword', 'c1' => 'c1', 'c2' => 'c2', 'c3' => 'c3', 'c4' => 'c4'];
-                        foreach ($t202ctx_columns as $t202ctx_ck => $t202ctx_col) {
-                            $t202ctx_click[$t202ctx_ck] = (string) ($t202ctx_row[$t202ctx_col] ?? '');
-                        }
+			$t202ctx_pref = \Prosper202\Lpo\ClickContext::readPref($db, (int) $mysql['user_id']);
+			$t202ctx_key = \Prosper202\Lpo\ClickContext::keyOf($t202ctx_pref);
+			if ($t202ctx_pref !== null && $t202ctx_key !== null) {
+                $t202ctx_click = [
+                    'acc' => (int) $ppc_account, 'kw' => $keyword,
+                    'c1' => $c1, 'c2' => $c2, 'c3' => $c3, 'c4' => $c4,
+                ];
+                if ($reClick !== null) {
+                    // The claims are the click's as stored: its first
+                    // visit's traffic source, its keyword, and the c1-c4
+                    // the re-click did not bring.
+                    $t202ctx_conn = \Prosper202\Repository\LookupRepositoryFactory::connection($db);
+                    $t202ctx_read = $t202ctx_conn->prepareWrite(
+                        'SELECT c.ppc_account_id, kw.keyword, t1.c1, t2.c2, t3.c3, t4.c4 FROM '
+                            . \Prosper202\Click\LatestVisit::of('?') . ' AS c'
+                            . ' LEFT JOIN 202_clicks_advance AS a ON a.click_id = c.click_id'
+                            . ' LEFT JOIN 202_keywords AS kw ON kw.keyword_id = a.keyword_id'
+                            . ' LEFT JOIN 202_clicks_tracking AS t ON t.click_id = c.click_id'
+                            . ' LEFT JOIN 202_tracking_c1 AS t1 ON t1.c1_id = t.c1_id'
+                            . ' LEFT JOIN 202_tracking_c2 AS t2 ON t2.c2_id = t.c2_id'
+                            . ' LEFT JOIN 202_tracking_c3 AS t3 ON t3.c3_id = t.c3_id'
+                            . ' LEFT JOIN 202_tracking_c4 AS t4 ON t4.c4_id = t.c4_id'
+                            . ' WHERE c.user_id = ?'
+                    );
+                    $t202ctx_conn->bind($t202ctx_read, 'ii', [(int) $click_id, (int) $user_id]);
+                    $t202ctx_row = $t202ctx_conn->fetchOne($t202ctx_read);
+                    if ($t202ctx_row === null) {
+                        throw new \RuntimeException('Re-clicked click ' . (int) $click_id . ' has no row');
                     }
-					$t202ctx_claims = ['v' => 1, 't' => time(), 'sid' => (string)$mysql['click_id']];
-                    if ($t202ctx_click['acc'] > 0) {
-                        $t202ctx_claims['acc'] = $t202ctx_click['acc'];
+                    $t202ctx_click = ['acc' => (int) $t202ctx_row['ppc_account_id']];
+                    $t202ctx_columns = ['kw' => 'keyword', 'c1' => 'c1', 'c2' => 'c2', 'c3' => 'c3', 'c4' => 'c4'];
+                    foreach ($t202ctx_columns as $t202ctx_ck => $t202ctx_col) {
+                        $t202ctx_click[$t202ctx_ck] = (string) ($t202ctx_row[$t202ctx_col] ?? '');
                     }
-					if ((int)$rule['aff_campaign_id'] > 0) {
-						$t202ctx_claims['cmp'] = (int)$rule['aff_campaign_id'];
-					}
-					$t202ctx_lp_id = (int)($rule['landing_page_id'] ?: ($rule['default_lp'] ?? 0));
-					if ($t202ctx_lp_id > 0) {
-						$t202ctx_claims['lp'] = $t202ctx_lp_id;
-					}
-                    if ((string)($t202ctx_pref['lpo_ctx_kw'] ?? '1') !== '0' && $t202ctx_click['kw'] !== '') {
-                        $t202ctx_claims['kw'] = $t202ctx_click['kw'];
-                    }
-                    foreach (['c1', 'c2', 'c3', 'c4'] as $t202ctx_ck) {
-                        if ($t202ctx_click[$t202ctx_ck] !== '') {
-                            $t202ctx_claims[$t202ctx_ck] = $t202ctx_click[$t202ctx_ck];
-                        }
-                    }
-					if ((string)$countryCode !== '') {
-						$t202ctx_claims['cc'] = (string)$countryCode;
-					}
-					$t202ctx_token = \Prosper202\Lpo\CtxToken::mint($t202ctx_claims, (string)hex2bin($t202ctx_key_hex));
-				}
+                }
+                $t202ctx_click['cmp'] = (int) $rule['aff_campaign_id'];
+                $t202ctx_click['lp'] = (int) ($rule['landing_page_id'] ?: ($rule['default_lp'] ?? 0));
+                $t202ctx_click['cc'] = (string) $countryCode;
+                $t202ctx_token = \Prosper202\Lpo\CtxToken::mint(
+                    \Prosper202\Lpo\ClickContext::claims((string) $mysql['click_id'], $t202ctx_click, $t202ctx_pref, time()),
+                    $t202ctx_key
+                );
 			}
 		} catch (\Throwable $t202ctx_error) {
 			// A mint failure must never break the redirect.

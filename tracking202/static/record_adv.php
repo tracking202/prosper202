@@ -452,11 +452,23 @@ var subid =<?php echo json_encode((string) $click_id); ?>;
 var pci = <?php echo json_encode((string) $click_id_public); ?>;
 
 <?php
+// The click's signed traffic source for the Landing Page Optimizer, beside
+// its subid: a visit straight to the page has no rotator link to carry it.
+$raClickContext = trackingEnabled()
+    ? \Prosper202\Lpo\ClickContext::cookieFor($db, (int) $mysql['user_id'], (string) $click_id, [
+        'acc' => (int) $mysql['ppc_account_id'],
+        'cmp' => (int) $mysql['aff_campaign_id'],
+        'lp' => (int) $mysql['landing_page_id'],
+        'kw' => (string) $keyword,
+        'c1' => (string) $c1, 'c2' => (string) $c2, 'c3' => (string) $c3, 'c4' => (string) $c4,
+        'cc' => (string) $countryCode,
+    ])
+    : [];
 // The click cookies on the landing page's own site: none for a visitor the
 // privacy setting holds back (p202ClickCookieJs()). The variables above are
 // what the script has always answered with (the live passes read the click
 // id from them); they set nothing.
-echo p202ClickCookieJs(['tracking202subid' => (string) $click_id, 'tracking202pci' => (string) $click_id_public]);
+echo p202ClickCookieJs(['tracking202subid' => (string) $click_id, 'tracking202pci' => (string) $click_id_public] + $raClickContext);
 $p13nOwner = (int) ($tracker_row['user_id'] ?? 0);
 echo p202MintPersonalizationCookieJs($db, $p13nOwner, $_GET, (int) $click_id, trackingEnabled());
 echo p202DcsClickJs(

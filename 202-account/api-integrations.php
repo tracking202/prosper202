@@ -159,20 +159,18 @@ function apiint_dni_id(mixed $value): ?int
 }
 
 /**
- * rtr.php caches the Landing Page Optimizer t202ctx prefs (lpo_status, lpo_bridge_config,
- * lpo_ctx_kw) for 3 minutes under md5(<exact SELECT> . systemHash()). Any
- * pref change that alters minting behavior (keyword privacy opt-out, connect/
- * disconnect) must drop that key so live redirects pick the change up
- * immediately, not at TTL expiry (review finding). Keep the SELECT byte-
- * identical to rtr.php's.
+ * The t202ctx minters (rtr.php, the landing page script) cache the Landing
+ * Page Optimizer prefs (lpo_status, lpo_bridge_config, lpo_ctx_kw) for 3
+ * minutes under ClickContext::prefCacheKey(). Any pref change that alters
+ * minting behavior (keyword privacy opt-out, connect/disconnect) must drop
+ * that key so live clicks pick the change up immediately, not at TTL expiry.
  */
 function lpo_ctx_pref_cache_bust($userId)
 {
 	if (empty($GLOBALS['memcacheWorking']) || empty($GLOBALS['memcache'])) {
 		return;
 	}
-	$sql = "SELECT lpo_status, lpo_bridge_config, lpo_ctx_kw FROM 202_users_pref WHERE user_id='" . (int) $userId . "'";
-	$GLOBALS['memcache']->delete(md5($sql . systemHash()));
+	$GLOBALS['memcache']->delete(\Prosper202\Lpo\ClickContext::prefCacheKey((int) $userId));
 }
 $mysql['add_dni'] = $db->real_escape_string((string)($_GET['add_dni_network'] ?? ''));
 $slack = false;

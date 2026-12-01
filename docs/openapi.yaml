@@ -7947,7 +7947,8 @@ paths:
         Visitors, conversions and payout micros by variant for each Prosper202
         traffic source account, summed over the days written under the
         experiment's current sections. A visit counts under the account its
-        signed rotator click names (key the account id, with account and
+        signed Prosper202 click names, through a rotator or straight to the
+        landing page (key the account id, with account and
         network names when Maxx has them), ~none when it came with none, and
         ~other past 24 accounts in a day. skipped lists the days left out and
         why (shape, before_sources). status is unavailable when Maxx cannot
