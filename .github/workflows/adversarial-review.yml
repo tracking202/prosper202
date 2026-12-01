@@ -66,7 +66,8 @@ concurrency:
 
 jobs:
   adversarial-review:
-    if: github.event.pull_request.draft == false
+    # Not on a run Dependabot starts, for the reason in claude-code-review.yml.
+    if: github.event.pull_request.draft == false && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
