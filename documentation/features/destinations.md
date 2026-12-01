@@ -26,7 +26,10 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
    deleted or replaced before it goes out is cancelled.
 2. The minutely cron job (`202-cronjobs/index.php`, which every default
    deployment runs) sends what is due. A send that fails is tried again 1
-   minute later, then 2, 4, … up to 6 hours apart, 8 tries in all. A
+   minute later, then 2, 4, … up to 6 hours apart, 8 tries in all (a
+   worker stopped during the eighth send, by a crash or a deploy, leaves
+   that try counted but unanswered, and the next run sends it a ninth and
+   last time). A
    platform that refuses the conversion outright, or an address the server
    never calls (private, loopback, metadata), fails it at once. A host name
    that does not resolve, or a `P202_WEBHOOK_ALLOW_NETWORKS` that does not
@@ -348,6 +351,8 @@ account and sends you back to the callback, which stores the refresh token.
 Until then
 the destination's status is `needs_authorisation` and its conversions wait
 as `pending`, using none of their tries; connecting makes them due at once.
+Only those are: a conversion backing off after a failed send keeps its time,
+and one whose send is out at that moment is left to that send.
 Access tokens are minted from the refresh token for each run and never
 stored. If Google later refuses the refresh token (revoked, expired, or the
 client changed), the destination's conversions wait again and the log says

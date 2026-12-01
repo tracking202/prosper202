@@ -174,6 +174,38 @@ final class DeliveryStatusRacesIntegrationTest extends TestCase
         self::assertSame(2, $this->sends);
     }
 
+    /**
+     * SEQB-DD-17: a send outlives its claim, a later run fails the row, the
+     * operator sends it again and a third run claims the new row. The first
+     * send's answer is then stale: it is refused, and the third run's
+     * answer is the row's.
+     */
+    public function testAStaleAnswerIsNotWrittenUnderALaterClaimAfterASendAgain(): void
+    {
+        $id = $this->queued();
+        $now = time() + 1;
+        // In the order the sends begin: the first run's (answered last), the second run's, the third run's.
+        $this->answers = [['status' => 400, 'body' => 'first: refused'], ['status' => 400, 'body' => 'second: refused'], ['status' => 503, 'body' => 'third: busy']];
+        $later = [];
+        $this->during = function () use (&$later, $id, $now): void {
+            $later['second'] = $this->worker()->sendDue(10, 5, $now + 61);
+            self::assertSame(DeliveryStatus::Failed->value, self::row($id)['status'], 'the second run failed the row');
+            $later['resend'] = $this->worker()->resend(1, $id, null, DeliveryStatus::Failed->value, $now + 70);
+            $later['third'] = $this->worker()->sendDue(10, 5, $now + 71);
+        };
+
+        $first = $this->worker()->sendDue(10, 5, $now);
+
+        self::assertSame(3, $this->sends);
+        self::assertSame(1, $later['second']['failed']);
+        self::assertSame(1, $later['resend']['queued'] ?? null, 'the operator put the row back');
+        self::assertSame(1, $later['third']['retrying'], 'the third run kept the row waiting');
+        $row = self::row($id);
+        self::assertSame([DeliveryStatus::Pending->value, '1'], [$row['status'], $row['attempts']], 'the row is as the third run left it');
+        self::assertStringContainsString('503', (string) $row['last_error'], 'and says why the third run kept it: ' . $row['last_error']);
+        self::assertSame(0, array_sum($first), 'the first run answers for a row a later claim holds');
+    }
+
     /** The slower send delivered too: the row stays sent, with the send that wrote it first. */
     public function testTwoSendsOfOneRowThatBothDeliveredLeaveOneSentRow(): void
     {
@@ -197,14 +229,19 @@ final class DeliveryStatusRacesIntegrationTest extends TestCase
         self::fixture("UPDATE 202_destination_deliveries SET attempts = 3 WHERE destination_id = $id");
         $queue = new DeliveryRows(new Connection(self::$db));
         $deliveryId = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id = $id")->fetch_row()[0];
-        self::assertTrue($queue->claim(1, $deliveryId, 3, $now));
-        self::assertFalse($queue->claim(1, $deliveryId, 3, $now), 'a claim is taken once');
-        self::assertTrue($queue->claim(1, $deliveryId, 4, $now + 9999), 'the later claim');
+        $first = $queue->claim(1, $deliveryId, 3, $now);
+        self::assertNotNull($first);
+        self::assertNull($queue->claim(1, $deliveryId, 3, $now), 'a claim is taken once');
+        $later = $queue->claim(1, $deliveryId, 4, $now + 9999);
+        self::assertNotNull($later, 'the later claim');
+        self::assertNotSame($first, $later, 'each claim has its own token');
 
-        self::assertFalse($queue->wait(1, $deliveryId, 4, new SendResult(false, true, null, 'wait'), $now + 50), 'the first claim is no longer the row\'s');
+        self::assertFalse($queue->wait(1, $deliveryId, $first, new SendResult(false, true, null, 'wait'), $now + 50), 'the first claim is no longer the row\'s');
         self::assertSame('5', self::row($id)['attempts']);
-        self::assertTrue($queue->wait(1, $deliveryId, 5, new SendResult(false, true, null, 'wait'), $now + 50));
+        self::assertTrue($queue->wait(1, $deliveryId, $later, new SendResult(false, true, null, 'wait'), $now + 50));
         self::assertSame(['4', DeliveryStatus::Pending->value], [self::row($id)['attempts'], self::row($id)['status']]);
+        self::assertFalse($queue->wait(1, $deliveryId, $later, new SendResult(false, true, null, 'wait'), $now + 50), 'an answer ends its claim: a second one gives back no second try');
+        self::assertSame('4', self::row($id)['attempts']);
     }
 
     public function testWhatASendThatDidNotDeliverWritesIsHeldToItsClaimAndADeliveryIsNot(): void
@@ -213,21 +250,26 @@ final class DeliveryStatusRacesIntegrationTest extends TestCase
         $now = time() + 1;
         $rows = new DeliveryRows(new Connection(self::$db));
         $deliveryId = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id = $id")->fetch_row()[0];
-        self::assertTrue($rows->claim(1, $deliveryId, 0, $now));
-        self::assertTrue($rows->claim(1, $deliveryId, 1, $now + 9999), 'the claim of a later run');
+        $first = $rows->claim(1, $deliveryId, 0, $now);
+        $later = $rows->claim(1, $deliveryId, 1, $now + 9999);
+        self::assertNotNull($first);
+        self::assertNotNull($later, 'the claim of a later run');
 
-        self::assertFalse($rows->finish(1, $deliveryId, DeliveryStatus::Failed, 1, 400, 'no', null, $now), 'the first claim no longer holds the row');
-        self::assertFalse($rows->retryLater(1, $deliveryId, 1, 503, 'busy', null));
+        self::assertFalse($rows->finish(1, $deliveryId, DeliveryStatus::Failed, $first, 400, 'no', null, $now), 'the first claim no longer holds the row');
+        self::assertFalse($rows->retryLater(1, $deliveryId, $first, 503, 'busy', null));
         self::assertSame([DeliveryStatus::Pending->value, '2', null], [self::row($id)['status'], self::row($id)['attempts'], self::row($id)['last_error']]);
 
-        self::assertTrue($rows->retryLater(1, $deliveryId, 2, 503, 'busy', null));
-        self::assertTrue($rows->retryLater(1, $deliveryId, 2, 503, 'busy', null), 'the same answer twice changes no row and the claim still holds');
-        self::assertTrue($rows->finish(1, $deliveryId, DeliveryStatus::Failed, 2, 400, 'no', null, $now));
-        self::assertFalse($rows->finish(1, $deliveryId, DeliveryStatus::Withheld, 2, null, 'withheld: x', null, $now), 'a failed row is not withheld');
+        self::assertTrue($rows->retryLater(1, $deliveryId, $later, 503, 'busy', null));
+        self::assertFalse($rows->retryLater(1, $deliveryId, $later, 503, 'busy', null), 'an answer ends its claim');
+        self::assertFalse($rows->finish(1, $deliveryId, DeliveryStatus::Failed, $later, 400, 'no', null, $now), 'so a second answer under it is refused');
+        $third = $rows->claim(1, $deliveryId, 2, $now + 99999);
+        self::assertNotNull($third);
+        self::assertTrue($rows->finish(1, $deliveryId, DeliveryStatus::Failed, $third, 400, 'no', null, $now));
+        self::assertFalse($rows->finish(1, $deliveryId, DeliveryStatus::Withheld, $third, null, 'withheld: x', null, $now), 'a failed row is not withheld');
         self::assertFalse($rows->finish(1, $deliveryId, DeliveryStatus::Cancelled, null, null, 'gone', null, $now), 'nor cancelled');
         self::assertSame([DeliveryStatus::Failed->value, 'no'], [self::row($id)['status'], self::row($id)['last_error']]);
 
-        self::assertTrue($rows->finish(1, $deliveryId, DeliveryStatus::Sent, 1, 204, '', null, $now + 5), 'the first send reached the platform after all');
+        self::assertTrue($rows->finish(1, $deliveryId, DeliveryStatus::Sent, $first, 204, '', null, $now + 5), 'the first send reached the platform after all');
         self::assertSame([DeliveryStatus::Sent->value, (string) ($now + 5), null], [self::row($id)['status'], self::row($id)['sent_at'], self::row($id)['last_error']]);
         self::assertSame(0, $rows->resendOne(1, $id, $deliveryId, $now), 'and a sent row is never queued again');
         self::assertSame(0, $rows->cancelForDeletedDestination(1, $id));
@@ -310,7 +352,7 @@ final class DeliveryStatusRacesIntegrationTest extends TestCase
         self::assertSame(0, $rows->cancelForDeletedDestination(1, $id), 'once');
 
         self::assertSame(0, $rows->resendOne(1, $id, $deliveryId, time()));
-        self::assertFalse($rows->claim(1, $deliveryId, 0, time()));
+        self::assertNull($rows->claim(1, $deliveryId, 0, time()));
         self::assertSame([DeliveryStatus::Cancelled->value, DeliveryRows::DESTINATION_DELETED], [self::row($id)['status'], self::row($id)['last_error']]);
         try {
             $rows->resendAll(1, $id, DeliveryStatus::Cancelled, 0, 10, time());

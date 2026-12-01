@@ -18,9 +18,9 @@ P202_TEST_DB_HOST=127.0.0.1 P202_TEST_DB_USER=… P202_TEST_DB_PASS=… P202_TES
 |---|---|
 | `DeliveryModel` | The reference: each owner operation as the enum's table plus the side facts, written from the rules and not from the SQL. |
 | `DeliveryFacts` | The rules of one moment and of a change, asked of the table itself before and after. It never reads the model. |
-| ROW | `DeliveryRowSequencesIntegrationTest`: `testEveryOperationFromEveryStoredState` is exhaustive over 4,464 members (6 stored statuses, one of them `sending`, which no case names; never tried or tried three times; no reason or the reason a release looks for; due or not due; 93 operations: every owner method, each with the row's claim, a stale one and none, the right account and another, the row's destination and another, a row that does not exist). `testSequencesOfOwnerOperationsLeaveWhatTheModelSays` is 150 generated sequences of up to 25 operations. |
+| ROW | `DeliveryRowSequencesIntegrationTest`: `testEveryOperationFromEveryStoredState` is exhaustive over 7,476 members (6 stored statuses, one of them `sending`, which no case names; never tried, tried three times, or (pending and `sending` only) tried three times with a send out under a claim token; no reason, the reason a release looks for, or a wait for the operator; due or not due; 89 operations: every owner method, each with the row's claim, a stale one and none, the right account and another, the row's destination and another, a row that does not exist). `testSequencesOfOwnerOperationsLeaveWhatTheModelSays` is 150 generated sequences of up to 25 operations. |
 | QUEUE | `DeliveryQueueSequencesIntegrationTest`: 120 generated sequences of up to 40 steps through `DestinationQueue::sendDue()`, `resend()`, `releaseHeldForCurrency()`, `testFire()` and `DestinationStore::delete()`, against a platform that delivers, asks for a retry, refuses, gives no answer, says to wait, waits for the operator, withholds, throws, and takes the worker down between its claim and its last write. |
-| SCHED | `DeliveryInterleavingsIntegrationTest`: every schedule of two actors on one row, on two real connections, each actor cut at its writes to the table, at its commit and at the send (`tests/Support/RowSchedules.php`). A worker's run is at most 4 segments, a delete 3, the others 2 or 3. A schedule in which one actor would wait for the other's row lock is counted as blocked and not checked: it is the schedule in which the holder went first, which is explored. |
+| SCHED | `DeliveryInterleavingsIntegrationTest`: every schedule of two actors on one row, on two real connections, each actor cut at its writes to the table, at its commit and at the send (`tests/Support/RowSchedules.php`). A worker's run is at most 4 segments (5 when a wait for the operator holds its destination), a delete 3, the others 2 or 3. A schedule in which one actor would wait for the other's row lock is counted as blocked and not checked: it is the schedule in which the holder went first, which is explored. |
 
 Verdict words are the brief's. PROVED-MODEL here means the explorer ran the
 real code, not a transcription, for every schedule inside the stated bound;
@@ -38,13 +38,13 @@ nothing is claimed beyond two actors, one row and those cuts.
 | SEQB-DD-08 | `next_attempt_at` comes nearer only by a wait, by `makeDue()` or by a put-back; a claim leaves it at least 60 seconds after the claimer's time. | The backoff is what keeps a second run off a row whose send is out | PROVED-EXHAUSTIVE (as 01); TESTED | ROW; QUEUE |
 | SEQB-DD-09 | A row's id, account, destination, conversion, kind and `created_at` never change, and the owner deletes no row. | The log pages and `health()` count by them | PROVED-EXHAUSTIVE (as 01); TESTED | `DeliveryFacts::between()` |
 | SEQB-DD-10 | An operation writes only rows of the account it names, and (where it names one) of that destination or that row (CLAUDE.md #27). | Every statement of `DeliveryRows` carries `user_id = ?` | PROVED-EXHAUSTIVE (as 01: each operation also run as account 2, at destination 11 and on a missing row, beside bystander rows); TESTED | ROW "a row of another account was written" |
-| SEQB-DD-11 | An operation's answer is what was stored (CLAUDE.md #13): `claim`, `wait`, `finish` true exactly when the row was written; `retryLater` true exactly when the row is still pending under the claim; the counts of `resendOne`, `resendAll`, `release`, `cancelForDeletedDestination` are the rows that moved; `delete()` true exactly when it deleted; `sendDue()`'s `sent`, `failed`, `withheld`, `cancelled` are the rows it moved there. | `sendDue()` counts from these answers; the API reports `queued` | PROVED-EXHAUSTIVE for the owner (as 01); TESTED for `sendDue()` (QUEUE); PROVED-MODEL: a run that did not take the row answers for nothing (SCHED) | ROW; QUEUE "it says n became"; SCHED `settled()` |
+| SEQB-DD-11 | An operation's answer is what was stored (CLAUDE.md #13): `claim` a token exactly when the row was written, `wait`, `finish` true exactly when the row was written; `retryLater` true exactly when the row was this claim's and its answer ended the claim; the counts of `resendOne`, `resendAll`, `release`, `cancelForDeletedDestination` are the rows that moved; `delete()` true exactly when it deleted; `sendDue()`'s `sent`, `failed`, `withheld`, `cancelled` are the rows it moved there. | `sendDue()` counts from these answers; the API reports `queued` | PROVED-EXHAUSTIVE for the owner (as 01); TESTED for `sendDue()` (QUEUE); PROVED-MODEL: a run that did not take the row answers for nothing (SCHED) | ROW; QUEUE "it says n became"; SCHED `settled()` |
 | SEQB-DD-12 | A conversion is queued at most once for a destination. | `DeliveryRows::queue()` | ALREADY-HELD | `UNIQUE KEY destination_conv_kind`; asserted again in `DeliveryFacts::now()` |
 | SEQB-DD-13 | A send the platform took is a row that says `sent`, whatever the row was moved to while the send was out, and one run and only one says it sent it. | `DeliveryRows::finish()` writes `sent` from any state but `sent` | PROVED-MODEL (two workers, 16 answer pairs at one moment and 9 a backoff apart; a worker and a delete, 4 answers); TESTED (QUEUE) | SCHED `settled()`; QUEUE "the platform took delivery" |
 | SEQB-DD-14 | Of two runs at one moment, exactly one takes a row: there is one send. | `DeliveryRows::claim()` | COUNTEREXAMPLE, fixed. PROVED-MODEL after the fix (16 answer pairs, up to 70 schedules each) | See "Counterexamples". `testExactlyOneOfTwoWorkersTakesARow` |
-| SEQB-DD-15 | Every counted try is one send, and a row is sent at most `MAX_ATTEMPTS` (8) times; a ninth send happens only when a worker died in the eighth (the row is left waiting with every try counted, and the next run tries it once more before failing it). | `DestinationQueue::sendDue()` fails a row at `attempts >= MAX_ATTEMPTS` after the send, not before the claim | TESTED (QUEUE); the ninth send is shown by `testARowIsSentEightTimesAndANinthOnlyWhenAWorkerDiedInTheEighth` | QUEUE |
-| SEQB-DD-16 | A row whose send is out is not due, so no second run can take it. | The class comment of `DeliveryRows`: "not due again before the try's backoff" | COUNTEREXAMPLE, not fixed | See "Counterexamples". `testWaitingRowsMadeDueUnderAWorker` counts the schedules that meet it and fails when there are none |
-| SEQB-DD-17 | A claim names one try for the row's whole life: what a run writes under its claim is refused once the claim is another's. | `finish()`, `retryLater()`, `wait()` compare `attempts` with the claim | COUNTEREXAMPLE, not fixed; unreachable while a send ends inside 60 seconds | See "Counterexamples" |
+| SEQB-DD-15 | Every counted try is one send, and a row is sent at most `MAX_ATTEMPTS` (8) times; a ninth send happens only when a worker died in the eighth (the row is left waiting with every try counted, and the next run tries it once more before failing it). | `DestinationQueue::sendDue()` fails a row at `attempts >= MAX_ATTEMPTS` after the send, not before the claim | ACCEPTED (owner, 2026-12-01): the bound is 9 sends, the ninth only after a worker died in the eighth. Failing at the claim would cap it at 8 but would fail a row whose eighth send may have reached the platform. TESTED (QUEUE); the bound is pinned by `testARowIsSentEightTimesAndANinthOnlyWhenAWorkerDiedInTheEighth` (a death in the eighth send: 9 sends; never, or in the third: 8), and `documentation/features/destinations.md` says it. | QUEUE |
+| SEQB-DD-16 | A row whose send is out is not due, so no second run can take it; authorising a destination (or saving it) makes due only the rows withheld waiting for its operator. | The class comment of `DeliveryRows`: "not due again before the try's backoff"; `DestinationStore::authorise()`, `update()` | COUNTEREXAMPLE, fixed. PROVED-MODEL after the fix (5 answers × the row due or withheld for the operator); PROVED-EXHAUSTIVE for `makeDue()` and `holdUntil()` from every stored state (ROW) | See "Counterexamples". SCHED `testWaitingRowsMadeDueUnderAWorker` (asserts no schedule has the row due while its send is out); `DeliveryFacts::between()` "next try came nearer while its send was out" |
+| SEQB-DD-17 | A claim names one try for the row's whole life: what a run writes under its claim is refused once the claim is another's. | `finish()`, `retryLater()`, `wait()` compare `claim_token` with the claim's | COUNTEREXAMPLE, fixed (a schema change, below). PROVED-EXHAUSTIVE for each answer from every stored state, with the row's token, a stale one and none (ROW); PROVED-MODEL for two workers, waits included (SCHED `testASendThatOutlivesItsClaimNeverSharesIt`, which no longer leaves out the pairs with a wait) | See "Counterexamples". `DeliveryStatusRacesIntegrationTest::testAStaleAnswerIsNotWrittenUnderALaterClaimAfterASendAgain` |
 | SEQB-DD-18 | Once a destination's delete has committed, no send begins for it, and no row of it waits past the next run: each is cancelled by the delete or by that run, a send that began before is recorded as it ended, and a row put back in the queue across the delete is cancelled too. | `DestinationStore::delete()`; `sendDue()` reads the pending rows of deleted destinations | PROVED-MODEL (delete against a worker, a recording transaction, a send again and a release); TESTED (QUEUE) | SCHED `testADestinationDeletedUnderAWorker`, `testAConversionQueuedAcrossADelete`, `testARowPutBackInTheQueueAcrossADelete` |
 | SEQB-DD-19 | A delivery's account is its destination's account. | `sendDue()` joins `d.user_id = q.user_id`; `cancelForDeletedDestination()` names the account. A row that broke this is read by no run and cancelled by no delete (the sequences found exactly that when they were allowed to queue one). | PROVED-ARGUMENT. Premises: `DestinationQueue::queueConversion()` reads the destination ids `WHERE user_id = ?` (executed by QUEUE); `backfill()` and `testFire()` return null unless `DestinationStore` finds the destination under the account (executed by QUEUE `test`); no other code writes the table (`DeliveryRowsWrittenOnlyByTheOwnerTest`). | — |
 | SEQB-DD-20 | A test send's log row never moves. | `DeliveryStatus::initial()` | TESTED (QUEUE asserts every `kind = 'test'` row unchanged after every step). `DeliveryRows::finish()` by id does not ask the kind: the queue hands it only ids it read with `kind = 'conversion'`. | QUEUE |
@@ -81,16 +81,16 @@ time). The queue claims only rows it read as due, so nothing else changes.
 Planting the old claim fails `testExactlyOneOfTwoWorkersTakesARow` and both
 ROW tests.
 
-### SEQB-DD-16, not fixed: a row is made due while its send is out
+### SEQB-DD-16, fixed: a row was made due while its send was out
 
-`DestinationStore::authorise()` ends with `DeliveryRows::makeDue()`, which
-sets `next_attempt_at = now` on every pending conversion of the destination
-whose next try is later. A row a worker has claimed and is sending is pending
-with its next try a backoff away: it is made due, a second run claims it
-under the next try, and both sends go out.
+`DestinationStore::authorise()` ended with `DeliveryRows::makeDue()`, which
+set `next_attempt_at = now` on every pending conversion of the destination
+whose next try was later. A row a worker had claimed and was sending is
+pending with its next try a backoff away: it was made due, a second run
+claimed it under the next try, and both sends went out.
 
-Executed against the real code (a worker's send, inside it the authorise's
-write and a second run, on the scratch database):
+Executed against the code before the fix (a worker's send, inside it the
+authorise's write and a second run, on the scratch database):
 
 ```
 worker A SENDS:   status=pending attempts=1 next=1800000060 error=NULL
@@ -101,24 +101,27 @@ worker A answered {"sent":0,"retrying":0,"failed":0,"withheld":0,"cancelled":0}
 end:              status=sent attempts=2 next=1800000123 error=NULL
 ```
 
-Reachable from the outside: the operator connects (or reconnects) a
-destination on Setup › Destinations while the cron job is sending one of its
-conversions, and the next cron run starts before that send has ended. The
-platform is sent the conversion twice; whether it counts it twice depends on
-the platform's own deduplication by transaction id. The row is recorded once.
+Reachable from the outside: the operator connects (or reconnects, or saves)
+a destination on Setup › Destinations while the cron job is sending one of
+its conversions. It also brought a row backing off after a real failure
+forward to now.
 
-It also brings a row that is backing off after a real failure forward to now,
-whatever the failure was.
+Fix (owner, 2026-12-01: authorising releases only rows withheld waiting for
+the operator): `makeDue()` moves only pending rows with no send out
+(`claim_token IS NULL`, SEQB-DD-17) whose reason begins
+`SendResult::FOR_OPERATOR`. `holdUntil()`, which holds a destination's other
+rows when one send is answered "waiting for you", now marks the rows it
+holds with that answer (status code and reason), holds only rows with no
+send out and due before the hold, and leaves a row due later as it is, so
+the release finds exactly what was held. Planting the old `makeDue()` fails
+every case of `testWaitingRowsMadeDueUnderAWorker` and both ROW tests.
 
-Not fixed: which rows an authorisation should release is the owner's choice.
-`makeDue()` cannot tell a row whose send is out from one backing off: both
-are pending with a counted try and a later `next_attempt_at`.
+### SEQB-DD-17, fixed: a try count named more than one claim
 
-### SEQB-DD-17, not fixed: a try count names more than one claim
-
-A claim is the row's `attempts` as the claimer left it. A put-back resets
-`attempts` to 0, and a wait lowers it, so a later claim can carry a number an
-earlier, still unanswered send holds. Executed against `DeliveryRows`:
+A claim was the row's `attempts` as the claimer left it. A put-back resets
+`attempts` to 0, and a wait lowers it, so a later claim could carry a number
+an earlier, still unanswered send held. Executed against `DeliveryRows`
+before the fix:
 
 ```
 A claims (its send is slow)                 claim(0)  => true   status=pending attempts=1 next=1800000060
@@ -130,27 +133,44 @@ A's answer arrives: refused        finish(Failed, 1)  => true   status=failed at
 C is asked to try again                retryLater(1)  => false  status=failed attempts=1 error='A: refused, 71 seconds ago'
 ```
 
-A's stale answer is written under C's claim, and C's own answer is refused.
-The row says failed, with the reason of a send made before the operator's
-send again, while C's retry is lost (a delivery by C would still be
-recorded: `sent` is written from any state).
+Reachable only by a worker stopped for a minute between its claim and its
+answer (a send ends inside 15 seconds, `WebhookSender::TIMEOUT`).
 
-Not reachable while a send ends inside the first backoff (60 seconds): the
-senders' HTTP timeout is 15 seconds a request (`WebhookSender::TIMEOUT`). A
-worker stopped for a minute between its claim and its answer reaches it.
+Fix (owner, 2026-12-01: a claim token): `claim()` writes a random 63-bit
+token into `claim_token` and returns it; `wait()`, `retryLater()` and
+`finish()` under a claim name it in their WHERE and clear it; a move by
+anything else (a put-back, a cancel, a delivery) clears it too. A row
+therefore has a token exactly while a send is out (or its worker died in
+it). `testAStaleAnswerIsNotWrittenUnderALaterClaimAfterASendAgain` runs the
+sequence above through `DestinationQueue` and failed before the fix (the row
+ended `failed` with the first send's reason); planting `finish()` without
+the token fails it and `testWhatASendThatDidNotDeliverWritesIsHeldToItsClaimAndADeliveryIsNot`.
 
-Not fixed: a claim that is unique for the row's life needs a column (a claim
-token, or a counter no put-back resets), which is a schema change.
+Schema: `202_destination_deliveries.claim_token BIGINT UNSIGNED NULL`, after
+`attempts`, in `ConversionTables::destinationDeliveries()` and reconciled by
+the 1.9.81 rung (`ConversionTables::destinationDeliveries()` is added to its
+list; the 1.9.80 rung creates the table from the same definition). Rows
+already stored get NULL: no send is out across an upgrade. The step adds a
+nullable column and nothing else, so running it twice changes nothing.
+
+### The visitor's address on another PHP build
+
+`VisitorAddressTest::testOnlyAPublicUnmaskedAddressIsTheVisitors` failed on
+the base (`origin/1.9.81`) here: `2001:db8::7` was refused. The cause is
+PHP, not the code: `DestinationQueue::visitorAddress()` asks
+`filter_var(…, FILTER_FLAG_NO_RES_RANGE)`, whose IPv6 list was rewritten in
+PHP 8.3.16 (read from php-src `ext/filter/logical_filters.c`, tags
+`php-8.3.15` and `php-8.3.16`). This server's PHP 8.3.6 refuses
+2001:db8::/32, 2001:10::/28, 3ff3::/16 and 5f::/16 and passes IPv4-mapped
+addresses; 8.3.16 and later pass the first four and refuse IPv4-mapped. The
+union is now in `NOT_A_VISITOR`, so every build gives a platform the same
+address, and the test asserts each of them refused, with global addresses
+as the positive controls.
 
 ## Decisions for the owner
 
-1. SEQB-DD-16: should authorising a destination make due only the rows that
-   were waiting for it (their reason begins `waiting for you: `), and leave
-   rows in a try's backoff alone?
-2. SEQB-DD-17: is a claim token worth a column in the next version's upgrade?
-3. SEQB-DD-15: a row can be sent a ninth time after a worker's death in the
-   eighth send. Failing a row at the claim when its tries are spent would cap
-   it at eight; as it is, the death costs one more send.
+None open. SEQB-DD-15 is accepted as catalogued; SEQB-DD-16 and -17 are
+fixed as decided.
 
 ## What was planted
 
@@ -178,6 +198,8 @@ files above.
 | `holdUntil()` bringing a row nearer | ROW both |
 | a cancel for any account | ROW both |
 | no fail at the eighth try | QUEUE `testARowIsSentEightTimesAndANinthOnlyWhenAWorkerDiedInTheEighth` |
+| `makeDue()` as it was (every pending row due) | SCHED `testWaitingRowsMadeDueUnderAWorker` (all 10 cases); ROW both |
+| `finish()` under a claim without the token | `testAStaleAnswerIsNotWrittenUnderALaterClaimAfterASendAgain`; `testWhatASendThatDidNotDeliverWritesIsHeldToItsClaimAndADeliveryIsNot` |
 | a silent host asked again | QUEUE |
 
 One planted change was not caught and is not a defect: removing

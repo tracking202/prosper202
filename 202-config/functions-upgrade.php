@@ -5827,6 +5827,9 @@ class UPGRADE
                 // The sealed integration secrets store and its record of changes (0H6C).
                 \Prosper202\Database\Tables\SecretTables::integrationSecrets(),
                 \Prosper202\Database\Tables\SecretTables::integrationSecretEvents(),
+                // Each destination send's claim (claim_token, DeliveryRows::
+                // claim()); rows already stored have none, as no send is out.
+                \Prosper202\Database\Tables\ConversionTables::destinationDeliveries(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

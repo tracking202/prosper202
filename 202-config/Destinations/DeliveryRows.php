@@ -15,17 +15,21 @@ use Prosper202\Notifications\NotificationOutbox;
  * in its own WHERE (DeliveryStatus::next()), so a row someone else moved
  * first is left as they left it and the caller is told (false, or 0 rows).
  *
- * A sender holds a row by its claim: the try it counted (attempts). What it
- * writes when the send did not deliver is refused once the claim is no
- * longer the row's (a later run claimed it, or it left pending). A send that
- * delivered is recorded from any state but sent: the platform has it.
+ * A sender holds a row by its claim: a token the claim writes (claim_token)
+ * and every write of that send's answer names, and clears. What it writes
+ * when the send did not deliver is refused once the claim is no longer the
+ * row's (a later run claimed it, the operator put it back, or it left
+ * pending). A send that delivered is recorded from any state but sent: the
+ * platform has it. A row with a token is one whose send is out (or whose
+ * worker died in it): nothing but its answer and the next claim touches its
+ * due time.
  */
 final class DeliveryRows
 {
     public const DESTINATION_DELETED = 'the destination was deleted before this was sent';
 
     /** Back to the queue as a new row is: every try, due now, nothing said of the last send. */
-    private const REQUEUE = ' SET status = ?, attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL';
+    private const REQUEUE = ' SET status = ?, attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL, claim_token = NULL';
 
     public function __construct(private readonly Connection $conn)
     {
@@ -64,52 +68,50 @@ final class DeliveryRows
     /**
      * Take a pending row that is due for one try: its try counted, and not
      * due again before the try's backoff. $attempts is the count the caller
-     * read; false when the row has moved on since. Due is asked here too: a
+     * read; null when the row has moved on since. Due is asked here too: a
      * wait gives its try back, which is the count another run may have read.
+     * Returns the claim's token, which the send's answer names.
      */
-    public function claim(int $userId, int $deliveryId, int $attempts, int $now): bool
+    public function claim(int $userId, int $deliveryId, int $attempts, int $now): ?int
     {
+        $token = random_int(1, PHP_INT_MAX);
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET attempts = ?, next_attempt_at = ? WHERE delivery_id = ? AND user_id = ? AND status = ? AND attempts = ? AND next_attempt_at <= ?');
-        $this->conn->bind($stmt, 'iiiisii', [$attempts + 1, $now + NotificationOutbox::backoff($attempts + 1), $deliveryId, $userId, DeliveryStatus::Pending->value, $attempts, $now]);
+            . '` SET attempts = ?, next_attempt_at = ?, claim_token = ? WHERE delivery_id = ? AND user_id = ? AND status = ? AND attempts = ? AND next_attempt_at <= ?');
+        $this->conn->bind($stmt, 'iiiiisii', [$attempts + 1, $now + NotificationOutbox::backoff($attempts + 1), $token, $deliveryId, $userId, DeliveryStatus::Pending->value, $attempts, $now]);
 
-        return $this->conn->executeUpdate($stmt) === 1;
+        return $this->conn->executeUpdate($stmt) === 1 ? $token : null;
     }
 
-    /**
-     * A claimed row that waits: its try given back, due again at $until.
-     * $claimed is the row's attempts as the claim left them.
-     */
-    public function wait(int $userId, int $deliveryId, int $claimed, SendResult $result, int $until): bool
+    /** A claimed row that waits: its try given back, due again at $until. $claim is the claim's token. */
+    public function wait(int $userId, int $deliveryId, int $claim, SendResult $result, int $until): bool
     {
+        // attempts >= 1 always holds under a token (only a claim sets one, and it counts a try); asked so an unsigned column is never driven below 0.
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET attempts = ?, next_attempt_at = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary)
-             WHERE delivery_id = ? AND user_id = ? AND status = ? AND attempts = ?');
-        $this->conn->bind($stmt, 'iiissiisi', [$claimed - 1, $until, $result->status, $result->reason === '' ? null : self::clip($result->reason),
-            self::summaryJson($result->summary), $deliveryId, $userId, DeliveryStatus::Pending->value, $claimed]);
+            . '` SET attempts = attempts - 1, next_attempt_at = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), claim_token = NULL
+             WHERE delivery_id = ? AND user_id = ? AND status = ? AND claim_token = ? AND attempts >= 1');
+        $this->conn->bind($stmt, 'iissiisi', [$until, $result->status, $result->reason === '' ? null : self::clip($result->reason),
+            self::summaryJson($result->summary), $deliveryId, $userId, DeliveryStatus::Pending->value, $claim]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
     /**
      * A claimed row whose try did not deliver and is tried again at the
-     * claim's backoff: it stays pending and says why.
+     * claim's backoff: it stays pending and says why. $claim is the claim's
+     * token; false when it is no longer the row's.
      *
      * @param array<string, mixed>|null $summary
      */
-    public function retryLater(int $userId, int $deliveryId, int $claimed, ?int $code, string $reason, ?array $summary): bool
+    public function retryLater(int $userId, int $deliveryId, int $claim, ?int $code, string $reason, ?array $summary): bool
     {
+        // The token is cleared, so the write always changes the row it matched: 1 is "written", 0 "not this claim's".
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = NULL
-             WHERE delivery_id = ? AND user_id = ? AND status = ? AND attempts = ?');
+            . '` SET last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = NULL, claim_token = NULL
+             WHERE delivery_id = ? AND user_id = ? AND status = ? AND claim_token = ?');
         $this->conn->bind($stmt, 'issiisi', [$code, $reason === '' ? null : self::clip($reason), self::summaryJson($summary ?? []),
-            $deliveryId, $userId, DeliveryStatus::Pending->value, $claimed]);
-        if ($this->conn->executeUpdate($stmt) === 1) {
-            return true;
-        }
+            $deliveryId, $userId, DeliveryStatus::Pending->value, $claim]);
 
-        // No row changed: the claim is gone, or the same answer came twice.
-        return $this->holds($userId, $deliveryId, $claimed);
+        return $this->conn->executeUpdate($stmt) === 1;
     }
 
     /**
@@ -117,21 +119,22 @@ final class DeliveryRows
      * may not make the move from where it is now, or (a send that did not
      * deliver) $claimed is no longer its claim; it is left as it is.
      *
-     * @param int|null $claimed the row's attempts as the caller's claim left them; null when it claimed nothing
+     * @param int|null $claim the token of the caller's claim; null when it claimed nothing
      * @param array<string, mixed>|null $summary
      */
-    public function finish(int $userId, int $deliveryId, DeliveryStatus $to, ?int $claimed, ?int $code, string $reason, ?array $summary, int $now): bool
+    public function finish(int $userId, int $deliveryId, DeliveryStatus $to, ?int $claim, ?int $code, string $reason, ?array $summary, int $now): bool
     {
         if ($to === DeliveryStatus::Pending) {
             throw new \LogicException('A delivery is put back in the queue by resend(), not finish().');
         }
         $from = DeliveryStatus::whereMayMoveTo($to, 'status');
-        $byClaim = $claimed !== null && $to !== DeliveryStatus::Sent;
+        $byClaim = $claim !== null && $to !== DeliveryStatus::Sent;
+        // A move ends whatever claim the row had: the row is no longer waiting, and its token names nothing.
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ?
-             WHERE delivery_id = ? AND user_id = ? AND ' . $from['sql'] . ($byClaim ? ' AND attempts = ?' : ''));
+            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ?, claim_token = NULL
+             WHERE delivery_id = ? AND user_id = ? AND ' . $from['sql'] . ($byClaim ? ' AND claim_token = ?' : ''));
         $this->conn->bind($stmt, 'sissiii' . $from['types'] . ($byClaim ? 'i' : ''), [$to->value, $code, $reason === '' ? null : self::clip($reason),
-            self::summaryJson($summary ?? []), $to === DeliveryStatus::Sent ? $now : null, $deliveryId, $userId, ...$from['binds'], ...($byClaim ? [$claimed] : [])]);
+            self::summaryJson($summary ?? []), $to === DeliveryStatus::Sent ? $now : null, $deliveryId, $userId, ...$from['binds'], ...($byClaim ? [$claim] : [])]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
@@ -176,37 +179,40 @@ final class DeliveryRows
     {
         $from = DeliveryStatus::whereMayMoveTo(DeliveryStatus::Cancelled, 'status');
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET status = ?, last_error = ? WHERE destination_id = ? AND user_id = ? AND ' . $from['sql']);
+            . '` SET status = ?, last_error = ?, claim_token = NULL WHERE destination_id = ? AND user_id = ? AND ' . $from['sql']);
         $this->conn->bind($stmt, 'ssii' . $from['types'], [DeliveryStatus::Cancelled->value, self::DESTINATION_DELETED, $destinationId, $userId, ...$from['binds']]);
 
         return $this->conn->executeUpdate($stmt);
     }
 
-    /** Every pending conversion of a destination waits until at least $until. */
-    public function holdUntil(int $userId, int $destinationId, int $until): void
+    /**
+     * Every waiting conversion of a destination that waits for its operator
+     * (a send answered SendResult::FOR_OPERATOR): held until $until and
+     * marked with that answer, so makeDue() finds it. A row due later than
+     * $until, or whose send is out, is left as it is.
+     */
+    public function holdUntil(int $userId, int $destinationId, int $until, ?int $code, string $reason): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET next_attempt_at = GREATEST(next_attempt_at, ?) WHERE destination_id = ? AND user_id = ? AND status = ? AND kind = ?');
-        $this->conn->bind($stmt, 'iiiss', [$until, $destinationId, $userId, DeliveryStatus::Pending->value, DestinationQueue::KIND_CONVERSION]);
+            . '` SET next_attempt_at = ?, last_status_code = ?, last_error = ?
+             WHERE destination_id = ? AND user_id = ? AND status = ? AND kind = ? AND claim_token IS NULL AND next_attempt_at < ?');
+        $this->conn->bind($stmt, 'iisiissi', [$until, $code, self::clip($reason), $destinationId, $userId, DeliveryStatus::Pending->value, DestinationQueue::KIND_CONVERSION, $until]);
         $this->conn->executeUpdate($stmt);
     }
 
-    /** A destination's waiting conversions are due now. */
+    /**
+     * A destination's conversions withheld waiting for its operator are due
+     * now: only those (their reason begins SendResult::FOR_OPERATOR), and
+     * none whose send is out. A row backing off after a send keeps its time.
+     */
     public function makeDue(int $userId, int $destinationId, int $now): void
     {
+        // FOR_OPERATOR holds no LIKE wildcard; the column's collation reads it as waiting() does.
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET next_attempt_at = ? WHERE destination_id = ? AND user_id = ? AND status = ? AND kind = ? AND next_attempt_at > ?');
-        $this->conn->bind($stmt, 'iiissi', [$now, $destinationId, $userId, DeliveryStatus::Pending->value, DestinationQueue::KIND_CONVERSION, $now]);
+            . '` SET next_attempt_at = ? WHERE destination_id = ? AND user_id = ? AND status = ? AND kind = ? AND next_attempt_at > ?
+             AND claim_token IS NULL AND last_error LIKE ?');
+        $this->conn->bind($stmt, 'iiissis', [$now, $destinationId, $userId, DeliveryStatus::Pending->value, DestinationQueue::KIND_CONVERSION, $now, SendResult::FOR_OPERATOR . '%']);
         $this->conn->executeUpdate($stmt);
-    }
-
-    /** Whether the row is still pending under the claim that left its attempts at $claimed. On the primary. */
-    private function holds(int $userId, int $deliveryId, int $claimed): bool
-    {
-        $stmt = $this->conn->prepareWrite('SELECT 1 AS held FROM `' . TableRegistry::DESTINATION_DELIVERIES . '` WHERE delivery_id = ? AND user_id = ? AND status = ? AND attempts = ?');
-        $this->conn->bind($stmt, 'iisi', [$deliveryId, $userId, DeliveryStatus::Pending->value, $claimed]);
-
-        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /** @param array<string, mixed> $summary */

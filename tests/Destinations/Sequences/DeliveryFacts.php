@@ -22,18 +22,19 @@ final class DeliveryFacts
     /**
      * Every row of the table, by id, as the model holds one.
      *
-     * @return array<int, array{user: int, destination: int, conv: ?int, kind: string, status: string, attempts: int, next: int, code: ?int, error: ?string, sent_at: ?int, created: int}>
+     * @return array<int, array{user: int, destination: int, conv: ?int, kind: string, status: string, attempts: int, claim: ?int, next: int, code: ?int, error: ?string, sent_at: ?int, created: int}>
      */
     public static function read(\mysqli $db): array
     {
-        $result = $db->query('SELECT delivery_id, user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, last_status_code, last_error, sent_at, created_at
+        $result = $db->query('SELECT delivery_id, user_id, destination_id, conv_id, kind, status, attempts, claim_token, next_attempt_at, last_status_code, last_error, sent_at, created_at
             FROM 202_destination_deliveries ORDER BY delivery_id');
         Assert::assertInstanceOf(\mysqli_result::class, $result, 'the table was read');
         $rows = [];
         foreach ($result->fetch_all(MYSQLI_ASSOC) as $r) {
             $rows[(int) $r['delivery_id']] = [
                 'user' => (int) $r['user_id'], 'destination' => (int) $r['destination_id'], 'conv' => $r['conv_id'] === null ? null : (int) $r['conv_id'],
-                'kind' => (string) $r['kind'], 'status' => (string) $r['status'], 'attempts' => (int) $r['attempts'], 'next' => (int) $r['next_attempt_at'],
+                'kind' => (string) $r['kind'], 'status' => (string) $r['status'], 'attempts' => (int) $r['attempts'],
+                'claim' => $r['claim_token'] === null ? null : (int) $r['claim_token'], 'next' => (int) $r['next_attempt_at'],
                 'code' => $r['last_status_code'] === null ? null : (int) $r['last_status_code'], 'error' => $r['last_error'],
                 'sent_at' => $r['sent_at'] === null ? null : (int) $r['sent_at'], 'created' => (int) $r['created_at'],
             ];
@@ -59,6 +60,10 @@ final class DeliveryFacts
             }
             Assert::assertSame($state === DeliveryStatus::Sent, $row['sent_at'] !== null, "delivery $id: sent_at is set exactly when the row is sent (it is {$row['status']})");
             Assert::assertGreaterThanOrEqual(0, $row['attempts'], "delivery $id: tries are never negative");
+            if ($row['claim'] !== null) {
+                Assert::assertSame(DeliveryStatus::Pending, $state, "delivery $id: only a waiting row has a send out (claim_token), and it is {$row['status']}");
+                Assert::assertGreaterThanOrEqual(1, $row['attempts'], "delivery $id: a claim counts its try");
+            }
             if ($row['kind'] === 'conversion') {
                 $key = $row['destination'] . ':' . $row['conv'];
                 Assert::assertArrayNotHasKey($key, $seen, "delivery $id: a conversion is queued once for a destination");
@@ -102,8 +107,16 @@ final class DeliveryFacts
                 $requeued = $to === DeliveryStatus::Pending;
             }
             if ($requeued) {
-                Assert::assertSame([0, null, null, null], [$is['attempts'], $is['code'], $is['error'], $is['sent_at']], "$what: delivery $id is back in the queue as a new row is");
+                Assert::assertSame([0, null, null, null, null], [$is['attempts'], $is['claim'], $is['code'], $is['error'], $is['sent_at']], "$what: delivery $id is back in the queue as a new row is");
                 continue;
+            }
+            if ($is['claim'] !== null && $is['claim'] !== $was['claim']) {
+                Assert::assertContains(self::CLAIM, $acts, "$what: delivery $id was given a claim token with no claim");
+                Assert::assertSame($was['attempts'] + 1, $is['attempts'], "$what: delivery $id was claimed without its try counted");
+            }
+            if ($was['claim'] !== null && $is['claim'] === $was['claim']) {
+                // SEQB-DD-16: only the send's own answer (which ends the claim) may bring its row's next try nearer.
+                Assert::assertGreaterThanOrEqual($was['next'], $is['next'], "$what: delivery $id's next try came nearer while its send was out");
             }
             $delta = $is['attempts'] - $was['attempts'];
             if ($delta > 0) {

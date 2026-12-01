@@ -106,7 +106,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
             $conn = new Connection($db);
             $adapter = new ScriptedDestination(static function (?int $conv, int $destination, bool $test) use ($world, $name, $answer, $now): SendResult {
                 // The claim this send goes out under, as committed.
-                $claim = DeliveryFacts::read(self::$db)[self::ROW]['attempts'];
+                $claim = DeliveryFacts::read(self::$db)[self::ROW]['claim'];
                 $world['sends'] = [...$world['sends'], ['worker' => $name, 'claim' => $claim, 'answer' => $answer, 'now' => $now]];
                 $world['flying'] = [$name => $now] + $world['flying'];
                 RowSchedules::step('send');
@@ -271,24 +271,20 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
      */
     public function testASendThatOutlivesItsClaimNeverSharesIt(string $one, string $other): void
     {
-        if ($one === 'W' || $other === 'W') {
-            // A wait gives its try back, so the later claim counts the same number: that is the claim's reuse (SEQB-DD-17), not this rule.
-            $this->addToAssertionCount(1);
-
-            return;
-        }
         $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['a' => self::worker('a', self::$a, $one), 'b' => self::worker('b', self::$b, $other, self::NOW + 61)],
             static function (\ArrayObject $world, array $answers, array $trace): void {
                 $end = self::settled($world, $answers);
                 self::assertContains(count($world['sends']), [1, 2]);
-                self::assertSame(count($world['sends']), $end['row']['attempts'], 'every counted try is one send');
-                // A run answers for the row only while its claim is the row's: when it ended, the row counted the try it sent under.
+                $givenBack = count(array_filter($world['sends'], static fn (array $send): bool => $send['answer'] === 'W' && $answers[$send['worker']]['retrying'] === 1));
+                self::assertSame(count($world['sends']) - $givenBack, $end['row']['attempts'], 'every counted try is one send, and a wait written gives its try back');
+                // A run answers for the row only while its claim is the row's: just before its last write, the row held the claim it sent under.
                 foreach ($world['sends'] as $send) {
-                    $ended = $world['history'][array_search($send['worker'] . ':end', $trace, true)][self::ROW];
+                    self::assertNotNull($send['claim'], 'a send goes out under a claim');
+                    $before = $world['history'][array_search($send['worker'] . ':end', $trace, true) - 1][self::ROW];
                     if ($answers[$send['worker']]['failed'] + $answers[$send['worker']]['retrying'] === 1) {
-                        self::assertSame($send['claim'], $ended['attempts'], "run {$send['worker']} says it failed or kept the row, which a later claim held by then");
+                        self::assertSame($send['claim'], $before['claim'], "run {$send['worker']} says it failed or kept the row, which a later claim held by then");
                     }
                 }
                 if (!$end['delivered']) {
@@ -477,26 +473,51 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
         self::assertSame(10, $out['schedules']);
     }
 
+    /** @return array<string, array{0: string, 1: int}> */
+    public static function authorisedUnder(): array
+    {
+        $cases = [];
+        foreach (['D', 'R', 'F', 'W', 'O'] as $answer) {
+            // Due, with the reason a wait for the operator left when an earlier authorise made it due.
+            $cases["$answer, the row due"] = [$answer, self::NOW - 10];
+            // Withheld waiting for the operator: due only once authorise has made it so.
+            $cases["$answer, the row waiting for the operator"] = [$answer, self::NOW + 3000];
+        }
+
+        return $cases;
+    }
+
     /**
      * A destination authorised while a run sends one of its rows
-     * (DeliveryRows::makeDue() in authorise()'s transaction). The lifecycle
-     * holds in every schedule. What does not hold, and is not asserted here,
-     * is that a row whose send is out is not due: SEQB-DD-16.
+     * (DeliveryRows::makeDue() in authorise()'s transaction): the row whose
+     * send is out is never made due (SEQB-DD-16), so no second run could
+     * take it; a row withheld waiting for the operator is made due, and the
+     * run sends it at most once.
      *
-     * @dataProvider oneAnswer
+     * @dataProvider authorisedUnder
      */
-    public function testWaitingRowsMadeDueUnderAWorker(string $answer): void
+    public function testWaitingRowsMadeDueUnderAWorker(string $answer, int $next): void
     {
         $dueInFlight = 0;
         $out = RowSchedules::explore(
-            static fn (): \ArrayObject => self::world(),
+            static fn (): \ArrayObject => self::world(['next' => $next, 'error' => SendResult::FOR_OPERATOR . 'connect the account']),
             ['worker' => self::worker('worker', self::$a, $answer), 'authorise' => self::dueMaker(self::$b)],
-            static function (\ArrayObject $world, array $answers) use ($answer): void {
+            static function (\ArrayObject $world, array $answers, array $trace) use ($answer, $next): void {
                 $end = self::settled($world, $answers);
+                // The worker reads what is due in its first segment.
+                $read = min(array_keys(array_filter($trace, static fn (string $step): bool => str_starts_with($step, 'worker:'))));
+                if ($next > self::NOW && array_search('authorise:end', $trace, true) > $read) {
+                    // The run read before the authorise committed: the row was not due, and nothing was sent.
+                    self::assertSame([], $world['sends']);
+                    self::assertSame(self::NOW, $end['row']['next'], 'the authorise made the withheld row due');
+
+                    return;
+                }
                 self::assertCount(1, $world['sends']);
-                self::assertSame(['D' => 'sent', 'R' => 'pending', 'F' => 'failed', 'W' => 'pending'][$answer], $end['row']['status']);
+                self::assertSame(['D' => 'sent', 'R' => 'pending', 'F' => 'failed', 'W' => 'pending', 'O' => 'pending'][$answer], $end['row']['status']);
             },
-            4,
+            // A wait for the operator writes twice: the row's wait, then the destination's hold.
+            $answer === 'O' ? 5 : 4,
             static function (\ArrayObject $world, array $trace) use (&$dueInFlight): void {
                 self::afterStep($world, $trace);
                 if ($world['flying'] !== [] && $world['table'][self::ROW]['next'] <= self::NOW) {
@@ -506,6 +527,6 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
         );
 
         self::assertGreaterThan(0, $out['schedules']);
-        self::assertGreaterThan(0, $dueInFlight, 'SEQB-DD-16 as catalogued: when this is 0 the row is no longer made due under its send, and the rule can be asserted');
+        self::assertSame(0, $dueInFlight, 'a row whose send was out was made due (SEQB-DD-16)');
     }
 }

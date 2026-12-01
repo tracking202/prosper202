@@ -72,6 +72,10 @@ final class DestinationQueue
         ['100.64.0.0', 10], ['192.0.0.0', 24], ['198.18.0.0', 15], ['224.0.0.0', 4],
         // IPv6 forms that carry an IPv4 address (NAT64, 6to4, Teredo), and multicast.
         ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2002::', 16], ['2001::', 32], ['ff00::', 8],
+        // What FILTER_FLAG_NO_RES_RANGE refuses for IPv6 in one PHP build and passes in another (it was
+        // rewritten in PHP 8.3.16): IPv4-mapped, documentation, ORCHID, and the old list's 3ff3::/16 and
+        // 5f::/16. Named here so every build gives a platform the same address.
+        ['::ffff:0:0', 96], ['2001:db8::', 32], ['2001:10::', 28], ['3ff3::', 16], ['5f::', 16],
     ];
 
     private readonly DestinationStore $store;
@@ -190,7 +194,8 @@ final class DestinationQueue
                     continue;
                 }
                 $attempts = (int) $row['attempts'] + 1;
-                if (!$this->rows->claim((int) $row['user_id'], $after, $attempts - 1, $now)) {
+                $claim = $this->rows->claim((int) $row['user_id'], $after, $attempts - 1, $now);
+                if ($claim === null) {
                     continue;
                 }
                 $tried++;
@@ -216,10 +221,10 @@ final class DestinationQueue
                     $unanswered[$destination['host']] = true;
                 }
                 if (!$threw && $status === DeliveryStatus::Pending && $result->waitUntil !== null) {
-                    $held = $this->rows->wait((int) $row['user_id'], $after, $attempts, $result, $result->waitUntil);
+                    $held = $this->rows->wait((int) $row['user_id'], $after, $claim, $result, $result->waitUntil);
                     if ($result->destinationWaits) {
                         $waiting[$key] = true;
-                        $this->rows->holdUntil((int) $row['user_id'], (int) $row['destination_id'], $result->waitUntil);
+                        $this->rows->holdUntil((int) $row['user_id'], (int) $row['destination_id'], $result->waitUntil, $result->status, $result->reason);
                     }
                     if ($held) {
                         $out['retrying']++;
@@ -232,8 +237,8 @@ final class DestinationQueue
                     $status = DeliveryStatus::Failed;
                 }
                 $written = $status === DeliveryStatus::Pending
-                    ? $this->rows->retryLater((int) $row['user_id'], $after, $attempts, $result->status, $result->reason, $result->summary)
-                    : $this->rows->finish((int) $row['user_id'], $after, $status, $attempts, $result->status, $result->reason, $result->summary, $now);
+                    ? $this->rows->retryLater((int) $row['user_id'], $after, $claim, $result->status, $result->reason, $result->summary)
+                    : $this->rows->finish((int) $row['user_id'], $after, $status, $claim, $result->status, $result->reason, $result->summary, $now);
                 if (!$written) {
                     // Cancelled with its destination, or claimed and ended by a later run, while this send
                     // was out: the row is theirs, and this run counts nothing for it.

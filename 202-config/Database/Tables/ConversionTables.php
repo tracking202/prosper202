@@ -506,6 +506,8 @@ final class ConversionTables
      * (DestinationQueue) and sent by the worker under the outbox's rules. A
      * test fire has no conversion: conv_id NULL, which the unique key never
      * compares equal. summary says what was sent, never an identifier's value.
+     * claim_token names the send that is out (DeliveryRows::claim()); NULL
+     * when none is.
      */
     public static function destinationDeliveries(): SchemaDefinition
     {
@@ -519,6 +521,7 @@ final class ConversionTables
                 `kind` varchar(16) COLLATE utf8mb4_bin NOT NULL,
                 `status` varchar(16) COLLATE utf8mb4_bin NOT NULL,
                 `attempts` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `claim_token` bigint(20) unsigned DEFAULT NULL,
                 `next_attempt_at` int(10) unsigned NOT NULL,
                 `last_status_code` smallint(5) unsigned DEFAULT NULL,
                 `last_error` varchar(255) DEFAULT NULL,

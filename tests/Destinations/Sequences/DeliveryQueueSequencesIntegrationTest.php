@@ -109,7 +109,9 @@ final class DeliveryQueueSequencesIntegrationTest extends TestCase
                     continue;
                 }
                 $attempts = $row['attempts'] + 1;
-                self::assertTrue($model->claim(1, $id, $attempts - 1, $now));
+                // The real claim draws its token at random: the model's stands in for it until agree() reads the table's.
+                $claim = -$id;
+                self::assertTrue($model->claim(1, $id, $attempts - 1, $now, $claim));
                 $tried++;
                 $kind = match (true) {
                     $destination === self::UNREADABLE => 'unreadable',
@@ -129,10 +131,10 @@ final class DeliveryQueueSequencesIntegrationTest extends TestCase
                 }
                 if ($kind === 'W' || $kind === 'O') {
                     $result = self::answer($kind, $now);
-                    self::assertTrue($model->wait(1, $id, $attempts, null, $result->reason, (int) $result->waitUntil));
+                    self::assertTrue($model->wait(1, $id, $claim, null, $result->reason, (int) $result->waitUntil));
                     if ($kind === 'O') {
                         $waiting[$destination] = true;
-                        $model->holdUntil(1, $destination, (int) $result->waitUntil);
+                        $model->holdUntil(1, $destination, (int) $result->waitUntil, $result->status, $result->reason);
                     }
                     $out['retrying']++;
                     continue;
@@ -154,8 +156,8 @@ final class DeliveryQueueSequencesIntegrationTest extends TestCase
                     $to = DeliveryStatus::Failed;
                 }
                 self::assertTrue($to === DeliveryStatus::Pending
-                    ? $model->retryLater(1, $id, $attempts, $code, $reason)
-                    : $model->finish(1, $id, $to, $attempts, $code, $reason, $now));
+                    ? $model->retryLater(1, $id, $claim, $code, $reason)
+                    : $model->finish(1, $id, $to, $claim, $code, $reason, $now));
                 $out[$to === DeliveryStatus::Pending ? 'retrying' : $to->value]++;
             }
         }
@@ -170,6 +172,11 @@ final class DeliveryQueueSequencesIntegrationTest extends TestCase
             if ($row['error'] === self::ANY) {
                 self::assertNotSame('', (string) ($table[$id]['error'] ?? ''), "$what: delivery $id says why");
                 $model->rows[$id]['error'] = $table[$id]['error'];
+            }
+            if ($row['claim'] !== null) {
+                // A send still out (its worker died in it): the table holds the token the claim drew.
+                self::assertNotNull($table[$id]['claim'] ?? null, "$what: delivery $id has its send out");
+                $model->rows[$id]['claim'] = $table[$id]['claim'];
             }
         }
         self::assertSame($model->rows, $table, "$what: the table is the model's");
@@ -324,7 +331,7 @@ final class DeliveryQueueSequencesIntegrationTest extends TestCase
                 self::assertNotSame(self::UNREADABLE, $destination);
                 $result = self::answer(['D', 'F', 'R'][$p[2] % 3], $now);
                 $model->put((int) $answer['delivery_id'], ['user' => 1, 'destination' => $destination, 'conv' => null, 'kind' => 'test', 'status' => $result->delivered ? 'sent' : 'failed',
-                    'attempts' => 1, 'next' => $now, 'code' => $result->status, 'error' => $result->reason, 'sent_at' => $result->delivered ? $now : null, 'created' => $now]);
+                    'attempts' => 1, 'claim' => null, 'next' => $now, 'code' => $result->status, 'error' => $result->reason, 'sent_at' => $result->delivered ? $now : null, 'created' => $now]);
                 self::assertSame($result->delivered, $answer['valid'], "$what: valid is whether it was delivered");
                 self::assertCount(1, array_diff_key(DeliveryFacts::read(self::$db), $before), "$what: one row logged");
                 break;
