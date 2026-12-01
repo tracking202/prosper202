@@ -41,7 +41,8 @@ final class AppRegistry
     }
 
     /**
-     * The registration an app token names, or null for a token nobody holds.
+     * The registration an app token names, in any letter case (AppToken::canonical()),
+     * or null for a token nobody holds or one that is not well formed.
      *
      * An indexed equality lookup rather than a constant-time compare: the
      * token is 256 random bits, so guessing is infeasible regardless of
@@ -49,10 +50,14 @@ final class AppRegistry
      */
     public function byToken(string $token): ?AppRegistration
     {
+        $canonical = AppToken::canonical($token);
+        if ($canonical === null) {
+            return null;
+        }
         $stmt = $this->prepare(
             'SELECT ' . self::COLUMNS . ' FROM 202_app_registrations WHERE app_token = ? LIMIT 1'
         );
-        $this->bind($stmt, 's', $token);
+        $this->bind($stmt, 's', $canonical);
         $this->execute($stmt, 'App token lookup failed');
         $row = $this->result($stmt)->fetch_assoc();
         $stmt->close();

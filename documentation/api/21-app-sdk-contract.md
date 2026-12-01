@@ -37,7 +37,8 @@ X-P202-App-Token: <64 hexadecimal characters>
 
 A value that is not 64 hexadecimal characters is a `400` naming the header
 (a pasted API key or a truncated copy); a well-formed token nobody holds is
-a `404`.
+a `404`. The token is issued in lower case and read in any letter case:
+an upper-cased copy names the same registration.
 
 ## `GET /apps/schema`
 

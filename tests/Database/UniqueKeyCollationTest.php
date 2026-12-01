@@ -31,7 +31,7 @@ final class UniqueKeyCollationTest extends TestCase
     private const FOLDS_ON_PURPOSE = [
         // Values this code writes in one case only, so folding cannot merge two of them.
         '202_app_registrations.platform' => 'a fixed word (ios, android)',
-        '202_app_registrations.app_token' => 'lowercase hex (AppToken, bin2hex)',
+        '202_app_registrations.app_token' => 'lowercase hex (AppToken::mint()), and every lookup lower-cases the token first (AppToken::canonical() in AppRegistry::byToken())',
         '202_app_postbacks.dedupe_hash' => 'lowercase hex (sha1 in PostbackReceiver::dedupeHash)',
         '202_app_skan_encodings.coarse_value' => 'a fixed word (low, medium, high)',
         '202_attribution_models.model_slug' => 'lowercased by ModelRepository::slugFor()',

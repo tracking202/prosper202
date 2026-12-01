@@ -42,4 +42,17 @@ final class AppToken
     {
         return strlen($token) === 64 && ctype_xdigit($token);
     }
+
+    /**
+     * The one spelling of a presented token: lower case, as mint() writes
+     * it, or null when it is not well formed. An app built with the token
+     * upper-cased keeps working, and the lookup compares exactly what is
+     * stored rather than leaning on the column's case folding
+     * (documentation/invariants/schema.md, SCHEMA-15). AppRegistry::byToken()
+     * reads every token through here.
+     */
+    public static function canonical(string $token): ?string
+    {
+        return self::isWellFormed($token) ? strtolower($token) : null;
+    }
 }
