@@ -29,8 +29,12 @@ done only on their yes.
 - **Prosper202:** tools such as `whoami`, `ppc_network_list`,
   `report_breakdown`, `click_list` (the Tracking202 connector, or `p202 mcp`
   run locally). Call `whoami` once.
-- **Google Ads:** Google's tools `list_accessible_customers`, `search` and
-  `get_resource_metadata`. Call `list_accessible_customers` once.
+- **Google Ads:** Google's read tools, which since v0.0.6 carry their
+  category as a prefix: `customers_list_accessible_customers`,
+  `search_search` and `metadata_get_resource_metadata`. The server's
+  `tools_config.yaml` can rename or drop a prefix (`search: ""` leaves plain
+  `search`), so find each by its ending and use the name the client lists.
+  Call `customers_list_accessible_customers` once.
 
 If one is missing, say which and stop there; do not answer from one side.
 Google's server is self-hosted (pipx over stdio, or Docker or Cloud Run over
@@ -39,11 +43,11 @@ account or a `google-ads.yaml`. Its Cloud project's access level sets the
 daily quota (Explorer: 2,880 operations a day, shared by everything on the
 project), so every query below asks for the fewest rows that answer.
 
-Google's `search` takes structured arguments, not a GAQL string:
+Google's `search_search` takes structured arguments, not a GAQL string:
 `customer_id`, `resource`, `fields`, `conditions` (joined with AND),
 `orderings`, `limit` and, under a manager account, `login_customer_id`.
 Before selecting a field you have not used on that resource, look it up with
-`get_resource_metadata`; Google's server refuses guessed fields and so
+`metadata_get_resource_metadata`; Google's server refuses guessed fields and so
 should you.
 
 ## 1. Find the Google Ads source and its customer
@@ -52,7 +56,7 @@ should you.
    (often named Google Ads or Google Adwords). Ask if more than one could be.
 2. `ppc_account_list`: its accounts. Each Prosper202 traffic-source account
    should stand for one Google Ads customer.
-3. `list_accessible_customers`, then `search` on `customer` with
+3. `customers_list_accessible_customers`, then `search_search` on `customer` with
    `customer.id`, `customer.descriptive_name`, `customer.currency_code`,
    `customer.time_zone`, `customer.auto_tagging_enabled` and
    `customer.tracking_url_template` for each candidate.
@@ -109,10 +113,13 @@ there is nothing to join and no Google quota is spent.
 
 ### ROAS and profit by campaign
 
-- Prosper202: `report_breakdown` with `breakdown: "c1"`, `ppc_account_id`
-  and the window. Each row's `name` is a Google campaign id;
-  `total_income`, `total_leads` and `total_clicks` are Prosper202's.
-- Google: `search` on `campaign`, fields `campaign.id`, `campaign.name`,
+- Prosper202: `report_breakdown` with `breakdown: "c1"`, `ppc_account_id`,
+  the window and `limit: 500`. Each row's `name` is a Google campaign id;
+  `total_income`, `total_leads` and `total_clicks` are Prosper202's. A page
+  holds `limit` rows (50 unless asked); while the answer says
+  `truncated: true`, read the next page with `offset` raised by `limit`,
+  and join only once every page is in.
+- Google: `search_search` on `campaign`, fields `campaign.id`, `campaign.name`,
   `metrics.cost_micros`, `metrics.clicks`; conditions
   `segments.date BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD'`,
   `metrics.cost_micros > 0`.
@@ -124,25 +131,34 @@ there is nothing to join and no Google quota is spent.
 
 ### Keywords that spend and never convert
 
-- Google: `search` on `keyword_view`, fields
+- Google: `search_search` on `keyword_view`, fields
   `ad_group_criterion.keyword.text`, `ad_group_criterion.keyword.match_type`,
-  `campaign.id`, `metrics.cost_micros`, `metrics.clicks`; conditions the
-  window and `metrics.cost_micros > 0`; ordered by `metrics.cost_micros DESC`
-  with a `limit` (50 is plenty).
-- Prosper202: `report_breakdown` with `breakdown: "keyword"` and
-  `ppc_account_id`. Its keyword is what `{keyword}` filled in: the account's
-  keyword text, without match-type symbols.
-- Join on the keyword text, case-insensitively. Report those with Google
-  cost and `total_leads: 0` in Prosper202, with the cost and the clicks
-  each side counted. Leave the decision to pause, cut or bid down to the
-  user; this skill does not make it.
+  `campaign.id`, `ad_group.id`, `metrics.cost_micros`, `metrics.clicks`;
+  conditions the window and `metrics.cost_micros > 0`; ordered by
+  `metrics.cost_micros DESC` with a `limit` (50 is plenty).
+- Prosper202: `report_groups` with `by: "c1,keyword"` (or `"c1,c2,keyword"`
+  to go down to ad groups) and `ppc_account_id`: each Google campaign id,
+  and under it the keywords its clicks carried, with their totals. Its
+  keyword is what `{keyword}` filled in: the account's keyword text,
+  without match-type symbols.
+- Join on the campaign id and the keyword text together (case-insensitive
+  text), and on the ad group id too when both sides have it. The same
+  keyword text runs in many campaigns and ad groups, and joined on the
+  text alone one campaign's spend meets another's leads. Report those with
+  Google cost and `total_leads: 0` in Prosper202, with the cost and the
+  clicks each side counted. Leave the decision to pause, cut or bid down
+  to the user; this skill does not make it.
+- Without `c1`, Prosper202's keyword rows are the whole account's: join on
+  the text only for a keyword text that appears in one Google campaign,
+  list the others as not joinable, and say that `c1={campaignid}` is what
+  joins them.
 
 ### Google's conversions against Prosper202's
 
 - Prosper202: `report_timeseries` with `ppc_account_id` (one row a day):
   `total_leads` and `total_income` per day. The answer's `timezone` is the
   account's.
-- Google: `search` on `customer` (or `campaign` for per campaign), fields
+- Google: `search_search` on `customer` (or `campaign` for per campaign), fields
   `segments.date`, `segments.conversion_action_name`,
   `metrics.conversions`, `metrics.conversions_value`.
 - `segments.conversion_action_name` can be selected on `customer` and
@@ -166,10 +182,10 @@ there is nothing to join and no Google quota is spent.
 
 ### Clicks Google billed against clicks Prosper202 recorded
 
-- Google: `search` on `campaign`, fields `campaign.id`, `segments.date`,
+- Google: `search_search` on `campaign`, fields `campaign.id`, `segments.date`,
   `metrics.clicks`.
-- Prosper202: `report_timeseries` (or `report_breakdown` by `c1`) with
-  `ppc_account_id`: `total_clicks`.
+- Prosper202: `report_timeseries` (or `report_breakdown` by `c1`, every
+  page as in the ROAS recipe) with `ppc_account_id`: `total_clicks`.
 - A gap is normal: a visitor can leave before the tracker answers, Google
   leaves out clicks it judged invalid, and whether Prosper202 counts its
   filtered and bot clicks depends on the report's `show` filter (`real` is
@@ -181,10 +197,14 @@ there is nothing to join and no Google quota is spent.
 ### One click, both sides (the per-click join)
 
 - `click_list` with `ppc_account_id` and a one-day window, then for a
-  click's `gclid`: `search` on `click_view`, fields `click_view.gclid`,
+  click's `gclid`: `search_search` on `click_view`, fields `click_view.gclid`,
   `campaign.id`, `ad_group.id`, `click_view.keyword_info.text`,
   `click_view.ad_group_ad`; conditions `segments.date = 'YYYY-MM-DD'` and
   `click_view.gclid = '<gclid>'`.
+- The `gclid` came in on a visitor's request and is stored as sent, and a
+  condition is GAQL text. Put it in a condition only when it is made of
+  letters, digits, `-` and `_` alone, as Google's are; skip any other,
+  and say which clicks were skipped and why.
 - `click_view` answers one day per query and only for the last 90 days, and
   each query is an operation. Use it to explain a handful of clicks, never
   to rebuild a month.
@@ -195,15 +215,18 @@ Only when the user asks for Prosper202's reports to carry Google's cost, and
 only for links that carry `ad_id={adgroupid}`. It is a write to the install,
 so show what it would record and wait for their yes.
 
-1. Google: `search` on `ad_group` (`segments.hour` is not selectable on
+1. Google: `search_search` on `ad_group` (`segments.hour` is not selectable on
    `ad_group_ad`), fields `customer.id`, `campaign.id`, `ad_group.id`,
    `segments.date`, `segments.hour`, `metrics.impressions`,
    `metrics.clicks`, `metrics.cost_micros`; condition the window and
    `metrics.cost_micros > 0`.
 2. One row per ad group and hour: `platform` `google_ads`, `account_ref`
-   the customer id, `campaign_ref`, `ad_group_ref` and `ad_ref` both the ad
-   group id, `hour_start` the UTC hour, `spend` = `cost_micros` / 1,000,000 written as
-   a string with up to six decimals, `currency` the customer's.
+   the customer id, `campaign_ref` the campaign id, `ad_group_ref` and
+   `ad_ref` both the ad group id, `hour_start` the unix second the UTC hour
+   starts at, `impressions` and `clicks` Google's `metrics.impressions` and
+   `metrics.clicks` (every row needs both), `spend` = `cost_micros` /
+   1,000,000 written as a string with up to six decimals, `currency` the
+   customer's.
 3. `hour_start` is UTC. Google's date and hour are the customer's time
    zone: convert each hour by the offset in force at that hour, not by one
    offset for the window. On a day the clocks go back, Google's local hour
