@@ -126,6 +126,7 @@ final class TrackingTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CPA_TRACKERS . "` (
                 `click_id` bigint(20) unsigned NOT NULL,
                 `tracker_id_public` bigint(20) unsigned NOT NULL,
+                `click_cpa` decimal(7,5) DEFAULT NULL,
                 PRIMARY KEY (`click_id`),
                 KEY `tracker_id` (`tracker_id_public`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"

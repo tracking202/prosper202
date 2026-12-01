@@ -1302,7 +1302,7 @@ if (!function_exists('p202PostbackClickSql')) {
             ' . \Prosper202\Click\LatestVisit::anyVisitIsLead('2c') . ' AS click_lead, 2c.click_time,
             2c1.c1, 2c2.c2, 2c3.c3, 2c4.c4, 2kw.keyword, 2g.gclid,
             2us.utm_source, 2um.utm_medium, 2uca.utm_campaign, 2ut.utm_term, 2uco.utm_content,
-            2trc.click_cpa, 2su.site_url_address
+            ' . \Prosper202\Click\ClickCpa::sql('2cpa', '2trc') . ' AS click_cpa, 2su.site_url_address
             FROM ' . \Prosper202\Click\LatestVisit::of($id) . ' AS 2c
             LEFT JOIN `202_clicks_tracking` AS 2cid USING (`click_id`)
             LEFT JOIN `202_clicks_advance` AS 2ca USING (`click_id`)
@@ -1354,7 +1354,7 @@ if (!function_exists('p202PixelClickSql')) {
      */
     function p202PixelClickSql(int $clickId): string
     {
-        return 'SELECT 2cpa.tracker_id_public, 2trc.click_cpa,
+        return 'SELECT 2cpa.tracker_id_public, ' . \Prosper202\Click\ClickCpa::sql('2cpa', '2trc') . ' AS click_cpa,
             2c.user_id, 2c.aff_campaign_id,
             ' . \Prosper202\Click\LatestVisit::anyVisitIsLead('2c') . ' AS click_lead, 2c.click_time
             FROM ' . \Prosper202\Click\LatestVisit::of((string) $clickId) . ' AS 2c
@@ -1460,7 +1460,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
         $conn = new \Prosper202\Database\Connection($db);
         $stmt = $conn->prepareRead(
             'SELECT c.user_id, c.aff_campaign_id, ' . \Prosper202\Click\LatestVisit::anyVisitIsLead('c') . ' AS click_lead,
-                c.click_time, c.click_payout, t.click_cpa
+                c.click_time, c.click_payout, ' . \Prosper202\Click\ClickCpa::sql('cp', 't') . ' AS click_cpa
              FROM ' . \Prosper202\Click\LatestVisit::of('?') . ' AS c
              LEFT JOIN 202_cpa_trackers AS cp ON cp.click_id = c.click_id
              LEFT JOIN 202_trackers AS t ON t.tracker_id_public = cp.tracker_id_public AND t.user_id = c.user_id

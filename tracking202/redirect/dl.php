@@ -580,7 +580,8 @@ $data = ($de->setDirtyHour($mysql['click_id']));
 if ($mysql['click_cpa'] != NULL) {
     $insert_sql = "INSERT INTO 202_cpa_trackers
                                    SET         click_id='" . $mysql['click_id'] . "',
-                                                           tracker_id_public=" . (int) $dlTrackerId;
+                                                           tracker_id_public=" . (int) $dlTrackerId . ",
+                                                           click_cpa='" . $mysql['click_cpa'] . "'";
     if ($db->query($insert_sql) === false) {
         record_mysql_error($db, $insert_sql);
     }

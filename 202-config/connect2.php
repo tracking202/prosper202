@@ -887,7 +887,7 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
                 2kw.keyword,
             	2c.click_payout,
             	2c.click_cpc,
-            	2trk.click_cpa,
+            	" . \Prosper202\Click\ClickCpa::sql('2cpa', '2trk') . " AS click_cpa,
                 2c.ppc_account_id,
             	2g.gclid,
             	2us.utm_source,
