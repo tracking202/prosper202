@@ -9,7 +9,7 @@ catalogue is about sequences of operations and two runs at once. Verdict
 words: PROVED-EXHAUSTIVE, PROVED-MODEL, PROVED-ARGUMENT, TESTED,
 COUNTEREXAMPLE, ALREADY-HELD, UNDECIDED.
 
-No counterexample was found in this scope.
+No counterexample was found in this scope. SEQC-D04 was decided after the first pass (it holds).
 
 How to run what is cited (`@group integration`, a scratch database named by
 `P202_TEST_DB_HOST`, `_PORT`, `_USER`, `_PASS`, `_NAME`; one file a run):
@@ -182,13 +182,33 @@ SEQC-D03 is about the queue; it holds for the reports only if each writer's
 `queue()` is in the transaction that changes the clicks, or after it
 committed. A range queued before its change could be taken, rolled up and
 deleted first.
-Verdict: UNDECIDED. The call sites were read and each does one or the other
-(`CpcUpdate.php:443` inside the transaction of the writes;
-`SubidBatch.php:808,829`, `CampaignsController.php:290`,
-`PpcAccountsController.php:107`, `ppc_accounts.php:387`,
-`aff_campaigns.php:293` after the write landed; `ClickRollupSql.php:349`
-after a failed roll-up). `TrafficSourceOwners.php:256,475` were not read.
-Nothing executes that order, and a new writer is not held to it.
+Verdict: DECIDED, holds. PROVED-MODEL for `TrafficSourceOwners::repair()`
+and `split()` (the two writers that queue inside a transaction of many
+statements) against the cron job's pass, whose roll-up of each range reads
+the change from its own connection: in every schedule the roll-up reads
+the change (106 and 631 schedules). PROVED-ARGUMENT for every site:
+1. Every site queues through a Connection on the mysqli handle that made
+   the change, and after the change in program order. Read at each site,
+   and held by `DirtyHoursWritersAreListedTest`, which lists every site
+   (a `new DirtyHours` or `RollupRefresh::account()`/`campaign()`, read from
+   tokens, every spelling planted in `testTheScanReadsEverySpelling`) with
+   where its change is: `CpcUpdate::queueRollup()` inside the transaction of
+   the writes; `TrafficSourceOwners::repair()` and `split()` inside theirs;
+   `SubidBatch::markDirtyHours()`, `CampaignsController`,
+   `PpcAccountsController`, `ppc_accounts.php` and `aff_campaigns.php` after
+   the change committed on the same handle; `ClickRollupSql::queueRetry()`
+   on the caller's handle after the click's rollup failed;
+   `class-dataengine.php` is the pass.
+2. On one handle a row written in a transaction is visible to another
+   connection no earlier than that transaction's commit, and a statement
+   after a commit is later than it. Executed: the two explorations above,
+   and `testAChangeQueuedWhileAPassRunsIsRolledUpOrStillQueuedUnderEverySchedule`.
+A new site fails the listing test until it is reviewed and listed.
+Evidence: `TrafficSourceOwnersQueueAfterTheirChangeIntegrationTest::testARepairQueuesNoEarlierThanItsMoveIsVisible`,
+`::testASplitQueuesNoEarlierThanItsMoveIsVisible`;
+`DirtyHoursWritersAreListedTest`. Planted: each of the two writers queuing
+on a connection of its own (committed before the move) fails its test; an
+unlisted site fails the listing test.
 
 ### SEQC-D05 One pass at a time, and each range rolled up once
 Two passes over two queued ranges, over a range left taken by a dead pass
@@ -224,6 +244,20 @@ Verdict: TESTED (sequences); PROVED-EXHAUSTIVE per single operation
 (SEQC-D02).
 
 ## The explorer
+
+### SEQC-D09 A claim asks the whole of "due" (the DD-14 shape)
+Of the destinations' queue it was found that a claim that compared only the
+state it read let a second run take a row put back with a later due time.
+Here: neither queue has a due time. A dirty hour is due exactly while it
+is Queued, and the pass's TAKE asks `IS_QUEUED`, the predicate its read
+selected by. A rebuild window is due exactly while it is not completed;
+`take()` holds the window's lock, puts back a claim left by a dead run,
+and CLAIM asks `IS_PENDING`. No column defers a row (the state columns are
+written only by the owners, `QueueStatesHaveOneWriterTest`), so no row can
+be put back "not yet due".
+Verdict: PROVED-ARGUMENT (premises: the statements as read, and the
+one-writer test named); the claims under every schedule of two runs are
+SEQC-D05 and SEQC-W*.
 
 ### SEQC-X01 StatementSchedules runs every order and finds a race it is given
 Two actors that read a counter and write it one higher lose an update under
