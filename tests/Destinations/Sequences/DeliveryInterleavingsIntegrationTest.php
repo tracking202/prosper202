@@ -12,13 +12,13 @@ use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\SendResult;
 use Prosper202\Destinations\WithheldFor;
-use Tests\Support\Interleavings;
+use Tests\Support\RowSchedules;
 use Tests\Support\SteppingMysqli;
 
 /**
  * Two actors on one delivery, in every order their steps can take: two real
  * connections, each actor cut at its writes to the queue, at its commit and
- * at the send itself (Interleavings, SteppingMysqli). A worker's run is four
+ * at the send itself (RowSchedules, SteppingMysqli). A worker's run is four
  * segments (read what is due | claim | send | write how it ended), a delete
  * three (delete the destination | cancel its rows | commit), a send again, a
  * release and a late-queued conversion two or three: C(8, 4) = 70 schedules
@@ -109,7 +109,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
                 $claim = DeliveryFacts::read(self::$db)[self::ROW]['attempts'];
                 $world['sends'] = [...$world['sends'], ['worker' => $name, 'claim' => $claim, 'answer' => $answer, 'now' => $now]];
                 $world['flying'] = [$name => $now] + $world['flying'];
-                Interleavings::step('send');
+                RowSchedules::step('send');
                 $world['flying'] = array_diff_key($world['flying'], [$name => true]);
 
                 return self::answer($answer, $now);
@@ -237,7 +237,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
      */
     public function testExactlyOneOfTwoWorkersTakesARow(string $one, string $other): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['a' => self::worker('a', self::$a, $one), 'b' => self::worker('b', self::$b, $other)],
             static function (\ArrayObject $world, array $answers) use ($one, $other): void {
@@ -277,7 +277,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
 
             return;
         }
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['a' => self::worker('a', self::$a, $one), 'b' => self::worker('b', self::$b, $other, self::NOW + 61)],
             static function (\ArrayObject $world, array $answers, array $trace): void {
@@ -324,7 +324,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
      */
     public function testADestinationDeletedUnderAWorker(string $answer): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['worker' => self::worker('worker', self::$a, $answer), 'delete' => self::deleter(self::$b)],
             static function (\ArrayObject $world, array $answers, array $trace) use ($answer): void {
@@ -362,7 +362,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
      */
     public function testAConversionQueuedAcrossADelete(): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(['status' => 'none']),
             ['record' => self::recorder(self::$a), 'delete' => self::deleter(self::$b)],
             static function (\ArrayObject $world, array $answers): void {
@@ -398,7 +398,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
     public function testARowPutBackInTheQueueAcrossADelete(string $status, string $reason): void
     {
         foreach (['resend' => self::resender(self::$a), 'release' => self::releaser(self::$a)] as $name => $actor) {
-            $out = Interleavings::explore(
+            $out = RowSchedules::explore(
                 static fn (): \ArrayObject => self::world(['status' => $status, 'attempts' => 3, 'error' => $reason]),
                 [$name => $actor, 'delete' => self::deleter(self::$b)],
                 static function (\ArrayObject $world, array $answers) use ($name, $status, $reason): void {
@@ -426,7 +426,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
      */
     public function testASendAgainUnderAWorker(string $answer): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(['attempts' => 7]),
             ['worker' => self::worker('worker', self::$a, $answer), 'resend' => self::resender(self::$b)],
             static function (\ArrayObject $world, array $answers) use ($answer): void {
@@ -458,7 +458,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
      */
     public function testAReleaseUnderAWorkerThatWithholds(): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(['currency' => null]),
             ['worker' => self::worker('worker', self::$a, 'D'), 'release' => self::releaser(self::$b)],
             static function (\ArrayObject $world, array $answers): void {
@@ -488,7 +488,7 @@ final class DeliveryInterleavingsIntegrationTest extends TestCase
     public function testWaitingRowsMadeDueUnderAWorker(string $answer): void
     {
         $dueInFlight = 0;
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['worker' => self::worker('worker', self::$a, $answer), 'authorise' => self::dueMaker(self::$b)],
             static function (\ArrayObject $world, array $answers) use ($answer): void {

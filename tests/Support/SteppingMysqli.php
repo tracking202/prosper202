@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 /**
- * A real connection whose statements are seams for Interleavings: before a
+ * A real connection whose statements are seams for RowSchedules: before a
  * statement the test's $seam names (and before a commit, when it names
  * 'COMMIT') the running actor hands control back, and a statement refused
  * for another session's lock marks the schedule blocked. The session waits
@@ -52,7 +52,7 @@ final class SteppingMysqli extends \mysqli
     {
         $label = $this->seam !== null ? ($this->seam)($query) : null;
         if ($label !== null) {
-            Interleavings::step($label);
+            RowSchedules::step($label);
         }
         try {
             $result = parent::query($query, $result_mode);
@@ -71,7 +71,7 @@ final class SteppingMysqli extends \mysqli
     {
         $label = $this->seam !== null ? ($this->seam)('COMMIT') : null;
         if ($label !== null) {
-            Interleavings::step($label);
+            RowSchedules::step($label);
         }
 
         return parent::commit($flags, $name);
@@ -81,7 +81,7 @@ final class SteppingMysqli extends \mysqli
     public static function noteLockWait(int $errno): void
     {
         if ($errno === 1205 || $errno === 1213) {
-            Interleavings::blocked();
+            RowSchedules::blocked();
         }
     }
 }

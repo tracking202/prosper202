@@ -7,7 +7,7 @@ namespace Tests\Support;
 use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\TestCase;
 
-final class InterleavingsTest extends TestCase
+final class RowSchedulesTest extends TestCase
 {
     /** An actor of $segments segments that appends its name to the world's log in each. */
     private static function writer(string $name, int $segments): \Closure
@@ -16,7 +16,7 @@ final class InterleavingsTest extends TestCase
             for ($i = 1; $i <= $segments; $i++) {
                 $world[] = $name . $i;
                 if ($i < $segments) {
-                    Interleavings::step('s' . $i);
+                    RowSchedules::step('s' . $i);
                 }
             }
 
@@ -34,7 +34,7 @@ final class InterleavingsTest extends TestCase
     public function testEveryScheduleOfTwoActorsRunsOnce(int $a, int $b, int $expected): void
     {
         $seen = [];
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => new \ArrayObject(),
             ['a' => self::writer('a', $a), 'b' => self::writer('b', $b)],
             static function (\ArrayObject $world, array $answers, array $trace) use (&$seen, $a, $b): void {
@@ -53,7 +53,7 @@ final class InterleavingsTest extends TestCase
 
     public function testThreeActorsOfTwoSegments(): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => new \ArrayObject(),
             ['a' => self::writer('a', 2), 'b' => self::writer('b', 2), 'c' => self::writer('c', 2)],
             static function (): void {
@@ -68,12 +68,12 @@ final class InterleavingsTest extends TestCase
         // Read, then write what was read plus one: an update is lost when both read first.
         $add = static function (\ArrayObject $world): void {
             $read = $world['n'];
-            Interleavings::step('read');
+            RowSchedules::step('read');
             $world['n'] = $read + 1;
         };
 
         try {
-            Interleavings::explore(
+            RowSchedules::explore(
                 static fn (): \ArrayObject => new \ArrayObject(['n' => 0]),
                 ['a' => $add, 'b' => $add],
                 static fn (\ArrayObject $world) => self::assertSame(2, $world['n'])
@@ -89,7 +89,7 @@ final class InterleavingsTest extends TestCase
 
     public function testAnActorThatThrowsAnswersWithWhatItThrew(): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => new \ArrayObject(),
             ['a' => static fn () => throw new \DomainException('no'), 'b' => self::writer('b', 2)],
             static function (\ArrayObject $world, array $answers): void {
@@ -106,17 +106,17 @@ final class InterleavingsTest extends TestCase
         // b's second segment cannot run while a is between its two.
         $a = static function (\ArrayObject $world): void {
             $world['held'] = true;
-            Interleavings::step('holding');
+            RowSchedules::step('holding');
             $world['held'] = false;
         };
         $b = static function (\ArrayObject $world): void {
-            Interleavings::step('before');
+            RowSchedules::step('before');
             if ($world['held']) {
-                Interleavings::blocked();
+                RowSchedules::blocked();
             }
         };
         $checked = 0;
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => new \ArrayObject(['held' => false]),
             ['a' => $a, 'b' => $b],
             static function (\ArrayObject $world) use (&$checked): void {
@@ -134,7 +134,7 @@ final class InterleavingsTest extends TestCase
     {
         $this->expectException(AssertionFailedError::class);
         $this->expectExceptionMessage('more than 3 segments');
-        Interleavings::explore(
+        RowSchedules::explore(
             static fn (): \ArrayObject => new \ArrayObject(),
             ['a' => self::writer('a', 4), 'b' => self::writer('b', 1)],
             static function (): void {
@@ -145,7 +145,7 @@ final class InterleavingsTest extends TestCase
     public function testEverySegmentIsFollowedByTheStepCheck(): void
     {
         $steps = 0;
-        Interleavings::explore(
+        RowSchedules::explore(
             static fn (): \ArrayObject => new \ArrayObject(),
             ['a' => self::writer('a', 2), 'b' => self::writer('b', 2)],
             static function (): void {
@@ -162,9 +162,9 @@ final class InterleavingsTest extends TestCase
 
     public function testASeamOutsideAnExplorationIsNothing(): void
     {
-        Interleavings::step('nowhere');
+        RowSchedules::step('nowhere');
         $fiber = new \Fiber(static function (): string {
-            Interleavings::step('not explored');
+            RowSchedules::step('not explored');
 
             return 'ran through';
         });
@@ -178,9 +178,9 @@ final class InterleavingsTest extends TestCase
     {
         $this->expectException(AssertionFailedError::class);
         $this->expectExceptionMessage('No schedule ran to its end');
-        Interleavings::explore(
+        RowSchedules::explore(
             static fn (): \ArrayObject => new \ArrayObject(),
-            ['a' => static fn () => Interleavings::blocked(), 'b' => static fn () => null],
+            ['a' => static fn () => RowSchedules::blocked(), 'b' => static fn () => null],
             static function (): void {
             }
         );
