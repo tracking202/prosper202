@@ -23,7 +23,7 @@ use PHPUnit\Framework\AssertionFailedError;
  * each. An actor that makes more segments than $maxSegments fails the run,
  * so the bound a test states is the bound that ran.
  */
-final class Interleavings
+final class RowSchedules
 {
     private static bool $exploring = false;
     private static bool $blocked = false;

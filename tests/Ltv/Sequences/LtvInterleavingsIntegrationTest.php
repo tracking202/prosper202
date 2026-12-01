@@ -14,13 +14,13 @@ use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\RecordNotFoundException;
 use Prosper202\Ltv\WebhookDispatcher;
-use Tests\Support\Interleavings;
+use Tests\Support\RowSchedules;
 use Tests\Support\SteppingMysqli;
 
 /**
  * Two actors on one delivery, or on one subscription, in every order their
  * steps can take: two real connections, each actor cut at its writes to the
- * lifecycle's table, at its commit and at the POST itself (Interleavings,
+ * lifecycle's table, at its commit and at the POST itself (RowSchedules,
  * SteppingMysqli). A dispatcher's run is four segments (expire and read
  * what is due | claim | POST | record), a webhook's delete three, an
  * enqueue two; a subscription's upsert, event or sweep is cut at each write
@@ -120,7 +120,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
         return static function (\ArrayObject $world) use ($name, $db, $answer, $exclusive): ?array {
             $send = static function (array $delivery) use ($world, $name, $answer): array {
                 $world['posts'] = [...$world['posts'], ['run' => $name, 'id' => (int) $delivery['delivery_id'], 'answer' => $answer]];
-                Interleavings::step('post');
+                RowSchedules::step('post');
 
                 return $answer === 'S' ? [true, 200, 'ok'] : [false, 500, 'the receiver failed'];
             };
@@ -169,7 +169,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
     public function testExactlyOneOfTwoRunsPostsADelivery(string $one, string $other): void
     {
         foreach ([0, MysqlWebhookRepository::MAX_ATTEMPTS - 1] as $attempts) {
-            $out = Interleavings::explore(
+            $out = RowSchedules::explore(
                 static fn (): \ArrayObject => self::queue(['attempts' => $attempts]),
                 ['a' => self::dispatcher('a', self::$a, $one), 'b' => self::dispatcher('b', self::$b, $other)],
                 static function (\ArrayObject $world, array $answers) use ($attempts): void {
@@ -214,7 +214,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
 
             return (self::dispatcher('b', self::$b, $other))($world);
         };
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::queue(['attempts' => MysqlWebhookRepository::MAX_ATTEMPTS - 2]),
             ['a' => self::dispatcher('a', self::$a, $one), 'b' => $later],
             static function (\ArrayObject $world, array $answers, array $trace): void {
@@ -243,7 +243,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
     /** Two runs under the dispatcher's lock: the one that finds it held does nothing and says so (null). */
     public function testOfTwoRunsUnderTheLockOneRunsAtATime(): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::queue(),
             ['a' => self::dispatcher('a', self::$a, 'S', true), 'b' => self::dispatcher('b', self::$b, 'S', true)],
             static function (\ArrayObject $world, array $answers, array $trace): void {
@@ -271,7 +271,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
      */
     public function testAWebhookDeletedUnderARun(string $answer): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::queue(['attempts' => MysqlWebhookRepository::MAX_ATTEMPTS - 1]),
             ['run' => self::dispatcher('run', self::$a, $answer), 'delete' => static fn () => self::hooks(self::$b)->delete(self::USER, self::queued())],
             static function (\ArrayObject $world, array $answers): void {
@@ -301,7 +301,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
     public function testAnEventQueuedAcrossAWebhooksDelete(): void
     {
         $orphans = 0;
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::queue(['status' => 'delivered', 'attempts' => 1]),
             [
                 'enqueue' => static fn (): int => self::hooks(self::$a)->enqueue(self::USER, 'revenue.recorded', ['n' => 2]),
@@ -340,7 +340,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
      */
     public function testAWebhookRevivedUnderARun(string $answer, string $requeue): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::queue([], 'dead'),
             [
                 'run' => self::dispatcher('run', self::$a, $answer, true),
@@ -399,7 +399,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
      */
     public function testARevivalNeverLandsBetweenAClaimAndItsRecord(string $answer): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::queue(),
             [
                 'run' => self::dispatcher('run', self::$a, $answer, true),
@@ -494,7 +494,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
      */
     public function testARenewalUnderTheSweep(string $status, int $endedDaysAgo): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::subscribed($status, $endedDaysAgo),
             ['sweep' => self::sweep(self::$a), 'renewal' => self::event(self::$b, 'renewal')],
             static function (\ArrayObject $world, array $answers) use ($status): void {
@@ -541,7 +541,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
     public function testTwoWritersOfOneSubscription(string $status, string $one, string $other, array $ends): void
     {
         $actor = static fn (SteppingMysqli $db, string $what): \Closure => str_starts_with($what, 'upsert ') ? self::upsert($db, substr($what, 7)) : self::event($db, $what);
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::subscribed($status, -20),
             ['a' => $actor(self::$a, $one), 'b' => $actor(self::$b, $other)],
             static function (\ArrayObject $world, array $answers) use ($ends, $one, $other): void {
@@ -564,7 +564,7 @@ final class LtvInterleavingsIntegrationTest extends TestCase
     /** Two first upserts of one subscription at once: one row, whichever wins. */
     public function testTwoFirstUpsertsOfOneSubscriptionMakeOneRow(): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static function (): \ArrayObject {
                 $world = self::subscribed('active', -20);
                 self::q('DELETE FROM 202_subscriptions');
