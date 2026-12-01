@@ -437,3 +437,46 @@ func TestTheCapIsAWholeNumberOfStepsWhenTheDivisionFallsShort(t *testing.T) {
 		t.Fatalf("raise %+v, want from $82.82 to $165.64", m)
 	}
 }
+
+// A skipped source keeps spending its own budget, so the default pool is last week's spend on the sources the plan moves.
+func TestThePoolHoldsOnlyWhatThePlanMoves(t *testing.T) {
+	refunds := weekly([]float64{300, 300, 300, 300}, 0.5, 0.05)
+	for i := range refunds {
+		refunds[i].Revenue = -10
+	}
+	in := Input{Days: 28, Step: 25, Seed: "e", Sources: []Source{
+		{ID: "1", Name: "Refunds", Days: refunds},
+		{ID: "2", Name: "Good", Days: weekly([]float64{300, 300, 300, 300}, 0.5, 0.05)},
+	}}
+	out := mustSuggest(t, in)
+	if len(out.Skipped) != 1 || out.Skipped[0].Source != "1" {
+		t.Fatalf("skipped %+v, want source 1", out.Skipped)
+	}
+	if out.Pool != 300 || out.Planned > 300 {
+		t.Errorf("pool %v, planned %v: want a pool of the planned source's $300, not the skipped source's too", out.Pool, out.Planned)
+	}
+}
+
+// A pick compares the two busiest pages; a third page keeps its traffic and is not counted as moved.
+func TestAPickMovesOnlyThePagesItCompared(t *testing.T) {
+	in := baseInput()
+	in.Sources = in.Sources[:1]
+	two := []Row{{ID: "7", Name: "Page A", Clicks: 1400, Sales: 20}, {ID: "8", Name: "Page B", Clicks: 1400, Sales: 120}}
+	in.Sources[0].Pages = two
+	m2 := moveOf(mustSuggest(t, in), "1", "pick_page")
+	in.Sources[0].Pages = append(append([]Row{}, two...), Row{ID: "9", Name: "Page C", Clicks: 1200, Sales: 100})
+	m3 := moveOf(mustSuggest(t, in), "1", "pick_page")
+	if m2 == nil || m3 == nil {
+		t.Fatalf("picks: two pages %+v, three pages %+v", m2, m3)
+	}
+	if !strings.Contains(m2.Reason, "send all of its") || m2.From != 0.5 || m2.To != 1 {
+		t.Errorf("two pages: %q from %v to %v", m2.Reason, m2.From, m2.To)
+	}
+	if m3.Segment != "Page B" || strings.Contains(m3.Reason, "send all of its") || !strings.Contains(m3.Reason, "send Page A's landing-page traffic to Page B") ||
+		!strings.Contains(m3.Reason, "the other 1 were not compared") || m3.From != 0.35 || m3.To != 0.7 {
+		t.Errorf("three pages: %q from %v to %v, want Page A's traffic to Page B, 0.35 to 0.7", m3.Reason, m3.From, m3.To)
+	}
+	if m3.ExpectedGain <= 0 || m3.ExpectedGain > m2.ExpectedGain*0.75 {
+		t.Errorf("gain with a third page %v, without %v: want about 0.7 of it", m3.ExpectedGain, m2.ExpectedGain)
+	}
+}

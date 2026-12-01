@@ -414,7 +414,8 @@ sales, cost, revenue, bot share), with `where` it is made:
 
 - **raise, cut, keep, pause, restart**: a weekly budget. `from` is last
   week's spend, since Prosper202 does not see the ad platform's budgets. The
-  budgets share `--weekly-budget` (last week's total spend by default) in
+  budgets share `--weekly-budget` (by default, last week's spend on the sources
+  it plans; a skipped source keeps its own) in
   `--step` amounts (25 by default, at most 100, the minimum budget), and add
   up to `weekly_planned`, never more than the pool. A source the model would
   move less than one step from a live week of $100 or more is kept there.
@@ -424,7 +425,8 @@ sales, cost, revenue, bot share), with `where` it is made:
   up now. The rows past the first 15 of a dimension are summed as one row that
   is never moved.
 - **pick_page, split_test**: the source's two landing pages with the most
-  clicks. On pages that run Maxx's snippet the test is a Maxx experiment
+  clicks. Other pages are not compared and keep their traffic: a pick's
+  `from` and `to` are the winner's share of all the source's page clicks. On pages that run Maxx's snippet the test is a Maxx experiment
   (`p202 maxx experiment`), and Maxx picks the page for each visitor. Without
   Maxx, a pick is a rotator's weights when a Prosper202 rotator splits the
   pages (`p202 rotator set-rules`, or staged with `p202 --staged`), otherwise

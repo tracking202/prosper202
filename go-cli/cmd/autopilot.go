@@ -56,7 +56,8 @@ var autopilotSuggestCmd = &cobra.Command{
 		"how a source's price per click rises with its spend, and the value of a sale.\n\n" +
 		"It changes nothing and calls no AI: it is the Beat the AI autopilot's model (autopilot-1.0) on your\n" +
 		"data, for you or your own Claude to review. The same data, window and --seed give the same answer.\n" +
-		"Guardrails: at most 2x a source's budget a week, a paused source restarts at $300 a week at most,\n" +
+		"Guardrails: at most 2x a source's budget a week (one under $50 may go to $100),\n" +
+		"a paused source restarts at $300 a week at most,\n" +
 		"no budget under $100, at most 2 exclusions and 2 bid-ups per source a week. `from` is last week's\n" +
 		"spend: Prosper202 does not see the ad platform's budgets, bids or targeting, so segment moves assume\n" +
 		"nothing is excluded or bid up now. Budget and segment moves are made on the ad platform; a page\n" +
@@ -632,7 +633,9 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 	C := autopilot.Defaults()
 	out, err := autopilot.Suggest(in, C)
 	if err != nil {
-		return fmt.Errorf("planning the window: %w", err)
+		e := validationError("planning the window: %v", err).WithHint("check --weeks and --step (`p202 autopilot suggest --help`); if they are valid, report this with the command line")
+		e.Cause = err
+		return e
 	}
 	notes := []string{lagNote}
 	if r.ledgerNote != "" {

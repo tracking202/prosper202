@@ -717,12 +717,17 @@ func Suggest(in Input, C Config) (Output, error) {
 			From: share, To: share, ChanceOfGain: round3(sure), Evidence: pageEv}
 		if loss < C.LPLoss {
 			// Every sample's value moves from the current mix to the better page.
-			mix := A.Clicks + B.Clicks
+			// Only the two busiest pages are compared: the rest keep their traffic.
+			mix, live := A.Clicks+B.Clicks, 0.0
+			for _, p := range pages {
+				live += p.Clicks
+			}
+			frac := mix / live
 			gain := make([]float64, N)
 			gains := 0.0
 			for j := 0; j < N; j++ {
 				cur := (A.Clicks*va[j] + B.Clicks*vb[j]) / mix
-				lpm[si][j] = vBest[j] / cur
+				lpm[si][j] = 1 + (vBest[j]/cur-1)*frac
 				// At this week's budget, revenue moves by the pick's multiplier.
 				gain[j] = before[si] * P.rho[j] * P.payout / (P.cpc * P.priceMult(before[si], j)) * (lpm[si][j] - 1)
 				if gain[j] > 0 {
@@ -730,8 +735,13 @@ func Suggest(in Input, C Config) (Output, error) {
 				}
 			}
 			mv.ExpectedGain, mv.ChanceOfGain = round2(mean(gain)), round3(gains/float64(N))
-			mv.Kind, mv.Segment, mv.From, mv.To = "pick_page", best.Name, round3(best.Clicks/mix), 1
-			mv.Reason = "send all of its landing-page traffic to " + best.Name + ": about " + pct(lift) + " more sales per visitor than " +
+			mv.Kind, mv.Segment, mv.From, mv.To = "pick_page", best.Name, round3(best.Clicks/live), round3(frac)
+			send := "send all of its landing-page traffic to " + best.Name
+			if len(pages) > 2 {
+				send = "send " + other.Name + "'s landing-page traffic to " + best.Name + " (its two busiest pages; the other " +
+					fmt.Sprint(len(pages)-2) + " were not compared and keep theirs)"
+			}
+			mv.Reason = send + ": about " + pct(lift) + " more sales per visitor than " +
 				other.Name + ", " + pct(sure) + " sure; picking wrong would cost under " + pct(C.LPLoss) + " of sales"
 		} else {
 			mv.Kind, mv.Segment = "split_test", best.Name+" vs "+other.Name
@@ -895,7 +905,13 @@ func Suggest(in Input, C Config) (Output, error) {
 	}
 	pool := in.Pool
 	if pool <= 0 {
-		pool = sum(before)
+		// Only what the plan moves: a skipped source keeps spending its own budget.
+		pool = 0
+		for si := range in.Sources {
+			if modelled[si] {
+				pool += before[si]
+			}
+		}
 	}
 	out.Pool = round2(pool)
 	capOf := make([]float64, S)

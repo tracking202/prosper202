@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -192,9 +193,9 @@ func optimizeVerdict(clicks, leads, income, cost, net float64) (string, string) 
 		return "NO COST RECORDED", "no sales, and no cost recorded for these clicks: nothing says whether this traffic earns or loses. Record what it costs (the tracker's CPC or the spend ledger, `p202 spend list`) before scaling or cutting it."
 	case cost == 0:
 		return "NO COST RECORDED", fmt.Sprintf("revenue $%.2f, but no cost is recorded for these clicks, so its profit is unknown. Record what the traffic costs (the tracker's CPC or the spend ledger, `p202 spend list`) before scaling it.", income)
-	case net > 0:
+	case math.Round(net*100) > 0:
 		return "PROFITABLE", "profitable — scale the winning sources (`report winners`)."
-	case net == 0:
+	case math.Round(net*100) == 0: // to the cent: float sums of cents are not exact
 		return "BREAK-EVEN", "it earned exactly what it cost: neither scale nor cut on this window; look at the sources that win and lose (`report winners`, `report losers`)."
 	}
 	return "LOSING", ""
