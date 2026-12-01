@@ -24,7 +24,8 @@ use Prosper202\Database\SchemaInstaller;
  *    cannot, and a GET body sent back carries the nulls GET answered;
  *  - a writable 'i' or 'd' field declares 'range', the column's own (an
  *    integer type's, or a DECIMAL(M,D)'s ±(10^(M-D) - 10^-D)); BIGINT
- *    UNSIGNED stops at PHP_INT_MAX, which is all mysqli can bind;
+ *    UNSIGNED stops at PHP_INT_MAX, which is all mysqli can bind; a 'd'
+ *    field declares 'scale', the DECIMAL's D;
  *  - a writable 's' field on a character column declares a max_length no
  *    longer than the column's (or 'allowed' values that all fit);
  *  - a writable field on a DATE column declares 'format' => 'date' (and no
@@ -138,6 +139,12 @@ final class ControllerFieldsMatchSchemaTest extends TestCase
                     $problems[] = "$name: 'range' is " . self::describe($def['range']) . ' but the column holds ' . self::describe($range);
                 }
             }
+            // A value finer than the column is refused, not rounded by it:
+            // validatePayload() reads the column's places from 'scale'.
+            if ($type === 'd' && $column['DATA_TYPE'] === 'decimal' && ($def['scale'] ?? null) !== (int) $column['NUMERIC_SCALE']) {
+                $problems[] = "$name: 'scale' is " . var_export($def['scale'] ?? null, true)
+                    . " but the column keeps {$column['NUMERIC_SCALE']} decimal places";
+            }
             // A temporal column takes a value only in its own form, and
             // MySQL answers any other one under strict mode with an error —
             // a 500 for "" in a DATE (PUT /forecast-events/{id} {"end_date":
@@ -157,11 +164,12 @@ final class ControllerFieldsMatchSchemaTest extends TestCase
                 $format !== null
                 && !($format === 'date' && $dataType === 'date' && $type === 's')
                 && !($format === 'http_url' && $textColumn && $type === 's')
+                && !($format === 'currency' && $column['COLUMN_TYPE'] === 'char(3)' && $type === 's')
             ) {
                 $problems[] = "$name: 'format' => " . var_export($format, true)
                     . " on a '$type' field over a {$column['COLUMN_TYPE']} column; "
-                    . "only 'date' on an 's' field over a DATE column, or 'http_url' on an 's' field"
-                    . ' over a text column, is read';
+                    . "only 'date' on an 's' field over a DATE column, 'http_url' on an 's' field"
+                    . " over a text column, or 'currency' on an 's' field over a CHAR(3), is read";
             }
             if ($type === 's' && $column['CHARACTER_MAXIMUM_LENGTH'] !== null && in_array($column['DATA_TYPE'], ['char', 'varchar'], true)) {
                 $columnMax = (int) $column['CHARACTER_MAXIMUM_LENGTH'];

@@ -35,6 +35,7 @@ final class ErrorCode
     public const ALREADY_EXISTS = 'already_exists';
     public const NAME_TAKEN = 'name_taken';
     public const IDEMPOTENCY_KEY_REUSED = 'idempotency_key_reused';
+    public const CHANGES_PRUNED = 'changes_pruned';
     public const IDEMPOTENCY_IN_FLIGHT = 'idempotency_in_flight';
     public const IDEMPOTENCY_INDETERMINATE = 'idempotency_indeterminate';
     public const WRITE_COMMITTED = 'write_committed';

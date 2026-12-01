@@ -117,8 +117,11 @@ final class SkanEncodingHistoryWritersTest extends TestCase
         // and the write live in deleteRecord(), and delete() must reach it.
         self::assertSame(1, preg_match('/    public function delete\(int\|string \$id.*?\n    \}\n/s', $base, $d), 'delete');
         self::assertStringContainsString('$this->deleteRecord($id)', $d[0], 'Controller::delete() runs deleteRecord()');
+        // update() reads, checks and writes in writeUpdate(), under the row's lock.
+        self::assertSame(1, preg_match('/    public function update\(int\|string \$id.*?\n    \}\n/s', $base, $u), 'update');
+        self::assertStringContainsString('$this->writeUpdate($id, $payload)', $u[0], 'Controller::update() runs writeUpdate()');
         foreach ([
-            'update' => ['$this->beforeUpdate(', "'UPDATE %s SET %s WHERE %s'", 'public function update'],
+            'writeUpdate' => ['$this->beforeUpdate(', "'UPDATE %s SET %s WHERE %s'", 'private function writeUpdate'],
             'deleteRecord' => ['$this->beforeDelete(', "'DELETE FROM %s WHERE %s'", 'protected function deleteRecord'],
         ] as $method => [$hook, $write, $signature]) {
             self::assertSame(1, preg_match('/    ' . preg_quote($signature, '/') . '\(int\|string \$id.*?\n    \}\n/s', $base, $m), $method);

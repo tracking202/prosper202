@@ -122,6 +122,21 @@ class ClicksController
     private const REASON_JOIN = '
             LEFT JOIN 202_clicks_filter_reason cfr ON c.click_id = cfr.click_id';
 
+    /**
+     * The list's order: newest visit first, and then every other column of
+     * 202_clicks. The table has no unique key (a click has one row per visit,
+     * and rows written before 1.9.79 can share a click and a second,
+     * LatestVisit), so ordering by time and click left such rows tied, and
+     * the server put them in a different order for each page: a walk by
+     * offset repeated one and skipped another. Rows that tie on every column
+     * are the same row in all the list answers (every join is keyed by the
+     * click or by one of these columns), so the pages joined are the list.
+     * PagedReadsOrderByAUniqueKeyIntegrationTest holds it to every column.
+     */
+    private const LIST_ORDER = 'c.click_time DESC, c.click_id DESC, c.user_id, c.aff_campaign_id, c.landing_page_id,'
+        . ' c.ppc_account_id, c.click_cpc, c.click_payout, c.click_lead, c.click_filtered, c.click_bot, c.click_alp,'
+        . ' c.rotator_id, c.rule_id';
+
     /** Parameters of the list beyond ReportFilter's window and filters. */
     private const LIST_PARAMS = ['limit', 'offset', 'click_lead', 'click_bot', 'filter_reason'];
 
@@ -219,8 +234,8 @@ class ClicksController
         $sql = 'SELECT ' . self::detailColumns() . '
             FROM 202_clicks c ' . self::DETAIL_JOINS . "
             $whereClause
-            ORDER BY c.click_time DESC, c.click_id DESC
-            LIMIT ? OFFSET ?";
+            ORDER BY " . self::LIST_ORDER . '
+            LIMIT ? OFFSET ?';
 
         $binds[] = PageRows::fetchLimit($limit);
         $types .= 'i';

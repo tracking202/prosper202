@@ -125,6 +125,29 @@ final class OpenApiBlocks
     }
 
     /**
+     * The properties of each item of the list an operation's JSON answer
+     * carries under `data` (`type: array` with `items`), for the given status.
+     *
+     * @return array<string, array{line: int, text: string}>
+     */
+    public function responseListItemProperties(string $method, string $path, string $status): array
+    {
+        $op = $this->operation($method, $path);
+        $where = "$method $path $status";
+        $schema = $this->at($op, ['responses', $status, 'content', 'application/json', 'schema'], $where);
+        $envelope = $this->properties($schema, $where);
+        if (!isset($envelope['data'])) {
+            throw new RuntimeException("$where: the answer has no data property");
+        }
+        $data = $this->resolve($envelope['data']['line'], "$where data");
+        if ($this->scalar($data, 'type') !== 'array') {
+            throw new RuntimeException("$where: data is not a list");
+        }
+
+        return $this->properties($this->at($data, ['items'], "$where data"), "$where data items");
+    }
+
+    /**
      * A property's maxLength, or null when it declares none.
      *
      * @param array{line: int, text: string} $property

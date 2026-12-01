@@ -57,8 +57,8 @@ class TrackersController extends Controller
             'text_ad_id'        => ['type' => 'i', 'default' => 0, 'range' => self::MEDIUMINT_UNSIGNED],
             'landing_page_id'   => ['type' => 'i', 'default' => 0, 'range' => self::MEDIUMINT_UNSIGNED],
             'rotator_id'        => ['type' => 'i', 'default' => 0, 'range' => self::INT_UNSIGNED],
-            'click_cpc'         => ['type' => 'd', 'nullable' => true, 'range' => [-99.99999, 99.99999]],
-            'click_cpa'         => ['type' => 'd', 'nullable' => true, 'range' => [-99.99999, 99.99999]],
+            'click_cpc'         => ['type' => 'd', 'nullable' => true, 'range' => [-99.99999, 99.99999], 'scale' => 5],
+            'click_cpa'         => ['type' => 'd', 'nullable' => true, 'range' => [-99.99999, 99.99999], 'scale' => 5],
             // -1 is Get Links' default: the campaign decides. 0 turned
             // cloaking off for every API-made link, whatever the campaign said.
             'click_cloaking'    => ['type' => 'i', 'default' => -1, 'allowed' => [-1, 0, 1], 'range' => self::TINYINT],
@@ -84,7 +84,8 @@ class TrackersController extends Controller
         }
         foreach (['click_cpc', 'click_cpa'] as $cost) {
             $value = $payload[$cost] ?? null;
-            if ($value !== null && (!is_numeric($value) || (float) $value < 0 || (float) $value > self::MAX_COST)) {
+            $decimal = \Api\V3\Support\DecimalText::of($value);
+            if ($value !== null && ($decimal === null || (float) $decimal < 0 || (float) $decimal > self::MAX_COST)) {
                 $errors[$cost] = 'Must be a cost from 0 to ' . self::MAX_COST;
             }
         }

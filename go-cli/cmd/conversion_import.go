@@ -563,6 +563,15 @@ func planConversionImport(t *importTable, cols importColumns, layout string, loc
 		}
 		r := conversionImportRow{Row: rec.row, Status: importReady}
 		var reasons []string
+		// A row that ends before a column the import reads is cut short: its
+		// missing payout or time read as an empty cell, and the row was sent
+		// with the campaign's payout or the time of the import.
+		for _, role := range importRoles {
+			if i := cols[role.key].index; i >= len(rec.cells) {
+				reasons = append(reasons, fmt.Sprintf("the row has %d fields and ends before the %s column (%q, field %d)",
+					len(rec.cells), role.label, cols[role.key].header, i+1))
+			}
+		}
 
 		sub, _ := cell(importSubidRole)
 		r.Subid = strings.TrimSpace(sub.value)

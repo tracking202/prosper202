@@ -45,9 +45,9 @@ class CampaignsController extends Controller
             'aff_campaign_url_3'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
             'aff_campaign_url_4'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
             'aff_campaign_url_5'           => ['type' => 's', 'nullable' => true, 'max_length' => 2048],
-            'aff_campaign_payout'          => ['type' => 'd', 'required' => true, 'range' => [-999999.99, 999999.99]],
-            'aff_campaign_currency'        => ['type' => 's', 'max_length' => 3],
-            'aff_campaign_foreign_payout'  => ['type' => 'd', 'default' => 0, 'range' => [-999999.99, 999999.99]],
+            'aff_campaign_payout'          => ['type' => 'd', 'required' => true, 'range' => [-999999.99, 999999.99], 'scale' => 2],
+            'aff_campaign_currency'        => ['type' => 's', 'max_length' => 3, 'format' => 'currency'],
+            'aff_campaign_foreign_payout'  => ['type' => 'd', 'default' => 0, 'range' => [-999999.99, 999999.99], 'scale' => 2],
             'aff_network_id'               => ['type' => 'i', 'required' => true, 'range' => self::MEDIUMINT_UNSIGNED],
             'aff_campaign_cloaking'        => ['type' => 'i', 'range' => self::TINYINT],
             'aff_campaign_rotate'          => ['type' => 'i', 'range' => self::TINYINT],
@@ -58,7 +58,8 @@ class CampaignsController extends Controller
             // p202vid cookie, p202lpid, signed customer ids). Compared as the
             // exact string before any cast, so 1.5 or "1e0" is refused rather
             // than read as 1 (CLAUDE.md #18).
-            'identity_signals'             => ['type' => 's', 'allowed' => ['0', '1']],
+            // TINYINT(1): answered as the number, so read as one ("1" is still 1).
+            'identity_signals'             => ['type' => 'i', 'range' => [-128, 127], 'allowed' => [0, 1]],
             // The Android app this campaign's store links install (plan
             // §5.4): an install of another app on its click is
             // foreign_click. Written only through create()/update() below,
@@ -132,7 +133,7 @@ class CampaignsController extends Controller
         // A campaign is in the account's currency unless the request says
         // another: the column's default (USD) is no account's choice
         // (CampaignCurrency::paidIn()).
-        if (!array_key_exists('aff_campaign_currency', $payload) || $payload['aff_campaign_currency'] === null || $payload['aff_campaign_currency'] === '') {
+        if (!array_key_exists('aff_campaign_currency', $payload)) {
             $account = \Prosper202\Conversion\Ledger\RowCurrency::ofAccount(new \Prosper202\Database\Connection($this->db), $this->userId);
             if ($account !== \Prosper202\Conversion\Ledger\RowCurrency::UNKNOWN) {
                 $extras['aff_campaign_currency'] = ['type' => 's', 'value' => $account];
@@ -166,7 +167,11 @@ class CampaignsController extends Controller
     #[\Override]
     public function get(int|string $id): array
     {
-        $this->repairMissingPublicIds();
+        // An update's locked read comes after the update's own get(), which
+        // repaired: the repair's UPDATE would hold this account's rows to the commit.
+        if (!$this->readingForUpdate()) {
+            $this->repairMissingPublicIds();
+        }
         return parent::get($id);
     }
 
@@ -238,19 +243,19 @@ class CampaignsController extends Controller
 
         // The links alone: the base refuses a payload with no writable field,
         // so they are their own UPDATE — with the base's preconditions
-        // (ownership, If-Match) and its change record. No transaction of its
-        // own: bulk-upsert already wraps this call in one, inside which
-        // Connection::transaction() refuses to begin (a nested begin commits
-        // the outer, CLAUDE.md #13).
-        $current = $this->get($id);
-        $this->assertIfMatchSatisfied((array)$current['data']);
-        // The column names come from linksIn(), never from the request.
-        $sets = implode(', ', array_map(static fn (string $column): string => "$column = ?", array_keys($links)));
-        $stmt = $this->prepare("UPDATE 202_aff_campaigns SET $sets WHERE aff_campaign_id = ? AND user_id = ?");
-        $campaignId = (int)$id;
-        $this->bind($stmt, str_repeat('i', count($links)) . 'ii', ...[...array_values($links), $campaignId, $this->userId]);
-        $this->execute($stmt, 'Campaign link failed');
-        $stmt->close();
+        // (ownership, If-Match under the row's lock) and its change record.
+        // In bulk-upsert's transaction when there is one (a nested begin
+        // commits the outer, CLAUDE.md #13).
+        $this->underRowLock(function () use ($id, $links): void {
+            $this->assertIfMatchSatisfied($this->currentForUpdate($id));
+            // The column names come from linksIn(), never from the request.
+            $sets = implode(', ', array_map(static fn (string $column): string => "$column = ?", array_keys($links)));
+            $stmt = $this->prepare("UPDATE 202_aff_campaigns SET $sets WHERE aff_campaign_id = ? AND user_id = ?");
+            $campaignId = (int)$id;
+            $this->bind($stmt, str_repeat('i', count($links)) . 'ii', ...[...array_values($links), $campaignId, $this->userId]);
+            $this->execute($stmt, 'Campaign link failed');
+            $stmt->close();
+        });
 
         // As in the base update(): the write has landed, so a later failure
         // must not read as "the update did not happen".

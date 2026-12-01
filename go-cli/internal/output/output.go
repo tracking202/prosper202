@@ -5,7 +5,9 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +25,23 @@ type Opts struct {
 	RawHeaders bool     // keep raw API keys as headers instead of friendly names
 	Fields     []string // explicit column selection (in order)
 	Compact    bool     // JSON on one line, HTML characters unescaped (for agents)
+	RawCSV     bool     // CSV cells exactly as answered, a formula's leading character included (--raw-csv)
+}
+
+// decode reads one JSON value with numbers kept as their text (json.Number):
+// an integer past 2^53 decoded as a float64 printed as another number
+// (9007199254740993 as 9007199254740992). Trailing data is an error, as
+// json.Unmarshal makes it.
+func decode(data []byte, v interface{}) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("invalid JSON: data after the value")
+	}
+	return nil
 }
 
 // friendlyHeaders maps raw API field names to human-readable column headers.
@@ -96,7 +115,7 @@ func RenderWith(data []byte, opts Opts) {
 	}
 
 	var parsed interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	if err := decode(data, &parsed); err != nil {
 		_, _ = os.Stdout.Write(data)
 		fmt.Println()
 		return
@@ -171,7 +190,7 @@ func renderJSON(data []byte, compact bool) {
 		}
 	}
 	var parsed interface{}
-	if json.Unmarshal(data, &parsed) == nil {
+	if decode(data, &parsed) == nil {
 		if compact {
 			renderCompactJSON(data, parsed)
 			return
@@ -244,7 +263,7 @@ func renderNDJSON(data []byte) {
 // rowsOf extracts the list of row objects from any of the response shapes.
 func rowsOf(data []byte) []map[string]interface{} {
 	var parsed interface{}
-	if json.Unmarshal(data, &parsed) != nil {
+	if decode(data, &parsed) != nil {
 		return nil
 	}
 	var items []interface{}
@@ -453,7 +472,8 @@ func trimLongDecimal(s string) string {
 // the rendered table lie about its contents. Control characters (C0, C1,
 // DEL) become spaces; invisible and bidirectional format characters are
 // dropped; whitespace runs collapse so tabwriter columns stay intact. Only
-// the human table/object views go through this — JSON, NDJSON, CSV, and
+// the human table/object views go through this — JSON, NDJSON, CSV (whose
+// formula-leading text cells csvCell() marks instead), and
 // --quiet keep raw values for machine consumers, which must treat them as
 // data anyway (docs/cli-agent.md, "Untrusted data in responses").
 func terminalCell(s string) string {
@@ -592,6 +612,9 @@ func numericValue(raw interface{}) (float64, bool) {
 		return 0, false
 	case float64:
 		return v, true
+	case json.Number:
+		f, err := v.Float64()
+		return f, err == nil
 	case float32:
 		return float64(v), true
 	case int:
@@ -621,7 +644,7 @@ func numericValue(raw interface{}) (float64, bool) {
 
 func renderCSVData(data []byte, opts Opts) {
 	var parsed interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	if err := decode(data, &parsed); err != nil {
 		_, _ = os.Stdout.Write(data)
 		if len(data) == 0 || data[len(data)-1] != '\n' {
 			fmt.Println()
@@ -635,9 +658,9 @@ func renderCSVData(data []byte, opts Opts) {
 		if items, ok := v["data"].([]interface{}); ok {
 			renderTableCSV(items, opts)
 		} else if inner, ok := v["data"].(map[string]interface{}); ok {
-			renderObjectCSV(inner)
+			renderObjectCSV(inner, opts)
 		} else {
-			renderObjectCSV(v)
+			renderObjectCSV(v, opts)
 		}
 	default:
 		_, _ = os.Stdout.Write(data)
@@ -668,7 +691,11 @@ func renderTableCSV(items []interface{}, opts Opts) {
 	writer := csv.NewWriter(os.Stdout)
 	// CSV headers stay raw field names — CSV is machine-facing and scripts key
 	// on stable column names. The human table uses the friendly names.
-	if err := writer.Write(keys); err != nil {
+	header := make([]string, len(keys))
+	for i, k := range keys {
+		header[i] = csvCell(k, opts.RawCSV)
+	}
+	if err := writer.Write(header); err != nil {
 		fmt.Fprintln(os.Stderr, "Error writing CSV header:", err)
 		return
 	}
@@ -679,7 +706,7 @@ func renderTableCSV(items []interface{}, opts Opts) {
 		}
 		record := make([]string, len(keys))
 		for i, k := range keys {
-			record[i] = formatValueExact(obj[k])
+			record[i] = csvCell(obj[k], opts.RawCSV)
 		}
 		if err := writer.Write(record); err != nil {
 			fmt.Fprintln(os.Stderr, "Error writing CSV row:", err)
@@ -692,7 +719,7 @@ func renderTableCSV(items []interface{}, opts Opts) {
 	}
 }
 
-func renderObjectCSV(obj map[string]interface{}) {
+func renderObjectCSV(obj map[string]interface{}, opts Opts) {
 	keys := make([]string, 0, len(obj))
 	for k := range obj {
 		keys = append(keys, k)
@@ -705,7 +732,7 @@ func renderObjectCSV(obj map[string]interface{}) {
 		return
 	}
 	for _, k := range keys {
-		if err := writer.Write([]string{k, formatValueExact(obj[k])}); err != nil {
+		if err := writer.Write([]string{csvCell(k, opts.RawCSV), csvCell(obj[k], opts.RawCSV)}); err != nil {
 			fmt.Fprintln(os.Stderr, "Error writing CSV row:", err)
 			return
 		}
@@ -715,6 +742,33 @@ func renderObjectCSV(obj map[string]interface{}) {
 		fmt.Fprintln(os.Stderr, "Error finalizing CSV output:", err)
 	}
 }
+
+// csvCell is v as a CSV cell. A text that begins with = + - @, a tab or a
+// carriage return is run as a formula by a spreadsheet that opens the file,
+// and keywords, referrers and sub-ids are written by whoever clicks a link;
+// such a text gets a leading ' (the spreadsheet's mark for "this is text"),
+// unless raw. A number (a JSON number, or a text that is only a signed
+// decimal such as "-5.00") is never one and is written as it is.
+func csvCell(v interface{}, raw bool) string {
+	cell := formatValueExact(v)
+	if raw || cell == "" {
+		return cell
+	}
+	if _, isText := v.(string); !isText {
+		return cell
+	}
+	switch cell[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		if !plainDecimal.MatchString(cell) {
+			return "'" + cell
+		}
+	}
+	return cell
+}
+
+var wholeNumber = regexp.MustCompile(`^-?[0-9]+$`)
+
+var plainDecimal = regexp.MustCompile(`^[+-]?[0-9]+(\.[0-9]+)?$`)
 
 // FormatNumber is a number as the table shows it.
 func FormatNumber(v float64) string {
@@ -742,6 +796,16 @@ func formatScalar(v interface{}, exact bool) string {
 	switch val := v.(type) {
 	case string:
 		return val
+	case json.Number:
+		// A whole number is its digits, whatever its size; any other is the float it names.
+		if wholeNumber.MatchString(string(val)) {
+			return strings.TrimPrefix(string(val), "+")
+		}
+		f, err := val.Float64()
+		if err != nil {
+			return string(val)
+		}
+		return formatScalar(f, exact)
 	case float64:
 		if val == float64(int64(val)) {
 			return strconv.FormatInt(int64(val), 10)

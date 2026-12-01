@@ -75,8 +75,8 @@ final class ListQuery
                 } else {
                     $read[$field] = $values;
                 }
-            } elseif ($type === 'd' && !is_numeric($value)) {
-                $errors[$key] = 'Must be a number';
+            } elseif ($type === 'd' && DecimalText::of($value) === null) {
+                $errors[$key] = 'Must be a number written as digits (12.5)';
             } elseif (($fields[$field]['format'] ?? null) === 'date' && !CalendarDate::isValid((string) $value)) {
                 // A date column compared with 'garbage' matches nothing, and
                 // the empty list read as "no events that day".

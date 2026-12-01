@@ -440,7 +440,9 @@ func TestConversionImportMarksInvalidRowsWithReasons(t *testing.T) {
 		"12345,1,"+long+",\n"+ // 10
 		"12345,1e3,h,\n"+ // 11 exponent
 		"12345,1,i,02/03/2026\n"+ // 12 ambiguous date
-		"12345,$1.000005,j,2026-02-03\n") // 13 valid, rounded to 5 places like the server
+		"12345,$1.000005,j,2026-02-03\n"+ // 13 valid, rounded to 5 places like the server
+		"12346\n"+ // 14 cut short before the payout
+		"12347,2,k\n") // 15 cut short before the date
 	stdout, _, err := executeCommand("conversion", "import", file, "--dry-run", "--json")
 	if err != nil {
 		t.Fatalf("dry run: %v", err)
@@ -458,6 +460,8 @@ func TestConversionImportMarksInvalidRowsWithReasons(t *testing.T) {
 		10: "transaction id is 256 bytes",
 		11: `payout "1e3" is not a number`,
 		12: "pass --time-format",
+		14: `the row has 1 fields and ends before the payout column ("payout", field 2)`,
+		15: `the row has 3 fields and ends before the conversion time column ("date", field 4)`,
 	}
 	for row, reason := range want {
 		if r := rows[row]; r.Status != importInvalid || !strings.Contains(r.Reason, reason) || r.IdempotencyKey != "" {

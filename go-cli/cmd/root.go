@@ -18,6 +18,10 @@ import (
 
 var jsonOutput bool
 var csvOutput bool
+
+// rawCSV writes CSV cells exactly as answered (--raw-csv); by default a text
+// cell a spreadsheet would run as a formula gets a leading '.
+var rawCSV bool
 var quietOutput bool
 var ndjsonOutput bool
 var wideOutput bool
@@ -221,6 +225,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Output pretty-printed JSON instead of tables")
 	rootCmd.PersistentFlags().BoolVar(&tableOutput, "table", false, "Output tables even when an AI agent would get JSON")
 	rootCmd.PersistentFlags().BoolVar(&csvOutput, "csv", false, "Output as CSV instead of tables")
+	rootCmd.PersistentFlags().BoolVar(&rawCSV, "raw-csv", false, "With --csv: write a text cell that begins with = + - @, a tab or a CR as it is, without the leading ' that keeps a spreadsheet from running it")
 	rootCmd.PersistentFlags().BoolVarP(&quietOutput, "quiet", "q", false, "Print only ids, one per line (for scripting)")
 	rootCmd.PersistentFlags().BoolVar(&ndjsonOutput, "ndjson", false, "Output newline-delimited JSON (one row per line)")
 	rootCmd.PersistentFlags().BoolVar(&wideOutput, "wide", false, "Show all columns at full width (no truncation)")

@@ -40,7 +40,7 @@ class ForecastEventsController extends Controller
             'end_date'            => ['type' => 's', 'format' => 'date', 'nullable' => true],
             'recurrence'          => ['type' => 's', 'max_length' => 10, 'allowed' => ['none', 'monthly', 'yearly', 'custom']],
             'impact_type'         => ['type' => 's', 'max_length' => 10, 'allowed' => ['boost', 'suppress', 'neutral']],
-            'expected_impact_pct' => ['type' => 'd', 'nullable' => true, 'range' => [-999999.99, 999999.99]],
+            'expected_impact_pct' => ['type' => 'd', 'nullable' => true, 'range' => [-999999.99, 999999.99], 'scale' => 2],
             'lead_days'           => ['type' => 'i', 'range' => self::INT],
             'lag_days'            => ['type' => 'i', 'range' => self::INT],
             'tags'                => ['type' => 's', 'nullable' => true, 'max_length' => 500],

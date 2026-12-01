@@ -14,7 +14,7 @@ use Tests\Support\Property;
  * A page cursor is opaque, so the only cursors are the ones the API handed
  * out: decoding one gives back the position it was made for, and any other
  * text is a 422 naming `cursor` (documentation/invariants/api.md, API-08 and
- * API-09).
+ * API-09); so is one the change feed has outrun.
  *
  * Both decoders read the position as `(int) ($decoded[...] ?? 0)` clamped to
  * the start, so `e30` (the JSON `{}`), a negative or a non-numeric position
@@ -190,6 +190,60 @@ final class CursorsAreOnlyWhatWasHandedOutTest extends TestCase
         $store->recordChange('campaigns', 'create', ['aff_campaign_id' => 4], 1);
         $second = $store->listChanges('campaigns', $first['cursor'], 2, 3600);
         self::assertSame([1, 2, 3, 4], [...self::seqs($first), ...self::seqs($second)]);
+    }
+
+    /**
+     * A walk that resumes after the feed dropped changes it never read is
+     * told so (API-09c): the feed keeps the last 5,000 changes, and a cursor
+     * that resumes before the oldest kept one answered the changes after the
+     * gap as though there were none. Now it is a 422 `changes_pruned`
+     * naming `cursor`, and every page says which change is the oldest kept.
+     * Held for every resume point from 1 to 12 and around the end.
+     */
+    public function testAWalkTheFeedOutranIsToldToReadTheListAgain(): void
+    {
+        $store = $this->feedOf(3);
+        $first = $store->listChanges('campaigns', null, 2, 3600);
+        self::assertSame(1, $first['oldest_seq']);
+
+        // 5,001 more changes while the reader is away: 4,998 written into the
+        // file in the shape recordChange() writes, three through the store.
+        $file = $this->dir . '/changes/campaigns.json';
+        $state = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+        $template = $state['items'][2];
+        for ($seq = 4; $seq <= 5001; $seq++) {
+            $state['items'][] = ['seq' => $seq, 'record' => ['aff_campaign_id' => $seq]] + $template;
+        }
+        $state['next_seq'] = 5002;
+        file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR));
+        foreach ([5002, 5003, 5004] as $id) {
+            $store->recordChange('campaigns', 'update', ['aff_campaign_id' => $id], 1);
+        }
+
+        try {
+            $store->listChanges('campaigns', $first['cursor'], 2, 3600);
+            self::fail('a cursor resuming at change 3, after changes 3 and 4 were dropped, was answered');
+        } catch (ValidationException $e) {
+            self::assertSame(422, $e->getHttpStatus());
+            self::assertSame(\Api\V3\ErrorCode::CHANGES_PRUNED, $e->errorCode());
+            self::assertStringContainsString('changes 3 to 4 are gone', $e->getFieldErrors()['cursor']);
+        }
+
+        $later = time() + 3600;
+        foreach ([...range(1, 12), 5003, 5004, 5005] as $resume) {
+            $cursor = self::cursorOf('{"next_seq":' . $resume . ',"expires_at":' . $later . '}');
+            try {
+                $page = $store->listChanges('campaigns', $cursor, 2, 3600);
+            } catch (ValidationException $e) {
+                self::assertLessThan(5, $resume, "a cursor resuming at kept change $resume was refused");
+                self::assertSame(\Api\V3\ErrorCode::CHANGES_PRUNED, $e->errorCode());
+                continue;
+            }
+            self::assertGreaterThanOrEqual(5, $resume, "a cursor resuming at dropped change $resume was answered");
+            self::assertSame(5, $page['oldest_seq']);
+            self::assertSame(array_values(array_filter([$resume, $resume + 1], static fn (int $s): bool => $s <= 5004)), self::seqs($page));
+        }
+        self::assertSame(5, $store->listChanges('campaigns', null, 2, 3600)['oldest_seq']);
     }
 
     /** @dataProvider notChangeCursors */

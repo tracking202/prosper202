@@ -44,16 +44,12 @@ final class CreateThenGetAnswersWhatWasSentIntegrationTest extends TestCase
      * predicate names.
      */
     private const KNOWN = [
-        // CHAR(3): MySQL strips a CHAR's trailing spaces on the way out.
-        'aff_campaign_currency' => 'trailing-space',
-        // TINYINT(1) behind an 's' field of "0" and "1": answered as a number.
-        'identity_signals' => 'answered-as-integer',
         // 0 is "choose one": the tracker is given a public id of its own.
         'tracker_id_public' => 'zero-is-chosen',
     ];
 
-    /** Text fields a rule of their own narrows past max_length (an app's identity). */
-    private const OWN_FORMAT = ['platform', 'app_key'];
+    /** Text fields a rule of their own narrows past max_length (an app's identity, a currency code). */
+    private const OWN_FORMAT = ['platform', 'app_key', 'aff_campaign_currency'];
 
     public static function setUpBeforeClass(): void
     {
@@ -97,9 +93,14 @@ final class CreateThenGetAnswersWhatWasSentIntegrationTest extends TestCase
             [$min, $max] = $def['range'];
             $values = array_values(array_unique([$min, $max, 0, 1, intdiv($max, 2)]));
         } elseif ($def['type'] === 'd') {
-            // Values the column's scale holds exactly; a finer one is API-13.
+            // Values the column's scale holds exactly, and finer ones, which
+            // are refused rather than rounded (API-13), as numbers and as text.
             [$min, $max] = $def['range'];
-            $values = [(float) $min, (float) $max, 0.0, 0.01, 1.0, 12.5, 0.07];
+            $finer = 1 / 10 ** ($def['scale'] + 1);
+            $values = [(float) $min, (float) $max, 0.0, 0.01, 1.0, 12.5, 0.07, '12.5', '-0.07',
+                $finer, 1 + $finer, (string) (1 + $finer), 0.004, 2.675, 19.999, ' 1.5', '1e1', '.5'];
+        } elseif (($def['format'] ?? null) === 'currency') {
+            $values = ['USD', 'EUR', 'XYZ', 'usd', 'US', 'USDX', 'US ', ' US', 'a ', '€€€', '', '1.5'];
         } elseif (($def['format'] ?? null) === 'date') {
             $values = ['1000-01-01', '9999-12-31', '2024-02-29', '2026-11-30'];
         } else {
@@ -133,7 +134,6 @@ final class CreateThenGetAnswersWhatWasSentIntegrationTest extends TestCase
     {
         return match (self::KNOWN[$field] ?? '') {
             'trailing-space' => is_string($sent) && is_string($answered) && rtrim($sent, ' ') === $answered && $sent !== $answered,
-            'answered-as-integer' => is_string($sent) && is_int($answered) && (string) $answered === $sent,
             'zero-is-chosen' => $sent === 0 && is_int($answered) && $answered > 0,
             default => false,
         };
@@ -184,6 +184,11 @@ final class CreateThenGetAnswersWhatWasSentIntegrationTest extends TestCase
                         continue;
                     }
                     $expected = $def['type'] === 'd' && $sent !== null ? (float) $sent : $sent;
+                    if ($def['type'] === 'd' && is_float($answered) && is_float($expected)
+                        && round($expected, (int) $def['scale']) !== $expected) {
+                        $problems[] = "$class.$field: $shown has more decimal places than the column and was stored";
+                        continue;
+                    }
                     if ($answered !== $expected) {
                         $problems[] = "$class.$field: sent $shown, answered "
                             . substr((string) json_encode($answered, JSON_INVALID_UTF8_SUBSTITUTE), 0, 48);

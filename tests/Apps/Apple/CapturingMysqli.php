@@ -31,6 +31,11 @@ trait CapturingMysqli
             ->disableOriginalConstructor()
             ->getMock();
 
+        // An update reads and writes its record in a transaction (Controller::underRowLock()).
+        $db->method('begin_transaction')->willReturn(true);
+        $db->method('commit')->willReturn(true);
+        $db->method('rollback')->willReturn(true);
+
         $db->method('prepare')->willReturnCallback(
             function (string $sql) use ($testCase, $selectRows, $insertBehavior): \mysqli_stmt {
                 /** @var \mysqli_stmt&\PHPUnit\Framework\MockObject\MockObject $stmt */

@@ -59,6 +59,17 @@ stderr, naming the next `--offset`; `--all` reads on while `truncated` is `true`
 `false`, whatever `pagination.total` says (from a server before `truncated`, the total and a short
 page decide, as before).
 
+**CSV that a spreadsheet opens safely.** Keywords, referrers and sub-ids are text whoever clicked a
+link wrote, and a spreadsheet runs a cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage
+return as a formula. `--csv` writes such a text cell, a column name included, with a leading `'`,
+which a spreadsheet reads as "this is text" and does not show. A number is never changed: a JSON
+number, or a text that is only a signed decimal (`-5`, `-12.50000`). `--raw-csv` writes every cell
+exactly as the API answered it, for a program that reads the file rather than a spreadsheet.
+
+**Whole numbers as sent.** Every view prints a whole number as the digits the API sent, however
+large: an id or a project number past 2^53 (9007199254740993) printed as the nearest double
+(9007199254740992) in the table, CSV, JSON and NDJSON views.
+
 ## Finding a Command
 
 `p202 commands --brief` is the catalog to read when choosing a command: every

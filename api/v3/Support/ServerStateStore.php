@@ -802,6 +802,12 @@ class ServerStateStore implements QuotaStore
         $this->checkAgainstARestore();
         $state = $this->readJsonFile($this->changesPath($entity), ['next_seq' => 1, 'items' => []]);
         $items = is_array($state['items'] ?? null) ? $state['items'] : [];
+        // The feed keeps the last DEFAULT_RETENTION changes: the oldest kept
+        // one, or the next to be written when none is kept.
+        $oldestSeq = (int)($state['next_seq'] ?? 1);
+        foreach ($items as $item) {
+            $oldestSeq = min($oldestSeq, (int)($item['seq'] ?? 0));
+        }
 
         $startSeq = 1;
         if ($cursor !== null && $cursor !== '') {
@@ -819,6 +825,16 @@ class ServerStateStore implements QuotaStore
                 throw new ValidationException('Cursor expired', ['cursor' => 'Cursor has expired']);
             }
             $startSeq = $decoded['next_seq'];
+            // A walk that resumes past changes no longer kept would miss them
+            // in silence: a mirror kept by the feed must read the list again.
+            if ($startSeq < $oldestSeq) {
+                throw (new ValidationException('Changes since this cursor are no longer kept', [
+                    'cursor' => 'The cursor resumes at change ' . $startSeq . ', and the feed keeps the last '
+                        . self::DEFAULT_RETENTION . ' changes, from change ' . $oldestSeq . ': changes '
+                        . $startSeq . ' to ' . ($oldestSeq - 1) . ' are gone. Read the full list again'
+                        . " (GET /$entity), then start the feed again without a cursor",
+                ]))->coded(\Api\V3\ErrorCode::CHANGES_PRUNED);
+            }
         }
 
         $filtered = [];
@@ -858,6 +874,7 @@ class ServerStateStore implements QuotaStore
             'data' => $slice,
             'cursor' => $nextCursor,
             'cursor_expires_at' => $cursorExpiresAt,
+            'oldest_seq' => $oldestSeq,
         ];
     }
 

@@ -108,11 +108,16 @@ var csvCorpus = []string{
 
 func csvOf(t *testing.T, payload interface{}) [][]string {
 	t.Helper()
+	return csvOfWith(t, payload, Opts{})
+}
+
+func csvOfWith(t *testing.T, payload interface{}, opts Opts) [][]string {
+	t.Helper()
 	data, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := captureStdout(t, func() { renderCSVData(data, Opts{}) })
+	out := captureStdout(t, func() { renderCSVData(data, opts) })
 	reader := csv.NewReader(bytes.NewReader([]byte(out)))
 	reader.FieldsPerRecord = -1
 	records, err := reader.ReadAll()
@@ -130,7 +135,39 @@ func csvFold(s string) string {
 	return strings.ReplaceAll(s, "\r\n", "\n")
 }
 
+// guardedCell is what a spreadsheet-safe CSV cell holds for the text s,
+// written from the rule (API-25): s with a leading ' when its first
+// character is one a spreadsheet starts a formula with (= + - @ tab CR) and
+// s is not a signed decimal number.
+func guardedCell(s string) string {
+	if s == "" || !strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return s
+	}
+	digits, point := 0, 0
+	for i, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case (r == '+' || r == '-') && i == 0:
+		case r == '.' && point == 0 && digits > 0 && i < len(s)-1:
+			point++
+		default:
+			return "'" + s
+		}
+	}
+	if digits == 0 {
+		return "'" + s
+	}
+	return s
+}
+
 func checkCSVRoundTrip(t *testing.T, a, b string) {
+	t.Helper()
+	checkCSVRoundTripWith(t, a, b, Opts{RawCSV: true}, func(s string) string { return s })
+	checkCSVRoundTripWith(t, a, b, Opts{}, guardedCell)
+}
+
+func checkCSVRoundTripWith(t *testing.T, a, b string, opts Opts, cell func(string) string) {
 	t.Helper()
 	// encoding/json writes invalid UTF-8 as U+FFFD: compare with what the API could have sent.
 	a, b = strings.ToValidUTF8(a, "\ufffd"), strings.ToValidUTF8(b, "\ufffd")
@@ -138,8 +175,9 @@ func checkCSVRoundTrip(t *testing.T, a, b string) {
 		map[string]interface{}{"id": float64(1), "keyword": a, "referer": b},
 		map[string]interface{}{"id": float64(2), "keyword": b, "referer": a},
 	}
-	got := csvOf(t, map[string]interface{}{"data": rows})
-	want := [][]string{{"id", "keyword", "referer"}, {"1", csvFold(a), csvFold(b)}, {"2", csvFold(b), csvFold(a)}}
+	got := csvOfWith(t, map[string]interface{}{"data": rows}, opts)
+	ca, cb := csvFold(cell(a)), csvFold(cell(b))
+	want := [][]string{{"id", "keyword", "referer"}, {"1", ca, cb}, {"2", cb, ca}}
 	if len(got) != len(want) {
 		t.Fatalf("%q, %q: %d records, want %d: %q", a, b, len(got), len(want), got)
 	}
@@ -153,8 +191,8 @@ func checkCSVRoundTrip(t *testing.T, a, b string) {
 			}
 		}
 	}
-	object := csvOf(t, map[string]interface{}{"data": map[string]interface{}{"keyword": a}})
-	if len(object) != 2 || len(object[1]) != 2 || object[1][1] != csvFold(a) {
+	object := csvOfWith(t, map[string]interface{}{"data": map[string]interface{}{"keyword": a}}, opts)
+	if len(object) != 2 || len(object[1]) != 2 || object[1][1] != ca {
 		t.Fatalf("the object view of %q reads back as %q", a, object)
 	}
 }
@@ -176,9 +214,43 @@ func FuzzCSVCellsReadBackAsWritten(f *testing.F) {
 	})
 }
 
+// A text cell a spreadsheet would run as a formula is written with a leading
+// ' unless --raw-csv; numbers, and texts that are only a signed decimal, are
+// not (API-25). Keys are cells too.
+func TestCSVCellsASpreadsheetWouldRunAreMarkedAsText(t *testing.T) {
+	for sent, want := range map[string]string{
+		"=1+1": "'=1+1", "+1+1": "'+1+1", "-1+1": "'-1+1", "@A1": "'@A1", "\tx": "'\tx", "\rx": "'\rx",
+		"-": "'-", "+": "'+", "-.5": "'-.5", "-5.": "'-5.", "1.": "1.",
+		"-5": "-5", "+5": "+5", "-5.00": "-5.00", "12.50000": "12.50000", "a=b": "a=b", "": "", " =1": " =1",
+	} {
+		if got := guardedCell(sent); got != want {
+			t.Fatalf("the oracle reads %q as %q, want %q", sent, got, want)
+		}
+		if sent == "" {
+			continue // a record of one empty field is a blank line, which a CSV reader skips
+		}
+		got := csvOf(t, map[string]interface{}{"data": []interface{}{map[string]interface{}{"k": sent}}})
+		if got[1][0] != csvFold(want) {
+			t.Errorf("--csv writes %q as %q, want %q", sent, got[1][0], want)
+		}
+		raw := csvOfWith(t, map[string]interface{}{"data": []interface{}{map[string]interface{}{"k": sent}}}, Opts{RawCSV: true})
+		if raw[1][0] != csvFold(sent) {
+			t.Errorf("--csv --raw-csv writes %q as %q", sent, raw[1][0])
+		}
+	}
+	got := csvOf(t, map[string]interface{}{"data": []interface{}{map[string]interface{}{"=k": json.Number("-3")}}})
+	if got[0][0] != "'=k" || got[1][0] != "-3" {
+		t.Errorf("a key is a cell, and a negative JSON number is a number: %q", got)
+	}
+	object := csvOf(t, map[string]interface{}{"data": map[string]interface{}{"@k": "=v"}})
+	if object[1][0] != "'@k" || object[1][1] != "'=v" {
+		t.Errorf("the object view: %q", object)
+	}
+}
+
 // A whole number is printed as the digits the API sent, in the table and in
-// CSV, for every integer a float64 holds exactly (up to 2^53). Past that the
-// renderers decode into float64 and the digits change (API-26).
+// CSV, for every integer a float64 holds exactly (up to 2^53), and past it
+// (API-26): the renderers decode numbers as json.Number.
 func TestIntegersUpTo2To53ArePrintedAsSent(t *testing.T) {
 	for _, n := range []string{
 		"0", "1", "-1", "42", "4294967295", "16777215", "-2147483648", "1700000000", "999999999999",
@@ -195,5 +267,38 @@ func TestIntegersUpTo2To53ArePrintedAsSent(t *testing.T) {
 		if shown := formatValue(v); shown != n {
 			t.Errorf("the table prints %s as %s", n, shown)
 		}
+	}
+}
+
+// Past 2^53 a float64 has no integer of its own for every whole number; the
+// table, CSV, JSON, NDJSON and quiet views print the digits the API sent
+// (API-26). 9007199254740993 printed as 9007199254740992, and
+// 18446744073709551615 as 18446744073709552000.
+func TestIntegersPast2To53ArePrintedAsSent(t *testing.T) {
+	for _, n := range []string{
+		"9007199254740993", "-9007199254740993", "9223372036854775807", "-9223372036854775808",
+		"18446744073709551615", "123456789012345678901234567890",
+	} {
+		list := []byte(`{"data":[{"id":` + n + `,"n":` + n + `}]}`)
+		object := []byte(`{"data":{"n":` + n + `}}`)
+		for name, out := range map[string]string{
+			"table":  captureStdout(t, func() { RenderWith(list, Opts{}) }),
+			"object": captureStdout(t, func() { RenderWith(object, Opts{}) }),
+			"csv":    captureStdout(t, func() { RenderWith(list, Opts{CSV: true}) }),
+			"json":   captureStdout(t, func() { RenderWith(list, Opts{JSON: true}) }),
+			"ndjson": captureStdout(t, func() { RenderWith(list, Opts{NDJSON: true}) }),
+			"quiet":  captureStdout(t, func() { RenderWith(list, Opts{Quiet: true}) }),
+		} {
+			if !strings.Contains(out, n) {
+				t.Errorf("the %s view of %s prints %q", name, n, out)
+			}
+		}
+	}
+	// A fraction is still the number it names, rounded for the table as before.
+	if got := formatValue(json.Number("0.288613861")); got != "0.2886" {
+		t.Errorf("the table prints 0.288613861 as %s", got)
+	}
+	if got := formatValueExact(json.Number("0.288613861")); got != "0.288613861" {
+		t.Errorf("CSV prints 0.288613861 as %s", got)
 	}
 }

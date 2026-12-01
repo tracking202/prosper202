@@ -30,6 +30,15 @@ All sync endpoints require admin role and the appropriate sync scope (`sync:read
 | ------ | ---- | ----- | ----------- |
 | `GET` | `/changes/{entity}` | sync:read | List incremental changes for an entity |
 
+The feed answers changes oldest first, each with its `seq`, and a `cursor`
+for the next page. It keeps the last 5,000 changes of each entity, and every
+page carries `oldest_seq`, the first one kept. A cursor that resumes before
+`oldest_seq` is refused with `422` `changes_pruned`, naming the changes that
+are gone: a mirror kept by the feed has missed them, so it reads the full list
+again (`GET /campaigns`, …) and starts the feed again without a cursor. A walk
+that paused for more than 5,000 changes used to resume after the gap as
+though there were none.
+
 ## Audit Endpoints
 
 | Method | Path | Scope | Description |

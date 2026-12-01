@@ -10,6 +10,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\NothingToUpdateException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\DecimalText;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\LibraryUsage;
@@ -47,6 +48,9 @@ abstract class Controller
      * which inside the chunk would roll it back with its rows answered stored.
      */
     private bool $holdingChanges = false;
+
+    /** Set while currentForUpdate() reads: get() locks the row it reads. */
+    private bool $readingForUpdate = false;
 
     /** @var list<array{string, array<string, mixed>}> operation and record */
     private array $heldChanges = [];
@@ -222,8 +226,11 @@ abstract class Controller
      *    hold it: a clear), refused otherwise;
      *  - 'i': a JSON integer, an integral JSON number, or a string of digits
      *    with an optional sign, within the field's 'range';
-     *  - 'd': a finite number (a JSON number or a numeric string) within the
-     *    field's 'range';
+     *  - 'd': a JSON number or a decimal string as DecimalText reads one
+     *    ("1.5", not " 1.5", "1e1" or ".5"), within the field's 'range', with
+     *    no more decimal places than its 'scale' (the column's): a finer
+     *    value is refused rather than rounded by the column;
+     *  - 's' with 'format' => 'currency': three capital letters (USD);
      *  - 's': a string, or a JSON integer as its digits; never a bool, a
      *    fraction, a list or an object;
      *  - 's' with 'format' => 'date' (a DATE column): a real calendar day
@@ -336,13 +343,15 @@ abstract class Controller
                     }
                     break;
                 case 'd':
-                    $numeric = is_int($value) || is_float($value) || (is_string($value) && is_numeric($value));
-                    $number = $numeric ? (float) $value : null;
-                    if ($number === null || !is_finite($number) || !$inRange($number)) {
+                    $decimal = DecimalText::of($value);
+                    if ($decimal === null || !$inRange((float) $decimal)) {
                         $errors[$col] = "Field '$col' must be "
-                            . ($range === null ? 'a finite number' : 'a number' . $rangeText);
+                            . ($range === null ? 'a finite number' : 'a number' . $rangeText)
+                            . ', written as digits with an optional sign and decimal point (12.5)';
+                    } elseif (isset($def['scale']) && DecimalText::decimals($decimal) > $def['scale']) {
+                        $errors[$col] = DecimalText::tooFineMessage($col, $decimal, (int) $def['scale']);
                     } else {
-                        $clean[$col] = $number;
+                        $clean[$col] = (float) $decimal;
                     }
                     break;
                 case 's':
@@ -356,6 +365,12 @@ abstract class Controller
                     }
                     if (!is_string($value) && !is_int($value)) {
                         $errors[$col] = "Field '$col' must be a string";
+                        break;
+                    }
+                    // A CHAR column drops trailing spaces, and every reader folds case and trims:
+                    // only the form they all read the same is accepted.
+                    if (($def['format'] ?? null) === 'currency' && preg_match('/^[A-Z]{3}$/D', (string) $value) !== 1) {
+                        $errors[$col] = "Field '$col' must be a currency code of three capital letters (ISO 4217, e.g. USD)";
                         break;
                     }
                     $clean[$col] = (string) $value;
@@ -938,7 +953,8 @@ abstract class Controller
         }
 
         $whereClause = 'WHERE ' . implode(' AND ', $where);
-        $sql = "SELECT $selectExpr FROM {$this->tableName()} $whereClause LIMIT 1";
+        $sql = "SELECT $selectExpr FROM {$this->tableName()} $whereClause LIMIT 1"
+            . ($this->readingForUpdate ? ' FOR UPDATE' : '');
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Query failed');
@@ -1052,8 +1068,65 @@ abstract class Controller
 
     public function update(int|string $id, array $payload): array
     {
-        $current = $this->get($id);
-        $currentData = (array)$current['data'];
+        $this->underRowLock(function () use ($id, $payload): void {
+            $this->writeUpdate($id, $payload);
+        });
+
+        // As in create(): the write has landed, so a later failure must not
+        // read as "the update did not happen".
+        try {
+            $updated = $this->get($id);
+            $this->recordChange('update', (array)$updated['data']);
+        } catch (\Throwable $e) {
+            throw new WriteCommittedException($this->changeEntityName() ?? 'record', $e);
+        }
+        return $updated;
+    }
+
+    /**
+     * Run $fn in a transaction (the caller's, when there is one) so that the
+     * row currentForUpdate() reads stays locked until the write commits.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    protected function underRowLock(callable $fn): mixed
+    {
+        $conn = new Connection($this->db);
+
+        return $conn->inTransaction() ? $conn->joinTransaction($fn) : $conn->transaction($fn);
+    }
+
+    /**
+     * The record as get() answers it, read with the row's lock (a locking
+     * read answers the committed row, not the transaction's snapshot,
+     * CLAUDE.md #36). An If-Match or a body `version` compared with it holds
+     * until the write's commit: a second writer with the same version waits
+     * here and then reads the first one's row, a 409 (API-17).
+     *
+     * @return array<string, mixed>
+     */
+    protected function currentForUpdate(int|string $id): array
+    {
+        $this->readingForUpdate = true;
+        try {
+            return (array)$this->get($id)['data'];
+        } finally {
+            $this->readingForUpdate = false;
+        }
+    }
+
+    /** Whether get() is reading the record an update holds (currentForUpdate()). */
+    protected function readingForUpdate(): bool
+    {
+        return $this->readingForUpdate;
+    }
+
+    /** @param array<array-key, mixed> $payload */
+    private function writeUpdate(int|string $id, array $payload): void
+    {
+        $currentData = $this->currentForUpdate($id);
         $this->assertIfMatchSatisfied($currentData);
         $clean = $this->validatePayload($payload, current: $currentData);
         $this->assertLinksOwned($clean, $currentData);
@@ -1115,16 +1188,6 @@ abstract class Controller
             }
             $stmt->close();
         });
-
-        // As in create(): the write has landed, so a later failure must not
-        // read as "the update did not happen".
-        try {
-            $updated = $this->get($id);
-            $this->recordChange('update', (array)$updated['data']);
-        } catch (\Throwable $e) {
-            throw new WriteCommittedException($this->changeEntityName() ?? 'record', $e);
-        }
-        return $updated;
     }
 
     public function delete(int|string $id): void

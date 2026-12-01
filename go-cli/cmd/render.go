@@ -16,6 +16,7 @@ func renderOpts() output.Opts {
 	opts := output.Opts{
 		JSON:       jsonOutput,
 		CSV:        csvOutput,
+		RawCSV:     rawCSV,
 		Quiet:      quietOutput,
 		NDJSON:     ndjsonOutput,
 		Wide:       wideOutput,

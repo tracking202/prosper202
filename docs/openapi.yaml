@@ -178,6 +178,7 @@ info:
     | `validation_failed` | 422 | A field is missing or malformed (`field_errors`) |
     | `nothing_to_update` | 422 | The update names no field that would change |
     | `idempotency_key_reused` | 422 | The Idempotency-Key was used for a different request |
+    | `changes_pruned` | 422 | `GET /changes/{entity}`: the cursor resumes before the oldest change the feed keeps (`oldest_seq`); read the full list again and restart the feed without a cursor |
     | `dry_run_unsupported` | 422 | `dry_run` or `staged` was sent to a route that cannot preview |
     | `sync_url_refused` | 422 | Sync: the remote URL is one this server will not call |
     | `sync_url_unresolved` | 422 | Sync: the remote host did not resolve |
@@ -12271,56 +12272,7 @@ paths:
                   data:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        id:
-                          type: integer
-                        event_name:
-                          type: string
-                          maxLength: 255
-                        event_date:
-                          type: string
-                          format: date
-                          description: Start date, YYYY-MM-DD
-                        end_date:
-                          type: string
-                          format: date
-                          nullable: true
-                        recurrence:
-                          type: string
-                          enum:
-                          - none
-                          - monthly
-                          - yearly
-                          - custom
-                          default: none
-                        impact_type:
-                          type: string
-                          enum:
-                          - boost
-                          - suppress
-                          - neutral
-                          default: neutral
-                        expected_impact_pct:
-                          type: number
-                          nullable: true
-                        lead_days:
-                          type: integer
-                          default: 0
-                        lag_days:
-                          type: integer
-                          default: 0
-                        tags:
-                          type: string
-                          maxLength: 500
-                          description: Comma-separated
-                        notes:
-                          type: string
-                          maxLength: 500
-                        created_at:
-                          type: integer
-                        updated_at:
-                          type: integer
+                      $ref: "#/components/schemas/ForecastEvent"
                   pagination:
                     $ref: '#/components/schemas/Pagination'
         '401':
@@ -12393,56 +12345,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    type: object
-                    properties:
-                      id:
-                        type: integer
-                      event_name:
-                        type: string
-                        maxLength: 255
-                      event_date:
-                        type: string
-                        format: date
-                        description: Start date, YYYY-MM-DD
-                      end_date:
-                        type: string
-                        format: date
-                        nullable: true
-                      recurrence:
-                        type: string
-                        enum:
-                        - none
-                        - monthly
-                        - yearly
-                        - custom
-                        default: none
-                      impact_type:
-                        type: string
-                        enum:
-                        - boost
-                        - suppress
-                        - neutral
-                        default: neutral
-                      expected_impact_pct:
-                        type: number
-                        nullable: true
-                      lead_days:
-                        type: integer
-                        default: 0
-                      lag_days:
-                        type: integer
-                        default: 0
-                      tags:
-                        type: string
-                        maxLength: 500
-                        description: Comma-separated
-                      notes:
-                        type: string
-                        maxLength: 500
-                      created_at:
-                        type: integer
-                      updated_at:
-                        type: integer
+                    $ref: "#/components/schemas/ForecastEvent"
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -12463,56 +12366,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    type: object
-                    properties:
-                      id:
-                        type: integer
-                      event_name:
-                        type: string
-                        maxLength: 255
-                      event_date:
-                        type: string
-                        format: date
-                        description: Start date, YYYY-MM-DD
-                      end_date:
-                        type: string
-                        format: date
-                        nullable: true
-                      recurrence:
-                        type: string
-                        enum:
-                        - none
-                        - monthly
-                        - yearly
-                        - custom
-                        default: none
-                      impact_type:
-                        type: string
-                        enum:
-                        - boost
-                        - suppress
-                        - neutral
-                        default: neutral
-                      expected_impact_pct:
-                        type: number
-                        nullable: true
-                      lead_days:
-                        type: integer
-                        default: 0
-                      lag_days:
-                        type: integer
-                        default: 0
-                      tags:
-                        type: string
-                        maxLength: 500
-                        description: Comma-separated
-                      notes:
-                        type: string
-                        maxLength: 500
-                      created_at:
-                        type: integer
-                      updated_at:
-                        type: integer
+                    $ref: "#/components/schemas/ForecastEvent"
         '404':
           $ref: '#/components/responses/NotFound'
     put:
@@ -12579,56 +12433,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    type: object
-                    properties:
-                      id:
-                        type: integer
-                      event_name:
-                        type: string
-                        maxLength: 255
-                      event_date:
-                        type: string
-                        format: date
-                        description: Start date, YYYY-MM-DD
-                      end_date:
-                        type: string
-                        format: date
-                        nullable: true
-                      recurrence:
-                        type: string
-                        enum:
-                        - none
-                        - monthly
-                        - yearly
-                        - custom
-                        default: none
-                      impact_type:
-                        type: string
-                        enum:
-                        - boost
-                        - suppress
-                        - neutral
-                        default: neutral
-                      expected_impact_pct:
-                        type: number
-                        nullable: true
-                      lead_days:
-                        type: integer
-                        default: 0
-                      lag_days:
-                        type: integer
-                        default: 0
-                      tags:
-                        type: string
-                        maxLength: 500
-                        description: Comma-separated
-                      notes:
-                        type: string
-                        maxLength: 500
-                      created_at:
-                        type: integer
-                      updated_at:
-                        type: integer
+                    $ref: "#/components/schemas/ForecastEvent"
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
@@ -15323,19 +15128,45 @@ paths:
           type: integer
       responses:
         '200':
-          description: Changed and deleted rows with a `cursor` for the next page
+          description: >-
+            Changed and deleted rows, oldest first, with a `cursor` for the
+            next page. The feed keeps the last 5,000 changes of an entity:
+            `oldest_seq` is the first one kept. A cursor that resumes before
+            it is refused with `changes_pruned` (422): the changes in between
+            are gone, so read the full list again and start the feed without
+            a cursor.
           content:
             application/json:
               schema:
                 type: object
+                required: [data, cursor, cursor_expires_at, oldest_seq]
                 properties:
                   data:
-                    type: object
-                    additionalProperties: true
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  cursor:
+                    type: string
+                    nullable: true
+                    description: The next page's cursor; null on the last page
+                  cursor_expires_at:
+                    type: integer
+                    nullable: true
+                  oldest_seq:
+                    type: integer
+                    description: The `seq` of the oldest change the feed keeps (the next one to be written when it keeps none)
         '403':
           $ref: '#/components/responses/Forbidden'
         '422':
-          $ref: '#/components/responses/ValidationError'
+          description: >-
+            A parameter is malformed (`validation_failed`), or the cursor
+            resumes before the oldest change kept (`changes_pruned`, with
+            `field_errors.cursor` naming both changes)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /audit/sync-jobs:
     get:
@@ -16860,10 +16691,16 @@ components:
         ones), a read-only field (an id, a public id, `user_id`) other than
         the record's own value on an update and any on a create, a `null` for
         a field that cannot hold NULL, a whole number that is not one (`"1.5"`,
-        `"1e3"`, 20 digits) or is outside the column's range, a non-finite or
-        out-of-range decimal, and a string longer than its column are each a
-        422; a refused number's message names the field's range. A `null`
-        clears a field that can hold NULL.
+        `"1e3"`, 20 digits) or is outside the column's range, a decimal that
+        is not an optional sign, digits and an optional fraction (`" 1.5"`,
+        `"1e1"`, `".5"` and `"10."` are refused) or is outside its range, a
+        decimal with more decimal places than its column keeps (a payout of
+        `0.004` on a column of two places: refused, never rounded, whether
+        sent as a JSON number or a string; a JSON number is read as the
+        shortest decimal that names it), a currency code that is not three
+        capital letters, and a string longer than its column are each a 422;
+        a refused number's message names the field's range or its decimal
+        places. A `null` clears a field that can hold NULL.
       content:
         application/json:
           schema:
@@ -16933,6 +16770,70 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    ForecastEvent:
+      type: object
+      properties:
+        event_id:
+          type: integer
+          readOnly: true
+          description: The event — the `{id}` in `/forecast-events/{id}`
+        user_id:
+          type: integer
+          readOnly: true
+          description: The account the event belongs to
+        event_name:
+          type: string
+          maxLength: 255
+        event_date:
+          type: string
+          format: date
+          description: Start date, YYYY-MM-DD
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        recurrence:
+          type: string
+          enum:
+          - none
+          - monthly
+          - yearly
+          - custom
+          default: none
+        impact_type:
+          type: string
+          enum:
+          - boost
+          - suppress
+          - neutral
+          default: neutral
+        expected_impact_pct:
+          type: number
+          nullable: true
+        lead_days:
+          type: integer
+          default: 0
+        lag_days:
+          type: integer
+          default: 0
+        tags:
+          nullable: true
+          type: string
+          maxLength: 500
+          description: Comma-separated
+        notes:
+          nullable: true
+          type: string
+          maxLength: 500
+        version:
+          type: string
+          readOnly: true
+          description: The record's version, a SHA-1 of the record as answered; send it back as If-Match or in the body to refuse a write over a newer change
+        etag:
+          type: string
+          readOnly: true
+          description: "`version` in double quotes, as the ETag header carries it"
+
     UpstreamFailure:
       allOf:
         - $ref: "#/components/schemas/Error"
@@ -17404,6 +17305,7 @@ components:
             - already_exists
             - name_taken
             - idempotency_key_reused
+            - changes_pruned
             - idempotency_in_flight
             - idempotency_indeterminate
             - write_committed
@@ -17657,15 +17559,19 @@ components:
           type: string
           maxLength: 2048
         aff_campaign_url_2:
+          nullable: true
           type: string
           maxLength: 2048
         aff_campaign_url_3:
+          nullable: true
           type: string
           maxLength: 2048
         aff_campaign_url_4:
+          nullable: true
           type: string
           maxLength: 2048
         aff_campaign_url_5:
+          nullable: true
           type: string
           maxLength: 2048
         aff_campaign_payout:
@@ -17689,14 +17595,15 @@ components:
             latest conversion's payout. `accumulate`: the sum of every
             conversion's payout (repeat purchases, subscriptions).
         identity_signals:
-          type: string
-          enum: ["0", "1"]
+          type: integer
+          enum: [0, 1]
           description: >-
-            "1" (default): this campaign's clicks carry first-party identity
+            1 (default): this campaign's clicks carry first-party identity
             signals — the tracking domain's p202vid cookie, the landing page's
             p202lpid, and customer ids signed with the account's linking key —
-            so multi-touch attribution can join them into one journey. "0":
-            none are read or set, and every click is its own journey.
+            so multi-touch attribution can join them into one journey. 0:
+            none are read or set, and every click is its own journey. Answered
+            as the number; a create or update takes "1" and "0" (or 1 and 0).
         app_registration_id:
           type: integer
           nullable: true
@@ -17713,22 +17620,23 @@ components:
             with, overriding the account's default (`GET /attribution/models`;
             null or 0 returns it to the default). One of the caller's own
             models; read raw, so `"1e0"` or `1.5` is `422`, never cast.
-        aff_campaign_time:
-          type: integer
-          readOnly: true
-          description: Unix timestamp, auto-set on create
         aff_campaign_id_public:
           type: integer
           readOnly: true
           description: >-
             The id go.php?acip= carries: a random digit, the campaign id, a
             random digit (the setup page's form), set on create.
-        aff_campaign_deleted:
-          type: integer
-          readOnly: true
         user_id:
           type: integer
           readOnly: true
+        version:
+          type: string
+          readOnly: true
+          description: The record's version, a SHA-1 of the record as answered; send it back as If-Match or in the body to refuse a write over a newer change
+        etag:
+          type: string
+          readOnly: true
+          description: "`version` in double quotes, as the ETag header carries it"
 
     IdentityKey:
       type: object
@@ -17790,14 +17698,15 @@ components:
             latest conversion's payout. `accumulate`: the sum of every
             conversion's payout (repeat purchases, subscriptions).
         identity_signals:
-          type: string
-          enum: ["0", "1"]
+          type: integer
+          enum: [0, 1]
           description: >-
-            "1" (default): this campaign's clicks carry first-party identity
+            1 (default): this campaign's clicks carry first-party identity
             signals — the tracking domain's p202vid cookie, the landing page's
             p202lpid, and customer ids signed with the account's linking key —
-            so multi-touch attribution can join them into one journey. "0":
-            none are read or set, and every click is its own journey.
+            so multi-touch attribution can join them into one journey. 0:
+            none are read or set, and every click is its own journey. The
+            strings "1" and "0" are read as the numbers.
         attribution_model_id:
           type: integer
           nullable: true
@@ -17849,14 +17758,15 @@ components:
             latest conversion's payout. `accumulate`: the sum of every
             conversion's payout (repeat purchases, subscriptions).
         identity_signals:
-          type: string
-          enum: ["0", "1"]
+          type: integer
+          enum: [0, 1]
           description: >-
-            "1" (default): this campaign's clicks carry first-party identity
+            1 (default): this campaign's clicks carry first-party identity
             signals — the tracking domain's p202vid cookie, the landing page's
             p202lpid, and customer ids signed with the account's linking key —
-            so multi-touch attribution can join them into one journey. "0":
-            none are read or set, and every click is its own journey.
+            so multi-touch attribution can join them into one journey. 0:
+            none are read or set, and every click is its own journey. The
+            strings "1" and "0" are read as the numbers.
         attribution_model_id:
           type: integer
           nullable: true
@@ -17963,13 +17873,19 @@ components:
           type: string
           maxLength: 50
         dni_network_id:
+          nullable: true
           type: integer
-        aff_network_deleted:
-          type: integer
-          readOnly: true
         user_id:
           type: integer
           readOnly: true
+        version:
+          type: string
+          readOnly: true
+          description: The record's version, a SHA-1 of the record as answered; send it back as If-Match or in the body to refuse a write over a newer change
+        etag:
+          type: string
+          readOnly: true
+          description: "`version` in double quotes, as the ETag header carries it"
 
     AffNetworkCreate:
       type: object
@@ -18031,12 +17947,17 @@ components:
             such sources' clicks, so setting or clearing it changes which clicks
             share that spend. Writable so sync and import carry it; defaults to
             empty.
-        ppc_network_deleted:
-          type: integer
-          readOnly: true
         user_id:
           type: integer
           readOnly: true
+        version:
+          type: string
+          readOnly: true
+          description: The record's version, a SHA-1 of the record as answered; send it back as If-Match or in the body to refuse a write over a newer change
+        etag:
+          type: string
+          readOnly: true
+          description: "`version` in double quotes, as the ETag header carries it"
 
     PpcNetworkCreate:
       type: object
@@ -18110,12 +18031,17 @@ components:
           type: integer
         ppc_account_default:
           type: integer
-        ppc_account_deleted:
-          type: integer
-          readOnly: true
         user_id:
           type: integer
           readOnly: true
+        version:
+          type: string
+          readOnly: true
+          description: The record's version, a SHA-1 of the record as answered; send it back as If-Match or in the body to refuse a write over a newer change
+        etag:
+          type: string
+          readOnly: true
+          description: "`version` in double quotes, as the ETag header carries it"
 
     PpcAccountCreate:
       type: object
@@ -18177,8 +18103,10 @@ components:
         rotator_id:
           type: integer
         click_cpc:
+          nullable: true
           type: number
         click_cpa:
+          nullable: true
           type: number
         click_cloaking:
           type: integer
@@ -18192,12 +18120,17 @@ components:
             keep a link working on another server) is kept unless another
             tracker, in any account, holds it, which is a 422: the click
             endpoints find a tracker by this id alone.
-        tracker_time:
-          type: integer
-          readOnly: true
         user_id:
           type: integer
           readOnly: true
+        version:
+          type: string
+          readOnly: true
+          description: The record's version, a SHA-1 of the record as answered; send it back as If-Match or in the body to refuse a write over a newer change
+        etag:
+          type: string
+          readOnly: true
+          description: "`version` in double quotes, as the ETag header carries it"
 
     TrackerCreate:
       type: object
@@ -18303,12 +18236,17 @@ components:
             The id landing-page code and the go/lp redirects carry (lpip=): a
             random digit, the page id, a random digit, set on create; a page
             created before the API set one is given one when it is read.
-        landing_page_deleted:
-          type: integer
-          readOnly: true
         user_id:
           type: integer
           readOnly: true
+        version:
+          type: string
+          readOnly: true
+          description: The record's version, a SHA-1 of the record as answered; send it back as If-Match or in the body to refuse a write over a newer change
+        etag:
+          type: string
+          readOnly: true
+          description: "`version` in double quotes, as the ETag header carries it"
 
     LandingPageCheck:
       type: object
@@ -18437,12 +18375,17 @@ components:
             1 for an advanced landing page's ad, which names a page with landing_page_type 1 in
             landing_page_id. A write naming a simple landing page for a type 1 ad is refused
             with a 422 naming landing_page_id, as Get Links never offers such an ad.
-        text_ad_deleted:
-          type: integer
-          readOnly: true
         user_id:
           type: integer
           readOnly: true
+        version:
+          type: string
+          readOnly: true
+          description: The record's version, a SHA-1 of the record as answered; send it back as If-Match or in the body to refuse a write over a newer change
+        etag:
+          type: string
+          readOnly: true
+          description: "`version` in double quotes, as the ETag header carries it"
 
     TextAdCreate:
       type: object
@@ -21723,10 +21666,6 @@ components:
             An identifier, not a secret (it ships in every copy of the app);
             owner-only, and redacted from staged previews and apply results.
         user_id:
-          type: integer
-        created_at:
-          type: integer
-        updated_at:
           type: integer
         version:
           type: string

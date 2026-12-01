@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Support\DecimalText;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\LostIdempotencyRaceException;
@@ -298,10 +299,17 @@ class LtvController
             // identity rows.
             $eventValue = null;
             if (array_key_exists('value', $payload) && $payload['value'] !== null) {
-                if (!is_numeric($payload['value'])) {
-                    throw new ValidationException('value must be numeric', ['value' => 'Seconds, percentage, or other metric']);
+                // event_value is decimal(12,3).
+                $decimal = DecimalText::of($payload['value']);
+                if ($decimal === null || abs((float) $decimal) > 999999999.999) {
+                    throw new ValidationException('value must be a number', [
+                        'value' => 'Seconds, percentage, or other metric: a number from -999999999.999 to 999999999.999, written as digits (12.5)',
+                    ]);
                 }
-                $eventValue = (float) $payload['value'];
+                if (DecimalText::decimals($decimal) > 3) {
+                    throw new ValidationException('value has too many decimal places', ['value' => DecimalText::tooFineMessage('value', $decimal, 3)]);
+                }
+                $eventValue = (float) $decimal;
             }
 
             // One transaction: a failed event insert rolls the (possibly
@@ -597,10 +605,15 @@ class LtvController
                     ['event_type' => 'Invalid value']
                 );
             }
-            if (!isset($payload['amount']) || !is_numeric($payload['amount'])) {
-                throw new ValidationException('amount is required and must be numeric', ['amount' => 'Required']);
+            $decimal = DecimalText::of($payload['amount'] ?? null);
+            if ($decimal === null) {
+                throw new ValidationException('amount is required and must be a number', ['amount' => 'Required: a number written as digits (12.5)']);
             }
-            $amount = (float) $payload['amount'];
+            // 202_revenue_events.amount is decimal(16,5).
+            if (DecimalText::decimals($decimal) > 5) {
+                throw new ValidationException('amount has too many decimal places', ['amount' => DecimalText::tooFineMessage('amount', $decimal, 5)]);
+            }
+            $amount = (float) $decimal;
             if (in_array($eventType, ['refund', 'chargeback'], true) && $amount > 0) {
                 $amount = -$amount; // refunds are stored negative
             }
@@ -927,9 +940,13 @@ class LtvController
             }
             if ($price === null || $price === '') {
                 $set['price'] = ['d', null];
-            } elseif ((is_int($price) || is_float($price) || (is_string($price) && is_numeric($price)))
-                && is_finite((float) $price) && (float) $price >= 0 && (float) $price <= self::PRODUCT_PRICE_MAX) {
-                $set['price'] = ['d', (float) $price];
+            } elseif (($decimal = DecimalText::of($price)) !== null
+                && (float) $decimal >= 0 && (float) $decimal <= self::PRODUCT_PRICE_MAX) {
+                if (DecimalText::decimals($decimal) > 5) {
+                    $errors['price'] = DecimalText::tooFineMessage('price', $decimal, 5);
+                } else {
+                    $set['price'] = ['d', (float) $decimal];
+                }
             } else {
                 $errors['price'] = 'must be a number from 0 to ' . self::PRODUCT_PRICE_MAX . ', or null (or "") to clear it';
             }
@@ -2028,8 +2045,8 @@ class LtvController
             return in_array($normalized, ['1', 'true', 'yes'], true) ? 1.0 : 0.0;
         }
         if ($fieldType === 'date') {
-            if (is_numeric($value)) {
-                return (float) $value;
+            if (($timestamp = DecimalText::of($value)) !== null) {
+                return (float) $timestamp;
             }
             $parsed = strtotime(trim((string) $value));
             if ($parsed === false) {
@@ -2040,14 +2057,15 @@ class LtvController
             }
             return (float) $parsed;
         }
-        if (!is_numeric($value)) {
+        $decimal = DecimalText::of($value);
+        if ($decimal === null) {
             throw new ValidationException(
-                'Number filter expects a numeric value',
-                [$paramKey => 'Invalid number value']
+                'Number filter expects a number',
+                [$paramKey => 'Invalid number value: write it as digits (12.5)']
             );
         }
 
-        return (float) $value;
+        return (float) $decimal;
     }
 
     /**

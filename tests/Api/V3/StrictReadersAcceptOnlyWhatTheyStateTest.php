@@ -18,7 +18,7 @@ use Tests\Support\Property;
 /**
  * Each strict reader of a request value accepts exactly the texts its rule
  * names and reads each as the number, flag or day it writes; everything else
- * is refused (documentation/invariants/api.md, API-01 to API-07).
+ * is refused (documentation/invariants/api.md, API-01 to API-07, API-13).
  *
  * The real reader is run on every string of up to four characters over an
  * alphabet chosen to hold what a lenient reader lets through (a sign, a
@@ -255,33 +255,85 @@ final class StrictReadersAcceptOnlyWhatTheyStateTest extends TestCase
     }
 
     /**
-     * A 'd' field's whole set of texts is PHP's numeric strings: the 'i'
-     * field's digits, and also a fraction, an exponent, and white space
-     * around either (" 1" and "1 " are read as 1, where an 'i' field refuses
-     * both). Stated here so a change to either side is seen.
+     * A 'd' field reads a number's text as an 'i' field does, with a
+     * fraction allowed: an optional sign, digits, and optionally a point
+     * followed by digits. It took PHP's numeric strings (white space around
+     * the number, an exponent, ".5", "10."), so " 1.5\n" was 1.5 where " 7"
+     * in an 'i' field was a 422 (API-06). Every decimal reader of a request
+     * is DecimalText; LtvBody's is held to the same set here.
      */
-    public function testADecimalFieldReadsExactlyANumericText(): void
+    public function testADecimalFieldReadsExactlySignedDigitsWithAnOptionalFraction(): void
     {
-        $space = "[ \\n]*";
-        $grammar = '/^' . $space . '[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)(e[+-]?[0-9]+)?' . $space . '$/D';
+        $accepted = 0;
         Property::exhaust(
-            "a 'd' field accepts exactly the numeric texts that are finite, as their value",
+            "a 'd' field accepts exactly [+-]digits[.digits] and stores that number",
             self::shortStrings(),
-            static function (string $s) use ($grammar): void {
+            static function (string $s) use (&$accepted): void {
                 $read = self::read('amount', $s);
-                $numeric = preg_match($grammar, $s) === 1 && is_finite((float) $s);
-                if (!$numeric) {
-                    self::assertInstanceOf(\UnexpectedValueException::class, $read, 'accepted a text that is no number');
+                $unsigned = $s !== '' && ($s[0] === '+' || $s[0] === '-') ? substr($s, 1) : $s;
+                $parts = explode('.', $unsigned);
+                $shape = count($parts) <= 2 && ctype_digit($parts[0]) && (count($parts) === 1 || ctype_digit($parts[1]));
+                $ltv = self::readLtv($s);
+                if (!$shape) {
+                    self::assertInstanceOf(\UnexpectedValueException::class, $read, 'accepted a text that is no decimal number');
+                    self::assertNull($ltv, 'LtvBody accepted a text the base refuses');
 
                     return;
                 }
+                $accepted++;
                 self::assertIsFloat($read);
-                self::assertSame((float) trim($s), $read);
+                self::assertSame((float) $s, $read, 'the number stored is the number written');
+                self::assertSame($read, $ltv === null ? null : (float) $ltv, 'LtvBody reads it as the base does');
             }
         );
-        foreach ([NAN, INF, -INF, true, false, [], '0x1A', '1e999', '١٢'] as $value) {
+        // The 198 whole numbers over {0,1,9} of up to four characters, the
+        // fractions d.d (9), dd.d and d.dd (54) and ±d.d (18), and 15 edges
+        // (every digit-only edge, signed or not, and '1.0').
+        self::assertSame(198 + 9 + 54 + 18 + 15, $accepted);
+        foreach ([NAN, INF, -INF, true, false, [], '0x1A', '1e999', '١٢', ' 1.5', "1.5\n", '1e1', '.5', '10.'] as $value) {
             self::assertInstanceOf(\UnexpectedValueException::class, self::read('amount', $value), var_export($value, true));
         }
+    }
+
+    /**
+     * A value with more decimal places than its column is refused, not
+     * rounded by the column (API-13): for every k from -20000 to 20000,
+     * k/1000 sent as a JSON number and as its text to a field of scale 2 is
+     * accepted exactly when k is a multiple of ten, and then stored as k/1000.
+     */
+    public function testADecimalFieldRefusesMoreDecimalPlacesThanItsScale(): void
+    {
+        $accepted = 0;
+        for ($k = -20000; $k <= 20000; $k++) {
+            $text = ($k < 0 ? '-' : '') . intdiv(abs($k), 1000) . '.' . sprintf('%03d', abs($k) % 1000);
+            foreach ([$k / 1000.0, $text] as $sent) {
+                $read = self::read('cents', $sent);
+                if ($k % 10 !== 0) {
+                    self::assertInstanceOf(\UnexpectedValueException::class, $read, var_export($sent, true) . ' has three decimal places');
+                    continue;
+                }
+                self::assertSame($k / 1000.0, $read, var_export($sent, true));
+                $accepted++;
+            }
+        }
+        self::assertSame(2 * 4001, $accepted);
+        // Trailing zeros are no places of the number; the edges of the range.
+        self::assertSame(1.5, self::read('cents', '1.5000'));
+        self::assertSame(999999.99, self::read('cents', 999999.99));
+        self::assertInstanceOf(\UnexpectedValueException::class, self::read('cents', 999999.995));
+        self::assertInstanceOf(\UnexpectedValueException::class, self::read('cents', 0.004));
+    }
+
+    /** LtvBody's number reader on $value, as its error-collecting caller sees it: the number or null. */
+    private static function readLtv(mixed $value): ?float
+    {
+        $errors = [];
+        $number = new \ReflectionMethod(\Api\V3\Support\LtvBody::class, 'number');
+        $args = [['unit_price' => $value], 'unit_price', &$errors, [-PHP_FLOAT_MAX, PHP_FLOAT_MAX, 'any']];
+        $read = $number->invokeArgs(null, $args);
+        self::assertSame($read === null, $errors !== [] || $value === null);
+
+        return $read;
     }
 
     public function testADateIsARealDayOfTheYears1000To9999(): void

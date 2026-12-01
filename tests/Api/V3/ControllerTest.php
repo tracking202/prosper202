@@ -876,7 +876,7 @@ final class ControllerTest extends TestCase
                 $this->fail('expected ' . var_export($sent, true) . ' to be refused');
             } catch (ValidationException $e) {
                 $this->assertSame(
-                    ['ratio' => "Field 'ratio' must be a number from -99.99 to 99.99"],
+                    ['ratio' => "Field 'ratio' must be a number from -99.99 to 99.99, written as digits with an optional sign and decimal point (12.5)"],
                     $e->getFieldErrors()
                 );
             }
@@ -886,7 +886,16 @@ final class ControllerTest extends TestCase
     public function testValidatePayloadRefusesANumberThatIsNotFiniteOrOutOfRange(): void
     {
         [$ctrl] = $this->createControllerWithDb();
-        $this->assertSame(1000.0, $ctrl->testValidatePayload(['amount' => '1e3'])['amount'], 'an exponent is a decimal\'s own notation');
+        $this->assertSame(1000.0, $ctrl->testValidatePayload(['amount' => 1e3])['amount'], 'a JSON number written with an exponent');
+        // The text of one is not a decimal's (DecimalText): " 1.5" and "1e3" are refused as " 7" is by an 'i' field.
+        foreach (['1e3', ' 1.5', '.5', '10.'] as $sent) {
+            try {
+                $ctrl->testValidatePayload(['amount' => $sent]);
+                $this->fail('expected ' . var_export($sent, true) . ' to be refused');
+            } catch (ValidationException $e) {
+                $this->assertSame(['amount'], array_keys($e->getFieldErrors()));
+            }
+        }
         $this->assertSame(-99.99, $ctrl->testValidatePayload(['ratio' => '-99.99'])['ratio']);
         foreach (['amount' => '1e400', 'ratio' => '100'] as $field => $sent) {
             try {
@@ -901,7 +910,7 @@ final class ControllerTest extends TestCase
                 $ctrl->testValidatePayload(['amount' => $sent]);
                 $this->fail('expected ' . var_export($sent, true) . ' to be refused');
             } catch (ValidationException $e) {
-                $this->assertSame(['amount' => "Field 'amount' must be a finite number"], $e->getFieldErrors());
+                $this->assertSame(['amount' => "Field 'amount' must be a finite number, written as digits with an optional sign and decimal point (12.5)"], $e->getFieldErrors());
             }
         }
     }

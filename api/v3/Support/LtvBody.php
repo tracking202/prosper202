@@ -397,16 +397,21 @@ final class LtvBody
         if (!array_key_exists($key, $object) || $object[$key] === null) {
             return null;
         }
-        $value = $object[$key];
-        $numeric = is_int($value) || is_float($value) || (is_string($value) && is_numeric($value));
-        $number = $numeric ? (float) $value : null;
-        if ($number === null || !is_finite($number) || $number < $min || $number > $max) {
-            $errors[$key] = 'must be a number from ' . $range . ' (a JSON number, or a string holding one)';
+        $decimal = DecimalText::of($object[$key]);
+        if ($decimal === null || (float) $decimal < $min || (float) $decimal > $max) {
+            $errors[$key] = 'must be a number from ' . $range . ' (a JSON number, or a string of digits holding one)';
+
+            return null;
+        }
+        // Every column these fill is decimal(n,5) but quantity's, decimal(12,3).
+        $scale = $key === 'quantity' ? 3 : 5;
+        if (DecimalText::decimals($decimal) > $scale) {
+            $errors[$key] = DecimalText::tooFineMessage($key, $decimal, $scale);
 
             return null;
         }
 
-        return $number;
+        return (float) $decimal;
     }
 
     /**

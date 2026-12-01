@@ -24,6 +24,7 @@ final class StrictReaderFields extends Controller
         return [
             'whole' => ['type' => 'i', 'range' => [PHP_INT_MIN, PHP_INT_MAX]],
             'amount' => ['type' => 'd'],
+            'cents' => ['type' => 'd', 'range' => [-999999.99, 999999.99], 'scale' => 2],
         ];
     }
 }

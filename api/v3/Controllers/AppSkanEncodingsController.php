@@ -69,7 +69,7 @@ class AppSkanEncodingsController extends Controller
             'fine_value'       => ['type' => 'i', 'nullable' => true, 'range' => self::TINYINT_UNSIGNED],
             'coarse_value'     => ['type' => 's', 'nullable' => true, 'max_length' => 6, 'allowed' => ['low', 'medium', 'high']],
             'goal_id'          => ['type' => 'i', 'required' => true, 'range' => self::INT_UNSIGNED],
-            'revenue_override' => ['type' => 'd', 'nullable' => true, 'range' => [-999999.99999, 999999.99999]],
+            'revenue_override' => ['type' => 'd', 'nullable' => true, 'range' => [-999999.99999, 999999.99999], 'scale' => 5],
             // Since when the current meaning applies; set on every write,
             // never by the caller (read-only: a body may carry it only with
             // the encoding's own value).
