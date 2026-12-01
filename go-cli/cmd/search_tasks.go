@@ -197,6 +197,10 @@ var searchTasks = []searchTask{
 	{Run: "p202 report summary --aff-campaign-id 1,4",
 		Phrases: []string{"combined total", "several campaigns together", "total for a set of campaigns"}},
 
+	{Run: "p202 autopilot suggest",
+		Phrases: []string{"budget suggestions", "what to scale", "where to move budget", "which traffic source to pause",
+			"next week's budget", "autopilot", "budget allocation", "suggest budget changes"}},
+
 	// Analyze: each page is one breakdown dimension.
 	{Run: "p202 report breakdown --breakdown keyword", Pages: []string{"Analyze › Keywords"}},
 	{Run: "p202 report breakdown --breakdown text_ad", Pages: []string{"Analyze › Text Ads"}},

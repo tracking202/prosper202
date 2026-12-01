@@ -176,6 +176,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 report losers` / `report winners` | Breakdown rows to cut (`CUT`: spend with no conversion, or a CPC above break-even) or to scale (`SCALE`: profitable and converting), checked against the attribution report: every row is classified, read 500 a request up to the 5000 with the most clicks. `total_clicks`, `total_leads`, `total_cost`, `total_net` and `avg_cpc` are the breakdown's, as `report breakdown` shows them (only the table rounds); `--payout` adds `payout` and `payout_net` (sales × payout − `total_cost`, what the rows are classified and sorted on) and leaves `total_net` the breakdown's. `--json` always has `truncated`, `true` when the answer covers only those 5000 (a table's note says so) |
 | `p202 report crosstab` | One `--metric` across two dimensions (`--rows`, `--cols`): the `--limit-rows` (default 20) row values with the highest `--metric`, ranked by the server over every row, each with every column value up to 5000. Each cell is the breakdown's figure for that row and column, as the server sent it; `truncated: true` (and a note) when rows or columns were left out |
 | `p202 report timeseries` | Performance over time (`--interval hour\|day\|week\|month`), oldest bucket first, at most 2000 buckets. A series the server cut has `truncated: true` and `limit` in `--json`, and stderr warns with the last bucket returned and a hint to narrow `--time-from`/`--time-to` or use a coarser `--interval`; 2000 buckets from a server that predates the flag get the same warning as "may be missing". `--group-by campaign\|aff_network\|ppc_network\|ppc_account\|landing_page\|country` answers a series per value, each row carrying `group_id` and `group_name` (null for clicks with none, so a period's rows add up to it ungrouped); each group's row counts against the 2000, and a cut leaves out its last period whole |
+| `p202 autopilot suggest` | Next week's moves per traffic source account, for any ad network, from the reports, the spend ledger and the conversion ledger; it changes nothing and calls no AI (see [Autopilot](#autopilot-suggest-next-weeks-moves)) |
 | `p202 report breakeven\|losers\|winners` | Each breakdown row priced against a break-even CPC: `--max-cpc`, or a payout × the row's conversions per click, the payout being `--payout` (losers and winners) or that of the campaign `--aff-campaign-id` names, read from `GET /reports/payout` where the server lists `features.report_payout` (1.9.81 and later), so a Campaign optimizer, which has campaign data but not Setup, runs these and `campaign optimize`; an older server answers it only from the Setup record (`GET /campaigns/{id}`), and the refusal's hint names the upgrade and `--payout`. A campaign payout that cannot be read (a 5xx, a refused key or role, no such campaign, an unreachable server, an answer without `aff_campaign_payout`) fails the command with its category, exit code and hint before any row is read; it never reads as 0. Rows JSON cannot carry (a figure too large to compute with) fail the command, exit 4, with nothing printed |
 | `p202 attribution model list` | List attribution models |
 | `p202 attribution export create` | Queue a multi-touch export: every group of a breakdown as CSV, now or at `--run-at`, optionally POSTed to an https `--webhook-url` (signed; public addresses only, pinned, no redirects). `export list`, `get`, `download <id> --output file`, `retry`, `delete` |
@@ -388,6 +389,55 @@ Key behaviors, each detailed in the guide:
   `--anomaly-cycles`).
 - **`--events` / `--event-tag`** fold in stored
   [forecast events](../api/18-forecast-events.md) (day interval only).
+
+## Autopilot (Suggest Next Week's Moves)
+
+`p202 autopilot suggest` (MCP tool `autopilot_suggest`) reads the last
+`--weeks` whole weeks (4 by default, 2 to 12, ending yesterday in the
+account's timezone or on `--end`) for each traffic source account with clicks,
+the ones with the most cost first (`--max-sources`, 10 by default, up to 15;
+`--ppc-network-id` narrows them to one traffic source, `--aff-campaign-id` to
+one campaign's clicks). It is the Beat the AI autopilot's model
+(`autopilot-1.0`) on your data, for you or your own Claude to review: it reads
+only, never calls an AI, and the same data, window and `--seed` give the same
+answer.
+
+```bash
+p202 autopilot suggest
+p202 autopilot suggest --ppc-network-id 3 --weeks 6
+p202 autopilot suggest --dims country,device_type,keyword --weekly-budget 2500 --json
+```
+
+Each move in `data` has a `kind`, its amount (`from`, `to`), `chance_of_gain`,
+`expected_weekly_gain`, the `roi` the model expects, and `evidence` (clicks,
+sales, cost, revenue, bot share), with `where` it is made:
+
+- **raise, cut, keep, pause, restart**: a weekly budget. `from` is last
+  week's spend, since Prosper202 does not see the ad platform's budgets. The
+  budgets share `--weekly-budget` (last week's total spend by default) in
+  `--step` amounts (25).
+- **block, bid_up**: a segment of one of the `--dims` (country, device_type,
+  browser, hour and weekday by default; at most 6). Prosper202 does not see
+  the platform's targeting or bids, so these assume nothing is excluded or bid
+  up now. The rows past the first 15 of a dimension are summed as one row that
+  is never moved.
+- **pick_page, split_test**: the source's two landing pages with the most
+  clicks. A pick is a rotator's weights when a Prosper202 rotator splits the
+  pages (`p202 rotator set-rules`, or staged with `p202 --staged`), otherwise
+  the ads' landing pages.
+
+The guardrails: at most 2x a source's weekly budget, a paused source restarts
+at $300 a week at most, no budget under $100, and at most 2 exclusions and 2
+bid-ups per source a week. `skipped` lists the accounts with no recorded cost
+or no sale value to plan with, and `not_modelled` the accounts past
+`--max-sources`. `learned` is the model: how late sales come (learned from the
+conversion ledger's click and sale times, every traffic source together, since
+a conversion does not name its account; a key without the conversions scope
+gets the generic curve, and `notes` says so), how a source's price per click
+rises with its spend, and the value of a sale (each account's revenue per sale,
+shrunk toward the account's; `--payout` sets it). Reversed sales are counted as
+the reports count them. Budget staging is not part of it: budgets live on the
+ad platform.
 
 ## Bulk Operations
 
