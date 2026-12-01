@@ -8,13 +8,13 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Notifications\NotificationOutbox;
 use Prosper202\Notifications\PostbackResult;
-use Tests\Support\Interleavings;
+use Tests\Support\RowSchedules;
 use Tests\Support\SteppingMysqli;
 
 /**
  * Two actors on one outcome at one place, in every order their steps can
  * take: two real connections, each actor cut at its writes to the outbox,
- * at its commit and at the fetch itself (Interleavings, SteppingMysqli). A
+ * at its commit and at the fetch itself (RowSchedules, SteppingMysqli). A
  * worker's run is four segments (read what is due | claim | fetch | mark
  * how it ended); a retirement, a replacement or a revival is its
  * transaction cut at each write and at the commit, three to five segments.
@@ -112,7 +112,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
                 $row = current(array_filter(OutboxFacts::read(self::$db), static fn (array $r): bool => $r['url'] === $url && $r['status'] === 'pending')) ?: ['attempts' => -1];
                 $world['fetches'] = [...$world['fetches'], ['worker' => $name, 'url' => $url, 'claim' => $row['attempts'], 'answer' => $answer, 'now' => $now] + self::told($url)];
                 $world['flying'] = [$name => ['url' => $url, 'now' => $now]] + $world['flying'];
-                Interleavings::step('fetch');
+                RowSchedules::step('fetch');
                 $world['flying'] = array_diff_key($world['flying'], [$name => true]);
 
                 return match ($answer) {
@@ -216,7 +216,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
      */
     public function testExactlyOneOfTwoWorkersSendsANotification(string $one, string $other): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['a' => self::worker('a', self::$a, $one), 'b' => self::worker('b', self::$b, $other)],
             static function (\ArrayObject $world, array $answers): void {
@@ -251,7 +251,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
     public function testAFetchThatOutlivesItsClaimNeverSharesIt(string $one, string $other): void
     {
         $deliveredToAFailedRow = 0;
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['a' => self::worker('a', self::$a, $one), 'b' => self::worker('b', self::$b, $other, self::NOW + 61)],
             static function (\ArrayObject $world, array $answers) use (&$deliveredToAFailedRow): void {
@@ -293,7 +293,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
      */
     public function testAnOutcomeRetiredUnderAWorker(string $answer): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['worker' => self::worker('worker', self::$a, $answer), 'retire' => self::retire(self::$b)],
             static function (\ArrayObject $world, array $answers) use ($answer): void {
@@ -329,7 +329,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
      */
     public function testAnOutcomeReplacedUnderAWorker(string $answer): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(),
             ['worker' => self::worker('worker', self::$a, $answer), 'replace' => self::replace(self::$b)],
             static function (\ArrayObject $world, array $answers) use ($answer): void {
@@ -372,7 +372,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
             $conn->transaction(static fn () => $outbox->onReplaced(1, self::CONV, null));
             self::fixture('UPDATE 202_notification_pending SET attempts = 1, next_attempt_at = ' . (self::NOW - 5) . " WHERE kind = 'retraction'");
         };
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(['status' => 'sent', 'attempts' => 1], $retractionRetrying),
             ['worker' => self::worker('worker', self::$a, $answer), 'revive' => self::revive(self::$b)],
             static function (\ArrayObject $world, array $answers) use ($answer): void {
@@ -407,7 +407,7 @@ final class OutboxInterleavingsIntegrationTest extends TestCase
      */
     public function testAnOutcomeRetiredTwiceAtOnceIsRetractedOnce(): void
     {
-        $out = Interleavings::explore(
+        $out = RowSchedules::explore(
             static fn (): \ArrayObject => self::world(['status' => 'sent', 'attempts' => 1]),
             ['operator' => self::retire(self::$a, self::NOW), 'engine' => self::retire(self::$b, self::NOW)],
             static function (\ArrayObject $world, array $answers): void {

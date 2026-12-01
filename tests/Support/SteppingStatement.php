@@ -15,7 +15,7 @@ final class SteppingStatement extends \mysqli_stmt
     public function execute(?array $params = null): bool
     {
         if ($this->label !== null) {
-            Interleavings::step($this->label);
+            RowSchedules::step($this->label);
         }
         try {
             $ok = parent::execute($params);
