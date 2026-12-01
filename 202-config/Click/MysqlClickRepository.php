@@ -11,6 +11,7 @@ use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\Report\RollupDirty;
+use Prosper202\Repository\StoredText;
 
 /**
  * The one writer of a click's rows, for every path that records one or
@@ -160,8 +161,12 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         ): void {
             // The click's lock, as every ledger writer takes it, is the
             // transaction's first statement, so the reads after it see what
-            // it holds. rtr.php finds the click among its account's: anything
-            // else is a caller's mistake.
+            // it holds. rtr.php found the click among its account's, and a
+            // click's account never changes: a click it no longer finds was
+            // deleted since (ClickRetention), and the caller asks again.
+            if ($locked === null && !$this->clickHasRows($click->clickId)) {
+                throw new ReClickedClickIsGone($click->clickId);
+            }
             if ($locked === null || $this->accountsClickFirstTime($click->userId, $click->clickId) === null) {
                 throw new LogicException(
                     "A re-click names click {$click->clickId}, which is not account {$click->userId}'s"
@@ -1079,6 +1084,11 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      */
     private function writeGoogleRow(ClickRecord $click): void
     {
+        // Each id as its column receives it through this connection (StoredText::forConnection()).
+        $stored = [];
+        foreach (ClickRecord::AD_CLICK_IDS as $name => $width) {
+            $stored[$name] = self::storedAdClickIdFor($this->conn, $click->$name, $width);
+        }
         try {
             $this->write(
                 'INSERT INTO 202_google (click_id, gclid, gbraid, wbraid, ttclid, msclkid, fbclid, oppref,'
@@ -1086,8 +1096,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                     . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 'isssssssiiiii',
                 [
-                    $click->clickId, $click->gclid, $click->gbraid, $click->wbraid, $click->ttclid,
-                    $click->msclkid, $click->fbclid, $click->oppref, $click->utmSourceId, $click->utmMediumId,
+                    $click->clickId, $stored['gclid'], $stored['gbraid'], $stored['wbraid'], $stored['ttclid'],
+                    $stored['msclkid'], $stored['fbclid'], $stored['oppref'], $click->utmSourceId, $click->utmMediumId,
                     $click->utmCampaignId, $click->utmTermId, $click->utmContentId,
                 ]
             );
@@ -1112,8 +1122,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                         . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     'issssssiiiii',
                     [
-                        $click->clickId, $click->gclid, $click->gbraid, $click->wbraid, $click->ttclid,
-                        $click->msclkid, $click->fbclid, $click->utmSourceId, $click->utmMediumId,
+                        $click->clickId, $stored['gclid'], $stored['gbraid'], $stored['wbraid'], $stored['ttclid'],
+                        $stored['msclkid'], $stored['fbclid'], $click->utmSourceId, $click->utmMediumId,
                         $click->utmCampaignId, $click->utmTermId, $click->utmContentId,
                     ]
                 );
@@ -1136,7 +1146,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 . ' utm_term_id, utm_content_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
             'isiiiii',
             [
-                $click->clickId, $click->gclid, $click->utmSourceId, $click->utmMediumId,
+                $click->clickId, $stored['gclid'], $click->utmSourceId, $click->utmMediumId,
                 $click->utmCampaignId, $click->utmTermId, $click->utmContentId,
             ]
         );
@@ -1337,5 +1347,20 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         $stmt = $this->conn->prepareWrite($sql);
         $this->conn->bind($stmt, $types, $values);
         $this->conn->executeUpdate($stmt);
+    }
+
+    /** An ad click id as its 202_google column receives it through $conn; ParallelTrackingClick compares with it. */
+    public static function storedAdClickIdFor(Connection $conn, string $id, int $width): string
+    {
+        return StoredText::forConnection($conn, $id, $width, false);
+    }
+
+    /** Whether the click has a visit, whosever it is. */
+    private function clickHasRows(int $clickId): bool
+    {
+        $stmt = $this->conn->prepareWrite('SELECT 1 FROM ' . LatestVisit::of('?') . ' AS c');
+        $this->conn->bind($stmt, 'i', [$clickId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 }

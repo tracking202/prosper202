@@ -16,7 +16,7 @@ final readonly class MysqlDeviceRepository implements DeviceRepositoryInterface
 
     private IdQuery $ids;
 
-    public function __construct(Connection $conn)
+    public function __construct(private Connection $conn)
     {
         $this->ids = new IdQuery($conn);
     }
@@ -39,7 +39,7 @@ final readonly class MysqlDeviceRepository implements DeviceRepositoryInterface
         if ($name === '') {
             return 0;
         }
-        $name = self::storedName($name);
+        $name = $this->fit(self::storedName($name), self::NAME_CHARS, false);
 
         return $this->ids->first(
             'SELECT browser_id FROM 202_browsers WHERE browser_name = ?',
@@ -59,7 +59,7 @@ final readonly class MysqlDeviceRepository implements DeviceRepositoryInterface
         if ($name === '') {
             return 0;
         }
-        $name = self::storedName($name);
+        $name = $this->fit(self::storedName($name), self::NAME_CHARS, false);
 
         return $this->ids->first(
             'SELECT platform_id FROM 202_platforms WHERE platform_name = ?',
@@ -84,7 +84,7 @@ final readonly class MysqlDeviceRepository implements DeviceRepositoryInterface
         if ($name === '') {
             return 0;
         }
-        $name = self::storedName($name);
+        $name = $this->fit(self::storedName($name), self::NAME_CHARS, false);
 
         return $this->ids->first(
             'SELECT device_id FROM 202_device_models'
@@ -97,5 +97,11 @@ final readonly class MysqlDeviceRepository implements DeviceRepositoryInterface
             'si',
             [$name, $type->value]
         );
+    }
+
+    /** A stored cut, as the column receives it through this connection (StoredText::forConnection()). */
+    private function fit(string $stored, int $width, bool $bytesColumn): string
+    {
+        return StoredText::forConnection($this->conn, $stored, $width, $bytesColumn);
     }
 }

@@ -62,7 +62,7 @@ final readonly class MysqlTrackingRepository implements TrackingRepositoryInterf
         if ($name === '') {
             return 0;
         }
-        $name = self::storedKeyword($name);
+        $name = $this->fit(self::storedKeyword($name), self::KEYWORD_CHARS, false);
 
         return $this->ids->first(
             'SELECT keyword_id FROM 202_keywords WHERE keyword = ?',
@@ -79,31 +79,31 @@ final readonly class MysqlTrackingRepository implements TrackingRepositoryInterf
     #[\Override]
     public function findOrCreateC1(string $value): int
     {
-        return $this->findOrCreateValue('c1', self::storedValue($value));
+        return $this->findOrCreateValue('c1', $this->fit(self::storedValue($value), self::VALUE_CHARS, false));
     }
 
     #[\Override]
     public function findOrCreateC2(string $value): int
     {
-        return $this->findOrCreateValue('c2', self::storedValue($value));
+        return $this->findOrCreateValue('c2', $this->fit(self::storedValue($value), self::VALUE_CHARS, false));
     }
 
     #[\Override]
     public function findOrCreateC3(string $value): int
     {
-        return $this->findOrCreateValue('c3', self::storedValue($value));
+        return $this->findOrCreateValue('c3', $this->fit(self::storedValue($value), self::VALUE_CHARS, false));
     }
 
     #[\Override]
     public function findOrCreateC4(string $value): int
     {
-        return $this->findOrCreateValue('c4', self::storedValue($value));
+        return $this->findOrCreateValue('c4', $this->fit(self::storedValue($value), self::VALUE_CHARS, false));
     }
 
     #[\Override]
     public function findOrCreateVariable(string $value, int $ppcVariableId): int
     {
-        $value = self::storedValue($value);
+        $value = $this->fit(self::storedValue($value), self::VALUE_CHARS, false);
 
         return $this->ids->first(
             'SELECT custom_variable_id FROM 202_custom_variables'
@@ -163,7 +163,7 @@ final readonly class MysqlTrackingRepository implements TrackingRepositoryInterf
     #[\Override]
     public function findOrCreateCustomVar(string $name, string $data): int
     {
-        return $this->findOrCreateValue(self::customVarName($name), self::storedValue($data));
+        return $this->findOrCreateValue(self::customVarName($name), $this->fit(self::storedValue($data), self::VALUE_CHARS, false));
     }
 
     #[\Override]
@@ -175,7 +175,7 @@ final readonly class MysqlTrackingRepository implements TrackingRepositoryInterf
             '202_' . $type,
             $type . '_id',
             $type,
-            self::storedValue($value)
+            $this->fit(self::storedValue($value), self::VALUE_CHARS, false)
         );
     }
 
@@ -267,5 +267,11 @@ final readonly class MysqlTrackingRepository implements TrackingRepositoryInterf
             [$value],
             $idColumn
         );
+    }
+
+    /** A stored cut, as the column receives it through this connection (StoredText::forConnection()). */
+    private function fit(string $stored, int $width, bool $bytesColumn): string
+    {
+        return StoredText::forConnection($this->conn, $stored, $width, $bytesColumn);
     }
 }

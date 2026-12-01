@@ -85,6 +85,9 @@ final class Connection
      */
     private array $boundValues = [];
 
+    /** The write connection's character set, read once (characterSet()). */
+    private ?string $characterSet = null;
+
     public function __construct(
         private readonly mysqli $write,
         ?mysqli $read = null
@@ -758,6 +761,26 @@ final class Connection
     public function writeConnection(): mysqli
     {
         return $this->write;
+    }
+
+    /**
+     * The character set text is sent in on the write connection, lower-case
+     * (`utf8mb4`, `latin1`). Nothing sets it: it is the server's default
+     * (character_set_server), so it differs between installs, and a stored
+     * cut is measured in the unit the column receives through it
+     * (StoredText::forConnection()).
+     */
+    public function characterSet(): string
+    {
+        if ($this->characterSet === null) {
+            $name = $this->write->character_set_name();
+            if (!is_string($name) || $name === '') {
+                throw new QueryException('The connection did not say its character set');
+            }
+            $this->characterSet = strtolower($name);
+        }
+
+        return $this->characterSet;
     }
 
     /**

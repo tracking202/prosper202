@@ -75,6 +75,34 @@ final class MysqlConversionLedger
         return $this->ownedVisit($clickId, $userId, $this->conn->fetchOne($read));
     }
 
+    /**
+     * Each click's lock as lockClick() takes it, all of them before the
+     * transaction reads: for a writer of many clicks at once (ClickRetention).
+     * Ascending, so two such writers take them in one order. The ids that
+     * still have a row; the others are gone.
+     *
+     * @param list<int> $clickIds
+     * @return list<int>
+     */
+    public function lockClicks(array $clickIds): array
+    {
+        if ($this->conn->snapshotTaken()) {
+            throw new \LogicException('Clicks are locked first in their transaction (CLAUDE.md #36)');
+        }
+        $ids = array_values(array_unique($clickIds));
+        sort($ids);
+        $held = [];
+        foreach ($ids as $clickId) {
+            $lock = 'click:' . $clickId;
+            if ($this->conn->holdsLock($lock) || $this->lockClickRow($clickId, null)) {
+                $this->conn->holdLock($lock);
+                $held[] = $clickId;
+            }
+        }
+
+        return $held;
+    }
+
     /** lockClick()'s read of the click's (?) latest visit, after the lock. */
     public static function latestVisitSql(): string
     {

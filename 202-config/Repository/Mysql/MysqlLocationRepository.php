@@ -80,7 +80,7 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
     #[\Override]
     public function findOrCreateCountry(string $name, string $code): int
     {
-        $code = self::storedCountryCode($code);
+        $code = $this->fit(self::storedCountryCode($code), self::COUNTRY_CODE_CHARS, false);
 
         return $this->ids->first(
             'SELECT country_id FROM 202_locations_country WHERE country_code = ?',
@@ -90,14 +90,14 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
         ) ?? $this->ids->insert(
             'INSERT INTO 202_locations_country SET country_code = ?, country_name = ?',
             'ss',
-            [$code, self::storedName($name)]
+            [$code, $this->fit(self::storedName($name), self::NAME_CHARS, false)]
         );
     }
 
     #[\Override]
     public function findOrCreateCity(string $name, int $countryId): int
     {
-        $name = self::storedName($name);
+        $name = $this->fit(self::storedName($name), self::NAME_CHARS, false);
 
         return $this->ids->first(
             'SELECT city_id FROM 202_locations_city'
@@ -115,7 +115,7 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
     #[\Override]
     public function findOrCreateRegion(string $name, int $countryId): int
     {
-        $name = self::storedName($name);
+        $name = $this->fit(self::storedName($name), self::NAME_CHARS, false);
 
         return $this->ids->first(
             'SELECT region_id FROM 202_locations_region'
@@ -133,7 +133,7 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
     #[\Override]
     public function findOrCreateIsp(string $name): int
     {
-        $name = self::storedName($name);
+        $name = $this->fit(self::storedName($name), self::NAME_CHARS, false);
 
         return $this->ids->first(
             'SELECT isp_id FROM 202_locations_isp WHERE isp_name = ?',
@@ -224,7 +224,7 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
     #[\Override]
     public function findOrCreateSiteDomain(string $url): int
     {
-        $host = self::storedDomainHost($url);
+        $host = $this->fit(self::storedDomainHost($url), self::DOMAIN_HOST_CHARS, false);
         if ($host === '') {
             return 0;
         }
@@ -253,7 +253,7 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
         if ($url === '') {
             return 0;
         }
-        $url = self::storedSiteUrl($url);
+        $url = $this->fit(self::storedSiteUrl($url), self::SITE_URL_BYTES, true);
 
         return $this->findOrCreateSiteUrlInDomain($this->findOrCreateSiteDomain($url), $url);
     }
@@ -264,6 +264,8 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
         if ($url === '') {
             return 0;
         }
+        // Callers hand in storedSiteUrl()'s form (CachedLocationRepository too).
+        $url = $this->fit($url, self::SITE_URL_BYTES, true);
 
         return $this->ids->first(
             'SELECT site_url_id FROM 202_site_urls'
@@ -318,5 +320,11 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
         }
 
         return $packed;
+    }
+
+    /** A stored cut, as the column receives it through this connection (StoredText::forConnection()). */
+    private function fit(string $stored, int $width, bool $bytesColumn): string
+    {
+        return StoredText::forConnection($this->conn, $stored, $width, $bytesColumn);
     }
 }

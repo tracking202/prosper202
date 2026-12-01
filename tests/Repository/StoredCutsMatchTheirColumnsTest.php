@@ -67,6 +67,46 @@ final class StoredCutsMatchTheirColumnsTest extends TestCase
         }
     }
 
+    /**
+     * Every cut a lookup repository stores is cut again to what the column
+     * receives through its connection (StoredText::forConnection(),
+     * invariants/click.md CLICK-30): on a latin1 connection each byte is a
+     * character of the column. The ad click ids reach 202_google the same
+     * way, and the one reader comparing one's text binds that form.
+     */
+    public function testEveryStoredCutIsFittedToTheConnection(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $seen = 0;
+        foreach (array_slice(self::REPOSITORIES, 0, 3) as $file) {
+            $source = (string) file_get_contents($root . '/' . $file);
+            preg_match_all('/(?<!function )self::stored\w+\(/', $source, $all, PREG_OFFSET_CAPTURE);
+            foreach ($all[0] as [$call, $at]) {
+                $seen++;
+                self::assertSame('$this->fit(', substr($source, $at - 11, 11), "$file: $call at byte $at is not fitted");
+            }
+            self::assertStringContainsString('StoredText::forConnection($this->conn,', $source, $file);
+        }
+        self::assertGreaterThanOrEqual(18, $seen);
+        foreach (array_slice(self::REPOSITORIES, 0, 3) as $file) {
+            preg_match_all('/\$this->fit\(self::stored\w+\(\$\w+\), self::\w+_(CHARS|BYTES), (true|false)\)/', (string) file_get_contents($root . '/' . $file), $fits, PREG_SET_ORDER);
+            foreach ($fits as [$fit, $unit, $bytes]) {
+                self::assertSame($unit === 'BYTES' ? 'true' : 'false', $bytes, "$file: $fit");
+            }
+        }
+
+        $click = (string) file_get_contents($root . '/202-config/Click/MysqlClickRepository.php');
+        $start = strpos($click, 'private function writeGoogleRow(');
+        $end = strpos($click, 'private function writeAdClickIdRows(');
+        self::assertIsInt($start);
+        self::assertIsInt($end);
+        $body = substr($click, $start, $end - $start);
+        self::assertStringContainsString('self::storedAdClickIdFor($this->conn', $body);
+        self::assertSame(0, preg_match('/(?<!=> )\$click->(gclid|gbraid|wbraid|ttclid|msclkid|fbclid|oppref)\s*,/', $body), 'a 202_google write binds an unfitted id');
+        $parallel = (string) file_get_contents($root . '/202-config/Click/ParallelTrackingClick.php');
+        self::assertStringContainsString('MysqlClickRepository::storedAdClickIdFor($conn, $gclid', $parallel);
+    }
+
     /** The constant's name says its unit, and the cut that reads it is that unit's. */
     public function testEachCutIsMadeInTheUnitItsNameSays(): void
     {
@@ -80,7 +120,7 @@ final class StoredCutsMatchTheirColumnsTest extends TestCase
                 self::assertSame(strtolower($unit), $method, "$file: $call");
             }
             self::assertSame(
-                substr_count($source, 'StoredText::'),
+                substr_count($source, 'StoredText::') - substr_count($source, 'StoredText::forConnection('),
                 count($calls),
                 "$file: a StoredText cut whose width is not a *_CHARS or *_BYTES constant"
             );

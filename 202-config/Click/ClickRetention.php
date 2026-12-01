@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
+
 use Prosper202\Database\Connection;
 use Prosper202\Report\RollupDirty;
 
@@ -403,20 +405,24 @@ final class ClickRetention
     }
 
     /**
-     * The transaction's first statement: every 202_clicks row of $ids,
-     * locked (a locking read sees what is committed, not a snapshot), and
-     * the ids whose rows are all before $cutoff.
+     * The transaction's first statements: each click's lock, as a re-click
+     * takes it (MysqlConversionLedger::lockClicks()), then each locked
+     * click's latest visit; the ids whose latest visit is before $cutoff.
      *
      * @param non-empty-list<int> $ids
      * @return list<int>
      */
     private function stillExpired(array $ids, int $cutoff): array
     {
+        $held = (new MysqlConversionLedger($this->conn))->lockClicks($ids);
+        if ($held === []) {
+            return [];
+        }
         $stmt = $this->conn->prepareWrite(
-            'SELECT click_id, click_time FROM 202_clicks WHERE click_id IN ('
-            . implode(',', array_fill(0, count($ids), '?')) . ') FOR UPDATE'
+            'SELECT c.click_id, c.click_time FROM 202_clicks AS c WHERE c.click_id IN ('
+            . implode(',', array_fill(0, count($held), '?')) . ') AND ' . LatestVisit::isLatest('c')
         );
-        $this->conn->bind($stmt, str_repeat('i', count($ids)), $ids);
+        $this->conn->bind($stmt, str_repeat('i', count($held)), $held);
         $latest = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $id = (int) $row['click_id'];

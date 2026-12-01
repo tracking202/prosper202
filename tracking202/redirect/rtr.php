@@ -618,6 +618,10 @@ try {
             $redirect_site_url = $rtrRedirectAsBuilt;
         }
     );
+} catch (\Prosper202\Click\ReClickedClickIsGone $rtrGone) {
+    // The visitor goes on: asked again, the click is not found and the visit
+    // is a new click (CLAUDE.md #1).
+    rtr_ask_again($rtrGone, $_SERVER);
 } catch (\Throwable $rtrWriteError) {
     record_mysql_error($db, 'recording rotator click ' . $mysql['click_id'], $rtrWriteError->getMessage());
 }
@@ -810,4 +814,30 @@ function rtr_record_visit(callable $write, bool $reClick, callable $reset, ?call
             }
         }
     }
+}
+
+/**
+ * A re-click whose click automatic deletion removed between finding it and
+ * locking it wrote nothing (ReClickedClickIsGone): the visitor is sent to
+ * this same request, which finds no click to re-click and records a new
+ * one, as a re-click that finds none does. Logged; nothing was recorded for
+ * this request.
+ *
+ * @param array<string, mixed> $server
+ * @param (callable(string): never)|null $send the 307 and the exit; a stand-in in tests
+ */
+function rtr_ask_again(\Prosper202\Click\ReClickedClickIsGone $gone, array $server, ?callable $send = null): void
+{
+    error_log('Prosper202 rtr.php: ' . $gone->getMessage() . '; the visit is asked again as a new click');
+    // The script's own path, never a client's `//host` in REQUEST_URI.
+    $path = '/' . ltrim((string) ($server['SCRIPT_NAME'] ?? '/tracking202/redirect/rtr.php'), '/');
+    $query = is_string($server['QUERY_STRING'] ?? null) ? $server['QUERY_STRING'] : '';
+    $location = $path . ($query === '' ? '' : '?' . $query);
+    if ($send !== null) {
+        $send($location);
+        return;
+    }
+    p202NoStore();
+    header('Location: ' . $location, true, 307);
+    exit;
 }

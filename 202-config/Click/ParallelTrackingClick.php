@@ -140,6 +140,7 @@ final readonly class ParallelTrackingClick
               ORDER BY c.click_id DESC
               LIMIT 1'
         );
+        $gclid = MysqlClickRepository::storedAdClickIdFor($conn, $gclid, ClickRecord::GCLID_CHARS);
         $conn->bind($stmt, 'iiisi', [$userId, $now - self::WINDOW, $landingPageId, $gclid, $ipId]);
 
         return $conn->fetchOne($stmt);
