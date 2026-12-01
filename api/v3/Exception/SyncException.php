@@ -33,6 +33,8 @@ final class SyncException extends HttpException
     public const REMOTE_FAILED = ErrorCode::SYNC_REMOTE_FAILED;
     /** A record this sync cannot write as it is: nothing to match it by, a reference the other side lacks. */
     public const RECORD_UNUSABLE = ErrorCode::SYNC_RECORD_UNUSABLE;
+    /** A key the sync matches records by is held by more than one record of a side; nothing is written. */
+    public const KEY_NOT_UNIQUE = ErrorCode::SYNC_KEY_NOT_UNIQUE;
     /** Another run between the same two instances holds their lock; the job is tried again. */
     public const PAIR_BUSY = ErrorCode::SYNC_PAIR_BUSY;
     /** The run's process ended without finishing (killed, out of memory, out of time). */
@@ -88,6 +90,17 @@ final class SyncException extends HttpException
     public static function recordUnusable(string $message): self
     {
         return new self($message, self::RECORD_UNUSABLE, false, false, 422);
+    }
+
+    /**
+     * Records of one side share the key the sync matches them by, so it
+     * cannot tell which target record each one is. The whole sync stops,
+     * with skip_errors too, and is not tried again: the next run reads the
+     * same records.
+     */
+    public static function keyNotUnique(string $message): self
+    {
+        return new self($message, self::KEY_NOT_UNIQUE, true, false, 422);
     }
 
     /** The pair's lock is held by another run; the job waits its turn. */

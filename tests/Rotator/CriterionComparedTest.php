@@ -81,7 +81,7 @@ final class CriterionComparedTest extends TestCase
     {
         $from = [
             'country' => ['US', 'us', 'United States(US)', 'USA(US)', 'DE', 'Germany(DE)', 'de', 'Germany', 'germany', 'uk',
-                'Deutschland(DE)', 'XX', 'France(FR)', '()', 'ALL', 'all', ''],
+                'Deutschland(DE)', 'XX', 'France(FR)', '()', 'ALL', 'all', '', 'Germany?', 'usa', 'Narnia', 'uk(UK)', 'Germany()'],
             'device' => ['mobile', 'Mobile', 'MOBILE', 'desktop', 'Desktop', 'bot', 'tablet', 'ALL', 'All', ''],
             'ip' => ['203.0.113.5', ' 203.0.113.5', '2001:DB8::77', '2001:db8:0:0::77', '2001:db8::77', '198.51.100.1',
                 '::ffff:203.0.113.5', 'ALL', 'all', ''],
@@ -175,6 +175,78 @@ final class CriterionComparedTest extends TestCase
             },
             4000
         );
+    }
+
+    public function testASyncedValueIsStoredAsWhatItsSourceMatches(): void
+    {
+        Property::forAll(
+            'stored(synced(v)) matches the visitors v matches and compares as v, so a sync converges and moves no visitor (ROTATOR-09)',
+            static function (Randomizer $r): array {
+                $type = self::TYPES[$r->getInt(0, count(self::TYPES) - 1)];
+
+                return [$type, self::value($r, $type)];
+            },
+            static function (array $input): void {
+                [$type, $value] = $input;
+                if (Criterion::refusal($type, $value) !== null) {
+                    return;
+                }
+                $stored = Criterion::stored($type, Criterion::synced($type, $value));
+                self::assertSame(Criterion::compared($type, $value), Criterion::compared($type, $stored));
+                self::assertSame(self::verdicts($type, $value), self::verdicts($type, $stored));
+                self::assertSame($stored, Criterion::stored($type, $stored), 'and a second sync stores it again unchanged');
+            },
+            4000
+        );
+    }
+
+    /**
+     * Every country typed without its code that the writers would name: each
+     * name of CountryNames in three cases, and each other name people type
+     * (CountryNames::ALSO) in two. The redirects match each to nobody; a sync
+     * sends it in a form the target keeps and that matches nobody of the
+     * 250 countries, and the page and the API say which country it meant.
+     */
+    public function testEveryCountryTypedWithoutItsCodeIsSyncedAsNobodyAndNamedAsMeant(): void
+    {
+        $also = (new \ReflectionClassConstant(CountryNames::class, 'ALSO'))->getValue();
+        $never = static fn (): ?bool => null;
+        $visitors = [];
+        foreach (CountryNames::BY_CODE as $code => $name) {
+            $visitors[] = new VisitorFacts('203.0.113.5', ['country' => $name, 'country_code' => $code], null, '', 'desktop', '', [], '', null, $never, $never);
+        }
+        $forms = static function () use ($also): iterable {
+            foreach (CountryNames::BY_CODE as $code => $name) {
+                foreach ([$name, mb_strtoupper($name), mb_strtolower($name)] as $form) {
+                    yield [$code, $form];
+                }
+            }
+            foreach ($also as $typed => $code) {
+                foreach ([$typed, strtolower($typed)] as $form) {
+                    yield [$code, $form];
+                }
+            }
+        };
+
+        $checked = Property::exhaust(
+            'a country typed without its code matches nobody, before a sync and after it, and is named as meant',
+            $forms(),
+            static function (array $input) use ($visitors): void {
+                [$code, $typed] = $input;
+                $sent = Criterion::synced('country', $typed);
+                $stored = Criterion::stored('country', $sent);
+                self::assertSame($sent, $stored, 'the target keeps the form a sync sends');
+                self::assertSame(Criterion::compared('country', $typed), Criterion::compared('country', $stored));
+                self::assertSame(CountryNames::value($code), Criterion::meantCountry($typed));
+                self::assertSame(CountryNames::value($code), Criterion::meantCountry($stored));
+                foreach ($visitors as $visitor) {
+                    self::assertFalse(CriterionMatcher::criterion('country', 'is', $typed, $visitor));
+                    self::assertFalse(CriterionMatcher::criterion('country', 'is', $stored, $visitor));
+                }
+            }
+        );
+
+        self::assertSame(250 * 3 + count($also) * 2, $checked);
     }
 
     public function testEveryCountryInEveryFormThatNamesItsCodeIsOneCountry(): void

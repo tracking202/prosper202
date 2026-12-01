@@ -187,7 +187,7 @@ foreach ($rule_row as $rule) {
 			} else if (!empty($rule_redirect_row['redirect_lp'])) {
 				$redirects[] = ['rule_id' => $mysql['rule_id'], 'redirect_id' => $rule_redirect_row['id'], 'type' => 'lp', 'landing_page_id' => $rule_redirect_row['landing_page_id'],'landing_page_url' => $rule_redirect_row['landing_page_url'], 'weight' => $rule_redirect_row['weight'], 'aff_campaign_id' => $rule_redirect_row['aff_campaign_id'], 'aff_campaign_payout' => $rule_redirect_row['aff_campaign_payout'], 'aff_campaign_cloaking' => $rule_redirect_row['aff_campaign_cloaking']];
 			} else if ($rule_redirect_row['auto_monetizer'] != null) {
-				$redirects[] = ['rule_id' => $mysql['rule_id'], 'redirect_id' => $rule_redirect_row['id'], 'type' => 'monetizer', 'monetizer_url' => 'http://prosper202.com', 'weight' => $rule_redirect_row['weight'], 'aff_campaign_id' => $rule_redirect_row['aff_campaign_id'], 'aff_campaign_payout' => $rule_redirect_row['aff_campaign_payout'], 'aff_campaign_cloaking' => $rule_redirect_row['aff_campaign_cloaking']];
+				$redirects[] = ['rule_id' => $mysql['rule_id'], 'redirect_id' => $rule_redirect_row['id'], 'type' => 'auto_monetizer', 'monetizer_url' => 'http://prosper202.com', 'weight' => $rule_redirect_row['weight'], 'aff_campaign_id' => $rule_redirect_row['aff_campaign_id'], 'aff_campaign_payout' => $rule_redirect_row['aff_campaign_payout'], 'aff_campaign_cloaking' => $rule_redirect_row['aff_campaign_cloaking']];
 			}
 		}
 
@@ -231,6 +231,9 @@ if ($default == true) {
 			// another account reads as none. The click names the page, as
 			// one a rule sends there does.
 			$rotator_row['landing_page_id'] = $rotator_row['default_landing_page_id'] ?? 0;
+		} elseif (($rotator_row['auto_monetizer'] ?? null) != null) {
+			// The auto-monetizer default, as offrtr.php sends it (redirect_process()'s auto_monetizer branch).
+			$rotator_row['type'] = 'auto_monetizer';
 		} else {
 			// No default this account can send the visitor to (none set, or
 			// a campaign or page of another account): no click, as for a

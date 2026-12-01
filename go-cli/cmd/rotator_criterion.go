@@ -77,6 +77,10 @@ func criterionCompared(criterionType, stored string) string {
 		case "country":
 			if code, ok := criterionCountryCode(v); ok {
 				v = code
+			} else if !strings.HasSuffix(v, ")") {
+				// A country the redirects match to nobody, in the form a sync
+				// sends it (Criterion::synced()): one "?" at its end.
+				v = strings.TrimRight(v, "?") + "?"
 			}
 		case "device":
 			v = asciiLower(v)

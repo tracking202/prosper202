@@ -355,6 +355,9 @@ func HintFor(err error) string {
 		// different body under it is refused (an Idempotency-Key, an LTV event's
 		// idempotency_key, a subscription event's transaction id). Retrying the
 		// same command repeats the refusal.
+		case apiErr.Status == 422 && apiErr.Code == "public_id_taken":
+			// A public id is one install's, in every account: the link carries it alone.
+			return "Another record on that install, in any account, already holds this public id, so its links would reach this one; nothing was written. Leave the public id out of the body (`p202 import` and `p202 sync` carry the source's) to have a free one chosen, or free it on that install first."
 		case apiErr.Status == 422 && fieldErrorsSay(apiErr, "Already used for"):
 			return "Nothing was written: that key already recorded a different request (the message says what differs). " +
 				"A retry must send exactly what the first request sent; a different event needs its own --idempotency-key " +

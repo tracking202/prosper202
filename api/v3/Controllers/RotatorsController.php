@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\ErrorCode;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\WriteCommittedException;
@@ -311,26 +312,22 @@ class RotatorsController
         self::refuseChangedReadOnly($payload, null, self::READ_ONLY);
         $name = self::ruleOrRotatorName($payload, 'name', true);
         $default = $this->destination($payload, self::DEFAULT_KEYS, false);
-        // public_id is the handle offrtr.php/rtr.php resolve for ANY visitor with
-        // no user scoping, and 202_rotators has no unique key on it — so a
-        // caller-chosen value that is ALREADY TAKEN would route another user's
-        // clicks to this rotator (the lookup is then memcached). An integrity
-        // bug within the install, not cross-install.
-        //
-        // The danger is collision, not caller choice, so honour a supplied
-        // public_id when it is free and fall back to a generated one otherwise.
-        // Rejecting it outright broke `p202 sync`: rotators are matched between
-        // installs by public_id, so a server-assigned value meant the target
-        // never matched the source — every run re-created every rotator, and
-        // remapping trackers' rotator_id failed outright with "unresolvable
-        // target foreign key".
+        // public_id is the handle offrtr.php/rtr.php resolve for ANY visitor
+        // with no user scoping, and 202_rotators has no unique key on it, so a
+        // value another redirector holds (in any account) would route its
+        // clicks here. A sync carries the source's public_id and matches
+        // redirectors by it, so it is kept when free and refused when taken:
+        // replacing it made the target's copy one no later sync could match,
+        // and every sync created another (ROTATOR-22).
         $publicId = 0;
         if (isset($payload['public_id']) && $payload['public_id'] !== '') {
-            // A value that is not one is refused; a taken one is replaced.
             $requested = QueryInt::param($payload, 'public_id', 0, 1, 2147483647, "the rotator's public id; leave it out and one is chosen");
-            if ($this->publicIdIsFree($requested)) {
-                $publicId = $requested;
+            if (!$this->publicIdIsFree($requested)) {
+                throw (new ValidationException('Validation failed', [
+                    'public_id' => "$requested is another redirector's public id (the rtr link's id); leave it out and a free one is chosen",
+                ]))->coded(ErrorCode::PUBLIC_ID_TAKEN);
             }
+            $publicId = $requested;
         }
         if ($publicId === 0) {
             $publicId = $this->generatePublicId();
@@ -785,12 +782,12 @@ class RotatorsController
                         continue;
                     }
                     $before = count($errors);
-                    $criterion = self::criterion($c, $at, $refuse);
+                    $heldCriterion = self::heldEntry($c, $heldCriteria);
+                    $criterion = self::criterion($c, $at, $refuse, $heldCriterion);
                     if ($criterion !== null && count($errors) === $before) {
                         foreach (Criterion::rewritten($criterion['type'], (string) $c['value']) as [$typed, $stored]) {
                             $this->rewritten[] = ['field' => "$at.value", 'sent' => $typed, 'stored' => $stored];
                         }
-                        $heldCriterion = self::heldEntry($c, $heldCriteria);
                         $out['criteria'][] = ['id' => $heldCriterion === null ? null : (int) $heldCriterion['id']] + $criterion;
                     }
                 }
@@ -830,11 +827,18 @@ class RotatorsController
      * One criterion of a rule, its problems handed to $refuse field by field
      * (null when its type or values cannot be read).
      *
+     * An IP range with a wildcard before its end (203.0.*.5) is refused,
+     * except as the criterion it names by id already holds it: the
+     * redirects read such a range as a span (IpRange::wildcardMeant()), and
+     * a stored rule keeps matching as it does, warned of (NeverMatches), so
+     * a GET body sent back is still taken whole.
+     *
      * @param array<string, mixed> $c
      * @param callable(string, array<string, string>): void $refuse
+     * @param array<string, mixed>|null $held the rule's criterion $c names by id
      * @return array{type: string, statement: string, value: string}|null
      */
-    private static function criterion(array $c, string $at, callable $refuse): ?array
+    private static function criterion(array $c, string $at, callable $refuse, ?array $held = null): ?array
     {
         $type = $c['type'] ?? null;
         $statement = $c['statement'] ?? 'is';
@@ -870,7 +874,7 @@ class RotatorsController
                     return null;
                 }
                 $value = IpCriterion::normalize($value)['value'];
-            } elseif (($refused = Criterion::refusal($type, $value)) !== null) {
+            } elseif (($refused = Criterion::refusal($type, $value)) !== null && !self::heldWildcards($type, $values, $held)) {
                 // An IP range or a fixed set's value that would never match.
                 $refuse('A ' . $type . ' criterion cannot hold this value', ["$at.value" => $refused]);
                 return null;
@@ -890,6 +894,24 @@ class RotatorsController
         }
 
         return $stated ? ['type' => $type, 'statement' => $statement, 'value' => $value] : null;
+    }
+
+    /**
+     * Whether $values are IP ranges the criterion $held holds exactly as
+     * sent, each one readable: the only refusal they can meet is a wildcard
+     * before its end, which a stored rule keeps (criterion()).
+     *
+     * @param list<string> $values
+     * @param array<string, mixed>|null $held
+     */
+    private static function heldWildcards(string $type, array $values, ?array $held): bool
+    {
+        if ($type !== 'iprange' || $held === null || ($held['type'] ?? null) !== 'iprange' || !is_string($held['value'] ?? null)) {
+            return false;
+        }
+
+        return Criterion::values($held['value']) === $values
+            && array_filter($values, static fn (string $v): bool => !\Prosper202\Rotator\IpRange::isRange($v)) === [];
     }
 
     /**
@@ -1046,10 +1068,12 @@ class RotatorsController
         });
     }
 
+    /** A redirector's rules, with `meta.warnings` as read() answers them. */
     public function listRules(int $rotatorId): array
     {
         $rotator = $this->get($rotatorId);
-        return ['data' => $rotator['data']['rules']];
+
+        return ['data' => $rotator['data']['rules']] + $this->ruleMeta($rotator['data']['rules'], $this->account());
     }
 
     /** The most rules a set takes, and criteria or destinations a rule. */

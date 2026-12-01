@@ -90,7 +90,7 @@ final class SyncDiffAgreesTest extends TestCase
         $json = file_get_contents(SourceScan::repoRoot() . '/' . self::CASES);
         self::assertIsString($json, self::CASES . ' was not read');
         $cases = json_decode($json, true, 32, JSON_THROW_ON_ERROR)['cases'];
-        self::assertGreaterThanOrEqual(19, count($cases));
+        self::assertGreaterThanOrEqual(24, count($cases));
         foreach ($cases as $case) {
             yield $case['name'] => [$case];
         }
@@ -112,6 +112,11 @@ final class SyncDiffAgreesTest extends TestCase
         ], json_encode($plan['changed']) ?: '');
         if (isset($case['changed_fields'])) {
             self::assertSame($case['changed_fields'], $plan['changed'][0]['changed_fields']);
+        }
+        if (isset($case['keys'])) {
+            $keys = array_column([...$plan['only_in_source'], ...$plan['only_in_target'], ...$plan['changed']], 'key');
+            sort($keys, SORT_STRING);
+            self::assertSame($case['keys'], $keys);
         }
     }
 

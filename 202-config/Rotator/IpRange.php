@@ -49,17 +49,58 @@ final class IpRange
     public static function refusal(string $value): ?string
     {
         $invalid = [];
+        $spans = [];
         foreach (Criterion::values($value) as $range) {
             if (!self::isRange($range)) {
                 $invalid[] = $range;
+            } elseif (($meant = self::wildcardMeant($range)) !== null) {
+                $spans[] = $meant;
             }
         }
-        if ($invalid === []) {
-            return null;
+        $said = [];
+        if ($invalid !== []) {
+            $said[] = '"' . implode('", "', $invalid) . '" is not an IP range, so the rule would never match.'
+                . ' Write ranges as 203.0.113.0/24, 203.0.113.0/255.255.255.0, 203.0.113.* or 203.0.113.10-203.0.113.20.';
+        }
+        foreach ($spans as [$range, $low, $high, $cidr]) {
+            $said[] = '"' . $range . '" has a wildcard before its last part, and the redirects read it as the span ' . $low
+                . '-' . $high . ', which holds addresses that do not fit it. A wildcard stands only at the end (203.0.113.*);'
+                . ' you probably meant ' . $cidr . '.';
         }
 
-        return '"' . implode('", "', $invalid) . '" is not an IP range, so the rule would never match.'
-            . ' Write ranges as 203.0.113.0/24, 203.0.113.0/255.255.255.0, 203.0.113.* or 203.0.113.10-203.0.113.20.';
+        return $said === [] ? null : implode(' ', $said);
+    }
+
+    /**
+     * For an IPv4 wildcard with a `*` before a part that is not one
+     * (203.0.*.5): the range, the span the redirects read it as (as the
+     * 1.9.56 redirector did), and the block its parts before the first `*`
+     * name, which is what such a range probably meant. Null for any other.
+     *
+     * @return array{string, string, string, string}|null
+     */
+    public static function wildcardMeant(string $range): ?array
+    {
+        $range = trim($range);
+        if (str_contains($range, '/') || preg_match('/\*\.\s*[^*\s]/', $range) !== 1) {
+            return null;
+        }
+        $parsed = self::parse($range);
+        if ($parsed === null || $parsed[0] !== 'span') {
+            return null;
+        }
+        $octets = explode('.', $range);
+        $fixed = [];
+        foreach ($octets as $octet) {
+            if (str_contains($octet, '*')) {
+                break;
+            }
+            $fixed[] = (string) (int) trim($octet);
+        }
+        $bits = count($fixed) * 8;
+        $network = implode('.', array_pad($fixed, 4, '0'));
+
+        return [$range, (string) inet_ntop($parsed[1]), (string) inet_ntop($parsed[2]), $network . '/' . $bits];
     }
 
     /**

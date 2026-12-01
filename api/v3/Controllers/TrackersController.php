@@ -195,9 +195,9 @@ class TrackersController extends Controller
             ]);
         }
         if ($this->guardPublicIdLookup(fn (): bool => TrackerPublicId::isTaken($this->db, $publicId, $trackerId))) {
-            throw new ValidationException('Validation failed', [
+            throw (new ValidationException('Validation failed', [
                 'tracker_id_public' => "$publicId is another tracker's public id (the t202id in its link); leave it out and a free one is chosen",
-            ]);
+            ]))->coded(\Api\V3\ErrorCode::PUBLIC_ID_TAKEN);
         }
     }
 

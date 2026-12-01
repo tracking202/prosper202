@@ -46,6 +46,11 @@ final class NeverMatchesTest extends TestCase
         yield 'a country as a row stored before the normalizer' => ['country', 'is', 'tr', null];
         yield 'a country under the name an older database gave' => ['country', 'is', 'Turkey(TR)', null];
         yield 'a country with no code' => ['country', 'is', 'Anatolia', '"Anatolia" never matches'];
+        yield 'a country named without its code, with what it meant' => ['country', 'is', 'Germany', '"Germany" never matches: a country is its two-letter code or Name(CC), such as United States(US). "Germany" probably meant Germany(DE); edit the rule to use it.'];
+        yield 'that country as a sync sends it' => ['country', 'is', 'Germany?', '"Germany?" probably meant Germany(DE)'];
+        yield 'a code no country has, read as another' => ['country', 'is', 'uk', '"uk" never matches: no visitor\'s country has that code. "uk" probably meant United Kingdom(GB); edit the rule to use it.'];
+        yield 'that code as a sync sends it' => ['country', 'is', 'uk(UK)', '"uk(UK)" probably meant United Kingdom(GB)'];
+        yield 'a list, each value named' => ['country', 'is', 'usa, Germany(DE), Holland', '"usa" probably meant United States(US); "Holland" probably meant The Netherlands(NL); edit the rule to use them.'];
         yield 'a region with its country' => ['region', 'is', 'Istanbul(TR)', null];
         yield 'a region without its country' => ['region', 'is', 'Istanbul', '"Istanbul" never matches'];
         yield 'a city without its country' => ['city', 'is', 'Istanbul', '"Istanbul" never matches'];
@@ -69,6 +74,16 @@ final class NeverMatchesTest extends TestCase
         }
         self::assertStringContainsString($warning, (string) $said);
         self::assertFalse(CriterionMatcher::criterion($type, $statement, $value, self::visitor()), 'and it matches no visitor');
+    }
+
+    /** ROTATOR-11: a stored wildcard before the end is read as a span wider than it looks, and said so. */
+    public function testAWildcardBeforeTheEndIsWarnedOfAsTheSpanItIsReadAs(): void
+    {
+        $said = (string) NeverMatches::criterion('iprange', 'is', '203.0.*.5', self::READY);
+        self::assertStringContainsString('the span 203.0.0.5-203.0.255.5', $said);
+        self::assertStringContainsString('you probably meant 203.0.0.0/16', $said);
+        self::assertTrue(CriterionMatcher::criterion('iprange', 'is', '203.0.*.5', self::visitor()), 'and it takes 203.0.113.45, which does not fit it');
+        self::assertNull(NeverMatches::criterion('iprange', 'is', '203.0.113.*', self::READY));
     }
 
     public function testAFraudRuleIsWarnedOfWhileNoVisitorCanBeScored(): void

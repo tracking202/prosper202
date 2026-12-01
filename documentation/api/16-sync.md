@@ -202,6 +202,7 @@ The job then says why in `error` and which kind in `error_code`:
 | `sync_remote_failed` | A remote did not answer, or answered something no Prosper202 API does | Yes |
 | `sync_pair_busy` | Another sync between the same source and target is running on this server; the job waits for it | Yes |
 | `sync_record_unusable` | A record the sync cannot match or write as the source has it (an empty name it matches by, a reference to a record the target lacks); `error` names the record and what to change | No |
+| `sync_key_not_unique` | A key the sync matches records by (below) names more than one record of the source or the target; `error` names each key, side and record ids, and nothing was written | No |
 | `sync_worker_lost` | The process running the job ended before it finished (see below) | No |
 | `sync_internal` | An error inside this server, not an answer from either instance; `error` names the log entry that has it | Yes |
 
@@ -214,6 +215,43 @@ with the same in words ("Writes the target confirmed before it stopped:
 …"); a stop while still reading ends "Nothing was written." Records synced
 are found by their natural key the next time, so running the same sync
 again finishes it.
+
+### How records are matched
+
+A sync matches each source record with one target record by a key, never
+by id (ids are each install's own): an affiliate network, traffic source,
+PPC account or text ad by its name, a campaign by `aff_campaign_name`, a
+landing page by its URL (with `https://` before a bare host, as stored), a
+redirector by `public_id`, and a tracker by `tracker_id_public` together
+with the records it names (each by its key) and its `click_cpc`,
+`click_cpa` and `click_cloaking`. A reference is carried by the referenced
+record's key the same way.
+
+Two records of one side that share a key cannot be told apart, so a sync
+whose entities (or the entities they refer to) hold such a pair stops
+before writing anything, with `sync_key_not_unique` naming each key, the
+side and the record ids: rename or delete the extra records on that side
+and run it again. `POST /sync/plan` lists each such key under the entity's
+`warnings` (`type` `natural_key_collision`, `side`, `key`, `records`), and
+with `collision_mode: manual` answers the same 422 a run stops with.
+
+A redirector or tracker is created on the target with the source's public
+id. One another record of the target install holds, in any account, is
+refused (`public_id_taken`, naming the id) and that record fails; it is
+never created under another id, which no later sync could match. Since a
+tracker's cost is part of its key, a tracker whose cost changed on the
+source is a new tracker to the sync, and its create is refused that way
+while the old one holds the public id.
+
+A redirector's rules reach the target as the redirects read them on the
+source. A country value the redirects match to nobody that the target's
+writer would name as a country (`Germany`, `uk`, stored as typed before
+1.9.79) is sent as `Germany?` and `uk(UK)`, which the target keeps and
+which match nobody there too, so a sync moves no visitor; both installs
+name the country it probably meant in `meta.warnings`. An `iprange`
+value with a wildcard before its end (`203.0.*.5`) is refused by a target
+that does not hold it yet, naming the block it probably meant: fix it on
+the source.
 
 ### A run whose process ended
 

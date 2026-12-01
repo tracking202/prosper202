@@ -179,8 +179,9 @@ final class Criterion
      * `2001:DB8::1`) and the same rule as stored() writes it on the other
      * install are one. A country that names its code is its code, a device
      * is in lower case, an address is canonical; a value holding ALL is as
-     * normalize() leaves it. A country named without its code is compared
-     * as typed: the redirects match it to nobody.
+     * normalize() leaves it. A country the redirects match to nobody
+     * (unmatchedCountry()) is compared as typed with one `?` at its end, the
+     * form synced() sends it in, so the copy a sync writes is the same value.
      */
     public static function compared(string $type, string $value): string
     {
@@ -189,13 +190,77 @@ final class Criterion
             return self::normalize($value);
         }
         $values = match ($type) {
-            'country' => array_map(static fn (string $v): string => self::countryCode($v) ?? $v, $values),
+            'country' => array_map(
+                static fn (string $v): string => self::countryCode($v) ?? (self::unmatchedCountry($v) ? rtrim($v, '?') . '?' : $v),
+                $values
+            ),
             'device' => array_map(strtolower(...), $values),
             'ip' => array_map(static fn (string $v): string => IpCriterion::canonical($v) ?? $v, $values),
             default => $values,
         };
 
         return implode(',', array_values(array_unique($values)));
+    }
+
+    /**
+     * A value as a sync sends it, so that what the target's writer stores
+     * (stored()) routes every visitor as the source's row does. Only a
+     * country changes, and only one that stored() would rename to a country
+     * the redirects do not read it as (ROTATOR-09): a name typed without its
+     * code ("Germany", left by writers before 1.9.79), which matches nobody,
+     * is sent with a `?` at its end, which no writer renames and which
+     * matches nobody too; a code no country has that stored() reads as
+     * another's ("uk", read as GB) is sent as uk(UK), which keeps its code.
+     * Sent as it was, the target stored Germany(DE) and took every German
+     * visitor the source sends elsewhere. Live routing is not changed on
+     * either side: NeverMatches tells the operator what the value probably
+     * meant (meantCountry()).
+     */
+    public static function synced(string $type, string $value): string
+    {
+        $values = self::values($value);
+        if ($type !== 'country' || self::matchesEveryone($values)) {
+            return $value;
+        }
+
+        return implode(',', array_map(static function (string $v): string {
+            $code = self::countryCode($v);
+            if ($code === self::countryCode(self::storedCountry($v))) {
+                return $v;
+            }
+
+            return $code === null ? rtrim($v, '?') . '?' : $v . '(' . $code . ')';
+        }, $values));
+    }
+
+    /**
+     * Whether a country value matches no visitor, whoever visits: it names
+     * no code (countryCode()), and CriterionMatcher compares it whole with
+     * "Name(CC)", which always ends with a bracket. One that ends with a
+     * bracket is left out: "Name()" is what a visitor without a country code
+     * is compared as.
+     */
+    public static function unmatchedCountry(string $value): bool
+    {
+        return self::countryCode($value) === null && !str_ends_with($value, ')');
+    }
+
+    /**
+     * The country a country value probably meant where the redirects read
+     * it as none, as a rule stores it, or null: Germany(DE) for "Germany"
+     * (and for "Germany?", the form synced() sends it in), United
+     * Kingdom(GB) for "uk" (no country has the code UK).
+     */
+    public static function meantCountry(string $value): ?string
+    {
+        $code = self::countryCode($value);
+        if ($code !== null) {
+            $meant = isset(CountryNames::BY_CODE[$code]) ? null : CountryNames::code($code);
+        } else {
+            $meant = self::unmatchedCountry($value) ? CountryNames::code(rtrim($value, '?')) : null;
+        }
+
+        return $meant === null || $meant === $code ? null : CountryNames::value($meant);
     }
 
     /** One country value as stored: Name(CC) when it names a country without its code in brackets. */

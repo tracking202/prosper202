@@ -10,6 +10,8 @@ use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\SyncEngine;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Rotator\CriterionMatcher;
+use Prosper202\Rotator\VisitorFacts;
 use Random\Randomizer;
 use Tests\Support\Property;
 use Tests\Support\RotatorControllerRemoteApiClient;
@@ -176,9 +178,12 @@ final class SyncConvergesIntegrationTest extends TestCase
     {
         $out = [];
         foreach ((new RotatorsController(self::$db, $user))->listRules($rotator)['data'] as $rule) {
+            // What the redirects do with each visitor of a panel, not how the value is spelled.
             $criteria = array_map(
-                static fn (array $c): string => $c['type'] . ' ' . $c['statement'] . ' '
-                    . \Prosper202\Rotator\Criterion::stored((string) $c['type'], (string) $c['value']),
+                static fn (array $c): string => $c['type'] . ' ' . $c['statement'] . ' ' . implode('', array_map(
+                    static fn (VisitorFacts $v): string => CriterionMatcher::criterion((string) $c['type'], (string) $c['statement'], (string) $c['value'], $v) ? '1' : '0',
+                    self::panel()
+                )),
                 $rule['criteria']
             );
             $redirects = array_map(
@@ -193,9 +198,23 @@ final class SyncConvergesIntegrationTest extends TestCase
                 'rule_name' => $rule['rule_name'],
                 'active' => (string) $rule['status'] === '1',
                 // A rule stored with no criterion is every visitor, as country is ALL is.
-                'criteria' => $criteria === [] ? ['country is ALL'] : $criteria,
+                'criteria' => $criteria === [] ? ['country is ' . str_repeat('1', count(self::panel()))] : $criteria,
                 'redirects' => $redirects,
             ];
+        }
+
+        return $out;
+    }
+
+    /** @return list<VisitorFacts> visitors that between them tell the values these tests store apart */
+    private static function panel(): array
+    {
+        $never = static fn (): ?bool => null;
+        $out = [];
+        foreach ([['United States', 'US'], ['Germany', 'DE'], ['United Kingdom', 'GB'], ['Spain', 'ES'], ['', '']] as [$country, $code]) {
+            foreach ([['mobile', '203.0.113.5', 'a'], ['Desktop', '2001:db8::77', 'B'], ['tablet', '2001:db8::1', 'b']] as [$device, $ip, $c1]) {
+                $out[] = new VisitorFacts($ip, ['country' => $country, 'country_code' => $code], null, 'Android', $device, 'Chrome', ['c1' => $c1], '', null, $never, $never);
+            }
         }
 
         return $out;
@@ -297,10 +316,42 @@ final class SyncConvergesIntegrationTest extends TestCase
         $this->assertOneSyncFinishes($source, $target);
     }
 
+    /**
+     * ROTATOR-09: a country the redirects match to nobody that the target's
+     * writer would name ("Germany" as Germany(DE), "uk" as United
+     * Kingdom(GB)) reaches the target in a form it keeps and that matches
+     * nobody there too, and the plan finds nothing more to do. Before, the
+     * target took every German and British visitor the source sends on.
+     */
+    public function testACountryTheRedirectsMatchToNobodyIsSyncedAsNobody(): void
+    {
+        $source = self::rotator(self::SOURCE, 7400003);
+        self::storeRules($source, [
+            ['name' => 'named', 'status' => 1, 'criteria' => [['country', 'is', 'Germany']],
+                'redirects' => [['https://de.example/', '100', '']]],
+            ['name' => 'listed', 'status' => 1, 'criteria' => [['country', 'is_not', 'uk, Spain(ES), USA']],
+                'redirects' => [['https://not.example/', '100', '']]],
+            ['name' => 'kept', 'status' => 1, 'criteria' => [['country', 'is', 'Narnia, Germany?']],
+                'redirects' => [['https://n.example/', '100', '']]],
+        ]);
+        $target = self::rotator(self::TARGET, 7400003);
+
+        $this->assertOneSyncFinishes($source, $target);
+
+        $stored = array_map(
+            static fn (array $rule): string => $rule['criteria'][0]['value'],
+            (new RotatorsController(self::$db, self::TARGET))->listRules($target)['data']
+        );
+        self::assertSame(['Germany?', 'uk(UK),Spain(ES),USA?', 'Narnia,Germany?'], $stored);
+        $german = self::panel()[3];
+        self::assertSame('DE', $german->geo['country_code']);
+        self::assertFalse(CriterionMatcher::criterion('country', 'is', 'Germany?', $german), 'the target sends no German visitor through "named"');
+    }
+
     public function testAnyTwoRuleSetsAreOneAfterASync(): void
     {
         $values = [
-            'country' => ['ALL', 'all', 'US', 'Germany(DE)', 'us,ca', 'France(FR), Spain(ES)'],
+            'country' => ['ALL', 'all', 'US', 'Germany(DE)', 'us,ca', 'France(FR), Spain(ES)', 'Germany', 'uk, DE', 'Narnia'],
             'device' => ['mobile', 'Mobile', 'bot,tablet'],
             'c1' => ['a', 'B', 'a,b'],
             'ip' => ['203.0.113.5', '2001:DB8::1'],

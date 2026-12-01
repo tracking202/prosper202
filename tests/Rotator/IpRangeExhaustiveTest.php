@@ -123,4 +123,72 @@ final class IpRangeExhaustiveTest extends TestCase
             self::assertSame($prefix <= 8, IpRange::contains($wildcard, '198.52.0.1'));
         }
     }
+
+    /**
+     * ROTATOR-11, for every pattern of four parts each `*`, 0, 5 or 255
+     * (256 patterns): one with a `*` before a part that is not one is refused
+     * on write, naming the span the redirects read it as and the block its
+     * parts before the first `*` name; any other is not. Matching is left as
+     * it was (the span, from the pattern with `*` as 0 to it with `*` as 255),
+     * and every address that fits the pattern is in the block it names.
+     */
+    public function testAWildcardBeforeTheEndIsRefusedAndKeepsTheSpanItWasReadAs(): void
+    {
+        $patterns = static function (): iterable {
+            $parts = ['*', '0', '5', '255'];
+            foreach ($parts as $a) {
+                foreach ($parts as $b) {
+                    foreach ($parts as $c) {
+                        foreach ($parts as $d) {
+                            yield [$a, $b, $c, $d];
+                        }
+                    }
+                }
+            }
+        };
+
+        $checked = Property::exhaust(
+            'a wildcard before the end is refused, matches as the span it was read as, and names the block that holds what fits it',
+            $patterns(),
+            static function (array $parts): void {
+                $pattern = implode('.', $parts);
+                $first = array_search('*', $parts, true);
+                $early = $first !== false && array_filter(array_slice($parts, (int) $first), static fn (string $p): bool => $p !== '*') !== [];
+                $refusal = IpRange::refusal($pattern);
+                $low = str_replace('*', '0', $pattern);
+                $high = str_replace('*', '255', $pattern);
+                if (!$early) {
+                    self::assertNull($refusal, $pattern);
+
+                    return;
+                }
+                $prefix = (int) $first * 8;
+                $block = implode('.', array_pad(array_slice($parts, 0, (int) $first), 4, '0')) . '/' . $prefix;
+                self::assertSame("\"$pattern\" has a wildcard before its last part, and the redirects read it as the span $low-$high,"
+                    . ' which holds addresses that do not fit it. A wildcard stands only at the end (203.0.113.*);'
+                    . " you probably meant $block.", $refusal);
+                // Each address that fits: every value of each `*` part, one part at a time, the others at 0 and 255.
+                foreach ([0, 255] as $rest) {
+                    foreach (array_keys($parts, '*', true) as $at) {
+                        for ($v = 0; $v < 256; $v++) {
+                            $fit = $parts;
+                            foreach (array_keys($fit, '*', true) as $other) {
+                                $fit[$other] = (string) $rest;
+                            }
+                            $fit[$at] = (string) $v;
+                            $ip = implode('.', $fit);
+                            self::assertTrue(IpRange::contains($block, $ip), "$ip fits $pattern and is in $block");
+                            self::assertSame(
+                                ip2long($low) <= ip2long($ip) && ip2long($ip) <= ip2long($high),
+                                IpRange::contains($pattern, $ip),
+                                "$pattern still matches $ip as the span it was read as"
+                            );
+                        }
+                    }
+                }
+            }
+        );
+
+        self::assertSame(256, $checked);
+    }
 }

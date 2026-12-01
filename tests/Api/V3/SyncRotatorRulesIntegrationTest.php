@@ -42,6 +42,10 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
 
     private static ?\mysqli $db = null;
 
+    private static ?\mysqli $other = null;
+
+    private static string $otherName = '';
+
     private string $stateDir = '';
 
     public static function setUpBeforeClass(): void
@@ -79,6 +83,11 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
     {
         if (self::$db !== null) {
             self::cleanUp();
+            if (self::$other !== null) {
+                self::$other->close();
+                self::$db->query('DROP DATABASE IF EXISTS `' . self::$otherName . '`');
+                self::$other = null;
+            }
             self::$db->close();
         }
         self::$db = null;
@@ -121,9 +130,37 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
         }
     }
 
-    private static function rotators(int $user): RotatorsController
+    private static function rotators(int $user, ?\mysqli $db = null): RotatorsController
     {
-        return new RotatorsController(self::$db, $user);
+        return new RotatorsController($db ?? self::$db, $user);
+    }
+
+    /**
+     * A second install's database, beside the scratch one: a public id is
+     * one install's, so a redirector the target lacks can be created there
+     * with the source's (ROTATOR-22 refuses one another redirector holds).
+     */
+    private static function otherInstall(): \mysqli
+    {
+        if (self::$other === null) {
+            $name = (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202') . '_other_install';
+            self::assertTrue(self::$db->query('DROP DATABASE IF EXISTS `' . $name . '`'), (string) self::$db->error);
+            self::assertTrue(self::$db->query('CREATE DATABASE `' . $name . '`'), (string) self::$db->error);
+            $other = mysqli_connect(
+                (string) getenv('P202_TEST_DB_HOST'),
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                $name,
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+            $other->query("SET SESSION sql_mode=''");
+            (new SchemaInstaller($other))->install();
+            $other->query("SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
+            self::$other = $other;
+            self::$otherName = $name;
+        }
+
+        return self::$other;
     }
 
     /** A redirector of $user's, with the public id a sync matches it by. */
@@ -178,10 +215,10 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
      *
      * @return list<array<string, mixed>>
      */
-    private static function rules(int $user, int $rotator): array
+    private static function rules(int $user, int $rotator, ?\mysqli $db = null): array
     {
         $out = [];
-        foreach (self::rotators($user)->listRules($rotator)['data'] as $rule) {
+        foreach (self::rotators($user, $db)->listRules($rotator)['data'] as $rule) {
             $out[] = [
                 'rule_name' => $rule['rule_name'],
                 'status' => (int) $rule['status'],
@@ -204,10 +241,10 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
      *
      * @return array{0: array<string, mixed>, 1: RotatorControllerRemoteApiClient} the result, the target
      */
-    private function sync(bool $ruleSetRoute = true, bool $withRules = true): array
+    private function sync(bool $ruleSetRoute = true, bool $withRules = true, ?\mysqli $targetDb = null): array
     {
         $source = new RotatorControllerRemoteApiClient(self::$db, self::SOURCE);
-        $target = new RotatorControllerRemoteApiClient(self::$db, self::TARGET, $ruleSetRoute, $withRules);
+        $target = new RotatorControllerRemoteApiClient($targetDb ?? self::$db, self::TARGET, $ruleSetRoute, $withRules);
         $engine = new class (new ServerStateStore($this->stateDir), $source, $target) extends SyncEngine {
             public function __construct(
                 ServerStateStore $store,
@@ -600,9 +637,11 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
             . " SET c.type = 'nonsense' WHERE r.rotator_id = $source AND r.rule_name = 'refused'";
         self::assertTrue(self::$db->query($sql), (string) self::$db->error);
         self::assertSame(1, self::$db->affected_rows, 'the refused criterion planted');
-        $targets = static fn (): int => (int) self::$db->query('SELECT COUNT(*) FROM 202_rotators WHERE user_id = ' . self::TARGET)->fetch_row()[0];
+        $other = self::otherInstall();
+        $other->query('DELETE FROM 202_rotators WHERE user_id = ' . self::TARGET);
+        $targets = static fn (): int => (int) $other->query('SELECT COUNT(*) FROM 202_rotators WHERE user_id = ' . self::TARGET)->fetch_row()[0];
 
-        [$result] = $this->sync();
+        [$result] = $this->sync(true, true, $other);
 
         self::assertSame(0, $targets(), 'no redirector created');
         self::assertSame([1, 0], [$result['failed'], $result['created']], json_encode($result) ?: '');
@@ -611,12 +650,43 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
 
         self::assertTrue(self::$db->query("UPDATE 202_rotator_rules_criteria SET type = 'device' WHERE rotator_id = $source AND type = 'nonsense'"), (string) self::$db->error);
 
-        [$made, $client] = $this->sync();
+        [$made, $client] = $this->sync(true, true, $other);
 
         self::assertSame([0, 1], [$made['failed'], $made['created']], json_encode($made) ?: '');
-        $created = (int) self::$db->query('SELECT id FROM 202_rotators WHERE user_id = ' . self::TARGET)->fetch_row()[0];
-        self::assertSame(self::rules(self::SOURCE, $source), self::rules(self::TARGET, $created));
+        $created = (int) $other->query('SELECT id, public_id FROM 202_rotators WHERE user_id = ' . self::TARGET)->fetch_row()[0];
+        self::assertSame(self::rules(self::SOURCE, $source), self::rules(self::TARGET, $created, $other));
+        self::assertSame('7300016', (string) $other->query("SELECT public_id FROM 202_rotators WHERE id = $created")->fetch_row()[0], 'the source\'s public id');
         self::assertNotContains("PUT rotators/$created/rules", $client->requests, 'one request, the create');
+    }
+
+    /**
+     * ROTATOR-22: a redirector whose public id another redirector holds on
+     * the target (here another account of one install) is refused by name,
+     * every run, and never created under another id: that copy matched no
+     * later sync, so each one created another.
+     */
+    public function testARedirectorWhosePublicIdIsTakenOnTheTargetIsRefusedNotCopied(): void
+    {
+        self::rotator(self::SOURCE, 7300022);
+        $targets = static fn (): int => (int) self::$db->query('SELECT COUNT(*) FROM 202_rotators WHERE user_id = ' . self::TARGET)->fetch_row()[0];
+
+        for ($run = 1; $run <= 3; $run++) {
+            [$result] = $this->sync();
+
+            self::assertSame([1, 0], [$result['failed'], $result['created']], "run $run: " . (json_encode($result) ?: ''));
+            self::assertStringContainsString("create: 422 from POST rotators: Validation failed (public_id: 7300022 is another redirector's public id", $result['errors'][0]);
+            self::assertSame(0, $targets(), "run $run: no copy on the target");
+        }
+
+        try {
+            self::rotators(self::TARGET)->create(['name' => 'mine', 'default_url' => 'https://d.example/', 'public_id' => 7300022]);
+            self::fail('A taken public id was accepted');
+        } catch (\Api\V3\Exception\ValidationException $e) {
+            self::assertSame(\Api\V3\ErrorCode::PUBLIC_ID_TAKEN, $e->errorCode());
+            self::assertSame(['public_id' => "7300022 is another redirector's public id (the rtr link's id); leave it out and a free one is chosen"], $e->getFieldErrors());
+        }
+        $free = self::rotators(self::TARGET)->create(['name' => 'mine', 'default_url' => 'https://d.example/', 'public_id' => 7300023]);
+        self::assertSame(7300023, (int) $free['data']['public_id'], 'a free one is kept');
     }
 
     /** A source redirector with no rules leaves the target's with none. */

@@ -475,7 +475,8 @@ final class SyncFeaturesTest extends TestCase
         $source = ['name' => 'source', 'url' => 'https://source.example.com', 'api_key' => 'source-key'];
         $target = ['name' => 'target', 'url' => 'https://target.example.com', 'api_key' => 'target-key'];
 
-        $this->expectException(ValidationException::class);
+        $this->expectException(\Api\V3\Exception\SyncException::class);
+        $this->expectExceptionMessage('the source holds 2 campaigns with aff_campaign_name "Dup" (ids 1, 2)');
         $engine->buildPlan($source, $target, 'campaigns', ['fail_on_collision' => true]);
     }
 

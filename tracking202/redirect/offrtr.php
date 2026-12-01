@@ -6,6 +6,15 @@ error_reporting(E_ALL);
 ini_set("display_errors", true);
 ob_start();
 
+// Every exit that has nowhere to send the visitor answers 404, uncacheable,
+// as rtr.php's do: a bare die() answered 200 with an empty page (ROTATOR-24).
+require_once substr(__DIR__, 0, -21) . '/202-config/functions-shared.php';
+$offrtrNowhere = static function (): never {
+    p202NoStore();
+    http_response_code(404);
+    die();
+};
+
 $urlvarslist = $_GET;
 $rpi = $_GET['rpi'];
 // The click cookie, or its -legacy twin (ClickCookie; the autoloader is not loaded yet).
@@ -13,7 +22,7 @@ require_once __DIR__ . '/../../202-config/Http/ClickCookie.php';
 $cookieClickId = \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202subid');
 
 if($cookieClickId === null || !is_numeric($cookieClickId) || !isset($rpi) || !is_numeric($rpi)) { 
-    die();
+    $offrtrNowhere();
 } 
 
 include_once (substr(__DIR__, 0,-21) . '/202-config/connect2.php');
@@ -33,13 +42,13 @@ if (p202IsSpeculativeRequest()) {
 // SQL read as click 1000.
 $offrtrClickId = \Prosper202\Click\ClickId::parse($cookieClickId);
 if ($offrtrClickId === null) {
-    die();
+    $offrtrNowhere();
 }
 $mysql['click_id'] = (string) $offrtrClickId;
 // The rotator's public id exactly: compared as text, MySQL read 12abc as 12.
 $offrtrRotatorId = \Prosper202\Click\PublicId::parse($rpi);
 if ($offrtrRotatorId === null) {
-    die();
+    $offrtrNowhere();
 }
 
 $rotator_sql = "SELECT
@@ -71,7 +80,9 @@ $rotator_sql = "SELECT
 				LEFT JOIN 202_users_pref AS up ON up.user_id = rt.user_id
 				WHERE   rt.public_id=" . $offrtrRotatorId;
 $rotator_row = memcache_mysql_fetch_assoc($db, $rotator_sql);
-if (!$rotator_row) die();
+if (!$rotator_row) {
+    $offrtrNowhere();
+}
 
 // recordExit() below refuses a click that is not the rotator's account's;
 // asked here first, such a click turns no campaign's rotation, looks up no
@@ -85,7 +96,7 @@ try {
     record_mysql_error($db, 'reading click ' . $mysql['click_id'] . "'s account", $offrtrReadError->getMessage());
 }
 if (!$offrtrIsAccountsClick) {
-    die();
+    $offrtrNowhere();
 }
 
 
@@ -255,7 +266,8 @@ $offrtrRecordExit = function (
     $mysql,
     $rotator_row,
     $offrtrClickId,
-    $offrtrClicks
+    $offrtrClicks,
+    $offrtrNowhere
 ): void {
     $recorded = false;
     try {
@@ -288,7 +300,7 @@ $offrtrRecordExit = function (
         );
     }
     if (!$recorded) {
-        die();
+        $offrtrNowhere();
     }
     // The reports read a click's rotator and rule from its rollup row,
     // whichever kind of redirect it leaves by.
@@ -389,6 +401,16 @@ if ($default == false) {
 				die();
 			}
 } else {
+
+		// No default this account can send the visitor to (none set, or a
+		// campaign or page of another account): no exit recorded, and a 404,
+		// as rtr.php answers; it answered 200 with an empty page.
+		if (empty($rotator_row['aff_campaign_id']) && empty($rotator_row['landing_page_url'])
+			&& empty($rotator_row['default_url']) && $rotator_row['auto_monetizer'] == null) {
+			error_log('offrtr.php: redirector ' . (int) $rotator_row['id']
+				. ' has no default this account can send a visitor to; no exit recorded');
+			$offrtrNowhere();
+		}
 
 		if (empty($rotator_row['aff_campaign_id'])) {
 			$offrtrRecordExit(0);

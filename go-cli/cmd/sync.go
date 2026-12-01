@@ -346,6 +346,10 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 	sourceLookups := buildEntityLookups(sourceData)
 	targetLookups := buildEntityLookups(targetData)
 
+	if dups := duplicatedNaturalKeys(entities, sourceData, targetData, sourceLookups, targetLookups); len(dups) > 0 {
+		return nil, keysNotUniqueError(dups)
+	}
+
 	idMap := syncdata.NewIDMapping()
 	sourceNames := map[string]map[string]string{}
 	sourceHashes := map[string]map[string]string{}
@@ -397,6 +401,12 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 						continue
 					}
 
+					if rulesErr := rulesNotCarried(currentEntity, sourceRow); rulesErr != nil {
+						if !handleSyncRecordError(currentEntity, key, rulesErr, opts.SkipErrors, &result) {
+							return nil, rulesErr
+						}
+						continue
+					}
 					payload, payloadErr := buildSyncPayload(currentEntity, sourceRow, sourceLookups, targetLookups)
 					if payloadErr != nil {
 						if !handleSyncRecordError(currentEntity, key, payloadErr, opts.SkipErrors, &result) {
@@ -445,6 +455,13 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 					continue
 				}
 
+				if rulesErr := rulesNotCarried(currentEntity, sourceRow); rulesErr != nil {
+					if !handleSyncRecordError(currentEntity, key, rulesErr, opts.SkipErrors, &result) {
+						return nil, rulesErr
+					}
+					continue
+				}
+
 				targetID := firstStringFromRow(targetRow, syncEntityIDFields[currentEntity]...)
 				if targetID == "" {
 					err := fmt.Errorf("target record missing ID for key %q", key)
@@ -470,6 +487,13 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 
 				recordEntityMapping(currentEntity, sourceRow, targetRow, idMap)
 				result.Synced++
+				continue
+			}
+
+			if rulesErr := rulesNotCarried(currentEntity, sourceRow); rulesErr != nil {
+				if !handleSyncRecordError(currentEntity, key, rulesErr, opts.SkipErrors, &result) {
+					return nil, rulesErr
+				}
 				continue
 			}
 
@@ -905,6 +929,9 @@ func syncJobErrorHint(code string) string {
 	case "sync_record_unusable":
 		return "The error names the record and what the sync needs changed on the source (a name it matches by, or a record it refers to that the target lacks). " +
 			"Change it and run the same sync again, or add --skip-errors to sync the rest."
+	case "sync_key_not_unique":
+		return "The error names each key that more than one record holds, on which side, and their ids. The sync matches records by that key, so it wrote nothing: " +
+			"rename (or delete) the extra records on that side so each key names one record, then run the same sync again."
 	case "sync_worker_lost":
 		return "The server process running the job ended before it finished, and the job is not tried again by itself; the job's `written` lists what it had written. " +
 			"Run the same `p202 sync` with --dry-run to see what is left, then without it to finish."
@@ -966,4 +993,110 @@ func init() {
 
 	syncCmd.AddCommand(syncStatusCmd, syncHistoryCmd)
 	rootCmd.AddCommand(syncCmd, reSyncCmd)
+}
+
+// naturalKeyFields is what naturalKeyForEntity matches each entity by, as an
+// error names it (SyncEngine::NATURAL_KEY_FIELDS).
+var naturalKeyFields = map[string]string{
+	"aff-networks":  "aff_network_name",
+	"ppc-networks":  "ppc_network_name",
+	"ppc-accounts":  "ppc_account_name",
+	"campaigns":     "aff_campaign_name",
+	"landing-pages": "landing_page_url",
+	"text-ads":      "text_ad_name",
+	"rotators":      "public_id",
+	"trackers":      "tracker_id_public, campaign, ppc account, landing page, text ad, rotator, click_cpc, click_cpa and click_cloaking",
+}
+
+// duplicatedKey is a key more than one record of one side holds.
+type duplicatedKey struct {
+	side, entity, key string
+	ids               []string
+}
+
+// duplicatedNaturalKeys is every key more than one record of a side holds,
+// among the entities a sync of entities matches: those and every entity
+// their references are carried through by name (syncFKDependencies). A sync
+// indexes each side by that key, so a second record of one key would be
+// written over the first's target record, and a reference to either would
+// resolve to whichever was listed first (ROTATOR-21; the server's
+// SyncEngine::duplicatedKeys()).
+func duplicatedNaturalKeys(entities []string, sourceData, targetData map[string][]map[string]interface{}, sourceLookups, targetLookups entityLookups) []duplicatedKey {
+	matched := map[string]bool{}
+	queue := append([]string(nil), entities...)
+	for len(queue) > 0 {
+		entity := queue[0]
+		queue = queue[1:]
+		if matched[entity] {
+			continue
+		}
+		matched[entity] = true
+		for _, ref := range syncFKDependencies[entity] {
+			queue = append(queue, ref)
+		}
+	}
+
+	var out []duplicatedKey
+	for _, entity := range syncDependencyOrder {
+		if !matched[entity] {
+			continue
+		}
+		for _, side := range []struct {
+			name    string
+			rows    []map[string]interface{}
+			lookups entityLookups
+		}{{"source", sourceData[entity], sourceLookups}, {"target", targetData[entity], targetLookups}} {
+			ids := map[string][]string{}
+			var order []string
+			for _, row := range side.rows {
+				key := naturalKeyForEntity(entity, row, side.lookups)
+				if key == "" {
+					continue
+				}
+				if _, seen := ids[key]; !seen {
+					order = append(order, key)
+				}
+				id := firstStringFromRow(row, syncEntityIDFields[entity]...)
+				if id == "" {
+					id = "none"
+				}
+				ids[key] = append(ids[key], id)
+			}
+			for _, key := range order {
+				if len(ids[key]) > 1 {
+					out = append(out, duplicatedKey{side: side.name, entity: entity, key: key, ids: ids[key]})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// keysNotUniqueError refuses a sync whose keys name more than one record,
+// naming each (the server's SyncException::keyNotUnique()).
+func keysNotUniqueError(dups []duplicatedKey) error {
+	named := make([]string, 0, len(dups))
+	for i, d := range dups {
+		if i == 10 {
+			named[len(named)-1] += fmt.Sprintf("; and %d more", len(dups)-10)
+			break
+		}
+		named = append(named, fmt.Sprintf("the %s holds %d %s with %s %q (ids %s)",
+			d.side, len(d.ids), d.entity, naturalKeyFields[d.entity], d.key, strings.Join(d.ids, ", ")))
+	}
+	return validationError("the sync matches each record with one on the other side by its key, and a key here names more than one record, so it cannot tell which is which: %s. Nothing was written", strings.Join(named, "; ")).
+		WithHint("Give each of those records its own value (rename, or delete the extra one) on that side so each key names one record, then run the same sync again.")
+}
+
+// rulesNotCarried refuses writing a redirector that has rules from this
+// machine's sync (ROTATOR-26): it writes a redirector's own fields only, so
+// the target's copy sent every visitor to its default, and the run counted it
+// synced. The server's sync (sync jobs) writes the rules with the redirector.
+func rulesNotCarried(entity string, sourceRow map[string]interface{}) error {
+	if entity != "rotators" || len(toInterfaceSlice(sourceRow["rules"])) == 0 {
+		return nil
+	}
+	return validationError("redirector %s (public_id %s) has %d rule(s), and a sync run on this machine writes a redirector without its rules, so it was not written",
+		firstStringFromRow(sourceRow, "id"), scalarString(sourceRow["public_id"]), len(toInterfaceSlice(sourceRow["rules"]))).
+		WithHint("Run the sync from an install that runs sync jobs (the --from profile's server, 1.9.81 or later), which writes the rules with the redirector; or write them on the target with `p202 rotator set-rules`, then sync the rest with --skip-errors.")
 }

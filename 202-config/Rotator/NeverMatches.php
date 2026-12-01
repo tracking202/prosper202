@@ -8,13 +8,17 @@ use Prosper202\Database\Connection;
 use Prosper202\Http\PrivacySetting;
 
 /**
- * Why a stored redirector rule sends no visitor anywhere, in words for the
- * person who made it: what CriterionMatcher does with the rule, said before
- * the traffic finds out. One reading for Setup › Redirectors and the API.
+ * Why a stored redirector rule sends no visitor anywhere, or other
+ * visitors than its value says, in words for the person who made it: what
+ * CriterionMatcher does with the rule, said before the traffic finds out.
+ * One reading for Setup › Redirectors and the API.
  *
- * It says only what it can show: a value outside what its type compares, a
- * check the account cannot make, a rule behind one that takes every
- * visitor. A rule that merely matches nobody today is not its to know.
+ * It says only what it can show: a value outside what its type compares
+ * (with the value it probably meant, where one is known: a country typed
+ * without its code), an IP range read as wider than it looks (a wildcard
+ * before its end), a check the account cannot make, a rule behind one that
+ * takes every visitor. A rule that merely matches nobody today is not its
+ * to know.
  */
 final class NeverMatches
 {
@@ -91,11 +95,22 @@ final class NeverMatches
             return $reason;
         }
         if ($type === 'country') {
-            return self::unread(
+            $said = self::unread(
                 $values,
                 static fn (string $v): bool => Criterion::countryCode($v) === null,
                 'a country is its two-letter code or Name(CC), such as United States(US).'
             );
+            // A code no country has that a writer reads as another's ("uk"), unread above.
+            $misread = array_values(array_filter(
+                $values,
+                static fn (string $v): bool => Criterion::countryCode($v) !== null && Criterion::meantCountry($v) !== null
+            ));
+            if ($misread !== []) {
+                $said = ($said === null ? '' : $said . ' ') . '"' . implode('", "', $misread) . '" never '
+                    . (count($misread) === 1 ? 'matches' : 'match') . ': no visitor\'s country has that code.';
+            }
+
+            return $said === null ? null : $said . self::meant($values);
         }
         if ($type === 'region' || $type === 'city') {
             return self::unread(
@@ -107,6 +122,25 @@ final class NeverMatches
         }
 
         return Criterion::refusal($type, implode(',', $values));
+    }
+
+    /**
+     * What the country values the redirects read as none probably meant,
+     * as a sentence to end a warning with ('' when nothing is known).
+     *
+     * @param list<string> $values
+     */
+    private static function meant(array $values): string
+    {
+        $meant = [];
+        foreach ($values as $v) {
+            $country = Criterion::meantCountry($v);
+            if ($country !== null) {
+                $meant[] = '"' . $v . '" probably meant ' . $country;
+            }
+        }
+
+        return $meant === [] ? '' : ' ' . ucfirst(implode('; ', $meant)) . '; edit the rule to use ' . (count($meant) === 1 ? 'it.' : 'them.');
     }
 
     /**

@@ -184,6 +184,8 @@ info:
     | `sync_limit` | 422 | Sync: an answer, a list or the sync's time reached its cap |
     | `sync_key_unreadable` | 422 | Sync: the job's stored key cannot be opened; send the request again |
     | `sync_record_unusable` | 422 | Sync: one record cannot be written as the source holds it; the next run reads it the same |
+    | `sync_key_not_unique` | 422 | Sync: a key records are matched by (a name, a URL, a public id) names more than one record of a side; nothing was written |
+    | `public_id_taken` | 422 | The `public_id` (or `tracker_id_public`) sent is another record's, in any account; leave it out and a free one is chosen |
     | `rate_limited` | 429 | A limit refused the request; wait `retry_after_seconds` |
     | `client_error` | 4xx | Any other 4xx |
     | `server_error` | 500 | The server failed; nothing in the request is known to be wrong |
@@ -5426,6 +5428,12 @@ paths:
     get:
       tags: [Rotators]
       summary: List rules for a rotator
+      description: >-
+        The redirector's rules in the order the redirects try them. `meta`,
+        when present, carries `warnings` as `GET /rotators/{id}` does: each a
+        `field` (`rules.0.criteria.1`) and a `message` saying why that rule or
+        criterion matches no visitor, or other visitors than its value says,
+        with the value it probably meant where one is known.
       operationId: listRotatorRules
       responses:
         "200":
@@ -5439,6 +5447,18 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/RotatorRule"
+                  meta:
+                    type: object
+                    properties:
+                      warnings:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                            message:
+                              type: string
     post:
       tags: [Rotators]
       summary: Create a rule
@@ -5507,7 +5527,14 @@ paths:
         and trimmed (`all`, in any case, as `ALL`), a country as Name(CC) and a
         device in lower case, however they are sent (`meta.normalized` lists
         what was stored in another form; `meta.warnings` names a rule or
-        criterion that matches no visitor). Every key is
+        criterion that matches no visitor, or other visitors than its value
+        says, with the value it probably meant where one is known: a country
+        typed without its code, such as `Germany` or `uk`, which matches no
+        visitor, and an IP range with a wildcard before its end, read as a
+        span). An `iprange` value with a wildcard before its end
+        (`203.0.*.5`) is refused, naming the CIDR block it probably meant
+        (`203.0.0.0/16`), unless the criterion it names by `id` already holds
+        it as sent: a stored rule keeps matching as it does. Every key is
         checked, at every level; a problem is a `422` naming its place
         (`rules.1.redirects.0.redirect_campaign`), with every problem in the
         set reported at once and nothing written. A set has at most 200
@@ -15017,11 +15044,14 @@ paths:
         API gives), `sync_pair_busy` (another sync of the same pair is
         running: the job waits and is retried), `sync_record_unusable` (a
         record that cannot be matched or written as the source has it; it
-        stops the run only without skip_errors), `sync_worker_lost` (the
+        stops the run only without skip_errors), `sync_key_not_unique` (a
+        key the sync matches records by names more than one record of the
+        source or the target; the error names each key, side and record ids,
+        and the run stops before writing anything), `sync_worker_lost` (the
         process running the job ended; a killed run is failed once it began
         1200 seconds ago and nothing holds the job, with `written` counted
         from its events) and `sync_internal` (an error inside this server;
-        `error` names the log entry). The first four stop the whole sync,
+        `error` names the log entry). The first four and `sync_key_not_unique` stop the whole sync,
         with skip_errors too; `sync_url_unresolved`, `sync_remote_failed`,
         `sync_pair_busy` and `sync_internal` are retried.
         `written` is what the target had confirmed writing when a run
@@ -17417,9 +17447,11 @@ components:
             - sync_key_unreadable
             - sync_remote_failed
             - sync_record_unusable
+            - sync_key_not_unique
             - sync_pair_busy
             - sync_worker_lost
             - sync_internal
+            - public_id_taken
 
     ScopeRefusal:
       description: >-
@@ -20462,6 +20494,16 @@ components:
           type: integer
           nullable: true
           description: One of your live landing pages.
+        public_id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: >-
+            The id the redirector's link carries; leave it out and a free one
+            is chosen. One another redirector holds, in any account, is
+            refused with a 422 `public_id_taken` naming it (it was replaced
+            with a free one before 1.9.81, so a sync created a new copy on
+            every run).
 
     RotatorUpdate:
       type: object

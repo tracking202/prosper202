@@ -700,3 +700,14 @@ func TestParseAPIErrorReadsTheCode(t *testing.T) {
 		t.Errorf("a code that is not a string is not read, got %q", ae.Code)
 	}
 }
+
+// A public id another record holds is refused by code (public_id_taken): the
+// hint says nothing was written and how to have a free one chosen.
+func TestHintForAPublicIdAnotherRecordHolds(t *testing.T) {
+	h := HintFor(&APIError{Status: 422, Code: "public_id_taken", Message: "Validation failed", FieldErrors: map[string]string{
+		"public_id": "7300022 is another redirector's public id (the rtr link's id); leave it out and a free one is chosen",
+	}})
+	if !strings.Contains(h, "nothing was written") || !strings.Contains(h, "Leave the public id out") {
+		t.Errorf("hint = %q", h)
+	}
+}

@@ -53,6 +53,18 @@ class SyncEngine
         'trackers' => ['tracker_id', 'id'],
     ];
 
+    /** What naturalKeyForEntity() matches each entity by, as an error names it. */
+    private const array NATURAL_KEY_FIELDS = [
+        'aff-networks' => 'aff_network_name',
+        'ppc-networks' => 'ppc_network_name',
+        'ppc-accounts' => 'ppc_account_name',
+        'campaigns' => 'aff_campaign_name',
+        'landing-pages' => 'landing_page_url',
+        'text-ads' => 'text_ad_name',
+        'rotators' => 'public_id',
+        'trackers' => 'tracker_id_public, campaign, ppc account, landing page, text ad, rotator, click_cpc, click_cpa and click_cloaking',
+    ];
+
     private const array FK_DEPENDENCIES = [
         'ppc-accounts' => [
             'ppc_network_id' => 'ppc-networks',
@@ -181,11 +193,10 @@ class SyncEngine
                 }
             }
 
-            if (!empty($options['fail_on_collision']) && $warnings > 0) {
-                throw new ValidationException(
-                    'Natural-key collisions detected; manual resolution required before sync.',
-                    ['collisions' => 'Resolve collisions from sync plan warnings and retry']
-                );
+            // A run refuses these (execute()); collision_mode manual makes the plan say so the same way.
+            $duplicates = $this->duplicatedKeys($entities, $sourceData, $targetData, $sourceLookups, $targetLookups);
+            if (!empty($options['fail_on_collision']) && $duplicates !== []) {
+                throw self::notUnique($duplicates);
             }
 
             $pairKey = $this->pairKey($sourceProfile, $targetProfile);
@@ -263,6 +274,11 @@ class SyncEngine
 
             $sourceLookups = $this->buildEntityLookups($sourceData);
             $targetLookups = $this->buildEntityLookups($targetData);
+
+            $duplicates = $this->duplicatedKeys($entities, $sourceData, $targetData, $sourceLookups, $targetLookups);
+            if ($duplicates !== []) {
+                throw self::notUnique($duplicates)->beforeAnyWrite();
+            }
 
             $dryRun = (bool)($options['dry_run'] ?? false);
             $skipErrors = (bool)($options['skip_errors'] ?? false);
@@ -962,10 +978,13 @@ class SyncEngine
         if (!empty($rule['criteria']) && is_array($rule['criteria'])) {
             $rulePayload['criteria'] = [];
             foreach ($rule['criteria'] as $c) {
+                $type = $c['type'] ?? '';
+                $value = $c['value'] ?? '';
                 $rulePayload['criteria'][] = [
-                    'type' => $c['type'] ?? '',
+                    'type' => $type,
                     'statement' => $c['statement'] ?? '',
-                    'value' => $c['value'] ?? '',
+                    // In the form the target stores as what the source's row matches (Criterion::synced()).
+                    'value' => is_string($type) && is_string($value) ? Criterion::synced($type, $value) : $value,
                 ];
             }
         }
@@ -1168,32 +1187,23 @@ class SyncEngine
         $targetIndex = [];
         $warnings = [];
 
-        foreach ($sourceRows as $row) {
-            $key = $this->naturalKeyForEntity($entity, $row, $sourceLookups);
-            if ($key !== '') {
-                if (isset($sourceIndex[$key])) {
+        foreach (['source' => [$sourceRows, $sourceLookups], 'target' => [$targetRows, $targetLookups]] as $side => [$rows, $lookups]) {
+            foreach ($this->recordsByKey($entity, $rows, $lookups) as $key => $held) {
+                if (count($held) > 1) {
                     $warnings[] = [
                         'type' => 'natural_key_collision',
-                        'side' => 'source',
+                        'side' => $side,
                         'entity' => $entity,
-                        'key' => $key,
+                        'key' => (string) $key,
+                        'records' => array_map(fn (array $row): string => $this->recordId($entity, $row), $held),
+                        'message' => 'A sync refuses to run while this key names more than one record.',
                     ];
                 }
-                $sourceIndex[$key] = $row;
-            }
-        }
-        foreach ($targetRows as $row) {
-            $key = $this->naturalKeyForEntity($entity, $row, $targetLookups);
-            if ($key !== '') {
-                if (isset($targetIndex[$key])) {
-                    $warnings[] = [
-                        'type' => 'natural_key_collision',
-                        'side' => 'target',
-                        'entity' => $entity,
-                        'key' => $key,
-                    ];
+                if ($side === 'source') {
+                    $sourceIndex[$key] = $held[count($held) - 1];
+                } else {
+                    $targetIndex[$key] = $held[count($held) - 1];
                 }
-                $targetIndex[$key] = $row;
             }
         }
 
@@ -1267,6 +1277,107 @@ class SyncEngine
     }
 
     /**
+     * A side's records grouped by the key a sync matches them by, in the
+     * order listed; a record with no key is left out (unmatchable()).
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @param array<string, array<string, array<string, string>>> $lookups
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function recordsByKey(string $entity, array $rows, array $lookups): array
+    {
+        $out = [];
+        foreach ($rows as $row) {
+            $key = $this->naturalKeyForEntity($entity, $row, $lookups);
+            if ($key !== '') {
+                $out[$key][] = $row;
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function recordId(string $entity, array $row): string
+    {
+        $id = $this->firstStringFromRow($row, ...self::ENTITY_ID_FIELDS[$entity]);
+
+        return $id !== '' ? $id : 'none';
+    }
+
+    /**
+     * Every key that more than one record of a side holds, among the
+     * entities a sync of $entities matches: those and every entity their
+     * references are carried through by name (FK_DEPENDENCIES). A sync
+     * indexes each side by that key, so a second record of one key was
+     * written over the first's target record, and a reference to either
+     * resolved to whichever was listed first (ROTATOR-21).
+     *
+     * @param list<string> $entities
+     * @return list<array{side: string, entity: string, key: string, ids: list<string>}>
+     */
+    private function duplicatedKeys(array $entities, array $sourceData, array $targetData, array $sourceLookups, array $targetLookups): array
+    {
+        $matched = [];
+        $queue = $entities;
+        while ($queue !== []) {
+            $entity = array_shift($queue);
+            if (isset($matched[$entity])) {
+                continue;
+            }
+            $matched[$entity] = true;
+            foreach (self::FK_DEPENDENCIES[$entity] ?? [] as $referenced) {
+                $queue[] = $referenced;
+            }
+        }
+
+        $out = [];
+        foreach (self::DEPENDENCY_ORDER as $entity) {
+            if (!isset($matched[$entity])) {
+                continue;
+            }
+            foreach (['source' => [$sourceData, $sourceLookups], 'target' => [$targetData, $targetLookups]] as $side => [$data, $lookups]) {
+                foreach ($this->recordsByKey($entity, $data[$entity] ?? [], $lookups) as $key => $held) {
+                    if (count($held) > 1) {
+                        $out[] = [
+                            'side' => $side,
+                            'entity' => $entity,
+                            'key' => (string) $key,
+                            'ids' => array_map(fn (array $row): string => $this->recordId($entity, $row), $held),
+                        ];
+                    }
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param non-empty-list<array{side: string, entity: string, key: string, ids: list<string>}> $duplicates */
+    private static function notUnique(array $duplicates): SyncException
+    {
+        $named = [];
+        foreach (array_slice($duplicates, 0, 10) as $d) {
+            $named[] = sprintf(
+                'the %s holds %d %s with %s %s (ids %s)',
+                $d['side'],
+                count($d['ids']),
+                $d['entity'],
+                self::NATURAL_KEY_FIELDS[$d['entity']] ?? 'the key',
+                json_encode($d['key'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+                implode(', ', $d['ids'])
+            );
+        }
+        $more = count($duplicates) > 10 ? sprintf('; and %d more', count($duplicates) - 10) : '';
+
+        return SyncException::keyNotUnique(
+            'The sync matches each record with one on the other side by its key, and a key here names more than one '
+            . 'record, so it cannot tell which is which: ' . implode('; ', $named) . $more
+            . '. Give each of those records its own value (rename, or delete the extra one) on that side and sync again.'
+        );
+    }
+
+    /**
      * @param array<int, array<string, mixed>> $rows
      * @param array<string, array<string, array<string, string>>> $lookups
      * @return array<string, array<string, mixed>>
@@ -1327,15 +1438,7 @@ class SyncEngine
      */
     private static function unmatchable(string $entity): SyncException
     {
-        $field = match ($entity) {
-            'aff-networks' => 'aff_network_name',
-            'ppc-networks' => 'ppc_network_name',
-            'ppc-accounts' => 'ppc_account_name',
-            'campaigns' => 'aff_campaign_name',
-            'landing-pages' => 'landing_page_url',
-            'text-ads' => 'text_ad_name',
-            default => 'natural key',
-        };
+        $field = self::NATURAL_KEY_FIELDS[$entity] ?? 'natural key';
 
         return SyncException::recordUnusable(
             "its {$field} is empty on the source, and that is what the sync matches {$entity} by, so it cannot "

@@ -174,50 +174,44 @@ func fetchPortableEntityData(c *api.Client) (map[string][]map[string]interface{}
 			return nil, fmt.Errorf("%s: %w", entity, err)
 		}
 		if entity == "rotators" {
-			rows = enrichRotatorsWithRules(c, rows)
+			if rows, err = enrichRotatorsWithRules(c, rows); err != nil {
+				return nil, fmt.Errorf("%s: %w", entity, err)
+			}
 		}
 		out[entity] = rows
 	}
 	return out, nil
 }
 
-func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) []map[string]interface{} {
-	if len(rows) == 0 {
-		return rows
-	}
-
+// enrichRotatorsWithRules is each redirector with the rules GET
+// /rotators/{id} answers. A redirector whose rules cannot be read fails the
+// read: taken as having none, a diff compared it as a redirector with no
+// rules and a sync wrote it so.
+func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) ([]map[string]interface{}, error) {
 	enriched := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
 		copyRow := cloneMap(row)
 		rotatorID := firstStringFromRow(row, "id")
 		if rotatorID == "" {
-			copyRow["rules"] = []interface{}{}
-			enriched = append(enriched, copyRow)
-			continue
+			return nil, validationError("a redirector was listed without its id, so its rules cannot be read").
+				WithHint("Check the install with `p202 rotator list --json`; every redirector it lists carries an id.")
 		}
-
 		raw, err := c.Get("rotators/"+rotatorID, nil)
 		if err != nil {
-			copyRow["rules"] = []interface{}{}
-			enriched = append(enriched, copyRow)
-			continue
+			return nil, fmt.Errorf("reading redirector %s's rules: %w", rotatorID, err)
 		}
-
 		detail, err := parseDataObject(raw)
 		if err != nil {
-			copyRow["rules"] = []interface{}{}
-			enriched = append(enriched, copyRow)
-			continue
+			return nil, fmt.Errorf("reading redirector %s's rules: %w", rotatorID, err)
 		}
-
-		if rules, ok := detail["rules"]; ok {
-			copyRow["rules"] = rules
-		} else {
-			copyRow["rules"] = []interface{}{}
+		rules, ok := detail["rules"]
+		if !ok {
+			rules = []interface{}{}
 		}
+		copyRow["rules"] = rules
 		enriched = append(enriched, copyRow)
 	}
-	return enriched
+	return enriched, nil
 }
 
 func sortedPortableEntities() []string {
@@ -410,7 +404,19 @@ func naturalKeyForEntity(entity string, row map[string]interface{}, lookups enti
 	case "rotators":
 		return "pub=" + scalarString(row["public_id"])
 	case "trackers":
-		return "pub=" + scalarString(row["tracker_id_public"])
+		// The server's key (SyncEngine::naturalKeyForEntity()), held to it by
+		// the tracker cases of tests/fixtures/sync-diff-cases.json (ROTATOR-19).
+		return strings.Join([]string{
+			"pub=" + scalarString(row["tracker_id_public"]),
+			"campaign=" + remapForeignKey(row, "aff_campaign_id", lookups.campaigns),
+			"ppc_account=" + remapForeignKey(row, "ppc_account_id", lookups.ppcAccounts),
+			"landing_page=" + remapForeignKey(row, "landing_page_id", lookups.landingPages),
+			"text_ad=" + remapForeignKey(row, "text_ad_id", lookups.textAds),
+			"rotator=" + remapForeignKey(row, "rotator_id", lookups.rotators),
+			"click_cpc=" + scalarString(row["click_cpc"]),
+			"click_cpa=" + scalarString(row["click_cpa"]),
+			"click_cloaking=" + scalarString(row["click_cloaking"]),
+		}, "|")
 	default:
 		return scalarString(row["id"])
 	}

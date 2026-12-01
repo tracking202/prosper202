@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"sort"
 	"testing"
 )
 
@@ -24,9 +25,10 @@ func TestDiffCountsTheDifferencesTheServersPlanCounts(t *testing.T) {
 			Target        map[string][]map[string]interface{} `json:"target"`
 			Expect        map[string]int                      `json:"expect"`
 			ChangedFields []string                            `json:"changed_fields"`
+			Keys          []string                            `json:"keys"`
 		} `json:"cases"`
 	}
-	if err := json.Unmarshal(raw, &shared); err != nil || len(shared.Cases) < 19 {
+	if err := json.Unmarshal(raw, &shared); err != nil || len(shared.Cases) < 24 {
 		t.Fatalf("the shared cases: %v (%d cases)", err, len(shared.Cases))
 	}
 	for _, c := range shared.Cases {
@@ -40,6 +42,19 @@ func TestDiffCountsTheDifferencesTheServersPlanCounts(t *testing.T) {
 		if !reflect.DeepEqual(got, c.Expect) {
 			t.Errorf("%s: diffEntity counts %v, the server's plan %v", c.Name, got, c.Expect)
 			continue
+		}
+		if c.Keys != nil {
+			var keys []string
+			for _, list := range []string{"only_in_source", "only_in_target", "changed"} {
+				records, _ := result[list].([]map[string]interface{})
+				for _, record := range records {
+					keys = append(keys, record["key"].(string))
+				}
+			}
+			sort.Strings(keys)
+			if !reflect.DeepEqual(keys, c.Keys) {
+				t.Errorf("%s: keys %q, the server's plan %q", c.Name, keys, c.Keys)
+			}
 		}
 		if c.ChangedFields == nil {
 			continue
