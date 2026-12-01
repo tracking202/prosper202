@@ -10,9 +10,9 @@ description: >-
   autopilot". Calls the Prosper202 MCP's `autopilot_suggest`, checks every
   suggestion against the report tools, accepts or overrides each with a
   stated reason, and hands the user the list of moves to make on each ad
-  platform. Only a landing-page split can be carried out in Prosper202: a
-  rotator change on the user's yes, a proposal they apply on a staged
-  connector.
+  platform. Only a landing-page move can be carried out from Prosper202: a
+  Maxx experiment where the pages run Maxx, otherwise a rotator's weights,
+  on the user's yes (a proposal they apply on a staged connector).
 ---
 
 # Autopilot review with Prosper202
@@ -27,16 +27,25 @@ you override and why, and give the user a list they can act on.
 
 Nothing in this skill changes an ad platform. Budgets, pauses, exclusions and
 bids are made by the user on the platform the source runs on. A landing-page
-split is the one move Prosper202 can carry, and only as a proposal the user
-applies.
+move is the one Prosper202 can carry, through Maxx or a rotator, and only on
+the user's yes.
+
+Where the pages run Maxx, Maxx owns which page each visitor sees and the
+autopilot owns how much each source gets. Never override Maxx's choices
+visitor by visitor: on Maxx you set up a test (its pages, variants and
+attribution window), promote a segment Maxx suggests, publish, pause or
+archive, and nothing else.
 
 ## 0. Check the connector
 
 Prosper202's tools (the Tracking202 connector, or `p202 mcp` on the user's
 computer): `whoami`, `autopilot_suggest`, `report_breakdown`,
-`report_timeseries`, `ppc_account_list`, `rotator_get`. Call `whoami` once. If
-`autopilot_suggest` is not listed, call `get_more_tools` with the task; if it
-is still missing, the install is older than 1.9.81: say so and stop.
+`report_timeseries`, `ppc_account_list`, `rotator_get`, and Maxx's
+`maxx_site_list`, `maxx_experiment_list` and the other `maxx_experiment_*`
+tools. Call `whoami` once. If `autopilot_suggest` or the Maxx tools are not
+listed, call `get_more_tools` with the task; if `autopilot_suggest` is still
+missing, the install is older than 1.9.81: say so and stop. Without Maxx's
+tools, skip what this skill says about Maxx.
 
 ## 1. Ask for the suggestions
 
@@ -78,6 +87,13 @@ the same window (`time_from` and `time_to` from the answer's `window`):
 - **Page moves** (pick_page, split_test): `report_breakdown` with
   `breakdown: landing_page`. Did both pages run over the same days? A page
   added last week has not had its sales lag yet.
+- **Before a cut or a pause, ask Maxx.** When the source's clicks land on a
+  page a Maxx experiment covers (its `url_rules`, from `maxx_experiment_get`),
+  read `maxx_experiment_stats` and `maxx_experiment_insights`. Stats are by
+  variant, not by source; an insight can name a split by traffic source. If
+  one variant does far better for this source, or a variant is still
+  learning, the source may need that variant rather than less money: say so
+  and propose promoting the insight's segment instead of cutting.
 - **Sales still to come:** the model counts late sales (`learned`); a source
   whose sales arrive days after the click looks worse in the last week than it
   is. Do not override a move only because the last few days look thin.
@@ -100,10 +116,55 @@ Whatever you accept or change, per traffic source account and week:
 The model already holds these; an override must too. If the user asks for
 more, say which guardrail it breaks and let them decide.
 
-## 4. What Prosper202 can carry: a landing-page split
+## 4. What Prosper202 can carry: landing pages
 
-When a page move is about pages a Prosper202 rotator splits (`rotator_list`,
-then `rotator_get`: its rules redirect to the two pages with weights):
+First find out whether the pages run Maxx: `maxx_site_list` (each site's
+domain) and `maxx_experiment_list`, then `maxx_experiment_get` for the
+experiments on that site, whose `url_rules` name the pages they run on.
+`maxx_site_seen` says whether the snippet is on the site.
+
+### Pages that run Maxx
+
+A split test there becomes a Maxx experiment, not rotator weights:
+
+1. A new test: `maxx_experiment_create` with the site key, the pages' URL
+   rules and the sections and variants. It is a draft until published.
+2. A change to a test that exists: read its `version` with
+   `maxx_experiment_get` and send it as `expected_version` on
+   `maxx_experiment_update`, `maxx_experiment_publish` and the rest. Read
+   `maxx_experiment_changes` first when someone else works on it.
+3. A suggested segment: `maxx_experiment_update` with the insight's
+   `segments` and its `warm_from` as `segments_warm_from`.
+4. Every write: call it with `dry_run: true` first and show the user what
+   would be sent; then, on their yes, without it. On a staged connector it
+   becomes a proposal the user applies with `p202 change apply`.
+
+Two things the autopilot learned bear on Maxx:
+
+- **Late sales.** Maxx counts a visit as a loss when no sale arrives within
+  the experiment's `attribution_window_hours` (168, a week, by default).
+  In `learned.share_of_sales_landed_by_day`, entry a is the share of sales in
+  by a whole days after the click (0 is the same day). Find the first entry
+  at 0.95 or more and suggest a window of (a+1)×24 hours, no more than 168.
+  Where an experiment's window is shorter, say what share of sales lands
+  after it (1 minus the entry its window reaches). With
+  `learned.lag_mostly_prior` true the curve is the generic prior: say so.
+- **Traffic mix.** The autopilot's budget moves change who reaches the page.
+  When it moves the budgets of the sources feeding an experiment, suggest
+  segmenting that experiment by traffic source: an insight that names that
+  split, or `segments: {"type":"auto"}` so Maxx can find one. Maxx promotes a
+  split only when it clears its own bar.
+
+Maxx Starter reads tests and cannot change them. A dry run still works, but
+the real call answers 409 with UPGRADE_REQUIRED or PERMISSION_DENIED. Then
+stop: give the user what would have been sent, to make in Maxx themselves or
+after moving to a plan that writes (Maxx Pro, Scale, Agency or Prosper202
+Pro), and carry on with the rest of the list.
+
+### Pages without Maxx: a rotator
+
+When a Prosper202 rotator splits the pages (`rotator_list`, then
+`rotator_get`: its rules redirect to the two pages with weights):
 
 1. Read the rotator's rules with `rotator_get`.
 2. Change the weights in that one rule (the picked page 100, the other 0, or
@@ -116,8 +177,9 @@ then `rotator_get`: its rules redirect to the two pages with weights):
    them. On any other connector the rotator changes as soon as the call is
    approved: say so before you call.
 
-When no rotator splits the pages, the pick is made in the ads' landing page
-URLs on the ad platform: list it with the other platform moves.
+When neither Maxx nor a rotator splits the pages, the pick is made in the
+ads' landing page URLs on the ad platform: list it with the other platform
+moves.
 
 ## 5. Everything else goes to the user, per platform
 
@@ -139,8 +201,8 @@ disagree.
 ## Rules
 
 - **Read only.** Never change a budget, bid, target or ad on any platform, by
-  any tool. The one Prosper202 write is a rotator's weights, on the user's
-  yes (a proposal on a staged connector).
+  any tool. The only writes are a Maxx experiment or a rotator's weights, on
+  the user's yes (a proposal on a staged connector).
 - **The model's limits.** `from` is last week's spend, not the platform's
   budget; segment moves assume nothing is excluded or bid up now. Ask the user
   when either matters ("Is Elsewhere already excluded?").

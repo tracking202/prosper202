@@ -422,9 +422,13 @@ sales, cost, revenue, bot share), with `where` it is made:
   up now. The rows past the first 15 of a dimension are summed as one row that
   is never moved.
 - **pick_page, split_test**: the source's two landing pages with the most
-  clicks. A pick is a rotator's weights when a Prosper202 rotator splits the
+  clicks. On pages that run Maxx's snippet the test is a Maxx experiment
+  (`p202 maxx experiment`), and Maxx picks the page for each visitor. Without
+  Maxx, a pick is a rotator's weights when a Prosper202 rotator splits the
   pages (`p202 rotator set-rules`, or staged with `p202 --staged`), otherwise
-  the ads' landing pages.
+  the ads' landing pages. `learned.share_of_sales_landed_by_day` says how long
+  a Maxx experiment's `--attribution-window-hours` must be to count most late
+  sales.
 
 The guardrails: at most 2x a source's weekly budget, a paused source restarts
 at $300 a week at most, no budget under $100, and at most 2 exclusions and 2
