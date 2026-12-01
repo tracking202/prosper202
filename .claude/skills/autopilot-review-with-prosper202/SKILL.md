@@ -41,9 +41,9 @@ archive, and nothing else.
 Prosper202's tools (the Tracking202 connector, or `p202 mcp` on the user's
 computer): `whoami`, `autopilot_suggest`, `report_breakdown`,
 `report_timeseries`, `ppc_account_list`, `rotator_get`, and Maxx's
-`maxx_site_list`, `maxx_experiment_list` and the other `maxx_experiment_*`
-tools. Call `whoami` once. If `autopilot_suggest` or the Maxx tools are not
-listed, call `get_more_tools` with the task; if `autopilot_suggest` is still
+`maxx_site_list`, `maxx_experiment_list`, `maxx_experiment_sources` and the
+other `maxx_experiment_*` tools. Call `whoami` once. If `autopilot_suggest`
+or the Maxx tools are not listed, call `get_more_tools` with the task; if `autopilot_suggest` is still
 missing, the install is older than 1.9.81: say so and stop. Without Maxx's
 tools, skip what this skill says about Maxx.
 
@@ -89,11 +89,26 @@ the same window (`time_from` and `time_to` from the answer's `window`):
   added last week has not had its sales lag yet.
 - **Before a cut or a pause, ask Maxx.** When the source's clicks land on a
   page a Maxx experiment covers (its `url_rules`, from `maxx_experiment_get`),
-  read `maxx_experiment_stats` and `maxx_experiment_insights`. Stats are by
-  variant, not by source; an insight can name a split by traffic source. If
-  one variant does far better for this source, or a variant is still
-  learning, the source may need that variant rather than less money: say so
-  and propose promoting the insight's segment instead of cutting.
+  read `maxx_experiment_sources` with the same number of `days` as the
+  window. Each entry of `sources` is one traffic source account (`key` is
+  its `ppc_account_id`, with `account` and `network` names when Maxx has
+  them) with visitors (`imp`), sales (`conv`) and payout micros (`rev`) per
+  section and variant. Find the entry whose `key` is this source's
+  `ppc_account_id`. If one variant does far better for this source, or its
+  counts are still small, the source may need that variant rather than less
+  money: say so and propose splitting the experiment by source (section 4)
+  instead of cutting. Read what it could not count:
+  - `~none` is traffic that reached the page without a Prosper202 rotator
+    click (straight from the ad to the page). Maxx cannot tell its source,
+    so a source sent that way has no entry of its own: say so rather than
+    reading its absence as no visitors.
+  - `~other` holds the accounts past the first 24 seen in a day.
+  - `skipped` lists days left out: `shape` (the sections changed) or
+    `before_sources` (before Maxx counted by source).
+  - `status: unavailable`, or no `maxx_experiment_sources` tool, means Maxx
+    cannot answer by source yet. Fall back to `maxx_experiment_stats` (by
+    variant, not by source) and `maxx_experiment_insights`, whose suggestions
+    can name a split by traffic source.
 - **Sales still to come:** the model counts late sales (`learned`); a source
   whose sales arrive days after the click looks worse in the last week than it
   is. Do not override a move only because the last few days look thin.
@@ -142,18 +157,57 @@ A split test there becomes a Maxx experiment, not rotator weights:
 Two things the autopilot learned bear on Maxx:
 
 - **Late sales.** Maxx counts a visit as a loss when no sale arrives within
-  the experiment's `attribution_window_hours` (168, a week, by default).
-  In `learned.share_of_sales_landed_by_day`, entry a is the share of sales in
+  the experiment's `attribution_window_hours`: 1 to 720 (30 days), 168 (a
+  week) by default, the same for every kind of goal. There is no shorter
+  limit for sales that do not come from Prosper202 conversions. In
+  `learned.share_of_sales_landed_by_day`, entry a is the share of sales in
   by a whole days after the click (0 is the same day). Find the first entry
-  at 0.95 or more and suggest a window of (a+1)×24 hours, no more than 168.
+  at 0.95 or more and suggest a window of (a+1)×24 hours, no more than 720.
   Where an experiment's window is shorter, say what share of sales lands
   after it (1 minus the entry its window reaches). With
   `learned.lag_mostly_prior` true the curve is the generic prior: say so.
+  Only a plan with Maxx's Pro controls sets the window; on any other plan
+  Maxx keeps 168 whatever is sent and does not say so, so read the
+  experiment back with `maxx_experiment_get` after the change and tell the
+  user the window it has.
 - **Traffic mix.** The autopilot's budget moves change who reaches the page.
   When it moves the budgets of the sources feeding an experiment, suggest
-  segmenting that experiment by traffic source: an insight that names that
-  split, or `segments: {"type":"auto"}` so Maxx can find one. Maxx promotes a
-  split only when it clears its own bar.
+  segmenting that experiment by traffic source. Three ways, best first:
+  1. An insight that names that split: send its `segments` with its
+     `warm_from` as `segments_warm_from`, so the split starts from what Maxx
+     already learned.
+  2. A split set up by hand, when the user names the groups: `segments` of
+     type `p202_source`, by account, with each group's accounts named by id,
+     which Maxx reads from the signed rotator click whatever the account is
+     called:
+
+     ```json
+     {"type": "p202_source", "by": "account",
+      "names": ["Meta", "Google", "Everything else"],
+      "rules": {"Meta": ["id:12", "id:14"], "Google": ["id:21"]},
+      "fallback": 2}
+     ```
+
+     `names` are the groups (1 to 8, each up to 40 characters), `rules` maps
+     a group to its accounts (`id:` and the `ppc_account_id`, up to 16 a
+     group), and `fallback` is the index of the group for everything else,
+     including traffic with no rotator click. `"by": "network"` with
+     `id:<ppc_network_id>` groups by ad network instead, but only once Maxx
+     has the install's account names (`maxx_experiment_sources` answers
+     `names_synced: true`), since the click names the account and not its
+     network; by account works without them. A
+     rule value without `id:` matches the account or network name, which
+     breaks when two share a name or one is renamed: prefer ids.
+  3. `segments: {"type":"auto"}` so Maxx can find a split itself.
+
+  Any change to `segments` restarts what the experiment has learned; only an
+  insight's `warm_from` carries it over, so a split by hand starts fresh. Say
+  so before suggesting one. Maxx promotes an automatic split only when it
+  clears its own bar.
+  Only clicks through a Prosper202 rotator carry the account: when the ads
+  link straight to the page, every visitor falls to the fallback group and
+  the split does nothing. Check that the source's ads go through a rotator
+  (`rotator_list`) before suggesting one.
 
 Maxx Starter reads tests and cannot change them. A dry run still works, but
 the real call answers 409 with UPGRADE_REQUIRED or PERMISSION_DENIED. Then
