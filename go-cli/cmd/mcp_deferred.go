@@ -195,7 +195,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: maxxWords("test results", "which variant is winning", "experiment conversion rate", "a/b test results")},
 	{Name: "maxx_experiment_sources", Command: []string{"maxx", "experiment", "sources"}, Title: "A Maxx experiment's results by traffic source", Kind: mcpRead, OpenWorld: true,
 		Args:  []mcpArg{maxxExperimentKeyArg()},
-		Note:  "Visitors, conversions and payout micros by variant for each Prosper202 traffic source account over days (default 30); ~none is traffic with no Prosper202 rotator click.",
+		Note:  "Visitors, conversions and payout micros by variant for each Prosper202 traffic source account over days (default 30). ~none is traffic with no Prosper202 rotator click, ~other the accounts past 24 in a day; skipped lists days left out (shape: other sections; before_sources: before Maxx counted by source).",
 		Words: maxxWords("test results by traffic source", "which variant wins on each traffic source", "experiment results per account", "does the winner differ by traffic source")},
 	{Name: "maxx_experiment_insights", Command: []string{"maxx", "experiment", "insights"}, Title: "Segments worth splitting a Maxx test by", Kind: mcpRead, OpenWorld: true,
 		Args:  []mcpArg{maxxExperimentKeyArg()},
