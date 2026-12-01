@@ -1774,7 +1774,7 @@ p202 ltv products --limit 100
 ```
 
 `--cf key=value` matches a custom field; `--cf key.min=N` and `--cf
-key.max=N` bound a number or date field (at most 3 filters, on summary,
+key.max=N` bound a number or date field, a date as YYYY-MM-DD (at most 3 filters, on summary,
 customers, breakdown and predict). `p202 ltv fields list` shows the keys.
 
 Customer records. A record flag (`--first-name`, `--last-name`, `--email`,

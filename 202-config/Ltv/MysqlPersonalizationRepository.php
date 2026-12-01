@@ -429,7 +429,7 @@ final class MysqlPersonalizationRepository
             $value = match ((string) $row['field_type']) {
                 'number' => $row['value_number'] !== null ? rtrim(rtrim((string) $row['value_number'], '0'), '.') : '',
                 'boolean' => $row['value_number'] !== null ? (((float) $row['value_number']) > 0 ? 'yes' : 'no') : '',
-                'date' => $row['value_date'] !== null ? date('Y-m-d', (int) $row['value_date']) : '',
+                'date' => $row['value_date'] !== null ? CalendarDate::text((int) $row['value_date']) : '',
                 default => trim((string) ($row['value_text'] ?? '')),
             };
             if ($value !== '') {

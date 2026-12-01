@@ -2032,17 +2032,15 @@ class LtvController
             return in_array($normalized, ['1', 'true', 'yes'], true) ? 1.0 : 0.0;
         }
         if ($fieldType === 'date') {
-            if (is_numeric($value)) {
-                return (float) $value;
-            }
-            $parsed = strtotime(trim((string) $value));
-            if ($parsed === false) {
+            // Compared as stored: the date's midnight in UTC (TIME-23).
+            $day = \Prosper202\Ltv\CalendarDate::fromInput($value);
+            if ($day === null) {
                 throw new ValidationException(
-                    'Date filter expects a unix timestamp or a parseable date string',
-                    [$paramKey => 'Invalid date value']
+                    'Date filter expects ' . \Prosper202\Ltv\CalendarDate::EXPECTED,
+                    [$paramKey => 'Expects ' . \Prosper202\Ltv\CalendarDate::EXPECTED]
                 );
             }
-            return (float) $parsed;
+            return (float) $day;
         }
         if (!is_numeric($value)) {
             throw new ValidationException(

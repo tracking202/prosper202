@@ -90,6 +90,7 @@ final class LtvFieldErrorsTest extends TestCase
         ],
         '202-config/Ltv/MysqlSubscriptionRepository.php' => [
             'Subscription upsert did not yield a subscription_id' => 'a write the database did not keep',
+            'Could not advance' => 'a calendar step of a billing_interval the repository checked, which PHP did not take',
         ],
         '202-config/Ltv/MysqlWebhookRepository.php' => [
             'Failed to encode webhook payload for' => 'an event this install built',

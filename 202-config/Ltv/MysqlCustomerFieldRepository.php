@@ -362,17 +362,15 @@ final class MysqlCustomerFieldRepository
                 return [null, in_array($normalized, ['1', 'true', 'yes'], true) ? 1.0 : 0.0, null];
 
             case 'date':
-                if (is_numeric($value)) {
-                    return [null, null, (int) $value];
-                }
-                $parsed = strtotime(trim((string) $value));
-                if ($parsed === false) {
+                // A calendar date, stored as its midnight in UTC (TIME-23).
+                $day = CalendarDate::fromInput($value);
+                if ($day === null) {
                     throw new LtvInputException(
                         "custom_fields.{$fieldKey}",
-                        "Field {$fieldKey} expects a date (unix timestamp or parseable string)"
+                        "Field {$fieldKey} expects " . CalendarDate::EXPECTED
                     );
                 }
-                return [null, null, $parsed];
+                return [null, null, $day];
 
             case 'select':
                 $text = trim((string) $value);

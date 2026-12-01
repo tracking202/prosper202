@@ -290,7 +290,7 @@ $cfValue = static function (array $field) use ($typed, $customer): string {
     }
     return match ((string) $field['field_type']) {
         'boolean' => $value ? '1' : '0',
-        'date' => date('Y-m-d', (int) $value),
+        'date' => \Prosper202\Ltv\CalendarDate::text((int) $value),
         default => (string) $value,
     };
 };

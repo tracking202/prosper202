@@ -19668,7 +19668,7 @@ components:
           created_at: {type: integer, description: "Unix seconds"}
           updated_at: {type: integer, description: "Unix seconds"}
           aliases: {type: array, items: {$ref: '#/components/schemas/LtvCustomerAlias'}}
-          custom_fields: {type: object, additionalProperties: true, description: "Each field's value by its key, in its field's type (a number field's a number, a boolean field's true or false, a date field's unix seconds), or null"}
+          custom_fields: {type: object, additionalProperties: true, description: "Each field's value by its key, in its field's type (a number field's a number, a boolean field's true or false, a date field's date as the unix second of its midnight in UTC), or null"}
           subscriptions: {type: array, items: {$ref: '#/components/schemas/LtvCustomerSubscription'}}
           recent_events: {type: array, items: {$ref: '#/components/schemas/LtvCustomerRevenueEvent'}}
 

@@ -99,6 +99,11 @@ window asked for.
 or `cf.<key>.min=` / `cf.<key>.max=` for a number or date field. A key that
 is not a field is a `422` naming it (`cf.nope`).
 
+A date field holds a calendar date, with no time zone in it: send
+`YYYY-MM-DD` (or the unix second of that date's midnight in UTC, which is how
+it is stored and how `custom_fields` answers it), and filter with the same.
+A time of day sent as a number names no date and is a `422`.
+
 **Lists** take `limit` (1–500, default 50) and `offset`; `GET
 /ltv/customers` also takes `sort` (`total_revenue`, `order_count`,
 `last_activity_time`, `first_seen_time`, `mrr`), `dir` (`ASC`/`DESC`), `q`

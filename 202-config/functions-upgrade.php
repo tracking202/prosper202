@@ -1579,6 +1579,64 @@ if (!function_exists('_upgrade_messaging_times_unix')) {
     }
 }
 
+if (!function_exists('_upgrade_custom_field_dates_canonical')) {
+    /**
+     * Date-typed custom field values as calendar dates, for the 1.9.81 rung
+     * (Prosper202\Ltv\CalendarDate, documentation/invariants/time.md,
+     * TIME-23): each is the unix second of its date's midnight in UTC.
+     *
+     * Before, a value was an instant parsed in whatever zone PHP had, and the
+     * customer page showed it with date() in the account's zone (connect.php
+     * sets it), so the date the operator saw is that one: each value is read
+     * in its account's zone (AccountZone::normalize(), as the pages read it)
+     * and written as that date's UTC midnight. A value already a UTC
+     * midnight is left as it is, so a second run changes nothing. A value
+     * whose date is before 1970 in UTC cannot be stored unsigned and is
+     * reported, not guessed at. Rows are taken by value_id, and each leaves
+     * the selection or is passed by the cursor (CLAUDE.md #37).
+     */
+    function _upgrade_custom_field_dates_canonical(): bool
+    {
+        $after = 0;
+        while (true) {
+            $read = _upgrade_query('SELECT v.value_id, v.value_date, u.user_timezone'
+                . ' FROM 202_customer_field_values v LEFT JOIN 202_users u ON u.user_id = v.user_id'
+                . ' WHERE v.value_date IS NOT NULL AND v.value_date MOD 86400 <> 0 AND v.value_id > ' . $after
+                . ' ORDER BY v.value_id LIMIT 500');
+            if (!$read instanceof \mysqli_result) {
+                _upgrade_note('could not read the date custom field values to convert; the step will retry.');
+
+                return false;
+            }
+            $rows = $read->fetch_all(MYSQLI_ASSOC);
+            $read->free();
+            if ($rows === []) {
+                return true;
+            }
+            foreach ($rows as $row) {
+                $id = (int) $row['value_id'];
+                $after = $id;
+                $stored = (int) $row['value_date'];
+                $zone = new \DateTimeZone(\Prosper202\Report\AccountZone::normalize(
+                    $row['user_timezone'] !== null ? (string) $row['user_timezone'] : null
+                ));
+                $date = (new \DateTimeImmutable('@' . $stored))->setTimezone($zone)->format('Y-m-d');
+                $day = \Prosper202\Ltv\CalendarDate::ofDay($date);
+                if ($day < 0) {
+                    _upgrade_note("202_customer_field_values $id holds $stored, the date $date, before 1970; left as it is.");
+                    continue;
+                }
+                if (_upgrade_query("UPDATE 202_customer_field_values SET value_date = $day"
+                    . " WHERE value_id = $id AND value_date = $stored") === false) {
+                    _upgrade_note("failed to convert 202_customer_field_values $id to its date; the step will retry.");
+
+                    return false;
+                }
+            }
+        }
+    }
+}
+
 if (!function_exists('_upgrade_measurement_tables')) {
     /**
      * Create the measurement tables — the app registry and the Apple
@@ -5958,7 +6016,9 @@ class UPGRADE
             // The messaging tables' TIMESTAMP columns as unix seconds, each
             // value the same instant (TIME-21).
             $messaging_ok = _upgrade_messaging_times_unix();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $wide_ok && $messaging_ok;
+            // Date custom fields as the dates the pages showed (TIME-23).
+            $dates_ok = _upgrade_custom_field_dates_canonical();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $wide_ok && $messaging_ok && $dates_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -6003,8 +6063,8 @@ class UPGRADE
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
                     . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
-                    . ' each account could credit not granted, or a unix-time column not widened or converted; leaving version'
-                    . ' at 1.9.80 so the next run retries.');
+                    . ' each account could credit not granted, a unix-time column not widened or converted, or a date'
+                    . ' custom field not converted; leaving version at 1.9.80 so the next run retries.');
             }
         }
 

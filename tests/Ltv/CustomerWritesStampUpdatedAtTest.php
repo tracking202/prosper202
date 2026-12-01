@@ -41,6 +41,8 @@ final class CustomerWritesStampUpdatedAtTest extends TestCase
         '202-config/Crud/MysqlCrudRepository.php' => [2, 'its TableConfig (testTheGenericWritersWriteNoCustomerRow)'],
         '202-config/Ltv/MysqlCustomerCrmRepository.php' => [1, 'merge() repoints customer_id in the tables it'
             . ' lists by name, which 202_customers is not one of'],
+        '202-config/functions-upgrade.php' => [1, '_upgrade_messaging_times_unix() copies a time column in the'
+            . ' three messaging tables it lists by name'],
         'api/v3/Controller.php' => [3, 'each CRUD controller\'s tableName() (testTheGenericWritersWriteNoCustomerRow)'],
     ];
 
