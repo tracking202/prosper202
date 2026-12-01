@@ -17,7 +17,10 @@ use Prosper202\Database\Connection;
  * 200. Each write here gives such an account the installer's default chart
  * with the change applied.
  *
- * Every write throws on failure (Connection).
+ * Every write throws on failure (Connection). A write asks whether the row
+ * exists and then inserts it, with no key to keep a second row out, so it
+ * does both holding the account's 202_users row: two first writes at once
+ * made two rows, and the readers' LIMIT 1 read either.
  */
 final class OverviewChart
 {
@@ -51,13 +54,15 @@ final class OverviewChart
         if (!in_array($range, self::RANGES, true)) {
             throw new \InvalidArgumentException('chart_time_range must be one of: ' . implode(', ', self::RANGES));
         }
-        if (self::hasRow($conn, $userId)) {
-            $stmt = $conn->prepareWrite('UPDATE `202_charts` SET `chart_time_range` = ? WHERE `user_id` = ?');
-            $conn->bind($stmt, 'si', [$range, $userId]);
-            $conn->executeUpdate($stmt);
-            return;
-        }
-        self::insert($conn, $userId, self::DEFAULT_LINES, $range);
+        self::holdingTheAccount($conn, $userId, static function () use ($conn, $userId, $range): void {
+            if (self::hasRow($conn, $userId)) {
+                $stmt = $conn->prepareWrite('UPDATE `202_charts` SET `chart_time_range` = ? WHERE `user_id` = ?');
+                $conn->bind($stmt, 'si', [$range, $userId]);
+                $conn->executeUpdate($stmt);
+                return;
+            }
+            self::insert($conn, $userId, self::DEFAULT_LINES, $range);
+        });
     }
 
     /**
@@ -65,13 +70,32 @@ final class OverviewChart
      */
     public static function saveLines(Connection $conn, int $userId, array $lines): void
     {
-        if (self::hasRow($conn, $userId)) {
-            $stmt = $conn->prepareWrite('UPDATE `202_charts` SET `data` = ? WHERE `user_id` = ?');
-            $conn->bind($stmt, 'si', [serialize($lines), $userId]);
-            $conn->executeUpdate($stmt);
-            return;
-        }
-        self::insert($conn, $userId, $lines, 'days');
+        self::holdingTheAccount($conn, $userId, static function () use ($conn, $userId, $lines): void {
+            if (self::hasRow($conn, $userId)) {
+                $stmt = $conn->prepareWrite('UPDATE `202_charts` SET `data` = ? WHERE `user_id` = ?');
+                $conn->bind($stmt, 'si', [serialize($lines), $userId]);
+                $conn->executeUpdate($stmt);
+                return;
+            }
+            self::insert($conn, $userId, $lines, 'days');
+        });
+    }
+
+    /**
+     * Run $write holding the account's 202_users row, in the caller's
+     * transaction or one of its own.
+     *
+     * @param callable(): void $write
+     */
+    private static function holdingTheAccount(Connection $conn, int $userId, callable $write): void
+    {
+        $locked = static function () use ($conn, $userId, $write): void {
+            $lock = $conn->prepareWrite('SELECT user_id FROM 202_users WHERE user_id = ? FOR UPDATE');
+            $conn->bind($lock, 'i', [$userId]);
+            $conn->fetchOne($lock);
+            $write();
+        };
+        $conn->inTransaction() ? $conn->joinTransaction($locked) : $conn->transaction($locked);
     }
 
     /**
@@ -112,7 +136,8 @@ final class OverviewChart
 
     private static function hasRow(Connection $conn, int $userId): bool
     {
-        $stmt = $conn->prepareWrite('SELECT 1 FROM `202_charts` WHERE `user_id` = ? LIMIT 1');
+        // A locking read: a snapshot the caller's transaction took earlier does not hide a row.
+        $stmt = $conn->prepareWrite('SELECT 1 FROM `202_charts` WHERE `user_id` = ? LIMIT 1 FOR UPDATE');
         $conn->bind($stmt, 'i', [$userId]);
 
         return $conn->fetchOne($stmt) !== null;
