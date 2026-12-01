@@ -239,6 +239,9 @@ var searchTasks = []searchTask{
 	// Account menu
 	{Run: "p202 user prefs update", Pages: []string{"Personal Settings"},
 		Phrases: []string{"my preferences", "report defaults", "privacy setting", "same ip fallback"}},
+	{Run: "p202 user prefs update --user-pref-consent-banner 1",
+		Phrases: []string{"consent banner", "cookie banner", "visitor consent", "ask visitors before tracking", "gdpr consent",
+			"privacy policy link", "consent tool", "tcf consent", "google consent mode"}},
 	{Run: "p202 click-filter get",
 		Phrases: []string{"why are clicks filtered", "click filtering settings", "repeat visit window"}},
 	{Run: "p202 click-filter list add",

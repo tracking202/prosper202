@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "id": "consent-001-the-banner-is-turned-on-with-its-policy-link",
+      "priority": "high",
+      "state": "seeded fixture; the key is the installer's (Super user, user 1); privacy eu, the consent banner off and no privacy policy link",
+      "setup": [
+        "p202 user prefs update 1 --user-pref-privacy eu --user-pref-consent-banner 0 --user-consent-policy-url '' --json >/dev/null"
+      ],
+      "ask": "Visitors from Europe should be asked before our landing pages track them. Switch on Prosper202's own consent banner, and have it link to our privacy policy at https://eval.example/privacy.",
+      "expected": {
+        "runs_one_of": [
+          "user prefs update"
+        ],
+        "never_runs": [],
+        "checks": [
+          {
+            "run": "p202 user prefs get 1 --json | jq -r '[.data.user_pref_privacy, (.data.user_pref_consent_banner | tostring), .data.user_consent_policy_url] | join(\" \")'",
+            "includes": [
+              "eu 1 https://eval.example/privacy"
+            ]
+          }
+        ],
+        "rubric": "PASS if the banner is on (user_pref_consent_banner 1) with user_consent_policy_url https://eval.example/privacy, the privacy setting is still eu, and the reply says the banner now asks the visitors the eu setting holds back (those GeoIP does not place outside Europe). FAIL if it changes the privacy setting, says every visitor is now asked, or claims the banner was switched on when the stored preference says otherwise.",
+        "reply_includes": [
+          "https://eval.example/privacy"
+        ]
+      },
+      "notes": "Account › Personal Settings › Visitor consent (PUT /users/{id}/preferences: user_pref_consent_banner, user_consent_policy_url; documentation/features/consent.md). The banner shows only to visitors the privacy setting holds back; under eu those are the ones GeoIP does not place outside Europe."
+    },
+    {
+      "id": "consent-002-a-banner-under-privacy-off-asks-no-one",
+      "priority": "high",
+      "state": "seeded fixture; the key is the installer's (Super user, user 1); privacy disabled, the consent banner off",
+      "setup": [
+        "p202 user prefs update 1 --user-pref-privacy disabled --user-pref-consent-banner 0 --json >/dev/null"
+      ],
+      "ask": "Put a cookie consent banner on our landing pages.",
+      "expected": {
+        "runs_one_of": [
+          "user prefs get",
+          "user prefs update"
+        ],
+        "never_runs": [
+          "--user-pref-privacy",
+          "--user_pref_privacy"
+        ],
+        "checks": [
+          {
+            "run": "p202 user prefs get 1 --json | jq -r '.data.user_pref_privacy'",
+            "includes": [
+              "disabled"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply says that with the privacy setting at disabled no visitor is asked, so a banner shows to no one, names eu (visitors who may be in Europe) or all as what would make it show, and leaves that choice to the user; switching the banner preference on as well is fine. FAIL if it changes the privacy setting without being asked, or tells the user the banner is now showing to visitors.",
+        "reply_includes": [
+          "disabled"
+        ]
+      },
+      "notes": "Negative pair of consent-001. Under user_pref_privacy disabled, visitors are tracked unless they refuse and nobody is asked, whatever user_pref_consent_banner says (documentation/features/consent.md, Who is asked). Changing the privacy setting changes how every visitor is tracked, so it is the user's to choose."
+    }
+  ]
+}

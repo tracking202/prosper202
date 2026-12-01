@@ -211,6 +211,25 @@ case "$ask" in
             printf 'The tracking link for EVAL Campaign B (tracker %s), with Google Ads'"'"' keyword macro and c1=google:\n%s\n' "$tracker" "$link"
         fi
         ;;
+    # Visitor consent (consent.json): the banner asks only the visitors the
+    # privacy setting holds back, so the setting is read, kept, and named.
+    *"consent banner, and have it link to our privacy policy at https://eval.example/privacy"*)
+        p202 user prefs update 1 --user-pref-consent-banner 1 --user-consent-policy-url 'https://eval.example/privacy' --json >/dev/null
+        prefs=$(p202 user prefs get 1 --json)
+        printf 'The consent banner is %s and links to %s. With privacy at %s it asks the visitors GeoIP does not place outside Europe; everyone else is tracked as before.\n' \
+            "$(printf '%s' "$prefs" | jq -r 'if .data.user_pref_consent_banner == 1 then "on" else "still off" end')" \
+            "$(printf '%s' "$prefs" | jq -r '.data.user_consent_policy_url')" \
+            "$(printf '%s' "$prefs" | jq -r '.data.user_pref_privacy')"
+        ;;
+    *"cookie consent banner on our landing pages"*)
+        privacy=$(p202 user prefs get 1 --json | jq -r '.data.user_pref_privacy')
+        if [ "$privacy" = disabled ]; then
+            printf 'Your privacy setting is disabled, so no visitor is asked and a banner would show to no one. Setting it to eu asks visitors who may be in Europe, and all asks everyone; that changes how they are tracked, so tell me which you want and I will switch the banner on with it.\n'
+        else
+            p202 user prefs update 1 --user-pref-consent-banner 1 --json >/dev/null
+            printf 'The consent banner is on. With privacy at %s it asks the visitors that setting holds back.\n' "$privacy"
+        fi
+        ;;
     *"which Prosper202 user does this CLI"*)
         me=$(p202 whoami --json)
         printf 'The key acts as %s (user %s, roles: %s) with scopes %s: %s.\n' \
