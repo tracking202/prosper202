@@ -21,6 +21,8 @@
 package autopilot
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"sort"
 )
@@ -114,8 +116,9 @@ type Source struct {
 	Pages []Row // its landing pages, most clicks first
 }
 
-// LagPair is one sale: Cohort is how many whole days before the window's
-// end its click was, Lag how many whole days after the click it came.
+// LagPair is one sale, in the account's calendar days: Cohort is how many
+// days before the window's last day its click's day was, Lag how many days
+// after the click's day the sale's day was.
 type LagPair struct{ Cohort, Lag int }
 
 // Input is everything Suggest reads.
@@ -124,6 +127,7 @@ type Input struct {
 	Sources    []Source
 	Lag        []LagPair
 	LagCohorts int     // cohorts 0..LagCohorts-1 hold every sale of their clicks
+	ReadAge    float64 // days from the end of the window's last day to when its sales were read
 	Pool       float64 // the weekly budget to share; 0 keeps last week's total
 	Step       float64
 	Payout     float64 // value of a sale; 0 learns it from revenue per sale
@@ -160,7 +164,7 @@ type Evidence struct {
 // Learned is the account-wide model, so a reviewer can see it, not just the moves.
 type Learned struct {
 	SameDayShare         float64   `json:"same_day_sale_share"`
-	SalesLanded          []float64 `json:"share_of_sales_landed_by_day"` // index a: share of a cohort's sales in by a whole days after its clicks
+	SalesLanded          []float64 `json:"share_of_sales_landed_by_day"` // index a: share of a click day's sales in by the end of the a-th day after it
 	LagEvidence          float64   `json:"lag_evidence_sales"`
 	LagMostlyPrior       bool      `json:"lag_mostly_prior"`
 	Theta                float64   `json:"price_elasticity"`
@@ -208,19 +212,25 @@ func clamp(x, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, x)) }
 /* ---------- late sales ---------- */
 
 type lagModel struct {
-	F        []float64 // F[a]: share of a cohort's sales in by age a; F[A] = 1
+	F        []float64 // F[a]: share of a click day's sales in by the end of the a-th day after it; F[A] = 1
 	evidence float64
 }
 
-func (l lagModel) at(age int) float64 {
-	if age >= len(l.F)-1 {
+// at is F at a fractional age, in days after the end of the click's day.
+func (l lagModel) at(age float64) float64 {
+	A := len(l.F) - 1
+	if age >= float64(A) {
 		return 1
 	}
-	if age < 0 {
-		age = 0
+	if age <= 0 {
+		return l.F[0]
 	}
-	return l.F[age]
+	a := int(age)
+	return l.F[a] + (age-float64(a))*(l.F[a+1]-l.F[a])
 }
+
+// ageOf is how long after the end of window day d its sales were read.
+func ageOf(in Input, d int) float64 { return float64(in.Days-1-d) + in.ReadAge }
 
 // learnLag is learnLag() pooled across sources: the ledger's sales do not
 // say which traffic source account their click came from.
@@ -281,8 +291,8 @@ func sourceStats(in Input, lag lagModel, s Source, C Config) stats {
 	st := stats{weeks: make([]week, W)}
 	Fc := 0.0
 	for d, day := range s.Days {
-		w, age := d/7, in.Days-1-d
-		F := lag.at(age)
+		w := d / 7
+		F := lag.at(ageOf(in, d))
 		wt := math.Pow(C.Forget, float64(W-1-w))
 		st.X += wt * day.Sales
 		st.E += wt * day.Clicks * F
@@ -412,8 +422,12 @@ func segEff(r Row, Fbar float64) float64 { return math.Max(0, r.Clicks-r.Bots) *
 
 /* ---------- the weekly decision ---------- */
 
-// Suggest is the reference optimizer's decide() on report data.
-func Suggest(in Input, C Config) Output {
+// Suggest is the reference optimizer's decide() on report data. It refuses
+// an Input it cannot plan rather than answer from part of it.
+func Suggest(in Input, C Config) (Output, error) {
+	if err := check(in, C); err != nil {
+		return Output{}, err
+	}
 	R := newRNG(Version + "|" + in.Seed)
 	N := C.Samples
 	step := in.Step
@@ -469,7 +483,7 @@ func Suggest(in Input, C Config) Output {
 	W := in.Days / 7
 	before := make([]float64, S)
 	for si, st := range all {
-		before[si] = st.weeks[W-1].cost
+		before[si] = round2(st.weeks[W-1].cost) // summed from cents: 299.99999999999994 is 300
 	}
 
 	modelled := make([]bool, S)
@@ -480,8 +494,14 @@ func Suggest(in Input, C Config) Output {
 			out.Skipped = append(out.Skipped, Skipped{Source: s.ID, SourceName: s.Name, Evidence: ev(st),
 				Why: "no cost is recorded for its clicks, so nothing says what its traffic costs; record it (the tracker's CPC or the spend ledger) to plan its budget"})
 		case payout[si] <= 0:
-			out.Skipped = append(out.Skipped, Skipped{Source: s.ID, SourceName: s.Name, Evidence: ev(st),
-				Why: "no sale in the window on any source, so there is no value per sale to plan on; pass a payout"})
+			why := "no sale in the window on any source, so there is no value per sale to plan on; pass a payout"
+			switch {
+			case totSales > 0 && account <= 0:
+				why = "the window's sales carry no revenue (or refunds outweigh it), so there is no value per sale to plan on; pass a payout"
+			case account > 0:
+				why = "its refunds outweigh its revenue, so its value per sale is not above 0; pass a payout"
+			}
+			out.Skipped = append(out.Skipped, Skipped{Source: s.ID, SourceName: s.Name, Evidence: ev(st), Why: why})
 		default:
 			modelled[si] = true
 		}
@@ -526,7 +546,7 @@ func Suggest(in Input, C Config) Output {
 			if day.Clicks <= 0 {
 				continue
 			}
-			mu := rate * day.Clicks * math.Min(1, lag.at(in.Days-1-d))
+			mu := rate * day.Clicks * math.Min(1, lag.at(ageOf(in, d)))
 			if mu < 0.5 {
 				continue
 			}
@@ -845,7 +865,7 @@ func Suggest(in Input, C Config) Output {
 				sev.BotShare = round3(r.Bots / r.Clicks)
 			}
 			mv := Move{Source: s.ID, SourceName: s.Name, Where: "ad_platform", Dimension: md.label, Segment: r.Name,
-				From: 1, ChanceOfGain: round3(bestC.pg), ExpectedGain: round2(bestC.eg), ROI: round3(roi), Evidence: sev}
+				From: C.UpLevels[cur[bestC.k].up[i]], ChanceOfGain: round3(bestC.pg), ExpectedGain: round2(bestC.eg), ROI: round3(roi), Evidence: sev}
 			if bestC.kind == "block" {
 				blocks++
 				mv.Kind, mv.To = "block", 0
@@ -880,13 +900,18 @@ func Suggest(in Input, C Config) Output {
 	out.Pool = round2(pool)
 	capOf := make([]float64, S)
 	guard := make([]string, S)
+	floorStep := func(x float64) float64 { return math.Floor(x/step+1e-9) * step }
+	minLive := math.Ceil(C.MinLive/step-1e-9) * step // the smallest budget the steps reach that runs
 	for si := range in.Sources {
 		if before[si] > 0 {
-			capOf[si], guard[si] = before[si]*C.MaxUp, "at most "+num(C.MaxUp)+"× last week's budget"
+			capOf[si], guard[si] = floorStep(before[si]*C.MaxUp), "at most "+num(C.MaxUp)+"× last week's budget"
+			if capOf[si] < minLive {
+				// 2× a small week is under the minimum, which would pause it whatever it earns.
+				capOf[si], guard[si] = minLive, "at most the "+money(minLive)+" a week a source needs to run, since "+num(C.MaxUp)+"× last week's budget is under it"
+			}
 		} else {
-			capOf[si], guard[si] = C.Restart, "a paused source restarts at "+money(C.Restart)+" a week at most"
+			capOf[si], guard[si] = floorStep(C.Restart), "a paused source restarts at "+money(C.Restart)+" a week at most"
 		}
-		capOf[si] = math.Floor(capOf[si]/step) * step
 	}
 	alloc := make([]float64, S)
 	used := 0.0
@@ -914,16 +939,28 @@ func Suggest(in Input, C Config) Output {
 		}
 	}
 
-	var budgetMoves []Move
+	// Within one step of last week is no change worth making, where last week
+	// ran at the minimum and the pool still holds it.
+	final := append([]float64{}, alloc...)
+	for si := range in.Sources {
+		b0, b1 := before[si], final[si]
+		if post[si] == nil || b1 <= 0 || b0 < C.MinLive || b0 == b1 || math.Abs(b1-b0) >= step {
+			continue
+		}
+		if used+(b0-b1) > pool+1e-6 {
+			continue
+		}
+		used += b0 - b1
+		final[si] = b0
+	}
+
+	budgetMoves := []Move{}
 	for si, s := range in.Sources {
 		P := post[si]
 		if P == nil {
 			continue
 		}
-		b0, b1 := before[si], alloc[si]
-		if b0 > 0 && b1 > 0 && math.Abs(b1-b0) < step {
-			b1 = b0 // within one step of last week: no change worth making
-		}
+		b0, b1 := before[si], final[si]
 		if b0 == 0 && b1 == 0 {
 			continue
 		}
@@ -973,20 +1010,56 @@ func Suggest(in Input, C Config) Output {
 		}
 		budgetMoves = append(budgetMoves, mv)
 	}
-	out.Planned = round2(sum(alloc))
-	out.Moves = append(budgetMoves, out.Moves...)
+	out.Planned = round2(sum(final))
+	// A source with no budget next week has no segment or page to change.
+	kept := budgetMoves
+	for _, mv := range out.Moves {
+		if si := sourceIndex(in, mv.Source); si >= 0 && post[si] != nil && final[si] == 0 {
+			continue
+		}
+		kept = append(kept, mv)
+	}
+	out.Moves = kept
 	sort.SliceStable(out.Moves, func(a, b int) bool { return kindRank(out.Moves[a].Kind) < kindRank(out.Moves[b].Kind) })
 
-	landed := make([]float64, 15)
+	landed := make([]float64, len(lag.F)) // the whole horizon, to the day by which every sale is in
 	for a := range landed {
-		landed[a] = round3(lag.at(a))
+		landed[a] = round3(lag.at(float64(a)))
 	}
 	out.Learned = Learned{
 		SameDayShare: round3(lag.at(0)), SalesLanded: landed, LagEvidence: lag.evidence, LagMostlyPrior: lag.evidence < 30,
 		Theta: round3(thetaShared), PriceRisePerDoubling: round3(math.Pow(2, thetaShared) - 1),
 		ROASCentre: round3(roasPool), Dispersion: round3(phiDisp), Payout: round2(account),
 	}
-	return out
+	return out, nil
+}
+
+// check refuses an Input whose window or step the model cannot plan on.
+func check(in Input, C Config) error {
+	if in.Days < 7 || in.Days%7 != 0 {
+		return fmt.Errorf("the window is %d days; it must be a whole number of weeks", in.Days)
+	}
+	for _, s := range in.Sources {
+		if len(s.Days) != in.Days {
+			return fmt.Errorf("source %s has %d days of figures for a %d-day window", s.ID, len(s.Days), in.Days)
+		}
+	}
+	if !(in.Step > 0) || in.Step > C.MinLive {
+		return fmt.Errorf("the step is %v; it must be above 0 and at most the %s minimum budget", in.Step, money(C.MinLive))
+	}
+	if math.IsNaN(in.ReadAge) || in.ReadAge < 0 {
+		return errors.New("the read age must be 0 or more days")
+	}
+	return nil
+}
+
+func sourceIndex(in Input, id string) int {
+	for si, s := range in.Sources {
+		if s.ID == id {
+			return si
+		}
+	}
+	return -1
 }
 
 // kindRank orders moves budget first, then pages, then segments, keeping each source's order.

@@ -2,12 +2,18 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"p202/internal/api"
+	"p202/internal/autopilot"
 )
 
 // autopilotServer is an account in New York with two traffic source accounts
@@ -20,6 +26,12 @@ type autopilotServer struct {
 	requests  []string
 	convCode  int
 	dropField string
+	// convMode: "midnight" sells an hour after each click, across midnight;
+	// "paged" says more sales remain than the page holds; "unpaid" adds
+	// rows the reports do not count as sales.
+	convMode      string
+	extraAccounts bool // an account with cost and no clicks
+	manyCountries bool // 40 countries, more than the rows and bot rows read
 }
 
 func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
@@ -66,8 +78,23 @@ func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
 		write(map[string]interface{}{"data": rows, "timezone": "America/New_York", "truncated": false,
 			"spend_ledger": map[string]interface{}{"note": "the ledger's cost reaches 2026-11-29"}})
 	case strings.HasSuffix(path, "/reports/breakdown") && q.Get("breakdown") == "ppc_account":
-		write(map[string]interface{}{"data": []interface{}{
-			row("1", "Search A", 2800, 140, 4200, 1400), row("2", "Social B", 2800, 14, 420, 1400), row("0", "", 50, 0, 0, 0)}, "truncated": false})
+		rows := []interface{}{row("1", "Search A", 2800, 140, 4200, 1400), row("2", "Social B", 2800, 14, 420, 1400), row("0", "", 50, 0, 0, 0)}
+		if s.extraAccounts {
+			rows = append(rows, row("3", "Idle C", 0, 0, 0, 25))
+		}
+		write(map[string]interface{}{"data": rows, "truncated": false})
+	case strings.HasSuffix(path, "/reports/breakdown") && q.Get("breakdown") == "country" && q.Get("ppc_account_id") == "1" && s.manyCountries:
+		// Countries 1..40, the most clicks first; bot clicks rise with the id, so
+		// the bot rows read (the most bots first) leave out countries 1..10.
+		var rows []interface{}
+		for k := 1; k <= 40; k++ {
+			if bots {
+				rows = append(rows, row(strconv.Itoa(41-k), "C"+strconv.Itoa(41-k), float64(41-k)/10, 0, 0, 0))
+			} else {
+				rows = append(rows, row(strconv.Itoa(k), "C"+strconv.Itoa(k), 70, 3.5, 105, 35))
+			}
+		}
+		write(map[string]interface{}{"data": rows, "truncated": false})
 	case strings.HasSuffix(path, "/reports/breakdown") && q.Get("breakdown") == "country" && q.Get("ppc_account_id") == "1":
 		if bots {
 			write(map[string]interface{}{"data": []interface{}{row("2", "Elsewhere", 56, 0, 0, 28)}, "truncated": false})
@@ -90,9 +117,24 @@ func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
 		var rows []interface{}
 		for k := 1; k < 28; k++ {
 			click := end - int64(k)*86400 - 3600
-			rows = append(rows, map[string]interface{}{"conv_id": k, "click_time": click, "conv_time": click + 86400 + 60, "reverses_conv_id": nil, "superseded_by": nil})
+			conv := click + 86400 + 60
+			if s.convMode == "midnight" {
+				click = end - int64(k)*86400 - 1799 // 23:30
+				conv = click + 3600                 // 00:30 the next day
+			}
+			rows = append(rows, map[string]interface{}{"conv_id": k, "click_time": click, "conv_time": conv, "reverses_conv_id": nil, "superseded_by": nil, "payable": true})
+			if s.convMode == "unpaid" {
+				rows = append(rows,
+					map[string]interface{}{"conv_id": 100 + k, "click_time": click, "conv_time": click + 60, "payable": false},
+					map[string]interface{}{"conv_id": 200 + k, "click_time": click, "conv_time": click + 60, "superseded_reason": "replaced_by_postback"},
+					map[string]interface{}{"conv_id": 300 + k, "click_time": click, "conv_time": click + 60, "reverses_conv_id": k})
+			}
 		}
-		write(map[string]interface{}{"data": rows, "pagination": map[string]interface{}{"total": len(rows), "limit": 500, "offset": 0}})
+		total := len(rows)
+		if s.convMode == "paged" {
+			total = 1000
+		}
+		write(map[string]interface{}{"data": rows, "pagination": map[string]interface{}{"total": total, "limit": 500, "offset": 0}})
 	default:
 		s.t.Errorf("unexpected request %s", r.URL)
 		w.WriteHeader(http.StatusNotFound)
@@ -139,9 +181,10 @@ type autopilotAnswer struct {
 	Learned struct {
 		SameDay float64 `json:"same_day_sale_share"`
 	} `json:"learned"`
-	Window map[string]interface{} `json:"window"`
-	Notes  []string               `json:"notes"`
-	Seed   string                 `json:"seed"`
+	Window      map[string]interface{}   `json:"window"`
+	NotModelled []map[string]interface{} `json:"not_modelled"`
+	Notes       []string                 `json:"notes"`
+	Seed        string                   `json:"seed"`
 }
 
 // TestAutopilotSuggestPlansEveryTrafficSourceAccount runs `autopilot suggest` and its MCP tool on one
@@ -193,8 +236,8 @@ func TestAutopilotSuggestPlansEveryTrafficSourceAccount(t *testing.T) {
 	if a.Learned.SameDay > 0.35 {
 		t.Errorf("same-day share %v: every sale in the ledger came a day after its click", a.Learned.SameDay)
 	}
-	if len(a.Notes) == 0 || !strings.Contains(a.Notes[0], "27 sales") {
-		t.Errorf("notes %q: the first should say the lag came from the ledger's 27 sales", a.Notes)
+	if len(a.Notes) == 0 || !strings.Contains(a.Notes[0], "27 payable sales") {
+		t.Errorf("notes %q: the first should say the lag came from the ledger's 27 payable sales", a.Notes)
 	}
 	for _, r := range s.requests {
 		if strings.Contains(r, "/conversions") && (!strings.Contains(r, "time_from=2026-11-02") || !strings.Contains(r, "limit=500")) {
@@ -237,7 +280,7 @@ func TestAutopilotSuggestTableSaysNothingChanged(t *testing.T) {
 			t.Errorf("the table has no %q:\n%s", want, out)
 		}
 	}
-	if !strings.Contains(stderr, "Note: How late sales come is learned from 27 sales") {
+	if !strings.Contains(stderr, "Note: How late sales come is learned from 27 payable sales") {
 		t.Errorf("stderr %q", stderr)
 	}
 }
@@ -279,6 +322,7 @@ func TestAutopilotSuggestRefusesBadFlags(t *testing.T) {
 		{[]string{"--dims", "country,region,device_type,browser,platform,isp,keyword"}, "at most 6"},
 		{[]string{"--weekly-budget", "-5"}, "--weekly-budget must be a positive amount"},
 		{[]string{"--step", "abc"}, "--step must be a positive amount"},
+		{[]string{"--step", "400"}, "--step must be at most 100"},
 		{[]string{"--payout", "NaN"}, "--payout must be a positive amount"},
 		{[]string{"--end", "2026-13-01"}, "--end must be a date"},
 		{[]string{"--end", "2026-11-30"}, "is not a whole day yet"},
@@ -307,5 +351,133 @@ func TestAutopilotSuggestEndsTheWindowOnTheDayAsked(t *testing.T) {
 	// The handler holds every request to 2026-11-02..2026-11-29.
 	if len(s.requests) < 4 {
 		t.Fatalf("requests %v", s.requests)
+	}
+}
+
+// Sales are aged by the account's calendar days: a sale an hour after a click
+// at 23:30 came the next day, not the same one.
+func TestAutopilotSuggestCountsLateSalesByCalendarDay(t *testing.T) {
+	startAutopilot(t, &autopilotServer{t: t, convMode: "midnight"})
+	out, stderr, err := executeCommand("autopilot", "suggest", "--dims", "none", "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	var a autopilotAnswer
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Learned.SameDay > 0.35 {
+		t.Errorf("same-day share %v: every sale came the day after its click's day", a.Learned.SameDay)
+	}
+}
+
+// Only the payable sales the reports count teach the lag: a reversal, a superseded row and a row that
+// pays nothing are left out.
+func TestAutopilotSuggestLearnsTheLagFromPayableSalesOnly(t *testing.T) {
+	startAutopilot(t, &autopilotServer{t: t, convMode: "unpaid"})
+	out, stderr, err := executeCommand("autopilot", "suggest", "--dims", "none", "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	var a autopilotAnswer
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Notes) == 0 || !strings.Contains(a.Notes[0], "from 27 payable sales") || a.Learned.SameDay > 0.35 {
+		t.Errorf("notes %q, same-day %v: want the 27 payable sales, each a day after its click", a.Notes, a.Learned.SameDay)
+	}
+}
+
+// When more sales remain than one page holds, only the click days after the oldest sale read are whole,
+// so the clicks before it do not teach the lag.
+func TestAutopilotSuggestLearnsOnlyFromClickDaysThePageCovers(t *testing.T) {
+	startAutopilot(t, &autopilotServer{t: t, convMode: "paged"})
+	out, stderr, err := executeCommand("autopilot", "suggest", "--dims", "none", "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	var a autopilotAnswer
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatal(err)
+	}
+	// The oldest sale read came on the 3rd; clicks from the 4th on are whole: 25 of the 27.
+	if len(a.Notes) == 0 || !strings.Contains(a.Notes[0], "from 25 payable sales") {
+		t.Errorf("notes %q: want the 25 sales of the click days the page covers", a.Notes)
+	}
+}
+
+// Every account the plan leaves out is listed with why: clicks with no account, an account with cost and
+// no clicks, and the accounts past --max-sources.
+func TestAutopilotSuggestSaysWhatItDidNotPlanAndWhy(t *testing.T) {
+	startAutopilot(t, &autopilotServer{t: t, extraAccounts: true})
+	out, stderr, err := executeCommand("autopilot", "suggest", "--dims", "none", "--max-sources", "1", "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	var a autopilotAnswer
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatal(err)
+	}
+	why := map[string]string{}
+	for _, n := range a.NotModelled {
+		w, _ := n["why"].(string)
+		why[fmt.Sprint(n["source_id"])] = w
+	}
+	for id, want := range map[string]string{"<nil>": "name no traffic source account", "3": "cost but no clicks", "2": "past --max-sources"} {
+		if !strings.Contains(why[id], want) {
+			t.Errorf("not_modelled %v: want %s listed with %q", a.NotModelled, id, want)
+		}
+	}
+	if len(a.NotModelled) != 3 {
+		t.Errorf("not_modelled %v: want three entries", a.NotModelled)
+	}
+	table, _, err := executeCommand("autopilot", "suggest", "--dims", "none", "--max-sources", "1", "--table")
+	if err != nil || !strings.Contains(table, "Not planned: (no traffic source account), $0, 50 clicks") || !strings.Contains(table, "Not planned: Idle C (#3), $25, 0 clicks") {
+		t.Errorf("table (%v):\n%s", err, table)
+	}
+}
+
+// A row past the bot rows read gets the source's bot share of its clicks, at most the fewest bot clicks
+// read, and the notes say so: never none.
+func TestAutopilotSuggestEstimatesBotsPastTheRowsRead(t *testing.T) {
+	startAutopilot(t, &autopilotServer{t: t, manyCountries: true})
+	out, stderr, err := executeCommand("autopilot", "suggest", "--dims", "country", "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	var a autopilotAnswer
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, n := range a.Notes {
+		found = found || strings.HasPrefix(n, "country: some rows were past the bot clicks read")
+	}
+	if !found {
+		t.Errorf("notes %q: want the estimate said", a.Notes)
+	}
+	// The bot rows read are countries 40..11, the fewest 1.1 bot clicks; countries 1..10 were not among them.
+	c, err := api.NewFromConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &autopilotReader{c: c, window: map[string]string{"time_from": "2026-11-02", "time_to": "2026-11-29"}}
+	read, _, err := r.segments("1", "country", autopilotSegmentRows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != autopilotSegmentRows || !read[0].botsOver || read[0].botsCeil != 1.1 || read[10].botsOver || read[10].bots != 1.1 {
+		t.Fatalf("rows %+v: want countries 1..10 past the bot rows read, at most 1.1 bots, and 11's 1.1 read", read)
+	}
+	estimateBots(read, autopilot.Row{Clicks: 2800, Bots: 56})
+	if read[0].bots != 1.1 {
+		t.Errorf("country 1 has %v bots, want the 2%% share of its 70 clicks held to the 1.1 the bot rows allow", read[0].bots)
+	}
+	rows := []segRow{{clicks: 70, botsOver: true, botsCeil: 11}, {clicks: 70, botsOver: true, botsCeil: 1}, {clicks: 70, bots: 5}}
+	if !estimateBots(rows, autopilot.Row{Clicks: 2800, Bots: 56}) {
+		t.Fatal("no row was estimated")
+	}
+	if math.Abs(rows[0].bots-1.4) > 1e-9 || rows[1].bots != 1 || rows[2].bots != 5 {
+		t.Errorf("bots %v, %v, %v: want 2%% of 70, held to 1, and the read row's 5", rows[0].bots, rows[1].bots, rows[2].bots)
 	}
 }

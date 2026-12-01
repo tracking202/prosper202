@@ -45,7 +45,11 @@ computer): `whoami`, `autopilot_suggest`, `report_breakdown`,
 other `maxx_experiment_*` tools. Call `whoami` once. If `autopilot_suggest`
 or the Maxx tools are not listed, call `get_more_tools` with the task; if `autopilot_suggest` is still
 missing, the install is older than 1.9.81: say so and stop. Without Maxx's
-tools, skip what this skill says about Maxx.
+tools, skip what this skill says about Maxx. `maxx_experiment_sources` is the
+newest of them: it needs Prosper202 1.9.81 and a Maxx server that counts by
+traffic source. When it is missing or answers `status: unavailable`, read
+`maxx_experiment_stats` and `maxx_experiment_insights` instead, as section 2
+says, and tell the user the source-by-source check could not be made.
 
 ## 1. Ask for the suggestions
 
@@ -90,7 +94,11 @@ the same window (`time_from` and `time_to` from the answer's `window`):
 - **Before a cut or a pause, ask Maxx.** When the source's clicks land on a
   page a Maxx experiment covers (its `url_rules`, from `maxx_experiment_get`),
   read `maxx_experiment_sources` with the same number of `days` as the
-  window. Each entry of `sources` is one traffic source account (`key` is
+  window. Maxx counts those days in UTC and through today so far, while the
+  window is whole days in the account's zone ending with its last day, so the
+  two never cover exactly the same hours: compare rates (sales per visitor,
+  payout per visitor), not totals, and do not read a small gap between the
+  counts as missing traffic. Each entry of `sources` is one traffic source account (`key` is
   its `ppc_account_id`, with `account` and `network` names when Maxx has
   them) with visitors (`imp`), sales (`conv`) and payout micros (`rev`) per
   section and variant. Find the entry whose `key` is this source's
@@ -123,9 +131,11 @@ figure: quote the report's.
 
 Whatever you accept or change, per traffic source account and week:
 
-- A weekly budget at most **2x** last week's.
+- A weekly budget at most **2x** last week's, except that a source that spent
+  under $50 may be raised to **$100**, the least a source runs on.
 - A paused source restarts at **$300** a week or less.
-- No live budget under **$100** a week; under that, pause it.
+- No live budget under **$100** a week; under that, pause it or raise it to
+  $100.
 - At most **2 exclusions** and **2 bid-ups**.
 
 The model already holds these; an override must too. If the user asks for
@@ -160,8 +170,10 @@ Two things the autopilot learned bear on Maxx:
   the experiment's `attribution_window_hours`: 1 to 720 (30 days), 168 (a
   week) by default, the same for every kind of goal. There is no shorter
   limit for sales that do not come from Prosper202 conversions. In
-  `learned.share_of_sales_landed_by_day`, entry a is the share of sales in
-  by a whole days after the click (0 is the same day). Find the first entry
+  `learned.share_of_sales_landed_by_day`, entry a is the share of a day's
+  clicks' sales in by the end of the a-th day after it, counted in calendar
+  days in the account's zone (0 is the click's own day), up to the day every
+  sale is taken as in. Find the first entry
   at 0.95 or more and suggest a window of (a+1)×24 hours, no more than 720.
   Where an experiment's window is shorter, say what share of sales lands
   after it (1 minus the entry its window reaches). With

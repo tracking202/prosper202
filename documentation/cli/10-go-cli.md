@@ -415,7 +415,9 @@ sales, cost, revenue, bot share), with `where` it is made:
 - **raise, cut, keep, pause, restart**: a weekly budget. `from` is last
   week's spend, since Prosper202 does not see the ad platform's budgets. The
   budgets share `--weekly-budget` (last week's total spend by default) in
-  `--step` amounts (25).
+  `--step` amounts (25 by default, at most 100, the minimum budget), and add
+  up to `weekly_planned`, never more than the pool. A source the model would
+  move less than one step from a live week of $100 or more is kept there.
 - **block, bid_up**: a segment of one of the `--dims` (country, device_type,
   browser, hour and weekday by default; at most 6). Prosper202 does not see
   the platform's targeting or bids, so these assume nothing is excluded or bid
@@ -428,16 +430,25 @@ sales, cost, revenue, bot share), with `where` it is made:
   pages (`p202 rotator set-rules`, or staged with `p202 --staged`), otherwise
   the ads' landing pages. `learned.share_of_sales_landed_by_day` says how long
   a Maxx experiment's `--attribution-window-hours` must be to count most late
-  sales.
+  sales: entry a is the share of a day's clicks' sales in by the end of the
+  a-th calendar day after it, in the account's timezone, up to day 30, when
+  every sale is taken as in.
 
-The guardrails: at most 2x a source's weekly budget, a paused source restarts
-at $300 a week at most, no budget under $100, and at most 2 exclusions and 2
-bid-ups per source a week. `skipped` lists the accounts with no recorded cost
-or no sale value to plan with, and `not_modelled` the accounts past
-`--max-sources`. `learned` is the model: how late sales come (learned from the
-conversion ledger's click and sale times, every traffic source together, since
-a conversion does not name its account; a key without the conversions scope
-gets the generic curve, and `notes` says so), how a source's price per click
+The guardrails: at most 2x a source's weekly budget (a source that spent under
+$50 can still be raised to $100, the least a source runs on), a paused source
+restarts at $300 a week at most, no budget under $100, and at most 2 exclusions
+and 2 bid-ups per source a week. A source the plan pauses gets no segment or
+page move. `skipped` lists the accounts with no recorded cost or no sale value
+to plan with, each with why, and `not_modelled` the spend the plan leaves out,
+each with `why`: clicks that name no traffic source account, an account with
+cost and no clicks, and the accounts past `--max-sources`. A segment row past
+the bot clicks read (the 30 with the most) is given its source's bot share,
+held to the fewest bot clicks read, and `notes` says so. `learned` is the model: how late sales come (learned from the
+conversion ledger's payable sales of the window's clicks, by the account's
+calendar days, every traffic source together, since a conversion does not
+name its account; the latest days are read as of now, so a sale still to come
+for yesterday's clicks is counted as expected; a key without the conversions
+scope gets the generic curve, and `notes` says so), how a source's price per click
 rises with its spend, and the value of a sale (each account's revenue per sale,
 shrunk toward the account's; `--payout` sets it). Reversed sales are counted as
 the reports count them. Budget staging is not part of it: budgets live on the

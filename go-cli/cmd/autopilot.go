@@ -36,6 +36,9 @@ const (
 	autopilotSourceRows  = 200 // traffic source accounts read to choose from
 )
 
+// autopilotMinBudget is the smallest weekly budget the model runs a source on.
+var autopilotMinBudget = autopilot.Defaults().MinLive
+
 var autopilotCmd = &cobra.Command{
 	Use:   "autopilot",
 	Short: "Suggest next week's budget, targeting and landing-page moves per traffic source account (reads only)",
@@ -120,7 +123,11 @@ func autopilotFlags(cmd *cobra.Command) (autopilotOptions, error) {
 				WithHint("Each dimension is two reads per source; keep the ones you can act on, e.g. --dims country,device_type,hour.")
 		}
 	}
-	for flag, dst := range map[string]*float64{"weekly-budget": &o.pool, "step": &o.step, "payout": &o.payout} {
+	for _, f := range []struct {
+		flag string
+		dst  *float64
+	}{{"weekly-budget", &o.pool}, {"step", &o.step}, {"payout", &o.payout}} {
+		flag, dst := f.flag, f.dst
 		v, _ := cmd.Flags().GetString(flag)
 		if strings.TrimSpace(v) == "" {
 			continue
@@ -135,8 +142,13 @@ func autopilotFlags(cmd *cobra.Command) (autopilotOptions, error) {
 	if o.step == 0 {
 		o.step = 25
 	}
+	if o.step > autopilotMinBudget {
+		return o, validationError("--step must be at most %v, the smallest weekly budget a source runs on, got %v", autopilotMinBudget, o.step).
+			WithHint("Omit --step for $25 moves; a larger step can only reach a budget a source runs on by skipping it.")
+	}
 	o.seed, _ = cmd.Flags().GetString("seed")
-	for flag, param := range map[string]string{"ppc-network-id": "ppc_network_id", "aff-campaign-id": "aff_campaign_id"} {
+	for _, f := range [][2]string{{"ppc-network-id", "ppc_network_id"}, {"aff-campaign-id", "aff_campaign_id"}} {
+		flag, param := f[0], f[1]
 		v, _ := cmd.Flags().GetString(flag)
 		v = strings.TrimSpace(v)
 		if v == "" {
@@ -217,13 +229,13 @@ func (r *autopilotReader) accountZone() (*time.Location, string, error) {
 	if json.Unmarshal(data, &resp) != nil || resp.Timezone == "" {
 		return nil, "", &CLIError{Category: "server", ExitCode: ExitServer,
 			Message: "the server's timeseries answer names no timezone, so autopilot cannot tell where the account's days start",
-			Hint:    "Check the server with `p202 system version`; pass the window's last day with --end."}
+			Hint:    "Check the server with `p202 system version`; autopilot needs the account's timezone for every window, --end included."}
 	}
 	loc, err := time.LoadLocation(resp.Timezone)
 	if err != nil {
 		return nil, "", &CLIError{Category: "server", ExitCode: ExitServer, Cause: err,
 			Message: fmt.Sprintf("the account's timezone %q is not one autopilot knows", resp.Timezone),
-			Hint:    "Set the account's timezone to an IANA name (Setup › Account), or pass --end."}
+			Hint:    "Set the account's timezone to an IANA name (Setup › Account)."}
 	}
 	return loc, resp.Timezone, nil
 }
@@ -281,6 +293,10 @@ func (r *autopilotReader) days(id string, start time.Time, n int, show string) (
 type segRow struct {
 	id, name                           string
 	clicks, sales, revenue, cost, bots float64
+	// botsCeil is set when the row was past the bot rows read: the bot
+	// breakdown is ranked by clicks, so its bots are at most the fewest read.
+	botsCeil float64
+	botsOver bool
 }
 
 // segments reads one dimension of one source, with its bot clicks, as rows
@@ -356,25 +372,52 @@ func (r *autopilotReader) segments(id, dim string, want int) ([]segRow, bool, er
 		return nil, false, err
 	}
 	byID := map[string]float64{}
+	fewest := math.Inf(1)
 	for _, b := range bots {
 		byID[b.id] = b.clicks
+		fewest = math.Min(fewest, b.clicks)
 	}
-	unknown := false
 	for i := range rows {
 		b, ok := byID[rows[i].id]
 		switch {
 		case ok:
 			rows[i].bots = math.Min(b, rows[i].clicks)
 		case botsMore:
-			unknown = true // past the bot rows read: counted as none
+			rows[i].botsOver, rows[i].botsCeil = true, math.Min(fewest, rows[i].clicks)
 		}
 	}
-	return rows, more || unknown, nil
+	return rows, more, nil
 }
 
-// lag reads the sales whose clicks fell in the window: how many whole days
-// before the window's end each click was, and how many after it the sale came.
-func (r *autopilotReader) lag(windowStart, windowEnd int64) ([]autopilot.LagPair, int, string, error) {
+// estimateBots gives each row past the bot rows read the source's bot share
+// of its clicks, held to what the bot breakdown allows it, and says whether
+// any row needed it.
+func estimateBots(rows []segRow, total autopilot.Row) bool {
+	share := 0.0
+	if total.Clicks > 0 {
+		share = total.Bots / total.Clicks
+	}
+	found := false
+	for i := range rows {
+		if rows[i].botsOver {
+			rows[i].bots = math.Min(rows[i].botsCeil, rows[i].clicks*share)
+			found = true
+		}
+	}
+	return found
+}
+
+// calendarDay is t's day in loc, as a day number.
+func calendarDay(t time.Time, loc *time.Location) int64 {
+	y, m, d := t.In(loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
+}
+
+// lag reads the window's payable sales of the window's clicks: how many of
+// the account's calendar days before the window's last day each click's day
+// was, and how many days after the click's day the sale's day was. Every sale
+// read is in by the end of the last day, so each cohort's row is whole.
+func (r *autopilotReader) lag(startDay, endDay time.Time, loc *time.Location) ([]autopilot.LagPair, int, string, error) {
 	p := map[string]string{"time_from": r.window["time_from"], "time_to": r.window["time_to"], "limit": strconv.Itoa(autopilotLagRows)}
 	if v := r.window["aff_campaign_id"]; v != "" {
 		p["campaign_id"] = v
@@ -400,20 +443,29 @@ func (r *autopilotReader) lag(windowStart, windowEnd int64) ([]autopilot.LagPair
 		return nil, 0, "", &CLIError{Category: "server", ExitCode: ExitServer, Cause: err,
 			Message: "the server's answer to GET conversions is not a list", Hint: "Check the server with `p202 system health`."}
 	}
+	first := startDay.Unix() / 86400
+	last := endDay.Unix() / 86400
 	// Newest sale first: when more remain, every sale after the oldest one
-	// read is here, so only clicks after it make whole cohorts.
-	cutoff := windowStart - 1
+	// read is here, so only click days after that sale's day are whole.
 	if resp.Pagination.Total > len(resp.Data) && len(resp.Data) > 0 {
 		oldest, err := figure(resp.Data[len(resp.Data)-1], "conv_time", "a conversion")
 		if err != nil {
 			return nil, 0, "", err
 		}
-		cutoff = int64(oldest)
+		if d := calendarDay(time.Unix(int64(oldest), 0), loc) + 1; d > first {
+			first = d
+		}
 	}
-	cohorts := int((windowEnd - cutoff) / 86400)
+	cohorts := int(last - first + 1)
+	if cohorts < 0 {
+		cohorts = 0
+	}
 	var pairs []autopilot.LagPair
 	for _, row := range resp.Data {
-		if scalarString(row["reverses_conv_id"]) != "" || scalarString(row["superseded_by"]) != "" {
+		// A reversal, a superseded row or one that pays nothing is not a sale
+		// the reports count.
+		if scalarString(row["reverses_conv_id"]) != "" || scalarString(row["superseded_by"]) != "" ||
+			scalarString(row["superseded_reason"]) != "" || row["payable"] == false {
 			continue
 		}
 		click, err := figure(row, "click_time", "a conversion")
@@ -424,17 +476,24 @@ func (r *autopilotReader) lag(windowStart, windowEnd int64) ([]autopilot.LagPair
 		if err != nil {
 			return nil, 0, "", err
 		}
-		if int64(click) <= cutoff || int64(click) > windowEnd {
+		cd := calendarDay(time.Unix(int64(click), 0), loc)
+		if cd < first || cd > last {
 			continue
 		}
-		k := int((windowEnd - int64(click)) / 86400)
-		if k >= cohorts {
-			continue
-		}
-		pairs = append(pairs, autopilot.LagPair{Cohort: k, Lag: int((int64(conv) - int64(click)) / 86400)})
+		pairs = append(pairs, autopilot.LagPair{Cohort: int(last - cd), Lag: int(calendarDay(time.Unix(int64(conv), 0), loc) - cd)})
 	}
-	note := fmt.Sprintf("how late sales come is learned from %d sales of the window's clicks in the conversion ledger, every traffic source together (it does not say which account a sale's click came from)", len(pairs))
+	note := fmt.Sprintf("how late sales come is learned from %d payable sales of the window's clicks in the conversion ledger, by the account's calendar days, every traffic source together (it does not say which account a sale's click came from)", len(pairs))
 	return pairs, cohorts, note, nil
+}
+
+// readAge is how many days after the end of the window's last day its
+// figures are read: the reports count a click day's sales up to now.
+func readAge(endDay, now time.Time, loc *time.Location) float64 {
+	n := now.In(loc)
+	midnight := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, loc)
+	today := calendarDay(n, loc)
+	age := float64(today-endDay.Unix()/86400-1) + math.Min(1, n.Sub(midnight).Seconds()/86400)
+	return math.Max(0, age)
 }
 
 func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
@@ -462,8 +521,6 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 	}
 	n := o.weeks * 7
 	startDay := endDay.AddDate(0, 0, -(n - 1))
-	windowStart := time.Date(startDay.Year(), startDay.Month(), startDay.Day(), 0, 0, 0, 0, loc).Unix()
-	windowEnd := time.Date(endDay.Year(), endDay.Month(), endDay.Day()+1, 0, 0, 0, 0, loc).Unix() - 1
 	r.window["time_from"], r.window["time_to"] = startDay.Format("2006-01-02"), endDay.Format("2006-01-02")
 	for k, v := range o.filters {
 		r.window[k] = v
@@ -484,11 +541,9 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 		cost, click float64
 	}
 	var chosen, rest []account
+	var unplanned []map[string]interface{}
 	for _, row := range accounts {
 		id := scalarString(row["id"])
-		if id == "" || id == "0" {
-			continue // clicks with no traffic source account
-		}
 		a := account{id: id, name: scalarString(row["name"])}
 		if a.cost, err = figure(row, "total_cost", "the traffic source accounts"); err != nil {
 			return err
@@ -496,7 +551,18 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 		if a.click, err = figure(row, "total_clicks", "the traffic source accounts"); err != nil {
 			return err
 		}
-		if a.click <= 0 {
+		switch {
+		case id == "" || id == "0":
+			if a.click > 0 || a.cost > 0 {
+				unplanned = append(unplanned, map[string]interface{}{"source_id": nil, "source": "(no traffic source account)", "cost": a.cost, "clicks": a.click,
+					"why": "these clicks name no traffic source account, so there is no source to plan a budget for; their spend is outside the pool"})
+			}
+			continue
+		case a.click <= 0:
+			if a.cost > 0 {
+				unplanned = append(unplanned, map[string]interface{}{"source_id": a.id, "source": a.name, "cost": a.cost, "clicks": a.click,
+					"why": "cost but no clicks in the window, so there is nothing to plan from; its spend is outside the pool"})
+			}
 			continue
 		}
 		if len(chosen) < o.maxSources {
@@ -507,8 +573,8 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 	}
 	sort.SliceStable(chosen, func(i, j int) bool { return idLess(chosen[i].id, chosen[j].id) })
 
-	in := autopilot.Input{Days: n, Step: o.step, Pool: o.pool, Payout: o.payout, Seed: o.seed}
-	partial := map[string]bool{}
+	in := autopilot.Input{Days: n, Step: o.step, Pool: o.pool, Payout: o.payout, Seed: o.seed, ReadAge: readAge(endDay, reportNow(), loc)}
+	partial, guessedBots := map[string]bool{}, map[string]bool{}
 	for _, a := range chosen {
 		all, err := r.days(a.id, startDay, n, "")
 		if err != nil {
@@ -537,11 +603,17 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 			if cut {
 				partial[dim] = true
 			}
+			if estimateBots(rows, total) {
+				guessedBots[dim] = true
+			}
 			src.Dims = append(src.Dims, autopilot.Dimension{Name: dim, Rows: withOther(rows, total)})
 		}
 		pages, _, err := r.segments(a.id, "landing_page", autopilotPageRows)
 		if err != nil {
 			return err
+		}
+		if estimateBots(pages, total) {
+			guessedBots["landing_page"] = true
 		}
 		for _, p := range pages {
 			src.Pages = append(src.Pages, autopilot.Row{ID: p.id, Name: p.name, Clicks: p.clicks, Bots: p.bots, Sales: p.sales, Revenue: p.revenue, Cost: p.cost})
@@ -550,14 +622,18 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 	}
 	lagNote := "how late sales come is the generic prior: no traffic source account had clicks to plan"
 	if len(in.Sources) > 0 {
-		pairs, cohorts, note, err := r.lag(windowStart, windowEnd)
+		pairs, cohorts, note, err := r.lag(startDay, endDay, loc)
 		if err != nil {
 			return err
 		}
 		in.Lag, in.LagCohorts, lagNote = pairs, cohorts, note
 	}
 
-	out := autopilot.Suggest(in, autopilot.Defaults())
+	C := autopilot.Defaults()
+	out, err := autopilot.Suggest(in, C)
+	if err != nil {
+		return fmt.Errorf("planning the window: %w", err)
+	}
 	notes := []string{lagNote}
 	if r.ledgerNote != "" {
 		notes = append(notes, "spend ledger: "+r.ledgerNote)
@@ -571,10 +647,20 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 		}
 		notes = append(notes, fmt.Sprintf("%s: the first %d rows of each were read, the rest summed as one row that is never moved", strings.Join(ds, ", "), autopilotSegmentRows))
 	}
+	if len(guessedBots) > 0 {
+		var ds []string
+		for _, d := range append(append([]string{}, o.dims...), "landing_page") {
+			if guessedBots[d] {
+				ds = append(ds, d)
+			}
+		}
+		notes = append(notes, fmt.Sprintf("%s: some rows were past the bot clicks read, so their bots are the source's bot share of their clicks, at most the fewest bot clicks read", strings.Join(ds, ", ")))
+	}
 	notes = append(notes, r.notes...)
-	var notModelled []map[string]interface{}
+	notModelled := unplanned
 	for _, a := range rest {
-		notModelled = append(notModelled, map[string]interface{}{"source_id": a.id, "source": a.name, "cost": a.cost, "clicks": a.click})
+		notModelled = append(notModelled, map[string]interface{}{"source_id": a.id, "source": a.name, "cost": a.cost, "clicks": a.click,
+			"why": fmt.Sprintf("past --max-sources: only the %d accounts with the most cost were planned", o.maxSources)})
 	}
 	if len(rest) > 0 {
 		notes = append(notes, fmt.Sprintf("%d more traffic source account(s) had clicks; only the %d with the most cost were planned (--max-sources, up to %d), and the others' spend is outside the pool", len(rest), o.maxSources, autopilotMaxSources))
@@ -585,7 +671,7 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 		"learned":     out.Learned,
 		"window":      map[string]interface{}{"time_from": r.window["time_from"], "time_to": r.window["time_to"], "timezone": zone, "weeks": o.weeks},
 		"weekly_pool": out.Pool, "weekly_planned": out.Planned,
-		"guardrails":   map[string]interface{}{"max_up": 2, "restart_at_most": 300, "min_budget": 100, "step": o.step, "max_blocks": 2, "max_bid_ups": 2},
+		"guardrails":   map[string]interface{}{"max_up": C.MaxUp, "restart_at_most": C.Restart, "min_budget": C.MinLive, "step": o.step, "max_blocks": C.MaxBlocks, "max_bid_ups": C.MaxBoosts},
 		"seed":         out.Seed,
 		"model":        autopilot.Version,
 		"notes":        notes,
@@ -601,7 +687,7 @@ func runAutopilotSuggest(cmd *cobra.Command, args []string) error {
 	if jsonOutput || ndjsonOutput || quietOutput || csvOutput {
 		return render(data)
 	}
-	printAutopilot(cmd, out, doc, notes)
+	printAutopilot(cmd, out, doc, notes, unplanned)
 	return nil
 }
 
@@ -636,7 +722,7 @@ func idLess(a, b string) bool {
 	return a < b
 }
 
-func printAutopilot(cmd *cobra.Command, out autopilot.Output, doc map[string]interface{}, notes []string) {
+func printAutopilot(cmd *cobra.Command, out autopilot.Output, doc map[string]interface{}, notes []string, unplanned []map[string]interface{}) {
 	w := os.Stdout
 	win := doc["window"].(map[string]interface{})
 	fmt.Fprintf(w, "Autopilot suggestions for %s to %s (%s), from %d weeks of reports. Weekly pool %s, planned %s. Nothing was changed.\n\n",
@@ -670,6 +756,13 @@ func printAutopilot(cmd *cobra.Command, out autopilot.Output, doc map[string]int
 	}
 	for _, s := range out.Skipped {
 		fmt.Fprintf(w, "Not planned: %s (#%s): %s.\n", s.SourceName, s.Source, s.Why)
+	}
+	for _, u := range unplanned {
+		name := fmt.Sprint(u["source"])
+		if id, ok := u["source_id"].(string); ok {
+			name += " (#" + id + ")"
+		}
+		fmt.Fprintf(w, "Not planned: %s, %s, %.0f clicks: %s.\n", name, dollars(u["cost"].(float64)), u["clicks"].(float64), u["why"])
 	}
 	l := out.Learned
 	guess := ""
@@ -707,7 +800,7 @@ func init() {
 	f.String("aff-campaign-id", "", "Only this campaign's clicks and sales")
 	f.String("dims", "", "Segments, comma-separated, at most 6, or none (default country,device_type,browser,hour,weekday); also region, platform, isp, keyword, c1-c4, referer, text_ad, publisher, utm_*")
 	f.String("weekly-budget", "", "Weekly budget to share (default: last week's spend)")
-	f.String("step", "", "Budget step (default 25)")
+	f.String("step", "", "Budget step, at most the $100 minimum budget (default 25)")
 	f.String("payout", "", "Value of a sale (default: revenue per sale)")
 	f.String("seed", "", "Seed for the model's samples (default: the window)")
 	f.Int("max-sources", 10, fmt.Sprintf("Accounts to plan, most cost first, 1 to %d", autopilotMaxSources))
