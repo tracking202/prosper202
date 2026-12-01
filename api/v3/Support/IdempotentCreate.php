@@ -112,6 +112,8 @@ final class IdempotentCreate
             } catch (\Throwable $unsettled) {
                 error_log('p202: nor could its key be marked spent; the claim ages into "unknown": ' . $unsettled->getMessage());
             }
+            // Said in the answer: a retry under this key will not replay it.
+            $response['not_recorded'] = ['idempotency_key'];
         }
 
         return $response;

@@ -215,16 +215,19 @@ final class BulkUpsertKeySequencesIntegrationTest extends TestCase
             foreach (self::batch($key, $op['batch'])['rows'] as $row) {
                 $w->rows[$row['aff_network_name']] = 1;
             }
-            if ($op['fail'] === null) {
-                self::assertNull($threw, $threw?->getMessage() ?? '');
-                self::assertSame(2, $answer['summary']['created']);
-                self::assertFalse($answer['idempotent_replay']);
-                $w->keys[$key] = ['s' => 'committed', 'batch' => $op['batch'], 'answer' => $answer];
-            } else {
-                // The rows are stored and the request failed: the key is
-                // spent as unknown, never free for the same rows (#13).
-                self::assertInstanceOf(\RuntimeException::class, $threw);
+            // The rows are stored, so the batch is answered as stored,
+            // whatever fails after it (CLAUDE.md #13).
+            self::assertNull($threw, $threw?->getMessage() ?? '');
+            self::assertSame(2, $answer['summary']['created']);
+            self::assertFalse($answer['idempotent_replay']);
+            if ($op['fail'] === 'recording the answer') {
+                // Its key is spent as unknown, never free for the same rows, and the answer says so.
+                self::assertSame(['idempotency_key'], $answer['not_recorded'] ?? null);
                 $w->keys[$key] = ['s' => 'indeterminate', 'batch' => $op['batch']];
+            } else {
+                // A counter is telemetry: the answer is recorded under the key.
+                self::assertArrayNotHasKey('not_recorded', $answer);
+                $w->keys[$key] = ['s' => 'committed', 'batch' => $op['batch'], 'answer' => $answer];
             }
         }
         ksort($w->rows, SORT_STRING);
@@ -293,6 +296,12 @@ final class BulkUpsertKeySequencesIntegrationTest extends TestCase
                         $answer = $outcome['returned'];
                         $stored += $answer['idempotent_replay'] ? 0 : 1;
                         self::assertSame(2, $answer['summary']['created']);
+                        if (isset($answer['not_recorded'])) {
+                            // Answered, its answer not kept: the key is spent, not free.
+                            self::assertSame(['a', 'putIdempotent'], [$name, $failing]);
+                            $again = $w->stores['b']->claimIdempotent(ServerStateStore::idempotencyScopeForUser(self::USER), 'key-a');
+                            self::assertSame('indeterminate', $again->answer->value);
+                        }
                         self::assertArrayHasKey('key-a-' . $batches[$name] . '-0', $names, 'a request was answered with rows that are not stored');
                         continue;
                     }
@@ -302,10 +311,6 @@ final class BulkUpsertKeySequencesIntegrationTest extends TestCase
                     } elseif ($e instanceof ValidationException) {
                         self::assertSame(ErrorCode::IDEMPOTENCY_KEY_REUSED, $e->errorCode());
                         self::assertNotSame($batches['a'], $batches['b']);
-                    } elseif ($name === 'a' && $failing !== null && $e->getMessage() === 'the state could not be written') {
-                        // Its rows are stored: the key is spent, not free.
-                        $again = $w->stores['b']->claimIdempotent(ServerStateStore::idempotencyScopeForUser(self::USER), 'key-a');
-                        self::assertSame('indeterminate', $again->answer->value);
                     } else {
                         throw $e;
                     }

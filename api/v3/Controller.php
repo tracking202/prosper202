@@ -1363,26 +1363,50 @@ abstract class Controller
         $mayHaveWritten = false;
         try {
             $response = $this->bulkUpsertRows($rows, $maxRows, $mayHaveWritten);
-            $this->stateStore()->incrementMetric('bulk_upsert_created', (int)$response['summary']['created']);
-            $this->stateStore()->incrementMetric('bulk_upsert_updated', (int)$response['summary']['updated']);
-            $this->stateStore()->incrementMetric('bulk_upsert_skipped', (int)$response['summary']['skipped']);
-            $this->stateStore()->incrementMetric('bulk_upsert_errors', (int)$response['summary']['error']);
-            $this->stateStore()->putIdempotent($scope, $idempotencyKey, $response, $requestHash);
         } catch (\Throwable $e) {
-            try {
-                if ($mayHaveWritten) {
-                    $this->stateStore()->markIdempotentIndeterminate($scope, $idempotencyKey);
-                } else {
-                    $this->stateStore()->releaseIdempotent($scope, $idempotencyKey);
-                }
-            } catch (\Throwable $unsettled) {
-                // The claim then ages into "unknown", which is the safe side.
-                self::logBulkFailure('claim not settled', $unsettled);
-            }
+            $this->settleBulkClaim($scope, $idempotencyKey, $mayHaveWritten);
             throw $e;
         }
 
+        // Every row is answered: what follows is recorded about the batch,
+        // and a failure there is logged, never the batch's answer (CLAUDE.md
+        // #13). The counters are telemetry.
+        foreach (['created' => 'created', 'updated' => 'updated', 'skipped' => 'skipped', 'error' => 'errors'] as $field => $counter) {
+            try {
+                $this->stateStore()->incrementMetric('bulk_upsert_' . $counter, (int)$response['summary'][$field]);
+            } catch (\Throwable $e) {
+                self::logBulkFailure('counter not written', $e);
+            }
+        }
+        try {
+            $this->stateStore()->putIdempotent($scope, $idempotencyKey, $response, $requestHash);
+        } catch (\Throwable $e) {
+            // Answered, so spent: a retry under the key is told its answer is
+            // unknown (as NotRecorded says), whether or not a row was stored.
+            self::logBulkFailure('answer not recorded under its key', $e);
+            $this->settleBulkClaim($scope, $idempotencyKey, true);
+            $response['not_recorded'] = ['idempotency_key'];
+        }
+
         return $response;
+    }
+
+    /**
+     * A claim whose batch has no recorded answer: spent as unknown when a row
+     * may have been stored, freed when none was.
+     */
+    private function settleBulkClaim(string $scope, string $idempotencyKey, bool $mayHaveWritten): void
+    {
+        try {
+            if ($mayHaveWritten) {
+                $this->stateStore()->markIdempotentIndeterminate($scope, $idempotencyKey);
+            } else {
+                $this->stateStore()->releaseIdempotent($scope, $idempotencyKey);
+            }
+        } catch (\Throwable $unsettled) {
+            // The claim then ages into "unknown", which is the safe side.
+            self::logBulkFailure('claim not settled', $unsettled);
+        }
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use Api\V3\Auth;
 use Api\V3\Controllers\StagedChangesController;
+use Api\V3\ErrorCode;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
@@ -340,13 +341,18 @@ final class StagedChangeSequencesTest extends TestCase
         switch (explode(',', $how)[0]) {
             case 'ok':
                 if ($how === 'ok, not recorded') {
-                    // The write landed and the ledger could not say so: the
-                    // claim stays, and is closed as unknown when it goes
-                    // stale. Never staged again (SEQ-A-47).
-                    self::assertInstanceOf(\RuntimeException::class, $threw);
+                    // The write landed and the ledger could not say so: it is
+                    // answered as applied, saying what was not recorded, with
+                    // the change as it stands; the claim stays, and is closed
+                    // as unknown when it goes stale. Never staged again (SEQ-A-47).
+                    self::assertNull($threw, 'a write that landed was answered as failed: ' . ($threw?->getMessage() ?? ''));
+                    self::assertSame(['staged_change_status'], $answer['not_recorded'] ?? null);
+                    self::assertSame('applying', $answer['data']['change']['status'], 'the answer names a status the change does not hold');
+                    self::assertSame(['aff_campaign_id' => 7], $answer['data']['result']);
                     $m = ['status' => 'applying', 'stale' => false] + $m;
                     break;
                 }
+                self::assertArrayNotHasKey('not_recorded', $answer ?? []);
                 self::assertNull($threw, $threw?->getMessage() ?? '');
                 self::assertSame('applied', $answer['data']['change']['status'], 'the write landed and the answer names another status');
                 self::assertSame(['aff_campaign_id' => 7], $answer['data']['result']);
@@ -493,6 +499,44 @@ final class StagedChangeSequencesTest extends TestCase
         self::assertSame(25, $checked);
     }
 
+    /**
+     * SEQ-A-50: an apply whose dispatch outlives its claim, while the claim
+     * is closed as interrupted and then pruned from the ledger by another
+     * stage (it keeps the newest 5000 resolved changes). The write landed:
+     * the answer is a success that says the ledger was not told, and the
+     * change it carries is the last this request wrote, never the copy read
+     * before its claim (`staged`).
+     */
+    public function testAnApplyWhoseChangeWasPrunedMeanwhileNamesNoStatusTheChangeDidNotHold(): void
+    {
+        $w = $this->world();
+        $this->apply($w, ['op' => 'stage']);
+        $id = $w->changes[0]['id'];
+        $dispatched = 0;
+        $answer = $this->controller($w->store)->apply($id, function () use ($w, $id, &$dispatched): array {
+            $dispatched++;
+            $this->closeTheStaleClaim($w, $id);
+            // 5000 resolved changes newer than this one, then a stage: the
+            // ledger's retention drops the oldest resolved, which is this.
+            $path = $w->dir . '/staged_changes/user-' . self::USER . '.json';
+            $data = json_decode((string) file_get_contents($path), true);
+            for ($i = 0; $i < 5000; $i++) {
+                $other = sprintf('chg_%024x', $i + 1);
+                $data['items'][$other] = ['change_id' => $other, 'status' => 'discarded', 'created_at_epoch' => time() + 1];
+            }
+            file_put_contents($path, json_encode($data));
+            $this->controller($w->store)->stage('POST', '/campaigns', ['aff_campaign_name' => 'later'], null);
+            self::assertArrayNotHasKey($id, self::ledger($w), 'the change was not pruned: this case did not happen');
+
+            return ['data' => ['aff_campaign_id' => 7]];
+        });
+
+        self::assertSame(1, $dispatched);
+        self::assertSame(['staged_change_status'], $answer['not_recorded'] ?? null);
+        self::assertSame(['aff_campaign_id' => 7], $answer['data']['result']);
+        self::assertSame('applying', $answer['data']['change']['status'], 'the answer named a status the change never held after its claim');
+    }
+
     public function testAStoredStatusNoCaseNamesIsNeverMovedAndNeverActedOn(): void
     {
         $values = ['', 'done', 'APPLIED', ' staged', 7, null, true, ['staged']];
@@ -538,8 +582,12 @@ final class StagedChangeSequencesTest extends TestCase
                             static fn (array $change): array => $change
                         ),
                     };
-                } catch (ConflictException) {
+                } catch (ConflictException $e) {
                     $refused = true;
+                    // A 409 with a stable code, naming the record and the value as stored.
+                    self::assertSame(ErrorCode::UNKNOWN_STATE, $e->errorCode(), "$op refused without naming the status");
+                    self::assertStringContainsString('Staged change ' . $id, $e->getMessage());
+                    self::assertSame(['stored_status' => is_array($value) ? 'array' : $value], $e->getDetails());
                 }
                 self::assertSame($before, self::ledger($w)[$id], "$op changed a change in no known status");
                 match (true) {

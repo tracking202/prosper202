@@ -13,6 +13,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\StagedChangeStatus;
+use Prosper202\Lifecycle\UnknownState;
 
 /**
  * Staged writes: the model (or any caller) proposes an operator-surface
@@ -338,6 +339,7 @@ final class StagedChangesController
         // first: a key that may not apply changes nothing and learns no
         // status from the refusal.
         $this->requireChangeWrite($change);
+        self::refuseUnknownStatus($change, $changeId);
 
         if (self::isStaleApplying($change)) {
             $this->failInterrupted($ownerId, $changeId);
@@ -449,28 +451,45 @@ final class StagedChangesController
         }
 
         // From `applying`, or from `apply_interrupted` when this dispatch
-        // outran its claim: the write landed either way.
+        // outran its claim: the write landed either way, and is answered as
+        // such whatever the ledger's write does (CLAUDE.md #13).
         $appliedBy = $this->auth->userId();
-        $applied = $this->store->moveStagedChange(
-            $ownerId,
-            $changeId,
-            StagedChangeStatus::Applied,
-            static function (array $current) use ($appliedBy): array {
-                $current['applied_at'] = gmdate('c');
-                $current['applied_by'] = $appliedBy;
-                $current['last_error'] = null;
-                return $current;
-            }
-        );
-        if ($applied === null) {
-            // The write landed and is answered as such (CLAUDE.md #13); the
-            // ledger could not be told.
-            $now = $this->store->getStagedChangeForUser($ownerId, $changeId);
-            error_log(sprintf(
-                'p202: staged change %s was applied, but its record is %s and was not marked applied.',
+        try {
+            $applied = $this->store->moveStagedChange(
+                $ownerId,
                 $changeId,
-                $now === null ? 'gone' : self::statusText($now)
+                StagedChangeStatus::Applied,
+                static function (array $current) use ($appliedBy): array {
+                    $current['applied_at'] = gmdate('c');
+                    $current['applied_by'] = $appliedBy;
+                    $current['last_error'] = null;
+                    return $current;
+                }
+            );
+            $why = 'its record was not there to mark';
+        } catch (\Throwable $e) {
+            $applied = null;
+            $why = 'its ledger could not be written: ' . $e->getMessage();
+        }
+        $notRecorded = [];
+        if ($applied === null) {
+            // The change stays applying (closed as interrupted once stale)
+            // or interrupted: neither is applied or discarded again. The
+            // answer names the record as it is now, or else as this request
+            // last wrote it, never the copy read before the claim.
+            $notRecorded[] = 'staged_change_status';
+            try {
+                $now = $this->store->getStagedChangeForUser($ownerId, $changeId);
+            } catch (\Throwable) {
+                $now = null;
+            }
+            error_log(sprintf(
+                'p202: staged change %s was applied, but was not marked applied: %s (it is %s).',
+                $changeId,
+                $why,
+                $now === null ? 'not readable' : self::statusText($now)
             ));
+            $applied = $now ?? $claimed;
         }
 
         $result = null;
@@ -513,10 +532,10 @@ final class StagedChangesController
 
         return [
             'data' => [
-                'change' => $this->present($applied ?? $change),
+                'change' => $this->present($applied),
                 'result' => $result,
             ],
-        ];
+        ] + ($notRecorded !== [] ? ['not_recorded' => $notRecorded] : []);
     }
 
     public function discard(string $changeId): array
@@ -538,6 +557,7 @@ final class StagedChangesController
         if (!$ownStage) {
             $this->requireChangeWrite($change);
         }
+        self::refuseUnknownStatus($change, $changeId);
         // Only after the scope check: a key that may not discard changes
         // nothing, a stale claim included.
         if (self::isStaleApplying($change)) {
@@ -602,6 +622,24 @@ final class StagedChangesController
     private static function isClaimable(array $change): bool
     {
         return StagedChangeStatus::ofChange($change) === StagedChangeStatus::Staged;
+    }
+
+    /**
+     * A change whose stored status no case names is neither applied nor
+     * discarded: a 409 naming the value, asked after the caller's scope.
+     *
+     * @param array<string, mixed> $change
+     */
+    private static function refuseUnknownStatus(array $change, string $changeId): void
+    {
+        if (StagedChangeStatus::ofChange($change) !== null) {
+            return;
+        }
+        throw ConflictException::unknownState(
+            UnknownState::of(StagedChangeStatus::class, $change['status'] ?? null, 'Staged change ' . $changeId),
+            'A change in a status this version does not name is neither applied nor discarded; GET /staged-changes/'
+                . $changeId . ' shows it as stored.'
+        );
     }
 
     /** The stored status, for a message; one that is no text (a hand-edited ledger) is said so, not cast. */

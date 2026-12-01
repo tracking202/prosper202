@@ -124,49 +124,72 @@ final class BulkUpsertClaimsItsKeyIntegrationTest extends TestCase
         $retryDb->close();
     }
 
-    public function testAFailureAfterRowsWereStoredSpendsTheKeyAsUnknown(): void
+    /** @return array<string, array{string}> */
+    public static function writesAfterTheRows(): array
+    {
+        return ['its counters' => ['incrementMetric'], 'its answer under the key' => ['putIdempotent']];
+    }
+
+    /**
+     * Rows stored, then a write of the state store fails: the batch is
+     * answered as stored (CLAUDE.md #13), and the key never stores it twice.
+     *
+     * @dataProvider writesAfterTheRows
+     */
+    public function testAFailureAfterRowsWereStoredIsNotTheBatchsAnswerAndNeverStoresItTwice(string $failing): void
     {
         $rows = ['rows' => [['aff_network_name' => 'kept-0']]];
-        $failing = new class ($this->stateDir . '/held') extends ServerStateStore {
+        $failingStore = new class ($this->stateDir . '/held') extends ServerStateStore {
+            public string $failing = '';
+
             #[\Override]
             public function incrementMetric(string $name, int $delta = 1): void
             {
-                throw new DatabaseException('Unable to open state lock file');
+                if ($this->failing === 'incrementMetric') {
+                    throw new DatabaseException('Unable to open state lock file');
+                }
+                parent::incrementMetric($name, $delta);
             }
-        };
-        $controller = new class (self::$db, self::USER) extends AffNetworksController {
-            public ?ServerStateStore $held = null;
 
             #[\Override]
-            protected function stateStore(): ServerStateStore
+            public function putIdempotent(string $scope, string $key, array $response, string $fingerprint = ''): void
             {
-                return $this->held ?? parent::stateStore();
+                if ($this->failing === 'putIdempotent') {
+                    throw new DatabaseException('Unable to open state lock file');
+                }
+                parent::putIdempotent($scope, $key, $response, $fingerprint);
             }
         };
-        $controller->held = $failing;
+        $failingStore->failing = $failing;
+        $held = static function (ServerStateStore $store): AffNetworksController {
+            $controller = new class (self::$db, self::USER) extends AffNetworksController {
+                public ?ServerStateStore $held = null;
 
-        try {
-            $controller->bulkUpsert($rows);
-            self::fail('the failure after the rows did not reach the caller');
-        } catch (DatabaseException) {
-        }
-        self::assertSame(['kept-0' => 1], self::names(), 'the row was stored before the failure');
+                #[\Override]
+                protected function stateStore(): ServerStateStore
+                {
+                    return $this->held ?? parent::stateStore();
+                }
+            };
+            $controller->held = $store;
 
-        // The same store, counting again: the key is spent, not free.
-        $again = new class (self::$db, self::USER) extends AffNetworksController {
-            public ?ServerStateStore $held = null;
-
-            #[\Override]
-            protected function stateStore(): ServerStateStore
-            {
-                return $this->held ?? parent::stateStore();
-            }
+            return $controller;
         };
-        $again->held = new ServerStateStore($this->stateDir . '/held');
+
+        $answer = $held($failingStore)->bulkUpsert($rows);
+        self::assertSame(1, $answer['summary']['created'], 'the batch was answered as stored');
+        self::assertSame(['kept-0' => 1], self::names());
+        self::assertSame($failing === 'putIdempotent' ? ['idempotency_key'] : null, $answer['not_recorded'] ?? null);
+
+        // The same store, working again: the key replays the answer, or is spent as unknown; never free.
+        $again = $held(new ServerStateStore($this->stateDir . '/held'));
         try {
-            $again->bulkUpsert($rows);
-            self::fail('the key of a batch that was stored was free for the same batch');
+            $replay = $again->bulkUpsert($rows);
+            self::assertSame('incrementMetric', $failing, 'a key whose answer was not kept replayed one');
+            self::assertTrue($replay['idempotent_replay']);
+            self::assertSame($answer['data'], $replay['data']);
         } catch (ConflictException $e) {
+            self::assertSame('putIdempotent', $failing);
             self::assertSame(ErrorCode::IDEMPOTENCY_INDETERMINATE, $e->errorCode());
         } finally {
             self::assertSame(['kept-0' => 1], self::names(), 'the retry stored the batch a second time');

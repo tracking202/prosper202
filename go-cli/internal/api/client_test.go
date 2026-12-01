@@ -528,6 +528,10 @@ func TestHintFor(t *testing.T) {
 	if !strings.Contains(pending, "202-config/upgrade.php") || strings.Contains(pending, "system health") {
 		t.Errorf("a pending upgrade's 503 hint = %q", pending)
 	}
+	// A stored status no case names: the code decides, ahead of the staged-change message match.
+	if h := HintFor(parseAPIError(409, []byte(`{"error":true,"message":"Staged change chg_1 holds the state \"done\"","status":409,"code":"unknown_state","details":{"stored_status":"done"}}`))); !strings.Contains(h, "details.stored_status") {
+		t.Errorf("a 409 coded unknown_state: hint = %q", h)
+	}
 	// The code decides, whatever the message's wording.
 	if h := HintFor(parseAPIError(503, []byte(`{"error":true,"message":"Upgrade first","status":503,"code":"upgrade_pending"}`))); !strings.Contains(h, "202-config/upgrade.php") {
 		t.Errorf("a 503 coded upgrade_pending: hint = %q", h)

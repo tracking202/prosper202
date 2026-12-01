@@ -515,7 +515,9 @@ final class IdempotencyKeySequencesTest extends TestCase
                 };
                 if (!in_array($op['how'], ['fail', 'committed'], true)) {
                     // The operation wrote: the request is answered with what it made (CLAUDE.md #13).
-                    self::assertSame($response, $out['returned'] ?? null, ($out['threw'] ?? null)?->getMessage() ?? '');
+                    // When its key's record failed, the answer says so (SEQ-A-36).
+                    $said = str_starts_with($op['how'], 'put-') ? ['not_recorded' => ['idempotency_key']] : [];
+                    self::assertSame($response + $said, $out['returned'] ?? null, ($out['threw'] ?? null)?->getMessage() ?? '');
                 } else {
                     self::assertArrayHasKey('threw', $out);
                 }

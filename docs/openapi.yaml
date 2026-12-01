@@ -102,7 +102,11 @@ info:
     previous install answered is made. Not honored on
     API-key creation or the LTV write endpoints. Advertised via
     `features.create_idempotency`. Bulk-upsert endpoints continue to REQUIRE
-    the header, and refuse a reused key the same way.
+    the header, and refuse a reused key the same way. A create or a batch
+    whose write landed is answered as such when its answer could not be
+    kept under the key: the answer then carries
+    `"not_recorded": ["idempotency_key"]`, the key is spent, and a retry
+    under it is a `409` (`idempotency_indeterminate`), never a second write.
 
     ## Delete Dry-Run
     Every operator-surface DELETE accepts `dry_run=1` and returns a preview
@@ -173,6 +177,7 @@ info:
     | `already_exists` | 409 | The record this would create already exists |
     | `idempotency_in_flight` | 409 | A request with this Idempotency-Key is still running; retry once it finishes |
     | `idempotency_indeterminate` | 409 | A request with this Idempotency-Key did not finish; check for the record, then use a new key |
+    | `unknown_state` | 409 | The record's stored status is one this version does not name (`details.stored_status`); it was left as it is |
     | `sync_pair_busy` | 409 | Sync: another run between the same two installs is running; the job waits and is tried again |
     | `payload_too_large` | 413 | The body is larger than this route takes (`max_bytes`) |
     | `validation_failed` | 422 | A field is missing or malformed (`field_errors`) |
@@ -9965,13 +9970,35 @@ paths:
         a change whose area cannot be told requires `write` for every area.
         The staged→applied transition is atomic; a concurrent second apply
         gets 409. A failed apply returns the change to staged with the
-        error recorded.
+        error recorded. A write that landed is answered 200 also when the
+        change could not then be marked `applied`: the answer carries
+        `"not_recorded": ["staged_change_status"]`, `change` is the change
+        as it now stands (or, gone from the ledger, as this apply last wrote
+        it: `applying`), and it is never applied or discarded again.
       operationId: applyStagedChange
       responses:
         "200":
           description: The applied change and the write's result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      change:
+                        type: object
+                        additionalProperties: true
+                      result:
+                        description: The write's own answer (`data`), credentials redacted
+                  not_recorded:
+                    $ref: '#/components/schemas/NotRecorded'
         "409":
-          description: Not staged, expired, or applied concurrently
+          description: >-
+            Not staged, expired, or applied concurrently; `unknown_state` when
+            the change's stored status is one this version does not name
+            (`details.stored_status`), which is left as it is
 
   /staged-changes/{changeId}/discard:
     parameters:
@@ -9990,7 +10017,9 @@ paths:
         "200":
           description: The discarded change
         "409":
-          description: Not in the staged state
+          description: >-
+            Not in the staged state; `unknown_state` when its stored status is
+            one this version does not name (`details.stored_status`)
 
   # ─── App measurement ─────────────────────────────────────────────────
 
@@ -17087,6 +17116,8 @@ components:
             unconfirmed:
               type: integer
               description: How many of the `error` rows are `unconfirmed`
+        not_recorded:
+          $ref: '#/components/schemas/NotRecorded'
         idempotent_replay:
           type: boolean
           description: True when this is the answer recorded for this Idempotency-Key, and nothing was written
@@ -17440,6 +17471,22 @@ components:
 
     # ── Common ─────────────────────────────────────────────────────────
 
+    NotRecorded:
+      description: >-
+        Present on a success answer whose write landed when something the
+        server records after that write may not have been written; the
+        operation itself succeeded, so do not send it again. Each value names
+        one record. `idempotency_key`: the answer was not kept under the
+        request's Idempotency-Key, which is spent, so a retry under that key
+        is a 409 `idempotency_indeterminate`, never a second write.
+        `staged_change_status`: the staged change could not be marked
+        `applied`; it reads as it was left (`change` is that copy) and can
+        be neither applied nor discarded again.
+      type: array
+      items:
+        type: string
+        enum: [idempotency_key, staged_change_status]
+
     Error:
       type: object
       required: [code]
@@ -17478,6 +17525,7 @@ components:
             - idempotency_key_reused
             - idempotency_in_flight
             - idempotency_indeterminate
+            - unknown_state
             - write_committed
             - upgrade_pending
             - insufficient_scope
