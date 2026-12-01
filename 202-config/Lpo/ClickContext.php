@@ -38,10 +38,12 @@ final class ClickContext
 
     /**
      * The account's Landing Page Optimizer prefs, through the cache; null when
-     * the row cannot be read (a failed query is logged by _mysqli_query(), as
-     * on a schema from before the Landing Page Optimizer columns).
+     * the account has no row.
      *
      * @return array<string, mixed>|null
+     * @throws \RuntimeException when the row cannot be read (_mysqli_query()
+     *         logged why, as on a schema from before the Landing Page Optimizer
+     *         columns); every caller treats it as "no token"
      */
     public static function readPref(\mysqli $db, int $userId): ?array
     {
@@ -57,7 +59,7 @@ final class ClickContext
         }
         $result = _mysqli_query($db, self::prefSql($userId));
         if (!$result instanceof \mysqli_result) {
-            return null;
+            throw new \RuntimeException('The Landing Page Optimizer settings could not be read');
         }
         $pref = $result->fetch_assoc();
         $result->free();
