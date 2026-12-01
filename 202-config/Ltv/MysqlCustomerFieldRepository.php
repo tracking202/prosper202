@@ -143,7 +143,7 @@ final class MysqlCustomerFieldRepository
             // decides. Which key the second met is asked of the table, with a
             // locking read that sees the committed row, never of the server's
             // words.
-            if (Connection::isMysqlError($e, 1062, 'Duplicate entry') && $this->keyHeld($userId, $key)) {
+            if (Connection::isMysqlError($e, 1062) && $this->keyHeld($userId, $key)) {
                 throw self::keyTaken($key);
             }
             throw $e;

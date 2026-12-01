@@ -258,7 +258,7 @@ $apiintRequireShown = static function (string $form, string $anchor) use ($db, $
     $readShown = static function () use ($db, $apiintRowSql, $apiintShown, $form): array {
         $result = _mysqli_query($db, $apiintRowSql);
         if ($result === false) {
-            throw new RuntimeException('the account row could not be read: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('the account row could not be read', $db);
         }
         $row = $result->fetch_assoc();
         if (!is_array($row)) {
@@ -842,11 +842,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					try {
 						(new \Prosper202\Database\Connection($db))->transaction(static function () use ($db, $sql, $mysql): void {
 							if (!_mysqli_query($db, $sql)) {
-								throw new RuntimeException('the network: ' . $db->error);
+								throw \Prosper202\Database\Exceptions\QueryException::of('the network', $db);
 							}
 							$categorySql = "INSERT INTO 202_aff_networks SET dni_network_id = '" . (int) $db->insert_id . "', user_id = '" . $mysql['user_id'] . "', aff_network_name = '" . $mysql['dniNetworkName'] . " (DNI)" . "', aff_network_time = '" . time() . "'";
 							if (!_mysqli_query($db, $categorySql)) {
-								throw new RuntimeException('its category: ' . $db->error);
+								throw \Prosper202\Database\Exceptions\QueryException::of('its category', $db);
 							}
 						});
 						$dniSaved = true;
@@ -874,7 +874,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					try {
 						(new \Prosper202\Database\Connection($db))->transaction(static function () use ($db, $sql, $mysql, &$dniFound): void {
 							if (!_mysqli_query($db, $sql)) {
-								throw new RuntimeException('the network: ' . $db->error);
+								throw \Prosper202\Database\Exceptions\QueryException::of('the network', $db);
 							}
 							if ($db->affected_rows < 1) {
 								$dniFound = false;
@@ -882,7 +882,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							}
 							$categorySql = "UPDATE 202_aff_networks SET aff_network_name = '" . $mysql['dniNetworkName'] . " (DNI)" . "', aff_network_time = '" . time() . "' WHERE dni_network_id = '" . $mysql['editing_dni_network_id'] . "' AND user_id = '" . $mysql['user_id'] . "'";
 							if (!_mysqli_query($db, $categorySql)) {
-								throw new RuntimeException('its category: ' . $db->error);
+								throw \Prosper202\Database\Exceptions\QueryException::of('its category', $db);
 							}
 						});
 						$dniSaved = $dniFound;

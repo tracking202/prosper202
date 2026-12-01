@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\Identity\RequestSignals;
@@ -152,7 +153,7 @@ final class OpenAiBrowserRef
             $conn->bind($stmt, 'i', [$clickId]);
             $row = $conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            if (!self::tableMissing($e)) {
+            if (!self::tableMissing($conn, $e)) {
                 throw $e;
             }
 
@@ -164,17 +165,8 @@ final class OpenAiBrowserRef
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the table. */
-    public static function tableMissing(\Throwable $e): bool
+    public static function tableMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (
-                Connection::isMysqlError($current, 1146, '')
-                && str_contains($current->getMessage(), TableRegistry::CLICK_OPENAI_REFS)
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::tableMissing($conn, $e, TableRegistry::CLICK_OPENAI_REFS);
     }
 }

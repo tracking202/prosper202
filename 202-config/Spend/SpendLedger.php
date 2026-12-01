@@ -165,7 +165,7 @@ final class SpendLedger
             try {
                 return $this->writeOnce($userId, $rows, $now);
             } catch (\Throwable $e) {
-                if ($attempt >= self::DEADLOCK_ATTEMPTS || !Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                if ($attempt >= self::DEADLOCK_ATTEMPTS || !Connection::isMysqlError($e, 1213)) {
                     throw $e;
                 }
                 usleep(random_int(5_000, 25_000) * $attempt);

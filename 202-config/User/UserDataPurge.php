@@ -398,7 +398,7 @@ final class UserDataPurge
     {
         $stmt = $this->db->prepare('SELECT file_path FROM 202_attribution_exports WHERE user_id = ? AND file_path IS NOT NULL');
         if ($stmt === false) {
-            throw new \RuntimeException('Prepare failed: export file names: ' . $this->db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Prepare failed: export file names', $this->db);
         }
         // @phpstan-ignore-next-line prosper202.directStmtCall — a checked one-shot bind; no Connection in scope
         if (!$stmt->bind_param('i', $userId)) {
@@ -430,7 +430,7 @@ final class UserDataPurge
     {
         $stmt = $this->db->prepare($sql);
         if ($stmt === false) {
-            throw new \RuntimeException('Prepare failed: ' . $sql . ': ' . $this->db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Prepare failed: ' . $sql, $this->db);
         }
         // @phpstan-ignore-next-line prosper202.directStmtCall — a checked one-shot bind; no Connection in scope
         if (!$stmt->bind_param('i', $userId)) {

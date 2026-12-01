@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Identity;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 
@@ -75,7 +76,7 @@ final class ConsentRefusal
             $conn->bind($stmt, 'ii', [$clickId, max(0, $at)]);
             $conn->executeUpdate($stmt);
         } catch (\Throwable $e) {
-            if (!self::tableMissing($e)) {
+            if (!self::tableMissing($conn, $e)) {
                 throw $e;
             }
             // Code deployed before the 1.9.80 upgrade has made the table:
@@ -101,17 +102,8 @@ final class ConsentRefusal
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the table. */
-    private static function tableMissing(\Throwable $e): bool
+    private static function tableMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (
-                Connection::isMysqlError($current, 1146, '')
-                && preg_match('/\b' . self::TABLE . '\b/', $current->getMessage()) === 1
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::tableMissing($conn, $e, self::TABLE);
     }
 }

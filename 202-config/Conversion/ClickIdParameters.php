@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Database\Connection;
 
@@ -110,11 +111,8 @@ final class ClickIdParameters
             );
             $rows = $conn->fetchAll($stmt);
         } catch (\RuntimeException $e) {
-            for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-                $unknownColumn = Connection::isMysqlError($current, 1054, '');
-                if ($unknownColumn && str_contains($current->getMessage(), self::COLUMN)) {
-                    return [];
-                }
+            if (SchemaFacts::columnMissing($conn, $e, '202_users_pref', self::COLUMN)) {
+                return [];
             }
             throw $e;
         }

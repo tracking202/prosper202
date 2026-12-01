@@ -610,7 +610,7 @@ function PushDirtyLpoDimensions()
             );
             $paired = $conn->fetchAll($stmt);
         } catch (\Throwable $e) {
-            if (\Prosper202\Database\Connection::isMysqlError($e, 1054, 'Unknown column')) {
+            if (\Prosper202\Database\Connection::isMysqlError($e, 1054)) {
                 // Pre-upgrade schema: the Landing Page Optimizer columns do not exist yet.
                 return;
             }

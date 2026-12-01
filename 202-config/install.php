@@ -170,7 +170,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		$prepare = static function (string $sql) use ($db): \mysqli_stmt {
 			$stmt = $db->prepare($sql);
 			if ($stmt === false) {
-				throw new \RuntimeException('Failed to prepare statement: ' . $db->error, (int) $db->errno);
+				throw \Prosper202\Database\Exceptions\QueryException::of('Failed to prepare statement', $db);
 			}
 			return $stmt;
 		};

@@ -184,15 +184,15 @@ final class MysqlCompanyRepository
         try {
             return $this->conn->executeInsert($stmt);
         } catch (RuntimeException $e) {
-            // Locale-independent duplicate-key detection (one of the unique
-            // keys firing under a concurrent create). The key name in the
-            // error tells us which contract was violated.
-            if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
-                throw new CompanyConflictException(
-                    str_contains($e->getMessage(), 'uniq_user_domain')
-                        ? 'Domain ' . (string) $normalizedDomain . ' already belongs to another company'
-                        : 'Company "' . $name . '" already exists; use PATCH to modify it'
-                );
+            // One of the unique keys fired under a concurrent create. Which
+            // one is asked of the table (heldBy()), never of the server's words.
+            if (Connection::isMysqlError($e, 1062)) {
+                if ($normalizedDomain !== null && $this->heldBy($userId, 'domain', $normalizedDomain, 0)) {
+                    throw new CompanyConflictException('Domain ' . $normalizedDomain . ' already belongs to another company');
+                }
+                if ($this->heldBy($userId, 'normalized_name', self::normalizeName($name), 0)) {
+                    throw new CompanyConflictException('Company "' . $name . '" already exists; use PATCH to modify it');
+                }
             }
             throw $e;
         }
@@ -509,14 +509,16 @@ final class MysqlCompanyRepository
         } catch (RuntimeException $e) {
             // A concurrent create/patch can slip past the preflight checks;
             // the unique keys (name, domain) are the real arbiter.
-            if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+            if (Connection::isMysqlError($e, 1062)) {
                 // The unique key fired under a concurrent create/patch — a
                 // conflict (409), matching the create path's race handling.
-                throw new CompanyConflictException(
-                    str_contains($e->getMessage(), 'uniq_user_domain')
-                        ? 'Domain ' . (string) $normalizedDomain . ' already belongs to another company'
-                        : 'Another company already uses that name; merge the two companies instead of renaming'
-                );
+                // Which key, the table says (heldBy()), never the server's words.
+                if ($normalizedDomain !== null && $this->heldBy($userId, 'domain', $normalizedDomain, $companyId)) {
+                    throw new CompanyConflictException('Domain ' . $normalizedDomain . ' already belongs to another company');
+                }
+                if ($normalized !== null && $this->heldBy($userId, 'normalized_name', $normalized, $companyId)) {
+                    throw new CompanyConflictException('Another company already uses that name; merge the two companies instead of renaming');
+                }
             }
             throw $e;
         }
@@ -698,6 +700,24 @@ final class MysqlCompanyRepository
      *
      * @return array<string, mixed>|null
      */
+    /**
+     * Whether a company other than $exceptCompanyId holds $value in $column
+     * (domain or normalized_name, each a UNIQUE key with user_id): a locking
+     * read, so the committed row is seen whatever this request read before.
+     */
+    private function heldBy(int $userId, string $column, string $value, int $exceptCompanyId): bool
+    {
+        if (!in_array($column, ['domain', 'normalized_name'], true)) {
+            throw new \InvalidArgumentException($column . ' is no unique key of 202_companies');
+        }
+        $stmt = $this->conn->prepareWrite(
+            "SELECT company_id FROM 202_companies WHERE user_id = ? AND $column = ? AND company_id <> ? LIMIT 1 LOCK IN SHARE MODE"
+        );
+        $this->conn->bind($stmt, 'isi', [$userId, $value, $exceptCompanyId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
     private function lockCompanyRow(int $userId, int $companyId): ?array
     {
         $stmt = $this->conn->prepareWrite(

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\User;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 
@@ -93,7 +94,7 @@ enum UserStanding
             $row = self::fetch($db, self::READ, $userId);
         } catch (QueryException $e) {
             // 1054: unknown column. Only this one is read without it.
-            if ($e->getCode() !== 1054 || !str_contains($e->getMessage(), 'user_session_generation')) {
+            if (!SchemaFacts::columnMissing($db, $e, '202_users', 'user_session_generation')) {
                 throw $e;
             }
             return [self::ofRow(self::fetch($db, self::READ_BEFORE_UPGRADE, $userId)), null];

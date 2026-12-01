@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion\Ledger;
 
+use Prosper202\Database\SchemaFacts;
 use Api\V3\Controllers\UsersController;
 use Prosper202\Database\Connection;
 
@@ -59,7 +60,7 @@ final class ExchangeRateCache
             // The upgrade adds the ledger's columns a step before it makes
             // this table, and a postback does not wait for it: no table is
             // no kept rate, and the amount is recorded as sent.
-            if (!self::tableMissing($e)) {
+            if (!self::tableMissing($conn, $e)) {
                 throw $e;
             }
             error_log('p202 exchange rates: the 1.9.80 upgrade has not made 202_exchange_rates yet, so no rate is kept. Run the upgrade.');
@@ -80,15 +81,9 @@ final class ExchangeRateCache
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the rates table. */
-    private static function tableMissing(\Throwable $e): bool
+    private static function tableMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (Connection::isMysqlError($current, 1146, '') && str_contains($current->getMessage(), '202_exchange_rates')) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::tableMissing($conn, $e, '202_exchange_rates');
     }
 
     /**

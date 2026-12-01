@@ -183,7 +183,7 @@ final class InstallIntake
                     $done = $this->conn->transaction($work);
                 }
             } catch (Throwable $e) {
-                if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+                if (Connection::isMysqlError($e, 1062)) {
                     // A concurrent request for the same install committed first.
                     $stored = $this->stored($registration->registrationId, $payload->installUuid);
                     if ($stored !== null) {

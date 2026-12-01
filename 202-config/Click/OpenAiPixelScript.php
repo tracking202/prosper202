@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Conversion\OpenAiPixelId;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
@@ -110,13 +111,8 @@ final class OpenAiPixelScript
         try {
             return (new \Prosper202\Setup\OpenAiPixelSettings($conn))->isOn($userId, $landingPageId);
         } catch (\Throwable $e) {
-            for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-                if (
-                    Connection::isMysqlError($current, 1146, '')
-                    && str_contains($current->getMessage(), TableRegistry::LANDING_PAGE_OPENAI_PIXEL)
-                ) {
-                    return false;
-                }
+            if (SchemaFacts::tableMissing($conn, $e, TableRegistry::LANDING_PAGE_OPENAI_PIXEL)) {
+                return false;
             }
             throw $e;
         }

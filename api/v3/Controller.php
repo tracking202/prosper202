@@ -1445,7 +1445,7 @@ abstract class Controller
 
                     return [self::unconfirmedResults($chunk, $answered), 'unconfirmed'];
                 }
-                if (Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                if (Connection::isMysqlError($e, 1213)) {
                     if ($attempt <= self::BULK_DEADLOCK_RETRIES) {
                         continue;
                     }
@@ -1455,7 +1455,7 @@ abstract class Controller
                         $attempt
                     )), 'deadlocked'];
                 }
-                if (Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
+                if (Connection::isMysqlError($e, 1205)) {
                     return [self::notStoredResults(
                         $chunk,
                         'Another write held a lock it waited for until the server\'s lock wait timeout, and the rows'

@@ -18,12 +18,7 @@ use Throwable;
 final class InstallAccount
 {
     /** The server's errors a retry of the install can get past. */
-    private const TRANSIENT = [
-        1205 => 'Lock wait timeout',
-        1213 => 'Deadlock found',
-        2006 => 'server has gone away',
-        2013 => 'Lost connection',
-    ];
+    private const TRANSIENT = [1205, 1213, 2006, 2013];
 
     /**
      * The default dashboard chart: clicks, click-throughs and leads of every
@@ -109,11 +104,11 @@ final class InstallAccount
      */
     public static function isTransient(Throwable $e): bool
     {
-        if (isset(self::TRANSIENT[(int) $e->getCode()])) {
+        if (in_array((int) $e->getCode(), self::TRANSIENT, true)) {
             return true;
         }
-        foreach (self::TRANSIENT as $errno => $english) {
-            if (Connection::isMysqlError($e, $errno, $english)) {
+        foreach (self::TRANSIENT as $errno) {
+            if (Connection::isMysqlError($e, $errno)) {
                 return true;
             }
         }

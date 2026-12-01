@@ -11,7 +11,7 @@
 18 tests/DataEngine/ReClickRollupIntegrationTest.php
 20 tests/Setup/DestinationsPageIntegrationTest.php
 175 tests/Attribution/StatusInterleavingsIntegrationTest.php
-15 tests/User/UserNameTakenUnderTwoRequestsIntegrationTest.php
+60 tests/User/UserNameTakenUnderTwoRequestsIntegrationTest.php
 56 tests/Attribution/RollupMatchesFullComputationTest.php ::testClickRetentionLeavesTheRollupExact$
 43 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "(dense|sparse)
 42 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "medium|::testChangesAfterTheRollupWasSummedAreReadExactlyUntilItIsSummedAgain$

@@ -80,7 +80,7 @@ final class AdPlatformConsent
             if ($inTransaction && ($conn->isRollbackOnly() || Connection::isRetryableLockError($e))) {
                 throw $e;
             }
-            if (ConsentWithheld::storageMissing($e)) {
+            if (ConsentWithheld::storageMissing($conn, $e)) {
                 return self::given();
             }
             error_log('conversion ' . $convId . ': whether its visitor refused consent could not be read; nothing is sent'
@@ -113,7 +113,7 @@ final class AdPlatformConsent
             $conn->bind($stmt, 'ii', [$clickId, $userId]);
             $row = $conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            if (ConsentWithheld::storageMissing($e)) {
+            if (ConsentWithheld::storageMissing($conn, $e)) {
                 return self::given();
             }
             error_log('click ' . $clickId . ': whether its visitor refused consent could not be read; nothing is sent'

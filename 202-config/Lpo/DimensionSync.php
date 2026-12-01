@@ -97,7 +97,7 @@ final class DimensionSync
         } catch (Throwable $e) {
             // Pre-upgrade schemas miss the Landing Page Optimizer columns entirely — that is
             // the expected quiet case, not worth log noise on every save.
-            if (!Connection::isMysqlError($e, 1054, 'Unknown column')) {
+            if (!Connection::isMysqlError($e, 1054)) {
                 error_log('DimensionSync::markDirty user ' . $userId . ': ' . $e->getMessage());
             }
         }

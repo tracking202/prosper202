@@ -90,7 +90,7 @@ final class AndroidIntakeJob
         foreach (self::TABLES as $table) {
             $result = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($table) . "'");
             if (!$result instanceof \mysqli_result) {
-                throw new \RuntimeException('could not check for ' . $table . ': ' . $db->error);
+                throw \Prosper202\Database\Exceptions\QueryException::of('could not check for ' . $table, $db);
             }
             $exists = $result->num_rows > 0;
             $result->close();

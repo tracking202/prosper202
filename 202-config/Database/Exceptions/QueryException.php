@@ -23,4 +23,22 @@ use RuntimeException;
  */
 class QueryException extends RuntimeException
 {
+    /**
+     * The failure a mysqli handle or statement reports, as Connection words
+     * its own: what failed, the server's text, and the errno as the code and
+     * as the `[errno N]` tag isMysqlError() reads (never the words).
+     */
+    public static function of(string $what, \mysqli|\mysqli_stmt $handle, ?\Throwable $previous = null): self
+    {
+        try {
+            $errno = (int) $handle->errno;
+            $error = (string) $handle->error;
+        } catch (\Throwable) {
+            // A closed handle answers nothing.
+            $errno = 0;
+            $error = '(unknown)';
+        }
+
+        return new self($what . ': ' . $error . ($errno > 0 ? ' [errno ' . $errno . ']' : ''), $errno, $previous);
+    }
 }

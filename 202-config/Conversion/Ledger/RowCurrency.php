@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion\Ledger;
 
+use Prosper202\Database\SchemaFacts;
 use Api\V3\Controllers\UsersController;
 use Prosper202\Database\Connection;
 
@@ -243,7 +244,7 @@ final class RowCurrency
                 . " ORDER BY changed_at, CASE kind WHEN 'change' THEN 0 WHEN 'owner' THEN 1 ELSE 2 END, change_id LIMIT 1"
             );
         } catch (\RuntimeException $e) {
-            if (!self::historyMissing($e)) {
+            if (!self::historyMissing($conn, $e)) {
                 throw $e;
             }
             // An install climbing the upgrade ladder has the ledger's
@@ -283,7 +284,7 @@ final class RowCurrency
         try {
             $stmt = $conn->prepareWrite('SELECT ' . self::COLUMNS . ' FROM 202_conversion_logs LIMIT 0');
         } catch (\RuntimeException $e) {
-            if (!self::columnMissing($e)) {
+            if (!self::columnMissing($conn, $e)) {
                 throw $e;
             }
             error_log('p202 conversions: the 1.9.80 upgrade has not added the ledger\'s currency columns yet, so'
@@ -302,31 +303,14 @@ final class RowCurrency
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the currency history. */
-    private static function historyMissing(\Throwable $e): bool
+    private static function historyMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (Connection::isMysqlError($current, 1146, '') && str_contains($current->getMessage(), '202_currency_changes')) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::tableMissing($conn, $e, '202_currency_changes');
     }
 
     /** Whether $e, or one it wraps, is the server's 1054 for one of the currency columns. */
-    public static function columnMissing(\Throwable $e): bool
+    public static function columnMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (!Connection::isMysqlError($current, 1054, '')) {
-                continue;
-            }
-            foreach (["'currency'", "'stated_amount'", "'stated_currency'", "'currency_basis'"] as $column) {
-                if (str_contains($current->getMessage(), $column)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return SchemaFacts::columnMissing($conn, $e, '202_conversion_logs', 'currency', 'stated_amount', 'stated_currency', 'currency_basis');
     }
 }

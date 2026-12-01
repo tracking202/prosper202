@@ -73,7 +73,7 @@ final class InstallId
             throw new \RuntimeException('Could not mint the install id', 0, $e);
         }
         if ($minted === false) {
-            throw new \RuntimeException('Could not mint the install id: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Could not mint the install id', $db);
         }
 
         return self::read($db)
@@ -97,7 +97,7 @@ final class InstallId
             throw new \RuntimeException('The install id could not be read', 0, $e);
         }
         if (!$result instanceof \mysqli_result) {
-            throw new \RuntimeException('The install id could not be read: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('The install id could not be read', $db);
         }
         $row = $result->fetch_assoc();
         $result->free();

@@ -87,7 +87,7 @@ try {
     foreach (['202_app_installs', '202_notification_pending'] as $table) {
         $tables = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($table) . "'");
         if ($tables === false) {
-            throw new RuntimeException('could not check for ' . $table . ': ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('could not check for ' . $table, $db);
         }
         $exists = $tables->num_rows > 0;
         $tables->close();

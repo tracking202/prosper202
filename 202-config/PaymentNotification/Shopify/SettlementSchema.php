@@ -48,7 +48,7 @@ final class SettlementSchema
                 if ($db->errno === 1146) {
                     return true;
                 }
-                throw new \RuntimeException('Cannot check Shopify refund tables: ' . $db->error);
+                throw \Prosper202\Database\Exceptions\QueryException::of('Cannot check Shopify refund tables', $db);
             }
             $columns = [];
             while ($row = $result->fetch_assoc()) {
@@ -57,7 +57,7 @@ final class SettlementSchema
             $result->free();
             $result = $db->query('SHOW INDEX FROM `' . $table . '`');
             if (!$result instanceof \mysqli_result) {
-                throw new \RuntimeException('Cannot check Shopify refund indexes: ' . $db->error);
+                throw \Prosper202\Database\Exceptions\QueryException::of('Cannot check Shopify refund indexes', $db);
             }
             $indexes = [];
             while ($row = $result->fetch_assoc()) {

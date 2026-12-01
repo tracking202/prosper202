@@ -378,7 +378,7 @@ class AUTH
         $stmt = $db->prepare(self::LOGIN_SELECT);
        // die('prepared statement...');
         if (!$stmt) {
-            throw new \RuntimeException('Unable to prepare login query: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Unable to prepare login query', $db);
         }
        // die('prepared statement...');
         self::bind($stmt, 's', $username);
@@ -421,7 +421,7 @@ class AUTH
         $new_hash = hash_user_pass($password);
         $stmt = $db->prepare('UPDATE 202_users SET user_pass = ? WHERE user_id = ?');
         if (!$stmt) {
-            throw new \RuntimeException('Unable to prepare password upgrade query: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Unable to prepare password upgrade query', $db);
         }
         self::bind($stmt, 'si', $new_hash, $user_id);
         self::execute($stmt, 'Unable to execute password upgrade query');
@@ -496,7 +496,7 @@ class AUTH
         try {
             $stmt = $db->prepare('SELECT user_id FROM 202_users WHERE install_hash = ? AND user_deleted != 1 AND user_active = 1 AND p202_customer_api_key IS NOT NULL AND p202_customer_api_key != "" ORDER BY user_id ASC LIMIT 1');
             if ($stmt === false) {
-                throw new \RuntimeException($failed . ': ' . $db->error);
+                throw \Prosper202\Database\Exceptions\QueryException::of($failed, $db);
             }
 
             self::bind($stmt, 's', $installHash);
@@ -916,7 +916,7 @@ class AUTH
         try {
             $stmt = $db->prepare('SELECT user_timezone FROM 202_users WHERE user_id = ? LIMIT 1');
             if ($stmt === false) {
-                throw new \RuntimeException($failed . ': ' . $db->error);
+                throw \Prosper202\Database\Exceptions\QueryException::of($failed, $db);
             }
             self::bind($stmt, 'i', $userId);
             self::execute($stmt, $failed);
@@ -1313,7 +1313,7 @@ class AUTH
             . ' AND ' . $column . ' = ? AND login_time >= ?'
         );
         if (!$stmt) {
-            throw new \RuntimeException('Unable to prepare login throttle query: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Unable to prepare login throttle query', $db);
         }
         self::bind($stmt, 'si', $value, $since);
         self::execute($stmt, 'Unable to execute login throttle query');

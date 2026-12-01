@@ -829,7 +829,7 @@ class AttributionController
         try {
             return $write();
         } catch (\Throwable $e) {
-            if (!Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+            if (!Connection::isMysqlError($e, 1062)) {
                 throw $e;
             }
             $taken = $this->models->slugTaken($this->userId, $slug, $exceptModelId, true);

@@ -249,7 +249,7 @@ class UsersController
         // gives every user it adds: without one a Publisher cannot be put on a link.
         $publisherId = bin2hex(random_bytes(5));
 
-        $newId = $this->nameTakenAsConflict($username, null, fn (): int => $this->transaction(function () use ($fname, $lname, $username, $hashedPass, $email, $tz, $now, $active, $installHash, $publisherId): int {
+        $newId = $this->emailClaimed($email, null, fn (): int => $this->nameTakenAsConflict($username, null, fn (): int => $this->transaction(function () use ($fname, $lname, $username, $hashedPass, $email, $tz, $now, $active, $installHash, $publisherId): int {
             $stmt = $this->prepare(
                 'INSERT INTO 202_users (user_fname, user_lname, user_name, user_pass, user_email, user_dash_email, user_timezone, user_time_register, user_active, install_hash, user_hash, user_deleted, user_public_publisher_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'
@@ -269,7 +269,7 @@ class UsersController
             \Prosper202\Attribution\DefaultModel::ensureFor(new \Prosper202\Database\Connection($this->db), (int) $newId);
 
             return $newId;
-        }));
+        })));
 
         // Committed: both the user row and its preferences row exist. Only
         // the read-back remains, and its failure is not a failed create.
@@ -309,9 +309,13 @@ class UsersController
 
         $switchesOff = false;
         $renamedTo = null;
+        $newEmail = null;
         foreach ($this->profileFields($payload, $id) as $f => [$t, $value]) {
             if ($f === 'user_name') {
                 $renamedTo = (string) $value;
+            }
+            if ($f === 'user_email') {
+                $newEmail = (string) $value;
             }
             $sets[] = "$f = ?";
             $binds[] = $value;
@@ -348,7 +352,7 @@ class UsersController
         // nor a stolen cookie or session outlive the password (RememberMeKeys,
         // SessionGeneration).
         $revokes = $switchesOff || $changesPassword;
-        $this->nameTakenAsConflict($renamedTo, $id, fn () => $this->transaction(function () use ($sets, $types, $binds, $id, $revokes): void {
+        $this->emailClaimed($newEmail, $id, fn () => $this->nameTakenAsConflict($renamedTo, $id, fn () => $this->transaction(function () use ($sets, $types, $binds, $id, $revokes): void {
             $stmt = $this->prepare('UPDATE 202_users SET ' . implode(', ', $sets) . ' WHERE user_id = ?');
             $this->bind($stmt, $types, ...$binds);
             $this->execute($stmt, 'Update failed');
@@ -357,7 +361,7 @@ class UsersController
                 \Prosper202\User\RememberMeKeys::revokeAll(new Connection($this->db), $id);
                 \Prosper202\User\SessionGeneration::bump(new Connection($this->db), $id);
             }
-        }));
+        })));
 
         // Committed: only the read-back remains, and its failure is not a
         // failed update.
@@ -458,6 +462,29 @@ class UsersController
     }
 
     /**
+     * A write that sets an account's email ($email null sets none), under
+     * the email's lock with the check asked again inside it
+     * (Prosper202\User\EmailClaim): two requests with one email both pass
+     * profileFields()' check, and the column has no UNIQUE key to decide.
+     * The refusal is the one that check gives.
+     *
+     * @template T
+     * @param callable(): T $write
+     * @return T
+     */
+    private function emailClaimed(?string $email, ?int $selfId, callable $write): mixed
+    {
+        if ($email === null) {
+            return $write();
+        }
+        try {
+            return \Prosper202\User\EmailClaim::run(new Connection($this->db), $email, $selfId, $write);
+        } catch (\Prosper202\User\EmailTaken) {
+            throw new ValidationException('Validation failed', ['user_email' => 'Another account has this email']);
+        }
+    }
+
+    /**
      * A write of a sign-in name, with a duplicate key answered as the
      * conflict takenByAnother() gives one after the other: two requests with
      * one name both pass that check, and the second meets the UNIQUE key.
@@ -474,7 +501,7 @@ class UsersController
         try {
             return $write();
         } catch (\Throwable $e) {
-            if ($name === null || !Connection::isMysqlError($e, 1062, 'Duplicate entry')
+            if ($name === null || !Connection::isMysqlError($e, 1062)
                 || !$this->takenByAnother('user_name', $name, $selfId, true)) {
                 throw $e;
             }

@@ -101,7 +101,7 @@ final class DestinationQueue
         try {
             $stmt = $this->conn->prepareWrite('SELECT destination_id, settings FROM `' . TableRegistry::DESTINATIONS . '` WHERE user_id = ? AND enabled = 1 AND deleted_at IS NULL');
         } catch (\Throwable $e) {
-            if (Connection::isMysqlError($e, 1146, "doesn't exist")) {
+            if (Connection::isMysqlError($e, 1146)) {
                 return 0;
             }
             throw $e;
@@ -163,7 +163,7 @@ final class DestinationQueue
                     WHERE q.status = 'pending' AND q.kind = 'conversion' AND q.next_attempt_at <= ? AND q.delivery_id > ? ORDER BY q.delivery_id LIMIT ?");
             } catch (\Throwable $e) {
                 // Code deployed before the upgrade made the table: nothing is queued yet.
-                if ($after === 0 && Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                if ($after === 0 && Connection::isMysqlError($e, 1146)) {
                     return $out;
                 }
                 throw $e;

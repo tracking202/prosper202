@@ -495,7 +495,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $stmt = $this->conn->prepareWrite($select($parts) . $sql);
             } catch (\Throwable $e) {
                 // Before the 1.9.80 upgrade no refusal is kept to read; queueReached() held back the writer's own.
-                if (!ConsentWithheld::storageMissing($e)) {
+                if (!ConsentWithheld::storageMissing($this->conn, $e)) {
                     throw $e;
                 }
                 $parts = "'0' AS refused_request, '0' AS refused_replaced, '0' AS refused_visit";

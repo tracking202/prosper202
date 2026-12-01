@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Database\SchemaFacts;
 use InvalidArgumentException;
 use Prosper202\Database\Connection;
 
@@ -104,18 +105,9 @@ final class LatestVisit
      * made the table. A reader that must answer in that window reads every
      * visit as latest, as isLatest() reads a click with no record.
      */
-    public static function tableMissing(\Throwable $e): bool
+    public static function tableMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (
-                Connection::isMysqlError($current, 1146, '')
-                && preg_match('/\b202_click_latest_visits\b/', $current->getMessage()) === 1
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::tableMissing($conn, $e, '202_click_latest_visits');
     }
 
     /**

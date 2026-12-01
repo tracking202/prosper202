@@ -29,7 +29,7 @@ final readonly class DataSeeder
     {
         $result = _mysqli_query($this->connection, $sql);
         if ($result === false) {
-            throw new \RuntimeException('Seeding failed: ' . $this->connection->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Seeding failed', $this->connection);
         }
     }
 
@@ -172,7 +172,7 @@ final readonly class DataSeeder
         $existing = _mysqli_query($this->connection, "SELECT 1 FROM " . TableRegistry::VERSION . " LIMIT 1");
         if ($existing === false) {
             // Read as no row, a retry would add a second version row.
-            throw new \RuntimeException('Seeding failed: ' . $this->connection->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Seeding failed', $this->connection);
         }
         if ($existing->num_rows > 0) {
             return;

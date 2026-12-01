@@ -181,7 +181,7 @@ final class IdentityGraph
             try {
                 $this->conn->executeUpdate($stmt);
             } catch (\Throwable $e) {
-                if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+                if (Connection::isMysqlError($e, 1062)) {
                     throw new IdentityRaceException(
                         'identity: a ' . $h['type'] . ' signal of click ' . $clickId . ' was created by a concurrent link',
                         0,

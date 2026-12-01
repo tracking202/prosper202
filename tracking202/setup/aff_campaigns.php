@@ -287,7 +287,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 					}
 					$written = $db->query($aff_campaign_sql);
 					if ($written === false) {
-						throw new \RuntimeException($db->error);
+						throw \Prosper202\Database\Exceptions\QueryException::of('the statement failed', $db);
 					}
 					$campaignInsertId = (int) $db->insert_id;
 

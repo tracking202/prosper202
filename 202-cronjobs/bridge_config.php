@@ -49,7 +49,7 @@ try {
     );
     $paired = $conn->fetchAll($stmt);
 } catch (Throwable $e) {
-    if (Connection::isMysqlError($e, 1054, 'Unknown column')) {
+    if (Connection::isMysqlError($e, 1054)) {
         // Pre-upgrade schema: the Landing Page Optimizer columns do not exist yet.
         echo "bridge_config: Landing Page Optimizer schema not installed; nothing to do\n";
         exit(0);

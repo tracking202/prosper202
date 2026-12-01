@@ -800,7 +800,7 @@ function rtr_record_visit(callable $write, bool $reClick, callable $reset, ?call
             if (
                 !$reClick
                 || $try >= 4
-                || !\Prosper202\Database\Connection::isMysqlError($e, 1213, 'Deadlock found')
+                || !\Prosper202\Database\Connection::isMysqlError($e, 1213)
             ) {
                 throw $e;
             }

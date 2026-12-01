@@ -22,7 +22,7 @@ trait MysqliStatements
     {
         $stmt = $this->db->prepare($sql);
         if (!$stmt) {
-            throw new DatabaseException('Prepare failed: ' . $this->db->error);
+            throw new DatabaseException('Prepare failed', \Prosper202\Database\Exceptions\QueryException::of('Prepare failed', $this->db));
         }
         return $stmt;
     }

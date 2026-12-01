@@ -155,6 +155,14 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/User/EmailClaim.php' => [
+            "subquery table built at runtime | \$value | TRAILING ' ' FROM {\$value} ) , {\$value} ) ) ) AS w" =>
+                'lockName(): no table, the email\'s weight under the column\'s collation (\$value is a CONVERT of the bound email)',
+        ],
+        '202-config/User/SharedEmails.php' => [
+            "no user_id tie | 202_users | user_email <> ''" =>
+                'count(): the install\'s accounts that share an email, counted across accounts on purpose for the 1.9.81 upgrade\'s report; it reads no account\'s record for another',
+        ],
         '202-config/Click/AdClickIdIndex.php' => [
             'no user_id tie | 202_clicks | v.click_id = x.click_id AND v.click_time >= ?' =>
                 'clicksWith(): asks only whether the click an index row names was visited in the window, before'

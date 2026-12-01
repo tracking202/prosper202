@@ -319,7 +319,7 @@ final class WebEvents
             $this->conn->bind($stmt, $types, $params);
             $row = $this->conn->fetchOne($stmt);
         } catch (\RuntimeException $e) {
-            if (!LatestVisit::tableMissing($e)) {
+            if (!LatestVisit::tableMissing($this->conn, $e)) {
                 throw $e;
             }
             // Deployed before the 1.9.79 upgrade has made the table: no click

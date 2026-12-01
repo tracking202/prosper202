@@ -332,7 +332,7 @@ $accountRequireShown = static function (
     $readShown = static function () use ($db, $accountRowSql, $accountShown, $form): array {
         $result = _mysqli_query($db, $accountRowSql);
         if ($result === false) {
-            throw new RuntimeException('the account row could not be read: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('the account row could not be read', $db);
         }
         $row = $result->fetch_assoc();
         if (!is_array($row)) {
@@ -512,15 +512,25 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				// The account row and the preferences row are one save: both
 				// land or neither does, so "nothing has changed" is true when
 				// the page says it; the session is only told after the commit.
+				// The email is checked again under its lock (EmailClaim): another
+				// save of it may have landed since the check above.
+				$emailTaken = false;
 				try {
-					p202_account_save_profile(new \Prosper202\Database\Connection($db), (int)$_SESSION['user_id'], $submittedEmail, $postedTimezone, $prefSet);
+					$profileConn = new \Prosper202\Database\Connection($db);
+					\Prosper202\User\EmailClaim::run($profileConn, $submittedEmail, (int)$_SESSION['user_id'],
+						static fn () => p202_account_save_profile($profileConn, (int)$_SESSION['user_id'], $submittedEmail, $postedTimezone, $prefSet),
+						false);
 					$profileSaved = true;
+				} catch (\Prosper202\User\EmailTaken) {
+					$emailTaken = true;
+					$profileSaved = false;
 				} catch (Throwable $saveFailed) {
 					error_log('Account profile save failed, nothing written: ' . $saveFailed->getMessage());
 					$profileSaved = false;
 				}
 				if (!$profileSaved) {
-					$pageFlashes[] = ['kind' => 'bad', 'text' => 'Your settings could not be saved. Nothing you see below has changed'
+					$pageFlashes[] = ['kind' => 'bad', 'text' => ($emailTaken ? 'That email address is already being used. ' : 'Your settings could not be saved. ')
+						. 'Nothing you see below has changed'
 						. ($consentSaved && !empty($_POST['consent_form']) ? ' apart from your Data & communication choice' : '') . '; try again.'];
 				} else {
 					$_SESSION['user_pref_ad_settings'] = $mysql['user_pref_ad_settings'];
@@ -628,7 +638,26 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
 					$mysql['user_email'] = $db->real_escape_string($submittedEmail);
 					$sql = "UPDATE 202_users SET user_email = '" . $mysql['user_email'] . "' WHERE user_id = '" . $mysql['user_id'] . "'";
-					if (!_mysqli_query($db, $sql)) {
+					// Checked again under the email's lock (EmailClaim): another save of it may have landed since.
+					try {
+						$emailWritten = \Prosper202\User\EmailClaim::run(new \Prosper202\Database\Connection($db), $submittedEmail, (int) $mysql['user_id'],
+							static function () use ($db, $sql): bool {
+								$written = _mysqli_query($db, $sql);
+								if ($written === false) {
+									throw \Prosper202\Database\Exceptions\QueryException::of('saving the email', $db);
+								}
+
+								return true;
+							});
+					} catch (\Prosper202\User\EmailTaken) {
+						$emailWritten = null;
+					} catch (Throwable $emailFailed) {
+						error_log('Account email save failed: ' . $emailFailed->getMessage());
+						$emailWritten = false;
+					}
+					if ($emailWritten === null) {
+						p202_account_flash('bad', 'That email address is already being used.');
+					} elseif (!$emailWritten) {
 						p202_account_flash('bad', 'Your email could not be saved; try again.');
 					} else {
 						if ($slack && $submittedEmail !== $currentUserEmail) {

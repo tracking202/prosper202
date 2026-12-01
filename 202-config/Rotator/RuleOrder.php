@@ -55,7 +55,7 @@ final class RuleOrder
         try {
             return $read($ordered);
         } catch (\Throwable $e) {
-            if (!Connection::isMysqlError($e, 1054, 'Unknown column')) {
+            if (!Connection::isMysqlError($e, 1054)) {
                 throw $e;
             }
 

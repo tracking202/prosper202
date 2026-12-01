@@ -731,7 +731,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
         $insert = static fn (array $columns): string => 'INSERT INTO 202_conversion_logs (' . implode(', ', $columns)
             . ', deleted) VALUES (' . rtrim(str_repeat('?, ', count($columns)), ', ') . ', 0)';
-        [$stmt, $named] = MatchMethod::prepareInsert($this->conn, $insert($columns), $insert(array_slice($columns, 0, -1)));
+        [$stmt, $named] = MatchMethod::prepareInsert($this->conn, '202_conversion_logs', $insert($columns), $insert(array_slice($columns, 0, -1)));
         if (!$named) {
             $types = substr($types, 0, -1);
             $values = array_slice($values, 0, -1);

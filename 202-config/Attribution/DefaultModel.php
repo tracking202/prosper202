@@ -75,7 +75,7 @@ final class DefaultModel
         } catch (QueryException $e) {
             // A concurrent seed for the same account won the UNIQUE
             // (user_id, is_default) slot; the re-read below finds its row.
-            if (!Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+            if (!Connection::isMysqlError($e, 1062)) {
                 throw $e;
             }
         }

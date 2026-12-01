@@ -1058,7 +1058,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         try {
             LatestVisit::refresh($this->conn, $clickId);
         } catch (\RuntimeException $e) {
-            if (!LatestVisit::tableMissing($e)) {
+            if (!LatestVisit::tableMissing($this->conn, $e)) {
                 throw $e;
             }
             error_log('p202 re-click: click ' . $clickId . ' was re-clicked before the 1.9.79 upgrade created '
@@ -1095,7 +1095,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
 
             return;
         } catch (\RuntimeException $e) {
-            if (!AdClickIdColumns::missing($e)) {
+            if (!AdClickIdColumns::missing($this->conn, $e)) {
                 throw $e;
             }
             $missing = $e;
@@ -1104,7 +1104,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             'gbraid' => $click->gbraid, 'wbraid' => $click->wbraid, 'ttclid' => $click->ttclid,
             'msclkid' => $click->msclkid, 'fbclid' => $click->fbclid, 'oppref' => $click->oppref,
         ];
-        if (AdClickIdColumns::missingSince1980($missing)) {
+        if (AdClickIdColumns::missingSince1980($this->conn, $missing)) {
             try {
                 $this->write(
                     'INSERT INTO 202_google (click_id, gclid, gbraid, wbraid, ttclid, msclkid, fbclid, utm_source_id,'
@@ -1125,7 +1125,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
 
                 return;
             } catch (\RuntimeException $e) {
-                if (!AdClickIdColumns::missing($e)) {
+                if (!AdClickIdColumns::missing($this->conn, $e)) {
                     throw $e;
                 }
             }
@@ -1254,7 +1254,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 $values
             );
         } catch (\RuntimeException $e) {
-            if (!AdClickIdIndex::tableMissing($e)) {
+            if (!AdClickIdIndex::tableMissing($this->conn, $e)) {
                 throw $e;
             }
         }

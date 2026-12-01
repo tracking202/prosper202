@@ -226,6 +226,7 @@ final class MysqlConversionLedger
         $clickTime = (int) $click['click_time'];
         [$insert, $named] = MatchMethod::prepareInsert(
             $this->conn,
+            '202_conversion_logs',
             "INSERT INTO 202_conversion_logs
                 (click_id, transaction_id, campaign_id, click_payout, user_id, click_time, conv_time,
                  time_difference, ip, pixel_type, user_agent, deleted,

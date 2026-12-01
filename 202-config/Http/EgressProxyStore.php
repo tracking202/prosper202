@@ -37,7 +37,7 @@ final class EgressProxyStore
                 . ' WHERE proxy_id = ? LIMIT 1'
             );
         } catch (\Throwable $e) {
-            if (Connection::isMysqlError($e, 1146, "doesn't exist")) {
+            if (Connection::isMysqlError($e, 1146)) {
                 return null;
             }
             throw $e;

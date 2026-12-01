@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Database\Connection;
 
 /**
@@ -97,17 +98,8 @@ final class AdClickIdIndex
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the table. */
-    public static function tableMissing(\Throwable $e): bool
+    public static function tableMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (
-                Connection::isMysqlError($current, 1146, '')
-                && preg_match('/\b' . self::TABLE . '\b/', $current->getMessage()) === 1
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::tableMissing($conn, $e, self::TABLE);
     }
 }

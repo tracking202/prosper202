@@ -283,6 +283,66 @@ registrations (`duplicateKeyConflictMessage()`), attribution models
 answers errno 1062, and fails on an unlisted key column.
 Each test seen to fail before its fix.
 
+### SEQC-U02 No write gives an account an email another account holds
+`202_users.user_email` has no UNIQUE key, and installs may already hold one
+email on several accounts, whose owner is not ours to pick (CLAUDE.md
+#27). The writers checked and then wrote.
+Verdict: COUNTEREXAMPLE, FIXED (no new duplicate; existing ones reported).
+- Input: two `POST /users` with one email (in two cases the column folds
+  together), or two `PUT /users/{id}` giving two accounts one email.
+- Observed: both answered; two accounts held the email.
+- Fix: every email write runs under `Prosper202\User\EmailClaim::run()`:
+  one GET_LOCK named by the database and the email's weight under the
+  column's own collation (so `A@x.com`, `a@x.com` and `a@x.com ` are one
+  lock), the check asked again under it outside any transaction (so it
+  reads every commit), and the lock let go after the write's commit. The
+  writers: `UsersController` create and update, Settings › Users
+  (`p202_account_save_user()`), Personal settings (both branches), and
+  `MysqlUserRepository`. Each answers its existing refusal (422
+  `user_email` on the API). The installer's first account is not claimed
+  (no other account exists; a concurrent install of the same account
+  finishes it). A locking read was considered and not used: under the lock
+  it adds nothing, and with no index on `user_email` it would share-lock
+  every row of `202_users` it scans (seen: it blocked an unrelated create).
+- The 1.9.81 rung logs how many emails are held by more than one account,
+  and how many accounts hold them (`SharedEmails`), and changes nothing.
+- Readers: no reader picks an account by email alone. Lost password reads
+  by user name and email, and the user name is UNIQUE.
+After the fix: PROVED-MODEL for two creates and two updates (the explorer
+now waits a GET_LOCK held by the other actor as it waits a row lock,
+`SteppedStatement`); `SharedEmailsIntegrationTest` for the count, the case
+folding and the lock's release; `EmailWritesAreClaimedTest` lists every
+file that writes `202_users` and names the email (a floor: the claim is
+asked of the file's text).
+Evidence: `UserNameTakenUnderTwoRequestsIntegrationTest::testTwoCreatesWithOneEmailAreOneAccountWithItAndOneRefusal`,
+`::testTwoUpdatesToOneEmailAreOneAccountWithItAndOneRefusal` (both seen to
+fail before the fix).
+
+### SEQC-U03 A MySQL failure is decided by its errno, never its words
+`MysqlGoalRepository` decided which unique key a duplicate met from the
+server's sentence (`for key 'live_name'`), and `Connection::isMysqlError()`
+fell back to English words for an exception with no errno.
+Verdict: COUNTEREXAMPLE, FIXED.
+- Input: two creates of one goal name on a server whose `lc_messages` is
+  German (`Doppelter Eintrag … für Schlüssel …`).
+- Observed: a raw QueryException (a 500) where the answer is CONFLICT.
+- Fix: the goal's holder is found with a locking read on errno 1062;
+  companies (name, domain) likewise; every "which table or column is
+  missing" reader asks the schema (`Prosper202\Database\SchemaFacts`) on
+  errno 1146 or 1054 (the ad click id columns, the click indexes, latest
+  visits, the OpenAI browser ref and pixel, consent refusals, the
+  settlement tables, same-IP fallback, the ledger's currency and match
+  method, exchange rates, click id parameters, the session generation,
+  publisher grants). `isMysqlError()` no longer reads words, and every
+  failure a handle reports is thrown as `QueryException::of()`, carrying
+  the errno as its code and its tag.
+After the fix: `GoalNameUniquenessIntegrationTest::testTheConflictDoesNotDependOnTheLanguageTheServerAnswersIn`
+(seen to fail before); `QueryExceptionOfIntegrationTest` (both
+languages); `AdClickIdColumnsMissingIntegrationTest` on a schema missing
+the columns; `MysqlErrorsAreReadByErrnoTest` refuses a string match on a
+failure's text in every served file (a floor: a text reaching a match
+through a parameter or a property is not seen).
+
 ## Attribution exports
 
 ### SEQC-E01 The table is the lifecycle's after every operation

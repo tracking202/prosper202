@@ -356,7 +356,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         }
                         $written = $db->query($ppc_account_sql);
                         if ($written === false) {
-                            throw new \RuntimeException((string) $db->error);
+                            throw \Prosper202\Database\Exceptions\QueryException::of('the statement failed', $db);
                         }
 
                         return (int) $db->insert_id;

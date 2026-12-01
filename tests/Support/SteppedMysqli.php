@@ -48,6 +48,18 @@ final class SteppedMysqli extends \mysqli
         return parent::query($query);
     }
 
+    /** Whether no other connection holds the GET_LOCK named $name (asked as the test's own statement). */
+    public function namedLockFree(string $name): bool
+    {
+        $holder = parent::query("SELECT IS_USED_LOCK('" . $this->real_escape_string($name) . "')");
+        $id = $holder instanceof \mysqli_result ? ($holder->fetch_row()[0] ?? null) : false;
+        if ($id === false) {
+            throw new \RuntimeException('could not ask who holds the lock ' . $name);
+        }
+
+        return $id === null || (int) $id === $this->thread_id;
+    }
+
     public function failAt(int $nth, string $failure, ?\mysqli $killer = null): void
     {
         if (!in_array($failure, ['refused', 'gone', ''], true) || ($failure === 'gone' && $killer === null)) {

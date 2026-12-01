@@ -57,7 +57,8 @@ final class MysqlUserRepository implements UserRepositoryInterface
         $now = time();
         $publisherId = bin2hex(random_bytes(5));
 
-        return $this->conn->transaction(function () use ($data, $hashedPass, $now, $publisherId): int {
+        // No second account takes the email (EmailClaim); EmailTaken when one has it.
+        return EmailClaim::run($this->conn, (string) $data['email'], null, fn (): int => $this->conn->transaction(function () use ($data, $hashedPass, $now, $publisherId): int {
             $stmt = $this->conn->prepareWrite('SELECT install_hash FROM 202_users WHERE user_id = 1 LIMIT 1');
             $installHash = (string) (($this->conn->fetchOne($stmt) ?? [])['install_hash'] ?? '');
 
@@ -85,7 +86,7 @@ final class MysqlUserRepository implements UserRepositoryInterface
             \Prosper202\Attribution\DefaultModel::ensureFor($this->conn, $userId);
 
             return $userId;
-        });
+        }));
     }
 
     public function update(int $id, array $data): void
@@ -124,7 +125,7 @@ final class MysqlUserRepository implements UserRepositoryInterface
         // Switched off, or given a new password, the user's remember-me keys
         // and open sessions end in the same transaction (RememberMeKeys,
         // SessionGeneration).
-        $this->conn->transaction(function () use ($sets, $types, $values, $id, $revokes): void {
+        $write = fn () => $this->conn->transaction(function () use ($sets, $types, $values, $id, $revokes): void {
             $stmt = $this->conn->prepareWrite(
                 'UPDATE 202_users SET ' . implode(', ', $sets) . ' WHERE user_id = ?'
             );
@@ -136,6 +137,12 @@ final class MysqlUserRepository implements UserRepositoryInterface
                 SessionGeneration::bump($this->conn, $id);
             }
         });
+        if (array_key_exists('user_email', $data)) {
+            // No second account takes the email (EmailClaim); EmailTaken when one has it.
+            EmailClaim::run($this->conn, (string) $data['user_email'], $id, $write);
+        } else {
+            $write();
+        }
     }
 
     public function softDelete(int $id): void

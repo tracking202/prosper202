@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Click\ClickId;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\RequestSignals;
@@ -52,7 +53,7 @@ final class SameIpFallback
             $conn->bind($stmt, 'i', [$userId]);
             $row = $conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            if (self::columnMissing($e)) {
+            if (self::columnMissing($conn, $e)) {
                 error_log('p202 same-IP fallback: the 1.9.79 upgrade has not added ' . self::COLUMN . ' yet, so user '
                     . $userId . ' keeps the fallback every account had before it. Run the upgrade.');
 
@@ -170,14 +171,8 @@ final class SameIpFallback
     }
 
     /** Whether $e, or one it wraps, is the server's 1054 for this column. */
-    private static function columnMissing(\Throwable $e): bool
+    private static function columnMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (Connection::isMysqlError($current, 1054, '') && str_contains($current->getMessage(), self::COLUMN)) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::columnMissing($conn, $e, '202_users_pref', self::COLUMN);
     }
 }

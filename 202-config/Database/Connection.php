@@ -204,29 +204,29 @@ final class Connection
      * deadlock (1213) or lock-wait timeout (1205) — the retryable lock
      * errors. Works across both mysqli reporting modes this codebase runs
      * under: STRICT|ERROR paths surface mysqli_sql_exception with the errno
-     * as its code; STRICT-only paths surface this class's QueryException,
-     * detected via the [errno N] tag with an English-message fallback for
-     * exceptions raised before the tag existed.
+     * as its code; STRICT-only paths surface QueryException, detected via
+     * the [errno N] tag.
      */
     public static function isRetryableLockError(Throwable $e): bool
     {
-        return self::isMysqlError($e, 1213, 'Deadlock found')
-            || self::isMysqlError($e, 1205, 'Lock wait timeout');
+        return self::isMysqlError($e, 1213) || self::isMysqlError($e, 1205);
     }
 
     /**
      * True when the throwable (or anything in its previous-chain) is the
      * given MySQL error, detected locale-independently: mysqli_sql_exception
      * carries the errno as its code (STRICT|ERROR reporting paths), this
-     * class's QueryException carries the [errno N] tag last in its message
-     * (STRICT-only paths), and the English message fragment covers an
-     * exception that carries neither.
+     * QueryException carries the [errno N] tag last in its message
+     * (STRICT-only paths; QueryException::of() for a handle's failure).
      *
-     * An errno, where there is one, is the whole answer: the server's words
-     * can repeat a value as sent, so `Duplicate entry 'Deadlock found'` is a
-     * 1062 and not a deadlock, and a tag inside the message is the value's.
+     * The errno is the whole answer, never the server's words: they follow
+     * its lc_messages, and repeat a value as sent, so `Duplicate entry
+     * 'Deadlock found'` is a 1062 and not a deadlock, and a tag inside the
+     * message is the value's. A failure that carries no errno is no MySQL
+     * error here (ClientNamedUniqueKeysAnswerTheirConflictTest's sibling,
+     * MysqlErrorsAreReadByErrnoTest, refuses reading the words).
      */
-    public static function isMysqlError(Throwable $e, int $errno, string $englishFragment): bool
+    public static function isMysqlError(Throwable $e, int $errno): bool
     {
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
             if ($current instanceof \mysqli_sql_exception) {
@@ -241,9 +241,6 @@ final class Connection
                     return true;
                 }
                 continue;
-            }
-            if ($englishFragment !== '' && str_contains($message, $englishFragment)) {
-                return true;
             }
         }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion\Ledger;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Database\Connection;
 
 /**
@@ -111,12 +112,12 @@ enum MatchMethod: string
      *
      * @return array{0: \mysqli_stmt, 1: bool} the statement, and whether it names the column
      */
-    public static function prepareInsert(Connection $conn, string $sql, string $withoutColumn): array
+    public static function prepareInsert(Connection $conn, string $table, string $sql, string $withoutColumn): array
     {
         try {
             return [$conn->prepareWrite($sql), true];
         } catch (\RuntimeException $e) {
-            if (!self::columnMissing($e)) {
+            if (!self::columnMissing($conn, $table, $e)) {
                 throw $e;
             }
         }
@@ -127,14 +128,8 @@ enum MatchMethod: string
     }
 
     /** Whether $e, or one it wraps, is the server's 1054 for a match_method column. */
-    public static function columnMissing(\Throwable $e): bool
+    public static function columnMissing(Connection $conn, string $table, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (Connection::isMysqlError($current, 1054, '') && str_contains($current->getMessage(), "'match_method'")) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::columnMissing($conn, $e, $table, 'match_method');
     }
 }

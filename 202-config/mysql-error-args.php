@@ -68,7 +68,7 @@ if (!function_exists('p202RecordMysqlErrorRow')) {
 
         try {
             if (!$db->rollback() || !$db->autocommit(true)) {
-                throw new \RuntimeException('its transaction could not be rolled back: ' . $db->error);
+                throw \Prosper202\Database\Exceptions\QueryException::of('its transaction could not be rolled back', $db);
             }
             // Connection::transaction() refuses to begin inside another:
             // there is none now, so a lookup may open its own.

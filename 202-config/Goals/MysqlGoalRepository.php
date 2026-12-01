@@ -37,7 +37,7 @@ final class MysqlGoalRepository
         try {
             $goalId = $this->conn->executeInsert($stmt);
         } catch (\Throwable $e) {
-            throw self::nameConflictOr($e, $scope, $definition->name);
+            throw $this->nameConflictOr($e, $userId, $scope, $scopeId, $definition->name, null);
         }
         if ($goalId <= 0) {
             throw new GoalEngineException('the goal insert returned no id', GoalEngineException::INTEGRITY);
@@ -69,7 +69,7 @@ final class MysqlGoalRepository
         try {
             $updated = $this->conn->executeUpdate($stmt);
         } catch (\Throwable $e) {
-            throw self::nameConflictOr($e, GoalScope::fromStored((string) $goal['scope']), $definition->name);
+            throw $this->nameConflictOr($e, $userId, GoalScope::fromStored((string) $goal['scope']), (int) $goal['scope_id'], $definition->name, $goalId);
         }
         if ($updated !== 1) {
             throw new GoalEngineException('goal ' . $goalId . ': its current version was not advanced', GoalEngineException::INTEGRITY);
@@ -84,28 +84,31 @@ final class MysqlGoalRepository
      *
      * nameTaken() is a plain read, so two concurrent creates (or a create
      * and a rename) of one name both pass it; the `live_name` UNIQUE key is
-     * what refuses the second. The key is named in the match so no other
-     * duplicate is ever reported as a name clash. 202_goals has no other
-     * unique key a write here can hit, but the message is the one fact that
-     * says which key it was, so it is read rather than assumed.
+     * what refuses the second. Which key a duplicate (errno 1062) met is
+     * asked of the table, never of the server's words: a locking read finds
+     * the live goal that holds the name (the committed row, which a plain
+     * read in this transaction may not see). None, and the duplicate is
+     * passed on as it is.
      */
-    private static function nameConflictOr(\Throwable $e, GoalScope $scope, string $name): \Throwable
+    private function nameConflictOr(\Throwable $e, int $userId, GoalScope $scope, int $scopeId, string $name, ?int $exceptGoalId): \Throwable
     {
-        if (!Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+        if (!Connection::isMysqlError($e, 1062)) {
             return $e;
         }
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (preg_match("/for key '(?:[^']*\\.)?live_name'(?: \\[errno 1062\\])?$/", $current->getMessage()) === 1) {
-                return new GoalEngineException(
-                    'A goal named "' . $name . '" already exists for this ' . $scope->value . '; goal names are unique per owner.',
-                    GoalEngineException::CONFLICT,
-                    [],
-                    $e
-                );
-            }
+        $stmt = $this->conn->prepareWrite(
+            'SELECT goal_id FROM 202_goals WHERE user_id = ? AND scope = ? AND scope_id = ? AND live_name = ? AND goal_id <> ? LIMIT 1 LOCK IN SHARE MODE'
+        );
+        $this->conn->bind($stmt, 'isisi', [$userId, $scope->value, $scopeId, $name, $exceptGoalId ?? 0]);
+        if ($this->conn->fetchOne($stmt) === null) {
+            return $e;
         }
 
-        return $e;
+        return new GoalEngineException(
+            'A goal named "' . $name . '" already exists for this ' . $scope->value . '; goal names are unique per owner.',
+            GoalEngineException::CONFLICT,
+            [],
+            $e
+        );
     }
 
     private function insertVersion(int $goalId, int $version, GoalDefinition $definition, int $now): void

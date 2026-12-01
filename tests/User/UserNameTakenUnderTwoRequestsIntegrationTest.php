@@ -28,6 +28,7 @@ final class UserNameTakenUnderTwoRequestsIntegrationTest extends TestCase
     use SteppedActors;
 
     private const NAME = 'seqc-same-name';
+    private const EMAIL = 'seqc.same@example.com';
     private const A = 874101;
     private const B = 874102;
 
@@ -56,7 +57,8 @@ final class UserNameTakenUnderTwoRequestsIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        $ids = self::$db->query("SELECT user_id FROM 202_users WHERE user_name IN ('" . self::NAME . "', 'seqc-a', 'seqc-b') OR user_id IN (" . self::A . ', ' . self::B . ')');
+        $ids = self::$db->query("SELECT user_id FROM 202_users WHERE user_name IN ('" . self::NAME . "', 'seqc-a', 'seqc-b', 'seqc-mail-a', 'seqc-mail-b')"
+            . " OR user_email = '" . self::EMAIL . "' OR user_id IN (" . self::A . ', ' . self::B . ')');
         $users = array_map(static fn (array $r): int => (int) $r[0], $ids->fetch_all());
         if ($users !== []) {
             $in = implode(',', $users);
@@ -83,10 +85,18 @@ final class UserNameTakenUnderTwoRequestsIntegrationTest extends TestCase
         };
     }
 
+    /** For the name: its check and the writes of 202_users, and COMMIT. */
     private static function stops(string $statement): bool
     {
         return $statement === 'COMMIT' || (str_contains($statement, '202_users') && !Connection::isPlainRead($statement))
             || str_contains($statement, 'user_name = ?');
+    }
+
+    /** For the email: its checks, its lock, the writes of 202_users, and COMMIT. */
+    private static function emailStops(string $statement): bool
+    {
+        return $statement === 'COMMIT' || str_contains($statement, 'user_email = ?') || str_contains($statement, 'GET_LOCK(')
+            || str_contains($statement, 'RELEASE_LOCK(') || preg_match('/^\s*(INSERT INTO|UPDATE) 202_users\b/', $statement) === 1;
     }
 
     /** @param array<string, array{0: string, 1: mixed}> $ended */
@@ -136,5 +146,60 @@ final class UserNameTakenUnderTwoRequestsIntegrationTest extends TestCase
             self::stops(...)
         );
         self::assertGreaterThan(0, $seen['waits']);
+    }
+
+    /**
+     * SEQC-U02 (documentation/invariants/seq-c-attribution.md): one email
+     * asked for by two accounts at once, as the column compares it (case
+     * folded), is one account with it and one refusal (422 user_email), by
+     * create and by update.
+     *
+     * @param array<string, array{0: string, 1: mixed}> $ended
+     */
+    private static function assertOneHasTheEmail(array $ended): void
+    {
+        $refused = array_filter($ended, static fn (array $e): bool => $e[0] === 'threw');
+        self::assertCount(1, $refused, 'one of the two is answered: ' . json_encode(array_map(
+            static fn (array $e): string => $e[0] === 'threw' ? $e[1]::class . ': ' . $e[1]->getMessage() : 'returned',
+            $ended
+        )));
+        $e = array_values($refused)[0][1];
+        self::assertInstanceOf(\Api\V3\Exception\ValidationException::class, $e, $e::class . ': ' . $e->getMessage());
+        self::assertSame('Another account has this email', $e->getFieldErrors()['user_email'] ?? null);
+        self::assertSame('1', (string) self::$db->query("SELECT COUNT(*) FROM 202_users WHERE user_email = '" . self::EMAIL . "'")->fetch_row()[0]);
+    }
+
+    public function testTwoCreatesWithOneEmailAreOneAccountWithItAndOneRefusal(): void
+    {
+        $create = static fn (string $who, string $email): callable => static fn (\ArrayObject $w): array => (new UsersController(self::actor($who)))->create([
+            'user_name' => 'seqc-mail-' . strtolower($who), 'user_email' => $email, 'user_pass' => 'a long password',
+        ]);
+        $seen = StatementSchedules::explore(
+            'two users created with one email (as the column compares it) are one with it and one refusal',
+            self::fresh(false),
+            ['A' => $create('A', self::EMAIL), 'B' => $create('B', strtoupper(self::EMAIL))],
+            static function (\ArrayObject $w, array $ended): void {
+                self::assertOneHasTheEmail($ended);
+            },
+            null,
+            self::emailStops(...)
+        );
+        self::assertGreaterThan(5, $seen['schedules']);
+    }
+
+    public function testTwoUpdatesToOneEmailAreOneAccountWithItAndOneRefusal(): void
+    {
+        $update = static fn (string $who, int $id, string $email): callable => static fn (\ArrayObject $w): array => (new UsersController(self::actor($who)))->update($id, ['user_email' => $email]);
+        $seen = StatementSchedules::explore(
+            'two users given one email at once are one with it and one refusal',
+            self::fresh(true),
+            ['A' => $update('A', self::A, self::EMAIL), 'B' => $update('B', self::B, ucfirst(self::EMAIL))],
+            static function (\ArrayObject $w, array $ended): void {
+                self::assertOneHasTheEmail($ended);
+            },
+            null,
+            self::emailStops(...)
+        );
+        self::assertGreaterThan(5, $seen['schedules']);
     }
 }

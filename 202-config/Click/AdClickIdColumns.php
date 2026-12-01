@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use Prosper202\Database\Connection;
+use Prosper202\Database\SchemaFacts;
 
 /**
  * The click ids the 1.9.79 upgrade adds to 202_google: gbraid, wbraid,
@@ -28,6 +29,9 @@ final class AdClickIdColumns
      */
     public const ADDED_IN_1_9_80 = ['oppref'];
 
+    /** The table the columns are on, for the schema's answer (SchemaFacts). */
+    private const GOOGLE = '202_google';
+
     private function __construct()
     {
     }
@@ -44,15 +48,15 @@ final class AdClickIdColumns
         try {
             $row = self::read($conn, $clickId, self::ADDED);
         } catch (\RuntimeException $e) {
-            if (!self::missing($e)) {
+            if (!self::missing($conn, $e)) {
                 throw $e;
             }
             $row = [];
-            if (self::missingSince1980($e)) {
+            if (self::missingSince1980($conn, $e)) {
                 try {
                     $row = self::read($conn, $clickId, array_values(array_diff(self::ADDED, self::ADDED_IN_1_9_80)));
                 } catch (\RuntimeException $before) {
-                    if (!self::missing($before)) {
+                    if (!self::missing($conn, $before)) {
                         throw $before;
                     }
                 }
@@ -151,39 +155,22 @@ final class AdClickIdColumns
         return preg_match('/\[\[(?:' . implode('|', self::ADDED) . ')\]\]/i', $url) === 1;
     }
 
-    /** Whether $e, or one it wraps, is the server's 1054 for one of them. */
-    public static function missing(\Throwable $e): bool
+    /**
+     * Whether $e, or one it wraps, is the server's 1054 and one of them is
+     * not on 202_google: asked of the schema, never of the message.
+     */
+    public static function missing(Connection $conn, \Throwable $e): bool
     {
-        return self::missingOneOf($e, self::ADDED);
-    }
-
-    /** Whether $e, or one it wraps, is the server's 1054 for one the 1.9.80 upgrade adds. */
-    public static function missingSince1980(\Throwable $e): bool
-    {
-        return self::missingOneOf($e, self::ADDED_IN_1_9_80);
-    }
-
-    /** @param list<string> $names */
-    private static function missingOneOf(\Throwable $e, array $names): bool
-    {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if (Connection::isMysqlError($current, 1054, '') && self::namesOne($current->getMessage(), $names)) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::columnMissing($conn, $e, self::GOOGLE, ...self::ADDED);
     }
 
     /**
-     * "Unknown column 'gbraid' in 'field list'", or '2g.gbraid' when the
-     * statement names it so. The quoted name, not the words, which follow
-     * the server's lc_messages.
-     *
-     * @param list<string> $names
+     * Whether $e is the server's 1054 and the 1.9.80 upgrade's columns are
+     * what 202_google lacks: the earlier ones are all there.
      */
-    private static function namesOne(string $message, array $names): bool
+    public static function missingSince1980(Connection $conn, \Throwable $e): bool
     {
-        return preg_match("/'(?:[0-9A-Za-z_]+\\.)?(?:" . implode('|', $names) . ")'/", $message) === 1;
+        return SchemaFacts::columnMissing($conn, $e, self::GOOGLE, ...self::ADDED_IN_1_9_80)
+            && !SchemaFacts::columnMissing($conn, $e, self::GOOGLE, ...array_values(array_diff(self::ADDED, self::ADDED_IN_1_9_80)));
     }
 }

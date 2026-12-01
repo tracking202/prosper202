@@ -50,7 +50,7 @@ final class InstallTokenKey
             throw new \RuntimeException('Could not mint the install-token key: ' . $e->getMessage(), 0, $e);
         }
         if ($ok === false) {
-            throw new \RuntimeException('Could not mint the install-token key: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('Could not mint the install-token key', $db);
         }
         if (self::load($db) === null) {
             throw new \RuntimeException('The install-token key was minted but cannot be read back');

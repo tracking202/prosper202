@@ -76,7 +76,7 @@ final class EventBridge
 
             return in_array('*', $enabled, true) || in_array($event, $enabled, true);
         } catch (\Throwable $e) {
-            if (!Connection::isMysqlError($e, 1054, 'Unknown column')) {
+            if (!Connection::isMysqlError($e, 1054)) {
                 error_log('EventBridge gate check failed (' . $event . '): ' . $e->getMessage());
             }
 

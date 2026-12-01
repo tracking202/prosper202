@@ -89,9 +89,9 @@ final class AccountViewsTest extends TestCase
         self::assertTrue(Connection::isRetryableLockError(
             new \RuntimeException('MySQL execute failed: quelque chose [errno 1213]')
         ), 'errno tag detection must be locale-independent');
-        self::assertTrue(Connection::isRetryableLockError(
+        self::assertFalse(Connection::isRetryableLockError(
             new \RuntimeException('MySQL execute failed: Lock wait timeout exceeded')
-        ));
+        ), 'words alone are no errno');
         self::assertTrue(Connection::isRetryableLockError(
             new \RuntimeException('outer', 0, new \RuntimeException('inner [errno 1205]'))
         ), 'previous-chain must be walked');

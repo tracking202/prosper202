@@ -103,6 +103,31 @@ final class GoalNameUniquenessIntegrationTest extends TestCase
         $this->assertSame($first, (int) self::$db->query("SELECT goal_id FROM 202_goals WHERE name = 'Purchase'")->fetch_row()[0]);
     }
 
+    /**
+     * Which key a duplicate met is not read from the server's words: a
+     * server that answers in German (`Doppelter Eintrag … für Schlüssel …`)
+     * gives the same CONFLICT.
+     */
+    public function testTheConflictDoesNotDependOnTheLanguageTheServerAnswersIn(): void
+    {
+        $this->campaign(5);
+        $b = new MysqlGoalRepository($this->secondConnection());
+        $this->assertTrue($this->other->query("SET SESSION lc_messages = 'de_DE'"));
+
+        $this->other->begin_transaction();
+        $this->assertFalse($b->nameTaken(1, GoalScope::CAMPAIGN, 5, 'Purchase', null));
+        $this->goals->create(1, GoalScope::CAMPAIGN, 5, self::plain('Purchase', 'purchase'), $this->clock);
+        try {
+            $b->create(1, GoalScope::CAMPAIGN, 5, self::plain('Purchase', 'purchase'), $this->clock);
+            $this->other->commit();
+            $this->fail('B created a second live goal named Purchase');
+        } catch (GoalEngineException $e) {
+            $this->assertSame(GoalEngineException::CONFLICT, $e->reason, $e->getMessage());
+            $this->other->rollback();
+        }
+        $this->assertSame(1, self::liveNamed('Purchase'));
+    }
+
     public function testTheNameIsComparedAsNameTakenComparesIt(): void
     {
         $this->campaign(5);

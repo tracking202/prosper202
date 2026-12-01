@@ -55,7 +55,7 @@ final readonly class IdQuery
         try {
             return $this->insert($insert, $types, $values);
         } catch (\RuntimeException $refused) {
-            if (!Connection::isMysqlError($refused, 1062, 'Duplicate entry')) {
+            if (!Connection::isMysqlError($refused, 1062)) {
                 throw $refused;
             }
 

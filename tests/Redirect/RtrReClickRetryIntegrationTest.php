@@ -171,7 +171,7 @@ final class RtrReClickRetryIntegrationTest extends TestCase
 
         self::assertSame("locked\ndone\n", $out, 'the other side got the lock once the re-click lost: ' . $err);
         self::assertCount(1, $failures, 'one lost try');
-        self::assertTrue(Connection::isMysqlError($failures[0], 1213, 'Deadlock found'), $failures[0]->getMessage());
+        self::assertTrue(Connection::isMysqlError($failures[0], 1213), $failures[0]->getMessage());
         self::assertSame(1, $resets, 'the redirect URL put back before the second try');
         $visits = $db->query("SELECT ppc_account_id, click_cpc FROM 202_clicks WHERE click_id = $c"
             . ' ORDER BY click_time');

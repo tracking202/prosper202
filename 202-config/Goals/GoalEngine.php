@@ -2121,6 +2121,7 @@ final class GoalEngine
     {
         [$stmt, $named] = MatchMethod::prepareInsert(
             $this->conn,
+            '202_goal_events',
             'INSERT INTO 202_goal_events
                 (subject_type, subject_id, user_id, event_id, name, properties, revenue, currency, revenue_trusted, transaction_id,
                  occurred_at, received_at, fingerprint, match_method)

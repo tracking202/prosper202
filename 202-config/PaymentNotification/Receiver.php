@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\PaymentNotification;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaVersion;
 use Prosper202\InboundLog\Entry;
@@ -162,9 +163,8 @@ final class Receiver
         } catch (\Throwable $e) {
             error_log($name . ' settlement: ' . $e->getMessage());
             $only = count($verification->accounts()) === 1 ? $verification->accounts()[0] : null;
-            $missingSettlementTable = Connection::isMysqlError($e, 1146, "doesn't exist")
-                && (str_contains($e->getMessage(), '202_shopify_pending_refunds')
-                    || str_contains($e->getMessage(), '202_shopify_refund_transactions'));
+            $missingSettlementTable = SchemaFacts::tableMissing($this->db, $e, '202_shopify_pending_refunds')
+                || SchemaFacts::tableMissing($this->db, $e, '202_shopify_refund_transactions');
             $outcome = new Outcome($missingSettlementTable ? OutcomeKind::UPGRADE_PENDING : OutcomeKind::FAILED,
                 $missingSettlementTable
                     ? 'Shopify refund tables are missing. Open 202-config/upgrade.php to repair the database, then send the webhook again.'

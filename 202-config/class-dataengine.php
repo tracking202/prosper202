@@ -169,7 +169,7 @@ class DataEngine
             . ' 2st.click_filtered, 2st.click_bot, 2st.click_lead';
         try {
             if ($db->query($sql) === false) {
-                throw new RuntimeException($db->error);
+                throw \Prosper202\Database\Exceptions\QueryException::of('the statement failed', $db);
             }
             $this->overviewTable = $table;
             $this->overviewDb = self::$db;

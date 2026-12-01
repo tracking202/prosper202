@@ -347,7 +347,7 @@ final class MysqlEngagementRepository
             // with the pref column not yet added (unknown column / 1054).
             // Every other DB failure must surface — silently-wrong scores
             // would mask a real outage.
-            if (Connection::isMysqlError($e, 1054, 'Unknown column')) {
+            if (Connection::isMysqlError($e, 1054)) {
                 error_log('ltv score weights column missing for user ' . $userId
                     . ' (run the 1.9.70 upgrade; using defaults): ' . $e->getMessage());
 

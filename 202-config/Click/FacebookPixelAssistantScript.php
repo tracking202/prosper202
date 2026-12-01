@@ -126,7 +126,7 @@ final class FacebookPixelAssistantScript
             $conn->bind($stmt, 'i', [$clickId]);
             $row = $conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            if (\Prosper202\Conversion\Ledger\ConsentWithheld::storageMissing($e)) {
+            if (\Prosper202\Conversion\Ledger\ConsentWithheld::storageMissing($conn, $e)) {
                 return false;
             }
             throw $e;

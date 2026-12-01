@@ -588,7 +588,7 @@ function p202_admin_scheduled_deletion(): ?array
     $row = $result instanceof mysqli_result ? $result->fetch_assoc() : false;
     try {
         if ($row === false) {
-            throw new \RuntimeException('the row could not be read: ' . $db->error);
+            throw \Prosper202\Database\Exceptions\QueryException::of('the row could not be read', $db);
         }
         ['before' => $cutoff, 'marker' => $marker] = \Prosper202\Click\ClickRetention::scheduled($row ?? []);
     } catch (\Throwable $e) {

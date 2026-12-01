@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion\Ledger;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\ConsentRefusal;
 
@@ -128,20 +129,11 @@ final class ConsentWithheld
      * column (1054) or ConsentRefusal's table (1146), which the 1.9.80
      * upgrade adds. No refusal could be kept before it.
      */
-    public static function storageMissing(\Throwable $e): bool
+    public static function storageMissing(Connection $conn, \Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            $message = $current->getMessage();
-            if (
-                // The server names the column as the statement did, with its alias: 'cl.consent_withheld'.
-                (Connection::isMysqlError($current, 1054, '') && preg_match("/'(?:\\w+\\.)?" . self::COLUMN . "'/", $message) === 1)
-                || (Connection::isMysqlError($current, 1146, '') && str_contains($message, \Prosper202\Database\Schema\TableRegistry::CLICK_CONSENT_REFUSALS))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::columnMissing($conn, $e, '202_conversion_logs', self::COLUMN)
+            || SchemaFacts::columnMissing($conn, $e, '202_goal_events', self::COLUMN)
+            || SchemaFacts::tableMissing($conn, $e, \Prosper202\Database\Schema\TableRegistry::CLICK_CONSENT_REFUSALS);
     }
 
     /**
@@ -169,13 +161,8 @@ final class ConsentWithheld
         try {
             $stmt = $conn->prepareWrite($sql);
         } catch (\RuntimeException $e) {
-            for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-                if (
-                    Connection::isMysqlError($current, 1054, '')
-                    && str_contains($current->getMessage(), "'" . self::COLUMN . "'")
-                ) {
-                    return false;
-                }
+            if (SchemaFacts::columnMissing($conn, $e, $table === 'events' ? '202_goal_events' : '202_conversion_logs', self::COLUMN)) {
+                return false;
             }
             throw $e;
         }

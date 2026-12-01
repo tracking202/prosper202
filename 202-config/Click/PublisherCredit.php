@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Database\SchemaFacts;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\User\InstallHash;
@@ -137,7 +138,7 @@ final readonly class PublisherCredit
         } catch (\RuntimeException $e) {
             // Before the 1.9.81 rung has run, the pair is one it will grant:
             // the caller asked grantableById() first. The link or the role saves.
-            if (!self::grantsMissing($e) || !$this->schemaPredatesGrants()) {
+            if (!$this->grantsMissing($e) || !$this->schemaPredatesGrants()) {
                 throw $e;
             }
         }
@@ -203,7 +204,7 @@ final readonly class PublisherCredit
             $rows = $this->conn->fetchAll($stmt);
         } catch (\RuntimeException $e) {
             // Before the 1.9.81 rung: what it will grant, as isGranted() answers.
-            if (!self::grantsMissing($e) || !$this->schemaPredatesGrants()) {
+            if (!$this->grantsMissing($e) || !$this->schemaPredatesGrants()) {
                 throw $e;
             }
 
@@ -326,7 +327,7 @@ final readonly class PublisherCredit
 
             return $this->conn->fetchOne($stmt) !== null;
         } catch (\RuntimeException $e) {
-            if (!self::grantsMissing($e)) {
+            if (!$this->grantsMissing($e)) {
                 throw $e;
             }
             if ($this->schemaPredatesGrants()) {
@@ -336,16 +337,9 @@ final readonly class PublisherCredit
         }
     }
 
-    private static function grantsMissing(\Throwable $e): bool
+    private function grantsMissing(\Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            $missing = Connection::isMysqlError($current, 1146, '');
-            if ($missing && str_contains($current->getMessage(), TableRegistry::PUBLISHER_GRANTS)) {
-                return true;
-            }
-        }
-
-        return false;
+        return SchemaFacts::tableMissing($this->conn, $e, TableRegistry::PUBLISHER_GRANTS);
     }
 
     /** Whether the stored schema version is older than the one that makes the grants. */

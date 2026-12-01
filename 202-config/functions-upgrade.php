@@ -278,6 +278,30 @@ if (!function_exists('_upgrade_trim_rotator_criteria')) {
     }
 }
 
+if (!function_exists('_upgrade_report_shared_emails')) {
+    /**
+     * Log, for the 1.9.81 rung, how many emails are held by more than one
+     * account (Prosper202\User\SharedEmails). A report: nothing is changed,
+     * since which account owns such an email is not the upgrade's to pick.
+     * From 1.9.81 no write makes a new one (Prosper202\User\EmailClaim).
+     * A count that fails is noted and never stops the upgrade.
+     */
+    function _upgrade_report_shared_emails(): void
+    {
+        global $db;
+
+        try {
+            $conn = ($db instanceof \mysqli) ? $db : $db->getConnection();
+            $report = \Prosper202\User\SharedEmails::report(new \Prosper202\Database\Connection($conn));
+            if ($report !== null) {
+                error_log('Prosper202 upgrade: ' . $report);
+            }
+        } catch (\Throwable $e) {
+            _upgrade_note('the accounts sharing an email could not be counted', ': ' . $e->getMessage());
+        }
+    }
+}
+
 if (!function_exists('_upgrade_seed_licence_answers')) {
     /**
      * Copy the licence answers cached on disk within the grace period into
@@ -5832,6 +5856,8 @@ class UPGRADE
                 // Redirector criterion values the API stored untrimmed before
                 // 1.9.79, stored as the writers store them now.
                 _upgrade_trim_rotator_criteria();
+                // Emails already held by more than one account: a report, no change.
+                _upgrade_report_shared_emails();
             }
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.81'") !== false) {

@@ -298,7 +298,7 @@ final class ConnectionTest extends TestCase
         foreach ($echoes as $what => $echo) {
             $this->assertFalse(Connection::isRetryableLockError($echo), $what);
             $this->assertFalse(Connection::isRetryableLockError(new RuntimeException('outer', 0, $echo)), $what);
-            $this->assertTrue(Connection::isMysqlError($echo, 1062, 'Duplicate entry'), $what);
+            $this->assertTrue(Connection::isMysqlError($echo, 1062), $what);
         }
 
         $this->assertTrue(Connection::isRetryableLockError(new \mysqli_sql_exception('Deadlock', 1213)));
@@ -312,9 +312,9 @@ final class ConnectionTest extends TestCase
                 new \mysqli_sql_exception('x', 1213)
             )
         ), 'a tag of its own does not hide the previous chain');
-        $this->assertTrue(Connection::isRetryableLockError(
+        $this->assertFalse(Connection::isRetryableLockError(
             new RuntimeException('MySQL execute failed: Lock wait timeout exceeded; try restarting transaction')
-        ), 'words alone, where nothing carries an errno');
+        ), 'words alone are no errno (CLAUDE.md #34): every producer tags its failure (QueryException::of())');
     }
 
     public function testARollbackThatFailsIsThrownAndKeepsTheHandleFromBeginningAgain(): void

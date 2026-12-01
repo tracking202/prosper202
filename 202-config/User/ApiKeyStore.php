@@ -522,8 +522,8 @@ final class ApiKeyStore
      */
     public static function isUnstorableText(\Throwable $e): bool
     {
-        return Connection::isMysqlError($e, 1366, 'Incorrect string value')
-            || Connection::isMysqlError($e, 3988, 'Conversion from collation');
+        return Connection::isMysqlError($e, 1366)
+            || Connection::isMysqlError($e, 3988);
     }
 
     /** What a person is told when a key's name cannot be stored. */

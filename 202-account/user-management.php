@@ -321,23 +321,30 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		// together or not at all (see the helper in functions-account-ui.php).
 		$saved = false;
 		$gone = false;
+		$emailTaken = false;
 		$savedUserId = 0;
 		try {
 			// Every account starts with its default attribution model (plan
 			// §6.4), written in the account's own transaction so a new user
-			// never commits without one.
+			// never commits without one. The email is checked again under its
+			// lock (EmailClaim): another save of it may have landed since.
 			$conn = new \Prosper202\Database\Connection($db);
-			$savedUserId = p202_account_save_user($conn, $editing === true ? (int) $mysql['form_user_id'] : null, $userSet, (int) $mysql['user_role'],
-				static fn (int $newUserId): int => \Prosper202\Attribution\DefaultModel::ensureFor($conn, $newUserId),
-				(int) $_SESSION['user_id']);
+			$savedUserId = \Prosper202\User\EmailClaim::run($conn, $userSet['user_email'], $editing === true ? (int) $mysql['form_user_id'] : null,
+				static fn (): int => p202_account_save_user($conn, $editing === true ? (int) $mysql['form_user_id'] : null, $userSet, (int) $mysql['user_role'],
+					static fn (int $newUserId): int => \Prosper202\Attribution\DefaultModel::ensureFor($conn, $newUserId),
+					(int) $_SESSION['user_id']));
 			$saved = true;
+		} catch (\Prosper202\User\EmailTaken) {
+			$emailTaken = true;
 		} catch (DomainException $missing) {
 			$gone = true;
 		} catch (Throwable $failed) {
 			error_log('user-management.php: the user was not saved: ' . $failed->getMessage());
 		}
 
-		if (!$saved) {
+		if ($emailTaken) {
+			$error['user_email'] = 'The email you entered already exists.';
+		} elseif (!$saved) {
 			// Nothing was kept: the writes were one transaction.
 			$error['save'] = $gone
 				? 'That user is not there any more. Open the list to see who is.'

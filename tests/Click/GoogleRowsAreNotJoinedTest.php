@@ -38,8 +38,8 @@ final class GoogleRowsAreNotJoinedTest extends TestCase
         '202-config/Database/Tables/TrackingTables.php' => [1, 'google(): the name its definition is registered under'],
         '202-config/Click/ClickRetention.php' => [1, 'TABLES: its rows are deleted with their click'],
         '202-config/Click/MysqlClickRepository.php' => [1, 'the error that names the columns the upgrade has not added'],
-        '202-config/Click/AdClickIdColumns.php' => [1, 'rowJoin(): the join to the click\'s one row, on the whole'
-            . ' key (testRowJoinMatchesOneRowOfTheKey)'],
+        '202-config/Click/AdClickIdColumns.php' => [2, 'rowJoin(): the join to the click\'s one row, on the whole'
+            . ' key (testRowJoinMatchesOneRowOfTheKey); GOOGLE: the table whose columns the schema is asked about (SchemaFacts)'],
         '202-config/Click/AdClickIdIndex.php' => [1, 'backfillSql(): one index row for each id of each of a click\'s'
             . ' rows, which INSERT IGNORE folds; a second row\'s ids are meant to be read'],
     ];

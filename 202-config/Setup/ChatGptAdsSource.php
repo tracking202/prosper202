@@ -225,7 +225,7 @@ final class ChatGptAdsSource
             // Between the code's deploy and the upgrade that adds the column
             // no source can be the ChatGPT Ads one, which only the button
             // (after the upgrade) marks; any other failure is not "no".
-            if (Connection::isMysqlError($e, 1054, 'Unknown column')) {
+            if (Connection::isMysqlError($e, 1054)) {
                 return false;
             }
             throw $e;

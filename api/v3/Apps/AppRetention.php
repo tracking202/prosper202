@@ -92,7 +92,7 @@ final class AppRetention
         foreach ($this->tables() as $table) {
             $result = $this->db->query("SHOW TABLES LIKE '" . $this->db->real_escape_string($table) . "'");
             if (!$result instanceof \mysqli_result) {
-                throw new DatabaseException('could not check for ' . $table . ': ' . $this->db->error);
+                throw new DatabaseException('could not check for ' . $table, \Prosper202\Database\Exceptions\QueryException::of('could not check for ' . $table, $this->db));
             }
             $exists = $result->num_rows > 0;
             $result->close();
