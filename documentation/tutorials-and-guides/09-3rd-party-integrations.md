@@ -185,7 +185,7 @@ What each IPN does, and what PayKickstart's IPN log shows for it:
 | a sale or refund with no `custom_subid` (the checkout link carried no `subid=[[subid]]`) | nothing: no click to credit; the answer names both | `200 no_click` |
 | a `custom_subid` that is not a click of the account | nothing; the answer names `custom_subid`, and the checkout link's `subid=[[subid]]` that fills it | `404` |
 | a hash no stored key verifies | nothing | `403` |
-| a malformed field (an amount such as `1,000`, `custom_subid=[[subid]]`, a `transaction_time` that is not a Unix time) | nothing | `400`, naming the field |
+| a malformed field (an amount such as `1,000`, `custom_subid=[[subid]]`, a `transaction_time` that is not a Unix time), or any value holding a `\|` (a product name such as `Course \| Bonus` among them: the signature joins the values with `\|`) | nothing; the inbound log keeps the IPN and the reason | `400`, naming the field |
 | an IPN that arrives while the database's upgrade has not run | nothing | `503`, naming the upgrade |
 | an IPN that could not be recorded just now | nothing that a retry would double: a transaction id is recorded once | `500` |
 

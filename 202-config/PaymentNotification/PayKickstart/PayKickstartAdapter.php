@@ -147,6 +147,7 @@ final class PayKickstartAdapter implements ProviderAdapter, FingerprintsNotifica
     public function parse(InboundRequest $request): Notification
     {
         $fields = $request->fields;
+        self::refuseSeparatorInSignedValues($fields);
         $event = self::text($fields, 'event');
         if ($event === null) {
             throw self::malformed('The notification carries no event.');
@@ -309,6 +310,32 @@ final class PayKickstartAdapter implements ProviderAdapter, FingerprintsNotifica
     }
 
     /** A value of the request as an answer or the log may show it. */
+    /**
+     * The hash joins the values with "|" and no names, so a value holding a
+     * "|" is refused, whatever its field, before anything is read: each
+     * signed value then belongs to one field of the hashed string. Lists and
+     * the two fields the hash leaves out are not in it.
+     *
+     * @param array<array-key, mixed> $fields
+     */
+    private static function refuseSeparatorInSignedValues(array $fields): void
+    {
+        $names = array_map('strval', array_keys($fields));
+        sort($names, SORT_STRING);
+        foreach ($names as $name) {
+            $value = $fields[$name];
+            if (in_array($name, ['hash', 'verification_code'], true) || !is_string($value)) {
+                continue;
+            }
+            if (str_contains($value, '|')) {
+                throw self::malformed(
+                    self::shown($name) . ' is "' . self::shown($value) . '", which holds a "|". PayKickstart\'s hash'
+                    . ' joins the values with "|", so a value holding one is not taken; nothing was recorded.'
+                );
+            }
+        }
+    }
+
     private static function shown(string $value): string
     {
         return substr((string) preg_replace('/[^\x20-\x7E]/', '?', $value), 0, 64);

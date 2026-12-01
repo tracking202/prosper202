@@ -24,15 +24,10 @@ namespace Prosper202\PaymentNotification\PayKickstart;
  *    UTF-8 are dropped, which is what glibc's iconv does with the
  *    validator's arguments.
  *
- * The signature covers the values, not which field each is in: "|" joins
- * values whose names are not part of the string, so a holder of one signed
- * notification can move its values between field names, and add fields
- * whose value is empty or "0", without changing the hash (CLAUDE.md #17).
- * That is PayKickstart's algorithm, and no receiver can close it. The
- * adapter reads each field it uses strictly, so a value moved into a field
- * of another shape is refused, but one moved into a field of its own shape
- * is read: the IPN URL should be https, so that no one between PayKickstart
- * and the install holds a signed notification.
+ * The signature covers the values, not which field each is in (CLAUDE.md
+ * #17), which is PayKickstart's algorithm. The adapter refuses a value
+ * holding the "|" that joins them and reads each field it uses strictly; the
+ * IPN URL should be https.
  */
 final class PayKickstartSignature
 {

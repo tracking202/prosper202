@@ -272,6 +272,26 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * LTV-04: a signed IPN with a value holding "|" is refused 400 naming the
+     * field, records nothing, and the inbound log keeps it on the account
+     * with the reason.
+     */
+    public function testASignedIpnWithAValueHoldingTheSeparatorIsRefusedAndLogged(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $outcome = $this->post(self::fields(['product_name' => 'Course | Bonus']), self::KEY_2);
+
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $outcome);
+        self::assertStringStartsWith('product_name is "Course | Bonus", which holds a "|".', $outcome->message);
+        self::assertSame([], self::conversions());
+        $rows = (new \Prosper202\InboundLog\InboundLog(self::requireScratch()))
+            ->list(self::ACCOUNT, false, ['endpoint' => 'paykickstart', 'outcome' => 'malformed']);
+        self::assertCount(1, $rows);
+        self::assertSame(400, $rows[0]['http_status']);
+        self::assertSame($outcome->message, $rows[0]['reason']);
+    }
+
     public function testAReplayIsADuplicateAndAnotherAmountUnderItsIdIsRefused(): void
     {
         $this->post(self::fields(), self::KEY_1);

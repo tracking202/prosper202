@@ -87,6 +87,28 @@ final class PayKickstartAdapterTest extends TestCase
         self::fail('no refusal');
     }
 
+    /**
+     * LTV-04: the hash joins the values with "|", so a value holding one is
+     * refused by its field, whatever the field and the event, before anything
+     * is read. The fields the hash leaves out, and lists, are not checked.
+     */
+    public function testAValueHoldingTheSeparatorIsRefusedByItsField(): void
+    {
+        $fields = array_keys(self::sale()) + [100 => 'product_name', 101 => 'custom_var1', 102 => 'buyer_first_name'];
+        foreach ([[], ['mode' => 'test'], ['event' => 'subscription-payment'], ['event' => 'refund']] as $context) {
+            foreach ($fields as $name) {
+                foreach (['|', 'a|', '|a', 'a|b', ' | '] as $value) {
+                    $request = self::request([$name => $value] + $context + self::sale());
+                    $refusal = self::refusal(static fn () => (new PayKickstartAdapter())->parse($request));
+                    self::assertSame(OutcomeKind::MALFORMED, $refusal->outcome->kind, $name . ' ' . $value);
+                    self::assertStringStartsWith($name . ' is "' . $value . '", which holds a "|".', $refusal->outcome->message);
+                }
+            }
+        }
+        $outside = ['hash' => 'a|b', 'verification_code' => 'a|b', 'licenses' => ['A|1', 'B|2']] + self::sale();
+        self::assertSame('PK-SALE0001', (new PayKickstartAdapter())->parse(self::request($outside))->transactionId);
+    }
+
     public function testTheAccountIsTheOneWhoseKeyVerifies(): void
     {
         $secrets = [3 => [self::KEY_A, self::KEY_B], 7 => [self::KEY_OTHER]];

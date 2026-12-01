@@ -20,7 +20,7 @@ for a file in the group `integration` add `--group integration` and point
 | LTV-01 | A JVZoo, PayKickstart or Zaxaa notification verifies under its secret, and with one character of a signed value, of the signature or of the secret replaced it does not | TESTED |
 | LTV-02 | A Shopify webhook verifies for its body, and for no body or signature one byte away | TESTED |
 | LTV-03 | A JVZIPN's cverify names one notification | COUNTEREXAMPLE, fixed; now PROVED-ARGUMENT |
-| LTV-04 | A PayKickstart hash names one notification | ACCEPTED |
+| LTV-04 | A PayKickstart hash names one notification | Partly fixed (a value holding the separator is refused); the rest ACCEPTED |
 | LTV-05 | A ClickBank notification with any bit changed is refused | ACCEPTED; an http INS URL is warned about |
 | LTV-06 | An absent or empty signature is refused as unverified, never compared | PROVED-EXHAUSTIVE |
 | LTV-07 | A signature a receiver computes is compared only in constant time | PROVED-EXHAUSTIVE |
@@ -47,7 +47,7 @@ for a file in the group `integration` add `--group integration` and point
 
 Seven proved exhaustively, two by argument, six tested, four already held,
 six counterexamples (five fixed, LTV-03 now proved by argument; LTV-13
-accepted), two accepted (LTV-04, LTV-05).
+accepted), LTV-04 partly fixed and otherwise accepted, LTV-05 accepted.
 
 ## Payment notifications
 
@@ -98,10 +98,21 @@ the (i-1)-th and the i-th, so the string determines every value.
 holds it through the receiver and the database; it and the adapter test
 failed on the code before the fix.
 
-### LTV-04 A PayKickstart hash names one notification: ACCEPTED
+### LTV-04 A PayKickstart hash names one notification: partly fixed, the rest ACCEPTED
 
-Not closable by a receiver: it is PayKickstart's signing scheme. What an
-operator needs (an `https://` IPN URL) is in the PayKickstart section of
+Fixed in 1.9.81: `PayKickstartAdapter::parse()` refuses, before it reads a
+value, an IPN with a value holding "|" in any field the hash covers (every
+text field but `hash` and `verification_code`), `400 malformed` naming the
+field, kept in the inbound log with the reason. No fixture in the tree shows
+a real PayKickstart field carrying "|" (the signature test's
+`Course | Bonus` is a made-up vector). Held by
+`PayKickstartAdapterTest::testAValueHoldingTheSeparatorIsRefusedByItsField`
+and `PayKickstartIpnIntegrationTest::testASignedIpnWithAValueHoldingTheSeparatorIsRefusedAndLogged`,
+both failing on the code before.
+
+The rest is PayKickstart's signing scheme and not closable by a receiver:
+ACCEPTED. What an operator needs (an `https://` IPN URL) is in the
+PayKickstart section of
 `documentation/tutorials-and-guides/09-3rd-party-integrations.md`.
 
 ### LTV-05 A changed ClickBank notification is refused: ACCEPTED
@@ -394,7 +405,8 @@ values together; `LtvDatabaseIntegrationTest::testAliasTypesNormalizeOnEveryReso
 ## Decisions taken
 
 1. LTV-03: fixed (every field required, "|" refused).
-2. LTV-04, LTV-05: accepted; the operator documentation says to use https.
+2. LTV-04: a value holding the separator is refused; the rest accepted.
+   LTV-05: accepted. The operator documentation says to use https for both.
    LTV-13: accepted, the 422 documented and pinned.
 3. LTV-20: a merge announces `subscription.changed` for each subscription it
    moves.
