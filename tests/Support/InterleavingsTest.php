@@ -116,6 +116,65 @@ final class InterleavingsTest extends TestCase
     public function testOutsideAScheduleAStepIsNothing(): void
     {
         Interleavings::step('nothing waits');
+        Interleavings::waitUntil('nothing waits', static fn (): bool => false);
         $this->addToAssertionCount(1);
+    }
+
+    public function testAnActorWaitingForALockIsNotScheduledUntilItIsFree(): void
+    {
+        $seen = [];
+        $count = Interleavings::explore(
+            'b takes the lock only once a has let it go',
+            static fn (): \ArrayObject => new \ArrayObject(['held' => false, 'log' => []]),
+            static function (\ArrayObject $w): array {
+                $locked = static function (string $who) use ($w): void {
+                    Interleavings::waitUntil('lock', static fn (): bool => !$w['held']);
+                    self::assertFalse($w['held'], "$who was scheduled while the lock was held");
+                    $w['held'] = true;
+                    $w['log'] = [...$w['log'], $who . '+'];
+                    Interleavings::step('unlock');
+                    $w['held'] = false;
+                    $w['log'] = [...$w['log'], $who . '-'];
+                };
+
+                return ['a' => static fn () => $locked('a'), 'b' => static fn () => $locked('b')];
+            },
+            static function (\ArrayObject $w) use (&$seen): void {
+                $seen[] = implode(' ', $w['log']);
+            }
+        );
+
+        // Each actor's start goes anywhere before its own section, and the
+        // sections do not overlap: 2 section orders by 4 places for the
+        // other's start = 8, of the 20 orders of two actors of three steps.
+        self::assertSame(['a+ a- b+ b-', 'b+ b- a+ a-'], array_values(array_unique($seen)));
+        self::assertSame(8, $count);
+    }
+
+    public function testActorsThatWaitForEachOtherAreADeadlock(): void
+    {
+        try {
+            Interleavings::explore(
+                'two actors that each wait for the other',
+                static fn (): \ArrayObject => new \ArrayObject(['a' => false, 'b' => false]),
+                static fn (\ArrayObject $w): array => [
+                    'a' => static function () use ($w): void {
+                        Interleavings::waitUntil('b done', static fn (): bool => $w['b']);
+                        $w['a'] = true;
+                    },
+                    'b' => static function () use ($w): void {
+                        Interleavings::waitUntil('a done', static fn (): bool => $w['a']);
+                        $w['b'] = true;
+                    },
+                ],
+                static function (): void {
+                }
+            );
+        } catch (AssertionFailedError $e) {
+            self::assertStringStartsWith('Deadlock: a, b each wait for another', $e->getMessage());
+
+            return;
+        }
+        self::fail('the deadlock was not found');
     }
 }

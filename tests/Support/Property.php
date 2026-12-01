@@ -142,14 +142,39 @@ final class Property
 
     private static function runs(int $runs): int
     {
+        return $runs * self::multiplier();
+    }
+
+    /**
+     * P202_PROPERTY_RUNS, or 1 when unset. Above 1 (the scheduled deep run),
+     * a test may also take the members of a domain that a pull request's
+     * run leaves to it (deep()).
+     */
+    public static function multiplier(): int
+    {
         $set = getenv('P202_PROPERTY_RUNS');
         if ($set === false || $set === '') {
-            return $runs;
+            return 1;
         }
         if (preg_match('/^[1-9]\d{0,3}$/', $set) !== 1) {
             throw new AssertionFailedError("P202_PROPERTY_RUNS is not a multiplier from 1 to 9999: '$set'");
         }
-        return $runs * (int) $set;
+        return (int) $set;
+    }
+
+    /**
+     * $always, and $deep too in the scheduled deep run: for data providers
+     * whose further members are each a long exhaustion that a member of
+     * $always already holds the rule's guard to.
+     *
+     * @template T
+     * @param array<string, T> $always
+     * @param array<string, T> $deep
+     * @return array<string, T>
+     */
+    public static function deep(array $always, array $deep): array
+    {
+        return self::multiplier() > 1 ? $always + $deep : $always;
     }
 
     /** Case 0 runs on the seed itself, so the printed seed replays as case 1. */

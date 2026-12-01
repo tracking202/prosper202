@@ -21,6 +21,7 @@ use Api\V3\Support\SyncJobState;
 use Api\V3\Support\SyncProfileKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
+use Prosper202\Lifecycle\UnknownState;
 
 class SyncController
 {
@@ -144,20 +145,27 @@ class SyncController
 
         $jobPayload['request_hash'] = $requestHash;
         try {
-            // Asked once the key is this request's: a replay is answered
-            // with the job its key queued, however full the pair's queue is
-            // by then, and does not spend its prune token a second time.
-            $this->enforceQueueLimit($source, $target);
-            $this->validatePruneToken($source, $target, $options);
-            // The keys are sealed in the job file and dropped when it ends
-            // (SyncProfileKeys); the fingerprint above is of the request as sent.
-            $jobPayload['source'] = $this->keys()->seal($source, 'source');
-            $jobPayload['target'] = $this->keys()->seal($target, 'target');
-            $job = $this->store->createJob($jobPayload, $this->userId, [
-                'attempts' => 0,
-                'max_attempts' => $maxAttempts,
-                'next_run_at' => time(),
-            ]);
+            // Counted and queued under one lock: two requests counting the
+            // queue's last place free were both queued.
+            $releaseQueue = $this->store->acquirePairQueueLock((string)$source['url'], (string)$target['url']);
+            try {
+                // Asked once the key is this request's: a replay is answered
+                // with the job its key queued, however full the pair's queue
+                // is by then, and does not spend its prune token a second time.
+                $this->enforceQueueLimit($source, $target);
+                $this->validatePruneToken($source, $target, $options);
+                // The keys are sealed in the job file and dropped when it ends
+                // (SyncProfileKeys); the fingerprint above is of the request as sent.
+                $jobPayload['source'] = $this->keys()->seal($source, 'source');
+                $jobPayload['target'] = $this->keys()->seal($target, 'target');
+                $job = $this->store->createJob($jobPayload, $this->userId, [
+                    'attempts' => 0,
+                    'max_attempts' => $maxAttempts,
+                    'next_run_at' => time(),
+                ]);
+            } finally {
+                $releaseQueue();
+            }
         } catch (\Throwable $e) {
             // Nothing was queued: the key is free for the retry.
             if ($idempotencyKey !== '') {
@@ -167,14 +175,22 @@ class SyncController
         }
 
         $response = ['data' => $this->sanitizeJobForResponse($job)];
+        $notRecorded = [];
         if ($idempotencyKey !== '') {
             try {
                 $this->store->putIdempotent($idempotencyScope, $idempotencyKey, $response, $requestHash);
             } catch (\Throwable $e) {
-                // The job is queued (CLAUDE.md #13): the key is spent, never
-                // freed for a retry that would queue a second one.
-                $this->store->markIdempotentIndeterminate($idempotencyScope, $idempotencyKey);
-                throw $e;
+                // The job is queued, and answered as queued (CLAUDE.md #13);
+                // the key is spent, never freed for a retry that would queue
+                // a second one, and the answer says it may not replay.
+                SyncFailure::report($e, 'job ' . $job['job_id'] . ', recording its Idempotency-Key');
+                $notRecorded[] = 'idempotency_key';
+                try {
+                    $this->store->markIdempotentIndeterminate($idempotencyScope, $idempotencyKey);
+                } catch (\Throwable $unsettled) {
+                    // The claim then ages into "unknown", which is the safe side.
+                    SyncFailure::report($unsettled, 'job ' . $job['job_id'] . ', marking its Idempotency-Key spent');
+                }
             }
         }
         $this->noted(
@@ -183,7 +199,7 @@ class SyncController
             fn () => $this->store->appendJobEvent((string)$job['job_id'], 'info', 'Job queued', ['entity' => $entity]),
         );
 
-        return ['_status' => 202] + $response;
+        return ['_status' => 202] + $response + ($notRecorded !== [] ? ['not_recorded' => $notRecorded] : []);
     }
 
     /**
@@ -251,17 +267,25 @@ class SyncController
         // Decided on the job as stored, not on the copy read above: a run
         // may have started or ended it since. A queued job ends here; a
         // running one is asked to stop, and its run ends it.
-        $asked = $this->changed($jobId, static function (array $stored, SyncJobState $state): ?array {
-            if ($state->isTerminal()) {
-                return null;
-            }
-            if ($state === SyncJobState::Queued) {
-                return ['status' => SyncJobState::Cancelled, 'cancel_requested' => true, 'next_run_at' => null]
-                    + self::keysDropped($stored);
-            }
+        try {
+            $asked = $this->changed($jobId, static function (array $stored, SyncJobState $state): ?array {
+                if ($state->isTerminal()) {
+                    return null;
+                }
+                if ($state === SyncJobState::Queued) {
+                    return ['status' => SyncJobState::Cancelled, 'cancel_requested' => true, 'next_run_at' => null]
+                        + self::keysDropped($stored);
+                }
 
-            return ['cancel_requested' => true];
-        });
+                return ['cancel_requested' => true];
+            });
+        } catch (UnknownState $e) {
+            throw ConflictException::unknownState(
+                $e,
+                'A job in a status this version does not name is neither run nor cancelled; GET /sync/jobs/'
+                    . $jobId . ' shows it as stored.'
+            );
+        }
         if ($asked['changed']) {
             $ended = $asked['from'] === SyncJobState::Queued;
             $this->noted(
@@ -359,6 +383,11 @@ class SyncController
         // A job that ended before 1.9.79 still holds both keys as sent; a
         // finished job needs none.
         foreach ($all as $job) {
+            // An end whose audit record was not written (the write failed,
+            // or its process died after the end) is written now, once.
+            if (SyncJobState::ofRecord($job)?->isTerminal() === true && self::owesAudit($job)) {
+                $this->noted((string)$job['job_id'], fn () => $this->appendAuditForJob($job));
+            }
             if (SyncJobState::ofRecord($job)?->isTerminal() === true && self::holdsKey($job)) {
                 $this->store->changeJob(
                     (string)$job['job_id'],
@@ -513,15 +542,6 @@ class SyncController
             throw new NotFoundException('Sync job not found');
         }
         $job = $this->failIfAbandoned($job);
-        // Only a queued job is started. A finished one runs no more, and one
-        // that reads running has its run, here or on a host whose lock this
-        // one cannot see, until failIfAbandoned() finds that run gone.
-        if (SyncJobState::ofRecord($job) !== SyncJobState::Queued) {
-            return $job;
-        }
-        if ((int)($job['next_run_at'] ?? 0) > time()) {
-            return $job;
-        }
 
         $releaseLock = null;
         try {
@@ -533,6 +553,15 @@ class SyncController
         $startedHere = false;
         try {
             $job = $this->store->getJob($jobId) ?? $job;
+            // Only a queued job that is due is started, read under the lock.
+            // A finished one runs no more; one that reads running has its
+            // run, here or on a host whose lock this one cannot see, until
+            // failIfAbandoned() finds that run gone; one tried by another run
+            // that failed waits its next turn. Asked before anything is
+            // written, so a run that stands down leaves no event.
+            if (SyncJobState::ofRecord($job) !== SyncJobState::Queued) {
+                return $job;
+            }
             if ((bool)($job['cancel_requested'] ?? false)) {
                 $cancelled = $this->changed($jobId, static function (array $stored, SyncJobState $state): ?array {
                     if ($state !== SyncJobState::Queued || !(bool)($stored['cancel_requested'] ?? false)) {
@@ -552,9 +581,7 @@ class SyncController
 
                 return $cancelled['job'];
             }
-            // Ended or started between the read above and the lock; or tried
-            // by another run, which failed and left it waiting its next turn.
-            if (SyncJobState::ofRecord($job) !== SyncJobState::Queued || (int)($job['next_run_at'] ?? 0) > time()) {
+            if ((int)($job['next_run_at'] ?? 0) > time()) {
                 return $job;
             }
 
@@ -599,8 +626,12 @@ class SyncController
             try {
                 // Logged first: what a lost run wrote is counted from it.
                 $this->store->appendJobEvent($jobId, 'info', 'Job started', ['attempt' => (int)($job['attempts'] ?? 0) + 1]);
+                // The claim itself asks again whether the job is queued and
+                // due: a run on a host whose locks this one cannot see may
+                // have started it, or tried it and left it to wait, since
+                // the read above.
                 $started = $this->changed($jobId, static function (array $stored, SyncJobState $state): ?array {
-                    if ($state !== SyncJobState::Queued) {
+                    if ($state !== SyncJobState::Queued || (int)($stored['next_run_at'] ?? 0) > time()) {
                         return null;
                     }
 
@@ -611,7 +642,8 @@ class SyncController
                     ];
                 });
                 if (!$started['changed']) {
-                    // A cancel ended it between the lock and here.
+                    // A cancel ended it between the lock and here, or another
+                    // host's run took it.
                     $this->store->appendJobEvent($jobId, 'warning', 'Job not started', ['status' => $started['from']->value]);
 
                     return $started['job'];
@@ -997,7 +1029,27 @@ class SyncController
             ],
             'result_summary' => $this->summarizeJobResults($job['results'] ?? []),
         ];
+        // Once per job, however many requests find it owed (appendAudit()).
         $this->store->appendAudit($auditRecord);
+        $this->store->changeJob(
+            (string)($job['job_id'] ?? ''),
+            static fn (array $stored, SyncJobState $state): ?array => $state->isTerminal() && self::owesAudit($stored)
+                ? ['audit_pending' => false]
+                : null
+        );
+    }
+
+    /**
+     * Whether a finished job's audit record is still owed: its end was
+     * written with the mark (ServerStateStore::changeJob()) and nothing has
+     * cleared it since. A job that ended before 1.9.81 has no mark and owes
+     * nothing.
+     *
+     * @param array<string, mixed> $job
+     */
+    private static function owesAudit(array $job): bool
+    {
+        return ($job['audit_pending'] ?? null) === true;
     }
 
     private function resolveSyncOptions(array $payload): array
@@ -1186,6 +1238,8 @@ class SyncController
     private function sanitizeJobForResponse(array $job): array
     {
         $copy = $job;
+        // Bookkeeping of the audit log, not of the job.
+        unset($copy['audit_pending']);
         if (isset($copy['request']) && is_array($copy['request'])) {
             $copy['request'] = $this->store->sanitize($copy['request']);
             foreach (['source', 'target'] as $side) {

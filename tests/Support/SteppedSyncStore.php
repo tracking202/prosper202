@@ -25,6 +25,13 @@ final class SteppedSyncStore extends ServerStateStore
     public array $moves = [];
 
     /**
+     * Locks this handle takes that no other handle sees, as on a host
+     * sharing the state directory whose flock() does not reach this one:
+     * the job and pair locks are taken and hold nothing.
+     */
+    public bool $locksUnseen = false;
+
+    /**
      * @template T
      * @param callable(): T $do
      * @return T
@@ -87,7 +94,17 @@ final class SteppedSyncStore extends ServerStateStore
 
     public function acquireJobLock(string $jobId): callable
     {
-        return $this->around(__FUNCTION__, fn (): callable => parent::acquireJobLock($jobId));
+        return $this->around(
+            __FUNCTION__,
+            fn (): callable => $this->locksUnseen ? static function (): void {
+            } : parent::acquireJobLock($jobId)
+        );
+    }
+
+    public function acquirePairLock(string $sourceKey, string $targetKey): callable
+    {
+        return $this->locksUnseen ? static function (): void {
+        } : parent::acquirePairLock($sourceKey, $targetKey);
     }
 
     public function reserveIdempotent(string $scope, string $key, string $fingerprint = ''): array
@@ -112,7 +129,30 @@ final class SteppedSyncStore extends ServerStateStore
 
     public function appendAudit(array $record): void
     {
-        $this->around(__FUNCTION__, fn () => parent::appendAudit($record), false);
+        // A step: a job's end and its audit record are two writes, and
+        // another request may find the job between them.
+        $this->around(__FUNCTION__, fn () => parent::appendAudit($record));
+    }
+
+    /**
+     * The real lock, taken without waiting once the explorer schedules this
+     * actor; until another actor lets it go, this one is not scheduled
+     * (Interleavings::waitUntil()), as a process waits in flock().
+     */
+    public function acquirePairQueueLock(string $sourceUrl, string $targetUrl, bool $wait = true): ?callable
+    {
+        Interleavings::waitUntil(__FUNCTION__, function () use ($sourceUrl, $targetUrl): bool {
+            $probe = parent::acquirePairQueueLock($sourceUrl, $targetUrl, false);
+            if ($probe === null) {
+                return false;
+            }
+            $probe();
+
+            return true;
+        });
+
+        return parent::acquirePairQueueLock($sourceUrl, $targetUrl, false)
+            ?? throw new \LogicException('the queue lock was held when this actor was scheduled');
     }
 
     public function appendJobEvent(string $jobId, string $level, string $message, array $data = []): void

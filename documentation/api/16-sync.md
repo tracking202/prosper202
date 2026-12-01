@@ -53,7 +53,16 @@ target, entity and options and the recorded response replays
 with `422` rather than queueing a second job — mint a new key instead. A
 request that arrives while another with the same key is still queueing its
 job is a `409` (`idempotency_in_flight`): send it again and it answers that
-job. Two requests under one key never queue two jobs.
+job. Two requests under one key never queue two jobs. A job that was queued
+is answered `202` with the job even when the answer could not be kept under
+its key: the answer then carries `"not_recorded": ["idempotency_key"]`, and
+a retry under that key is a `409` (`idempotency_indeterminate`) — the job is
+queued, so do not queue it again.
+
+A pair (the same source and target URLs) has at most
+`P202_MAX_QUEUED_PER_PAIR` jobs queued or running (default 20); a request past
+that is a `422` naming the limit. The queue is counted and the job queued
+under one lock, so requests that arrive together cannot overshoot it.
 
 ```bash
 curl -X POST https://your-domain.com/api/v3/sync/jobs \
@@ -161,12 +170,17 @@ A job is created `queued`. A run moves it to `running` and then to one of the
 four ends, or back to `queued` when a try stopped on something the next may
 not meet (up to `max_attempts`). `succeeded`, `partial`, `failed` and
 `cancelled` are final: nothing moves a job out of them, and each job has one
-audit record, written when it ends.
+audit record, written when it ends. When that write fails, or the process
+ends between the job's end and its record, the next worker pass
+(`POST /sync/worker/run`) writes it; a job never gets two.
 
 - `POST /sync/jobs/{id}/cancel` ends a `queued` job at once. A `running` job
   gets `cancel_requested` and its run ends it `cancelled`. A job that has
   ended is answered as it ended: a cancel that arrives as the run finishes
-  leaves the run's result.
+  leaves the run's result. A job whose stored status this version does not
+  name (a record edited by hand, or written by a newer version) is a `409`
+  with the code `unknown_state` and the value in `details.stored_status`,
+  and is left as it is.
 - `POST /sync/jobs/{id}/run` starts a `queued` job that is due. A job in any
   other status is answered as it stands; one that is `running` is not started
   a second time beside its run.

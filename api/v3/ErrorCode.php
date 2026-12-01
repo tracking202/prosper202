@@ -37,6 +37,7 @@ final class ErrorCode
     public const IDEMPOTENCY_KEY_REUSED = 'idempotency_key_reused';
     public const IDEMPOTENCY_IN_FLIGHT = 'idempotency_in_flight';
     public const IDEMPOTENCY_INDETERMINATE = 'idempotency_indeterminate';
+    public const UNKNOWN_STATE = 'unknown_state';
     public const WRITE_COMMITTED = 'write_committed';
     public const UPGRADE_PENDING = 'upgrade_pending';
     public const INSUFFICIENT_SCOPE = 'insufficient_scope';

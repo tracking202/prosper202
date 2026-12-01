@@ -318,6 +318,11 @@ func HintFor(err error) string {
 		// wrong state, an actual duplicate -- and "update it
 		// instead of creating" is wrong advice for all but the last. Match
 		// the specific causes first; the duplicate stays the fallback.
+		// A record whose stored status this version does not name: decided
+		// on the code, before the message-matched causes below.
+		case apiErr.Status == 409 && apiErr.Code == "unknown_state":
+			return "Nothing was changed: the record's stored status (details.stored_status) is one this server's version does not name, so it is neither moved nor acted on. " +
+				"Compare `p202 --version` with `p202 system version`: a record written by a newer version needs that version on the server; one edited by hand needs its status put back on the server."
 		case apiErr.Status == 409 && DeletedConversionID(err) > 0:
 			return "The click's ledger keeps a deleted conversion's key, so the same conversion is never recorded again; nothing was written. `p202 click conversions <click_id>` shows the deleted row. A different sale needs its own --transaction-id."
 		case apiErr.Status == 409 && strings.Contains(strings.ToLower(apiErr.Message), "still in flight"):

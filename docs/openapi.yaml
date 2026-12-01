@@ -173,6 +173,7 @@ info:
     | `already_exists` | 409 | The record this would create already exists |
     | `idempotency_in_flight` | 409 | A request with this Idempotency-Key is still running; retry once it finishes |
     | `idempotency_indeterminate` | 409 | A request with this Idempotency-Key did not finish; check for the record, then use a new key |
+    | `unknown_state` | 409 | The record's stored status is one this version does not name (`details.stored_status`); it was left as it is |
     | `sync_pair_busy` | 409 | Sync: another run between the same two installs is running; the job waits and is tried again |
     | `payload_too_large` | 413 | The body is larger than this route takes (`max_bytes`) |
     | `validation_failed` | 422 | A field is missing or malformed (`field_errors`) |
@@ -14912,7 +14913,10 @@ paths:
         (`idempotent_replay`), a different request under it is a 422
         (`idempotency_key_reused`), and one that arrives while the first is
         still being queued is a 409 (`idempotency_in_flight`), so two requests
-        under one key never queue two jobs.
+        under one key never queue two jobs. A pair has at most
+        `P202_MAX_QUEUED_PER_PAIR` (default 20) jobs queued or running: the
+        queue is counted and the job queued under one lock, so requests that
+        arrive together are queued until the limit and refused past it.
       operationId: syncCreateJob
       requestBody:
         required: true
@@ -14974,7 +14978,9 @@ paths:
         '202':
           description: >-
             The job (credentials never echoed). It keeps both API keys
-            encrypted while it waits and none once it has ended.
+            encrypted while it waits and none once it has ended. A job that
+            was queued is answered as queued, also when its Idempotency-Key's
+            record could not be written (`not_recorded`).
           content:
             application/json:
               schema:
@@ -14983,6 +14989,8 @@ paths:
                   data:
                     type: object
                     additionalProperties: true
+                  not_recorded:
+                    $ref: '#/components/schemas/NotRecorded'
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
@@ -15157,7 +15165,10 @@ paths:
         `cancelled` at once. A `running` job gets `cancel_requested` and its
         run ends it `cancelled`. A job that has ended (`succeeded`, `partial`,
         `failed`, `cancelled`) is answered as it ended and is not changed: a
-        cancel that arrives as the run finishes leaves the run's result.
+        cancel that arrives as the run finishes leaves the run's result. A
+        job whose stored `status` this version does not name is a 409
+        `unknown_state` naming it in `details.stored_status`, and is left as
+        it is.
       operationId: syncCancelJob
       parameters:
       - name: id
@@ -15181,6 +15192,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`unknown_state`: the job''s stored status is one this version does not name (`details.stored_status`); nothing was changed.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -15189,7 +15206,11 @@ paths:
       tags:
       - Sync
       summary: Run the sync worker
-      description: Admin only, with the `sync:write` scope. Processes up to `limit` queued jobs.
+      description: >-
+        Admin only, with the `sync:write` scope. Processes up to `limit`
+        queued jobs. First it writes the audit record of every ended job
+        whose end was saved without one (that write failed, or the process
+        ended between the two), once per job.
       operationId: syncRunWorker
       requestBody:
         required: false
@@ -17395,6 +17416,22 @@ components:
 
     # ── Common ─────────────────────────────────────────────────────────
 
+    NotRecorded:
+      description: >-
+        Present on a success answer whose write landed when something the
+        server records after that write may not have been written; the
+        operation itself succeeded, so do not send it again. Each value names
+        one record. `idempotency_key`: the answer was not kept under the
+        request's Idempotency-Key, which is spent, so a retry under that key
+        is a 409 `idempotency_indeterminate`, never a second write.
+        `staged_change_status`: the staged change could not be marked
+        `applied`; it reads as it was left (`change` is that copy) and can
+        be neither applied nor discarded again.
+      type: array
+      items:
+        type: string
+        enum: [idempotency_key, staged_change_status]
+
     Error:
       type: object
       required: [code]
@@ -17433,6 +17470,7 @@ components:
             - idempotency_key_reused
             - idempotency_in_flight
             - idempotency_indeterminate
+            - unknown_state
             - write_committed
             - upgrade_pending
             - insufficient_scope

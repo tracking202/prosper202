@@ -275,9 +275,13 @@ final class SyncJobMovesTest extends TestCase
         try {
             $this->controller()->cancelJob($id);
             self::fail('a cancel of a job in no known state wrote it');
-        } catch (UnknownState $e) {
+        } catch (ConflictException $e) {
+            // A 409 naming the job and what it holds, not a 500.
+            self::assertSame(\Api\V3\ErrorCode::UNKNOWN_STATE, $e->errorCode());
+            self::assertSame(['stored_status' => 'paused'], $e->getDetails());
             self::assertStringContainsString('"paused"', $e->getMessage());
             self::assertStringContainsString($id, $e->getMessage());
+            self::assertInstanceOf(UnknownState::class, $e->getPrevious());
         }
         self::assertSame('paused', $this->jobFile($id)['status']);
     }

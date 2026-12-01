@@ -949,6 +949,13 @@ class ServerStateStore implements QuotaStore
             }
             $job = array_replace($current, $set);
             $job['status'] = $to->value;
+            // A job's end is written with the mark that its audit record is
+            // owed, in the same write, so an end whose record is never
+            // appended (a failed write, a process that died) is found by the
+            // next worker pass rather than lost (SyncController).
+            if ($to !== $from && $to->isTerminal()) {
+                $job['audit_pending'] = true;
+            }
             $job['updated_at'] = gmdate('c');
             $job = self::stamped($job, $epoch);
             $result = ['job' => $job, 'from' => $from, 'changed' => true];
@@ -1183,10 +1190,22 @@ class ServerStateStore implements QuotaStore
         return $this->dir('staged_changes') . '/user-' . $userId . '.json';
     }
 
+    /**
+     * A finished job's audit record, once: a record for a job that already
+     * has one is not added again, so the end's own write and a worker pass
+     * that finds the record owed can both try it.
+     */
     public function appendAudit(array $record): void
     {
         $sanitized = $this->sanitizeSensitive($record);
-        $this->mutateJsonFile($this->auditPath(), ['items' => []], static function (array $audit) use ($sanitized): array {
+        $jobId = (string)($record['job_id'] ?? '');
+        $this->mutateJsonFile($this->auditPath(), ['items' => []], static function (array $audit) use ($sanitized, $jobId): array {
+            $audit['items'] = is_array($audit['items'] ?? null) ? $audit['items'] : [];
+            foreach ($audit['items'] as $item) {
+                if ($jobId !== '' && is_array($item) && (string)($item['job_id'] ?? '') === $jobId) {
+                    return $audit;
+                }
+            }
             $audit['items'][] = $sanitized;
             if (count($audit['items']) > self::DEFAULT_RETENTION) {
                 $audit['items'] = array_slice($audit['items'], -self::DEFAULT_RETENTION);
@@ -1375,6 +1394,38 @@ class ServerStateStore implements QuotaStore
      * @param list<SyncJobState> $states the states to list; all when empty
      * @return array<int, array<string, mixed>>
      */
+    /**
+     * The lock under which a pair's queue is counted and a job added to it,
+     * so two requests cannot both count the queue's last place free. Waits
+     * for it; with $wait false, null when another holds it.
+     *
+     * @return ($wait is true ? callable(): void : (callable(): void)|null)
+     */
+    public function acquirePairQueueLock(string $sourceUrl, string $targetUrl, bool $wait = true): ?callable
+    {
+        // The pair as enforceQueueLimit() compares it, length-prefixed (CLAUDE.md #17).
+        $source = strtolower(trim($sourceUrl));
+        $name = sha1(strlen($source) . ':' . $source . '|' . strtolower(trim($targetUrl)));
+        $path = $this->dir('locks') . '/queue-' . $name . '.lock';
+        $fh = fopen($path, 'c+');
+        if ($fh === false) {
+            throw new DatabaseException('Unable to open the queue lock');
+        }
+        if (!flock($fh, $wait ? LOCK_EX : LOCK_EX | LOCK_NB)) {
+            fclose($fh);
+            if ($wait) {
+                throw new DatabaseException('Unable to take the queue lock');
+            }
+
+            return null;
+        }
+
+        return static function () use ($fh): void {
+            flock($fh, LOCK_UN);
+            fclose($fh);
+        };
+    }
+
     public function listJobs(array $states = [], int $limit = 50): array
     {
         $statuses = array_map(static fn (SyncJobState $state): string => $state->value, $states);

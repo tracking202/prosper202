@@ -71,9 +71,25 @@ final class SyncJobSequencesTest extends TestCase
     private function removeDirs(): void
     {
         foreach ($this->dirs as $dir) {
-            exec('rm -rf ' . escapeshellarg($dir));
+            self::removeTree($dir);
         }
         $this->dirs = [];
+    }
+
+    /** Without a shell: a fork per world was most of this test's time. */
+    private static function removeTree(string $dir): void
+    {
+        if (!is_dir($dir) || is_link($dir)) {
+            @unlink($dir);
+
+            return;
+        }
+        foreach (scandir($dir) ?: [] as $name) {
+            if ($name !== '.' && $name !== '..') {
+                self::removeTree($dir . '/' . $name);
+            }
+        }
+        @rmdir($dir);
     }
 
     // ─── The world: a store, and the model of what it should hold ────
@@ -83,7 +99,10 @@ final class SyncJobSequencesTest extends TestCase
         // One world at a time: the last one's files are not kept.
         $this->removeDirs();
         $w = new \stdClass();
-        $w->dir = sys_get_temp_dir() . '/p202-sync-seq-' . bin2hex(random_bytes(6));
+        // In memory where there is a tmpfs: every schedule writes a world of
+        // files, and on a disk most of the time went to waiting for it.
+        $base = is_dir('/dev/shm') && is_writable('/dev/shm') ? '/dev/shm' : sys_get_temp_dir();
+        $w->dir = $base . '/p202-sync-seq-' . bin2hex(random_bytes(6));
         $this->dirs[] = $w->dir;
         $w->store = new SteppedSyncStore($w->dir);
         /** @var list<array{id: string, status: string, attempts: int, max: int, cancel: bool, due: bool, old: bool, audited: bool}> */
@@ -223,6 +242,29 @@ final class SyncJobSequencesTest extends TestCase
         }
     }
 
+    /**
+     * A finished job's record less what the audit mark's one later write
+     * changes (the mark, and the time of the write).
+     *
+     * @param array<string, mixed> $job
+     * @return array<string, mixed>
+     */
+    private static function withoutAuditMark(array $job): array
+    {
+        unset($job['audit_pending'], $job['updated_at']);
+
+        return $job;
+    }
+
+    /** @return list<string> the messages of a job's log, oldest first */
+    private static function eventsOf(\stdClass $w, string $id): array
+    {
+        $raw = @file_get_contents($w->dir . '/jobs/' . $id . '.events.json');
+        $events = is_string($raw) ? json_decode($raw, true) : null;
+
+        return array_map(static fn (array $e): string => (string) $e['message'], $events['items'] ?? []);
+    }
+
     /** @return list<array<string, mixed>> */
     private static function auditOf(ServerStateStore $store, string $id): array
     {
@@ -254,8 +296,15 @@ final class SyncJobSequencesTest extends TestCase
                 self::assertSame($job['status'], $audit[0]['status'], "job $id's audit record names its end");
             }
             if (self::isEnd($model['status'])) {
-                $w->frozen[$id] ??= $job;
-                self::assertSame($w->frozen[$id], $job, "job $id changed after it ended");
+                // The audit mark is the one field written after the end:
+                // owed exactly while the record is missing (SEQ-A-11).
+                self::assertSame(!$model['audited'], $job['audit_pending'] ?? null, "job $id's audit mark");
+                $events = self::eventsOf($w, $id);
+                $w->frozen[$id] ??= ['job' => self::withoutAuditMark($job), 'events' => $events];
+                self::assertSame($w->frozen[$id]['job'], self::withoutAuditMark($job), "job $id changed after it ended");
+                self::assertSame($w->frozen[$id]['events'], $events, "job $id's log was written after it ended");
+            } else {
+                self::assertArrayNotHasKey('audit_pending', $job, "job $id owes an audit record before it ended");
             }
         }
         $counters = $w->store->metrics()['counters'] ?? [];
@@ -314,6 +363,11 @@ final class SyncJobSequencesTest extends TestCase
             'throw-retry' => static fn () => throw new \RuntimeException('the remote did not answer'),
             'throw-final' => static fn () => throw SyncException::limit('The sync reached its cap.'),
             'busy' => static fn () => self::fail('a job whose pair is busy was run'),
+            'long' => static function () use ($w, $id): array {
+                $w->store->changeJob($id, static fn (): array => ['running_since' => time() - SyncController::ABANDONED_AFTER - 5]);
+
+                return ['synced' => 1];
+            },
         });
     }
 
@@ -385,6 +439,13 @@ final class SyncJobSequencesTest extends TestCase
                 asort($queued, SORT_NUMERIC);
                 $answer = $this->controller($w->store)->runWorker(['limit' => $op['limit']]);
                 self::modelSweep($w, array_keys($w->jobs), $auditFails);
+                // Every finished job is listed, and one whose audit record is
+                // owed has it written (SEQ-A-11).
+                foreach ($w->jobs as $k => $job) {
+                    if (self::isEnd($job['status'])) {
+                        $w->jobs[$k]['audited'] = true;
+                    }
+                }
                 $byId = array_flip(array_column($w->jobs, 'id'));
                 $picked = array_slice(array_values(array_filter(
                     array_keys($queued),
@@ -528,21 +589,18 @@ final class SyncJobSequencesTest extends TestCase
             'id' => $new[0], 'status' => 'queued', 'attempts' => 0, 'max' => $op['max'],
             'cancel' => false, 'due' => true, 'old' => false, 'audited' => false,
         ];
-        if ($fail !== null) {
-            // The job is queued and the request is answered as failed; what
-            // the key then says is the caller's only way to know (#13).
-            self::assertInstanceOf(\RuntimeException::class, $threw);
-            $w->keys[$key] = ['body' => $body, 'job' => $new[0], 'state' => $fail === 'put-before' ? 'indeterminate' : 'committed'];
-
-            return;
-        }
+        // A job that was queued is answered as queued (CLAUDE.md #13), its
+        // key's record failing or not; then the answer says the key may not
+        // replay it (SEQ-A-18).
         self::assertNull($threw, 'a job was queued and the request answered as failed: ' . ($threw?->getMessage() ?? ''));
         self::assertSame($new[0], $answer['data']['job_id']);
         self::assertSame('queued', $answer['data']['status']);
+        self::assertSame(202, $answer['_status']);
         self::assertArrayNotHasKey('idempotent_replay', $answer);
+        self::assertSame($fail !== null ? ['idempotency_key'] : null, $answer['not_recorded'] ?? null);
         $w->counters['jobs_started']++;
         if ($key !== null) {
-            $w->keys[$key] = ['body' => $body, 'job' => $new[0], 'state' => 'committed'];
+            $w->keys[$key] = ['body' => $body, 'job' => $new[0], 'state' => $fail === 'put-before' ? 'indeterminate' : 'committed'];
         }
     }
 
@@ -615,6 +673,12 @@ final class SyncJobSequencesTest extends TestCase
             'partial' => [$create, $run('partial')],
             'failed' => [$create, $run('throw-final')],
             'cancelled' => [$create, ['op' => 'cancel', 'job' => 0]],
+            // Ended, and the end's audit record not written (SEQ-A-11).
+            'succeeded, its audit record not written' => [$create, $run('ok') + ['fail' => 'audit']],
+            'cancelled, its audit record not written' => [$create, ['op' => 'cancel', 'job' => 0, 'fail' => 'audit']],
+            'failed as lost, its audit record not written' => [
+                $create, ['op' => 'dies', 'job' => 0, 'old' => true], ['op' => 'get', 'job' => 0, 'fail' => 'audit'],
+            ],
         ];
     }
 
@@ -661,7 +725,7 @@ final class SyncJobSequencesTest extends TestCase
                 }
             }
         );
-        self::assertSame(11 * (12 + 2 * count(self::ENGINES)), $checked);
+        self::assertSame(14 * (12 + 2 * count(self::ENGINES)), $checked);
     }
 
     /** One job, left in the state named: the job's id. */
@@ -755,7 +819,20 @@ final class SyncJobSequencesTest extends TestCase
                     };
                 } catch (UnknownState $e) {
                     $refused = true;
+                    self::assertNotSame('cancel', $op, 'a cancel answered 500 for a job in no known state');
                     self::assertStringContainsString('Sync job ' . $id, $e->getMessage(), 'the refusal names the record');
+                } catch (ConflictException $e) {
+                    // The request's answer: a 409 with a stable code, naming the record and what it holds.
+                    $refused = true;
+                    self::assertSame('cancel', $op);
+                    self::assertSame(ErrorCode::UNKNOWN_STATE, $e->errorCode());
+                    self::assertSame(409, $e->getHttpStatus());
+                    self::assertStringContainsString('Sync job ' . $id, $e->getMessage());
+                    self::assertSame(
+                        ['stored_status' => is_array($value) ? 'array' : $value],
+                        $e->getDetails(),
+                        'the refusal names the status as stored'
+                    );
                 }
                 self::assertSame($before, file_get_contents($path), "$op changed a job in no known state");
                 // A read answers it as it is; anything that would write refuses.
@@ -899,60 +976,100 @@ final class SyncJobSequencesTest extends TestCase
      * @param array{string, string} $kinds what each actor does: get, cancel, run:<engine>, worker, create:<body>
      * @param \Closure(\stdClass, array<string, array<string, mixed>>): void $check
      */
-    private function exploreTwo(string $rule, array $into, array $kinds, \Closure $check): int
+    private function exploreTwo(string $rule, array $into, array $kinds, \Closure $check, bool $locksUnseen = false): int
     {
-        return Interleavings::explore(
-            $rule,
-            function () use ($into): \stdClass {
-                $w = $this->world();
-                foreach ($into as $op) {
-                    $this->apply($w, $op);
-                }
-                $w->id = $w->jobs[0]['id'] ?? self::MISSING;
-                $w->stores = ['a' => new SteppedSyncStore($w->dir), 'b' => new SteppedSyncStore($w->dir)];
-                $w->engines = [];
+        // The world the two meet in is made once, through the controller and
+        // held to the model, and copied for each schedule: making it again
+        // for each was most of this test's time.
+        $made = null;
+        try {
+            return Interleavings::explore(
+                $rule,
+                function () use ($into, $locksUnseen, &$made): \stdClass {
+                    if ($made === null) {
+                        $made = $this->world();
+                        foreach ($into as $op) {
+                            $this->apply($made, $op);
+                        }
+                        // Kept past the next world(), until the last schedule.
+                        $this->dirs = array_values(array_diff($this->dirs, [$made->dir]));
+                    }
+                    $w = $this->world();
+                    self::copyTree($made->dir, $w->dir);
+                    foreach (['jobs', 'keys', 'counters', 'frozen'] as $field) {
+                        $w->{$field} = $made->{$field};
+                    }
+                    $w->id = $w->jobs[0]['id'] ?? self::MISSING;
+                    $w->stores = ['a' => new SteppedSyncStore($w->dir), 'b' => new SteppedSyncStore($w->dir)];
+                    foreach ($w->stores as $store) {
+                        $store->locksUnseen = $locksUnseen;
+                    }
+                    $w->engines = [];
 
-                return $w;
-            },
-            function (\stdClass $w) use ($kinds): array {
-                $actors = [];
-                foreach (['a', 'b'] as $i => $name) {
-                    [$what, $how] = explode(':', $kinds[$i] . ':ok');
-                    $store = $w->stores[$name];
-                    $w->engines[$name] = $this->engineFor($w, $what === 'create' ? 'ok' : $how, $w->id);
-                    $c = $this->controller($store, $w->engines[$name]);
-                    $actors[$name] = match ($what) {
-                        'get' => static fn (): array => $c->getJob($w->id),
-                        'cancel' => static fn (): array => $c->cancelJob($w->id),
-                        'run' => static fn (): array => $c->runJob($w->id),
-                        'worker' => static fn (): array => $c->runWorker(['limit' => 5]),
-                        'create' => static fn (): array => $c->createJob(self::request((int) $how)),
-                    };
-                }
+                    return $w;
+                },
+                function (\stdClass $w) use ($kinds): array {
+                    $actors = [];
+                    foreach (['a', 'b'] as $i => $name) {
+                        [$what, $how] = explode(':', $kinds[$i] . ':ok');
+                        $store = $w->stores[$name];
+                        $w->engines[$name] = $this->engineFor($w, $what === 'create' ? 'ok' : $how, $w->id);
+                        $c = $this->controller($store, $w->engines[$name]);
+                        $actors[$name] = match ($what) {
+                            'get' => static fn (): array => $c->getJob($w->id),
+                            'cancel' => static fn (): array => $c->cancelJob($w->id),
+                            'run' => static fn (): array => $c->runJob($w->id),
+                            'worker' => static fn (): array => $c->runWorker(['limit' => 5]),
+                            'create' => static fn (): array => $c->createJob(self::request((int) $how)),
+                        };
+                    }
 
-                return $actors;
-            },
-            function (\stdClass $w, array $outcomes) use ($check): void {
-                self::assertMovesAreInTheTable($w->store, ...array_values($w->stores));
-                $ends = 0;
-                foreach (self::jobIds($w) as $id) {
-                    $job = self::stored($w, $id);
-                    self::assertRecordHoldsItsStatesFacts($job);
-                    $end = SyncJobState::from($job['status'])->isTerminal();
-                    $ends += $end ? 1 : 0;
-                    $audit = self::auditOf($w->store, $id);
-                    self::assertCount($end ? 1 : 0, $audit, "job $id's audit records");
-                    self::assertSame($end ? $job['status'] : null, $audit[0]['status'] ?? null);
+                    return $actors;
+                },
+                function (\stdClass $w, array $outcomes) use ($check): void {
+                    self::assertMovesAreInTheTable($w->store, ...array_values($w->stores));
+                    $ends = 0;
+                    foreach (self::jobIds($w) as $id) {
+                        $job = self::stored($w, $id);
+                        self::assertRecordHoldsItsStatesFacts($job);
+                        $end = SyncJobState::from($job['status'])->isTerminal();
+                        $ends += $end ? 1 : 0;
+                        $audit = self::auditOf($w->store, $id);
+                        self::assertCount($end ? 1 : 0, $audit, "job $id's audit records");
+                        self::assertSame($end ? $job['status'] : null, $audit[0]['status'] ?? null);
+                    }
+                    $counters = $w->store->metrics()['counters'] ?? [];
+                    $counted = 0;
+                    foreach (['jobs_succeeded', 'jobs_partial', 'jobs_failed', 'jobs_cancelled'] as $name) {
+                        $counted += (int) ($counters[$name] ?? 0);
+                    }
+                    self::assertSame($ends, $counted, 'each end is counted once');
+                    $check($w, $outcomes);
                 }
-                $counters = $w->store->metrics()['counters'] ?? [];
-                $counted = 0;
-                foreach (['jobs_succeeded', 'jobs_partial', 'jobs_failed', 'jobs_cancelled'] as $name) {
-                    $counted += (int) ($counters[$name] ?? 0);
-                }
-                self::assertSame($ends, $counted, 'each end is counted once');
-                $check($w, $outcomes);
+            );
+        } finally {
+            if ($made !== null) {
+                self::removeTree($made->dir);
             }
-        );
+        }
+    }
+
+    private static function copyTree(string $from, string $to): void
+    {
+        if (!is_dir($to) && !mkdir($to, 0700, true) && !is_dir($to)) {
+            self::fail("$to could not be made");
+        }
+        foreach (scandir($from) ?: [] as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+            $path = $from . '/' . $name;
+            if (is_dir($path)) {
+                self::copyTree($path, $to . '/' . $name);
+            } elseif (!copy($path, $to . '/' . $name)) {
+                self::fail("$path could not be copied");
+            }
+        }
     }
 
     /** @param array<string, mixed> $outcome */
@@ -1148,26 +1265,141 @@ final class SyncJobSequencesTest extends TestCase
         );
     }
 
-    public function testTwoRequestsAtTheQueuesLastPlaceOvershootItByAtMostOne(): void
+    /** @return array<string, array{string, string}> */
+    public static function findersOfAMissingAuditRecord(): array
     {
-        $create = ['op' => 'create', 'key' => null, 'body' => 0, 'max' => 1];
-        $most = 0;
+        return [
+            'two worker passes' => ['worker', 'worker'],
+            'a worker pass and a cancel' => ['worker', 'cancel'],
+            'a worker pass and a run' => ['worker', 'run:ok'],
+        ];
+    }
+
+    /** @dataProvider findersOfAMissingAuditRecord */
+    public function testAMissingAuditRecordIsWrittenOnceWhoeverFindsIt(string $a, string $b): void
+    {
+        foreach (['succeeded', 'cancelled', 'failed as lost'] as $end) {
+            $this->exploreTwo(
+                'a finished job whose audit record was not written gets exactly one, from the worker pass',
+                self::waysIntoEachState()[$end . ', its audit record not written'],
+                [$a, $b],
+                static function (\stdClass $w): void {
+                    // exploreTwo() holds the count at one; and nothing is owed after.
+                    self::assertFalse(self::stored($w, $w->id)['audit_pending']);
+                    self::assertSame(0, $w->engines['a']->runs + $w->engines['b']->runs);
+                }
+            );
+        }
+    }
+
+    /** @return array<string, array{string}> */
+    public static function readersOfALongRun(): array
+    {
+        // Each finder asks failIfAbandoned(), which a read and a cancel hold
+        // to the lock; the other two are 3600 schedules more.
+        return Property::deep(
+            ['a read' => ['get'], 'a cancel' => ['cancel']],
+            ['a worker pass' => ['worker'], 'another run' => ['run:ok']]
+        );
+    }
+
+    /**
+     * A run that outlasts ABANDONED_AFTER is still held by its job lock, and
+     * a request that finds it then leaves it to its run (the job lock's own
+     * case, SEQ-A-14).
+     *
+     * @dataProvider readersOfALongRun
+     */
+    public function testARunThatOutlastsTheLostRunTimeIsNotTakenAsLostWhileItHoldsItsLock(string $other): void
+    {
         $this->exploreTwo(
-            'the pair\'s queue limit is counted before the job is queued, with no lock between: two requests'
-                . ' at its last place may both be queued, and no more than that',
-            array_fill(0, self::QUEUE_LIMIT - 1, $create),
-            ['create:0', 'create:0'],
-            static function (\stdClass $w, array $outcomes) use (&$most): void {
-                $queued = count(self::jobIds($w));
-                $most = max($most, $queued);
-                self::assertLessThanOrEqual(self::QUEUE_LIMIT + 1, $queued);
-                $refused = count(array_filter($outcomes, static fn (array $o): bool => isset($o['threw'])));
-                self::assertSame(self::QUEUE_LIMIT + 2 - 1 - $queued, $refused, 'a request is queued or refused');
+            'a run still holding its job lock is not ended as lost, however long it has run',
+            [['op' => 'create', 'key' => null, 'body' => 0, 'max' => 1]],
+            ['run:long', $other],
+            static function (\stdClass $w, array $outcomes) use ($other): void {
+                $job = self::stored($w, $w->id);
+                self::assertSame(0, (int) ($w->store->metrics()['counters']['jobs_abandoned'] ?? 0), 'a live run was taken as lost');
+                self::assertNotSame('sync_worker_lost', $job['error_code'] ?? null);
+                // Run once, by either (the long run is a's), or not at all when a cancel came first.
+                self::assertSame($job['attempts'], $w->engines['a']->runs + $w->engines['b']->runs);
+                self::assertSame($other === 'cancel' ? $job['attempts'] : 1, $job['attempts']);
+                self::assertContains($job['status'], $other === 'cancel' ? ['succeeded', 'cancelled'] : ['succeeded']);
+                self::answered($outcomes['a']);
+                self::answered($outcomes['b']);
             }
         );
-        // SEQ-A-13 is a counterexample, held here at its size: when this
-        // reads QUEUE_LIMIT the limit holds between requests and the
-        // catalogue's entry is out of date.
-        self::assertSame(self::QUEUE_LIMIT + 1, $most);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function runsOnHostsThatCannotSeeEachOther(): array
+    {
+        // The runs that fail hold the claim to both its questions (a try that
+        // starts beside a running one, and one that does not wait its turn);
+        // the runs that succeed are 3600 schedules more.
+        return Property::deep(
+            ['two runs that fail and are tried again' => ['run:throw-retry', 'queued']],
+            ['two runs that succeed' => ['run:ok', 'succeeded']]
+        );
+    }
+
+    /**
+     * Two hosts sharing the state directory, neither seeing the other's
+     * locks: the claim that starts a run is then the only guard, and it asks
+     * whether the job is queued and due (the start's own case, and DD-14).
+     *
+     * @dataProvider runsOnHostsThatCannotSeeEachOther
+     */
+    public function testTwoRunsThatCannotSeeEachOthersLocksStartTheJobOnce(string $run, string $ends): void
+    {
+        $this->exploreTwo(
+            'without the locks, of two runs of one job one starts it, and a try told to wait is not overtaken',
+            [['op' => 'create', 'key' => null, 'body' => 0, 'max' => 2]],
+            [$run, $run],
+            static function (\stdClass $w, array $outcomes) use ($ends): void {
+                $job = self::stored($w, $w->id);
+                self::assertSame(1, $w->engines['a']->runs + $w->engines['b']->runs, 'the job was run by both');
+                self::assertSame(1, $job['attempts']);
+                self::assertSame($ends, $job['status']);
+                if ($ends === 'queued') {
+                    self::assertGreaterThan(time(), $job['next_run_at'], 'the try that failed was followed at once');
+                }
+                self::answered($outcomes['a']);
+                self::answered($outcomes['b']);
+            },
+            true
+        );
+    }
+
+    public function testTwoRequestsAtTheQueuesLastPlaceQueueOneAndRefuseTheOther(): void
+    {
+        $create = ['op' => 'create', 'key' => null, 'body' => 0, 'max' => 1];
+        $count = $this->exploreTwo(
+            'the pair\'s queue limit holds between requests: of two at its last place, one is queued and one refused',
+            array_fill(0, self::QUEUE_LIMIT - 1, $create),
+            ['create:0', 'create:0'],
+            static function (\stdClass $w, array $outcomes): void {
+                self::assertCount(self::QUEUE_LIMIT, self::jobIds($w), 'the pair\'s queue holds its limit');
+                $refused = array_values(array_filter($outcomes, static fn (array $o): bool => isset($o['threw'])));
+                self::assertCount(1, $refused, 'a request is queued or refused');
+                self::assertInstanceOf(ValidationException::class, $refused[0]['threw']);
+                self::assertStringContainsString('Too many queued jobs', $refused[0]['threw']->getMessage());
+            }
+        );
+        // The second waits for the first's count and write (Interleavings::waitUntil()).
+        self::assertGreaterThan(1, $count);
+    }
+
+    public function testTwoRequestsUnderTheLimitAreBothQueued(): void
+    {
+        $this->exploreTwo(
+            'the queue lock refuses nothing that fits: two requests with two places left are both queued',
+            array_fill(0, self::QUEUE_LIMIT - 2, ['op' => 'create', 'key' => null, 'body' => 0, 'max' => 1]),
+            ['create:0', 'create:1'],
+            static function (\stdClass $w, array $outcomes): void {
+                self::assertCount(self::QUEUE_LIMIT, self::jobIds($w));
+                self::answered($outcomes['a']);
+                self::answered($outcomes['b']);
+            }
+        );
     }
 }

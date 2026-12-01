@@ -33,6 +33,21 @@ final class Interleavings
     }
 
     /**
+     * A step the actor may take only once $ready() says so: a blocking lock
+     * held by another actor. Until then the actor is not scheduled, as a
+     * process waiting in flock() is not; when no actor can go, the schedule
+     * is a deadlock and fails. Outside explore() it does nothing.
+     *
+     * @param callable(): bool $ready
+     */
+    public static function waitUntil(string $name, callable $ready): void
+    {
+        if (\Fiber::getCurrent() !== null) {
+            \Fiber::suspend([$name, $ready]);
+        }
+    }
+
+    /**
      * @template W
      * @param callable(): W $fresh a new world, for one schedule
      * @param callable(W): array<string, callable(): mixed> $actors the actors of that world, by name
@@ -107,13 +122,23 @@ final class Interleavings
         $outcomes = [];
         $shown = [];
         $next = array_fill_keys(array_keys($fibers), 'start');
+        /** @var array<string, callable(): bool> $waits what each waiting actor waits for */
+        $waits = [];
         for ($at = 0; ; $at++) {
-            $runnable = array_values(array_filter(
+            $left = array_values(array_filter(
                 array_keys($fibers),
                 static fn (string $name): bool => !array_key_exists($name, $outcomes)
             ));
-            if ($runnable === []) {
+            if ($left === []) {
                 break;
+            }
+            $runnable = array_values(array_filter(
+                $left,
+                static fn (string $name): bool => !isset($waits[$name]) || ($waits[$name])() === true
+            ));
+            if ($runnable === []) {
+                throw new AssertionFailedError('Deadlock: ' . implode(', ', $left) . ' each wait for another, after '
+                    . implode(' ', $shown));
             }
             $name = $prefix[$at] ?? $runnable[0];
             if (!in_array($name, $runnable, true)) {
@@ -124,12 +149,16 @@ final class Interleavings
             $fiber = $fibers[$name];
             try {
                 $step = $fiber->isStarted() ? $fiber->resume() : $fiber->start();
+                unset($waits[$name]);
                 if ($fiber->isTerminated()) {
                     $outcomes[$name] = ['returned' => $fiber->getReturn()];
+                } elseif (is_array($step)) {
+                    [$next[$name], $waits[$name]] = $step;
                 } else {
                     $next[$name] = (string) $step;
                 }
             } catch (\Throwable $e) {
+                unset($waits[$name]);
                 $outcomes[$name] = ['threw' => $e];
             }
         }
