@@ -97,15 +97,17 @@ final class UnlistedProxySighting
         }
     }
 
-    /** The peer as the file keeps it: whole when reserved, else masked. */
+    /** The peer as the file keeps it: whole when not public, else masked (an IPv4-mapped one as its IPv4 address). */
     private static function kept(string $peer): string
     {
-        return self::isPublic($peer) ? StoredVisitorIp::mask($peer) : $peer;
+        $public = PublicAddress::of($peer);
+
+        return $public !== null ? StoredVisitorIp::mask($public) : $peer;
     }
 
     private static function isPublic(string $peer): bool
     {
-        return filter_var($peer, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        return PublicAddress::is($peer);
     }
 
     /**

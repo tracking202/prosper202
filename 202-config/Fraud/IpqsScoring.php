@@ -13,6 +13,7 @@ use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\DataEngine\IpAddressSql;
 use Prosper202\Http\EuropeanCountries;
 use Prosper202\Http\PrivacySetting;
+use Prosper202\Http\PublicAddress;
 use Prosper202\Http\StoredVisitorIp;
 
 /**
@@ -252,8 +253,7 @@ final class IpqsScoring
         if ($address !== '' && StoredVisitorIp::mask($address) === $address) {
             return 'held';
         }
-        $public = filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
-        if ($ipId <= 0 || $public === false) {
+        if ($ipId <= 0 || !PublicAddress::is($address)) {
             return 'skipped';
         }
         // An address the account lists as "always count" is not scored: "Not fraud" puts it there (FraudVerdictUndo).

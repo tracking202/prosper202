@@ -105,6 +105,34 @@ final class UnlistedProxySightingTest extends TestCase
         self::assertSame('2001:4860:1234::', UnlistedProxySighting::read($this->root)['peer'] ?? null);
     }
 
+    /**
+     * Whether a peer is public is PublicAddress's answer on every PHP build:
+     * an IPv4-mapped peer is judged and kept as its IPv4 address, and a
+     * documentation address (refused before PHP 8.3.16, passed after) is not
+     * public, so it is kept whole.
+     *
+     * @return array<string, array{0: string, 1: string, 2: bool}>
+     */
+    public static function peersTheBuildsDisagreedOn(): array
+    {
+        return [
+            'mapped private' => ['::ffff:10.1.2.3', '::ffff:10.1.2.3', false],
+            'mapped loopback' => ['::ffff:127.0.0.1', '::ffff:127.0.0.1', false],
+            'mapped public' => ['::ffff:8.8.4.4', '8.8.4.0', true],
+            'IPv6 documentation' => ['2001:db8::5', '2001:db8::5', false],
+            'ORCHID' => ['2001:10::5', '2001:10::5', false],
+        ];
+    }
+
+    /** @dataProvider peersTheBuildsDisagreedOn */
+    public function testAPeerIsJudgedTheSameOnEveryBuild(string $peer, string $kept, bool $masked): void
+    {
+        UnlistedProxySighting::record($this->root, ['REMOTE_ADDR' => $peer, 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], TrustedProxies::none());
+        $seen = UnlistedProxySighting::read($this->root);
+        self::assertIsArray($seen);
+        self::assertSame([$kept, $masked], [$seen['peer'], $seen['masked']]);
+    }
+
     /** Listing the peer ends the warning, and its next request removes the file. */
     public function testTheSightingGoesOnceThePeerIsListed(): void
     {

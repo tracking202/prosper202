@@ -19,6 +19,7 @@ use Prosper202\Identity\RequestSignals;
 use Prosper202\Identity\SignalType;
 use Prosper202\Http\EuropeanVisitor;
 use Prosper202\Http\PrivacySetting;
+use Prosper202\Http\PublicAddress;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Notifications\NotificationOutbox;
 use Prosper202\Report\AccountZone;
@@ -67,16 +68,6 @@ final class DestinationQueue
     public const RUN_SECONDS = 15;
     /** The longest page address a destination is given; a longer one is none, never cut into another page. */
     public const PAGE_URL_CHARS = 2048;
-    /** Ranges filter_var() passes that hold no visitor a platform could match: shared, IETF-protocol, benchmarking. */
-    private const NOT_A_VISITOR = [
-        ['100.64.0.0', 10], ['192.0.0.0', 24], ['198.18.0.0', 15], ['224.0.0.0', 4],
-        // IPv6 forms that carry an IPv4 address (NAT64, 6to4, Teredo), and multicast.
-        ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2002::', 16], ['2001::', 32], ['ff00::', 8],
-        // What FILTER_FLAG_NO_RES_RANGE refuses for IPv6 in one PHP build and passes in another (it was
-        // rewritten in PHP 8.3.16): IPv4-mapped, documentation, ORCHID, and the old list's 3ff3::/16 and
-        // 5f::/16. Named here so every build gives a platform the same address.
-        ['::ffff:0:0', 96], ['2001:db8::', 32], ['2001:10::', 28], ['3ff3::', 16], ['5f::', 16],
-    ];
 
     private readonly DestinationStore $store;
     private readonly DeliveryRows $rows;
@@ -663,43 +654,16 @@ final class DestinationQueue
     /**
      * The click's stored address as the visitor's, or null: an address
      * stored masked (StoredVisitorIp::mask(), the privacy setting at the
-     * click) names a /24 or /48, not the visitor (CLAUDE.md #30), and a
-     * private, reserved, shared (carrier-grade NAT), benchmarking or
-     * IETF-protocol one names no one a platform could match.
+     * click) names a /24 or /48, not the visitor (CLAUDE.md #30), and one
+     * that is not public (PublicAddress) names no one a platform could match.
      */
     private static function visitorAddress(string $ip): ?string
     {
         if ($ip === '' || StoredVisitorIp::mask($ip) === $ip) {
             return null;
         }
-        $public = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
-        if (!is_string($public)) {
-            return null;
-        }
-        $packed = (string) inet_pton($public);
-        foreach (self::NOT_A_VISITOR as [$network, $bits]) {
-            $base = (string) inet_pton($network);
-            if (strlen($base) === strlen($packed) && self::inPrefix($packed, $base, $bits)) {
-                return null;
-            }
-        }
 
-        return $public;
-    }
-
-    private static function inPrefix(string $packed, string $base, int $bits): bool
-    {
-        $whole = intdiv($bits, 8);
-        if (substr($packed, 0, $whole) !== substr($base, 0, $whole)) {
-            return false;
-        }
-        $rest = $bits % 8;
-        if ($rest === 0) {
-            return true;
-        }
-        $mask = (0xFF << (8 - $rest)) & 0xFF;
-
-        return (ord($packed[$whole]) & $mask) === (ord($base[$whole]) & $mask);
+        return PublicAddress::of($ip);
     }
 
     /**

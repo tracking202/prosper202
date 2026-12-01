@@ -46,12 +46,14 @@ final class VisitorAddressTest extends TestCase
             'IPv6 documentation, top' => '2001:db8:ffff:ffff:ffff:ffff:ffff:ffff',
             'ORCHID' => '2001:10::7',
             'ORCHID, top' => '2001:1f:ffff::7',
-            'IPv4-mapped' => '::ffff:198.51.100.7',
+            'IPv4-mapped private' => '::ffff:10.0.0.9',
+            'IPv4-mapped loopback' => '::ffff:127.0.0.1',
             'old 6bone' => '3ff3::7',
             '5f::/16' => '5f::7',
             'not an address' => 'shop.example.com',
             'empty' => '',
         ];
+        self::assertSame('198.51.100.7', self::address('::ffff:198.51.100.7'), 'an IPv4-mapped address is its IPv4 address');
         foreach ($refused as $why => $ip) {
             self::assertNull(self::address($ip), $why . ': ' . $ip);
         }

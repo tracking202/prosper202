@@ -157,15 +157,25 @@ nullable column and nothing else, so running it twice changes nothing.
 
 `VisitorAddressTest::testOnlyAPublicUnmaskedAddressIsTheVisitors` failed on
 the base (`origin/1.9.81`) here: `2001:db8::7` was refused. The cause is
-PHP, not the code: `DestinationQueue::visitorAddress()` asks
-`filter_var(…, FILTER_FLAG_NO_RES_RANGE)`, whose IPv6 list was rewritten in
-PHP 8.3.16 (read from php-src `ext/filter/logical_filters.c`, tags
-`php-8.3.15` and `php-8.3.16`). This server's PHP 8.3.6 refuses
-2001:db8::/32, 2001:10::/28, 3ff3::/16 and 5f::/16 and passes IPv4-mapped
-addresses; 8.3.16 and later pass the first four and refuse IPv4-mapped. The
-union is now in `NOT_A_VISITOR`, so every build gives a platform the same
-address, and the test asserts each of them refused, with global addresses
-as the positive controls.
+PHP: `filter_var(…, FILTER_FLAG_NO_RES_RANGE)` had its IPv6 list rewritten in
+PHP 8.3.16 (php-src `ext/filter/logical_filters.c`, tags `php-8.3.15` and
+`php-8.3.16`). This server's PHP 8.3.6 refuses 2001:db8::/32, 2001:10::/28,
+3ff3::/16 and 5f::/16 and passes IPv4-mapped addresses whatever they map;
+8.3.16 and later pass the first four and refuse every IPv4-mapped address.
+
+`Prosper202\Http\PublicAddress` is now the one answer to "is this address
+public": it names every range it refuses (the union of both builds' lists and
+the special ranges no visitor holds), and judges an IPv4-mapped address as
+the IPv4 address it carries, answering with that spelling, as the click path
+reads one (`AddressRange::packedForMatch()`). `DestinationQueue::
+visitorAddress()`, `IpqsScoring` and `UnlistedProxySighting` ask it.
+`PublicAddressIsOneFunctionTest` refuses the range flags in any served file
+(constant, fully qualified, `use const`, or by name in a string; 8 planted
+spellings). `PublicAddressTest` pins 46 addresses, the changed ranges among
+them; `UnlistedProxySightingTest::testAPeerIsJudgedTheSameOnEveryBuild` and
+`VisitorAddressTest` failed on the previous code on this PHP for the mapped
+addresses (the documentation and ORCHID cases fail before the change only on
+8.3.16 and later).
 
 ## Decisions for the owner
 
