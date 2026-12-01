@@ -267,7 +267,42 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 			$aff_campaign_sql .= "WHERE `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'"
                 . " AND `user_id`='" . $mysql['user_id'] . "'";
 		}
-		$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+		// The model is read again with a shared lock in the write's
+		// transaction: a delete of it either committed first and is seen
+		// here, or waits for this save and then clears the campaign's
+		// pointer with the others (SEQC-M13).
+		$modelGone = false;
+		$campaignInsertId = 0;
+		try {
+			$aff_campaign_result = (new \Prosper202\Database\Connection($db))->transaction(
+				static function () use ($db, $aff_campaign_sql, $mysql, &$modelGone, &$campaignInsertId): \mysqli_result|bool {
+					if ($mysql['attribution_model_id']) {
+						$model = (new \Prosper202\Attribution\ModelRepository(new \Prosper202\Database\Connection($db)))
+							->rowShared((int) $mysql['user_id'], (int) $mysql['attribution_model_id']);
+						if ($model === null) {
+							$modelGone = true;
+
+							return false;
+						}
+					}
+					$written = $db->query($aff_campaign_sql);
+					if ($written === false) {
+						throw new \RuntimeException($db->error);
+					}
+					$campaignInsertId = (int) $db->insert_id;
+
+					return $written;
+				}
+			);
+		} catch (\Throwable $e) {
+			record_mysql_error($db, $aff_campaign_sql, $e->getMessage());
+		}
+		if ($modelGone) {
+			$error['attribution_model_id'] = '<div class="error">That attribution model was deleted while you were saving. Nothing was saved: choose another, or leave it on the account default.</div>';
+		}
+	}
+
+	if (! $error) {
 		$add_success = true;
 
         // A campaign paid in another currency: the rate its postbacks'
@@ -340,7 +375,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 
 		if ($editing != true) {
 			//if this landing page is brand new, add on a landing_page_id_public
-			$aff_campaign_row['aff_campaign_id'] = $db->insert_id;
+			$aff_campaign_row['aff_campaign_id'] = $campaignInsertId;
 			$aff_campaign_id_public = random_int(1, 9) . $aff_campaign_row['aff_campaign_id'] . random_int(1, 9);
 			$mysql['aff_campaign_id_public'] = $db->real_escape_string($aff_campaign_id_public);
 			$mysql['aff_campaign_id'] = $db->real_escape_string((string)$aff_campaign_row['aff_campaign_id']);

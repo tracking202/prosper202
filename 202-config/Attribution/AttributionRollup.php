@@ -436,6 +436,9 @@ final class AttributionRollup
      */
     public function buildHours(int $userId, int $hourFrom, int $hourTo, ?int $defaultModelId): void
     {
+        // Before any rollup row is touched: an edit that switches a model off
+        // or deletes it locks the model first and then deletes its rows here.
+        $modelIds = (new ModelRepository($this->conn))->lockActiveIds($userId);
         $del = $this->conn->prepareWrite(
             'DELETE FROM 202_attribution_rollup WHERE user_id = ? AND grain = ? AND bucket BETWEEN ? AND ?'
         );
@@ -444,10 +447,6 @@ final class AttributionRollup
 
         $from = $hourFrom * 3600;
         $to = $hourTo * 3600 + 3599;
-
-        $stmt = $this->conn->prepareWrite('SELECT model_id FROM 202_attribution_models WHERE user_id = ? ORDER BY model_id');
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $modelIds = array_map(static fn (array $r): int => (int) $r['model_id'], $this->conn->fetchAll($stmt));
 
         // A click is summed at its latest visit, as AttributionReports reads
         // it: a re-click moves it out of the hour of its earlier rows, which

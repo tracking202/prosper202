@@ -177,19 +177,57 @@ final class ModelRepository
      */
     public function lockStillActive(int $userId, array $models): array
     {
-        if (!$this->conn->inTransaction()) {
-            throw new \LogicException('Attribution models were asked to be locked for credits outside a transaction; the lock would end with its statement.');
-        }
-        usort($models, static fn (Model $a, Model $b): int => [$a->isDefault, $a->id] <=> [$b->isDefault, $b->id]);
-        $active = [];
+        $defaults = [];
         foreach ($models as $model) {
+            $defaults[$model->id] = $model->isDefault;
+        }
+
+        return $this->lockEachActive($userId, $defaults);
+    }
+
+    /**
+     * The account's active models, each share-locked as lockStillActive()
+     * locks them, for a writer of rows derived from their credits (the
+     * report rollup): a model switched off or deleted meanwhile is seen here,
+     * or waits for that writer and then deletes what it wrote (SEQC-M14).
+     * Taken before the writer touches a row such an edit deletes.
+     *
+     * @return list<int> ascending
+     */
+    public function lockActiveIds(int $userId): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT model_id, is_default FROM 202_attribution_models WHERE user_id = ? ORDER BY model_id');
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $defaults = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $defaults[(int) $row['model_id']] = (int) ($row['is_default'] ?? 0) === 1;
+        }
+        $active = $this->lockEachActive($userId, $defaults);
+        sort($active);
+
+        return $active;
+    }
+
+    /**
+     * @param array<int, bool> $defaults model id => whether it is the default, as read
+     * @return list<int> the ids still active, each row share-locked
+     */
+    private function lockEachActive(int $userId, array $defaults): array
+    {
+        if (!$this->conn->inTransaction()) {
+            throw new \LogicException('Attribution models were asked to be locked outside a transaction; the lock would end with its statement.');
+        }
+        $ids = array_keys($defaults);
+        usort($ids, static fn (int $a, int $b): int => [$defaults[$a], $a] <=> [$defaults[$b], $b]);
+        $active = [];
+        foreach ($ids as $id) {
             $stmt = $this->conn->prepareWrite(
                 'SELECT status FROM 202_attribution_models WHERE model_id = ? AND user_id = ? LOCK IN SHARE MODE'
             );
-            $this->conn->bind($stmt, 'ii', [$model->id, $userId]);
+            $this->conn->bind($stmt, 'ii', [$id, $userId]);
             $row = $this->conn->fetchOne($stmt);
             if ($row !== null && (string) $row['status'] === ModelStatus::Active->value) {
-                $active[] = $model->id;
+                $active[] = $id;
             }
         }
 

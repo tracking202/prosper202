@@ -83,7 +83,7 @@ final class UniqueKeyCollationTest extends TestCase
     }
 
     /** @return array<string, string> table.column => column SQL, for every text column in a UNIQUE or PRIMARY key */
-    private static function keyTextColumns(): array
+    public static function keyTextColumns(): array
     {
         $found = [];
         foreach (self::definitions() as $definition) {

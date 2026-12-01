@@ -212,6 +212,77 @@ Evidence: `ModelStatusIntegrationTest::testMakingAModelTheDefaultOutsideATransac
 (seen to fail with the insert's guard removed: the old default was
 cleared).
 
+### SEQC-M13 A campaign names a model that exists
+A campaign's `attribution_model_id` was checked with a plain read
+(`CampaignsController::attributionModelLink()`, the Setup › Campaigns
+page) and then written.
+Verdict: COUNTEREXAMPLE, FIXED.
+- Input: `PUT /campaigns/{id}` with `attribution_model_id` (alone, or with
+  other fields), or the page's save, while `DELETE
+  /attribution/models/{id}` of that model runs.
+- Observed: the campaign named the deleted model after both committed (the
+  delete had cleared the pointers of the campaigns that named it before).
+  Cost: reports fell back to the default for it; the stored id named
+  nothing.
+- Fix: the write re-reads the model with a shared lock in its transaction
+  (the caller's under bulk-upsert): `CampaignsController::writeRow()` and
+  the links-only UPDATE go through `underLinkedModel()`, and the page's
+  INSERT or UPDATE runs in a `Connection::transaction()` with
+  `ModelRepository::rowShared()`. A delete that went first is seen (422
+  `attribution_model_id`; the page shows the refusal and saves nothing); one
+  that comes after waits and clears the pointer. The page captures the new
+  campaign's id inside the transaction: COMMIT resets `insert_id` (seen
+  failing when read after it).
+After the fix: PROVED-MODEL for the API, the link alone and with a rename
+(2003 schedules each); for the page, the race was executed with the delete
+held open on another connection for 2 s while the page saved (not every
+order: the page runs in its own process).
+Evidence: `StatusInterleavingsIntegrationTest::testACampaignLinkedToAModelWhileItIsDeletedDoesNotNameIt`,
+`SubidAndCurrencyPagesIntegrationTest::testACampaignSavedWhileItsModelIsDeletedDoesNotNameIt`.
+Both seen to fail before the fix, and the API's with the base path's
+writeRow() left plain.
+
+### SEQC-M14 Only an active model has report rollup rows, under a re-sum
+The rule of SEQC-M04 for the rollup: `AttributionRollup::buildHours()` read
+the account's models with a plain read and summed their credits from its
+snapshot.
+Verdict: COUNTEREXAMPLE, FIXED.
+- Input: the rollup re-summing dirty hours while `PUT
+  /attribution/models/{id}` with `status: inactive`, or `DELETE`, commits.
+- Observed: the edit deleted the model's credits and rollup rows; the
+  rollup, whose snapshot predated the edit, then wrote 23 rows for the
+  inactive model. Cost: rows nothing reads (reports refuse a model that is
+  not active).
+- Fix: `buildHours()` share-locks the account's active models
+  (`ModelRepository::lockActiveIds()`, the default last) before it touches
+  any rollup row, and sums only those.
+After the fix: PROVED-MODEL (switched off 43 schedules, deleted 60, and
+another model made the default 67: both answered, the lock order).
+Evidence: `StatusInterleavingsIntegrationTest::testTheRollupResummedWhileAModelIsSwitchedOffOrDeletedLeavesItNoRows`.
+Seen to fail before the fix, with the locks in id order (a deadlock), and
+with the lock taken after the rollup's DELETE (a deadlock).
+
+### SEQC-U01 A name or key two requests ask for at once is one record and one "taken"
+The sweep of SEQC-M11: every text column in a UNIQUE key that a request
+chooses and a check answers "taken" is listed in
+`ClientNamedUniqueKeysAnswerTheirConflictTest` with the writer that answers
+errno 1062 as that answer.
+Verdict: COUNTEREXAMPLE (two), FIXED.
+- `POST /users` twice, or two `PUT /users/{id}` renames, with one
+  `user_name`: the second was a 500 (duplicate entry). Now 409
+  `name_taken`, the holder found with a locking read
+  (`UsersController::nameTakenAsConflict()`). PROVED-MODEL (148 and 50
+  schedules); `UserNameTakenUnderTwoRequestsIntegrationTest`.
+- `POST /ltv/fields` twice with one `field_key`: the second was a 500. Now
+  the refusal one after the other gives (field_key already exists)
+  (`MysqlCustomerFieldRepository::create()`). PROVED-MODEL (20 schedules);
+  `CustomerFieldKeyTakenUnderTwoRequestsIntegrationTest`.
+Already handled: companies (name, domain), goals (live name), app
+registrations (`duplicateKeyConflictMessage()`), attribution models
+(SEQC-M11). The listing test is a floor: it asks that the writer's file
+answers errno 1062, and fails on an unlisted key column.
+Each test seen to fail before its fix.
+
 ## Attribution exports
 
 ### SEQC-E01 The table is the lifecycle's after every operation

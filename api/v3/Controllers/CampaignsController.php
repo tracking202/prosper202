@@ -246,11 +246,13 @@ class CampaignsController extends Controller
         $this->assertIfMatchSatisfied((array)$current['data']);
         // The column names come from linksIn(), never from the request.
         $sets = implode(', ', array_map(static fn (string $column): string => "$column = ?", array_keys($links)));
-        $stmt = $this->prepare("UPDATE 202_aff_campaigns SET $sets WHERE aff_campaign_id = ? AND user_id = ?");
         $campaignId = (int)$id;
-        $this->bind($stmt, str_repeat('i', count($links)) . 'ii', ...[...array_values($links), $campaignId, $this->userId]);
-        $this->execute($stmt, 'Campaign link failed');
-        $stmt->close();
+        $this->underLinkedModel($links['attribution_model_id'] ?? null, function () use ($sets, $links, $campaignId): void {
+            $stmt = $this->prepare("UPDATE 202_aff_campaigns SET $sets WHERE aff_campaign_id = ? AND user_id = ?");
+            $this->bind($stmt, str_repeat('i', count($links)) . 'ii', ...[...array_values($links), $campaignId, $this->userId]);
+            $this->execute($stmt, 'Campaign link failed');
+            $stmt->close();
+        });
 
         // As in the base update(): the write has landed, so a later failure
         // must not read as "the update did not happen".
@@ -293,6 +295,43 @@ class CampaignsController extends Controller
         }
 
         return $updated;
+    }
+
+    #[\Override]
+    protected function writeRow(?array $current, array $clean, callable $write): mixed
+    {
+        return $this->underLinkedModel($this->pendingLinks['attribution_model_id'] ?? null, $write);
+    }
+
+    /**
+     * Run a write that links a campaign to attribution model $modelId with
+     * the model read again under a shared lock in the write's transaction
+     * (the caller's, under bulk-upsert): a delete of the model either
+     * committed first and the link is refused, as attributionModelLink()
+     * refuses it, or waits for this write and then clears the campaign's
+     * pointer with the others (SEQC-M13). Null links nothing: no lock.
+     *
+     * @template T
+     * @param callable(): T $write
+     * @return T
+     */
+    private function underLinkedModel(?int $modelId, callable $write): mixed
+    {
+        if ($modelId === null) {
+            return $write();
+        }
+        $conn = new \Prosper202\Database\Connection($this->db);
+        $locked = function () use ($conn, $modelId, $write): mixed {
+            if ((new \Prosper202\Attribution\ModelRepository($conn))->rowShared($this->userId, $modelId) === null) {
+                throw new \Api\V3\Exception\ValidationException('Unknown attribution model', [
+                    'attribution_model_id' => 'model ' . $modelId . ' is not one of yours (GET /attribution/models lists them)',
+                ]);
+            }
+
+            return $write();
+        };
+
+        return $conn->inTransaction() ? $conn->joinTransaction($locked) : $conn->transaction($locked);
     }
 
     #[\Override]

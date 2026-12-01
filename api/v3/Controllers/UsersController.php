@@ -249,7 +249,7 @@ class UsersController
         // gives every user it adds: without one a Publisher cannot be put on a link.
         $publisherId = bin2hex(random_bytes(5));
 
-        $newId = $this->transaction(function () use ($fname, $lname, $username, $hashedPass, $email, $tz, $now, $active, $installHash, $publisherId): int {
+        $newId = $this->nameTakenAsConflict($username, null, fn (): int => $this->transaction(function () use ($fname, $lname, $username, $hashedPass, $email, $tz, $now, $active, $installHash, $publisherId): int {
             $stmt = $this->prepare(
                 'INSERT INTO 202_users (user_fname, user_lname, user_name, user_pass, user_email, user_dash_email, user_timezone, user_time_register, user_active, install_hash, user_hash, user_deleted, user_public_publisher_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'
@@ -269,7 +269,7 @@ class UsersController
             \Prosper202\Attribution\DefaultModel::ensureFor(new \Prosper202\Database\Connection($this->db), (int) $newId);
 
             return $newId;
-        });
+        }));
 
         // Committed: both the user row and its preferences row exist. Only
         // the read-back remains, and its failure is not a failed create.
@@ -308,7 +308,11 @@ class UsersController
         $types = '';
 
         $switchesOff = false;
+        $renamedTo = null;
         foreach ($this->profileFields($payload, $id) as $f => [$t, $value]) {
+            if ($f === 'user_name') {
+                $renamedTo = (string) $value;
+            }
             $sets[] = "$f = ?";
             $binds[] = $value;
             $types .= $t;
@@ -344,7 +348,7 @@ class UsersController
         // nor a stolen cookie or session outlive the password (RememberMeKeys,
         // SessionGeneration).
         $revokes = $switchesOff || $changesPassword;
-        $this->transaction(function () use ($sets, $types, $binds, $id, $revokes): void {
+        $this->nameTakenAsConflict($renamedTo, $id, fn () => $this->transaction(function () use ($sets, $types, $binds, $id, $revokes): void {
             $stmt = $this->prepare('UPDATE 202_users SET ' . implode(', ', $sets) . ' WHERE user_id = ?');
             $this->bind($stmt, $types, ...$binds);
             $this->execute($stmt, 'Update failed');
@@ -353,7 +357,7 @@ class UsersController
                 \Prosper202\User\RememberMeKeys::revokeAll(new Connection($this->db), $id);
                 \Prosper202\User\SessionGeneration::bump(new Connection($this->db), $id);
             }
-        });
+        }));
 
         // Committed: only the read-back remains, and its failure is not a
         // failed update.
@@ -453,10 +457,38 @@ class UsersController
         return $out;
     }
 
-    /** Whether an account other than $selfId holds $value in $column (user_name or user_email). */
-    private function takenByAnother(string $column, string $value, ?int $selfId): bool
+    /**
+     * A write of a sign-in name, with a duplicate key answered as the
+     * conflict takenByAnother() gives one after the other: two requests with
+     * one name both pass that check, and the second meets the UNIQUE key.
+     * Which key it met is asked of the table, with a locking read that sees
+     * the committed row, never of the server's words. $name null writes no
+     * name, and any failure is passed on.
+     *
+     * @template T
+     * @param callable(): T $write
+     * @return T
+     */
+    private function nameTakenAsConflict(?string $name, ?int $selfId, callable $write): mixed
     {
-        $stmt = $this->prepare("SELECT user_id FROM 202_users WHERE $column = ? AND user_id <> ? LIMIT 1");
+        try {
+            return $write();
+        } catch (\Throwable $e) {
+            if ($name === null || !Connection::isMysqlError($e, 1062, 'Duplicate entry')
+                || !$this->takenByAnother('user_name', $name, $selfId, true)) {
+                throw $e;
+            }
+            throw (new ConflictException('Username already exists'))->coded(ErrorCode::NAME_TAKEN);
+        }
+    }
+
+    /**
+     * Whether an account other than $selfId holds $value in $column (user_name or user_email).
+     * With $locking, a shared-lock read: the committed row, whatever this request read before.
+     */
+    private function takenByAnother(string $column, string $value, ?int $selfId, bool $locking = false): bool
+    {
+        $stmt = $this->prepare("SELECT user_id FROM 202_users WHERE $column = ? AND user_id <> ? LIMIT 1" . ($locking ? ' LOCK IN SHARE MODE' : ''));
         $self = $selfId ?? 0;
         $this->bind($stmt, 'si', $value, $self);
         $this->execute($stmt, 'Lookup failed');

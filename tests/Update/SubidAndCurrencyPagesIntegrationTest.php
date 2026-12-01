@@ -83,7 +83,7 @@ final class SubidAndCurrencyPagesIntegrationTest extends TestCase
         }
         self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id IN ($clicks))");
         $tables = ['202_conversion_logs', '202_revenue_events', '202_dirty_hours', '202_attribution_rollup_dirty_clicks',
-            '202_user_role', '202_users_pref', '202_users', '202_aff_networks', '202_aff_campaigns'];
+            '202_user_role', '202_users_pref', '202_users', '202_aff_networks', '202_aff_campaigns', '202_attribution_models'];
         foreach ($tables as $table) {
             self::q("DELETE FROM $table WHERE user_id = $u");
         }
@@ -131,6 +131,18 @@ final class SubidAndCurrencyPagesIntegrationTest extends TestCase
      */
     private static function page(string $page, array $get = [], array $post = []): string
     {
+        return self::finish(self::start($page, $get, $post), $page);
+    }
+
+    /**
+     * The page, started and not waited for.
+     *
+     * @param array<string, string> $get
+     * @param array<string, string|list<string>> $post
+     * @return array{0: resource, 1: array<int, resource>}
+     */
+    private static function start(string $page, array $get = [], array $post = []): array
+    {
         self::requireScratch();
         $env = [
             'P202_TEST_REPORT_USER' => (string) self::USER,
@@ -146,6 +158,14 @@ final class SubidAndCurrencyPagesIntegrationTest extends TestCase
             $env
         );
         self::assertIsResource($proc);
+
+        return [$proc, $pipes];
+    }
+
+    /** @param array{0: resource, 1: array<int, resource>} $started */
+    private static function finish(array $started, string $page): string
+    {
+        [$proc, $pipes] = $started;
         $out = (string) stream_get_contents($pipes[1]);
         $err = (string) stream_get_contents($pipes[2]);
         fclose($pipes[1]);
@@ -243,5 +263,60 @@ final class SubidAndCurrencyPagesIntegrationTest extends TestCase
             'aff_campaign_payout' => '15', 'aff_campaign_currency' => ['GBP'], 'payout_mode' => 'replace',
         ]);
         self::assertStringContainsString('Choose a currency from the list.', $listed);
+    }
+
+    /**
+     * SEQC-M13: a campaign saved with an attribution model while that model
+     * is deleted never names the deleted model. The delete is held open on
+     * another connection (its model row and the campaigns' pointers
+     * written, not committed) while the page saves, and commits a moment
+     * later: the page waits for it and refuses the model, by name.
+     */
+    public function testACampaignSavedWhileItsModelIsDeletedDoesNotNameIt(): void
+    {
+        $id = self::$campaign;
+        $conn = new \Prosper202\Database\Connection(self::$db);
+        $model = (new \Prosper202\Attribution\ModelRepository($conn))->insert(
+            self::USER, 'Going', 'going', \Prosper202\Attribution\ModelType::LINEAR, [], 30, \Prosper202\Attribution\ModelStatus::Active, false
+        );
+        $held = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+            (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $held->begin_transaction();
+        // What ModelRepository::delete() writes of the model and the campaigns naming it.
+        self::assertTrue($held->query("DELETE FROM 202_attribution_models WHERE model_id = $model AND user_id = " . self::USER));
+        self::assertTrue($held->query('UPDATE 202_aff_campaigns SET attribution_model_id = NULL WHERE user_id = ' . self::USER . " AND attribution_model_id = $model"));
+
+        $page = 'tracking202/setup/aff_campaigns.php';
+        $saving = self::start($page, ['edit_aff_campaign_id' => (string) $id], [
+            'token' => 'SESSION', 'aff_campaign_id' => (string) $id, 'aff_network_id' => (string) self::$network,
+            'aff_campaign_name' => 'Pound Offer', 'aff_campaign_url' => 'https://shop.example/offer',
+            'aff_campaign_payout' => '15', 'aff_campaign_currency' => 'USD', 'payout_mode' => 'replace',
+            'attribution_model_id' => (string) $model,
+        ]);
+        // Long enough for the page to reach its write, which the delete's open transaction holds.
+        usleep(2_000_000);
+        self::assertTrue($held->commit());
+        $held->close();
+        $out = self::finish($saving, $page);
+
+        $named = self::$db->query("SELECT attribution_model_id FROM 202_aff_campaigns WHERE aff_campaign_id = $id")->fetch_row()[0];
+        self::assertNull($named, 'the campaign names attribution model ' . $model . ', which was deleted');
+        self::assertStringContainsString('was deleted while you were saving', $out);
+        // A new campaign naming a model that exists is saved with it, and gets its public id from its own insert.
+        $kept = (new \Prosper202\Attribution\ModelRepository($conn))->insert(
+            self::USER, 'Kept', 'kept', \Prosper202\Attribution\ModelType::LINEAR, [], 30, \Prosper202\Attribution\ModelStatus::Active, false
+        );
+        self::page($page, [], [
+            'token' => 'SESSION', 'aff_campaign_id' => '', 'aff_network_id' => (string) self::$network,
+            'aff_campaign_name' => 'New Offer', 'aff_campaign_url' => 'https://shop.example/new',
+            'aff_campaign_payout' => '5', 'aff_campaign_currency' => 'USD', 'payout_mode' => 'replace',
+            'attribution_model_id' => (string) $kept,
+        ]);
+        $new = self::$db->query("SELECT aff_campaign_id, aff_campaign_id_public, attribution_model_id FROM 202_aff_campaigns WHERE user_id = " . self::USER . " AND aff_campaign_name = 'New Offer'")->fetch_assoc();
+        self::assertIsArray($new, 'the new campaign was saved');
+        self::assertSame((string) $kept, $new['attribution_model_id']);
+        self::assertMatchesRegularExpression('/^[1-9]' . $new['aff_campaign_id'] . '[1-9]$/', (string) $new['aff_campaign_id_public'], 'its public id is built from its own id');
     }
 }

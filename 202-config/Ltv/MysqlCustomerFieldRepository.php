@@ -115,11 +115,7 @@ final class MysqlCustomerFieldRepository
         }
 
         if ($this->findByKey($userId, $key) !== null) {
-            throw new LtvInputException(
-                'field_key',
-                'A field with key "' . $key . '" already exists',
-                'Already defined: `p202 ltv fields list` lists the fields; PATCH /ltv/fields/{id} changes one'
-            );
+            throw self::keyTaken($key);
         }
 
         $now = time();
@@ -140,7 +136,35 @@ final class MysqlCustomerFieldRepository
             $now,
         ]);
 
-        return $this->conn->executeInsert($stmt);
+        try {
+            return $this->conn->executeInsert($stmt);
+        } catch (\Throwable $e) {
+            // Two requests with one key both pass findByKey(); the UNIQUE key
+            // decides. Which key the second met is asked of the table, with a
+            // locking read that sees the committed row, never of the server's
+            // words.
+            if (Connection::isMysqlError($e, 1062, 'Duplicate entry') && $this->keyHeld($userId, $key)) {
+                throw self::keyTaken($key);
+            }
+            throw $e;
+        }
+    }
+
+    private static function keyTaken(string $key): LtvInputException
+    {
+        return new LtvInputException(
+            'field_key',
+            'A field with key "' . $key . '" already exists',
+            'Already defined: `p202 ltv fields list` lists the fields; PATCH /ltv/fields/{id} changes one'
+        );
+    }
+
+    private function keyHeld(int $userId, string $key): bool
+    {
+        $stmt = $this->conn->prepareWrite('SELECT field_id FROM 202_customer_fields WHERE user_id = ? AND field_key = ? LIMIT 1 LOCK IN SHARE MODE');
+        $this->conn->bind($stmt, 'is', [$userId, $key]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**

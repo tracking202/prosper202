@@ -190,9 +190,10 @@ final class StatusInterleavingsIntegrationTest extends TestCase
     /**
      * @param array<string, callable(array<string, int>): mixed> $actors
      * @param callable(array<string, int>, array<string, array{0: string, 1: mixed}>): void $check
+     * @param null|callable(string): bool $stops the statements an actor stops before; null is stops()
      * @return array{schedules: int, waits: int, standoffs: int, longest: int}
      */
-    private function explore(string $rule, callable $fresh, array $actors, callable $check): array
+    private function explore(string $rule, callable $fresh, array $actors, callable $check, ?callable $stops = null): array
     {
         $seen = StatementSchedules::explore(
             $rule,
@@ -211,7 +212,7 @@ final class StatusInterleavingsIntegrationTest extends TestCase
             function (array $ids, array $trace): void {
                 $this->committedHolds($trace);
             },
-            self::stops(...),
+            $stops ?? self::stops(...),
             6000
         );
 
@@ -590,5 +591,87 @@ final class StatusInterleavingsIntegrationTest extends TestCase
         self::assertInstanceOf(\Api\V3\Exception\ConflictException::class, $e);
         self::assertSame(\Api\V3\ErrorCode::NAME_TAKEN, $e->errorCode());
         self::assertSame(409, $e->getHttpStatus());
+    }
+
+    /** SEQC-M13: a campaign linked to a model while it is deleted never names the deleted model. */
+    public function testACampaignLinkedToAModelWhileItIsDeletedDoesNotNameIt(): void
+    {
+        $world = $this->world();
+        $unlinked = static function () use ($world): array {
+            $ids = $world();
+            self::fixture('UPDATE 202_aff_campaigns SET attribution_model_id = NULL WHERE aff_campaign_id = 1');
+
+            return $ids;
+        };
+        // The link alone (its own UPDATE), and with another field (the base's UPDATE, through writeRow()).
+        foreach ([[], ['aff_campaign_name' => 'Renamed']] as $more) {
+            $seen = $this->explore(
+                'a campaign linked to a model' . ($more === [] ? '' : ' and renamed') . ' while it is deleted is refused, or unlinked with the delete',
+                $unlinked,
+                [
+                    'link' => static fn (array $ids): array => (new \Api\V3\Controllers\CampaignsController(self::actor('A'), 1))->update(1, ['attribution_model_id' => $ids['X']] + $more),
+                    'delete' => static fn (array $ids) => self::api('B')->deleteModel($ids['X']),
+                ],
+                static function (array $ids, array $ended): void {
+                    self::assertSame('returned', $ended['delete'][0], 'the delete is answered');
+                    if ($ended['link'][0] === 'threw') {
+                        self::assertInstanceOf(\Api\V3\Exception\ValidationException::class, $ended['link'][1], 'refused as naming no model');
+                        self::assertArrayHasKey('attribution_model_id', $ended['link'][1]->getFieldErrors());
+                    }
+                    $left = (int) self::scalar('SELECT COUNT(*) FROM 202_aff_campaigns c LEFT JOIN 202_attribution_models m ON m.model_id = c.attribution_model_id
+                        WHERE c.attribution_model_id IS NOT NULL AND m.model_id IS NULL');
+                    self::assertSame(0, $left, 'a campaign names a model that is gone');
+                },
+                // Also before the link's read of the model and its writes of the campaign.
+                static fn (string $statement): bool => self::stops($statement)
+                    || (str_contains($statement, '202_aff_campaigns') && !Connection::isPlainRead($statement))
+                    || str_contains($statement, 'FROM 202_attribution_models WHERE user_id = ? AND model_id = ?')
+            );
+            self::assertGreaterThan(0, $seen['waits']);
+        }
+    }
+
+    /**
+     * SEQC-M14: the report rollup's re-sum of an hour, while a model is
+     * switched off or deleted, leaves the model no rollup rows (the rule of
+     * SEQC-M04 for the rollup's part of it).
+     */
+    public function testTheRollupResummedWhileAModelIsSwitchedOffOrDeletedLeavesItNoRows(): void
+    {
+        $future = time() + 40 * 86400;
+        $built = function (array $ids) use ($future): array {
+            (new \Prosper202\Attribution\AttributionRollup($this->conn, static fn (): int => $future))->run(60);
+
+            return $ids;
+        };
+        $world = $this->world($built);
+        $dirty = static function () use ($world): array {
+            $ids = $world();
+            self::fixture('DELETE FROM 202_attribution_rollup_dirty');
+            $hour = intdiv(time(), 3600);
+            \Prosper202\Report\RollupDirty::hours(new Connection(self::$db), 1, $hour - 3, $hour);
+
+            return $ids;
+        };
+        $rollup = static fn (array $ids) => (new \Prosper202\Attribution\AttributionRollup(new Connection(self::actor('A')), static fn (): int => $future))->rebuildDirty(1, $future + 60);
+        foreach ([
+            'switched off' => static fn (array $ids): array => self::api('B')->updateModel($ids['X'], ['status' => 'inactive']),
+            'deleted' => static fn (array $ids) => self::api('B')->deleteModel($ids['X']),
+            // The lock order: the rollup locks the default last, as the worker does.
+            'made the default' => static fn (array $ids): array => self::api('B')->updateModel($ids['Y'], ['is_default' => true]),
+        ] as $what => $edit) {
+            $seen = $this->explore(
+                "the rollup re-summed while a model is $what: both answered, and a model not active has no rows",
+                $dirty,
+                ['rollup' => $rollup, 'edit' => $edit],
+                static function (array $ids, array $ended) use ($what): void {
+                    self::assertSame(['returned', 'returned'], [$ended['rollup'][0], $ended['edit'][0]], 'neither is refused its lock');
+                    if ($what !== 'made the default') {
+                        self::assertSame(0, (int) self::scalar("SELECT COUNT(*) FROM 202_attribution_rollup WHERE model_id = {$ids['X']}"), 'model X is not active and has rollup rows');
+                    }
+                }
+            );
+            self::assertGreaterThan(0, $seen['schedules']);
+        }
     }
 }
