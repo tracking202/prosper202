@@ -856,17 +856,25 @@ function replaceClickPlaceholders($url, string $clickId, array $click): string
  * is that account's. Several callers take the click id from the visitor
  * (lpc.php from a cookie), and its row carries another account's cost,
  * payout and values (CLAUDE.md #27).
+ *
+ * $publisherPublicId is [[t202pubid]] for a caller that holds a credit not
+ * written yet (rtr.php); otherwise it is read.
  */
-function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
+function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId, ?string $publisherPublicId = null)
 {
-    // The tokens no click row is needed for first, so a URL that asks for
-    // nothing else (the common [[subid]]) is filled without the read below.
-    $url = replaceTokens($url, array_intersect_key(
-        p202ClickUrlTokens((string) $click_id, []),
-        array_flip(['subid', 'timestamp', 'random', 'referer'])
-    ));
-    if (!preg_match('/\[\[(.*)\]\]/', (string) $url)) {
-        return $url;
+    // A URL that asks only for tokens no click row is needed for (the
+    // common [[subid]]) is filled without the read below. Asked of the
+    // template, and filled in one call either way: a value put into the URL
+    // is never read as template again (invariants/click.md CLICK-04).
+    $withoutRow = ['subid', 'timestamp', 'random', 'referer', 'referrer', 'p202_install_token'];
+    if ($publisherPublicId !== null) {
+        $withoutRow[] = 't202pubid';
+    }
+    if (array_diff(\Prosper202\Conversion\TrafficSourcePixels::tokensNamedIn((string) $url), $withoutRow) === []) {
+        return replaceTokens($url, array_intersect_key(
+            p202ClickUrlTokens((string) $click_id, ['t202pubid' => $publisherPublicId]),
+            array_flip(array_intersect(['subid', 'timestamp', 'random', 'referer', 't202pubid'], $withoutRow))
+        ));
     }
 
     // Anything but a click id names no click: its tokens are blank, as for a
@@ -950,8 +958,7 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
     }
 
     // A click a publisher link credited names that publisher (PublisherCredit).
-    $publisherPublicId = null;
-    if ($click_row !== [] && stripos((string) $url, '[[t202pubid]]') !== false) {
+    if ($publisherPublicId === null && $click_row !== [] && stripos((string) $url, '[[t202pubid]]') !== false) {
         try {
             $publisherPublicId = (new \Prosper202\Click\PublisherCredit(
                 \Prosper202\Repository\LookupRepositoryFactory::connection($db)

@@ -63,7 +63,9 @@ final class VisitorIpTest extends TestCase
             '10.0.0.0/8',
             '172.64.0.1',
         ];
-        yield 'an IPv4-mapped peer is not its IPv4 range' => [['REMOTE_ADDR' => '::ffff:10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], $lan, '::ffff:10.0.0.1'];
+        // An IPv4-mapped peer is its IPv4 address, in its range (invariants/click.md CLICK-22).
+        yield 'an IPv4-mapped peer is its IPv4 range' => [['REMOTE_ADDR' => '::ffff:10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], $lan, '198.51.100.7'];
+        yield 'an IPv4-mapped peer outside the range is its IPv4' => [['REMOTE_ADDR' => '::ffff:11.0.0.1', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], $lan, '11.0.0.1'];
 
         // RFC 7239 Forwarded, walked the same way.
         $fwd = static fn (string $value): array => ['HTTP_FORWARDED' => $value] + $peer;

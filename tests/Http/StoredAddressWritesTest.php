@@ -120,6 +120,19 @@ final class StoredAddressWritesTest extends TestCase
                 ['202-config/functions-shared.php'],
             ],
         ],
+        // The 1.9.81 rung, _upgrade_unmapped_address_rows(): rows of an IPv4-mapped address move to its IPv4 row.
+        '202-config/functions-upgrade.php' => [
+            '202_ips.ip_address' => [
+                self::DERIVED,
+                'the IPv4 address a stored IPv4-mapped 202_ips_v6 row holds, the row findOrCreateIp() makes for it from 1.9.81',
+            ],
+            '202_ips.ip_id' => [
+                self::DERIVED,
+                'a multi-table UPDATE read whole: it sets only 202_last_ips.ip_id and 202_ipqs_scores.ip_id, to that row',
+            ],
+            '202_last_ips.ip_id' => [self::DERIVED, 'a stored row\'s ip_id, moved to the same address\'s IPv4 row'],
+            '202_ipqs_scores.ip_id' => [self::DERIVED, 'a stored row\'s ip_id, moved to the same address\'s IPv4 row'],
+        ],
         '202-config/Repository/Mysql/MysqlLocationRepository.php' => [
             '202_ips.ip_address' => [self::INDEX, 'findOrCreateIp(): the address it was handed'],
             '202_ips_v6.ip_address' => [self::INDEX, 'findOrCreateIp(): the address it was handed'],

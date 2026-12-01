@@ -97,7 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
 			$rotator_id = $db->insert_id;
 
 			// public_id is derived from insert_id, so only generate it for the INSERT path
-			$sql = "UPDATE 202_rotators SET public_id='" . random_int(1, 9) . $rotator_id . random_int(1, 9) . "' WHERE id='" . $rotator_id . "' AND user_id='" . $mysql['user_id'] . "'";
+			$sql = "UPDATE 202_rotators SET public_id='" . \Prosper202\Click\PublicId::forRow((int) $rotator_id, \Prosper202\Click\PublicId::SIGNED_INT_MAX) . "' WHERE id='" . $rotator_id . "' AND user_id='" . $mysql['user_id'] . "'";
             if ($db->query($sql) === false) {
                 record_mysql_error($sql);
             }

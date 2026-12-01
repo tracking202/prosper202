@@ -118,20 +118,13 @@ if ($usedCachedRedirect == true) {
 		$getUrl = $memcache->get(md5('url_' . $t202id . systemHash()));
 		if ($getUrl) {
 
-			$new_url = str_replace("[[subid]]", "p202", $getUrl);
-			// No click is recorded while MySQL is down: nothing to sign, so
-			// the install token expands empty (plan §5.1).
-			$new_url = str_ireplace('[[p202_install_token]]', '', $new_url);
-
-			// c1-c4, the ad click ids and the UTM values as sent, or p202<name> for one not sent
-			$cachedTokens = [
+			// No click is recorded while MySQL is down: [[subid]] is p202 and
+			// the install token expands empty (plan §5.1); c1-c4, the ad click
+			// ids and the UTM values as sent, or p202<name> for one not sent.
+			$new_url = \Prosper202\Click\CachedRedirectUrl::fill((string) $getUrl, $_GET, [
                 'c1', 'c2', 'c3', 'c4', 'gclid', 'gbraid', 'wbraid', 'ttclid', 'msclkid', 'fbclid', 'oppref',
                 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
-			];
-			foreach ($cachedTokens as $token) {
-				$sent = ClickRequest::text($_GET, $token);
-				$new_url = str_replace("[[$token]]", $sent !== '' ? rawurlencode($sent) : "p202$token", $new_url);
-			}
+			]);
 
 			// Counted where an operator looks: the visitor goes on, the click is lost.
 			\Prosper202\Click\UnsavedClickRedirects::record(ROOT_PATH, 'dl.php');

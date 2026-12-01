@@ -53,15 +53,9 @@ if ($usedCachedRedirect == true) {
         $getUrl = $memcache->get(md5('ac_' . $acip . systemHash()));
         if ($getUrl) {
             
-            $new_url = str_replace("[[subid]]", "p202", $getUrl);
-            // No click is recorded: the install token expands empty (plan §5.1).
-            $new_url = str_ireplace('[[p202_install_token]]', '', $new_url);
-            
-            // c1-c4 as sent, or p202<name> for one not sent: a list (c1[]=x) is none
-            foreach (['c1', 'c2', 'c3', 'c4'] as $token) {
-                $sent = \Prosper202\Click\ClickRequest::text($_GET, $token);
-                $new_url = str_replace("[[$token]]", $sent !== '' ? rawurlencode($sent) : "p202$token", $new_url);
-            }
+            // No click is recorded: [[subid]] is p202, the install token
+            // expands empty (plan §5.1), and c1-c4 are as sent or p202<name>.
+            $new_url = \Prosper202\Click\CachedRedirectUrl::fill((string) $getUrl, $_GET, ['c1', 'c2', 'c3', 'c4']);
             
             $urlvars = getPrePopVars($urlvarslist);
 
@@ -276,7 +270,7 @@ if (!$info_row || !isset($info_row['click_id'])) {
         if ($getUrl) {
             $urlvars = getPrePopVars($urlvarslist);
             // No click is recorded: the install token expands empty (plan §5.1).
-            $new_url = setPrePopVars($urlvars, str_ireplace('[[p202_install_token]]', '', str_replace('[[subid]]', 'p202', $getUrl)), false);
+            $new_url = setPrePopVars($urlvars, \Prosper202\Click\CachedRedirectUrl::fill((string) $getUrl, $_GET, []), false);
             p202NoStore();
             header('location: ' . $new_url);
             die();

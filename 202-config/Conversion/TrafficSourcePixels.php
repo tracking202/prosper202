@@ -88,26 +88,52 @@ final class TrafficSourcePixels
      * values. A token that is not set is left in place, unless $fillBlanks,
      * which empties every known placeholder the tokens do not set.
      *
+     * One pass over the template: what a placeholder is replaced with is
+     * never read as template again, so a value (a visitor's c1) cannot
+     * complete a placeholder around it (`[[sub[[c1]]]]` with c1 `id` is
+     * `[[subid]]`, not the click id; invariants/click.md CLICK-04).
+     *
+     * $ownTokens are placeholders one caller fills beside these, in the
+     * same pass (lower-case name => raw value): never emptied by
+     * $fillBlanks, and never a name of this list.
+     *
      * @param array<string, scalar|null> $tokens
+     * @param array<string, scalar> $ownTokens
      */
-    public static function replaceTokens(mixed $url, array $tokens = [], int|bool $fillBlanks = 0): string
+    public static function replaceTokens(mixed $url, array $tokens = [], int|bool $fillBlanks = 0, array $ownTokens = []): string
     {
         $encoded = array_map(self::encode(...), $tokens);
         $url = (string) $url;
+        $valueOf = [];
         foreach (self::TOKENS as $key => $names) {
             if (!isset($encoded[$key]) && !$fillBlanks) {
                 continue;
             }
-            $value = (string) ($encoded[$key] ?? '');
             foreach ($names as $name) {
-                // preg_quote: token names are fixed here, but a replacement
-                // string is taken literally only through a callback — "$1"
-                // in a value must not become a back-reference.
-                $url = (string) preg_replace_callback(self::pattern([$name]), static fn (): string => $value, $url);
+                $valueOf[$name] = (string) ($encoded[$key] ?? '');
             }
         }
+        foreach ($ownTokens as $name => $value) {
+            if ($name !== strtolower($name) || in_array($name, self::tokenSpellings(), true) || !preg_match('/^[a-z0-9_]+$/', $name)) {
+                throw new \InvalidArgumentException('Own token "' . $name . '" must be a lower-case name the tracker does not fill');
+            }
+            $valueOf[$name] = (string) self::encode($value);
+        }
+        if ($valueOf === []) {
+            return $url;
+        }
+        // A callback, so a value is taken literally: "$1" in a value must
+        // not become a back-reference.
+        $filled = preg_replace_callback(
+            self::pattern(array_keys($valueOf)),
+            static fn (array $m): string => $valueOf[strtolower(substr($m[0], 2, -2))],
+            $url
+        );
+        if (!is_string($filled)) {
+            throw new \RuntimeException('Filling a URL\'s tokens failed: ' . preg_last_error_msg());
+        }
 
-        return $url;
+        return $filled;
     }
 
     /**

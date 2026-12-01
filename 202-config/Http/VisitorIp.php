@@ -34,6 +34,9 @@ namespace Prosper202\Http;
  *     other through untouched, and nothing here can tell which one it wrote.
  *  6. Nothing usable at all (a CLI run has no REMOTE_ADDR): ''.
  *
+ * Every address is in IpAddressText's one form: an IPv4 peer a dual-stack
+ * listener reports as `::ffff:198.51.100.9` is 198.51.100.9.
+ *
  * The single-value headers (CF-Connecting-IP, X-Real-IP, Client-IP and the
  * rest of FORWARDING_HEADERS) are never read for the address: each is only
  * as good as a proxy that overwrites it, which nothing here can tell, and
@@ -227,7 +230,7 @@ final class VisitorIp
         $hops = [];
         foreach ($elements as $pairs) {
             $proto = isset($pairs['proto']) ? strtolower($pairs['proto']) : null;
-            $hops[] = ['address' => ForwardedHeader::nodeAddress($pairs['for'] ?? ''), 'proto' => $proto];
+            $hops[] = ['address' => self::address(ForwardedHeader::nodeAddress($pairs['for'] ?? '')), 'proto' => $proto];
         }
 
         return $hops;
@@ -246,15 +249,10 @@ final class VisitorIp
         return $hop;
     }
 
+    /** An address in its one form (IpAddressText: a mapped IPv4 address as IPv4), or ''. */
     private static function address(string $value): string
     {
-        if ($value === '' || filter_var($value, FILTER_VALIDATE_IP) === false) {
-            return '';
-        }
-        $packed = inet_pton($value);
-        $canonical = $packed === false ? false : inet_ntop($packed);
-
-        return $canonical === false ? $value : $canonical;
+        return IpAddressText::canonical($value);
     }
 
     private static function scalar(mixed $value): string

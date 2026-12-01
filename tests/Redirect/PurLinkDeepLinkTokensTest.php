@@ -13,7 +13,9 @@ use Prosper202\Click\PurLinkDestination;
  * the tokens the campaign's URL holds; any other is left empty. Each
  * spelling goes through the function as shipped (the runner lifts it out
  * of connect2.php), so what the check lets through is compared with what
- * the replacer fills, not with a second reading of what a token is.
+ * the replacer fills, not with a second reading of what a token is. The
+ * replacer fills in one pass: a token completed by the value put in beside
+ * it stays as text.
  */
 final class PurLinkDeepLinkTokensTest extends TestCase
 {
@@ -73,15 +75,18 @@ final class PurLinkDeepLinkTokensTest extends TestCase
         yield 'two side by side' => ['subid', $kept . '[[c1]][[cpc]]', true, $kept];
         yield 'one beside the campaign\'s' => ['subid and c2', 'b=[[c2]][[c1]]&u=deep', true, 'b=[[c2]]&u=deep'];
         // Refused: brackets that are not one whole token, which filling or emptying a token could make one.
-        yield 'a name completed by the campaign\'s token' => ['subid', 'x=[[c[[subid]]]]', true, null];
         yield 'a name around an empty token' => ['subid', 'x=[[cp[[c2]]c]]', true, null];
-        yield 'a name around the campaign\'s empty token' => ['subid and c2', 'x=[[cp[[c2]]c]]', true, null];
         yield 'brackets joined by an empty token' => ['subid', 'x=[[[c2]][cpc]]', true, null];
-        yield 'brackets joined by the campaign\'s empty token' => ['subid and c2', 'x=[[[c2]][cpc]]', true, null];
-        yield 'closing brackets joined by its empty token' => ['subid and c2', 'x=[[cpc][[c2]]]', true, null];
         yield 'a name in a pair around a token emptied after its turn' => ['subid', 'x=[[[[c2]]c1]]', true, null];
         yield 'the campaign\'s token around one it lacks' => ['subid', 'x=[[su[[c2]]bid]]', true, null];
         yield 'a token the campaign lacks around two more' => ['subid', 'x=[[c[[c2]]p[[c3]]c]]', true, null];
+        // Refused, though the replacer fills only the campaign's tokens: it fills in one pass, so what
+        // filling or emptying one makes of the brackets around it is never read as a token
+        // (invariants/click.md CLICK-04); the check does not lean on that.
+        yield 'a name completed by the campaign\'s token' => ['subid', 'x=[[c[[subid]]]]', false, null];
+        yield 'a name around the campaign\'s empty token' => ['subid and c2', 'x=[[cp[[c2]]c]]', false, null];
+        yield 'brackets joined by the campaign\'s empty token' => ['subid and c2', 'x=[[[c2]][cpc]]', false, null];
+        yield 'closing brackets joined by its empty token' => ['subid and c2', 'x=[[cpc][[c2]]]', false, null];
         // Refused though the replacer would fill nothing: not shown to stay so.
         yield 'an opening pair' => ['subid', 'x=[[c1', false, null];
         yield 'a closing pair' => ['subid', 'x=c1]]', false, null];

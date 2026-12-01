@@ -341,7 +341,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 		if ($editing != true) {
 			//if this landing page is brand new, add on a landing_page_id_public
 			$aff_campaign_row['aff_campaign_id'] = $db->insert_id;
-			$aff_campaign_id_public = random_int(1, 9) . $aff_campaign_row['aff_campaign_id'] . random_int(1, 9);
+			$aff_campaign_id_public = (string) \Prosper202\Click\PublicId::forRow((int) $aff_campaign_row['aff_campaign_id'], \Prosper202\Click\PublicId::UNSIGNED_INT_MAX);
 			$mysql['aff_campaign_id_public'] = $db->real_escape_string($aff_campaign_id_public);
 			$mysql['aff_campaign_id'] = $db->real_escape_string((string)$aff_campaign_row['aff_campaign_id']);
 

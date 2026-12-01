@@ -21,9 +21,16 @@ final readonly class MysqlDeviceRepository implements DeviceRepositoryInterface
         $this->ids = new IdQuery($conn);
     }
 
+    /**
+     * A name as its column keeps it. The parser copies it out of the
+     * visitor's User-Agent header, so a byte that is no UTF-8 is '?', as
+     * MysqlLocationRepository stores a referer's (invariants/click.md
+     * CLICK-20): sent as it came, a utf8mb4 connection stored the server's
+     * own copy, which no lookup found again, or refused the row.
+     */
     public static function storedName(string $name): string
     {
-        return StoredText::chars($name, self::NAME_CHARS);
+        return StoredText::chars(mb_scrub($name, 'UTF-8'), self::NAME_CHARS);
     }
 
     #[\Override]

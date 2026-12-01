@@ -147,16 +147,18 @@ final class ReportFilterListsTest extends TestCase
     public function testIpTakesSeveralAddressesOfEitherFamily(): void
     {
         $v4 = 'de.ip_id IN (SELECT i.ip_id FROM 202_ips i WHERE i.ip_address IN (?, ?))';
-        $v6 = 'de.ip_id IN (SELECT i.ip_id FROM 202_ips i INNER JOIN 202_ips_v6 i6'
+        $v6 = static fn (string $in): string => 'de.ip_id IN (SELECT i.ip_id FROM 202_ips i INNER JOIN 202_ips_v6 i6'
             . " ON (i.ip_address REGEXP '^[0-9]+$' AND i6.ip_id = CAST(i.ip_address AS UNSIGNED))"
-            . ' WHERE i6.ip_address = ?)';
+            . " WHERE i6.ip_address $in)";
         $packed = (string) inet_pton('2001:db8::1');
+        // An IPv4 address is asked in its IPv4-mapped form too (invariants/click.md CLICK-22).
+        $mapped = static fn (string $v4): string => (string) inet_pton('::ffff:' . $v4);
         self::assertSame(
-            [["($v4 OR $v6)"], ['203.0.113.7', '203.0.113.8', $packed], 'sss'],
+            [['(' . $v4 . ' OR ' . $v6('IN (?, ?, ?)') . ')'], ['203.0.113.7', '203.0.113.8', $mapped('203.0.113.7'), $packed, $mapped('203.0.113.8')], 'sssss'],
             self::applied(['ip' => '203.0.113.7,2001:DB8::1, 203.0.113.8,2001:db8:0::1'])
         );
         self::assertSame(
-            [['de.ip_id IN (SELECT i.ip_id FROM 202_ips i WHERE i.ip_address = ?)'], ['203.0.113.7'], 's'],
+            [['(de.ip_id IN (SELECT i.ip_id FROM 202_ips i WHERE i.ip_address = ?) OR ' . $v6('= ?') . ')'], ['203.0.113.7', $mapped('203.0.113.7')], 'ss'],
             self::applied(['ip' => ' 203.0.113.7 '])
         );
         self::refused(['ip' => '203.0.113.7,'], 'ip');

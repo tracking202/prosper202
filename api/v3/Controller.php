@@ -692,12 +692,9 @@ abstract class Controller
         // the write (the setup pages, running non-strict, are clamped to the
         // maximum — a shared id). So the leading digit is drawn from those
         // that fit.
-        $lead = 9;
-        while ($lead > 1 && (int) ($lead . $insertId . '9') > $max) {
-            $lead--;
-        }
-        $publicId = (int) (random_int(1, $lead) . $insertId . random_int(1, 9));
-        if ($publicId > $max) {
+        try {
+            $publicId = \Prosper202\Click\PublicId::forRow($insertId, $max);
+        } catch (\RangeException) {
             throw new \Api\V3\Exception\DatabaseException("No public id fits $column for row $insertId");
         }
         $sql = sprintf('UPDATE %s SET %s = ? WHERE %s = ?', $this->tableName(), $column, $this->primaryKey());

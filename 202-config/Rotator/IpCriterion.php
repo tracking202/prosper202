@@ -92,15 +92,11 @@ final class IpCriterion
         return $ips['value'] === '' ? 'An IP address rule needs at least one address.' : null;
     }
 
+    /** IpAddressText's form: a mapped IPv4 address, in a rule or from a visitor, is its IPv4. */
     private static function canonical(string $value): ?string
     {
-        $value = trim($value);
-        if ($value === '' || filter_var($value, FILTER_VALIDATE_IP) === false) {
-            return null;
-        }
-        $packed = inet_pton($value);
-        $text = $packed === false ? false : inet_ntop($packed);
+        $text = \Prosper202\Http\IpAddressText::canonical(trim($value));
 
-        return $text === false ? null : $text;
+        return $text === '' ? null : $text;
     }
 }

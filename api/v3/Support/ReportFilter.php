@@ -613,7 +613,10 @@ final class ReportFilter
 
     /**
      * The ip filter's addresses as stored — dotted text for IPv4, the
-     * packed 16 bytes for IPv6 — or null when absent or blank.
+     * packed 16 bytes for IPv6 — or null when absent or blank. An IPv4
+     * address is asked in its mapped form too, and a mapped one as its
+     * IPv4 (IpAddressText::forms()): clicks stored before 1.9.81 can hold
+     * an IPv4 visitor's address in the mapped form.
      *
      * @param array<string, mixed> $params
      * @return array{v4: list<string>, v6: list<string>}|null
@@ -635,10 +638,12 @@ final class ReportFilter
                     'ip' => $form . '; got ' . self::shown(count($values) > 1 ? $item : $value),
                 ]);
             }
-            if (filter_var($text, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-                $out['v4'][] = (string) inet_ntop($packed);
-            } else {
-                $out['v6'][] = $packed;
+            foreach (\Prosper202\Http\IpAddressText::forms($text) as $form) {
+                if (filter_var($form, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                    $out['v4'][] = $form;
+                } else {
+                    $out['v6'][] = (string) inet_pton($form);
+                }
             }
         }
 

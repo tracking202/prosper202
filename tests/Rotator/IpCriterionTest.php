@@ -26,7 +26,10 @@ final class IpCriterionTest extends TestCase
         yield 'a value that is not an address' => ['203.0.113.500', '203.0.113.5', false];
         yield 'a range is not an address' => ['203.0.113.0/24', '203.0.113.7', false];
         yield 'no visitor address' => ['203.0.113.50', '', false];
-        yield 'an IPv4 visitor and an IPv4-mapped rule' => ['::ffff:203.0.113.50', '203.0.113.50', false];
+        // One address in either form (IpAddressText, invariants/click.md CLICK-22).
+        yield 'an IPv4 visitor and an IPv4-mapped rule' => ['::ffff:203.0.113.50', '203.0.113.50', true];
+        yield 'an IPv4-mapped visitor and an IPv4 rule' => ['203.0.113.50', '::ffff:203.0.113.50', true];
+        yield 'an IPv4-mapped rule of another address' => ['::ffff:203.0.113.51', '203.0.113.50', false];
     }
 
     /** @dataProvider ruleMatches */

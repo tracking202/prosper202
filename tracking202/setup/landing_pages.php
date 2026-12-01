@@ -231,7 +231,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$newId = $saveConn->executeInsert($stmt);
 				// A new page's public id, which its code carries (lpip=): a digit, the id, a digit.
 				$public = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET `landing_page_id_public` = ? WHERE `landing_page_id` = ? AND `user_id` = ?');
-				$saveConn->bind($public, 'iii', [(int) (random_int(1, 9) . $newId . random_int(1, 9)), $newId, $saveUserId]);
+				$saveConn->bind($public, 'iii', [\Prosper202\Click\PublicId::forRow($newId, \Prosper202\Click\PublicId::UNSIGNED_INT_MAX), $newId, $saveUserId]);
 				$saveConn->executeUpdate($public);
 				$splitStore->save($saveUserId, $newId, $splitTest);
 

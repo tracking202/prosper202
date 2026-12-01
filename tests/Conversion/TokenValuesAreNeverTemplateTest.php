@@ -12,11 +12,10 @@ use Tests\Support\Property;
 /**
  * A token's value is written into a URL as data, never as template
  * (documentation/invariants/click.md, CLICK-03 to CLICK-05): it is encoded
- * to characters that hold no bracket, so in a template whose only brackets
- * are its placeholders nothing a visitor sends is read as a placeholder,
- * and each placeholder is filled once. A template that nests a placeholder
- * inside other brackets is CLICK-04's counterexample, and is not asserted
- * here.
+ * to characters that hold no bracket, and the template is filled in one
+ * pass, so nothing a visitor sends is read as a placeholder, not even one
+ * its value completes with the brackets around it, and each placeholder is
+ * filled once.
  */
 final class TokenValuesAreNeverTemplateTest extends TestCase
 {
@@ -61,18 +60,21 @@ final class TokenValuesAreNeverTemplateTest extends TestCase
         );
     }
 
-    public function testATemplateWithNoStrayBracketIsFilledAsOnePassFillsIt(): void
+    public function testEveryTemplateIsFilledAsOnePassFillsIt(): void
     {
         $spellings = TrafficSourcePixels::tokenSpellings();
         Property::forAll(
-            'with no bracket outside its placeholders, replaceTokens() is the template with each placeholder replaced once',
+            'replaceTokens() is the template with each placeholder replaced once, stray brackets and all',
             static function (Randomizer $r) use ($spellings): array {
-                $literals = ['sub', 'id', 'c', '1', '=', '&', 'https://o.test/?', '$1', '\\1', '%', ' ', 'subid', 'c1'];
-                $values = ['', 'id', '1', '[[subid]]', ']]', '[[', 'a b', '$0', '\\0', "\xFF", 'é', 'x@y', 'c1', 'subid'];
+                $literals = ['sub', 'id', 'c', '1', '=', '&', 'https://o.test/?', '$1', '\\1', '%', ' ', 'subid', 'c1', '[[', ']]', '[', ']', 'cp', 'c2'];
+                $values = ['', 'id', '1', '2', 'c', '[[subid]]', ']]', '[[', 'a b', '$0', '\\0', "\xFF", 'é', 'x@y', 'c1', 'subid'];
                 $template = '';
                 for ($n = $r->getInt(0, 12), $i = 0; $i < $n; $i++) {
                     if ($r->getInt(0, 2) === 0) {
-                        $name = $spellings[$r->getInt(0, count($spellings) - 1)];
+                        // Half from a few names whose pieces are the literals, so values and brackets can meet.
+                        $name = $r->getInt(0, 1) === 0
+                            ? ['subid', 'c1', 'c2', 'cpc', 'cpc2'][$r->getInt(0, 4)]
+                            : $spellings[$r->getInt(0, count($spellings) - 1)];
                         $template .= '[[' . ($r->getInt(0, 3) === 0 ? strtoupper($name) : $name) . ']]';
                     } else {
                         $template .= $literals[$r->getInt(0, count($literals) - 1)];

@@ -189,12 +189,26 @@ final class ReportFilterTest extends TestCase
         }
     }
 
+    /**
+     * An IPv4 address's term: its own rows, and the rows of its IPv4-mapped
+     * form, which clicks stored before 1.9.81 can hold (IpAddressText,
+     * invariants/click.md CLICK-22).
+     */
+    private static function ipv4Term(string $column): string
+    {
+        return "($column IN (SELECT i.ip_id FROM 202_ips i WHERE i.ip_address = ?) OR $column IN (SELECT i.ip_id FROM 202_ips i"
+            . " INNER JOIN 202_ips_v6 i6 ON (i.ip_address REGEXP '^[0-9]+$' AND i6.ip_id = CAST(i.ip_address AS UNSIGNED))"
+            . ' WHERE i6.ip_address = ?))';
+    }
+
     public function testIpIsOneAddressMatchedAsStored(): void
     {
-        [$where, $binds, $types] = self::applied(['ip' => '203.0.113.7']);
-        self::assertSame(['de.ip_id IN (SELECT i.ip_id FROM 202_ips i WHERE i.ip_address = ?)'], $where);
-        self::assertSame(['203.0.113.7'], $binds);
-        self::assertSame('s', $types);
+        foreach (['203.0.113.7', '::ffff:203.0.113.7', '::FFFF:cb00:7107'] as $spelling) {
+            [$where, $binds, $types] = self::applied(['ip' => $spelling]);
+            self::assertSame([self::ipv4Term('de.ip_id')], $where, $spelling);
+            self::assertSame(['203.0.113.7', (string) inet_pton('::ffff:203.0.113.7')], $binds, $spelling);
+            self::assertSame('ss', $types, $spelling);
+        }
 
         // IPv6 is compared packed, as MysqlLocationRepository stores it, so
         // every way of writing one address is that address.
@@ -231,11 +245,11 @@ final class ReportFilterTest extends TestCase
             'de.device_id IN (SELECT dm.device_id FROM 202_device_models dm WHERE dm.device_type = ?)',
             'de.landing_page_id = 0', 'de.click_filtered = 0',
             'de.keyword_id ' . self::KEYWORD_IN,
-            'de.ip_id IN (SELECT i.ip_id FROM 202_ips i WHERE i.ip_address = ?)',
+            self::ipv4Term('de.ip_id'),
             'de.click_referer_site_url_id ' . self::REFERER_IN,
         ], $where);
-        self::assertSame([100, 200, 5, 9, 3, '%k%', '192.0.2.1', '%r%'], $binds);
-        self::assertSame('iiiiisss', $types);
+        self::assertSame([100, 200, 5, 9, 3, '%k%', '192.0.2.1', (string) inet_pton('::ffff:192.0.2.1'), '%r%'], $binds);
+        self::assertSame('iiiiissss', $types);
         self::assertSame(strlen($types), count($binds));
     }
 
@@ -342,11 +356,11 @@ final class ReportFilterTest extends TestCase
             'ca.device_id IN (SELECT dm.device_id FROM 202_device_models dm WHERE dm.device_type = ?)',
             'c.landing_page_id != 0', 'c.click_filtered = 0',
             'ca.keyword_id ' . self::KEYWORD_IN,
-            'ca.ip_id IN (SELECT i.ip_id FROM 202_ips i WHERE i.ip_address = ?)',
+            self::ipv4Term('ca.ip_id'),
             'cs.click_referer_site_url_id ' . self::REFERER_IN,
         ], $where);
-        self::assertSame([5, 3, 2, '%k%', '192.0.2.1', '%r%'], $binds);
-        self::assertSame('iiisss', $types);
+        self::assertSame([5, 3, 2, '%k%', '192.0.2.1', (string) inet_pton('::ffff:192.0.2.1'), '%r%'], $binds);
+        self::assertSame('iiissss', $types);
         foreach ($where as $term) {
             self::assertStringNotContainsString('de.', $term);
         }

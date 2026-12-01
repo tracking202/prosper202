@@ -333,6 +333,11 @@ final class AccountScopedJoinTest extends TestCase
                 . ' ON ( {$idColumn} = seen.id ) ORDER BY' => self::RUNTIME_CHECKED,
         ],
         '202-config/functions-upgrade.php' => [
+            'no user_id tie | 202_last_ips | l.ip_id = o.ip_id' =>
+                '_upgrade_unmapped_address_rows(): asks only whether any account\'s row names the address, to make'
+                . ' the address\'s IPv4 202_ips row, which belongs to no account; it reads no column of the row',
+            'no user_id tie | 202_ipqs_scores | s.ip_id = o.ip_id' =>
+                '_upgrade_unmapped_address_rows(): as above, for the fraud score cache',
             'no user_id tie | 202_conversion_logs | transaction_id IS NOT NULL' => self::UPGRADE,
             'subquery without a WHERE | 202_users_pref | 202_users_pref' => self::UPGRADE,
             'no user_id tie | 202_users | CAST ( p.`install_hash` AS BINARY ) = CAST ( o.`install_hash` AS BINARY )'

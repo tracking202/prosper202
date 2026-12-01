@@ -187,7 +187,7 @@ function wpCreateLp($db, $user): array {
             return ['error' => '1'];
         }
 
-        $landing_page_id_public = random_int(1,9) . $insert_id . random_int(1,9);
+        $landing_page_id_public = \Prosper202\Click\PublicId::forRow((int) $insert_id, \Prosper202\Click\PublicId::UNSIGNED_INT_MAX);
         $landing_page_sql = "UPDATE `202_landing_pages` SET `landing_page_id_public`='".$landing_page_id_public."' WHERE `landing_page_id`='".$insert_id."'"
             . " AND `user_id`='" . $mysql['user_id'] . "'";
         try {

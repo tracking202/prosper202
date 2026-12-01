@@ -32,8 +32,6 @@ final class SiteUrlLookupFindsItsRowIntegrationTest extends TestCase
     public static function setUpBeforeClass(): void
     {
         if (self::connectScratch()) {
-            // The character set the click path's connection has on a server whose default it is.
-            self::$db->set_charset('utf8mb4');
             self::cleanUp();
         }
     }
@@ -55,20 +53,32 @@ final class SiteUrlLookupFindsItsRowIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
+        self::$db->set_charset('utf8mb4');
         self::q("SET SESSION sql_mode = ''");
         self::q("DELETE FROM 202_site_urls WHERE site_url_address LIKE 'http://" . self::HOST . "%'");
         self::q("DELETE FROM 202_site_domains WHERE site_domain_host LIKE '" . self::HOST . "%'");
     }
 
-    /** @return array<string, array{string}> */
-    public static function modes(): array
+    /**
+     * Each character set an install's connection can have: nothing sets it,
+     * so it is the server's character_set_server (utf8mb4 on MySQL 8 and on
+     * Debian's MariaDB, latin1 on a server left at MariaDB's or MySQL 5.7's
+     * default), under each sql_mode.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function modes(): iterable
     {
-        return ['permissive' => [''], 'strict' => [self::STRICT]];
+        foreach (['utf8mb4', 'latin1'] as $charset) {
+            yield "$charset, permissive" => ['', $charset];
+            yield "$charset, strict" => [self::STRICT, $charset];
+        }
     }
 
     /** @dataProvider modes */
-    public function testAUrlWithBytesThatAreNoUtf8IsStoredOnceAndFoundAgain(string $mode): void
+    public function testAUrlWithBytesThatAreNoUtf8IsStoredOnceAndFoundAgain(string $mode, string $charset): void
     {
+        self::$db->set_charset($charset);
         self::q("SET SESSION sql_mode = '$mode'");
         $repository = new MysqlLocationRepository(new Connection(self::requireScratch()));
         $urls = [
@@ -98,8 +108,9 @@ final class SiteUrlLookupFindsItsRowIntegrationTest extends TestCase
     }
 
     /** @dataProvider modes */
-    public function testAnyBytesAfterTheHostAreOneRowHoweverOftenTheyClick(string $mode): void
+    public function testAnyBytesAfterTheHostAreOneRowHoweverOftenTheyClick(string $mode, string $charset): void
     {
+        self::$db->set_charset($charset);
         self::q("SET SESSION sql_mode = '$mode'");
         $repository = new MysqlLocationRepository(new Connection(self::requireScratch()));
         Property::forAll(

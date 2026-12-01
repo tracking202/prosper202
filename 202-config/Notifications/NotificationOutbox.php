@@ -586,10 +586,11 @@ final class NotificationOutbox implements OutcomeNotificationSink
      * reads exactly as an immediate one would.
      *
      * @param array<string, scalar|null> $tokens
+     * @param array<string, scalar> $ownTokens placeholders of one kind of notification, filled in the same pass
      */
-    public static function replaceTokens(string $url, array $tokens): string
+    public static function replaceTokens(string $url, array $tokens, array $ownTokens = []): string
     {
-        return TrafficSourcePixels::replaceTokens($url, $tokens, 1);
+        return TrafficSourcePixels::replaceTokens($url, $tokens, 1, $ownTokens);
     }
 
     /**
@@ -702,19 +703,15 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 'p202_original_conv_id' => (string) $originalConvId,
                 'p202_notification' => $kind,
             ];
-            $url = (string) preg_replace_callback(
-                '/\[\[(p202_previous_value|p202_conv_id|p202_original_conv_id|p202_notification)\]\]/i',
-                static fn (array $m): string => (string) TrafficSourcePixels::encode($own[strtolower($m[1])]),
-                trim($template)
-            );
-            $url = self::replaceTokens($url, [
+            // One pass with the rest: a value is never read as template.
+            $url = self::replaceTokens(trim($template), [
                 'subid' => (string) $row['click_id'],
                 'payout' => $holds,
                 'p202_goal_value' => $holds,
                 'transactionid' => $row['transaction_id'] ?? $row['dedupe_key'],
                 'timestamp' => (string) $now,
                 'random' => (string) random_int(1000000, 9999999),
-            ]);
+            ], $own);
         }
         if ($this->insert($userId, $convId, $pixelId, $destination, $kind, $generation, $status, $url, $note, $now) !== 1) {
             // Only a concurrent writer at the same generation lands here, and

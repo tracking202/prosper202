@@ -594,14 +594,12 @@ if ((int) $rule['aff_campaign_id'] > 0) {
 }
 $rtrIdentity = p202ClickIdentity($_GET, $rtrCampaignAllows);
 
-// The credit is written after the click's rows, so its token is filled here.
-if ($rtrPublisher !== null && is_string($redirect_site_url)) {
-	$redirect_site_url = str_ireplace('[[t202pubid]]', rawurlencode($rtrPublisher['public_id']), $redirect_site_url);
-}
 // Inside the transaction: the placeholders are read back from the rows just
-// written. A plain closure: it hands the resolved URL out.
-$rtrResolveRedirect = function () use ($db, &$redirect_site_url, $click_id, $user_id, $locationRepo): int {
-	$redirect_site_url = replaceTrackerPlaceholders($db, $redirect_site_url, $click_id, (int) $user_id);
+// written. The credit is written after them, so its public id is handed in.
+// A plain closure: it hands the resolved URL out.
+$rtrPublisherPublicId = $rtrPublisher !== null ? (string) $rtrPublisher['public_id'] : null;
+$rtrResolveRedirect = function () use ($db, &$redirect_site_url, $click_id, $user_id, $locationRepo, $rtrPublisherPublicId): int {
+	$redirect_site_url = replaceTrackerPlaceholders($db, $redirect_site_url, $click_id, (int) $user_id, $rtrPublisherPublicId);
 	return $locationRepo->findOrCreateClickSiteUrl((string) $redirect_site_url);
 };
 // Built outside the try: a record the builder refuses is a bug, not a

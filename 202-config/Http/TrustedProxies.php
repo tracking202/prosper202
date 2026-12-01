@@ -122,19 +122,37 @@ final class TrustedProxies
         return new self($cidrs, null);
     }
 
-    /** Whether $address, as REMOTE_ADDR or a hop gives it, is one of these proxies. */
+    /**
+     * Whether $address, as REMOTE_ADDR or a hop gives it, is one of these
+     * proxies. An address is read in IpAddressText's form (a mapped IPv4
+     * address as IPv4), and an IPv4 one is also asked of an entry written
+     * in the mapped form (`::ffff:10.0.0.0/104`), so a proxy listed either
+     * way is one however the listener reports it; a wider IPv6 entry
+     * (`::/0`) never takes in IPv4 addresses that way.
+     */
     public function trusts(string $address): bool
     {
-        if ($address === '' || filter_var($address, FILTER_VALIDATE_IP) === false) {
-            return false;
-        }
+        $forms = IpAddressText::forms($address);
         foreach ($this->cidrs as $cidr) {
-            if (CloudflareRanges::inCidr($address, $cidr)) {
+            if ($forms !== [] && CloudflareRanges::inCidr($forms[0], $cidr)) {
+                return true;
+            }
+            if (isset($forms[1]) && self::isMapped($cidr) && CloudflareRanges::inCidr($forms[1], $cidr)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** An entry inside ::ffff:0:0/96, the IPv4-mapped block. */
+    private static function isMapped(string $cidr): bool
+    {
+        [$network, $bits] = explode('/', $cidr, 2) + [1 => ''];
+        $packed = @inet_pton($network);
+
+        return is_string($packed) && strlen($packed) === 16 && (int) $bits >= 96
+            && IpAddressText::unmapped($packed) !== $packed;
     }
 
     public function isEmpty(): bool

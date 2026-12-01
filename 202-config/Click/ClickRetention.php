@@ -246,7 +246,8 @@ final class ClickRetention
                     unset($users[$k]);
                     continue;
                 }
-                $report = self::add($report, $this->deleteClicks($ids), count($ids));
+                $deleted = $this->deleteExpired($ids, $cutoff);
+                $report = self::add($report, $deleted['rows'], $deleted['clicks']);
             }
         }
         $report['complete'] = true;
@@ -347,14 +348,47 @@ final class ClickRetention
      */
     public function deleteClicks(array $clickIds): array
     {
+        return $this->delete($clickIds, null)['rows'];
+    }
+
+    /**
+     * Of these clicks, delete the ones still expired at $cutoff, as
+     * deleteClicks() does (invariants/click.md CLICK-27). The clicks were
+     * selected before this transaction, and a re-click since (rtr.php) gave
+     * one a row inside the window: the rows are locked first, as a
+     * re-click's own lock takes them (MysqlConversionLedger::lockClick()),
+     * and a click with a row at or after the cutoff is kept whole. A re-click
+     * still in flight holds them, so this waits for it and then keeps the
+     * click. A click already gone is not counted.
+     *
+     * @param list<int> $clickIds
+     * @return array{clicks: int, rows: array<string, int>}
+     */
+    public function deleteExpired(array $clickIds, int $cutoff): array
+    {
+        return $this->delete($clickIds, $cutoff);
+    }
+
+    /**
+     * @param list<int> $clickIds
+     * @return array{clicks: int, rows: array<string, int>}
+     */
+    private function delete(array $clickIds, ?int $cutoff): array
+    {
         $ids = array_values(array_unique(array_map('intval', $clickIds)));
         if ($ids === []) {
-            return [];
+            return ['clicks' => 0, 'rows' => []];
         }
-        $in = implode(',', array_fill(0, count($ids), '?'));
-        $types = str_repeat('i', count($ids));
 
-        return $this->conn->transaction(function () use ($ids, $in, $types): array {
+        return $this->conn->transaction(function () use ($ids, $cutoff): array {
+            if ($cutoff !== null) {
+                $ids = $this->stillExpired($ids, $cutoff);
+                if ($ids === []) {
+                    return ['clicks' => 0, 'rows' => []];
+                }
+            }
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            $types = str_repeat('i', count($ids));
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
@@ -364,8 +398,32 @@ final class ClickRetention
                 $rows[$table] = $this->conn->executeUpdate($stmt);
             }
 
-            return $rows;
+            return ['clicks' => count($ids), 'rows' => $rows];
         });
+    }
+
+    /**
+     * The transaction's first statement: every 202_clicks row of $ids,
+     * locked (a locking read sees what is committed, not a snapshot), and
+     * the ids whose rows are all before $cutoff.
+     *
+     * @param non-empty-list<int> $ids
+     * @return list<int>
+     */
+    private function stillExpired(array $ids, int $cutoff): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT click_id, click_time FROM 202_clicks WHERE click_id IN ('
+            . implode(',', array_fill(0, count($ids), '?')) . ') FOR UPDATE'
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($ids)), $ids);
+        $latest = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $id = (int) $row['click_id'];
+            $latest[$id] = max($latest[$id] ?? PHP_INT_MIN, (int) $row['click_time']);
+        }
+
+        return array_values(array_filter($ids, static fn (int $id): bool => isset($latest[$id]) && $latest[$id] < $cutoff));
     }
 
     /**

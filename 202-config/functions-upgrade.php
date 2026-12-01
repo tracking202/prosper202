@@ -511,6 +511,50 @@ if (!function_exists('_upgrade_currency_history_start')) {
     }
 }
 
+if (!function_exists('_upgrade_unmapped_address_rows')) {
+    /**
+     * For the 1.9.81 rung: from 1.9.81 an IPv4 visitor a dual-stack listener
+     * reports as `::ffff:198.51.100.9` is stored as 198.51.100.9
+     * (Prosper202\Http\IpAddressText). The repeat check's memory
+     * (202_last_ips) and the fraud score cache (202_ipqs_scores) compare a
+     * click's ip_id with theirs, so their rows of a mapped address move to
+     * the same address's IPv4 row, made when there is none: the address is
+     * the same, so nothing is taken from anyone. A score cached under both
+     * forms keeps the IPv4 row's. Other stored mapped rows (clicks, sign-ins)
+     * stay, and their readers ask both forms (StoredAddressIds, ReportFilter).
+     * A re-run finds no mapped row left to move.
+     */
+    function _upgrade_unmapped_address_rows(): bool
+    {
+        $v4 = 'INET6_NTOA(SUBSTRING(v6.ip_address, 13, 4))';
+        $mapped = " INNER JOIN 202_ips_v6 v6 ON (o.ip_address REGEXP '^[0-9]+$'"
+            . ' AND v6.ip_id = CAST(o.ip_address AS UNSIGNED))';
+        $isMapped = ' LENGTH(v6.ip_address) = 16 AND LEFT(v6.ip_address, 12) = 0x00000000000000000000FFFF';
+        $statements = [
+            'INSERT INTO 202_ips (ip_address) SELECT DISTINCT ' . $v4 . ' FROM 202_ips o' . $mapped
+                . ' WHERE' . $isMapped
+                . ' AND (EXISTS (SELECT 1 FROM 202_last_ips l WHERE l.ip_id = o.ip_id)'
+                . ' OR EXISTS (SELECT 1 FROM 202_ipqs_scores s WHERE s.ip_id = o.ip_id))'
+                . ' AND NOT EXISTS (SELECT 1 FROM 202_ips n WHERE n.ip_address = ' . $v4 . ')',
+            'UPDATE 202_last_ips l INNER JOIN 202_ips o ON (o.ip_id = l.ip_id)' . $mapped
+                . ' INNER JOIN 202_ips n ON (n.ip_address = ' . $v4 . ')'
+                . ' SET l.ip_id = n.ip_id WHERE' . $isMapped,
+            'UPDATE IGNORE 202_ipqs_scores s INNER JOIN 202_ips o ON (o.ip_id = s.ip_id)' . $mapped
+                . ' INNER JOIN 202_ips n ON (n.ip_address = ' . $v4 . ')'
+                . ' SET s.ip_id = n.ip_id WHERE' . $isMapped,
+        ];
+        foreach ($statements as $sql) {
+            if (_upgrade_query($sql) === false) {
+                _upgrade_note('failed to move the repeat check\'s and the fraud score cache\'s rows of IPv4-mapped'
+                    . ' addresses to their IPv4 rows; the step will retry.');
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_publisher_grants')) {
     /**
      * The publishers each account's links may credit, for the 1.9.81 rung
@@ -5797,7 +5841,10 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             $grants_ok = _upgrade_publisher_grants();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok;
+            // IPv4-mapped visitor addresses are stored as IPv4 from 1.9.81:
+            // the repeat check's and the score cache's rows of one move over.
+            $unmapped_ok = _upgrade_unmapped_address_rows();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $unmapped_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5841,8 +5888,9 @@ class UPGRADE
                 }
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
-                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
-                    . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
+                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
+                    . ' each account could credit not granted, or the rows of IPv4-mapped addresses not moved;'
+                    . ' leaving version at 1.9.80 so the next run retries.');
             }
         }
 

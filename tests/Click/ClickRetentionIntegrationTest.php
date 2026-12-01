@@ -470,4 +470,86 @@ final class ClickRetentionIntegrationTest extends TestCase
         }
         self::assertEveryTableHolds([1], 'after a batch that failed on its next-to-last table');
     }
+    /**
+     * A re-click that lands after a batch selected its click and before the
+     * batch deletes it (documentation/invariants/click.md CLICK-27): the
+     * click has a visit inside the window by the time it is deleted, so it
+     * is kept whole. Driven step by step as deleteOlderThan() takes the
+     * steps: its selection, a second connection's committed re-click row,
+     * then its delete of what it selected.
+     */
+    public function testAReClickBetweenTheSelectionAndTheDeleteKeepsItsClick(): void
+    {
+        $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
+        self::click(1, $cutoff - 86400);
+        self::click(2, $cutoff - 86400);
+        $retention = $this->retention();
+        $selected = (new \ReflectionMethod(ClickRetention::class, 'expiredClicks'))->invoke($retention, 1, $cutoff, ClickRetention::BATCH);
+        self::assertSame([1, 2], $selected);
+
+        $visitor = self::second();
+        try {
+            self::assertTrue($visitor->query('INSERT INTO 202_clicks SET click_id = 1, user_id = 1, click_time = ' . self::NOW));
+        } finally {
+            $visitor->close();
+        }
+
+        self::assertSame(['clicks' => 1, 'rows' => self::rowsOfOneClick()], $retention->deleteExpired($selected, $cutoff));
+        self::assertSame([1], self::ids('202_clicks'));
+        self::assertSame([1], self::ids('202_clicks_advance'), 'the re-clicked click is kept whole');
+        // The next batch does not select it again.
+        self::assertSame([], (new \ReflectionMethod(ClickRetention::class, 'expiredClicks'))->invoke($retention, 1, $cutoff, ClickRetention::BATCH));
+    }
+
+    /** A re-click still in flight holds the click's rows: the delete waits for it rather than deleting under it. */
+    public function testAReClickInFlightIsWaitedForAndThenKept(): void
+    {
+        $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
+        self::click(1, $cutoff - 86400);
+        $retention = $this->retention();
+        $visitor = self::second();
+        try {
+            // The re-click's first statement (MysqlConversionLedger::lockClick()), then its row.
+            self::assertTrue($visitor->begin_transaction());
+            self::assertInstanceOf(\mysqli_result::class, $visitor->query('SELECT click_id FROM 202_clicks WHERE click_id = 1 AND user_id = 1 LIMIT 1 FOR UPDATE'));
+            self::assertTrue($visitor->query('INSERT INTO 202_clicks SET click_id = 1, user_id = 1, click_time = ' . self::NOW));
+            self::q('SET SESSION innodb_lock_wait_timeout = 1');
+            try {
+                $retention->deleteExpired([1], $cutoff);
+                self::fail('the delete went ahead under the re-click\'s lock');
+            } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+                self::assertStringContainsString('Lock wait timeout exceeded', $e->getMessage());
+            } finally {
+                self::q('SET SESSION innodb_lock_wait_timeout = DEFAULT');
+            }
+            self::assertTrue($visitor->commit());
+        } finally {
+            $visitor->close();
+        }
+
+        self::assertSame(['clicks' => 0, 'rows' => []], $retention->deleteExpired([1], $cutoff));
+        self::assertEveryTableHolds([1], 'after the re-click committed');
+    }
+
+    /** @return array<string, int> one row deleted from every table ClickRetention deletes from */
+    private static function rowsOfOneClick(): array
+    {
+        return array_fill_keys(ClickRetention::TABLES, 1);
+    }
+
+    private static function second(): \mysqli
+    {
+        $db = mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        self::assertInstanceOf(\mysqli::class, $db);
+        $db->query("SET SESSION sql_mode=''");
+
+        return $db;
+    }
 }
+

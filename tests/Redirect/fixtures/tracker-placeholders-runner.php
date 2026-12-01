@@ -5,7 +5,7 @@
  * of the bootstrap, against a stand-in _mysqli_query() that counts the
  * click reads and answers one row.
  *
- * argv: <url> <click id> [<the read's answer: row | none | fails>] [<owner id>]
+ * argv: <url> <click id> [<the read's answer: row | none | fails>] [<owner id>] [<publisher public id handed in>]
  * stdout: {"url": the filled URL, "reads": statements run, "read": the last}, or
  *         {"error_page": the failure the error page was handed, "reads": …}
  */
@@ -18,7 +18,7 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-[, $url, $clickId, $answer, $owner] = $argv + [null, '', '0', 'row', '6'];
+[, $url, $clickId, $answer, $owner, $publisher] = $argv + [null, '', '0', 'row', '6', null];
 
 require __DIR__ . '/../../../vendor/autoload.php';
 require __DIR__ . '/../../Config/fixtures/lift-function.php';
@@ -68,5 +68,5 @@ $db = eval(<<<'PHP'
     PHP);
 
 $read = '';
-$filled = replaceTrackerPlaceholders($db, $url, $clickId, (int) $owner);
+$filled = replaceTrackerPlaceholders($db, $url, $clickId, (int) $owner, $publisher);
 echo json_encode(['url' => $filled, 'reads' => $reads, 'read' => $read], JSON_THROW_ON_ERROR);

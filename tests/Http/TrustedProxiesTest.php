@@ -47,7 +47,9 @@ final class TrustedProxiesTest extends TestCase
         yield 'commas and spaces' => ["10.0.0.0/8, 192.168.1.0/24\n fd00::/8", ['10.0.0.1', '192.168.1.9', 'fd12::1'], ['192.168.2.1']];
         yield 'cloudflare, any case' => ['Cloudflare', ['172.64.0.1', '2606:4700::1'], ['10.0.0.1']];
         yield 'cloudflare and a balancer' => ['cloudflare 10.0.0.0/8', ['172.64.0.1', '10.0.0.1'], ['192.168.0.1']];
-        yield 'a family never matches the other' => ['10.0.0.0/8', [], ['::ffff:10.0.0.1']];
+        // An IPv4-mapped address is the IPv4 address it carries (IpAddressText, invariants/click.md CLICK-22);
+        // other IPv6 addresses never match an IPv4 entry.
+        yield 'a mapped address is its IPv4' => ['10.0.0.0/8', ['::ffff:10.0.0.1'], ['::ffff:11.0.0.1', '::10.0.0.1', '2001:db8::a00:1']];
         yield 'not an address is never trusted' => ['10.0.0.0/8', [], ['', 'nope', '10.0.0']];
     }
 
