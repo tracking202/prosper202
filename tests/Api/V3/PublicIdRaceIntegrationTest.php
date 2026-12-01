@@ -284,10 +284,10 @@ final class PublicIdRaceIntegrationTest extends TestCase
 
     public function testAPageDrawnRedirectorIdFitsTheColumn(): void
     {
-        $highest = static fn (int $min, int $max): int => $max;
-        // 2 + 21474836 + 9 is past the signed int: the leading digit is 1.
-        $this->assertSame(1_214_748_369, RotatorPublicId::forPage(self::$db, 21_474_836, $highest));
+        // 2 + 21474836 + a digit is past the signed int: the leading digit is 1.
+        $this->assertMatchesRegularExpression('/^121474836[1-9]$/', (string) RotatorPublicId::forPage(self::$db, 21_474_836));
         // No leading digit fits: an id from the API's range.
+        $highest = static fn (int $min, int $max): int => $max;
         $this->assertSame(RotatorPublicId::MAX_GENERATED, RotatorPublicId::forPage(self::$db, 300_000_000, $highest));
     }
 }

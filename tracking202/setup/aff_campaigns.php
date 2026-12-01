@@ -341,15 +341,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 		if ($editing != true) {
 			//if this landing page is brand new, add on a landing_page_id_public
 			$aff_campaign_row['aff_campaign_id'] = $db->insert_id;
-			$aff_campaign_id_public = random_int(1, 9) . $aff_campaign_row['aff_campaign_id'] . random_int(1, 9);
-			$mysql['aff_campaign_id_public'] = $db->real_escape_string($aff_campaign_id_public);
 			$mysql['aff_campaign_id'] = $db->real_escape_string((string)$aff_campaign_row['aff_campaign_id']);
-
-			$aff_campaign_sql = "	UPDATE       `202_aff_campaigns`
-								 	SET          	 `aff_campaign_id_public`='" . $mysql['aff_campaign_id_public'] . "'
-								 	WHERE        `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'"
-                . " AND `user_id`='" . $mysql['user_id'] . "'";
-			$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+			try {
+				\Prosper202\Setup\RecordPublicId::assign(
+					new \Prosper202\Database\Connection($db),
+					\Prosper202\Setup\RecordPublicId::CAMPAIGN,
+					(int) $aff_campaign_row['aff_campaign_id'],
+					(int) $_SESSION['user_id']
+				);
+			} catch (\RuntimeException $e) {
+				record_mysql_error($db, 'giving campaign ' . $mysql['aff_campaign_id'] . ' its public id', $e->getMessage());
+			}
 
 			if (isset($_POST['dni_id']) && isset($_POST['dni_offer_id'])) {
 				$ddlci = false;

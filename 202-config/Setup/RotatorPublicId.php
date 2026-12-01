@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Setup;
 
+use Prosper202\Click\PublicId;
 use Prosper202\Database\Connection;
 
 /**
@@ -15,7 +16,7 @@ use Prosper202\Database\Connection;
  */
 final class RotatorPublicId
 {
-    public const int MAX = 2147483647;
+    public const int MAX = PublicId::SIGNED_INT_MAX;
     /** The API's range for an id it draws. */
     public const int MIN_GENERATED = 100_000;
     public const int MAX_GENERATED = 9_999_999;
@@ -55,26 +56,23 @@ final class RotatorPublicId
     }
 
     /**
-     * A free id in the Redirectors page's shape: a digit, the redirector's
-     * id, a digit, with a leading digit that keeps it inside the column (a
-     * larger one was clamped to MAX under the page's empty sql_mode: a shared
-     * id). When no draw is free, or no leading digit fits, it falls back to
-     * generate().
+     * A free id in the Redirectors page's shape (PublicId::forRow(): a
+     * digit, the redirector's id, a digit, inside the column). When no draw
+     * is free, or no leading digit fits, it falls back to generate().
      *
-     * @param ?callable(int, int): int $random random_int's shape, for tests
+     * @param ?callable(int, int): int $random random_int's shape for generate(), for tests
      */
     public static function forPage(\mysqli $db, int $rotatorId, ?callable $random = null): int
     {
-        $random ??= random_int(...);
-        $lead = 9;
-        while ($lead >= 1 && (int) ($lead . $rotatorId . '9') > self::MAX) {
-            $lead--;
-        }
-        for ($i = 0; $lead >= 1 && $i < self::ATTEMPTS; $i++) {
-            $id = (int) ($random(1, $lead) . $rotatorId . $random(1, 9));
-            if (!self::isTaken($db, $id, $rotatorId)) {
-                return $id;
+        try {
+            for ($i = 0; $i < self::ATTEMPTS; $i++) {
+                $id = PublicId::forRow($rotatorId, PublicId::SIGNED_INT_MAX);
+                if (!self::isTaken($db, $id, $rotatorId)) {
+                    return $id;
+                }
             }
+        } catch (\RangeException) {
+            // No leading digit fits: an id from the API's range.
         }
 
         return self::generate($db, $random);

@@ -169,6 +169,38 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         return $row === null || $row[0] === null ? null : (string) $row[0];
     }
 
+    /**
+     * A page made near the top of the id range gets a public id the column
+     * holds and no other page holds (RecordPublicId, SCHEMA-28). Twelve
+     * pages: with an unbounded leading digit five draws in nine overflow.
+     */
+    public function testPagesNearTheTopOfTheIdRangeGetPublicIdsThatFit(): void
+    {
+        $u = self::USER;
+        $top = 16777200;
+        self::$db->query("DELETE FROM 202_landing_pages WHERE landing_page_id >= $top");
+        self::assertTrue(self::$db->query("ALTER TABLE 202_landing_pages AUTO_INCREMENT = $top"), (string) self::$db->error);
+        try {
+            for ($n = 0; $n < 12; $n++) {
+                self::page('tracking202/setup/landing_pages.php', [], [
+                    'token' => 'SESSION', 'landing_page_type' => '1', 'landing_page_nickname' => "Top $n",
+                    'landing_page_url' => 'https://lp.example.com/top', 'leave_behind_page_url' => '',
+                ]);
+            }
+            $rows = self::$db->query("SELECT landing_page_id, landing_page_id_public FROM 202_landing_pages WHERE user_id = $u"
+                . " AND landing_page_id >= $top")->fetch_all(MYSQLI_NUM);
+            self::assertCount(12, $rows, 'the page made every landing page');
+            foreach ($rows as [$id, $publicId]) {
+                self::assertLessThan(4294967295, (int) $publicId, "page $id");
+                self::assertMatchesRegularExpression('/^[1-9]' . $id . '[1-9]$/', (string) $publicId);
+            }
+            self::assertCount(12, array_unique(array_column($rows, 1)));
+        } finally {
+            self::$db->query("DELETE FROM 202_landing_pages WHERE landing_page_id >= $top");
+            self::$db->query('ALTER TABLE 202_landing_pages AUTO_INCREMENT = 1');
+        }
+    }
+
     public function testLandingPagesCompletesAUrlTypedWithoutItsSchemeAndListsTheCodeCheck(): void
     {
         $u = self::USER;

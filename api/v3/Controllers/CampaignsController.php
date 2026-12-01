@@ -185,7 +185,7 @@ class CampaignsController extends Controller
      * LandingPagesController::repairMissingPublicIds(), every read here gives
      * this account's id-less campaigns the setup page's form first (a random
      * digit, the row id, a random digit — unique by construction — with a
-     * leading digit that keeps it inside INT UNSIGNED): one indexed UPDATE, a
+     * leading digit that keeps it inside INT UNSIGNED; RecordPublicId): one indexed read, a
      * no-op once every campaign has one. A campaign that has an id is never
      * touched.
      *
@@ -194,16 +194,7 @@ class CampaignsController extends Controller
      */
     public function repairMissingPublicIds(): void
     {
-        $stmt = $this->prepare(
-            'UPDATE 202_aff_campaigns
-             SET aff_campaign_id_public = CAST(CONCAT(
-                 FLOOR(1 + RAND() * IF(aff_campaign_id >= 10000000, 4, 9)), aff_campaign_id, FLOOR(1 + RAND() * 9)
-             ) AS UNSIGNED)
-             WHERE user_id = ? AND (aff_campaign_id_public IS NULL OR aff_campaign_id_public = 0)'
-        );
-        $this->bind($stmt, 'i', $this->userId);
-        $this->execute($stmt, 'Campaign public id repair failed');
-        $stmt->close();
+        $this->assignMissingPublicIds('202_aff_campaigns', 'aff_campaign_id', 'aff_campaign_id_public');
     }
 
     #[\Override]

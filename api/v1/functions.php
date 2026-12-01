@@ -187,14 +187,17 @@ function wpCreateLp($db, $user): array {
             return ['error' => '1'];
         }
 
-        $landing_page_id_public = random_int(1,9) . $insert_id . random_int(1,9);
-        $landing_page_sql = "UPDATE `202_landing_pages` SET `landing_page_id_public`='".$landing_page_id_public."' WHERE `landing_page_id`='".$insert_id."'"
-            . " AND `user_id`='" . $mysql['user_id'] . "'";
         try {
-            // The error is read from the connection before the finally's
-            // markDirty() asks the connection again.
-            if ($db->query($landing_page_sql) === false) {
-                return legacy_api_database_error($db);
+            try {
+                $landing_page_id_public = \Prosper202\Setup\RecordPublicId::assign(
+                    new \Prosper202\Database\Connection($db),
+                    \Prosper202\Setup\RecordPublicId::LANDING_PAGE,
+                    (int) $insert_id,
+                    (int) $mysql['user_id']
+                );
+            } catch (\RuntimeException $e) {
+                error_log('Prosper202 API v1: landing page ' . (int) $insert_id . ' got no public id: ' . $e->getMessage());
+                return ['error' => '1'];
             }
         } finally {
             // Landing Page Optimizer (segments-v2 G10): WP-plugin LP creates

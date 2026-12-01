@@ -8,7 +8,7 @@ use Prosper202\Database\Connection;
 
 /**
  * The lock a write takes before it checks that a public id is free and
- * stores it (TrackerPublicId, RotatorPublicId). The click endpoints find a
+ * stores it (TrackerPublicId, RotatorPublicId, RecordPublicId). The click endpoints find a
  * tracker or a redirector by its public id alone, and nothing in the schema
  * keeps those ids apart: rows sharing one were made before the check
  * existed and their links are in the wild, so there is no UNIQUE key
@@ -26,6 +26,8 @@ final class PublicIdLock
 {
     public const int TRACKER = 1;
     public const int ROTATOR = 2;
+    public const int CAMPAIGN = 3;
+    public const int LANDING_PAGE = 4;
 
     /** The lock's name in Connection::holdLock(). */
     public static function name(int $kind): string
@@ -40,7 +42,7 @@ final class PublicIdLock
      */
     public static function take(Connection $conn, int $kind): void
     {
-        if ($kind !== self::TRACKER && $kind !== self::ROTATOR) {
+        if (!in_array($kind, [self::TRACKER, self::ROTATOR, self::CAMPAIGN, self::LANDING_PAGE], true)) {
             throw new \InvalidArgumentException("Unknown public id kind $kind");
         }
         if (!$conn->inTransaction()) {

@@ -369,7 +369,7 @@ class LandingPagesController extends Controller
      * them. The API is where
      * such a page's id is read, so it gives this account's id-less pages one
      * there, the setup page's way (rand-id-rand, a leading digit that fits
-     * INT UNSIGNED), before answering: one indexed UPDATE, a no-op once
+     * INT UNSIGNED; RecordPublicId), before answering: one indexed read, a no-op once
      * every page has one. Rows that have an id are never touched.
      *
      * Public for the landing-page code (SetupCodeController), which reads
@@ -377,15 +377,6 @@ class LandingPagesController extends Controller
      */
     public function repairMissingPublicIds(): void
     {
-        $stmt = $this->prepare(
-            'UPDATE 202_landing_pages
-             SET landing_page_id_public = CAST(CONCAT(
-                 FLOOR(1 + RAND() * IF(landing_page_id >= 10000000, 4, 9)), landing_page_id, FLOOR(1 + RAND() * 9)
-             ) AS UNSIGNED)
-             WHERE user_id = ? AND (landing_page_id_public IS NULL OR landing_page_id_public = 0)'
-        );
-        $this->bind($stmt, 'i', $this->userId);
-        $this->execute($stmt, 'Landing page public id repair failed');
-        $stmt->close();
+        $this->assignMissingPublicIds('202_landing_pages', 'landing_page_id', 'landing_page_id_public');
     }
 }

@@ -424,14 +424,14 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_app_installs | install_row_id = ?' => self::R_INSTALL_ROW,
             'no user_id tie | 202_app_installs | install_row_id = ? #2' => self::R_INSTALL_ROW,
         ],
+        '202-config/Setup/RecordPublicId.php' => [
+            'table built at runtime | {{$table}} | UPDATE {{$table}} SET {{$column}} = ? WHERE {{$idColumn}} = ? AND `user_id`' => 'a campaign or landing page table from KINDS, the record its caller just inserted, tied to its account (`user_id` = ?)',
+        ],
         'api/v3/Apps/AppDataPurge.php' => [
             'no user_id tie | 202_aff_campaigns | app_registration_id IN ( SELECT registration_id FROM 202_app_registrations WHERE user_id = ? )' => 'the account\'s purge: campaigns whose registration is the account\'s (`… WHERE user_id = ?` in the subquery)',
         ],
         'api/v3/Apps/AppRetention.php' => [
             'table built at runtime | {$class->table} | DELETE FROM {$class->table} WHERE {$class->predicate} AND {$class->timeColumn} < ? LIMIT {self::PRUNE_BATCH_LIMIT}' => self::R_RETENTION,
-        ],
-        'api/v3/Controller.php' => [
-            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {$column} = ? WHERE {$this->primaryKey()} = ?' => 'the row afterCreate() just inserted, by its insert id',
         ],
         'api/v3/Controllers/AppRegistrationsController.php' => [
             'no user_id tie | 202_app_postbacks | app_id = ? AND registration_id IS NULL AND ( user_id = 0 OR user_id = ? )' => 'a claim of the app\'s postbacks nobody owns (user_id = 0) or the account owns; another account\'s are never matched',

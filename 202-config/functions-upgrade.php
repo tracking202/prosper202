@@ -1468,6 +1468,39 @@ if (!function_exists('_upgrade_cpa_tracker_public_id_width')) {
     }
 }
 
+if (!function_exists('_upgrade_report_shared_public_ids')) {
+    /**
+     * For the 1.9.81 rung: how many tracker and redirector public ids more
+     * than one record holds. Those were made before a write checked the id
+     * under PublicIdLock; the click endpoints read the oldest record of
+     * each, and which record should keep the id is not something the
+     * upgrade can know (CLAUDE.md #27), so nothing is changed. Logged when
+     * there are any; a count that cannot be read is logged as such and
+     * stops nothing.
+     */
+    function _upgrade_report_shared_public_ids(): void
+    {
+        foreach ([
+            'tracker' => 'SELECT COUNT(*) FROM (SELECT tracker_id_public FROM `202_trackers` WHERE tracker_id_public > 0'
+                . ' GROUP BY tracker_id_public HAVING COUNT(*) > 1) AS shared',
+            'redirector' => 'SELECT COUNT(*) FROM (SELECT public_id FROM `202_rotators` WHERE public_id > 0'
+                . ' GROUP BY public_id HAVING COUNT(*) > 1) AS shared',
+        ] as $kind => $sql) {
+            $result = _upgrade_query($sql);
+            $row = $result instanceof \mysqli_result ? $result->fetch_row() : null;
+            if (!is_array($row)) {
+                error_log("Prosper202 public ids: the $kind public ids held more than once could not be counted.");
+                continue;
+            }
+            $shared = (int) $row[0];
+            if ($shared > 0) {
+                error_log("Prosper202 public ids: $shared $kind public id(s) are each held by more than one $kind;"
+                    . ' links with one reach the oldest. Nothing was changed.');
+            }
+        }
+    }
+}
+
 if (!function_exists('_upgrade_measurement_tables')) {
     /**
      * Create the measurement tables — the app registry and the Apple
@@ -5886,6 +5919,7 @@ class UPGRADE
                 // Redirector criterion values the API stored untrimmed before
                 // 1.9.79, stored as the writers store them now.
                 _upgrade_trim_rotator_criteria();
+                _upgrade_report_shared_public_ids();
             }
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.81'") !== false) {

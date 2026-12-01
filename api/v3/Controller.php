@@ -679,34 +679,48 @@ abstract class Controller
 
     /**
      * Give a just-inserted row the public id the setup pages give theirs:
-     * a random digit, the row id, a random digit (landing_pages.php,
-     * aff_campaigns.php). Embedding the id makes it unique by construction,
-     * which a random number is not: the redirects resolve a public id
-     * across every account. Run from afterCreate(), where a failure is
-     * reported as a committed write rather than a failed create.
+     * a digit, the row id, a digit, inside the column
+     * (Prosper202\Click\PublicId::forRow()), stored under the public id
+     * lock while no other row holds it (Prosper202\Setup\RecordPublicId).
+     * The redirects resolve a public id across every account. Run from
+     * afterCreate(), where a failure is reported as a committed write
+     * rather than a failed create.
      */
-    protected function assignPublicId(string $column, int $insertId, int $max = 4294967295): int
+    protected function assignPublicId(string $column, int $insertId, int $max = \Prosper202\Click\PublicId::UNSIGNED_INT_MAX): int
     {
-        // The columns are INT UNSIGNED and the ids MEDIUMINT: past ten
-        // million rows a leading 5-9 no longer fits, and strict mode refuses
-        // the write (the setup pages, running non-strict, are clamped to the
-        // maximum — a shared id). So the leading digit is drawn from those
-        // that fit.
-        $lead = 9;
-        while ($lead > 1 && (int) ($lead . $insertId . '9') > $max) {
-            $lead--;
+        $kind = match ($column) {
+            'aff_campaign_id_public' => \Prosper202\Setup\RecordPublicId::CAMPAIGN,
+            'landing_page_id_public' => \Prosper202\Setup\RecordPublicId::LANDING_PAGE,
+            default => throw new \LogicException("No public id kind has the column $column"),
+        };
+        if ($max !== \Prosper202\Click\PublicId::UNSIGNED_INT_MAX) {
+            throw new \LogicException("$column is INT UNSIGNED");
         }
-        $publicId = (int) (random_int(1, $lead) . $insertId . random_int(1, 9));
-        if ($publicId > $max) {
-            throw new \Api\V3\Exception\DatabaseException("No public id fits $column for row $insertId");
+        try {
+            return \Prosper202\Setup\RecordPublicId::assign(new \Prosper202\Database\Connection($this->db), $kind, $insertId, $this->userId);
+        } catch (\RuntimeException $e) {
+            throw new \Api\V3\Exception\DatabaseException("No public id fits $column for row $insertId", $e);
         }
-        $sql = sprintf('UPDATE %s SET %s = ? WHERE %s = ?', $this->tableName(), $column, $this->primaryKey());
-        $stmt = $this->prepare($sql);
-        $this->bind($stmt, 'ii', $publicId, $insertId);
-        $this->execute($stmt, 'Public id assignment failed');
-        $stmt->close();
+    }
 
-        return $publicId;
+    /**
+     * Give each of this account's rows of $table that has no public id one
+     * (assignPublicId()). Rows that have an id are never touched.
+     */
+    protected function assignMissingPublicIds(string $table, string $idColumn, string $publicColumn): void
+    {
+        $stmt = $this->prepare("SELECT $idColumn FROM $table WHERE user_id = ? AND ($publicColumn IS NULL OR $publicColumn = 0)");
+        $this->bind($stmt, 'i', $this->userId);
+        $this->execute($stmt, 'Public id repair failed');
+        $result = $this->resultOf($stmt, 'Public id repair failed');
+        $ids = [];
+        while (($row = $result->fetch_assoc()) !== null && $row !== false) {
+            $ids[] = (int) $row[$idColumn];
+        }
+        $stmt->close();
+        foreach ($ids as $id) {
+            $this->assignPublicId($publicColumn, $id);
+        }
     }
 
     /**

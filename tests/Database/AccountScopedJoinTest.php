@@ -335,6 +335,8 @@ final class AccountScopedJoinTest extends TestCase
         '202-config/functions-upgrade.php' => [
             'no user_id tie | 202_conversion_logs | transaction_id IS NOT NULL' => self::UPGRADE,
             'subquery without a WHERE | 202_users_pref | 202_users_pref' => self::UPGRADE,
+            'no user_id tie | 202_trackers | tracker_id_public > 0' => self::UPGRADE . '; a count of public ids held more than once, across accounts by design',
+            'no user_id tie | 202_rotators | public_id > 0' => self::UPGRADE . '; a count of public ids held more than once, across accounts by design',
             'no user_id tie | 202_users | CAST ( p.`install_hash` AS BINARY ) = CAST ( o.`install_hash` AS BINARY )'
                 . ' AND p.`user_id` <> o.`user_id`' => self::UPGRADE . '; it pairs each granting account with the'
                 . ' Publishers of its install, the credit paid 1.9.56 and 1.9.80 gave',
