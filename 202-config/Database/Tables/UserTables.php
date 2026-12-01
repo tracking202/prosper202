@@ -248,6 +248,7 @@ final class UserTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::ROLE_PERMISSION . "` (
                 `role_id` int(11) NOT NULL,
                 `permission_id` int(11) NOT NULL,
+                UNIQUE KEY `role_permission` (`role_id`,`permission_id`),
                 KEY `role_id` (`role_id`),
                 KEY `permission_id` (`permission_id`),
                 CONSTRAINT `202_role_permission_ibfk_1` FOREIGN KEY (`role_id`) REFERENCES `202_roles` (`role_id`),

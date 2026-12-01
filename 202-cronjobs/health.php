@@ -179,6 +179,12 @@ try {
         if ($proxyWarning !== null) {
             $response['recommendations'][] = $proxyWarning;
         }
+        $proxyHeaderWarning = \Prosper202\Http\ListedProxyHeaderSighting::warning(
+            \Prosper202\Http\ListedProxyHeaderSighting::read(ROOT_PATH)
+        );
+        if ($proxyHeaderWarning !== null) {
+            $response['recommendations'][] = $proxyHeaderWarning;
+        }
     }
 
     echo json_encode($response, JSON_PRETTY_PRINT);

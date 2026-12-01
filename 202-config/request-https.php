@@ -7,7 +7,8 @@ declare(strict_types=1);
  * answer (HTTPS, port 443, REQUEST_SCHEME, which its configuration sets), or
  * a TLS-terminating proxy listed in P202_TRUSTED_PROXIES that says so
  * (X-Forwarded-Proto, X-Forwarded-SSL, X-Forwarded-Port, or `proto=https` in
- * the Forwarded element of the client VisitorIp names). The one answer every
+ * the Forwarded element of the client VisitorIp names, when Forwarded is the
+ * header P202_CLIENT_ADDRESS_HEADER names). The one answer every
  * cookie's Secure flag is set from: connect.php for every page that can load
  * the configuration, the setup wizard (p202_standalone_wizard_token()), which
  * runs before there is one, getSecureStatus(), and the p202vid cookie
@@ -23,9 +24,13 @@ declare(strict_types=1);
  *
  * @param array<string, mixed> $server normally $_SERVER
  * @param ?\Prosper202\Http\TrustedProxies $trusted the environment's setting when not given
+ * @param ?\Prosper202\Http\ClientAddressHeader $header the environment's setting when not given
  */
-function p202_request_is_https(array $server, ?\Prosper202\Http\TrustedProxies $trusted = null): bool
-{
+function p202_request_is_https(
+    array $server,
+    ?\Prosper202\Http\TrustedProxies $trusted = null,
+    ?\Prosper202\Http\ClientAddressHeader $header = null,
+): bool {
     $lower = static fn (string $key): string
         => is_scalar($server[$key] ?? null) ? strtolower((string) $server[$key]) : '';
 
@@ -34,7 +39,7 @@ function p202_request_is_https(array $server, ?\Prosper202\Http\TrustedProxies $
         || $lower('REQUEST_SCHEME') === 'https') {
         return true;
     }
-    foreach (['CloudflareRanges', 'TrustedProxies', 'ForwardedHeader', 'VisitorIp'] as $class) {
+    foreach (['CloudflareRanges', 'TrustedProxies', 'ClientAddressHeader', 'ForwardedHeader', 'VisitorIp'] as $class) {
         if (!class_exists('Prosper202\\Http\\' . $class, false)) {
             require_once __DIR__ . '/Http/' . $class . '.php';
         }
@@ -47,5 +52,5 @@ function p202_request_is_https(array $server, ?\Prosper202\Http\TrustedProxies $
     return $lower('HTTP_X_FORWARDED_PROTO') === 'https'
         || $lower('HTTP_X_FORWARDED_SSL') === 'on'
         || (isset($server['HTTP_X_FORWARDED_PORT']) && (int) $server['HTTP_X_FORWARDED_PORT'] === 443)
-        || \Prosper202\Http\VisitorIp::forwardedProtoIsHttps($server, $trusted);
+        || \Prosper202\Http\VisitorIp::forwardedProtoIsHttps($server, $trusted, $header);
 }

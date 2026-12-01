@@ -290,6 +290,8 @@ $ip_address = ipAddress(
 );
 // Forwarding headers from a proxy nobody listed, for Settings' warning.
 \Prosper202\Http\UnlistedProxySighting::record(ROOT_PATH, $_SERVER);
+// A listed proxy that does not write the header P202_CLIENT_ADDRESS_HEADER names.
+\Prosper202\Http\ListedProxyHeaderSighting::record(ROOT_PATH, $_SERVER);
 
 /**
  * The visitor's address as every click-path row stores it (StoredVisitorIp):

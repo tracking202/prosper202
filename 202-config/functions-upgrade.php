@@ -565,6 +565,66 @@ if (!function_exists('_upgrade_publisher_grants')) {
     }
 }
 
+if (!function_exists('_upgrade_role_permission_unique')) {
+    /**
+     * 202_role_permission's UNIQUE key on (role_id, permission_id), for the
+     * 1.9.81 rung, as UserTables declares it; added here because the
+     * reconciler does not read a table with foreign keys. The exact duplicate
+     * rows go first. A row is its two ids and nothing else, so the copies of
+     * a pair are one grant written twice (a seed run twice: INSERT IGNORE
+     * ignored nothing without the key) and keeping one takes nothing from
+     * anyone. Each pair keeps exactly one row; a re-run finds nothing to do.
+     */
+    function _upgrade_role_permission_unique(): bool
+    {
+        $exists = _upgrade_query("SHOW TABLES LIKE '202\\_role\\_permission'");
+        if (!$exists instanceof \mysqli_result) {
+            _upgrade_note('could not ask whether 202_role_permission exists; the role permission step will retry.');
+            return false;
+        }
+        $present = $exists->num_rows > 0;
+        $exists->free();
+        if (!$present) {
+            return true;
+        }
+        $key = _upgrade_query("SHOW INDEX FROM `202_role_permission` WHERE Key_name = 'role_permission'");
+        if (!$key instanceof \mysqli_result) {
+            _upgrade_note('could not read the indexes of 202_role_permission; the role permission step will retry.');
+            return false;
+        }
+        $keyed = $key->num_rows > 0;
+        $key->free();
+        if ($keyed) {
+            return true;
+        }
+        $copies = _upgrade_query('SELECT `role_id`, `permission_id`, COUNT(*) AS `copies` FROM `202_role_permission`'
+            . ' GROUP BY `role_id`, `permission_id` HAVING COUNT(*) > 1');
+        if (!$copies instanceof \mysqli_result) {
+            _upgrade_note('could not read the duplicate rows of 202_role_permission; the role permission step will retry.');
+            return false;
+        }
+        $pairs = [];
+        while (($row = $copies->fetch_assoc()) !== null && $row !== false) {
+            $pairs[] = [(int) $row['role_id'], (int) $row['permission_id'], (int) $row['copies']];
+        }
+        $copies->free();
+        foreach ($pairs as [$role, $permission, $count]) {
+            if (_upgrade_query('DELETE FROM `202_role_permission` WHERE `role_id` = ' . $role
+                . ' AND `permission_id` = ' . $permission . ' LIMIT ' . ($count - 1)) === false) {
+                _upgrade_note('failed to remove the duplicate rows of role ' . $role . ' and permission ' . $permission
+                    . ' from 202_role_permission; the role permission step will retry.');
+                return false;
+            }
+        }
+        if (_upgrade_query('ALTER TABLE `202_role_permission` ADD UNIQUE KEY `role_permission` (`role_id`,`permission_id`)') === false) {
+            _upgrade_note('failed to add the unique key of 202_role_permission; the role permission step will retry.');
+            return false;
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_campaign_currency_notice')) {
     /**
      * Mark, for the 1.9.80 rung, every campaign paid in another currency
@@ -5797,7 +5857,11 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             $grants_ok = _upgrade_publisher_grants();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok;
+            // 202_role_permission gains a UNIQUE key on (role_id,
+            // permission_id); its exact duplicates go first, one row kept
+            // per pair (_upgrade_role_permission_unique()).
+            $role_pairs_ok = _upgrade_role_permission_unique();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $role_pairs_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5841,8 +5905,9 @@ class UPGRADE
                 }
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
-                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
-                    . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
+                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
+                    . ' each account could credit not granted, or the duplicate role permissions not removed;'
+                    . ' leaving version at 1.9.80 so the next run retries.');
             }
         }
 

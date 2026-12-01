@@ -851,6 +851,11 @@ $proxyWarning = \Prosper202\Http\UnlistedProxySighting::warning(\Prosper202\Http
 if ($proxyWarning !== null) {
     echo p202_flash('warn', $proxyWarning);
 }
+// A listed proxy that does not write the header read (Prosper202\Http\ListedProxyHeaderSighting).
+$proxyHeaderWarning = \Prosper202\Http\ListedProxyHeaderSighting::warning(\Prosper202\Http\ListedProxyHeaderSighting::read(ROOT_PATH));
+if ($proxyHeaderWarning !== null) {
+    echo p202_flash('warn', $proxyHeaderWarning);
+}
 ?>
 
 <div class="p202-tiles">
@@ -877,6 +882,7 @@ if ($proxyWarning !== null) {
 					<div class="p202-strip__row"><span class="p202-strip__label">Memcache running</span><span class="p202-strip__value">check 202-config.php if installed but not running</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Clicks redirected unsaved</span><span class="p202-strip__value"><?php echo $e($unsavedClicksText); ?></span><span class="p202-strip__aside"><?php echo $yesNo($unsavedClicks['state'] === 'none', $unsavedClicksAside, $unsavedClicksAside); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Trusted proxies</span><span class="p202-strip__value"><?php echo $e(\Prosper202\Http\TrustedProxies::summary()); ?></span></div>
+					<div class="p202-strip__row"><span class="p202-strip__label">Visitor address header</span><span class="p202-strip__value"><?php echo $e(\Prosper202\Http\ClientAddressHeader::summary()); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">BlazerCache</span><span class="p202-strip__value">redirects survive a MySQL outage; user agents parse faster</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking, 'Yes', 'Needs Memcache'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Keyword preference</span><span class="p202-strip__value">pick up the <?php echo $e(strtolower((string) ($pref_row['user_keyword_searched_or_bidded'] ?? ''))); ?> keyword</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/account.php#profile'); ?>">Change</a></span></div>
 				</div>

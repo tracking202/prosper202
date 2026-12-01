@@ -182,7 +182,7 @@ final class UnlistedProxySighting
             || $now - $sighting['last_at'] > self::RECENT_SECONDS || $trusted->trusts($sighting['peer'])) {
             return null;
         }
-        $names = array_map(self::headerName(...), $sighting['headers']);
+        $names = array_map(VisitorIp::headerName(...), $sighting['headers']);
         $where = $sighting['masked']
             ? 'an address in ' . $sighting['peer'] . (str_contains($sighting['peer'], ':') ? '/48' : '/24')
                 . ' (shortened, as a visitor\'s address would be)'
@@ -199,16 +199,5 @@ final class UnlistedProxySighting
             gmdate('Y-m-d H:i', $sighting['first_at']),
             gmdate('Y-m-d H:i', $sighting['last_at'])
         );
-    }
-
-    /** HTTP_X_FORWARDED_FOR as X-Forwarded-For, HTTP_CF_CONNECTING_IP as CF-Connecting-IP. */
-    private static function headerName(string $key): string
-    {
-        $words = explode('_', strtolower(substr($key, 5)));
-
-        return implode('-', array_map(
-            static fn (string $w): string => in_array($w, ['ip', 'cf'], true) ? strtoupper($w) : ucfirst($w),
-            $words
-        ));
     }
 }

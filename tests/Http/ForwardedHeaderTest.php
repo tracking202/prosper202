@@ -6,6 +6,8 @@ namespace Tests\Http;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Http\ForwardedHeader;
+use Random\Randomizer;
+use Tests\Support\Property;
 
 /** The RFC 7239 grammar, read strictly: what does not parse is no list. */
 final class ForwardedHeaderTest extends TestCase
@@ -81,5 +83,53 @@ final class ForwardedHeaderTest extends TestCase
     public function testANodeIsAnAddressOrNothing(string $node, string $expected): void
     {
         self::assertSame($expected, ForwardedHeader::nodeAddress($node));
+    }
+    /**
+     * lastElements() reads a well-formed list as elements() does, the
+     * rightmost first, and what is written to the left of a well-formed
+     * suffix, however malformed, changes none of the suffix's elements
+     * (VisitorIp's walk of a Forwarded header, AUTH-15).
+     *
+     * @dataProvider lists
+     * @param list<array<string, string>> $expected
+     */
+    public function testLastElementsReadsAWellFormedListFromTheRight(string $value, array $expected): void
+    {
+        self::assertSame(array_reverse($expected), ForwardedHeader::lastElements($value, 20));
+        self::assertSame(array_slice(array_reverse($expected), 0, 1), ForwardedHeader::lastElements($value, 1));
+    }
+
+    public function testWhatIsWrittenLeftOfAWellFormedSuffixChangesNoneOfItsElements(): void
+    {
+        $values = ['192.0.2.1', '"[2001:db8::1]:80"', '"a,b"', '"x\\"y"', '"\\\\"', '_hidden', 'https', '"; , ="'];
+        $noise = ['"', '\\', ',', ';', '=', ' ', 'for', '=x', '"a\\"', ',,', 'for="', 'a'];
+        Property::forAll(
+            'a suffix of well-formed elements reads the same whatever precedes it',
+            static function (Randomizer $r) use ($values, $noise): array {
+                $elements = [];
+                for ($e = $r->getInt(1, 4); $e > 0; $e--) {
+                    $pairs = [];
+                    foreach (['for', 'proto', 'by'] as $name) {
+                        if ($name === 'for' || $r->getInt(0, 1) === 1) {
+                            $pairs[] = $name . '=' . $values[$r->getInt(0, count($values) - 1)];
+                        }
+                    }
+                    $elements[] = implode(';', $pairs);
+                }
+                $prefix = '';
+                for ($n = $r->getInt(0, 12); $n > 0; $n--) {
+                    $prefix .= $noise[$r->getInt(0, count($noise) - 1)];
+                }
+
+                return [$prefix, implode(', ', $elements), count($elements)];
+            },
+            static function (array $case): void {
+                [$prefix, $suffix, $count] = $case;
+                $alone = ForwardedHeader::lastElements($suffix, $count);
+                self::assertSame(array_reverse((array) ForwardedHeader::elements($suffix)), $alone);
+                self::assertSame($alone, ForwardedHeader::lastElements($prefix . ', ' . $suffix, $count));
+            },
+            2000
+        );
     }
 }

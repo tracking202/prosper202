@@ -156,7 +156,7 @@ final class TrustedProxies
      * logs anyway: a log line too many is better than a setting that fails
      * silently.
      */
-    private static function logAtMostHourly(string $error, string $raw, string $stateDir, ?int $now = null): void
+    public static function logAtMostHourly(string $error, string $raw, string $stateDir, ?int $now = null): void
     {
         $now ??= time();
         $mark = rtrim($stateDir, '/') . '/trusted-proxies-logged-' . substr(hash('sha256', $raw), 0, 16);

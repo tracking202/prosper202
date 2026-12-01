@@ -95,6 +95,10 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Prosper202 Tokens](tutorials-and-guides/999-prosper202-tokens.md)
 - [Dynamic CPC Bids](tutorials-and-guides/999-dynamic-cpc-bids.md)
 
+### Invariants
+
+- [Who may act: sessions, keys, roles, account isolation, the visitor's address](invariants/auth.md)
+
 ### Features
 
 - [Multi-touch Attribution Engine](features/advanced-attribution-engine.md)

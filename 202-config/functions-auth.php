@@ -1347,6 +1347,112 @@ class AUTH
         return false;
     }
 
+    /** Seconds a sign-in waits for another attempt at the same account before it is refused. */
+    public const SIGN_IN_LOCK_WAIT = 10;
+
+    /**
+     * Asks the throttle for a sign-in attempt, holding the account's sign-in
+     * lock until end_sign_in_attempt() (documentation/invariants/auth.md,
+     * AUTH-19). The count, the password check and the log row of one
+     * account's attempts then run one at a time, so every attempt counts the
+     * failures logged by the ones before it: at most RATE_LIMIT_MAX_PER_USER
+     * failed password checks per account fall in one window, whatever the
+     * concurrency. The caller writes the attempt's log row (SignInLog), then
+     * calls end_sign_in_attempt(); the lock also ends with the connection.
+     *
+     * The lock is the account's, found as the sign-in finds it
+     * (LOGIN_SELECT's condition), and named for this database and the user
+     * id, since a lock name is the server's, not the database's. A name that
+     * finds no account takes no lock: no password is checked for it.
+     *
+     * An attempt that waits SIGN_IN_LOCK_WAIT seconds is refused (`busy`). A
+     * lock or count that cannot be read lets the attempt through as the
+     * throttle did before (a broken database must not lock out the admin who
+     * would fix it) and says why in `failure`.
+     *
+     * @return array{lock: ?int, throttled: bool, busy: bool, failure: ?string}
+     */
+    public static function begin_sign_in_attempt(\mysqli $db, string $username, string $ip): array
+    {
+        $failure = null;
+        $lock = null;
+        try {
+            $account = self::sign_in_account($db, trim($username));
+            if ($account !== null) {
+                $stmt = $db->prepare("SELECT GET_LOCK(CONCAT('p202-sign-in:', SHA1(CONCAT(DATABASE(), ':', ?))), ?) AS taken");
+                if (!$stmt) {
+                    throw new \RuntimeException('Unable to prepare the sign-in lock: ' . $db->error);
+                }
+                self::bind($stmt, 'ii', $account, self::SIGN_IN_LOCK_WAIT);
+                self::execute($stmt, 'Unable to take the sign-in lock');
+                $row = self::resultOf($stmt, 'Unable to read the sign-in lock')->fetch_assoc();
+                $stmt->close();
+                $taken = $row['taken'] ?? null;
+                if ($taken === null) {
+                    throw new \RuntimeException('the sign-in lock answered NULL');
+                }
+                if ((int) $taken !== 1) {
+                    return ['lock' => null, 'throttled' => false, 'busy' => true, 'failure' => null];
+                }
+                $lock = $account;
+            }
+        } catch (\Throwable $e) {
+            $failure = 'the sign-in lock was not taken: ' . $e->getMessage();
+        }
+        try {
+            $throttled = self::is_rate_limited($db, $username, $ip);
+        } catch (\Throwable $e) {
+            return ['lock' => $lock, 'throttled' => false, 'busy' => false,
+                'failure' => trim(($failure ?? '') . ' Rate limit check failed: ' . $e->getMessage())];
+        }
+
+        return ['lock' => $lock, 'throttled' => $throttled, 'busy' => false, 'failure' => $failure];
+    }
+
+    /**
+     * Releases the lock begin_sign_in_attempt() took, once the attempt's log
+     * row is written. Never throws: a lock not released ends with the
+     * connection.
+     *
+     * @param array{lock: ?int} $begun
+     */
+    public static function end_sign_in_attempt(\mysqli $db, array $begun): void
+    {
+        if ($begun['lock'] === null) {
+            return;
+        }
+        try {
+            $stmt = $db->prepare("SELECT RELEASE_LOCK(CONCAT('p202-sign-in:', SHA1(CONCAT(DATABASE(), ':', ?)))) AS released");
+            if (!$stmt) {
+                throw new \RuntimeException($db->error);
+            }
+            self::bind($stmt, 'i', $begun['lock']);
+            self::execute($stmt, 'Unable to release the sign-in lock');
+            self::resultOf($stmt, 'Unable to read the sign-in lock release')->free();
+            $stmt->close();
+        } catch (\Throwable $e) {
+            error_log('Prosper202: the sign-in lock was not released (it ends with the connection): ' . $e->getMessage());
+        }
+    }
+
+    /** The user id the sign-in would check a password for, as LOGIN_SELECT finds it, or null. */
+    private static function sign_in_account(\mysqli $db, string $username): ?int
+    {
+        if ($username === '') {
+            return null;
+        }
+        $stmt = $db->prepare('SELECT u.user_id FROM 202_users u WHERE u.user_name = ? AND u.user_deleted = 0 AND u.user_active = 1 LIMIT 1');
+        if (!$stmt) {
+            throw new \RuntimeException('Unable to prepare the sign-in account lookup: ' . $db->error);
+        }
+        self::bind($stmt, 's', $username);
+        self::execute($stmt, 'Unable to look up the sign-in account');
+        $row = self::resultOf($stmt, 'Unable to read the sign-in account lookup')->fetch_assoc();
+        $stmt->close();
+
+        return $row === null ? null : (int) $row['user_id'];
+    }
+
     private static function count_recent_failures(\mysqli $db, string $column, string $value, int $since): int
     {
         // $column is a fixed internal literal ('ip_address' | 'user_name'), never

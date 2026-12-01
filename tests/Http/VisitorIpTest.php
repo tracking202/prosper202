@@ -5,17 +5,19 @@ declare(strict_types=1);
 namespace Tests\Http;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Http\ClientAddressHeader;
 use Prosper202\Http\TrustedProxies;
 use Prosper202\Http\VisitorIp;
 
 /**
  * The client's address every click endpoint records and every rate limit
  * keys on: REMOTE_ADDR, unless that is a proxy P202_TRUSTED_PROXIES lists,
- * whose X-Forwarded-For is walked from the right (CLAUDE.md #16).
+ * whose header P202_CLIENT_ADDRESS_HEADER names (X-Forwarded-For when unset)
+ * is walked from the right (CLAUDE.md #16).
  */
 final class VisitorIpTest extends TestCase
 {
-    /** @return iterable<string, array{array<string, mixed>, string, string}> */
+    /** @return iterable<string, array{0: array<string, mixed>, 1: string, 2: string, 3?: string}> */
     public static function servers(): iterable
     {
         $peer = ['REMOTE_ADDR' => '10.0.0.1'];
@@ -46,13 +48,26 @@ final class VisitorIpTest extends TestCase
         yield 'garbage from the peer itself is the peer' => [$xff('nope'), $lan, '10.0.0.1'];
         yield 'unknown is not an address' => [$xff('unknown'), $lan, '10.0.0.1'];
         yield 'an overlong header is the peer' => [$xff(str_repeat('A', 4000)), $lan, '10.0.0.1'];
-        yield 'too many hops is the peer' => [$xff(implode(',', array_fill(0, VisitorIp::MAX_HOPS + 1, '10.0.0.9'))), $lan, '10.0.0.1'];
+        yield 'more listed hops than are walked: the last one walked' => [
+            $xff('198.51.100.7, ' . implode(',', array_fill(0, VisitorIp::MAX_HOPS, '10.0.0.9'))), $lan, '10.0.0.9',
+        ];
+        yield 'hops a client adds to the left are not walked' => [
+            $xff(implode(',', array_fill(0, 50, '203.0.113.66')) . ', 198.51.100.7'), $lan, '198.51.100.7',
+        ];
+        yield 'garbage a client adds to the left is not walked' => [$xff('[, ", nope, 198.51.100.7'), $lan, '198.51.100.7'];
         yield 'every hop trusted: the leftmost' => [$xff('10.0.0.3, 10.0.0.2'), $lan, '10.0.0.3'];
         yield 'no header from a trusted peer: the peer' => [$peer, $lan, '10.0.0.1'];
         yield 'a header that is not a string is no header' => [['HTTP_X_FORWARDED_FOR' => ['198.51.100.7']] + $peer, $lan, '10.0.0.1'];
-        yield 'CF-Connecting-IP is not read even from a trusted peer' => [
+        yield 'CF-Connecting-IP is not read unless named' => [
             ['HTTP_CF_CONNECTING_IP' => '203.0.113.50'] + $xff('198.51.100.7'), $lan, '198.51.100.7',
         ];
+        yield 'CF-Connecting-IP named: X-Forwarded-For is not read' => [
+            ['HTTP_CF_CONNECTING_IP' => '203.0.113.50'] + $xff('198.51.100.7'), $lan, '203.0.113.50', 'CF-Connecting-IP',
+        ];
+        yield 'CF-Connecting-IP named, absent: the peer' => [$xff('198.51.100.7'), $lan, '10.0.0.1', 'cf_connecting_ip'];
+        yield 'X-Real-IP named' => [['HTTP_X_REAL_IP' => '198.51.100.7'] + $peer, $lan, '198.51.100.7', 'x-real-ip'];
+        yield 'a header the setting cannot name: no header is read' => [$xff('198.51.100.7'), $lan, '10.0.0.1', 'X-Forwarded'];
+        yield 'a malformed setting: no header is read' => [$xff('198.51.100.7'), $lan, '10.0.0.1', 'X-Forwarded-For, Forwarded'];
         yield 'Cloudflare, then a trusted balancer' => [
             ['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '203.0.113.66, 198.51.100.7, 172.64.0.1'],
             'cloudflare 10.0.0.0/8',
@@ -65,39 +80,39 @@ final class VisitorIpTest extends TestCase
         ];
         yield 'an IPv4-mapped peer is not its IPv4 range' => [['REMOTE_ADDR' => '::ffff:10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], $lan, '::ffff:10.0.0.1'];
 
-        // RFC 7239 Forwarded, walked the same way.
+        // RFC 7239 Forwarded, walked the same way when it is the header named.
         $fwd = static fn (string $value): array => ['HTTP_FORWARDED' => $value] + $peer;
-        yield 'no setting: Forwarded is ignored' => [$fwd('for=198.51.100.7'), '', '10.0.0.1'];
-        yield 'Forwarded: one node' => [$fwd('for=198.51.100.7'), $lan, '198.51.100.7'];
-        yield 'Forwarded: a forged node to the left' => [$fwd('for=203.0.113.66, for=198.51.100.7;proto=https'), $lan, '198.51.100.7'];
-        yield 'Forwarded: listed nodes walked past' => [$fwd('for=198.51.100.7, for=10.0.0.2'), $lan, '198.51.100.7'];
-        yield 'Forwarded: quoted IPv6 with a port' => [$fwd('for="[2001:DB8::7]:4711"'), $lan, '2001:db8::7'];
-        yield 'Forwarded: an IPv4 port' => [$fwd('for="198.51.100.7:8080"'), $lan, '198.51.100.7'];
-        yield 'Forwarded: obfuscated stops at the proxy that passed it on' => [$fwd('for=198.51.100.7, for=_hidden, for=10.0.0.2'), $lan, '10.0.0.2'];
-        yield 'Forwarded: unknown from the peer itself is the peer' => [$fwd('for=unknown'), $lan, '10.0.0.1'];
-        yield 'Forwarded: an element without for= names nobody' => [$fwd('proto=https'), $lan, '10.0.0.1'];
-        yield 'Forwarded that does not parse is the peer' => [$fwd('for="198.51.100.7'), $lan, '10.0.0.1'];
-        yield 'Forwarded in X-Forwarded-For form does not parse' => [$fwd('198.51.100.7'), $lan, '10.0.0.1'];
-        // Both: never merged; agreeing they are believed, differing the peer.
-        yield 'both name the same client' => [
-            ['HTTP_FORWARDED' => 'for=198.51.100.7', 'HTTP_X_FORWARDED_FOR' => '203.0.113.66, 198.51.100.7, 10.0.0.2'] + $peer,
+        $f = 'Forwarded';
+        yield 'no setting: Forwarded is ignored' => [$fwd('for=198.51.100.7'), '', '10.0.0.1', $f];
+        yield 'Forwarded not named: ignored' => [$fwd('for=198.51.100.7'), $lan, '10.0.0.1'];
+        yield 'Forwarded: one node' => [$fwd('for=198.51.100.7'), $lan, '198.51.100.7', $f];
+        yield 'Forwarded: a forged node to the left' => [$fwd('for=203.0.113.66, for=198.51.100.7;proto=https'), $lan, '198.51.100.7', $f];
+        yield 'Forwarded: listed nodes walked past' => [$fwd('for=198.51.100.7, for=10.0.0.2'), $lan, '198.51.100.7', $f];
+        yield 'Forwarded: quoted IPv6 with a port' => [$fwd('for="[2001:DB8::7]:4711"'), $lan, '2001:db8::7', $f];
+        yield 'Forwarded: an IPv4 port' => [$fwd('for="198.51.100.7:8080"'), $lan, '198.51.100.7', $f];
+        yield 'Forwarded: obfuscated stops at the proxy that passed it on' => [$fwd('for=198.51.100.7, for=_hidden, for=10.0.0.2'), $lan, '10.0.0.2', $f];
+        yield 'Forwarded: unknown from the peer itself is the peer' => [$fwd('for=unknown'), $lan, '10.0.0.1', $f];
+        yield 'Forwarded: an element without for= names nobody' => [$fwd('proto=https'), $lan, '10.0.0.1', $f];
+        yield 'Forwarded: an element that does not parse is the peer' => [$fwd('for="198.51.100.7'), $lan, '10.0.0.1', $f];
+        yield 'Forwarded in X-Forwarded-For form does not parse' => [$fwd('198.51.100.7'), $lan, '10.0.0.1', $f];
+        yield 'Forwarded: a malformed element a client wrote to the left is not read' => [
+            $fwd('for="203.0.113.66, ;;, for=198.51.100.7'), $lan, '198.51.100.7', $f,
+        ];
+        yield 'Forwarded: a quoted comma in the proxy\'s element' => [$fwd('for=203.0.113.66, for="198.51.100.7";x="a,b"'), $lan, '198.51.100.7', $f];
+        yield 'Forwarded: a client longer than the header limit is not read' => [
+            $fwd(str_repeat('for=203.0.113.66, ', 400) . 'for=198.51.100.7'), $lan, '198.51.100.7', $f,
+        ];
+        // The other header is never read: the proxy passed it through as the client sent it.
+        yield 'X-Forwarded-For named: a client\'s Forwarded beside it changes nothing' => [
+            ['HTTP_FORWARDED' => 'for=203.0.113.66', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'] + $peer,
             $lan,
             '198.51.100.7',
         ];
-        yield 'a client\'s Forwarded passed through beside a proxy\'s X-Forwarded-For' => [
-            ['HTTP_FORWARDED' => 'for=203.0.113.66', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'] + $peer,
-            $lan,
-            '10.0.0.1',
-        ];
-        yield 'a client\'s X-Forwarded-For passed through beside a proxy\'s Forwarded' => [
+        yield 'Forwarded named: a client\'s X-Forwarded-For beside it changes nothing' => [
             ['HTTP_FORWARDED' => 'for=198.51.100.7', 'HTTP_X_FORWARDED_FOR' => '203.0.113.66'] + $peer,
             $lan,
-            '10.0.0.1',
-        ];
-        yield 'both, Forwarded unparseable' => [
-            ['HTTP_FORWARDED' => 'for=', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'] + $peer,
-            $lan,
-            '10.0.0.1',
+            '198.51.100.7',
+            $f,
         ];
 
         yield 'an IPv6 peer' => [['REMOTE_ADDR' => '::1'], '', '::1'];
@@ -109,9 +124,9 @@ final class VisitorIpTest extends TestCase
      * @dataProvider servers
      * @param array<string, mixed> $server
      */
-    public function testResolvesTheClientsAddress(array $server, string $setting, string $expected): void
+    public function testResolvesTheClientsAddress(array $server, string $setting, string $expected, string $header = ''): void
     {
-        self::assertSame($expected, VisitorIp::fromServer($server, TrustedProxies::parse($setting)));
+        self::assertSame($expected, VisitorIp::fromServer($server, TrustedProxies::parse($setting), ClientAddressHeader::parse($header)));
     }
 
     public function testKnownClientIsUnknownWhenAnUnlistedPeerForwards(): void
@@ -129,7 +144,7 @@ final class VisitorIpTest extends TestCase
         ));
     }
 
-    /** @return iterable<string, array{array<string, string>, bool}> */
+    /** @return iterable<string, array{0: array<string, string>, 1: bool, 2?: string}> */
     public static function forwardedProtos(): iterable
     {
         $peer = ['REMOTE_ADDR' => '10.0.0.1'];
@@ -138,8 +153,8 @@ final class VisitorIpTest extends TestCase
         yield 'the client\'s element says http' => [['HTTP_FORWARDED' => 'for=198.51.100.7;proto=http, for=10.0.0.2;proto=https'] + $peer, false];
         yield 'a forged element to the left is not the client\'s' => [['HTTP_FORWARDED' => 'for=203.0.113.6;proto=https, for=198.51.100.7;proto=http'] + $peer, false];
         yield 'an obfuscated client: unknown' => [['HTTP_FORWARDED' => 'for=_hidden;proto=https'] + $peer, false];
-        yield 'X-Forwarded-For named another client' => [['HTTP_FORWARDED' => 'for=203.0.113.6;proto=https', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'] + $peer, false];
-        yield 'both agree' => [['HTTP_FORWARDED' => 'for=198.51.100.7;proto=https', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'] + $peer, true];
+        yield 'a client\'s X-Forwarded-For beside it changes nothing' => [['HTTP_FORWARDED' => 'for=198.51.100.7;proto=https', 'HTTP_X_FORWARDED_FOR' => '203.0.113.6'] + $peer, true];
+        yield 'Forwarded not named: never read' => [['HTTP_FORWARDED' => 'for=198.51.100.7;proto=https'] + $peer, false, 'X-Forwarded-For'];
         yield 'an unlisted peer' => [['HTTP_FORWARDED' => 'for=198.51.100.7;proto=https', 'REMOTE_ADDR' => '192.0.2.1'], false];
     }
 
@@ -147,9 +162,13 @@ final class VisitorIpTest extends TestCase
      * @dataProvider forwardedProtos
      * @param array<string, string> $server
      */
-    public function testTheSchemeIsTheClientsElements(array $server, bool $https): void
+    public function testTheSchemeIsTheClientsElements(array $server, bool $https, string $header = 'Forwarded'): void
     {
-        self::assertSame($https, VisitorIp::forwardedProtoIsHttps($server, TrustedProxies::parse('10.0.0.0/8')));
+        self::assertSame($https, VisitorIp::forwardedProtoIsHttps(
+            $server,
+            TrustedProxies::parse('10.0.0.0/8'),
+            ClientAddressHeader::parse($header)
+        ));
     }
 
     public function testTheSightingNamesThePeerAndTheHeadersNeverTheirValues(): void

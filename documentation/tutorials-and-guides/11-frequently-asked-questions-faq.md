@@ -56,7 +56,7 @@ To set one, sign in as the account the installer created, open **Account › Per
 
 ## My install is behind Cloudflare, a load balancer or a reverse proxy. Why does every click have the same IP address?
 
-Prosper202 reads the visitor's address from a proxy's `X-Forwarded-For` or `Forwarded` header only when the proxy is listed in the `P202_TRUSTED_PROXIES` environment variable. Any visitor can send those headers, so from an unlisted address they are ignored and the address that connected is recorded. Behind an unlisted proxy that is the proxy's address, for every click. **Account › Settings** warns when it sees this, and names the address.
+Prosper202 reads the visitor's address from a proxy's `X-Forwarded-For` header only when the proxy is listed in the `P202_TRUSTED_PROXIES` environment variable. Any visitor can send those headers, so from an unlisted address they are ignored and the address that connected is recorded. Behind an unlisted proxy that is the proxy's address, for every click. **Account › Settings** warns when it sees this, and names the address.
 
 With the variable not set, Cloudflare's published ranges are trusted, so an install behind Cloudflare alone needs nothing. Behind anything else, list your proxies, separated by commas or spaces: single addresses, CIDR ranges, or `cloudflare` for Cloudflare's ranges. A list replaces the default, so keep `cloudflare` in it if Cloudflare is in front too. For example, with Apache:
 
@@ -66,9 +66,9 @@ SetEnv P202_TRUSTED_PROXIES "cloudflare, 10.0.0.0/8"
 
 With PHP-FPM use `env[P202_TRUSTED_PROXIES] = ...` in the pool, and in a container set it in the environment. Account › Settings shows the value it sees under **Trusted proxies**.
 
-- The address recorded is the rightmost hop that is not one of your proxies, so a visitor cannot choose it. A hop that names no address (`unknown`, or an obfuscated `for=_hidden`) stops at the proxy that passed it on.
-- When a request carries both `Forwarded` and `X-Forwarded-For`, each is read on its own; if they name different visitors, the address that connected is recorded.
-- The same list decides whether a proxy's `X-Forwarded-Proto: https` (or `proto=https` in `Forwarded`) makes cookies Secure.
+- One header is read: `X-Forwarded-For`, which Cloudflare and most proxies and load balancers add the visitor's address to. If your proxy writes the address somewhere else, name that header in the `P202_CLIENT_ADDRESS_HEADER` environment variable, set like the list above: `Forwarded` (RFC 7239), `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, `X-Cluster-Client-IP`, `X-Sucuri-ClientIP` or `Client-IP`. Name only a header your proxy writes on every request: one it passes through untouched is whatever the visitor sent. **Account › Settings** shows the header under **Visitor address header**, and warns when requests from a listed proxy arrive without it but with another forwarding header. A name it cannot read reads no header (every visitor is then recorded at the proxy's address), and the PHP error log says why, at most once an hour.
+- The address recorded is the rightmost hop that is not one of your proxies, walked from the right for at most 20 hops, so a visitor can neither choose it nor change it by adding hops or other headers. A hop that names no address (`unknown`, or an obfuscated `for=_hidden`) stops at the proxy that passed it on.
+- The same list decides whether a proxy's `X-Forwarded-Proto: https` makes cookies Secure, and so does `proto=https` in `Forwarded` when `Forwarded` is the header named.
 - `P202_TRUSTED_PROXIES=none` trusts no proxy, not even Cloudflare, and so does a variable that is set but empty.
 - If one entry cannot be read, no proxy is trusted and the PHP error log names the entry, at most once an hour.
 

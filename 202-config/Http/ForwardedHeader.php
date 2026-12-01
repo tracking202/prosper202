@@ -95,6 +95,55 @@ final class ForwardedHeader
     }
 
     /**
+     * The last $max elements of the list, the rightmost first, each read on
+     * its own: an element that does not follow the grammar is null, and what
+     * lies to its left is never needed to read the ones to its right. A
+     * proxy appends its element at the right end, so what a client wrote to
+     * the left, however long or malformed, changes no element a proxy wrote
+     * (VisitorIp walks these). The elements are split at the commas outside
+     * quoted strings, read from the right: a quote counts unless an odd run
+     * of backslashes escapes it, which for a well-formed element is the
+     * split elements() makes.
+     *
+     * @return list<array<string, string>|null>
+     */
+    public static function lastElements(string $value, int $max): array
+    {
+        $pieces = [];
+        $end = strlen($value);
+        $quoted = false;
+        for ($i = $end - 1; $i >= 0 && count($pieces) < $max; $i--) {
+            $c = $value[$i];
+            if ($c === '"') {
+                $run = 0;
+                for ($j = $i - 1; $j >= 0 && $value[$j] === '\\'; $j--) {
+                    $run++;
+                }
+                if ($run % 2 === 0) {
+                    $quoted = !$quoted;
+                }
+                continue;
+            }
+            if ($c === ',' && !$quoted) {
+                $piece = substr($value, $i + 1, $end - $i - 1);
+                $end = $i;
+                if (trim($piece, " \t") !== '') {
+                    $pieces[] = $piece;
+                }
+            }
+        }
+        if (count($pieces) < $max && trim(substr($value, 0, $end), " \t") !== '') {
+            $pieces[] = substr($value, 0, $end);
+        }
+
+        return array_map(static function (string $piece): ?array {
+            $element = strlen($piece) > self::MAX_BYTES ? null : self::elements($piece);
+
+            return $element !== null && count($element) === 1 ? $element[0] : null;
+        }, $pieces);
+    }
+
+    /**
      * A node (`for=`, `by=`) as an address in canonical form, its port
      * dropped; '' for `unknown`, an obfuscated identifier (`_hidden`), or
      * anything else that names no address.

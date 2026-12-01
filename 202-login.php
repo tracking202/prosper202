@@ -80,13 +80,20 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		$error['user'] = ($error['user'] ?? '') . ' Please enter a password.';
 	}
 
-	// Brute-force throttle: stop checking credentials once an IP or account has
-	// piled up failures. Fail open if the throttle query itself errors.
+	// Brute-force throttle: one account's attempts are counted, checked and
+	// logged one at a time under its sign-in lock, so requests in flight
+	// together cannot all pass the count (AUTH::begin_sign_in_attempt()). It
+	// fails open when the lock or the log cannot be read, and says so.
+	$begun = ['lock' => null, 'throttled' => false, 'busy' => false, 'failure' => null];
 	if (!$error) {
-		try {
-			$rate_limited = AUTH::is_rate_limited($db, $username, $login_ip);
-		} catch (RuntimeException $exception) {
-			prosper_log('login', 'Rate limit check failed: ' . $exception->getMessage());
+		$begun = AUTH::begin_sign_in_attempt($db, $username, $login_ip);
+		$rate_limited = $begun['throttled'];
+		if ($begun['failure'] !== null) {
+			prosper_log('login', 'Sign-in throttle: ' . $begun['failure']);
+		}
+		if ($begun['busy']) {
+			$error['user'] = 'Your sign-in could not be completed. Please try again in a moment.';
+			prosper_log('login', 'Sign-in of username ' . $username . ' waited too long for another attempt at the account');
 		}
 		if ($rate_limited) {
 			$error['user'] = 'Too many failed login attempts. Please wait a few minutes and try again.';
@@ -122,7 +129,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	if ($error && $user_row && !empty($user_row['user_slack_incoming_webhook'])) {
 		$slack = Slack::forAccount($db, (int) $user_row['user_id']);
-		$slack?->push('failed_login', ['username' => $username, 'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown']);
+		$slack?->push('failed_login', ['username' => $username, 'ip' => $login_ip]);
 	}
 
 	// Before the attempt is logged, so a sign-in that stops here logs as not
@@ -149,10 +156,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		}
 	}
 
-	// Don't record throttled/CSRF-rejected attempts: no credentials were checked,
-	// and logging them would extend the rolling window and keep a legitimate user
-	// locked out indefinitely.
-	if (!$rate_limited && $csrf_ok) {
+	// Don't record throttled, busy or CSRF-rejected attempts: no credentials
+	// were checked, and logging them would extend the rolling window and keep a
+	// legitimate user locked out indefinitely.
+	if (!$rate_limited && !$begun['busy'] && $csrf_ok) {
 		$login_outcome = $sign_in_not_completed
 			? SignInOutcome::NotCompleted
 			: (empty($error) ? SignInOutcome::Passed : SignInOutcome::Failed);
@@ -163,6 +170,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			prosper_log('login', 'Unable to write login log row: ' . $exception->getMessage());
 		}
 	}
+
+	// After the attempt's row: the next attempt at the account counts it.
+	AUTH::end_sign_in_attempt($db, $begun);
 
 	if (empty($error) && $user_row) {
 		prosper_log('login', 'Login succeeded for user_id ' . (int) $user_row['user_id']);

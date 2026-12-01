@@ -32,21 +32,11 @@ final class SessionGenerationOnlyRisesTest extends TestCase
 
     public function testEveryWriteOfTheGenerationCountsItUpByOne(): void
     {
-        $root = dirname(__DIR__, 2);
         $named = [];
-        $files = new \RecursiveIteratorIterator(new \RecursiveCallbackFilterIterator(
-            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
-            static fn (\SplFileInfo $f): bool => !in_array($f->getFilename(), ['vendor', 'tests', 'node_modules', '.git', 'go-cli'], true)
-        ));
-        foreach ($files as $file) {
-            if ($file->getExtension() !== 'php') {
+        foreach (\Tests\Support\SourceScan::phpFiles() as $relative => $source) {
+            if (str_starts_with($relative, 'go-cli/') || !str_contains($source, 'user_session_generation')) {
                 continue;
             }
-            $source = (string) file_get_contents($file->getPathname());
-            if (!str_contains($source, 'user_session_generation')) {
-                continue;
-            }
-            $relative = substr($file->getPathname(), strlen($root) + 1);
             // An assignment in SQL: the column, `=`, and not a comparison's `==`, `= ?` in a WHERE, or `=>`.
             preg_match_all('/user_session_generation`?\s*=(?![=>])\s*([^,\'"]*)/', $source, $writes);
             $counts = 0;
