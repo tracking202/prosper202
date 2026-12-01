@@ -85,6 +85,7 @@ final class UserDataPurge
         'DELETE FROM 202_attribution_rollup WHERE user_id = ?',
         'DELETE FROM 202_attribution_rollup_dirty WHERE user_id = ?',
         'DELETE FROM 202_attribution_rollup_dirty_clicks WHERE user_id = ?',
+        'DELETE FROM 202_attribution_rollup_resum WHERE user_id = ?',
         'DELETE FROM 202_attribution_rollup_overrides WHERE user_id = ?',
         'DELETE FROM 202_attribution_rollup_state WHERE user_id = ?',
     ];

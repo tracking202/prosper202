@@ -153,6 +153,7 @@ final class AttributionRollup
                     $this->sync($userId);
                     $report->hoursRebuilt += $this->rebuildDirty($userId, $deadline);
                     $report->hoursBuilt += $this->advance($userId, $deadline);
+                    $report->hoursRebuilt += $this->resumQueued($userId, $deadline);
                 } catch (RollupOutOfSync | RollupFenceBusy) {
                     // An override changed after this run's sync, or a
                     // redirect held the fence: what this account's
@@ -231,23 +232,74 @@ final class AttributionRollup
     }
 
     /**
-     * Every built hour of every account marked dirty, for the 1.9.81 rung:
-     * the hours summed before a credit or cost was read off one row of its
-     * click (LatestVisit::rowEach()) may hold a click with two rows in its
-     * latest second twice, and which hours do cannot be found without
-     * reading every click. Reports compute the marked hours exactly until
-     * the worker re-sums them. A second run adds nothing for an account
-     * already marked so. Returns the accounts marked.
+     * Every built hour of every account queued to be summed again in the
+     * background (202_attribution_rollup_resum), for the 1.9.81 rung: hours
+     * summed before a credit or cost was read off one row of its click
+     * (LatestVisit::rowEach()) hold a click with two rows in its latest
+     * second twice, and which hours do cannot be found without reading every
+     * click. A queued hour is not dirty: reports keep reading its summed rows,
+     * off only where they were off before, until resumQueued() reaches it. A
+     * second run keeps an account's place in the queue. Returns the accounts
+     * queued.
      */
     public static function markEveryBuiltHour(Connection $conn): int
     {
         return $conn->executeUpdate($conn->prepareWrite(
-            'INSERT INTO 202_attribution_rollup_dirty (user_id, hour_from, hour_to)
+            'INSERT IGNORE INTO 202_attribution_rollup_resum (user_id, hour_from, hour_to)
              SELECT s.user_id, 0, s.built_through_hour - 1 FROM 202_attribution_rollup_state s
-             WHERE s.built_through_hour > 0
-               AND NOT EXISTS (SELECT 1 FROM 202_attribution_rollup_dirty d
-                               WHERE d.user_id = s.user_id AND d.hour_from = 0 AND d.hour_to >= s.built_through_hour - 1)'
+             WHERE s.built_through_hour > 0'
         ));
+    }
+
+    /**
+     * Sum the account's queued hours again (markEveryBuiltHour()), a UTC day
+     * at a time, skipping stretches with no data, each day in one
+     * transaction with the queue row's move past it, as rebuildRows() sums a
+     * dirty day; the row goes once it passes its last hour or the frontier.
+     *
+     * @return int hours summed
+     */
+    public function resumQueued(int $userId, int $deadline): int
+    {
+        $count = 0;
+        while (($this->clock)() < $deadline) {
+            $stmt = $this->conn->prepareWrite('SELECT hour_from, hour_to FROM 202_attribution_rollup_resum WHERE user_id = ?');
+            $this->conn->bind($stmt, 'i', [$userId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null) {
+                break;
+            }
+            $from = (int) $row['hour_from'];
+            $state = $this->state($userId);
+            $built = $state['built'] ?? 0;
+            $last = min((int) $row['hour_to'], $built - 1);
+            $next = $from <= $last ? $this->nextActiveHour($userId, $from) : null;
+            if ($next === null || $next > $last) {
+                $del = $this->conn->prepareWrite('DELETE FROM 202_attribution_rollup_resum WHERE user_id = ? AND hour_from = ?');
+                $this->conn->bind($del, 'ii', [$userId, $from]);
+                $this->conn->executeUpdate($del);
+                break;
+            }
+            $chunkEnd = min(intdiv($next, 24) * 24 + 23, $last);
+            $fence = $this->fence($userId);
+            $this->conn->transaction(function () use ($userId, $from, $next, $chunkEnd, $built, $fence): void {
+                $this->buildHours($userId, $next, $chunkEnd, $this->buildDefault($userId), $fence);
+                $day = intdiv($chunkEnd, 24);
+                if (($day + 1) * 24 <= $built) {
+                    $this->buildDay($userId, $day);
+                }
+                $upd = $this->conn->prepareWrite(
+                    'UPDATE 202_attribution_rollup_resum SET hour_from = ? WHERE user_id = ? AND hour_from = ?'
+                );
+                $this->conn->bind($upd, 'iii', [$chunkEnd + 1, $userId, $from]);
+                if ($this->conn->executeUpdate($upd) !== 1) {
+                    throw new RollupOutOfSync('account ' . $userId . '\'s re-sum queue moved during its build');
+                }
+            });
+            $count += $chunkEnd - $next + 1;
+        }
+
+        return $count;
     }
 
     /**

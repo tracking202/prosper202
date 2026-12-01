@@ -139,14 +139,23 @@ Fixed: every sum reads `LatestVisit::rowEach()` (one row a click, the row
 broken by the row's own values, the same order `orderBy()` now uses, so
 the rollup, the full computation and the single-click reads name the same
 row. The cost part keeps counting a click with no record at each second it
-has a row in range, as before: that is the backfill's domain, and a click
-the backfill stepped over stays so.
+has a row in range, as before (see below for what is left of that).
 
 Existing sums are stale (CLAUDE.md #31) and which hours hold such a click
-cannot be found without reading every click, so the 1.9.81 rung marks every
-built hour of every account (`AttributionRollup::markEveryBuiltHour()`,
-one row per account; a second run adds nothing). Reports compute the marked
-hours exactly until the worker sums them again, a day per transaction.
+cannot be found without reading every click, so the 1.9.81 rung queues
+every built hour of every account to be summed again in the background
+(`AttributionRollup::markEveryBuiltHour()`, one row per account in the new
+`202_attribution_rollup_resum`; a second run keeps an account's place). A
+queued hour is not dirty: reports keep reading its summed rows, off only
+where they were off before (the tied credits), and the worker sums the queue
+again a day per transaction (`resumQueued()`, in every run after the dirty
+hours and the frontier). The step makes the table itself before the rung's
+reconcile; proved on MariaDB 10.11 against a database without it (two runs,
+progress kept, an account never summed not queued, `information_schema`
+COLUMNS and STATISTICS equal to a fresh install). Test:
+`BreakdownsSumToTheirTotalsIntegrationTest::testTheUpgradeSumsEveryBuiltHourAgainInTheBackground`
+(served from the rollup right after, nothing dirty; equal to the full
+computation once the queue is done).
 
 Swept: every other sum over clicks that read `isLatest()` reads one row of
 each click too, each with a case of two rows in one second that fails on
@@ -191,16 +200,17 @@ second, one account, `202_clicks` not partitioned:
 |------|--------|-------|
 | Breakdown served by the rollup (campaign, source, keyword, country, day; whole and mid-hour edges) | | 0.01 to 0.16 s |
 | Full computation (click cohort, or no rollup) | 8.9 to 13.0 s | 17.8 to 22.1 s |
-| Every hour marked dirty (after the 1.9.81 upgrade, until re-summed) | | 41 to 45 s |
-| Worker re-sum of the 576 marked hours | | 212 s, in budgeted runs |
+| Right after the 1.9.81 upgrade (every hour queued; still served from the rollup) | | 0.04 to 0.24 s |
+| Worker re-sum of the 576 queued hours | | 225 s, in budgeted runs |
 
 Before, the full computation also summed the 1,000 tied credits twice
 (1,001,000 against totals of 1,000,000). The served path, the common one, is
 inside the 2 s target. The full computation was past it before and is about
 twice as slow now (the window over each range's rows); no form with the same
-answers that avoids ranking the rows was found. The post-upgrade window is the
-cost of marking every built hour: reports read exactly, at full-computation
-speed, until the worker has summed them again.
+answers that avoids ranking the rows was found. After the upgrade the reports
+keep rollup speed; once the worker has summed the queue, the rollup's answer
+is the full computation's: the campaign and keyword breakdowns over 23 days,
+mid-hour edges, compared equal (`==` over every row) after the re-sum.
 
 ## Merge note: ROLLUP-01 on top of `1.9.81-sm-dataengine-queues`
 

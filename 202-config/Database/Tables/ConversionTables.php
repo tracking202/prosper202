@@ -77,6 +77,7 @@ final class ConversionTables
             self::notificationCorrectionUrls(),
             self::attributionRollupDirty(),
             self::attributionRollupDirtyClicks(),
+            self::attributionRollupResum(),
             self::offlineConversionFeeds(),
             self::offlineConversionNames(),
             self::legacyGoogleFeedFetches(),
@@ -342,6 +343,25 @@ final class ConversionTables
                 `hour_to` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`dirty_id`),
                 KEY `user_hour` (`user_id`,`hour_from`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Hours the rollup sums again in the background (AttributionRollup::
+     * resumQueued()), queued by the 1.9.81 upgrade: unlike a dirty hour, a
+     * report keeps reading the summed rows of a queued hour until it is
+     * summed again. One row per account, hour_from moving up as it goes.
+     */
+    public static function attributionRollupResum(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::ATTRIBUTION_ROLLUP_RESUM,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::ATTRIBUTION_ROLLUP_RESUM . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `hour_from` int(10) unsigned NOT NULL,
+                `hour_to` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

@@ -256,23 +256,31 @@ if (!function_exists('_upgrade_complete_landing_page_urls')) {
 
 if (!function_exists('_upgrade_rollup_resum_built_hours')) {
     /**
-     * Every hour the attribution report rollup has summed, marked for the
-     * worker to sum again (AttributionRollup::markEveryBuiltHour()), for the
-     * 1.9.81 rung: before it a breakdown summed a credit once for each row
-     * of its click's latest second. False when the marks were not written:
-     * the old sums would be served for good.
+     * Every hour the attribution report rollup has summed, queued for the
+     * worker to sum again in the background (AttributionRollup::
+     * markEveryBuiltHour()), for the 1.9.81 rung: before it a breakdown
+     * summed a credit once for each row of its click's latest second.
+     * Reports keep reading the rollup meanwhile. False when the queue was not
+     * written: the old sums would be served for good.
      */
     function _upgrade_rollup_resum_built_hours(): bool
     {
         global $db;
 
+        // Made here, as it runs before the step's reconcile, which converges it after.
+        $queue = \Prosper202\Database\Tables\ConversionTables::attributionRollupResum();
+        if (_upgrade_query($queue->createStatement) === false) {
+            _upgrade_note('could not create ' . $queue->tableName . ' for the attribution report re-sum; it is queued on the next run.');
+
+            return false;
+        }
         try {
             $conn = ($db instanceof \mysqli) ? $db : $db->getConnection();
             \Prosper202\Attribution\AttributionRollup::markEveryBuiltHour(new \Prosper202\Database\Connection($conn));
 
             return true;
         } catch (\Throwable $e) {
-            _upgrade_note('the attribution report sums could not be marked to be summed again', ': ' . $e->getMessage());
+            _upgrade_note('the attribution report sums could not be queued to be summed again', ': ' . $e->getMessage());
 
             return false;
         }
@@ -5822,9 +5830,10 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             $grants_ok = _upgrade_publisher_grants();
-            // Every summed attribution report hour, summed again: a credit
-            // on a click with two rows in its latest second was summed
-            // twice in a breakdown (AttributionRollup::markEveryBuiltHour()).
+            // Every summed attribution report hour, queued to be summed again
+            // in the background: a credit on a click with two rows in its
+            // latest second was summed twice in a breakdown. It makes its
+            // queue table itself (AttributionRollup::markEveryBuiltHour()).
             $resum_ok = _upgrade_rollup_resum_built_hours();
             $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $resum_ok;
             $step_ok = _upgrade_measurement_tables([
@@ -5856,6 +5865,9 @@ class UPGRADE
                 // The sealed integration secrets store and its record of changes (0H6C).
                 \Prosper202\Database\Tables\SecretTables::integrationSecrets(),
                 \Prosper202\Database\Tables\SecretTables::integrationSecretEvents(),
+                // The attribution rollup's background re-sum queue
+                // (_upgrade_rollup_resum_built_hours() made and filled it above).
+                \Prosper202\Database\Tables\ConversionTables::attributionRollupResum(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before
@@ -5871,8 +5883,7 @@ class UPGRADE
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
                     . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
-                    . ' each account could credit not granted, or the attribution report sums not marked to be summed'
-                    . ' again; leaving version at 1.9.80 so the next run retries.');
+                    . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
             }
         }
 

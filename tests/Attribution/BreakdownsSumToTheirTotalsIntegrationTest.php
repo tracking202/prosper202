@@ -99,46 +99,66 @@ final class BreakdownsSumToTheirTotalsIntegrationTest extends TestCase
 
     /**
      * Sums made before the fix are stale (CLAUDE.md #31): the 1.9.81 rung
-     * marks every built hour (AttributionRollup::markEveryBuiltHour()), the
-     * reports compute them exactly from then on, and the worker sums them
-     * again. A second run of the step adds nothing.
+     * queues every built hour for a background re-sum
+     * (AttributionRollup::markEveryBuiltHour()). A queued hour is not dirty:
+     * reports keep reading the rollup, off only where it was off before, and
+     * once the worker has summed it again a breakdown equals the full
+     * computation. A second run of the step adds nothing.
      */
-    public function testTheUpgradeSumsEveryBuiltHourAgain(): void
+    public function testTheUpgradeSumsEveryBuiltHourAgainInTheBackground(): void
     {
         $this->default = $this->defaultModelId();
         $this->model = $this->addModel('Last', ModelType::LAST_TOUCH);
         $this->campaign(1);
+        $this->campaign(2);
         $this->resetRows();
         foreach ([1, 2] as $campaign) {
             // Two rows of click 101 in its latest second, each latest.
             $this->apply(['visit', 101, self::TIMES[0], $campaign, 0, '0.10000', 0, false]);
         }
         $this->apply(['convert', 101, 101, self::TIMES[0], 1000]);
+        $this->apply(['visit', 102, self::TIMES[2], 2, 1, '0.25000', 0, true]);
+        $this->apply(['convert', 102, 102, self::TIMES[2], 300]);
         $this->build();
-        $campaign = fn (): array => (new AttributionReports($this->conn, true))
-            ->breakdownAll(1, $this->model, null, $this->default, 'campaign', self::HOUR * 3600, (self::HOUR + 1) * 3600 - 1, AttributionReports::COHORT_CONVERSION, 'UTC');
-        $credit = static fn (array $all): int => array_sum(array_map(static fn (array $r): int => self::units($r['attributed_conversions'], 8), $all['rows']));
-        self::assertSame(100_000_000, $credit($campaign()));
+        $range = [self::HOUR * 3600, (self::HOUR + 3) * 3600 - 1];
+        $breakdown = function (bool $rollup) use ($range): array {
+            $reports = new AttributionReports($this->conn, $rollup);
+            $all = $reports->breakdownAll(1, $this->model, null, $this->default, 'campaign', ...$range, ...[AttributionReports::COHORT_CONVERSION, 'UTC']);
 
-        // The hour as a build before the fix left it: the credit once for each row.
+            return [$all, $reports->lastServedHours()];
+        };
+        $credit = static fn (array $all): int => array_sum(array_map(static fn (array $r): int => self::units($r['attributed_conversions'], 8), $all['rows']));
+        [$right] = $breakdown(true);
+        self::assertSame(200_000_000, $credit($right));
+
+        // The hour as a build before the fix left it: click 101's credit once for each row.
         self::fixture('UPDATE 202_attribution_rollup SET n = 2, credit = 2, revenue = 20 WHERE part = ' . AttributionRollup::PART_CREDITS
-            . ' AND dim = ' . AttributionRollup::DIMENSION_CODES['campaign'] . ' AND model_id = ' . $this->model . ' AND grain = 0');
-        self::assertSame(200_000_000, $credit($campaign()), 'the stale sum is served while the hour is clean');
+            . ' AND dim = ' . AttributionRollup::DIMENSION_CODES['campaign'] . ' AND model_id = ' . $this->model
+            . ' AND grain = 0 AND bucket = ' . self::HOUR);
+        [$stale] = $breakdown(true);
+        self::assertSame(300_000_000, $credit($stale), 'the stale sum is served while the hour is clean');
 
         // Accounts with a built frontier: this one, and one never summed past hour 0.
         self::fixture('INSERT INTO 202_attribution_rollup_state SET user_id = 2, built_through_hour = 0, updated_at = 1');
         self::assertSame(1, AttributionRollup::markEveryBuiltHour($this->conn));
         self::assertSame(0, AttributionRollup::markEveryBuiltHour($this->conn), 'a second run adds nothing');
         $built = (int) self::scalar('SELECT built_through_hour FROM 202_attribution_rollup_state WHERE user_id = 1');
-        self::assertSame([['1', '0', (string) ($built - 1)]], array_map('array_values', self::all('SELECT user_id, hour_from, hour_to FROM 202_attribution_rollup_dirty')));
-        self::assertSame(100_000_000, $credit($campaign()), 'a marked hour is computed exactly');
+        self::assertSame([['1', '0', (string) ($built - 1)]], array_map('array_values', self::all('SELECT user_id, hour_from, hour_to FROM 202_attribution_rollup_resum')));
+        self::assertSame(0, (int) self::scalar('SELECT COUNT(*) FROM 202_attribution_rollup_dirty'), 'nothing is dirty');
 
+        // Right after the upgrade: still served from the rollup, as it was.
+        [$after, $served] = $breakdown(true);
+        self::assertGreaterThan(0, $served, 'served from the rollup');
+        self::assertEquals($stale, $after, 'the same answer as before the upgrade');
+
+        // The worker sums the queue again; then the rollup is the full computation.
         $this->build();
-        self::assertSame(0, (int) self::scalar('SELECT COUNT(*) FROM 202_attribution_rollup_dirty'));
-        $reports = new AttributionReports($this->conn, true);
-        $all = $reports->breakdownAll(1, $this->model, null, $this->default, 'campaign', self::HOUR * 3600, (self::HOUR + 1) * 3600 - 1, AttributionReports::COHORT_CONVERSION, 'UTC');
-        self::assertGreaterThan(0, $reports->lastServedHours(), 'read from the rollup');
-        self::assertSame(100_000_000, $credit($all), 'and summed again, once');
+        self::assertSame(0, (int) self::scalar('SELECT COUNT(*) FROM 202_attribution_rollup_resum'), 'the queue is done');
+        [$summed, $served] = $breakdown(true);
+        [$full] = $breakdown(false);
+        self::assertGreaterThan(0, $served, 'read from the rollup');
+        self::assertSame(200_000_000, $credit($summed), 'each credit once');
+        self::assertEquals($full, $summed, 'the rollup equals the full computation');
         $this->resetRows();
     }
 
@@ -204,13 +224,15 @@ final class BreakdownsSumToTheirTotalsIntegrationTest extends TestCase
         $rollup->resolveDirtyClicks(self::NOW + 60);
         $rollup->rebuildDirty(1, self::NOW + 60);
         $rollup->advance(1, self::NOW + 60);
+        $rollup->resumQueued(1, self::NOW + 60);
     }
 
     private function resetRows(): void
     {
         foreach (['202_clicks', '202_click_latest_visits', '202_conversion_logs', '202_attribution_credits',
             '202_attribution_journeys', '202_attribution_journey_meta', '202_attribution_rollup', '202_attribution_rollup_state',
-            '202_attribution_rollup_overrides', '202_attribution_rollup_dirty', '202_attribution_rollup_dirty_clicks'] as $t) {
+            '202_attribution_rollup_overrides', '202_attribution_rollup_dirty', '202_attribution_rollup_dirty_clicks',
+            '202_attribution_rollup_resum'] as $t) {
             self::fixture("DELETE FROM $t");
         }
     }
