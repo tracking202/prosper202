@@ -30,6 +30,9 @@ use Tests\Support\SourceScan;
  * counts: another visit does not change them by its number. COUNT(DISTINCT
  * click_id) is read as a count, the loud direction.
  *
+ * A statement that reads LatestVisit::rowEach() or rowEachSecond() reads one
+ * row of each click, not a bare 202_clicks.
+ *
  * What it does not read: a condition held in a variable or appended in
  * another statement, which reads as missing (most of the listed sites);
  * a count added to a fragment in another statement (ClickRollupSql's FROM
@@ -46,12 +49,6 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
      * anyway or counts its visits on purpose]. The count is held exactly.
      */
     private const COUNTS_EVERY_VISIT = [
-        '202-config/Attribution/AttributionReports.php::creditsBy' => [1, 'isLatest(\'c\') is held in $latest and'
-            . ' interpolated after AND.'],
-        '202-config/Attribution/AttributionReports.php::assistsBy' => [1, 'isLatest(\'c\') is held in $latest and'
-            . ' interpolated after AND.'],
-        '202-config/Attribution/AttributionRollup.php::buildHours' => [4, 'Each of the four holds isLatest(\'c\') in'
-            . ' $latest, interpolated after AND.'],
         '202-config/Click/ClickRetention.php::{main}' => [1, 'COUNT_EXPIRED: COUNT(DISTINCT c.click_id) of the clicks'
             . ' every visit of which is before the cutoff, each once.'],
         '202-config/Click/ClickRetention.php::countOlderThan' => [2, 'COUNT_EXPIRED, each click once; and the rows of'
@@ -76,7 +73,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
     ];
 
     /** The list only shrinks: raise this only with a reason a reviewer accepts. */
-    private const CEILING = 14;
+    private const CEILING = 11;
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 

@@ -56,10 +56,11 @@ use Prosper202\DataEngine\ClickRollupSql;
  * that failed so. A click whose rows name more than one account is left as it
  * is, logged, and counted.
  *
- * Two of a click's rows in its latest second are both its latest visit, and
- * every per-row sum counts the click twice (the report rollup, keyed by
- * click and time, folds them). They are counted, not folded: the table has
- * no key to tell which of the two the visitor made last.
+ * Two of a click's rows in its latest second are both its latest visit. The
+ * walk leaves them as they are (the table has no key to tell which of the
+ * two the visitor made last); a sum reads one of them
+ * (LatestVisit::rowEach()), and the report rollup, keyed by click and time,
+ * folds them.
  */
 final class ReClickBackfill
 {

@@ -9,6 +9,8 @@ use Prosper202\Attribution\AttributionRollup;
 use Prosper202\Database\Connection;
 use Prosper202\Report\RollupDirty;
 use Tests\Support\Property;
+use Tests\Support\RollupScheduledMysqli;
+use Tests\Support\RollupSchedules;
 
 /**
  * A change that commits while the rollup is re-summing its hour is either in
@@ -25,7 +27,12 @@ use Tests\Support\Property;
  * at each point where the rebuild reads its clock — before the marks are
  * read, between the marks and the data, and inside the transaction after the
  * sums were read. Every such point is run. That is every point this test can
- * reach, not every interleaving of the two connections.
+ * reach. testEveryScheduleOfTheTwoConnections() runs every interleaving of
+ * the two connections' statements (RollupSchedules), each a real connection
+ * stopped before each statement it sends; the rebuild's plain reads after
+ * the first of its transaction read that snapshot and are not stops of
+ * their own, nor are statements on tables the other connection never
+ * touches (named in the test).
  *
  * @group integration
  */
@@ -123,6 +130,69 @@ final class RollupRebuildLeavesLaterMarksIntegrationTest extends TestCase
         });
     }
 
+    public function testEveryScheduleOfTheTwoConnections(): void
+    {
+        if (!str_contains(self::$db->server_info, 'MariaDB')) {
+            self::markTestSkipped('RollupSchedules needs a lock wait of 0, which only MariaDB takes.');
+        }
+        $rebuild = RollupScheduledMysqli::open();
+        $rebuild->snapshotReadsStop = false;
+        // The rollup's own rows and the state row's fence: the writer neither reads nor locks them.
+        $rebuild->commutes = '/^\s*(DELETE FROM 202_attribution_rollup WHERE|INSERT INTO 202_attribution_rollup \(|SELECT user_id FROM 202_attribution_rollup_state)/';
+        $writer = RollupScheduledMysqli::open();
+        // The click's cost: the rebuild reads 202_clicks only plainly, which takes no lock and does not see
+        // it before the commit, so where it falls among the rebuild's statements changes nothing.
+        $writer->commutes = '/^\s*UPDATE 202_clicks SET click_cpc/';
+        try {
+            $seen = RollupSchedules::explore(
+                'a cost committed by another connection while its hour is re-summed is summed or still marked',
+                static function () use ($rebuild, $writer): array {
+                    $rebuild->raw('ROLLBACK');
+                    $writer->raw('ROLLBACK');
+                    self::seed();
+
+                    return [$rebuild, $writer];
+                },
+                [
+                    'rebuild' => static fn (array $c): int => (new AttributionRollup(new Connection($c[0]), static fn (): int => self::NOW))
+                        ->rebuildDirty(self::USER, self::NOW + 60),
+                    'writer' => static function (array $c): void {
+                        $conn = new Connection($c[1]);
+                        $conn->transaction(static function () use ($conn): void {
+                            $conn->executeUpdate($conn->prepareWrite("UPDATE 202_clicks SET click_cpc = '3.00000' WHERE click_id = " . self::CLICK));
+                            RollupDirty::clickCost($conn, self::CLICK);
+                        });
+                    },
+                ],
+                static function (array $c, array $ended): void {
+                    $committed = (string) self::$db->query('SELECT click_cpc FROM 202_clicks WHERE click_id = ' . self::CLICK)->fetch_row()[0];
+                    if ($ended['writer'][0] === 'threw') {
+                        self::assertSame('1.00000', $committed, 'a writer refused committed nothing');
+                    }
+                    $cost = self::summedCost();
+                    if ($cost !== $committed) {
+                        self::assertGreaterThan(0, self::marks(), "summed $cost, committed $committed, and the hour is clean");
+                    }
+                    $n = (new AttributionRollup(new Connection(self::$db), static fn (): int => self::NOW))->rebuildDirty(self::USER, self::NOW + 60);
+                    if (getenv('P202_SCHEDULE_DEBUG') === '1') {
+                        fwrite(STDERR, json_encode([$n, self::$db->query('SELECT * FROM 202_attribution_rollup_dirty WHERE user_id = ' . self::USER)->fetch_all(MYSQLI_ASSOC),
+                            self::$db->query('SELECT part, dim, bucket, n, cost FROM 202_attribution_rollup WHERE user_id = ' . self::USER)->fetch_all(MYSQLI_ASSOC),
+                            self::$db->query('SELECT * FROM 202_attribution_rollup_state WHERE user_id = ' . self::USER)->fetch_all(MYSQLI_ASSOC)]) . "\n");
+                    }
+                    self::assertSame($committed, self::summedCost(), 'after the next run');
+                    self::assertSame(0, self::marks(), 'after the next run');
+                }
+            );
+        } finally {
+            $rebuild->close();
+            $writer->close();
+        }
+        if ((string) getenv('P202_SCHEDULE') === '') {
+            self::assertGreaterThan(20, $seen['schedules']);
+        }
+        fwrite(STDERR, sprintf("RollupSchedules: %d schedules, %d waits, longest %d steps\n", $seen['schedules'], $seen['waits'], $seen['longest']));
+    }
+
     public function testACostChangedAtAnyPointOfTheRebuildIsSummedOrStillMarked(): void
     {
         // How often one rebuild reads its clock: the points the second writer can run at.
@@ -168,6 +238,7 @@ final class RollupRebuildLeavesLaterMarksIntegrationTest extends TestCase
             }
         );
         self::assertSame($reads, $checked);
-        self::assertGreaterThan(0, $inside, 'no point was after the sums were read: the snapshot half was not exercised');
+        // Since the rebuild reads its clock under the fence, before its data, no clock read falls after
+        // the sums: testEveryScheduleOfTheTwoConnections() commits the cost there.
     }
 }

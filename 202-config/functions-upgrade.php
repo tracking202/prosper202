@@ -254,6 +254,31 @@ if (!function_exists('_upgrade_complete_landing_page_urls')) {
     }
 }
 
+if (!function_exists('_upgrade_rollup_resum_built_hours')) {
+    /**
+     * Every hour the attribution report rollup has summed, marked for the
+     * worker to sum again (AttributionRollup::markEveryBuiltHour()), for the
+     * 1.9.81 rung: before it a breakdown summed a credit once for each row
+     * of its click's latest second. False when the marks were not written:
+     * the old sums would be served for good.
+     */
+    function _upgrade_rollup_resum_built_hours(): bool
+    {
+        global $db;
+
+        try {
+            $conn = ($db instanceof \mysqli) ? $db : $db->getConnection();
+            \Prosper202\Attribution\AttributionRollup::markEveryBuiltHour(new \Prosper202\Database\Connection($conn));
+
+            return true;
+        } catch (\Throwable $e) {
+            _upgrade_note('the attribution report sums could not be marked to be summed again', ': ' . $e->getMessage());
+
+            return false;
+        }
+    }
+}
+
 if (!function_exists('_upgrade_trim_rotator_criteria')) {
     /**
      * Redirector criterion values stored untrimmed, or with `all` in another
@@ -5797,7 +5822,11 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             $grants_ok = _upgrade_publisher_grants();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok;
+            // Every summed attribution report hour, summed again: a credit
+            // on a click with two rows in its latest second was summed
+            // twice in a breakdown (AttributionRollup::markEveryBuiltHour()).
+            $resum_ok = _upgrade_rollup_resum_built_hours();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $resum_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5841,8 +5870,9 @@ class UPGRADE
                 }
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
-                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
-                    . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
+                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
+                    . ' each account could credit not granted, or the attribution report sums not marked to be summed'
+                    . ' again; leaving version at 1.9.80 so the next run retries.');
             }
         }
 

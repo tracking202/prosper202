@@ -153,7 +153,9 @@ final class RollupPlanTest extends TestCase
     {
         $now = 1_800_000_000;
         self::assertFalse(RollupDirty::hotPathRewriteNeedsMark($now - 60, $now), 'a click a minute old');
-        self::assertFalse(RollupDirty::hotPathRewriteNeedsMark((string) ($now - RollupDirty::HOT_PATH_SECONDS), $now), 'exactly the horizon');
+        self::assertFalse(RollupDirty::hotPathRewriteNeedsMark((string) ($now - RollupDirty::HOT_PATH_SECONDS + 1), $now), 'a second inside the horizon');
+        // A click exactly HOT_PATH_SECONDS old is not younger than it, and is marked (ROLLUP-09).
+        self::assertTrue(RollupDirty::hotPathRewriteNeedsMark((string) ($now - RollupDirty::HOT_PATH_SECONDS), $now), 'exactly the horizon');
         self::assertTrue(RollupDirty::hotPathRewriteNeedsMark($now - RollupDirty::HOT_PATH_SECONDS - 1, $now));
         foreach ([null, '', 'abc', '12.5', -5, false, []] as $unreadable) {
             self::assertTrue(RollupDirty::hotPathRewriteNeedsMark($unreadable, $now), var_export($unreadable, true) . ' is marked');

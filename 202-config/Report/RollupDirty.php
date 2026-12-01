@@ -24,17 +24,20 @@ final class RollupDirty
 {
     /**
      * A redirect that rewrites an existing click may skip the mark when
-     * every row of that click is younger than this: its own hour is not
-     * summed (an hour is summed once AttributionRollup::SEAL_SECONDS have
-     * passed since it ended), and AttributionRollup never leaves an hour
-     * clean while a journey in it holds a click that young. The hour between
-     * the two is the room a writer's transaction has to commit in.
+     * every row of that click is younger than this, decided under the
+     * account's fence (rewriteNeedsMark()): its own hour is not summed (an
+     * hour is summed once AttributionRollup::SEAL_SECONDS have passed since
+     * it ended), and AttributionRollup never leaves an hour clean while a
+     * journey in it holds a click that young at the build's fence.
      */
     public const HOT_PATH_SECONDS = 3600;
 
     /**
      * Whether a redirect rewriting a click whose oldest row is from
-     * $firstClickTime must mark it. A time it could not read is marked.
+     * $firstClickTime must mark it, by the clock alone: a click
+     * HOT_PATH_SECONDS old or older is marked. A time it could not read is
+     * marked. The redirect asks rewriteNeedsMark(), which reads the clock
+     * under the fence.
      */
     public static function hotPathRewriteNeedsMark(mixed $firstClickTime, ?int $now = null): bool
     {
@@ -42,7 +45,34 @@ final class RollupDirty
             return true;
         }
 
-        return (int) $firstClickTime < ($now ?? time()) - self::HOT_PATH_SECONDS;
+        return (int) $firstClickTime <= ($now ?? time()) - self::HOT_PATH_SECONDS;
+    }
+
+    /**
+     * Whether a redirect rewriting $userId's click, whose oldest row is from
+     * $firstClickTime, must mark it, inside the rewrite's transaction. A
+     * click old enough is marked at once. Otherwise the account's fence is
+     * taken shared (AttributionRollup::fence()) and the clock read after it:
+     * a rollup build either waits for this transaction to commit or took
+     * its fence first, and then this decision is made at a time no earlier
+     * than the build's, so the click is young at the build's fence whatever
+     * the transaction's commit waits for afterwards. An account the rollup
+     * has never summed has no state row; the shared lock on its gap holds
+     * back the row's creation the same way.
+     *
+     * @param (callable(): int)|null $clock
+     */
+    public static function rewriteNeedsMark(Connection $conn, int $userId, mixed $firstClickTime, ?callable $clock = null): bool
+    {
+        $clock ??= static fn (): int => time();
+        if (self::hotPathRewriteNeedsMark($firstClickTime, $clock())) {
+            return true;
+        }
+        $stmt = $conn->prepareWrite('SELECT user_id FROM 202_attribution_rollup_state WHERE user_id = ? LOCK IN SHARE MODE');
+        $conn->bind($stmt, 'i', [$userId]);
+        $conn->fetchOne($stmt);
+
+        return self::hotPathRewriteNeedsMark($firstClickTime, $clock());
     }
 
     /** Hours [$hourFrom, $hourTo] (unix time DIV 3600) of an account changed. */

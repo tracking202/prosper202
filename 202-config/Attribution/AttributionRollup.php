@@ -139,19 +139,37 @@ final class AttributionRollup
         $deadline = ($this->clock)() + max(1, $budgetSeconds);
 
         $report->clicksResolved = $this->resolveDirtyClicks($deadline);
-        foreach ($this->accounts() as $userId) {
-            if (($this->clock)() >= $deadline) {
-                break;
+        // A lock on the state row is waited for a second at most: a waiting
+        // exclusive lock queues the redirects' shared ones behind it (fence()).
+        $wait = $this->conn->fetchOne($this->conn->prepareWrite('SELECT @@SESSION.innodb_lock_wait_timeout AS w'));
+        $previous = (int) ($wait['w'] ?? throw new \UnexpectedValueException('innodb_lock_wait_timeout read as nothing'));
+        $this->conn->executeUpdate($this->conn->prepareWrite('SET SESSION innodb_lock_wait_timeout = 1'));
+        try {
+            foreach ($this->accounts() as $userId) {
+                if (($this->clock)() >= $deadline) {
+                    break;
+                }
+                try {
+                    $this->sync($userId);
+                    $report->hoursRebuilt += $this->rebuildDirty($userId, $deadline);
+                    $report->hoursBuilt += $this->advance($userId, $deadline);
+                } catch (RollupOutOfSync | RollupFenceBusy) {
+                    // An override changed after this run's sync, or a
+                    // redirect held the fence: what this account's
+                    // transaction wrote is rolled back; the next run syncs
+                    // and goes on.
+                    $report->accountsDeferred++;
+                } catch (\Throwable $e) {
+                    if (!Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
+                        throw $e;
+                    }
+                    // A redirect's shared lock on the state row (sync() or
+                    // the frontier's move): the same, for the next run.
+                    $report->accountsDeferred++;
+                }
             }
-            $this->sync($userId);
-            try {
-                $report->hoursRebuilt += $this->rebuildDirty($userId, $deadline);
-                $report->hoursBuilt += $this->advance($userId, $deadline);
-            } catch (RollupOutOfSync) {
-                // An override changed after this run's sync: nothing was
-                // written for this account; the next run syncs and goes on.
-                $report->accountsDeferred++;
-            }
+        } finally {
+            $this->conn->executeUpdate($this->conn->prepareWrite('SET SESSION innodb_lock_wait_timeout = ' . $previous));
         }
 
         return $report;
@@ -210,6 +228,26 @@ final class AttributionRollup
         }
 
         return $resolved;
+    }
+
+    /**
+     * Every built hour of every account marked dirty, for the 1.9.81 rung:
+     * the hours summed before a credit or cost was read off one row of its
+     * click (LatestVisit::rowEach()) may hold a click with two rows in its
+     * latest second twice, and which hours do cannot be found without
+     * reading every click. Reports compute the marked hours exactly until
+     * the worker re-sums them. A second run adds nothing for an account
+     * already marked so. Returns the accounts marked.
+     */
+    public static function markEveryBuiltHour(Connection $conn): int
+    {
+        return $conn->executeUpdate($conn->prepareWrite(
+            'INSERT INTO 202_attribution_rollup_dirty (user_id, hour_from, hour_to)
+             SELECT s.user_id, 0, s.built_through_hour - 1 FROM 202_attribution_rollup_state s
+             WHERE s.built_through_hour > 0
+               AND NOT EXISTS (SELECT 1 FROM 202_attribution_rollup_dirty d
+                               WHERE d.user_id = s.user_id AND d.hour_from = 0 AND d.hour_to >= s.built_through_hour - 1)'
+        ));
     }
 
     /**
@@ -344,10 +382,11 @@ final class AttributionRollup
             // hours of $next's day.
             $chunkEnd = min(intdiv($next, 24) * 24 + 23, $last);
             $hours = $this->dirtyHoursWithin($rows, $next, $chunkEnd);
-            $this->conn->transaction(function () use ($userId, $hours, &$rows, $chunkEnd, $built): void {
+            $fence = $this->fence($userId);
+            $this->conn->transaction(function () use ($userId, $hours, &$rows, $chunkEnd, $built, $fence): void {
                 $default = $this->buildDefault($userId);
                 foreach ($hours as [$a, $b]) {
-                    $this->buildHours($userId, $a, $b, $default);
+                    $this->buildHours($userId, $a, $b, $default, $fence);
                 }
                 $day = intdiv($chunkEnd, 24);
                 if ($hours !== [] && ($day + 1) * 24 <= $built) {
@@ -372,7 +411,6 @@ final class AttributionRollup
      */
     public function advance(int $userId, int $deadline): int
     {
-        $sealed = intdiv(($this->clock)() - self::SEAL_SECONDS, 3600);
         $count = 0;
         while (($this->clock)() < $deadline) {
             $state = $this->state($userId);
@@ -380,28 +418,22 @@ final class AttributionRollup
                 return $count;
             }
             $built = $state['built'];
+            $fence = $this->fence($userId);
+            $sealed = intdiv($fence - self::SEAL_SECONDS, 3600);
             if ($built >= $sealed) {
                 break;
             }
             $next = $this->nextActiveHour($userId, $built);
-            $this->conn->transaction(function () use ($userId, $built, $next, $sealed, &$count): void {
-                // The frontier is re-read under a lock: a second builder
-                // (there is none while the worker lock is held) could not
-                // move it twice.
-                $stmt = $this->conn->prepareWrite(
-                    'SELECT built_through_hour FROM 202_attribution_rollup_state WHERE user_id = ? FOR UPDATE'
-                );
-                $this->conn->bind($stmt, 'i', [$userId]);
-                $row = $this->conn->fetchOne($stmt);
-                if ($row === null || (int) $row['built_through_hour'] !== $built) {
-                    return;
-                }
+            $this->conn->transaction(function () use ($userId, $built, $next, $sealed, $fence, &$count): void {
+                // The state row is not locked until the frontier moves, at
+                // the end: a redirect waiting on its shared lock (fence())
+                // waits for the commit, not for the build.
                 $firstDay = intdiv($built, 24);
                 if ($next === null || $next >= $sealed) {
                     $newBuilt = $sealed;
                 } else {
                     $newBuilt = min($sealed, intdiv($next, 24) * 24 + 24);
-                    $this->buildHours($userId, $next, $newBuilt - 1, $this->buildDefault($userId));
+                    $this->buildHours($userId, $next, $newBuilt - 1, $this->buildDefault($userId), $fence);
                     $count += $newBuilt - $next;
                 }
                 // Every day the frontier moved past gets its day rows. Only
@@ -414,11 +446,15 @@ final class AttributionRollup
                 foreach ($days as $day) {
                     $this->buildDay($userId, $day);
                 }
+                // Moved only from where this build read it: a second builder
+                // (there is none while the worker lock is held) rolls back.
                 $upd = $this->conn->prepareWrite(
-                    'UPDATE 202_attribution_rollup_state SET built_through_hour = ?, updated_at = ? WHERE user_id = ?'
+                    'UPDATE 202_attribution_rollup_state SET built_through_hour = ?, updated_at = ? WHERE user_id = ? AND built_through_hour = ?'
                 );
-                $this->conn->bind($upd, 'iii', [$newBuilt, ($this->clock)(), $userId]);
-                $this->conn->executeUpdate($upd);
+                $this->conn->bind($upd, 'iiii', [$newBuilt, ($this->clock)(), $userId, $built]);
+                if ($this->conn->executeUpdate($upd) !== 1) {
+                    throw new RollupOutOfSync('account ' . $userId . '\'s rollup frontier moved during its build');
+                }
             });
             if ($next === null || $next >= $sealed) {
                 break;
@@ -432,9 +468,9 @@ final class AttributionRollup
      * Re-sum hours [$hourFrom, $hourTo] of an account: every part, every
      * dimension, every model and the effective rows. Runs inside the
      * caller's transaction, after the caller has read the dirty rows it
-     * will consume.
+     * will consume, begun after fence() answered $fencedAt.
      */
-    public function buildHours(int $userId, int $hourFrom, int $hourTo, ?int $defaultModelId): void
+    public function buildHours(int $userId, int $hourFrom, int $hourTo, ?int $defaultModelId, int $fencedAt): void
     {
         $del = $this->conn->prepareWrite(
             'DELETE FROM 202_attribution_rollup WHERE user_id = ? AND grain = ? AND bucket BETWEEN ? AND ?'
@@ -449,10 +485,21 @@ final class AttributionRollup
         $this->conn->bind($stmt, 'i', [$userId]);
         $modelIds = array_map(static fn (array $r): int => (int) $r['model_id'], $this->conn->fetchAll($stmt));
 
-        // A click is summed at its latest visit, as AttributionReports reads
-        // it: a re-click moves it out of the hour of its earlier rows, which
-        // the re-click's mark (RollupDirty::click()) sends back to exact.
-        $latest = LatestVisit::isLatest('c');
+        // A click is summed at its latest visit, one row of it
+        // (LatestVisit::rowEach()), as AttributionReports reads it: a
+        // re-click moves it out of the hour of its earlier rows, which the
+        // re-click's mark (RollupDirty::click()) sends back to exact.
+        $creditedClicks = LatestVisit::rowEach(
+            'v.click_id IN (SELECT x.click_id FROM 202_attribution_credits x WHERE x.model_id IN ('
+            . self::intList(array_merge($modelIds, $defaultModelId !== null ? [$defaultModelId] : [0]))
+            . ") AND x.conv_time BETWEEN $from AND $to)"
+        );
+        $ownClicks = LatestVisit::rowEachSecond("v.user_id = $userId AND v.click_time BETWEEN $from AND $to");
+        $touchedClicks = LatestVisit::rowEach(
+            'v.click_id IN (SELECT xj.click_id FROM 202_attribution_journey_meta xm'
+            . ' JOIN 202_attribution_journeys xj ON xj.conv_id = xm.conv_id'
+            . " WHERE xm.user_id = $userId AND xm.conv_time BETWEEN $from AND $to)"
+        );
         $rows = [];
         foreach (self::DIMENSION_CODES as $dimension => $code) {
             [$key, $joins] = self::keySql($dimension, 'cr.conv_time');
@@ -462,9 +509,9 @@ final class AttributionRollup
                     "SELECT cr.model_id AS m, cr.conv_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k,
                             COUNT(*) AS n, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
                      FROM 202_attribution_credits cr
-                     JOIN 202_clicks c ON c.click_id = cr.click_id
+                     JOIN $creditedClicks c ON c.click_id = cr.click_id
                      $joins
-                     WHERE cr.model_id IN ($in) AND cr.conv_time >= ? AND cr.conv_time <= ? AND {$latest}
+                     WHERE cr.model_id IN ($in) AND cr.conv_time >= ? AND cr.conv_time <= ?
                      GROUP BY m, b, k"
                 );
                 $this->conn->bind($stmt, 'ii', [$from, $to]);
@@ -478,9 +525,9 @@ final class AttributionRollup
                     "SELECT cr.conv_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k,
                             COUNT(*) AS n, SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue
                      FROM $source
-                     JOIN 202_clicks c ON c.click_id = cr.click_id
+                     JOIN $creditedClicks c ON c.click_id = cr.click_id
                      $joins
-                     WHERE $where AND {$latest}
+                     WHERE $where
                      GROUP BY b, k"
                 );
                 foreach ($this->conn->fetchAll($stmt) as $r) {
@@ -492,9 +539,9 @@ final class AttributionRollup
             $stmt = $this->conn->prepareWrite(
                 "SELECT c.click_time DIV 3600 AS b, MIN(($key) IS NULL) AS kn, COALESCE($key, 0) AS k,
                         COUNT(*) AS n, SUM(c.click_cpc) AS cost
-                 FROM 202_clicks c
+                 FROM $ownClicks c
                  $joins
-                 WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ? AND c.click_bot = 0 AND {$latest}
+                 WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ? AND c.click_bot = 0
                  GROUP BY b, k"
             );
             $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
@@ -508,9 +555,9 @@ final class AttributionRollup
                         COUNT(DISTINCT j.conv_id) AS n
                  FROM 202_attribution_journey_meta jm
                  JOIN 202_attribution_journeys j ON j.conv_id = jm.conv_id AND j.position + 1 < jm.touches
-                 JOIN 202_clicks c ON c.click_id = j.click_id
+                 JOIN $touchedClicks c ON c.click_id = j.click_id
                  $joins
-                 WHERE jm.user_id = ? AND jm.conv_time >= ? AND jm.conv_time <= ? AND {$latest}
+                 WHERE jm.user_id = ? AND jm.conv_time >= ? AND jm.conv_time <= ?
                  GROUP BY b, k"
             );
             $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
@@ -565,9 +612,12 @@ final class AttributionRollup
         // left dirty, so reports compute it exactly until that click is
         // old: the redirects that rewrite a young click do not mark it
         // (RollupDirty::HOT_PATH_SECONDS), which is only sound if no clean
-        // hour holds one. The credits are read as well as the journeys: a
-        // journey that lost a position still credits its click.
-        $young = ($this->clock)() - self::SEAL_SECONDS;
+        // hour holds one. Young is by the fence's clock: a redirect this
+        // snapshot does not see took the fence after it (fence()), so its
+        // click is younger than HOT_PATH_SECONDS then. The credits are read
+        // as well as the journeys: a journey that lost a position still
+        // credits its click.
+        $young = $fencedAt - self::SEAL_SECONDS;
         $stmt = $this->conn->prepareWrite(
             'SELECT DISTINCT jm.conv_time DIV 3600 AS h
              FROM 202_attribution_journey_meta jm
@@ -908,6 +958,40 @@ final class AttributionRollup
         $ids = array_values(array_unique(array_map('intval', $ids)));
 
         return $ids === [] ? 'NULL' : implode(',', $ids);
+    }
+
+    /**
+     * The account's fence, taken before each build transaction begins: an
+     * exclusive lock on its state row, held only while the clock is read,
+     * and the time read. A redirect that rewrites a young click without a
+     * mark takes the same row's shared lock before it decides
+     * (RollupDirty::rewriteNeedsMark()), so it either committed before the
+     * fence (and the build's snapshot, taken after, holds its change) or
+     * decided after it, at a time no earlier than the one returned: its
+     * click is then younger than HOT_PATH_SECONDS at the fence, and
+     * buildHours() leaves every hour holding it dirty and advance() sums
+     * none of its own hours, however long its transaction stays open
+     * (documentation/invariants/rollup.md, ROLLUP-09).
+     *
+     * A lock wait (run() waits a second) is RollupFenceBusy, and the next
+     * run tries again.
+     */
+    private function fence(int $userId): int
+    {
+        try {
+            return $this->conn->transaction(function () use ($userId): int {
+                $stmt = $this->conn->prepareWrite('SELECT user_id FROM 202_attribution_rollup_state WHERE user_id = ? FOR UPDATE');
+                $this->conn->bind($stmt, 'i', [$userId]);
+                $this->conn->fetchOne($stmt);
+
+                return ($this->clock)();
+            });
+        } catch (\Throwable $e) {
+            if (Connection::isMysqlError($e, 1205, 'Lock wait timeout')) {
+                throw new RollupFenceBusy('account ' . $userId . '\'s rollup fence is held by a redirect', 0, $e);
+            }
+            throw $e;
+        }
     }
 
     /** @return array{built: int, default: int|null}|null */

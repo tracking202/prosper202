@@ -18,11 +18,10 @@ use Prosper202\Database\Connection;
  * has a row at rewrites that row rather than adding one
  * (MysqlClickRepository::writeVisitRows()), so such pairs are rows written
  * before it. Of those, the one on the route the click holds now
- * (202_clicks_rotator, written with the latest visit) is taken first, which
- * tells them apart only while their routes differ: two visits on one route,
- * or any after an exit (MysqlClickRepository::recordExit() writes the exit's
- * route on every row of the click), are read in whatever order the database
- * gives.
+ * (202_clicks_rotator, written with the latest visit) is taken first; after
+ * that the row is chosen by its own values (TIE_BREAK), so every read
+ * names the same row: two rows that tie on all of them are the same visit
+ * to every reader.
  */
 final class LatestVisit
 {
@@ -33,10 +32,64 @@ final class LatestVisit
      */
     public static function orderBy(string $clicks, string $route): string
     {
+        return self::byTime($clicks) . ', ' . self::tieBreak($clicks, $route);
+    }
+
+    /**
+     * The 202_clicks columns that order two rows of one second after their
+     * route: every column but the click and its time, so the row chosen is
+     * the same whichever order the server reads them in.
+     */
+    private const TIE_BREAK = ['aff_campaign_id', 'ppc_account_id', 'landing_page_id', 'click_cpc', 'click_payout',
+        'click_lead', 'click_filtered', 'click_bot', 'click_alp', 'rotator_id', 'rule_id', 'user_id'];
+
+    /** Two rows of one click in one second, the one orderBy() puts first first. */
+    private static function tieBreak(string $clicks, string $route): string
+    {
+        self::alias($clicks);
         self::alias($route);
 
-        return self::byTime($clicks) . ','
-            . " ({$clicks}.rotator_id = {$route}.rotator_id AND {$clicks}.rule_id = {$route}.rule_redirect_id) DESC";
+        return "({$clicks}.rotator_id = {$route}.rotator_id AND {$clicks}.rule_id = {$route}.rule_redirect_id) DESC, "
+            . implode(', ', array_map(static fn (string $c): string => "{$clicks}.{$c}", self::TIE_BREAK));
+    }
+
+    /**
+     * One 202_clicks row per click: the row of() reads, its latest visit
+     * and, of two rows in that second (written before 1.9.79), the one
+     * orderBy() puts first. A derived table, to stand where a statement that
+     * sums many clicks read `202_clicks` with isLatest(): there each row of
+     * the second was latest, so a credit on such a click was summed once a
+     * row, and a breakdown summed more than its totals.
+     *
+     * $where selects the clicks, over the alias `v`: it must hold for every
+     * row of a click or for none (the click's id, its account), so it cannot
+     * change which row is chosen. A condition on the chosen row (its time,
+     * click_bot) goes outside. A statement that selects by time reads
+     * rowEachSecond().
+     */
+    public static function rowEach(string $where): string
+    {
+        return self::ranked($where, 'v.click_id');
+    }
+
+    /**
+     * One 202_clicks row per click and second, for a statement that selects
+     * the rows by their time (a range of whole seconds may go in $where):
+     * rowEach(), except that a click with no record of its latest visit (a
+     * re-click the 1.9.79 backfill has not reached, or stepped over) counts
+     * at each second it has a row, as isLatest() reads it.
+     */
+    public static function rowEachSecond(string $where): string
+    {
+        return self::ranked($where, 'v.click_id, v.click_time');
+    }
+
+    private static function ranked(string $where, string $partition): string
+    {
+        return '(SELECT vc.* FROM (SELECT v.*, ROW_NUMBER() OVER (PARTITION BY ' . $partition
+            . ' ORDER BY v.click_time DESC, ' . self::tieBreak('v', 'vr') . ') AS visit_rank'
+            . ' FROM 202_clicks AS v LEFT JOIN 202_clicks_rotator AS vr ON vr.click_id = v.click_id'
+            . ' WHERE (' . $where . ') AND ' . self::isLatest('v') . ') AS vc WHERE vc.visit_rank = 1)';
     }
 
     /**
@@ -56,9 +109,9 @@ final class LatestVisit
      * visit, for a statement that reads many clicks' rows (a report, a
      * rollup): no visit of the click is later, as 202_click_latest_visits
      * records it. A click then counts once, under its latest visit, except
-     * that two rows in one second (written before 1.9.79) are both latest:
-     * the table has no per-visit key to tell them apart. A rollup keyed by
-     * click and time folds them into one row.
+     * that two rows in one second (written before 1.9.79) are both latest.
+     * A statement that sums reads rowEach(), which keeps one of them; a
+     * rollup keyed by click and time folds them into one row.
      *
      * The record is read by its primary key. A probe of 202_clicks itself
      * reads its click_id index in every partition (installs partition it by

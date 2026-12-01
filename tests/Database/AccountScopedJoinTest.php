@@ -78,6 +78,9 @@ final class AccountScopedJoinTest extends TestCase
     private const SAME_CLICK_CONVERSIONS = 'conversions of one click (`x.click_id = row.click_id`, or a reversal of the row): a conversion is recorded only on its own account\'s click (MysqlConversionRepository::recordLocked() locks `click_id = ? AND user_id = ?`), so every row of a click is that click\'s account\'s';
     private const GROUPED_REVERSALS = 'CountedAmount::reversalsJoin(): the reversals are grouped by (user_id, reverses_conv_id) and joined on both, `r.reverses_conv_id = row.conv_id AND r.user_id = row.user_id`, so a reversal counts only against its own account\'s sale';
     private const JOURNEY_TOUCH = 'a credit\'s or journey\'s click: every touch is the conversion\'s own click (recorded only on the account\'s own click) or one JourneyBuilder read from the account\'s own visitor rows (`cv.user_id = ?`), and credits are computed only from journeys';
+    private const ONE_ROW_EACH = 'one row of each click a credit or journey names (LatestVisit::rowEach()), joined by the click as the 202_clicks join it replaced: ' . self::JOURNEY_TOUCH;
+    private const ONE_ROW_EACH_SUBQUERY = 'the clicks LatestVisit::rowEach() reads: those the account\'s own credits (`xm.user_id = $userId` on their model) or own journeys (`xm.user_id = $userId`) name; the join on the click is the JOURNEY_TOUCH one';
+    private const ONE_ROW_EACH_WHERE = 'LatestVisit::rowEach()\'s derived table: $where is the caller\'s (an account\'s credits, journeys or clicks), each caller listed under its own file';
     private const VISITOR_CLICK = 'the click of the account\'s own visitor row (`cv.user_id = ?`): 202_clicks_visitor is keyed by click_id and written for the click with the click\'s owner (IdentityGraph::attachClick())';
     private const CREDIT_CONVERSION = 'the conversion a credit belongs to; the WHERE returned beside this join (creditSource(), effectiveSource()) is `cl.user_id = ?`';
     private const MODEL_OVERRIDE = 'read only for attribution_model_id, which picks a model only through `om.user_id = cl.user_id` (or `om.user_id = %d`): a campaign names only its own account\'s models (CampaignsController::attributionModelLink(), aff_campaigns.php), so another account\'s campaign selects none; kept the same in AttributionReports::creditSource(), AttributionRollup::effectiveSource() and CURRENT_OVERRIDES_SQL, which RollupMatchesFullComputationTest holds equal';
@@ -198,24 +201,26 @@ final class AccountScopedJoinTest extends TestCase
                 . 'reuse and cleanup',
         ],
         '202-config/Attribution/AttributionReports.php' => [
-            'no user_id tie | 202_clicks | c.click_id = cr.click_id {$joins}' => self::JOURNEY_TOUCH,
+            'table built at runtime | $clicks | FROM {$source} JOIN {$clicks} c ON c.click_id = cr.click_id {$joins}' => self::ONE_ROW_EACH,
+            'table built at runtime | $clicks | . touches JOIN {$clicks} c ON c.click_id = j.click_id {$joins}' => self::ONE_ROW_EACH,
+            'table built at runtime | self::creditedClicks($userId, true, "BETWEEN $from AND $to") | JOIN {self::creditedClicks($userId, true, "BETWEEN $from AND $to")} c ON c.click_id = cr.click_id' => self::ONE_ROW_EACH,
+            'table built at runtime | $clicks | j LEFT JOIN {$clicks} c ON c.click_id = j.click_id LEFT' => self::ONE_ROW_EACH,
+            'table built at runtime | $clicks | FROM {$source} JOIN {$clicks} c ON c.click_id = cr.click_id {$joins} #2' => self::ONE_ROW_EACH,
+            'table built at runtime | self::touchedClicks($u, false, \'\', $plan[\'exact\']) | . touches JOIN {self::touchedClicks($u, false, \'\', $plan[\'exact\'])} c ON c.click_id = j.click_id {$joins}' => self::ONE_ROW_EACH,
+            'condition built at runtime | 202_attribution_models | xm.model_id = x.model_id AND xm.user_id = {$userId} {($byClick ? \'\' : \' WHERE \'.($ranges !== null ? self::rangesSql(\'x.conv_time\', $ranges) : "x.conv_time $between"))}' => self::ONE_ROW_EACH_SUBQUERY,
+            'condition built at runtime | 202_attribution_journey_meta | xm.user_id = {$userId} {($byClick ? \'\' : \' AND \'.($ranges !== null ? self::rangesSql(\'xm.conv_time\', $ranges) : "xm.conv_time $between"))}' => self::ONE_ROW_EACH_SUBQUERY,
             'no user_id tie | 202_conversion_logs | cl.conv_id = cr.conv_id' => self::CREDIT_CONVERSION,
             'no user_id tie | 202_aff_campaigns | oc.aff_campaign_id = cl.campaign_id' => self::MODEL_OVERRIDE,
-            'no user_id tie | 202_clicks | c.click_id = j.click_id {$joins}' => self::JOURNEY_TOUCH,
-            'no user_id tie | 202_clicks | c.click_id = cr.click_id' => self::JOURNEY_TOUCH,
-            'no user_id tie | 202_clicks | c.click_id = j.click_id' => self::JOURNEY_TOUCH,
             'condition built at runtime | 202_attribution_rollup_state | s.user_id = {$u} AND s.built_through_hour > {(int) $plan[\'maxHour\']} {($effective ? \' AND s.default_model_id = \'.(int) $plan[\'default\'] : \'\')}' => self::ROLLUP_GUARD,
             'condition built at runtime | 202_attribution_rollup_dirty | d.user_id = {$u} AND ( {implode(\' OR \', array_map(static fn (array $r): string => \'(d.hour_from <= \'.(int) $r[1].\' AND d.hour_to >= \'.(int) $r[0].\')\', $plan[\'runs\']))} )' => self::ROLLUP_GUARD,
             'subquery table built at runtime | {$table} | . {{$name}} FROM {{$table}} dn WHERE dn.{{$id}} = g.k {($owned ? \' AND dn.user_id = \'.$userId : \'\')}' => self::RUNTIME_CHECKED,
             'no table after JOIN | ? | no name join' => self::NOT_SQL,
-            'no user_id tie | 202_clicks | c.click_id = cr.click_id {$joins} #2' => self::JOURNEY_TOUCH,
-            'no user_id tie | 202_clicks | c.click_id = j.click_id {$joins} #2' => self::JOURNEY_TOUCH,
         ],
         '202-config/Attribution/AttributionRollup.php' => [
+            'table built at runtime | $creditedClicks | 202_attribution_credits cr JOIN {$creditedClicks} c ON c.click_id = cr.click_id {$joins}' => self::ONE_ROW_EACH,
+            'table built at runtime | $creditedClicks | FROM {$source} JOIN {$creditedClicks} c ON c.click_id = cr.click_id {$joins}' => self::ONE_ROW_EACH,
+            'table built at runtime | $touchedClicks | . touches JOIN {$touchedClicks} c ON c.click_id = j.click_id {$joins}' => self::ONE_ROW_EACH,
             'no user_id tie | 202_clicks | c.click_id = cr.click_id' => self::JOURNEY_TOUCH,
-            'no user_id tie | 202_clicks | c.click_id = cr.click_id {$joins}' => self::JOURNEY_TOUCH,
-            'no user_id tie | 202_clicks | c.click_id = cr.click_id {$joins} #2' => self::JOURNEY_TOUCH,
-            'no user_id tie | 202_clicks | c.click_id = j.click_id {$joins}' => self::JOURNEY_TOUCH,
             'no user_id tie | 202_clicks | c.click_id = j.click_id' => self::JOURNEY_TOUCH,
             'no user_id tie | 202_conversion_logs | cl.conv_id = cr.conv_id' => self::CREDIT_CONVERSION,
             'no user_id tie | 202_aff_campaigns | oc.aff_campaign_id = cl.campaign_id' => self::MODEL_OVERRIDE,
@@ -234,6 +239,7 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_clicks | fv.click_id = {{$clickId}}' => self::FIRST_VISIT,
         ],
         '202-config/Click/LatestVisit.php' => [
+            'condition built at runtime | 202_clicks | ( {$where} ) AND {self::isLatest(\'v\')}' => self::ONE_ROW_EACH_WHERE,
             'condition built at runtime | 202_clicks | lv.click_id = {{$clickId}}'
                 . ' {self::orderBy(\'lv\', \'lvr\')}' => self::LATEST_VISIT,
             'no user_id tie | 202_clicks | lead_visit.click_id = {$clicks}.click_id AND lead_visit.user_id ='

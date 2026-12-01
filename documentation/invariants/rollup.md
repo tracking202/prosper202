@@ -30,15 +30,15 @@ replays it.
 | ROLLUP-06 | For 0 ≤ a < 1e11 and 0 ≤ b ≤ 1e8: `mulDivFloor(a, b, 1e8)` is `floor(a·b/1e8)`, with `$roundHalfUp` `floor((a·b + 5e7)/1e8)`, and no intermediate exceeds `PHP_INT_MAX`. | `CreditCalculator.php:230` | `PROVED-MODEL` (z3, linear integer arithmetic over the two products the code forms). Tied to the code: a differential test runs the function against a reference that splits the other operand, 5,000 cases a run. | `tests/proofs/rollup/muldiv_floor.py`; `CreditCalculatorPropertyTest::testMulDivFloorAgreesWithASecondDecomposition` |
 | ROLLUP-07 | Under time decay, for journeys of 2..25 touches ordered oldest first within 30 days and the six half-lives listed in the test: a touch never has fewer credit units than the touch before it. | `CreditCalculator.php:100` | `TESTED`: 1,000 cases a run. | `CreditCalculatorPropertyTest::testTimeDecayNeverCreditsAnOlderTouchMore` |
 | ROLLUP-08 | For any 1..25 non-negative weights and any amount in ±99,999,999,999: `apportion()` returns non-negative units summing to 1e8, and `split()` returns parts summing to the amount, none against its sign, and 0 for a touch with 0 credit. | `CreditCalculator.php:145`, `:191` | `TESTED`: 3,000 cases a run. | `CreditCalculatorPropertyTest::testSplitHandsOutExactlyTheAmount` |
-| ROLLUP-09 | For all times t (a click's oldest row), now (a redirect's decision), commit and B (a build that read before the commit): if the redirect did not mark (`t ≥ now − HOT_PATH_SECONDS`) and `commit − now < SEAL_SECONDS − HOT_PATH_SECONDS`, then at B the click's own hour is not summed and a conversion hour holding the click is left dirty. | `202-config/Report/RollupDirty.php:39` (`hotPathRewriteNeedsMark()`); `202-config/Attribution/AttributionRollup.php:373` (`advance()`), `:570` (the young rule) | `PROVED-MODEL` (z3). Not tied to the code beyond the two constants, which the script reads from the PHP sources. Premises not proved: the commit bound, one clock for web servers and worker, no older row of the click. With `commit − now` exactly 3600 the second claim fails by one second (t = 0, now = 3600, B = 7200), which the script prints. | `tests/proofs/rollup/hot_path_seal.py` |
+| ROLLUP-09 | For every click oldest row t, every redirect that rewrites it without a mark (its decision `now`, read after it took the shared lock on its account's `202_attribution_rollup_state` row, with `t > now − HOT_PATH_SECONDS`), every commit time however late, and every build (fence clock F read while it held that row's exclusive lock, snapshot after the fence): a build whose snapshot does not hold the rewrite sums none of the click's own hours and leaves every conversion hour holding the click dirty. | `202-config/Report/RollupDirty.php` (`rewriteNeedsMark()`, `hotPathRewriteNeedsMark()`); `202-config/Attribution/AttributionRollup.php` (`fence()`, `advance()`, `rebuildRows()`, the young rule in `buildHours()`); `202-config/Click/MysqlClickRepository.php` (`recordExitLocked()`, `recordPageValues()`) | `COUNTEREXAMPLE`, fixed. Now `PROVED-MODEL` (z3, no bound on the commit delay), tied to the code by an integration test of both lock orders and a unit test of the bound. Premises not proved: one clock for web servers and worker that does not run back; no older row of the click. | `tests/proofs/rollup/hot_path_seal.py`; `HotPathRewriteAgainstABuildIntegrationTest`; `RollupPlanTest::testAHotPathRewriteMarksAnythingItCannotShowIsYoung`. See "ROLLUP-09" below. |
 | ROLLUP-10 | For every breakdown dimension (all 31): every table its join names is joined by equality on columns that are, alone, a unique key of that table, so one `202_dataengine` row matches at most one row of each. | `api/v3/Controllers/ReportsController.php:73` (`BREAKDOWNS`), `:828` (`dimensionJoin()`) | `PROVED-EXHAUSTIVE` over the 31 dimensions, on the schema the installer makes. An install whose upgrade left other keys is not covered. | `BreakdownRowsAndPagesIntegrationTest::testEveryBreakdownJoinsEachTableOnOneOfItsUniqueKeys` |
 | ROLLUP-11 | For every account, dimension, sort column, direction and page size 1..6: the pages read by `offset` until `truncated` is false are the unpaged list in the same order, each group id once. | `ReportsController.php:620` (`ORDER BY <metric>, <id>`) | `TESTED`: 60 requests a run over fixed rows with ties in every metric. Argument beside it: the order's last key is the group's id, which ROLLUP-10 makes unique per group. | `BreakdownRowsAndPagesIntegrationTest::testPagesOfAnySizeWalkEveryGroupOnceAndCountTheAccountsClicks` |
 | ROLLUP-12 | For the same requests: each group's `total_clicks` is the clicks of the account's rows whose dimension value is a lookup row the account may read (its own, for an account-owned dimension), counted independently in PHP; rows naming the other account's campaign or source, NULL or 0 are in no group; and the groups' clicks never exceed the summary's. | `ReportsController.php:199` (`ACCOUNT_DIMENSIONS`), `:1364` (`filtered()`) | `TESTED`: the same 60 requests, two accounts, four dimensions. | same test |
 | ROLLUP-13 | For two id filters given in either order: the breakdown is identical, and equals the count made in PHP. | `api/v3/Support/ReportFilter.php:283` (`apply()`), which appends conditions and binds in one fixed order | `TESTED`: 60 requests a run. | `BreakdownRowsAndPagesIntegrationTest::testFiltersAnswerTheSameInEitherOrder` |
 | ROLLUP-14 | For every range `[from, to]` whose ends are each on an hour, one second after or one second before, over fifty hours holding two UTC midnights, a built frontier and three marks (11,325 ranges): the plan's day rows, hour rows and exact second ranges tile the range, each second once; the hours read from the rollup are exactly the hours wholly inside the range, below the frontier and unmarked; and another account's mark changes nothing. | `202-config/Attribution/AttributionReports.php:1049` (`rollupPlan()`), `:1443` (`subtract()`) | `PROVED-EXHAUSTIVE` for those ranges and that state. The day dimension is not in the domain. | `RollupPlanCoversTheRangeIntegrationTest::testEveryRangeIsCutIntoDaysHoursAndExactSecondsWithNoOverlapAndNoGap` |
 | ROLLUP-15 | For every non-empty set of eight consecutive hours (255 sets), given unsorted with a repeat: `RollupDirty::hourRuns()` writes marks whose hours are exactly the set, as runs that neither overlap nor touch, and answers the number of marks written. | `202-config/Report/RollupDirty.php:77` | `PROVED-EXHAUSTIVE` for the 255 sets. | `RollupPlanCoversTheRangeIntegrationTest::testHourRunsMarksExactlyTheHoursGivenForEverySetOfEight` |
-| ROLLUP-16 | A cost change with its mark, committed by another connection at any point where a rebuild reads its clock (before the marks are read, between marks and data, inside the transaction after the sums): when the rebuild ends the hour's summed cost is the new cost or the hour is still marked, and the next rebuild sums the new cost and leaves no mark. | `AttributionRollup.php:281` (`rebuildDirty()`), `:328`, `:1044` (`consume()`) | `TESTED`: every clock-read point of one rebuild, which is not every interleaving of the two connections. | `tests/Attribution/RollupRebuildLeavesLaterMarksIntegrationTest.php` |
-| ROLLUP-17 | For every conversion and model: the credit a breakdown by a click dimension sums for it equals the credit the totals sum for it. | `AttributionRollup.php:465` (the credit part joins `202_clicks` on `click_id` with `LatestVisit::isLatest()`), and the same join in `AttributionReports` | `COUNTEREXAMPLE`, not fixed; the limit is written down in `LatestVisit.php` and `ReClickBackfill.php`. See "ROLLUP-17" below. | the snippet below |
+| ROLLUP-16 | A cost change with its mark, committed by another connection at any point of a rebuild: when the rebuild ends the hour's summed cost is the committed cost or the hour is still marked, and the next rebuild sums the committed cost and leaves no mark. | `AttributionRollup.php` (`rebuildDirty()`, `rebuildRows()`, `consume()`) | `PROVED-EXHAUSTIVE` over every interleaving of the two connections' statements (the rebuild of one dirty hour, the writer's UPDATE, mark and COMMIT), with lock waits as steps, run against the real code on MariaDB 10.11: 364 schedules, none met a lock. Reductions, each a statement that commutes with every statement of the other connection: a plain read of the rebuild's transaction after its first (it reads that snapshot and takes no lock); the rebuild's writes to `202_attribution_rollup` and its fence on the state row (the writer neither reads nor locks them); the writer's UPDATE of the click (the rebuild reads clicks only plainly). Checked by planting a `consume()` that deletes marks it did not read: the explorer fails. Not in the domain: two rebuilds at once (the worker lock), MySQL 8 (the explorer needs a lock wait of 0). | `RollupRebuildLeavesLaterMarksIntegrationTest::testEveryScheduleOfTheTwoConnections` (`tests/Support/RollupSchedules.php`); `::testACostChangedAtAnyPointOfTheRebuildIsSummedOrStillMarked` (each clock read). |
+| ROLLUP-17 | For every conversion, model and cohort, and every click dimension: the credit and revenue a breakdown sums over its rows equal its totals, for credits whose click has a row (a credit whose click was deleted stays in the totals only, by `ClickRetention`'s design); and every dimension counts the same clicks and cost, one row a click's latest second, the row `LatestVisit::orderBy()` puts first. Rollup and full computation agree. | `202-config/Click/LatestVisit.php` (`rowEach()`, `rowEachSecond()`); every sum in `AttributionRollup::buildHours()` and `AttributionReports` | `COUNTEREXAMPLE`, fixed. Now `TESTED`: 30 generated sequences a run (visits in shared seconds with different campaigns, sources, costs and bots, with and without a latest-visit record; one- and two-touch conversions under two models; rollup builds between), each checked over 11 dimensions × 2 models × 2 cohorts × rollup on and off. Fails on the old code (`credit: campaign … 200000000 is identical to 100000000`). | `BreakdownsSumToTheirTotalsIntegrationTest`; `ClickSumsReadOneRowEachTest` (structural). See "ROLLUP-17" below. |
 | ROLLUP-18 | The attribution rollup answers every breakdown and the journey metrics as the full computation does, across retraction, replacement, reversal, revival, model and override changes, a rewritten click, a CPC update and click deletion. | `AttributionReports.php` (every `rolled*()` read) | `ALREADY-HELD` | `RollupMatchesFullComputationTest` (fixed seeds) |
 | ROLLUP-19 | `subtract()` of closed integer ranges is the set difference, merged and sorted. | `AttributionReports.php:1443` | `ALREADY-HELD` | `RollupPlanTest::testSubtractAgreesWithABruteForceSetDifference` (500 cases, fixed seed) |
 | ROLLUP-20 | Processing a conversion twice writes the same journey and credit rows, and an outbox row queued again while it was processed stays queued. | `202-config/Attribution/AttributionWorker.php` | `ALREADY-HELD` | `AttributionWorkerIntegrationTest::testProcessingTwiceWritesTheSameRows`, `::testARowRequeuedWhileItWasProcessedStaysQueued` |
@@ -85,53 +85,112 @@ list names the pass's two writes; the key of one changed with its WHERE. `SubidB
 single-pass proof: one cron run at a time (`Prosper202\Cron\CronLock`); the
 model also holds for two passes at a time at its bound.
 
-## ROLLUP-17: a credit on a click with two latest rows is summed twice
+## ROLLUP-09: an unmarked rewrite committed after a build
 
-Input: one conversion, one last-touch credit of 1 and 10.00000 on a click
-that has two `202_clicks` rows in its latest second. Run against a scratch
-database (`P202_TEST_DB_*` set), as an unprivileged user:
+The redirect skipped its mark for a click under an hour old, and a build
+left an hour clean unless it held a click younger than two hours by the
+build's clock. Sound only if the redirect's transaction commits within an
+hour of its decision, and nothing enforces that: PHP's
+`max_execution_time` counts CPU time on Linux, not time spent waiting on
+the database or stopped; `innodb_lock_wait_timeout` bounds one wait, not a
+transaction; `wait_timeout` (eight hours by default) bounds idle time. And
+at exactly one hour the rule failed by a second (`hotPathRewriteNeedsMark()`
+did not mark a click exactly `HOT_PATH_SECONDS` old, which its comment said
+it would).
 
-```php
-<?php
-require 'vendor/autoload.php';
-use Prosper202\Attribution\AttributionRollup;
-use Prosper202\Database\Connection;
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-$db = mysqli_connect(getenv('P202_TEST_DB_HOST'), getenv('P202_TEST_DB_USER'), getenv('P202_TEST_DB_PASS'), getenv('P202_TEST_DB_NAME'), (int) getenv('P202_TEST_DB_PORT'));
-$u = 990991; $click = 99099101; $hour = 480000; $t = $hour * 3600 + 9;
-$db->query("INSERT INTO 202_attribution_models SET user_id = $u, model_name = 'm', model_slug = 'm-$u', model_type = 'last_touch', weighting_config = '{}', lookback_days = 30, is_default = 1, created_at = 1, updated_at = 1");
-$model = $db->insert_id;
-foreach ([1, 2] as $visit) {
-    $db->query("INSERT INTO 202_clicks SET click_id = $click, user_id = $u, aff_campaign_id = 7, landing_page_id = 0, ppc_account_id = 0, click_cpc = 0, click_payout = 0, click_time = $t");
-}
-$db->query("INSERT INTO 202_click_latest_visits SET click_id = $click, click_time = $t");
-$db->query("INSERT INTO 202_attribution_credits SET conv_id = 99099, model_id = $model, click_id = $click, position = 0, credit = 1, revenue = 10, conv_time = $t");
-(new AttributionRollup(new Connection($db), fn () => ($hour + 100) * 3600))->buildHours($u, $hour, $hour, null);
-$r = $db->query("SELECT part, dim, n, credit, revenue FROM 202_attribution_rollup WHERE user_id = $u AND model_id = $model AND ((part = 1 AND dim = 1) OR part = 4)");
-foreach ($r->fetch_all(MYSQLI_ASSOC) as $row) { echo json_encode($row), "\n"; }
-```
+Executed on the old code (the integration test's first case, with the
+decision made as the old code made it): a redirect decided at a young
+click and held its transaction open; the worker built nine hours later,
+summed the conversion hour with the old campaign and left it clean; after
+the redirect committed, the next run kept the old campaign
+(`9 => 1.00000000` expected, `1 => 1.00000000` read). Impact: a wrong
+attribution number for good. Reachable only through a redirect
+transaction open more than an hour.
 
-Output (part 1 is the credits by campaign, part 4 the totals):
+Fixed: the decision is made under a shared lock on the account's state row
+(`RollupDirty::rewriteNeedsMark()`), and each build first takes that row's
+exclusive lock in a transaction of its own, reads its clock F, and commits
+(`AttributionRollup::fence()`), before the transaction that reads and sums.
+A redirect either committed before the fence (the snapshot holds it) or
+decided after it, so its click is younger than `HOT_PATH_SECONDS` at F, and
+the build leaves every hour holding it dirty (young is now by F) and sums
+none of its own hours (sealed is by F). `advance()` no longer locks the
+state row at the start of its transaction: it moves the frontier with an
+UPDATE that names the frontier it read, so a redirect waits for a commit,
+never a build. The rollup's run waits a second for a lock at most (a
+waiting exclusive lock queues the redirects behind it) and defers the
+account. A click exactly an hour old is marked.
 
-```
-{"part":"1","dim":"1","n":"2","credit":"2.00000000","revenue":"20.00000"}
-{"part":"4","dim":"0","n":"1","credit":"1.00000000","revenue":"10.00000"}
-```
+## ROLLUP-17: a credit on a click with two latest rows was summed twice
 
-Required: the campaign's credit is 1 and its revenue 10.00000, as the totals
-say. The full computation joins the same way, so the rollup and the full
-computation agree with each other and both differ from the totals.
+`LatestVisit::isLatest()` keeps every row of a click's latest second, and
+two rows in one second (written before 1.9.79) are both latest. Every
+attribution sum joined `202_clicks` with it, so a credit on such a click
+was summed once a row in a breakdown by a click dimension, while the totals,
+which do not join the click, summed it once. Executed on the old code: one
+last-touch credit of 1 and 10.00000 on a click with two rows in its second
+read 2 and 20.00000 under its campaign. The search found the other case on
+the way: a click with no record of its latest visit and rows at two
+seconds (a re-click the backfill has not reached) put a credit under both.
 
-Reachable: only for a click with two rows that are both its latest visit.
-Since 1.9.79 a re-click in a second the click already has a row at rewrites
-that row, so these are rows written before 1.9.79: two visits in one second,
-or a re-clicked click the backfill stepped over or has not reached (it has
-no record, so each visit is latest). Impact: that conversion's credit and
-revenue are doubled in every attribution breakdown by a click dimension
-(money shown to the marketer), while the report's totals are right.
+Fixed: every sum reads `LatestVisit::rowEach()` (one row a click, the row
+`LatestVisit::of()` names) or, where it selects by time (the cost part),
+`rowEachSecond()` (one row a click and second). Ties after the route are
+broken by the row's own values, the same order `orderBy()` now uses, so
+the rollup, the full computation and the single-click reads name the same
+row. The cost part keeps counting a click with no record at each second it
+has a row in range, as before: that is the backfill's domain, and a click
+the backfill stepped over stays so.
 
-Not fixed: the code says these rows are "counted, not folded", because
-nothing tells which of the two rows the visitor made last. Decision for the
-owner: whether a credit's sums should take one row of the click (any one:
-the amount is the credit's, only the dimension value is ambiguous) instead
-of every latest row.
+Existing sums are stale (CLAUDE.md #31) and which hours hold such a click
+cannot be found without reading every click, so the 1.9.81 rung marks every
+built hour of every account (`AttributionRollup::markEveryBuiltHour()`,
+one row per account; a second run adds nothing). Reports compute the marked
+hours exactly until the worker sums them again, a day per transaction.
+
+The same shape outside the attribution reports is listed, not fixed, in
+`ClickSumsReadOneRowEachTest` (LTV engagement, fraud undo, redirector
+breakdown, traffic source owners, ChatGPT campaigns) and in
+`ClickRowCountsTakeTheLatestVisitTest` where `isLatest()` is held in a
+variable (`MysqlLtvRepository::breakdown`, the legacy API report, the
+Android install report). `JourneyBuilder` reads `click_bot` of any latest
+row of a click (`DISTINCT` keeps the touch once); with two rows of one
+second, one a bot, it can take a touch the breakdowns count as a bot. The
+202_dataengine rollup folds the two rows by its key, the last written
+winning, which may be a different row from `rowEach()`'s.
+
+## Merge note: ROLLUP-01 on top of `1.9.81-sm-dataengine-queues`
+
+That branch moves every write of `202_dirty_hours` into
+`Prosper202\DataEngine\DirtyHours`, with the states in `DirtyHourState`
+(Queued `processed = 0`, Taken `processed <> 0`). It holds the same
+protocol as the ROLLUP-01 fix here, so the fix is expressed there as
+follows, and this branch's edits to `DataEngine::processDirtyHours()` and
+`SubidBatch::markDirtyHours()` are dropped in favour of that branch's:
+
+- The take is `DirtyHours::TAKE`, run by `DirtyHours::pass()` before the
+  roll-up of the row: `UPDATE 202_dirty_hours SET processed = 1, deleted = 1
+  WHERE id = ? AND processed = 0` (from-state Queued). A take that changes
+  no row skips the range.
+- The finish is `DirtyHours::FINISH`, after the roll-up: `DELETE FROM
+  202_dirty_hours WHERE id = ? AND processed <> 0` (from-state Taken). A
+  writer's queue in between put the row back to Queued, so the delete finds
+  nothing and the row stays for the next pass: the case this branch's
+  `DirtyHourArmedDuringThePassIntegrationTest` reproduces.
+- Every writer's arm is `DirtyHours::queue()`/`queueRanges()` (the `QUEUE`
+  upsert, `ON DUPLICATE KEY UPDATE processed = 0, deleted = 0`), which
+  takes `ClickRollupSql::queueRetry()`, `RollupRefresh`, `CpcUpdate` and
+  `SubidBatch` (whose `INSERT IGNORE` this branch also replaced).
+- A row whose roll-up failed: there `pass()` puts it back with `REQUEUE`
+  (`SET processed = 0, deleted = 0 WHERE processed <> 0`) when the roll-up
+  throws and at the start of every pass, under `QueueLock`; this branch's
+  read of `processed != 1 OR deleted = 1` goes.
+- Tests: `DirtyHourArmedDuringThePassIntegrationTest` drives
+  `processDirtyHours()` and should pass unchanged there; run it.
+  `DirtyHourWritersArmTheRowTest` reads each writer's own statement text,
+  which there is a call to `DirtyHours`: keep that branch's
+  `QueueStatesHaveOneWriterTest` and drop this one, or point it at
+  `DirtyHours::QUEUE`. The entry for the pass's two writes in
+  `AccountScopedWriteTest` is that branch's.
+- The model `tests/proofs/rollup/dirty_hours_model.py` is of this protocol
+  (take, finish while taken, arm on queue) and holds for that code.

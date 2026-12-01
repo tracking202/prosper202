@@ -322,7 +322,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         if ($offer !== null) {
             // A click old enough to be summed is marked in the rewrite's
             // transaction (AttributionRollup rule 2).
-            if (RollupDirty::hotPathRewriteNeedsMark($firstClickTime)) {
+            if (RollupDirty::rewriteNeedsMark($this->conn, $exit->userId, $firstClickTime)) {
                 RollupDirty::click($this->conn, $exit->userId, $exit->clickId);
             }
             $this->write(
@@ -393,7 +393,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 if ($latest === null || self::intColumn($latest, 'landing_page_id') !== $landingPageId) {
                     return false;
                 }
-                if (RollupDirty::hotPathRewriteNeedsMark($firstClickTime)) {
+                if (RollupDirty::rewriteNeedsMark($this->conn, $userId, $firstClickTime)) {
                     RollupDirty::click($this->conn, $userId, $clickId);
                 }
                 $set = [];
