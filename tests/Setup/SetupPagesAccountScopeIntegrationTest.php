@@ -377,6 +377,31 @@ final class SetupPagesAccountScopeIntegrationTest extends TestCase
         self::q("UPDATE 202_rotators SET name = 'My Rotator' WHERE id = " . self::USER);
     }
 
+    /**
+     * A redirector made on the page gets its public id under the lock every
+     * public id write takes (PublicIdLock, SCHEMA-23): a digit, its id, a
+     * digit, held by no other redirector.
+     */
+    public function testANewRedirectorGetsAFreePublicIdOfThePagesShape(): void
+    {
+        self::q('DELETE FROM 202_public_id_locks WHERE lock_id = 2');
+        self::page('tracking202/setup/rotator.php', [], ['rotator_name' => 'Made on the page', 'token' => 'SESSION']);
+        $found = self::$db->query("SELECT id, public_id FROM 202_rotators WHERE user_id = " . self::USER
+            . " AND name = 'Made on the page'");
+        self::assertInstanceOf(\mysqli_result::class, $found, (string) self::$db->error);
+        $row = $found->fetch_assoc();
+        self::assertIsArray($row, 'the page made the redirector');
+        try {
+            self::assertMatchesRegularExpression('/^[1-9]' . $row['id'] . '[1-9]$/', (string) $row['public_id']);
+            self::assertSame('1', (string) self::$db->query('SELECT COUNT(*) FROM 202_rotators WHERE public_id = '
+                . (int) $row['public_id'])->fetch_row()[0]);
+            self::assertSame('1', (string) self::$db->query('SELECT COUNT(*) FROM 202_public_id_locks WHERE lock_id = 2')
+                ->fetch_row()[0], 'the redirector lock was taken');
+        } finally {
+            self::q('DELETE FROM 202_rotators WHERE id = ' . (int) $row['id']);
+        }
+    }
+
     /** A traffic source's owner and name, as "user_id|name|time". */
     private static function source(int $id): string
     {

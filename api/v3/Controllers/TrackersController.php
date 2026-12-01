@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Controller;
+use Api\V3\ErrorCode;
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\ListQuery;
@@ -13,6 +15,7 @@ use Prosper202\Click\TrackingLinkVariables;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Setup\ChatGptAdsSource;
+use Prosper202\Setup\PublicIdLock;
 use Prosper202\Setup\TrackerPublicId;
 
 class TrackersController extends Controller
@@ -136,14 +139,56 @@ class TrackersController extends Controller
         if (isset($payload['tracker_id_public']) && (int)$payload['tracker_id_public'] > 0) {
             $publicId = (int)$payload['tracker_id_public'];
             $this->assertPublicIdFree($publicId, null);
+            $this->creating = ['public_id' => $publicId, 'sent' => true];
         } else {
             $publicId = $this->guardPublicIdLookup(fn (): int => TrackerPublicId::generate($this->db));
+            $this->creating = ['public_id' => $publicId, 'sent' => false];
         }
 
         return [
             'tracker_id_public' => ['type' => 'i', 'value' => $publicId],
             'tracker_time'      => ['type' => 'i', 'value' => time()],
         ];
+    }
+
+    /** The public id the create in flight writes, and whether the caller sent it. @var array{public_id: int, sent: bool}|null */
+    private ?array $creating = null;
+
+    /**
+     * A write that stores a public id asks again, under PublicIdLock::TRACKER
+     * and in the transaction that writes it, whether another tracker holds
+     * the id: the check in beforeCreate()/beforeUpdate() ran before the lock,
+     * and two creates sending one id both passed it (SCHEMA-23). A sent id
+     * taken since is the 422 the first check gives; a drawn one is a 409,
+     * nothing written, to send again (a new id is drawn).
+     */
+    #[\Override]
+    protected function writeRow(?array $current, array $clean, callable $write): mixed
+    {
+        if ($current === null) {
+            $creating = $this->creating;
+            $this->creating = null;
+            if ($creating === null) {
+                throw new \LogicException('A tracker create reached its write without beforeCreate()');
+            }
+            [$publicId, $trackerId, $sent] = [$creating['public_id'], null, $creating['sent']];
+        } elseif (array_key_exists('tracker_id_public', $clean)) {
+            [$publicId, $trackerId, $sent] = [(int) $clean['tracker_id_public'], (int) $current['tracker_id'], true];
+        } else {
+            return $write();
+        }
+
+        return PublicIdLock::run(new Connection($this->db), PublicIdLock::TRACKER, function () use ($publicId, $trackerId, $sent, $write): mixed {
+            if ($sent) {
+                $this->assertPublicIdFree($publicId, $trackerId);
+            } elseif ($this->guardPublicIdLookup(fn (): bool => TrackerPublicId::isTaken($this->db, $publicId))) {
+                throw (new ConflictException('The public id drawn for this tracker was taken by another tracker made at'
+                    . ' the same moment; nothing was written. Send the request again and another is drawn.'))
+                    ->coded(ErrorCode::CONFLICT);
+            }
+
+            return $write();
+        });
     }
 
     /**

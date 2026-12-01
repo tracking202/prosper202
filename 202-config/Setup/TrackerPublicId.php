@@ -19,7 +19,9 @@ use Prosper202\Database\Connection;
  * stored any public id a caller sent, taken or not, on create and on
  * update. Both now go through here: a sent id that another tracker holds is
  * refused, and a generated one is drawn until it is free. Rows that already
- * share an id are left as they are -- their links are in the wild.
+ * share an id are left as they are -- their links are in the wild -- so
+ * there is no UNIQUE key, and a write checks and stores an id under
+ * PublicIdLock::TRACKER.
  */
 final class TrackerPublicId
 {
@@ -34,14 +36,16 @@ final class TrackerPublicId
      * Whether a tracker other than $exceptTrackerId holds $publicId, in any
      * account. A failed query throws (Connection's QueryException), never
      * answers "not taken": answering "free" when the check could not run is
-     * how the duplicate gets made (CLAUDE.md #11).
+     * how the duplicate gets made (CLAUDE.md #11). A locking read: it sees
+     * the latest committed rows whatever snapshot the caller's transaction
+     * took, and waits for a write of the same id still in flight.
      */
     public static function isTaken(\mysqli $db, int $publicId, ?int $exceptTrackerId = null): bool
     {
         // The primary, not a replica: a lagging replica would not yet have
         // the tracker made a moment ago, and would answer "free".
         $conn = new Connection($db);
-        $stmt = $conn->prepareWrite('SELECT 1 FROM 202_trackers WHERE tracker_id_public = ? AND tracker_id <> ? LIMIT 1');
+        $stmt = $conn->prepareWrite('SELECT 1 FROM 202_trackers WHERE tracker_id_public = ? AND tracker_id <> ? LIMIT 1 LOCK IN SHARE MODE');
         $conn->bind($stmt, 'ii', [$publicId, $exceptTrackerId ?? 0]);
 
         return $conn->fetchOne($stmt) !== null;

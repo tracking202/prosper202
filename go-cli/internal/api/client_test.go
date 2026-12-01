@@ -607,6 +607,15 @@ func TestHintForAPageItsTrackersName(t *testing.T) {
 	}
 }
 
+// A tracker create whose drawn public id was taken meanwhile is a 409 that
+// a plain retry resolves, not a duplicate to update.
+func TestHintForADrawnPublicIdTakenMeanwhile(t *testing.T) {
+	h := HintFor(&APIError{Status: 409, Category: "validation", Message: "The public id drawn for this tracker was taken by another tracker made at the same moment; nothing was written. Send the request again and another is drawn."})
+	if !strings.Contains(h, "Run the same command again") || strings.Contains(h, "already exists") {
+		t.Errorf("hint = %q", h)
+	}
+}
+
 // The public app routes are selected by the app's token; the account's API
 // key must not travel with it (it is a credential those routes never read).
 func TestAppTokenRequestsCarryNoAPIKey(t *testing.T) {

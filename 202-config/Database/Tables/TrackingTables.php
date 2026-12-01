@@ -26,6 +26,7 @@ final class TrackingTables
             self::trackingC4(),
             self::trackers(),
             self::cpaTrackers(),
+            self::publicIdLocks(),
             self::keywords(),
             self::google(),
             self::bing(),
@@ -117,15 +118,33 @@ final class TrackingTables
         );
     }
 
+    /** tracker_id_public is 202_trackers' own type: it names that tracker (PublicIdColumnsHoldTheirSourceTest). */
     public static function cpaTrackers(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(
             TableRegistry::CPA_TRACKERS,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CPA_TRACKERS . "` (
                 `click_id` bigint(20) unsigned NOT NULL,
-                `tracker_id_public` int(11) unsigned NOT NULL,
+                `tracker_id_public` bigint(20) unsigned NOT NULL,
                 PRIMARY KEY (`click_id`),
                 KEY `tracker_id` (`tracker_id_public`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * One row per kind of public id (Prosper202\Setup\PublicIdLock): a
+     * write that checks an id is free and then stores it locks its kind's
+     * row first, so two writes cannot both find one id free. Rows are made
+     * by the first lock taken.
+     */
+    public static function publicIdLocks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PUBLIC_ID_LOCKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PUBLIC_ID_LOCKS . "` (
+                `lock_id` tinyint(3) unsigned NOT NULL,
+                PRIMARY KEY (`lock_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

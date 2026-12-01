@@ -315,6 +315,10 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
                 return [['tracker_id' => $get_tracker_row['tracker_id']], (string) $get_tracker_row['tracker_id_public']];
             }
 
+            // Before the insert and the check below: two links made at once
+            // otherwise both find one id free (PublicIdLock, SCHEMA-23).
+            \Prosper202\Setup\PublicIdLock::take($trackerConn, \Prosper202\Setup\PublicIdLock::TRACKER);
+
             $tracker_sql = "INSERT INTO `202_trackers`
                             SET			`user_id`='".$mysql['user_id']."',
                                         `aff_campaign_id`='".$mysql['aff_campaign_id']."',

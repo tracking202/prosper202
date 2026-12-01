@@ -2344,6 +2344,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TrackerResponse"
+        "409":
+          description: >-
+            Code `conflict`: the public id drawn for the tracker (none was
+            sent) was taken by another tracker made at the same moment.
+            Nothing was written; send the request again and another is
+            drawn.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -10909,10 +10919,12 @@ paths:
         - name: X-P202-App-Token
           in: header
           required: true
-          description: The app's token, minted at registration (`POST /apps`) and rotatable
+          description: >-
+            The app's token, minted at registration (`POST /apps`) and
+            rotatable. Issued in lower case and read in any letter case.
           schema:
             type: string
-            pattern: "^[0-9a-f]{64}$"
+            pattern: "^[0-9a-fA-F]{64}$"
         - name: If-None-Match
           in: header
           required: false
@@ -11075,7 +11087,7 @@ paths:
           required: true
           schema:
             type: string
-            pattern: "^[0-9a-f]{64}$"
+            pattern: "^[0-9a-fA-F]{64}$"
       requestBody:
         required: true
         content:
@@ -11162,7 +11174,7 @@ paths:
           required: true
           schema:
             type: string
-            pattern: "^[0-9a-f]{64}$"
+            pattern: "^[0-9a-fA-F]{64}$"
       requestBody:
         required: true
         content:

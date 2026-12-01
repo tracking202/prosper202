@@ -79,6 +79,7 @@ final class TableRegistry
     public const string TRACKING_C4 = '202_tracking_c4';
     public const string TRACKERS = '202_trackers';
     public const string CPA_TRACKERS = '202_cpa_trackers';
+    public const string PUBLIC_ID_LOCKS = '202_public_id_locks';
     public const string KEYWORDS = '202_keywords';
     public const string GOOGLE = '202_google';
     public const string BING = '202_bing';

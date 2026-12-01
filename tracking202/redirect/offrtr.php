@@ -69,7 +69,11 @@ $rotator_sql = "SELECT
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rt.default_lp
                     AND lp.user_id = rt.user_id
 				LEFT JOIN 202_users_pref AS up ON up.user_id = rt.user_id
-				WHERE   rt.public_id=" . $offrtrRotatorId;
+				WHERE   rt.public_id=" . $offrtrRotatorId . "
+				ORDER BY rt.id
+				LIMIT 1";
+// No key keeps redirector public ids apart (RotatorPublicId): of two holding
+// one, the oldest, as the click path reads a tracker's (ClickPathReads).
 $rotator_row = memcache_mysql_fetch_assoc($db, $rotator_sql);
 if (!$rotator_row) die();
 

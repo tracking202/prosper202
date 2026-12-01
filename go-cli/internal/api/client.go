@@ -339,6 +339,10 @@ func HintFor(err error) string {
 			return "Nothing was deleted. Point each text ad named above at another advanced page (`p202 text-ad update <id> --landing-page-id <page_id>`) " +
 				"or make it a campaign's (`--text-ad-type 0 --aff-campaign-id <id>`), and move each tracker named above (`p202 tracker update <id> --landing-page-id <page_id>`) " +
 				"or delete it (`p202 tracker delete <id>`, which stops its link); then delete the page again. `p202 tracker list --landing-page-id <id>` lists the page's trackers."
+		// A tracker create that sent no public id, whose drawn id another
+		// tracker made at the same moment took: nothing was written.
+		case apiErr.Status == 409 && strings.Contains(apiErr.Message, "public id drawn"):
+			return "Nothing was written: another tracker made at the same moment took the public id drawn for this one. Run the same command again; another id is drawn."
 		case apiErr.Status == 409:
 			return "A matching record already exists. Run the matching `... list` to find it, then `... update` it instead of creating."
 		case (apiErr.Status == 400 || apiErr.Status == 422) && strings.Contains(strings.ToLower(apiErr.Message), "staged is not supported"):

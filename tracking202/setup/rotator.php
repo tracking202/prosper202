@@ -90,17 +90,27 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
                 $error['rotator_id'] = 'That redirector was not found on this account. Nothing was saved.';
             }
 		} else {
-			$sql = "INSERT INTO 202_rotators SET name='" . $mysql['rotator_name'] . "', user_id='" . $mysql['user_id'] . "'";
-            if ($db->query($sql) === false) {
-                record_mysql_error($sql);
-            }
-			$rotator_id = $db->insert_id;
-
-			// public_id is derived from insert_id, so only generate it for the INSERT path
-			$sql = "UPDATE 202_rotators SET public_id='" . random_int(1, 9) . $rotator_id . random_int(1, 9) . "' WHERE id='" . $rotator_id . "' AND user_id='" . $mysql['user_id'] . "'";
-            if ($db->query($sql) === false) {
-                record_mysql_error($sql);
-            }
+			// The redirector and its public id (a digit, its id, a digit,
+			// drawn until no redirector in any account holds it) in one
+			// transaction, under the lock every public id write takes
+			// (PublicIdLock, RotatorPublicId).
+			$createName = (string) $_POST['rotator_name'];
+			$createUserId = (int) $_SESSION['user_id'];
+			try {
+				$rotatorConn = new \Prosper202\Database\Connection($db);
+				$rotatorConn->transaction(static function () use ($rotatorConn, $db, $createName, $createUserId): void {
+					\Prosper202\Setup\PublicIdLock::take($rotatorConn, \Prosper202\Setup\PublicIdLock::ROTATOR);
+					$insert = $rotatorConn->prepareWrite('INSERT INTO 202_rotators SET name = ?, user_id = ?, public_id = 0');
+					$rotatorConn->bind($insert, 'si', [$createName, $createUserId]);
+					$rotatorId = $rotatorConn->executeInsert($insert);
+					$publicId = \Prosper202\Setup\RotatorPublicId::forPage($db, $rotatorId);
+					$update = $rotatorConn->prepareWrite('UPDATE 202_rotators SET public_id = ? WHERE id = ? AND user_id = ?');
+					$rotatorConn->bind($update, 'iii', [$publicId, $rotatorId, $createUserId]);
+					$rotatorConn->executeUpdate($update);
+				});
+			} catch (\RuntimeException | \mysqli_sql_exception $e) {
+				record_mysql_error($db, 'INSERT INTO 202_rotators (a new redirector)', $e->getMessage());
+			}
 		}
 
         if (!$error) {

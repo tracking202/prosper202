@@ -1142,10 +1142,17 @@ if (!function_exists('_upgrade_fill_click_ad_ids')) {
                 if ($first === null) {
                     return true;
                 }
-                $to = (int) $first + $batch - 1;
-                $fill = \Prosper202\Click\AdClickIdIndex::backfillSql((int) $first, $to, $since);
+                // A click id is at most PHP_INT_MAX (ClickId::parse()); the
+                // column holds more, and the walk stops at the last one a
+                // reader can name rather than overflowing (SCHEMA-22).
+                $from = (int) $first;
+                $to = $from > PHP_INT_MAX - $batch ? PHP_INT_MAX : $from + $batch - 1;
+                $fill = \Prosper202\Click\AdClickIdIndex::backfillSql($from, $to, $since);
                 if (_upgrade_query($fill) === false) {
                     return false;
+                }
+                if ($to === PHP_INT_MAX) {
+                    return true;
                 }
                 $next = $to + 1;
             }
@@ -1424,6 +1431,43 @@ if (!function_exists('_upgrade_ppc_variable_network_width')) {
     }
 }
 
+if (!function_exists('_upgrade_cpa_tracker_public_id_width')) {
+    /**
+     * 202_cpa_trackers.tracker_id_public as wide as 202_trackers'
+     * tracker_id_public, which it names, written as TrackingTables declares
+     * it; run by _upgrade_measurement_tables() whenever a step reconciles the
+     * table. As int unsigned it stored a public id of 2^32 or more as
+     * 4294967295 under the click path's empty sql_mode, and the CPA was read
+     * from the tracker holding that id (SCHEMA-16). Widening keeps every
+     * stored id. Rows already clamped are left: which tracker they named is
+     * not known (CLAUDE.md #27). A failed read is not "already wide".
+     */
+    function _upgrade_cpa_tracker_public_id_width(): bool
+    {
+        $read = _upgrade_query("SHOW COLUMNS FROM `202_cpa_trackers` LIKE 'tracker_id_public'");
+        $column = $read instanceof mysqli_result ? $read->fetch_assoc() : null;
+        if (!is_array($column)) {
+            _upgrade_note('could not read 202_cpa_trackers.tracker_id_public; the step will retry.');
+
+            return false;
+        }
+        if (preg_match('/^bigint(?:\(\d+\))?\s+unsigned\b/i', (string) ($column['Type'] ?? '')) === 1) {
+            return true;
+        }
+
+        $ddl = \Prosper202\Database\SchemaReconciler::requiredColumns(
+            \Prosper202\Database\Tables\TrackingTables::cpaTrackers()
+        )['tracker_id_public'];
+        if (_upgrade_query('ALTER TABLE `202_cpa_trackers` MODIFY COLUMN ' . $ddl) === false) {
+            _upgrade_note('failed to widen 202_cpa_trackers.tracker_id_public; the step will retry.');
+
+            return false;
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_measurement_tables')) {
     /**
      * Create the measurement tables — the app registry and the Apple
@@ -1557,10 +1601,14 @@ if (!function_exists('_upgrade_measurement_tables')) {
                 && !_upgrade_hash_api_keys()) {
                 $ok = false;
             }
-            // The reconciler retypes no column; a custom variable's source id
-            // is widened to the source's own type here, once the table exists.
+            // The reconciler retypes no column; a column naming another
+            // table's id is widened to that id's type here, once the table exists.
             if ($definition->tableName === \Prosper202\Database\Schema\TableRegistry::PPC_NETWORK_VARIABLES
                 && !_upgrade_ppc_variable_network_width()) {
+                $ok = false;
+            }
+            if ($definition->tableName === \Prosper202\Database\Schema\TableRegistry::CPA_TRACKERS
+                && !_upgrade_cpa_tracker_public_id_width()) {
                 $ok = false;
             }
         }
@@ -5806,6 +5854,12 @@ class UPGRADE
                 // 202_ppc_network_variables.ppc_network_id unsigned, as wide
                 // as the source id it names (_upgrade_ppc_variable_network_width()).
                 \Prosper202\Database\Tables\TrackingTables::ppcNetworkVariables(),
+                // 202_cpa_trackers.tracker_id_public as wide as the tracker
+                // public id it names (_upgrade_cpa_tracker_public_id_width()).
+                \Prosper202\Database\Tables\TrackingTables::cpaTrackers(),
+                // The lock a tracker or redirector write takes before it
+                // checks a public id is free (Prosper202\Setup\PublicIdLock).
+                \Prosper202\Database\Tables\TrackingTables::publicIdLocks(),
                 // A rotated LTV webhook secret signs alongside the new one
                 // until it expires (previous_secret, previous_secret_expires_at).
                 \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),

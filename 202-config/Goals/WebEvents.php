@@ -277,9 +277,12 @@ final class WebEvents
         if (preg_match(self::LPID, $lpid) !== 1 || preg_match('/^[1-9]\d{0,9}$/D', $landingPagePublicId) !== 1 || (int) $landingPagePublicId > 4294967295) {
             return null;
         }
+        // No key keeps public ids apart: of two pages holding one, the
+        // oldest, as the click path reads it (ClickPathReads).
         $stmt = $this->conn->prepareRead(
             'SELECT user_id, aff_campaign_id, landing_page_type FROM 202_landing_pages
-             WHERE landing_page_id_public = ? AND landing_page_deleted = 0 LIMIT 1'
+             WHERE landing_page_id_public = ? AND landing_page_deleted = 0
+             ORDER BY landing_page_id LIMIT 1'
         );
         $this->conn->bind($stmt, 'i', [(int) $landingPagePublicId]);
         $page = $this->conn->fetchOne($stmt);

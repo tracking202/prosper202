@@ -13,10 +13,13 @@ use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\QueryInt;
+use Prosper202\Database\Connection;
 use Prosper202\Rotator\Criterion;
 use Prosper202\Rotator\IpCriterion;
 use Prosper202\Rotator\NeverMatches;
 use Prosper202\Rotator\RuleOrder;
+use Prosper202\Setup\PublicIdLock;
+use Prosper202\Setup\RotatorPublicId;
 
 class RotatorsController
 {
@@ -198,32 +201,23 @@ class RotatorsController
         return ['data' => $row];
     }
 
-    /**
-     * Pick an unused public_id. 202_rotators has no UNIQUE key on the column,
-     * so this is best-effort: it removes deliberate collisions and makes random
-     * ones vanishingly unlikely.
-     */
+    /** Whether another redirector holds $candidate (RotatorPublicId); a failed read is a 500. */
     private function publicIdIsFree(int $candidate): bool
     {
-        $stmt = $this->prepare('SELECT id FROM 202_rotators WHERE public_id = ? LIMIT 1');
-        $this->bind($stmt, 'i', $candidate);
-        $this->execute($stmt, 'Public id lookup failed');
-        $taken = $this->resultOf($stmt, 'Public id lookup failed')->fetch_assoc();
-        $stmt->close();
-
-        return $taken === null || $taken === false;
+        try {
+            return !RotatorPublicId::isTaken($this->db, $candidate);
+        } catch (\RuntimeException $e) {
+            throw new DatabaseException('Public id lookup failed', $e);
+        }
     }
 
     private function generatePublicId(): int
     {
-        for ($attempt = 0; $attempt < 10; $attempt++) {
-            $candidate = random_int(100_000, 9_999_999);
-            if ($this->publicIdIsFree($candidate)) {
-                return $candidate;
-            }
+        try {
+            return RotatorPublicId::generate($this->db);
+        } catch (\RuntimeException $e) {
+            throw new DatabaseException('Unable to allocate a unique rotator public id', $e);
         }
-
-        throw new DatabaseException('Unable to allocate a unique rotator public id');
     }
 
     /**
@@ -324,25 +318,24 @@ class RotatorsController
         // never matched the source — every run re-created every rotator, and
         // remapping trackers' rotator_id failed outright with "unresolvable
         // target foreign key".
-        $publicId = 0;
-        if (isset($payload['public_id']) && $payload['public_id'] !== '') {
-            // A value that is not one is refused; a taken one is replaced.
-            $requested = QueryInt::param($payload, 'public_id', 0, 1, 2147483647, "the rotator's public id; leave it out and one is chosen");
-            if ($this->publicIdIsFree($requested)) {
-                $publicId = $requested;
-            }
-        }
-        if ($publicId === 0) {
-            $publicId = $this->generatePublicId();
-        }
+        // A value that is not one is refused; a taken one is replaced.
+        $requested = isset($payload['public_id']) && $payload['public_id'] !== ''
+            ? QueryInt::param($payload, 'public_id', 0, 1, RotatorPublicId::MAX, "the rotator's public id; leave it out and one is chosen")
+            : 0;
 
-        $stmt = $this->prepare('INSERT INTO 202_rotators (public_id, user_id, name, default_url, default_campaign, default_lp) VALUES (?, ?, ?, ?, ?, ?)');
-        $this->bind($stmt, 'iissii', $publicId, $this->userId, $name, $default['url'], $default['campaign'], $default['lp']);
-        $this->execute($stmt, 'Create failed');
-        $id = (int) $stmt->insert_id;
-        $stmt->close();
+        // The check and the insert under one lock, or two creates both find
+        // one id free (PublicIdLock, SCHEMA-23).
+        return PublicIdLock::run(new Connection($this->db), PublicIdLock::ROTATOR, function () use ($requested, $name, $default): int {
+            $publicId = $requested > 0 && $this->publicIdIsFree($requested) ? $requested : $this->generatePublicId();
 
-        return $id;
+            $stmt = $this->prepare('INSERT INTO 202_rotators (public_id, user_id, name, default_url, default_campaign, default_lp) VALUES (?, ?, ?, ?, ?, ?)');
+            $this->bind($stmt, 'iissii', $publicId, $this->userId, $name, $default['url'], $default['campaign'], $default['lp']);
+            $this->execute($stmt, 'Create failed');
+            $id = (int) $stmt->insert_id;
+            $stmt->close();
+
+            return $id;
+        });
     }
 
     public function update(int $id, array $payload): array
