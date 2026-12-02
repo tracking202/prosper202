@@ -33,6 +33,8 @@ final class CampaignEconomics
     public const int PLATFORMS_MAX = 10;
     public const int PLATFORM_NAME_MAX = 50;
     public const float MONEY_MAX = 100000000.0;
+    /** The decimal places every figure's column keeps (decimal(n,5)). */
+    public const int DECIMALS = 5;
 
     /**
      * The numbers: [lowest, whether the lowest is allowed, highest, whether
@@ -432,6 +434,13 @@ final class CampaignEconomics
             return null;
         }
         $value = (float) $value;
+        // The column rounds a finer figure in silence, even in strict mode,
+        // and the rounded one can fall outside the range (0.000001 is 0).
+        if (round($value, self::DECIMALS) !== $value) {
+            $errors[$field] = ucfirst($what) . ' takes at most ' . self::DECIMALS . ' decimal places.';
+
+            return null;
+        }
         $aboveLow = $lowIn ? $value >= $low : $value > $low;
         $belowHigh = $highIn ? $value <= $high : $value < $high;
         if (!$aboveLow || !$belowHigh) {

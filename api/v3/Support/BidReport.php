@@ -214,7 +214,7 @@ final class BidReport
             } elseif ($field === 'horizon_months') {
                 $body[$field] = preg_match('/^[0-9]{1,3}$/D', $raw) === 1 ? (int) $raw : $raw;
             } else {
-                $body[$field] = preg_match('/^[0-9]{1,12}(\.[0-9]{1,8})?$/D', $raw) === 1 ? (float) $raw : $raw;
+                $body[$field] = preg_match('/^[0-9]+(\.[0-9]+)?$/D', $raw) === 1 ? (float) $raw : $raw;
             }
         }
         $errors = [];

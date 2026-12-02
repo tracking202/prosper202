@@ -1931,8 +1931,9 @@ paths:
       description: >-
         Changes the figures the body names and keeps the rest; null clears a
         figure, so the bids go back to the measured one or the default. A
-        key that is not a figure, a number sent as text, or a value out of
-        range is a 422 naming it. Role permission
+        key that is not a figure, a number sent as text, a value out of
+        range, or one with more than 5 decimal places (what the figures are
+        kept to) is a 422 naming it. Role permission
         `access_to_setup_section`. Not staged and no dry run: the change is
         undone by sending the old figures back.
       operationId: updateCampaignEconomics

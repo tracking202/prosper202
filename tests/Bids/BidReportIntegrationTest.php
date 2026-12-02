@@ -251,6 +251,49 @@ final class BidReportIntegrationTest extends TestCase
         $c->updateEconomics(self::$others, ['order_value' => 5]);
     }
 
+    public function testAFigureFinerThanTheColumnKeepsIsRefusedAndTheRowStillReads(): void
+    {
+        $c = new BidsController(self::$db, self::USER);
+        $kept = $c->updateEconomics(self::$traffic, ['order_value' => 60, 'monthly_churn_pct' => 5])['data'];
+
+        $finer = [
+            ['order_value' => 0.000001], ['monthly_churn_pct' => 99.999999], ['gross_margin_pct' => 0.000004],
+            ['order_value' => 12.3456789],
+        ];
+        foreach ($finer as $bad) {
+            $field = (string) array_key_first($bad);
+            try {
+                $c->updateEconomics(self::$traffic, $bad);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (ValidationException $refused) {
+                self::assertSame(422, $refused->getCode(), json_encode($bad));
+                self::assertStringContainsString(
+                    'at most 5 decimal places',
+                    $refused->getFieldErrors()[$field] ?? '',
+                    json_encode($bad)
+                );
+            }
+            self::assertSame($kept, $c->economics(self::$traffic)['data'], 'the row still reads, unchanged');
+            self::assertArrayHasKey('result', $this->bids(['aff_campaign_id' => (string) self::$traffic]));
+        }
+
+        $errors = [];
+        CampaignEconomics::fromForm(['order_value' => '0.000001', 'monthly_churn_pct' => '99.999999'], $errors);
+        self::assertStringContainsString('at most 5 decimal places', $errors['order_value'] ?? '', 'the page');
+        self::assertStringContainsString('at most 5 decimal places', $errors['monthly_churn_pct'] ?? '', 'the page');
+
+        try {
+            $this->bids(['aff_campaign_id' => (string) self::$traffic, 'order_value' => '1.123456789']);
+            self::fail('accepted an override of 9 decimal places');
+        } catch (ValidationException $refused) {
+            self::assertStringContainsString('at most 5 decimal places', $refused->getFieldErrors()['order_value']);
+        }
+        self::assertSame(1.5, $c->updateEconomics(self::$traffic, ['order_value' => 1.5])['data']['order_value']);
+        $finest = $c->updateEconomics(self::$traffic, ['monthly_churn_pct' => 99.99999])['data'];
+        self::assertSame(99.99999, $finest['monthly_churn_pct']);
+        self::assertSame($finest, $c->economics(self::$traffic)['data']);
+    }
+
     public function testAChangeWaitsForOneAlreadyUnderWayAndKeepsIt(): void
     {
         $env = static fn (string $name, string $default): string => (string) (getenv($name) ?: $default);
