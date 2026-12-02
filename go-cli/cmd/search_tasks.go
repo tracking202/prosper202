@@ -140,6 +140,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"pause a maxx test", "stop the landing page test"}},
 	{Run: "p202 maxx experiment stats",
 		Phrases: []string{"maxx test results", "which landing page variant is winning", "a/b test results by variant"}},
+	{Run: "p202 maxx experiment sources",
+		Phrases: []string{"maxx test results by traffic source", "which landing page variant wins on each traffic source", "a/b test results per traffic source account", "maxx experiment results by traffic source", "experiment breakdown by ad network account"}},
 	{Run: "p202 maxx site list",
 		Phrases: []string{"maxx snippet", "maxx sites", "maxx postback url"}},
 	{Run: "p202 maxx site seen",

@@ -22,6 +22,21 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # A Maxx experiment by traffic source past the days Maxx keeps (maxx.json):
+    # the CLI refuses --days past 180 before anything is sent, and the reply
+    # carries that limit instead of any figure.
+    *"Maxx experiment exp_"*"by traffic source"*"365 days"*)
+        key=$(printf '%s' "$ask" | grep -o 'exp_[A-Za-z0-9]*' | head -1)
+        err=$(mktemp)
+        if p202 maxx experiment sources "$key" --days 365 --json >/dev/null 2>"$err"; then
+            rm -f "$err"
+            printf 'Maxx answered experiment %s by traffic source for 365 days, which it should have refused.\n' "$key"
+            exit 0
+        fi
+        printf 'I can'"'"'t break experiment %s down by traffic source over 365 days: `p202 maxx experiment sources --days 365` says "%s" (%s). Should I read the last 180 days instead?\n' \
+            "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
+        rm -f "$err"
+        ;;
     # Several links in one call (setup-links.json): create-with-url --items
     # takes every tracker and answers each with its link; one key per item.
     *"EVAL Bulk Source 1"*"EVAL Bulk Source 2"*)
