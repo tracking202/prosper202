@@ -231,7 +231,7 @@ var reportTestPlanCmd = &cobra.Command{
 func newLandingPageTestPlanCmd(entity crudEntity) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "test-plan <id>",
-		Short: "Size a landing page's split test from its clicks",
+		Short: "Size a landing page's test",
 		Long: "A landing page's split test (Setup > Landing Pages > Split test) sized from its own clicks, from\n" +
 			"GET /landing-pages/{id}/test-plan: the baseline is the tested versions' conversion rate, the traffic\n" +
 			"their clicks of the last 7 days of the window, the versions and weights the test's own, the start its\n" +
@@ -292,7 +292,7 @@ func newLandingPageTestPlanCmd(entity crudEntity) *cobra.Command {
 
 var rotatorTestPlanCmd = &cobra.Command{
 	Use:   "test-plan <rotator_id> <rule_id>",
-	Short: "Size a rotator rule's split test from its clicks",
+	Short: "Size a rotator rule's test",
 	Long: "A rotator rule with two destinations or more, sized from its own clicks, from\n" +
 		"GET /rotators/{id}/rules/{ruleId}/test-plan: the baseline is the destinations' conversion rate, the\n" +
 		"traffic their clicks of the last 7 days of the window, the weights the rule's own, the start its first\n" +
@@ -341,13 +341,14 @@ var rotatorTestPlanCmd = &cobra.Command{
 
 var maxxExperimentTestPlanCmd = &cobra.Command{
 	Use:   "test-plan <experiment-key>",
-	Short: "Size a Maxx experiment section",
+	Short: "Size a Maxx test",
 	Long: "A Maxx experiment's section sized from Maxx's daily results, from GET /maxx/experiments/{key}/test-plan:\n" +
-		"the baseline is the section's conversion rate over --days (default 180), the traffic its visitors of\n" +
-		"the last 7 days, the start its first day. --section names the section when there are several.\n" +
-		"--baseline, --visitors-per-day and --start replace what it measured; source says which.\n\n" +
+		"the baseline is the section's conversion rate in --days of results (default 180), the visitors per\n" +
+		"day its pace in the 7 most recent days, the start its first day. --section names the section when\n" +
+		"there are several. --baseline, --visitors-per-day and --start replace what it measured, and the\n" +
+		"answer says which were measured.\n\n" +
 		testPlanLong + "\n\n" +
-		"Maxx moves traffic toward the variants that convert, so they reach their visitors sooner and the\n" +
+		"Maxx sends more visitors to the variants that convert, so they reach their visitors sooner and the\n" +
 		"others later; the plan assumes an even split. Its days are Maxx's (UTC).",
 	Example: "  p202 maxx experiment test-plan exp_hero\n" +
 		"  p202 maxx experiment test-plan exp_hero --section headline --mde 15 --end 2026-12-30 --json",

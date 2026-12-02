@@ -8136,6 +8136,50 @@ paths:
         "503":
           description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
 
+  /maxx/experiments/{key}/sources:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    get:
+      tags: [Maxx]
+      summary: A Maxx experiment's results by traffic source
+      description: >-
+        Visitors, conversions and payout micros by variant for each Prosper202
+        traffic source account, summed over the days written under the
+        experiment's current sections. A visit counts under the account its
+        signed rotator click names (key the account id, with account and
+        network names when Maxx has them), ~none when it came with none, and
+        ~other past 24 accounts in a day. skipped lists the days left out and
+        why (shape, before_sources). status is unavailable when Maxx cannot
+        answer by source yet.
+      operationId: getMaxxExperimentSources
+      parameters:
+        - {name: days, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 180, default: 30}}
+      responses:
+        "200":
+          description: Results by traffic source
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
   /maxx/experiments/{key}/test-plan:
     parameters:
       - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}

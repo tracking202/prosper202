@@ -435,6 +435,21 @@ final class MaxxController
         ]];
     }
 
+    /**
+     * Results per Prosper202 traffic source (account) over the last `days`:
+     * per source, assignments, conversions and payout micros by section and
+     * variant, named from the install's synced map.
+     *
+     * @param array<string, mixed> $params
+     */
+    public function sources(string $key, array $params): array
+    {
+        $key = self::experimentKey($key);
+        self::refuseParams($params, ['days'], 'experiment results by traffic source');
+
+        return ['data' => $this->read('/experiments/' . $key . '/sources', ['days' => (string) QueryInt::param($params, 'days', 30, 1, 180)])];
+    }
+
     /** insights (segment discovery) and live (today's edge counters). */
     public function readPart(string $key, string $part): array
     {
