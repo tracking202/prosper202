@@ -1194,3 +1194,55 @@ a.p202-sort:hover {
     font-size: 0.8125rem;
     text-align: center;
 }
+
+/* ---------- Returns curves (Analyze › Budget Curves) ---------- */
+
+.p202-curves {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 0.75rem;
+}
+
+.p202-curve {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+}
+
+.p202-curve__axis {
+    stroke: var(--bs-border-color);
+    stroke-width: 1;
+}
+
+.p202-curve__band {
+    fill: var(--p202-accent-soft);
+    stroke: none;
+}
+
+.p202-curve__line {
+    fill: none;
+    stroke: var(--p202-accent);
+    stroke-width: 2;
+}
+
+.p202-curve__day {
+    fill: var(--bs-secondary-color);
+    opacity: 0.55;
+}
+
+.p202-curve__now {
+    stroke: var(--bs-secondary-color);
+    stroke-width: 1.5;
+    stroke-dasharray: 3 3;
+}
+
+.p202-curve__next {
+    stroke: var(--p202-good);
+    stroke-width: 1.5;
+}
+
+.p202-curve__label {
+    fill: var(--bs-secondary-color);
+    font-size: 11px;
+}

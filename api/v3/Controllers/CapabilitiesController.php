@@ -272,6 +272,15 @@ class CapabilitiesController
                     // The dimensions GET /reports/breakdown takes as
                     // `breakdown`, read from ReportsController itself.
                     'report_breakdowns' => ReportsController::breakdownDimensions(),
+                    // GET /reports/budget-curves: a spend-to-return curve per
+                    // source and today's budget moved where it earns most.
+                    'report_budget_curves' => [
+                        'group_by' => array_keys(\Api\V3\Controllers\BudgetCurvesController::GROUPS),
+                        'goals' => array_keys(\Api\V3\Controllers\BudgetCurvesController::GOALS),
+                        'min_days' => \Api\V3\Controllers\BudgetCurvesController::MIN_DAYS,
+                        'max_days' => \Api\V3\Controllers\BudgetCurvesController::MAX_DAYS,
+                        'max_groups' => \Api\V3\Controllers\BudgetCurvesController::MAX_GROUPS,
+                    ],
                     'conversion_ledger' => [
                         'sources' => array_map(static fn (\Prosper202\Conversion\Ledger\ConversionSource $s): string => $s->value, \Prosper202\Conversion\Ledger\ConversionSource::cases()),
                         'match_methods' => \Prosper202\Conversion\Ledger\MatchMethod::values(),

@@ -4854,6 +4854,282 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/budget-curves:
+    get:
+      tags: [Reports]
+      summary: Budget returns curves, and where today's budget brings more
+      description: >-
+        A curve per traffic source account (or per campaign or traffic
+        source, `group_by`) of what a day's spend brings back, fitted to
+        this install's own days: each day's spend against the revenue (or
+        conversions) of the clicks bought that day, late sales included.
+        The curve is outcome a day = A × spend^b, fitted with a prior on b
+        (0.6, the usual bend of paid traffic), so a source with few days
+        leans on it (`own_data_share` says how much its own days decide).
+
+
+        Today's budget is each source's average over the last 7 days (or
+        `budget` in total, split in the same shares). It is moved to where
+        the next unit of spend brings most, at most `step` of a source's
+        budget per step: `new` is one step, `best_split` the split the steps
+        end at. `gain`, `gain_low` and `gain_high` are the extra outcome a
+        day one step is likely to bring (an 80% range over 400 draws of the
+        curves), `chance_better` the share of draws in which it beats
+        today's split. `verdict` is `move`, `keep` (too small or too
+        unsure a gain), `not_enough` (fewer than two sources with 7 days of
+        spend and an outcome) or `no_spend`. A source that cannot be fitted
+        keeps its budget (`state` held, paused or no_outcome, with a
+        `note`).
+
+
+        The window is whole days of the account's zone ending yesterday:
+        the last 42 by default, 14 to 90 with `period` or
+        `time_from`/`time_to` (a window outside that is a 422 naming the
+        field). The 20 costliest sources with spend are planned;
+        `left_out` counts the rest. With no revenue recorded, `goal`
+        revenue plans conversions and `goal` says so. Nothing is changed on
+        any ad platform. Requires access_to_campaign_data. Servers that
+        serve it say `features.report_budget_curves` in /capabilities
+        (1.9.81 and later).
+      operationId: reportBudgetCurves
+      parameters:
+        - name: group_by
+          in: query
+          description: What to compare.
+          schema:
+            type: string
+            enum: [ppc_account, campaign, ppc_network]
+            default: ppc_account
+        - name: goal
+          in: query
+          description: What to aim for. Revenue falls back to conversions when nothing in the window has revenue.
+          schema:
+            type: string
+            enum: [revenue, conversions]
+            default: revenue
+        - name: step
+          in: query
+          description: The most one source's budget changes in one step, as a share.
+          schema:
+            type: number
+            minimum: 0.05
+            maximum: 1
+            default: 0.2
+        - name: budget
+          in: query
+          description: The total to spend a day across the sources planned; today's total when absent.
+          schema:
+            type: number
+            minimum: 0.01
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: The curves, the suggested split and what it is likely to bring
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [verdict, goal, goal_asked, group_by, window, step, budget, current_budget, held_budget, moved, move_from, move_to, gain, gain_low, gain_high, chance_better, curves_fitted, data, left_out]
+                properties:
+                  verdict:
+                    type: string
+                    enum: [move, keep, not_enough, no_spend]
+                  goal:
+                    type: string
+                    enum: [revenue, conversions]
+                    description: What was planned; conversions when revenue was asked and none was recorded.
+                  goal_asked:
+                    type: string
+                    enum: [revenue, conversions]
+                  group_by:
+                    type: string
+                    enum: [ppc_account, campaign, ppc_network]
+                  window:
+                    type: object
+                    properties:
+                      from:
+                        type: string
+                        format: date
+                      to:
+                        type: string
+                        format: date
+                      days:
+                        type: integer
+                      recent_days:
+                        type: integer
+                        description: The days today's budget is averaged over (7).
+                  step:
+                    type: number
+                  budget:
+                    type: number
+                    nullable: true
+                  current_budget:
+                    type: number
+                    nullable: true
+                  held_budget:
+                    type: number
+                    nullable: true
+                    description: The budget of sources that keep theirs.
+                  moved:
+                    type: number
+                    nullable: true
+                    description: The budget a day one step moves.
+                  move_from:
+                    type: array
+                    items:
+                      type: string
+                    description: Names of the sources one step takes budget from; empty unless verdict is move.
+                  move_to:
+                    type: array
+                    items:
+                      type: string
+                  outcome_now:
+                    type: number
+                    nullable: true
+                  gain:
+                    type: number
+                    nullable: true
+                  gain_low:
+                    type: number
+                    nullable: true
+                  gain_high:
+                    type: number
+                    nullable: true
+                  gain_at_best_split:
+                    type: number
+                    nullable: true
+                  chance_better:
+                    type: number
+                    nullable: true
+                    description: 0 to 1.
+                  steps_to_best_split:
+                    type: integer
+                  marginal_spread:
+                    type: number
+                    nullable: true
+                  curves_fitted:
+                    type: integer
+                  data:
+                    type: array
+                    description: One row per source planned, those gaining most budget first.
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        state:
+                          type: string
+                          enum: [fit, held, paused, no_outcome]
+                        note:
+                          type: string
+                          nullable: true
+                          enum: [no_recent_spend, few_spend_days, no_outcome, no_fit, spend_barely_moved, few_sales, outside_seen, null]
+                        spend:
+                          type: number
+                          description: Spend over the window.
+                        outcome:
+                          type: number
+                        spend_days:
+                          type: integer
+                        today:
+                          type: number
+                          nullable: true
+                          description: Today's budget a day.
+                        new:
+                          type: number
+                          nullable: true
+                          description: The budget a day after one step.
+                        change:
+                          type: number
+                          nullable: true
+                        range_low:
+                          type: number
+                          nullable: true
+                        range_high:
+                          type: number
+                          nullable: true
+                        best_split:
+                          type: number
+                          nullable: true
+                        marginal:
+                          type: number
+                          nullable: true
+                          description: What the next unit of spend brings at today's budget.
+                        bend:
+                          type: number
+                          nullable: true
+                          description: The curve's exponent b.
+                        falls_off:
+                          type: string
+                          nullable: true
+                          enum: [fast, steadily, slowly, null]
+                        own_data_share:
+                          type: number
+                          nullable: true
+                        returns:
+                          type: array
+                          description: What other budgets are likely to bring, at -50%, -20%, 0, +20%, +50% and +100% of today's.
+                          items:
+                            type: object
+                            properties:
+                              change:
+                                type: number
+                              spend:
+                                type: number
+                                nullable: true
+                              expected:
+                                type: number
+                                nullable: true
+                              low:
+                                type: number
+                                nullable: true
+                              high:
+                                type: number
+                                nullable: true
+                  left_out:
+                    type: object
+                    properties:
+                      groups:
+                        type: integer
+                      spend:
+                        type: number
+                      more:
+                        type: boolean
+                        description: True when there were more sources than the 500 costliest read.
+                  timezone:
+                    type: string
+                  currency:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]

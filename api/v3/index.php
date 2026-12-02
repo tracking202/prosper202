@@ -802,7 +802,9 @@ try {
             $campaignFigures,
             $reportFigures,
             $summaryFigures,
-            $payoutFigures
+            $payoutFigures,
+            $auth,
+            $db
         ) {
             $cls = \Api\V3\Controllers\ReportsController::class;
             $r->get('/summary',    fn() => $campaignFigures($crud($cls)->summary($queryParams), $summaryFigures));
@@ -814,6 +816,12 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // Budget moves are drawn from spend and revenue, so there is no
+            // masked version: the answer is the money (RolePermissionTest).
+            $r->get('/budget-curves', function () use ($auth, $db, $crud, $queryParams) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\BudgetCurvesController::class)->curves($queryParams);
+            });
         });
 
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
@@ -1703,7 +1711,8 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|'
+                    . 'budget-curves}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
