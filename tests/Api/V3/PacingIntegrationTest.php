@@ -1,0 +1,210 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Api\V3;
+
+use Api\V3\Controllers\PacingController;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\SchemaInstaller;
+
+/**
+ * GET /reports/pacing on a real server (CLAUDE.md #9): the account's days are
+ * its own timezone's, read through the reports' own daily series; today is
+ * left out of the month so far, as are the last day of the month before and
+ * another account's clicks, and a report filter narrows the days.
+ *
+ * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
+ * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
+ * it installs the schema there and writes users 6401 and 6402's rows.
+ *
+ * @group integration
+ */
+final class PacingIntegrationTest extends TestCase
+{
+    private const USER = 6401;
+    private const OTHER = 6402;
+    private const ZONE = 'America/New_York';
+
+    private static ?\mysqli $db = null;
+
+    /** @var array<string, int> */
+    private static array $networks = [];
+
+    private static int $now = 0;
+
+    public static function setUpBeforeClass(): void
+    {
+        $host = getenv('P202_TEST_DB_HOST');
+        if ($host === false || $host === '') {
+            return;
+        }
+        if (!function_exists('_mysqli_query')) {
+            eval('function _mysqli_query($dbOrSql, $sql = null) {'
+                . ' return $sql === null ? null : $dbOrSql->query($sql); }');
+        }
+        mysqli_report(MYSQLI_REPORT_STRICT);
+        try {
+            $db = @mysqli_connect(
+                $host,
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+        } catch (\Throwable) {
+            return;
+        }
+        if (!$db) {
+            return;
+        }
+        self::$db = $db;
+        self::q("SET SESSION sql_mode=''");
+        (new SchemaInstaller($db))->install();
+        self::q("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,"
+            . "NO_ENGINE_SUBSTITUTION'");
+        self::seed();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+        }
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        if (self::$db === null) {
+            self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
+        }
+    }
+
+    private static function q(string $sql): void
+    {
+        if (self::$db->query($sql) === false) {
+            throw new \RuntimeException(self::$db->error . ' in ' . $sql);
+        }
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach ([self::USER, self::OTHER] as $u) {
+            self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_ppc_networks WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
+        }
+        self::$networks = [];
+    }
+
+    private static function localTime(string $local): int
+    {
+        return (new \DateTimeImmutable($local, new \DateTimeZone(self::ZONE)))->getTimestamp();
+    }
+
+    private static function seed(): void
+    {
+        self::cleanUp();
+        foreach ([self::USER, self::OTHER] as $u) {
+            self::q("INSERT INTO 202_users SET user_id = $u, user_name = 'pace$u', user_email = 'pace$u@example.com',"
+                . " user_dash_email = '', user_pass = 'x', user_timezone = '" . self::ZONE . "',"
+                . " user_time_register = 0, install_hash = '', user_hash = ''");
+        }
+        $networks = [
+            'search' => [self::USER, 'Search'],
+            'social' => [self::USER, 'Social'],
+            'theirs' => [self::OTHER, 'Search'],
+        ];
+        foreach ($networks as $key => [$u, $name]) {
+            self::q("INSERT INTO 202_ppc_networks SET user_id = $u, ppc_network_name = '$name', ppc_network_time = 0");
+            self::$networks[$key] = (int) self::$db->insert_id;
+        }
+
+        // 10pm on the 10th of December in New York, already the 11th in UTC.
+        self::$now = self::localTime('2026-12-10 22:00:00');
+        $click = 0;
+        $row = static function (int $user, int $network, int $time, int $leads, float $cost) use (&$click): void {
+            $click++;
+            self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = " . (640100 + $click)
+                . ", click_time = $time, ppc_account_id = 1, ppc_network_id = $network, keyword_id = 0, clicks = 1,"
+                . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0,'
+                . ' utm_source_id = 0, rotator_id = 0, rule_id = 0,'
+                . " click_out = 1, leads = $leads, click_lead = " . ($leads > 0 ? 1 : 0) . ','
+                . ' click_filtered = 0, click_bot = 0,'
+                . " payout = 0, income = 0, cost = $cost");
+        };
+        // Noon every day from November 1st through today: $100 and 4 sales.
+        $day = new \DateTimeImmutable('2026-11-01 12:00:00', new \DateTimeZone(self::ZONE));
+        for (; $day->getTimestamp() <= self::$now; $day = $day->modify('+1 day')) {
+            $row(self::USER, self::$networks['search'], $day->getTimestamp(), 4, 100.0);
+            $row(self::OTHER, self::$networks['theirs'], $day->getTimestamp(), 40, 999.0);
+        }
+        // 2am UTC on December 5th is 9pm on the 4th in New York.
+        $utc = static fn (string $at): int => (new \DateTimeImmutable($at, new \DateTimeZone('UTC')))->getTimestamp();
+        $row(self::USER, self::$networks['social'], $utc('2026-12-05 02:00:00'), 1, 7.0);
+        // 3am UTC on December 1st is still November 30th there.
+        $row(self::USER, self::$networks['social'], $utc('2026-12-01 03:00:00'), 1, 5.0);
+    }
+
+    private function pacing(array $params, int $user = self::USER): array
+    {
+        $answer = (new PacingController(self::$db, $user, null, self::$now))->pacing($params);
+        self::assertIsArray($answer['other_currencies']);
+
+        return $answer['data'];
+    }
+
+    public function testTheMonthSoFarIsTheAccountsOwnDaysThroughYesterday(): void
+    {
+        $a = $this->pacing(['budget' => '3100', 'platform' => 'google']);
+        self::assertSame('2026-12-10', $a['today']);
+        self::assertSame(self::ZONE, $a['timezone']);
+        self::assertSame([
+            'month' => '2026-12', 'start' => '2026-12-01', 'end' => '2026-12-31',
+            'days' => 31, 'days_done' => 9, 'days_left' => 22, 'through' => '2026-12-09',
+        ], $a['month']);
+        self::assertTrue($a['tracked']);
+        // Nine days at $100, and the $7 that was the 4th in New York; not
+        // today's $100, not November 30th's $5, not the other account's.
+        self::assertEqualsWithDelta(907.0, $a['so_far']['spend'], 1e-9);
+        self::assertEqualsWithDelta(37.0, $a['so_far']['conversions'], 1e-9);
+        self::assertSame(
+            array_map(static fn (int $d): string => sprintf('2026-12-%02d', $d), range(1, 9)),
+            array_column($a['days'], 'date')
+        );
+        self::assertEqualsWithDelta(107.0, $a['days'][3]['spend'], 1e-9);
+        self::assertEqualsWithDelta(100.0, $a['days'][4]['spend'], 1e-9);
+        self::assertEqualsWithDelta((3100.0 - 907.0) / 22, $a['plan']['daily_budget'], 1e-9);
+        self::assertEqualsWithDelta(3100.0, $a['plan']['month_cap'], 1e-6);
+        self::assertNotEmpty($a['currency']);
+        self::assertGreaterThan(0.0, $a['forecast']['spend']['mid']);
+    }
+
+    public function testAReportFilterNarrowsTheDays(): void
+    {
+        $a = $this->pacing(['ppc_network_id' => (string) self::$networks['search']]);
+        self::assertEqualsWithDelta(900.0, $a['so_far']['spend'], 1e-9);
+        self::assertEqualsWithDelta(100.0, $a['days'][3]['spend'], 1e-9);
+
+        $b = $this->pacing(['ppc_network_id' => (string) self::$networks['social']]);
+        self::assertEqualsWithDelta(7.0, $b['so_far']['spend'], 1e-9);
+        $spent = array_filter($b['days'], static fn (array $d): bool => $d['spend'] > 0);
+        self::assertSame(1, count($spent), 'one day of December had social clicks');
+    }
+
+    public function testAnotherAccountsSourceNamesNoDays(): void
+    {
+        $a = $this->pacing(['ppc_network_id' => (string) self::$networks['theirs']]);
+        self::assertFalse($a['tracked']);
+        self::assertArrayNotHasKey('so_far', $a);
+    }
+
+    public function testTheOtherAccountSeesOnlyItsOwn(): void
+    {
+        $a = $this->pacing([], self::OTHER);
+        self::assertEqualsWithDelta(9 * 999.0, $a['so_far']['spend'], 1e-9);
+        self::assertEqualsWithDelta(360.0, $a['so_far']['conversions'], 1e-9);
+    }
+}

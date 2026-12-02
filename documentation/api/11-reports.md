@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/pacing` | Where this month's spend lands at today's pace, and the average daily budget that lands it on a budget or a target cost per sale (see [Monthly spend pacing](#monthly-spend-pacing)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 
 ## Common Query Parameters
@@ -236,6 +237,107 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
+
+## Monthly spend pacing
+
+`GET /reports/pacing?budget=60000&target_cpa=27&platform=meta` answers where
+this month's spend, conversions and cost per sale land if nothing changes,
+the chance the month passes the budget, and the average daily budget to set
+for the days left that lands it on the budget, or on the target cost per sale
+where that binds first. The month is the account's current one, in its
+timezone; today counts as a day left, since it is not over, and the month so
+far runs through yesterday.
+
+```json
+{
+  "data": {
+    "month": {"month": "2026-12", "start": "2026-12-01", "end": "2026-12-31", "days": 31,
+              "days_done": 9, "days_left": 22, "through": "2026-12-09"},
+    "budget": 60000, "target_cpa": 27, "daily_budget": null,
+    "platform": {"id": "meta", "label": "Meta", "note": "Meta's developer docs say an ad set can spend up to 25% more ..."},
+    "tracked": true, "verdict": "under",
+    "so_far": {"spend": 8264.52, "conversions": 337, "revenue": null, "cpa": 24.52},
+    "forecast": {"spend": {"low": 22646.13, "mid": 26528.85, "high": 30977.33},
+                 "conversions": {"low": 905, "mid": 1065, "high": 1256},
+                 "cpa": 24.91, "revenue": null, "roas": null, "chance_over_budget": 0,
+                 "capped_share": 0, "day_cap": null, "month_cap": null},
+    "pace": {"last_7_days": 994.83, "level": 887.85, "trend_per_day": -7.4, "day_to_day_spread": 0.3,
+             "conversions_per_dollar": 0.04, "cost_per_sale": 25.01, "overdispersion": 1},
+    "plan": {"remaining": 51735.48, "days_left": 22, "even_pace": 2351.61, "daily_budget": 1293.28,
+             "set_by": "target", "change_vs_last_7_days": 0.3, "day_cap": 1616.61, "month_cap": null,
+             "flags": ["day_can_run_over"],
+             "schedule": [{"date": "2026-12-10", "weekday": "thu", "spend": 1198.99, "month_so_far": 9463.51}, "..."]},
+    "target": {"state": "binds", "daily_spend": 1293.28, "daily_spend_low": 1283.34, "daily_spend_high": 1293.28,
+               "month_cpa_at_budget": 33.35, "month_cpa_at_daily_spend": 26.99, "best_month_cpa": 19.42,
+               "next_sale_cost": 41.91, "rough": true, "...": "..."},
+    "elasticity": {"b": 0.6, "low": 0.59, "high": 0.6, "from_data": true},
+    "weekday_pattern": {"sun": 1.06, "mon": 1.08, "tue": 1.01, "wed": 1, "thu": 0.92, "fri": 0.93, "sat": 0.99},
+    "weeks_seen": 7,
+    "path": [{"date": "2026-12-10", "low": 8763, "mid": 9030.5, "high": 9453.27}, "..."],
+    "days": [{"date": "2026-12-01", "spend": 633.39, "conversions": 30, "revenue": null}, "..."],
+    "notes": [],
+    "today": "2026-12-10", "timezone": "America/New_York", "currency": "USD"
+  },
+  "other_currencies": []
+}
+```
+
+| Parameter | Type | Default | Description |
+| --------- | ---- | ------- | ----------- |
+| `budget` | number | none | The month's budget. Adds `verdict` (`on_budget` within 1.5% or $1, `over`, `under`), `forecast.chance_over_budget` and `plan` |
+| `target_cpa` | number | none | The most a sale should cost on average over the month. Adds `target` |
+| `daily_budget` | number | none | The average daily budget set now on the ad platform, which caps the forecast under `platform`'s rules |
+| `platform` | string | `none` | Whose budget rules cap a day and the month: `none`, `google` (a day up to 2 times the daily budget, the month up to 30.4 times it), `microsoft` (the same), `meta` (a day up to 1.25 times it, no monthly cap) |
+
+A money figure is digits with up to 2 decimals, above zero, with no currency
+sign or thousands separators; anything else is a `422` naming it. It takes the
+filters of [Common Query Parameters](#common-query-parameters) but not the
+window (`period`, `time_from`, `time_to` are a `422`): the forecast reads the
+last 63 days through yesterday, the days of
+`GET /reports/timeseries?interval=day` under the same filters, spend-ledger
+cost included (`spend_ledger` says so, as there).
+
+How it is worked out:
+
+- **Spend.** Each weekday's share of spend (`weekday_pattern`) comes from
+  the days, a day with no clicks counting as nothing spent; a weighted trend
+  through the last 21 days, taken out of the weekday pattern and halving in
+  weight every 7 days back, gives `pace.level` and `pace.trend_per_day`, and
+  the days left are simulated 2,000 times with the days' own spread; `forecast.spend` is the 10th, 50th and 90th percentile
+  of the month (8 times in 10 the month lands between `low` and `high`).
+  With `daily_budget` and a `platform`, each simulated day and month is held
+  to the platform's caps, and `capped_share` is how often they bit.
+- **Conversions.** Sales per dollar over the last 42 days, recent days
+  counting more, with the days' own overdispersion; cost per sale and, where
+  the days carry revenue, revenue and ROAS follow.
+- **The plan.** The budget left over the days left is the even pace
+  (`even_pace`); `schedule` spreads it by the weekday pattern so the last day
+  lands on the budget. `daily_budget` is the even pace, or the target's daily
+  spend where that is more than 50 cents lower (`set_by` says which, or
+  `budget_spent`). `flags` warn: `platform_caps_month` (Google and Microsoft
+  cap the rest of the month at the new daily budget times the days left,
+  `month_cap`), `day_can_run_over` (Meta lets a day reach `day_cap`),
+  `not_budget_limited` (the last 7 days spent under 85% of the daily budget
+  set, `share_of_daily_budget`, so a higher one may not spend), `big_jump` (more than double the last 7 days'
+  pace) and `daily_budget_holds_forecast`.
+- **The target.** Sales grow with spend to the power `elasticity.b`,
+  measured from the last 42 days when their spend varied enough
+  (`from_data`, leaning on 0.7 as far as the days are noisy) and 0.7
+  otherwise. `target.state` is `binds` (hold `daily_spend` a day to land the
+  month on the target), `on_target` (the budget's pace meets it),
+  `not_limiting` (three times the recent pace still meets it),
+  `out_of_reach` (even 30% of the recent pace misses it; `best_month_cpa` is
+  the nearest the month gets), `no_conversions` or `no_recent_spend`.
+  `next_sale_cost` is what one more sale costs at the margin; `rough` is
+  `true` when the daily spend is far from any spend seen.
+
+With no clicks in the 63 days the answer is the month, what was asked, and
+`tracked: false` with a note. Nothing is read from an ad platform: the caller
+gives the budget, the target, the daily budget and the platform. It asks for
+`access_to_campaign_data` (a role without it is a `403`, as Overview ›
+Pacing is). Servers that serve it list `features.report_pacing` in
+`/capabilities` (1.9.81 and later). In the CLI: `p202 report pacing`; in the
+Claude connector: `report_pacing`; in the app: Overview › Pacing.
 
 ## Metrics Returned
 

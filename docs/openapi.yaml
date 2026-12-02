@@ -4854,6 +4854,267 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/pacing:
+    get:
+      tags: [Reports]
+      summary: Monthly spend pacing
+      description: >-
+        Where this month's spend, conversions and cost per sale land if
+        nothing changes, from the account's own last 63 days through
+        yesterday in its timezone (the days of GET /reports/timeseries with
+        interval=day under the same filters), with the range that holds 8
+        times in 10 over 2,000 simulated months. With `budget`, the chance
+        the month passes it and the plan: the average daily budget to set
+        for the days left, today included, that lands on it, or on the
+        target cost per sale where that binds first. Takes the report
+        filters but no window (period, time_from and time_to are a 422):
+        the month is the current one. Nothing is read from an ad platform.
+        Asks for access_to_campaign_data (403 without it). Servers that
+        serve it say `features.report_pacing` in /capabilities (1.9.81 and
+        later).
+      operationId: reportPacing
+      parameters:
+        - name: budget
+          in: query
+          description: >-
+            The month's budget: adds verdict, forecast.chance_over_budget and plan. Digits with up to 2 decimals, above zero, with no currency
+            sign or thousands separators; anything else is a 422 naming it.
+          schema:
+            type: string
+            pattern: '^[0-9]{1,12}(\.[0-9]{1,2})?$'
+            example: "45000"
+        - name: target_cpa
+          in: query
+          description: >-
+            The most a sale should cost on average over the month: adds target. Digits with up to 2 decimals, above zero, with no currency
+            sign or thousands separators; anything else is a 422 naming it.
+          schema:
+            type: string
+            pattern: '^[0-9]{1,12}(\.[0-9]{1,2})?$'
+            example: "45000"
+        - name: daily_budget
+          in: query
+          description: >-
+            The average daily budget set now on the ad platform, which caps the forecast under the platform's rules. Digits with up to 2 decimals, above zero, with no currency
+            sign or thousands separators; anything else is a 422 naming it.
+          schema:
+            type: string
+            pattern: '^[0-9]{1,12}(\.[0-9]{1,2})?$'
+            example: "45000"
+        - name: platform
+          in: query
+          description: >-
+            Whose budget rules cap a day and the month against daily_budget:
+            google and microsoft (a day up to 2 times it, the month up to
+            30.4 times it), meta (a day up to 1.25 times it, no monthly cap).
+          schema:
+            type: string
+            enum: [none, google, microsoft, meta]
+            default: none
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: >-
+            The month, what was asked, and with any clicks in the 63 days
+            (tracked true) the forecast, the plan and the target. With none,
+            tracked is false and only month, the asked figures and notes are
+            served.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, other_currencies]
+                properties:
+                  data:
+                    type: object
+                    required: [month, budget, target_cpa, daily_budget, platform, tracked, notes, today, timezone, currency]
+                    properties:
+                      month:
+                        type: object
+                        required: [month, start, end, days, days_done, days_left, through]
+                        properties:
+                          month: {type: string, example: "2026-12"}
+                          start: {type: string, format: date}
+                          end: {type: string, format: date}
+                          days: {type: integer}
+                          days_done: {type: integer, description: Days through yesterday}
+                          days_left: {type: integer, description: Days left, today included}
+                          through:
+                            type: string
+                            format: date
+                            nullable: true
+                            description: Yesterday; null on the 1st
+                      budget: {type: number, nullable: true}
+                      target_cpa: {type: number, nullable: true}
+                      daily_budget: {type: number, nullable: true}
+                      platform:
+                        type: object
+                        properties:
+                          id: {type: string, enum: [none, google, microsoft, meta]}
+                          label: {type: string}
+                          note: {type: string}
+                      tracked: {type: boolean}
+                      verdict:
+                        type: string
+                        nullable: true
+                        enum: [on_budget, over, under, null]
+                        description: The forecast's middle against the budget (within 1.5% or 1 is on_budget); null with no budget
+                      so_far:
+                        type: object
+                        properties:
+                          spend: {type: number}
+                          conversions: {type: number}
+                          revenue: {type: number, nullable: true}
+                          cpa: {type: number, nullable: true}
+                      forecast:
+                        type: object
+                        properties:
+                          spend:
+                            type: object
+                            required: [low, mid, high]
+                            properties:
+                              low: {type: number}
+                              mid: {type: number}
+                              high: {type: number}
+                          conversions:
+                            type: object
+                            required: [low, mid, high]
+                            properties:
+                              low: {type: number}
+                              mid: {type: number}
+                              high: {type: number}
+                          cpa: {type: number, nullable: true}
+                          revenue: {type: number, nullable: true}
+                          roas: {type: number, nullable: true}
+                          chance_over_budget: {type: number, nullable: true}
+                          capped_share: {type: number, description: "The share of simulated months the platform's caps on daily_budget held down"}
+                          day_cap: {type: number, nullable: true}
+                          month_cap: {type: number, nullable: true}
+                      pace:
+                        type: object
+                        properties:
+                          last_7_days: {type: number}
+                          level: {type: number}
+                          trend_per_day: {type: number}
+                          day_to_day_spread: {type: number}
+                          conversions_per_dollar: {type: number}
+                          cost_per_sale: {type: number, nullable: true}
+                          overdispersion: {type: number}
+                      share_of_daily_budget: {type: number, nullable: true}
+                      budget_limited: {type: boolean, nullable: true}
+                      plan:
+                        type: object
+                        nullable: true
+                        description: Null with no budget
+                        properties:
+                          remaining: {type: number}
+                          days_left: {type: integer}
+                          even_pace: {type: number}
+                          daily_budget: {type: number, description: The average daily budget to set}
+                          set_by: {type: string, enum: [budget, target, budget_spent]}
+                          change_vs_last_7_days: {type: number, nullable: true}
+                          day_cap: {type: number, nullable: true}
+                          month_cap: {type: number, nullable: true}
+                          flags:
+                            type: array
+                            items:
+                              type: string
+                              enum: [budget_spent, platform_caps_month, day_can_run_over, not_budget_limited, big_jump, daily_budget_holds_forecast]
+                          schedule:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                date: {type: string, format: date}
+                                weekday: {type: string, enum: [sun, mon, tue, wed, thu, fri, sat]}
+                                spend: {type: number}
+                                month_so_far: {type: number}
+                      target:
+                        type: object
+                        nullable: true
+                        description: Null with no target_cpa
+                        properties:
+                          state: {type: string, enum: [binds, on_target, not_limiting, out_of_reach, no_conversions, no_recent_spend]}
+                          daily_spend: {type: number, nullable: true}
+                          daily_spend_low: {type: number, nullable: true}
+                          daily_spend_high: {type: number, nullable: true}
+                          month_cpa_at_last_7_days: {type: number, nullable: true}
+                          month_cpa_at_budget: {type: number, nullable: true}
+                          conversions_at_budget: {type: number, nullable: true}
+                          month_cpa_at_daily_spend: {type: number, nullable: true}
+                          conversions_at_daily_spend: {type: number, nullable: true}
+                          spend_at_daily_spend: {type: number, nullable: true}
+                          best_month_cpa: {type: number, nullable: true}
+                          next_sale_cost: {type: number, nullable: true}
+                          rough: {type: boolean}
+                      elasticity:
+                        type: object
+                        properties:
+                          b: {type: number}
+                          low: {type: number}
+                          high: {type: number}
+                          from_data: {type: boolean}
+                      weekday_pattern:
+                        type: object
+                        additionalProperties: {type: number}
+                      weeks_seen: {type: integer}
+                      path:
+                        type: array
+                        description: The month's spend through each day left
+                        items:
+                          type: object
+                          properties:
+                            date: {type: string, format: date}
+                            low: {type: number}
+                            mid: {type: number}
+                            high: {type: number}
+                      days:
+                        type: array
+                        description: This month's days through yesterday
+                        items:
+                          type: object
+                          properties:
+                            date: {type: string, format: date}
+                            spend: {type: number}
+                            conversions: {type: number}
+                            revenue: {type: number, nullable: true}
+                      notes:
+                        type: array
+                        items: {type: string}
+                      today: {type: string, format: date}
+                      timezone: {type: string}
+                      currency: {type: string}
+                  other_currencies:
+                    type: array
+                    items: {type: object}
+                  spend_ledger:
+                    type: object
+                    description: Present when spend-ledger cost is in the days, as in the other reports
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]

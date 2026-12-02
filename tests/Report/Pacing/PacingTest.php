@@ -1,0 +1,209 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report\Pacing;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Report\Pacing\PaceEngine;
+use Prosper202\Report\Pacing\Pacing;
+
+/**
+ * The pacing answer the page, the API and the CLI share: the month is the
+ * account's current one with today as a day left, and the recommendation is
+ * Pacing picks (the budget's pace, or the target's daily spend
+ * where that is more than 50 cents lower).
+ */
+final class PacingTest extends TestCase
+{
+    /**
+     * Days from $first through the day before $today, every one with a row:
+     * spend around $cost, and sales that grow with spend to the power $b.
+     *
+     * @return list<array{date: string, cost: float, conversions: float, revenue: float}>
+     */
+    private static function days(
+        string $first,
+        string $today,
+        float $cost,
+        float $cpa,
+        float $aov = 0.0,
+        float $b = 1.0,
+        float $spread = 0.15
+    ): array {
+        $out = [];
+        $n = 0;
+        for ($d = PaceEngine::dayOf($first); $d < PaceEngine::dayOf($today); $d++) {
+            $spend = $cost * (1 + $spread * sin($n++));
+            $conv = round($cost / $cpa * ($spend / $cost) ** $b);
+            $out[] = [
+                'date' => PaceEngine::dateOf($d),
+                'cost' => round($spend, 2),
+                'conversions' => $conv,
+                'revenue' => $conv * $aov,
+            ];
+        }
+
+        return $out;
+    }
+
+    public function testWithNoDaysThereIsNothingToForecast(): void
+    {
+        $a = Pacing::answer([], '2026-12-02', ['budget' => 3000.0]);
+        self::assertFalse($a['tracked']);
+        self::assertSame('2026-12', $a['month']['month']);
+        self::assertSame(1, $a['month']['days_done']);
+        self::assertSame(30, $a['month']['days_left']);
+        self::assertSame('2026-12-01', $a['month']['through']);
+        self::assertSame(3000.0, $a['budget']);
+        self::assertArrayNotHasKey('forecast', $a);
+        self::assertStringContainsString('No clicks in the last 63 days', $a['notes'][0]);
+    }
+
+    public function testOnTheFirstTheWholeMonthIsLeft(): void
+    {
+        $a = Pacing::answer(self::days('2026-10-20', '2026-12-01', 100.0, 25.0), '2026-12-01', ['budget' => 3100.0]);
+        self::assertTrue($a['tracked']);
+        self::assertSame([
+            'month' => '2026-12', 'start' => '2026-12-01', 'end' => '2026-12-31',
+            'days' => 31, 'days_done' => 0, 'days_left' => 31, 'through' => null,
+        ], $a['month']);
+        self::assertSame(0.0, $a['so_far']['spend']);
+        self::assertNull($a['so_far']['cpa']);
+        self::assertSame([], $a['days']);
+        self::assertCount(31, $a['path']);
+        self::assertSame('2026-12-31', $a['path'][30]['date']);
+        self::assertEqualsWithDelta(100.0, $a['plan']['daily_budget'], 1e-9);
+        self::assertCount(31, $a['plan']['schedule']);
+        self::assertSame('2026-12-01', $a['plan']['schedule'][0]['date']);
+        self::assertSame('tue', $a['plan']['schedule'][0]['weekday']);
+    }
+
+    public function testMidMonthTodayIsADayLeft(): void
+    {
+        $a = Pacing::answer(self::days('2026-10-20', '2026-12-10', 100.0, 25.0), '2026-12-10', []);
+        self::assertSame(9, $a['month']['days_done']);
+        self::assertSame(22, $a['month']['days_left']);
+        self::assertSame('2026-12-09', $a['month']['through']);
+        self::assertCount(9, $a['days']);
+        self::assertSame('2026-12-01', $a['days'][0]['date']);
+        self::assertSame('2026-12-10', $a['path'][0]['date']);
+        $spent = array_sum(array_column($a['days'], 'spend'));
+        self::assertEqualsWithDelta($spent, $a['so_far']['spend'], 1e-6);
+        self::assertNull($a['verdict'], 'no budget, no verdict');
+        self::assertNull($a['plan']);
+        self::assertNull($a['forecast']['chance_over_budget']);
+        self::assertSame(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'], array_keys($a['weekday_pattern']));
+    }
+
+    public function testTheScheduleSpendsWhatIsLeft(): void
+    {
+        $days = self::days('2026-10-20', '2026-12-10', 100.0, 25.0);
+        $a = Pacing::answer($days, '2026-12-10', ['budget' => 4000.0, 'platform' => 'google']);
+        $plan = $a['plan'];
+        self::assertSame('budget', $plan['set_by']);
+        self::assertEqualsWithDelta(4000.0 - $a['so_far']['spend'], $plan['remaining'], 1e-6);
+        self::assertEqualsWithDelta($plan['remaining'] / 22, $plan['daily_budget'], 1e-9);
+        $last = $plan['schedule'][21]['month_so_far'];
+        self::assertEqualsWithDelta(4000.0, $last, 1e-6, 'the last day lands on the budget');
+        self::assertEqualsWithDelta(2 * $plan['daily_budget'], $plan['day_cap'], 1e-9);
+        self::assertEqualsWithDelta(4000.0, $plan['month_cap'], 1e-6);
+        self::assertContains('platform_caps_month', $plan['flags']);
+    }
+
+    public function testTheTargetSetsTheDailyBudgetWhereItBindsFirst(): void
+    {
+        // Sales cost $25 each at $1,000 a day and more each as spend rises
+        // (b = 0.6): the budget's pace, about double, would take the month
+        // past a $27 target first.
+        $days = self::days('2026-10-20', '2026-12-10', 1000.0, 25.0, 0.0, 0.6, 0.4);
+        $a = Pacing::answer($days, '2026-12-10', ['budget' => 60000.0, 'target_cpa' => 27.0, 'platform' => 'meta']);
+        self::assertTrue($a['elasticity']['from_data']);
+        self::assertLessThan(0.8, $a['elasticity']['b']);
+        $plan = $a['plan'];
+        self::assertSame('binds', $a['target']['state']);
+        self::assertSame('target', $plan['set_by']);
+        self::assertEqualsWithDelta($a['target']['daily_spend'], $plan['daily_budget'], 1e-9);
+        self::assertLessThan($plan['even_pace'] - 0.5, $plan['daily_budget']);
+        $last = $plan['schedule'][21]['month_so_far'];
+        $expected = $a['so_far']['spend'] + 22 * $plan['daily_budget'];
+        self::assertEqualsWithDelta($expected, $last, 1e-6, 'the schedule follows the daily budget set');
+        self::assertContains('day_can_run_over', $plan['flags']);
+        self::assertEqualsWithDelta(1.25 * $plan['daily_budget'], $plan['day_cap'], 1e-9);
+        self::assertNull($plan['month_cap']);
+    }
+
+    public function testASpentBudgetPlansNothing(): void
+    {
+        $days = self::days('2026-10-20', '2026-12-10', 100.0, 25.0);
+        $a = Pacing::answer($days, '2026-12-10', ['budget' => 500.0, 'target_cpa' => 30.0]);
+        self::assertSame('over', $a['verdict']);
+        self::assertSame(1.0, $a['forecast']['chance_over_budget']);
+        self::assertSame('budget_spent', $a['plan']['set_by']);
+        self::assertSame(0.0, $a['plan']['daily_budget']);
+        self::assertSame(['budget_spent'], $a['plan']['flags']);
+        self::assertSame([], $a['plan']['schedule']);
+        self::assertNull($a['plan']['day_cap']);
+    }
+
+    public function testNoConversionsMeansNothingToJudgeTheTargetBy(): void
+    {
+        $days = array_map(
+            static fn (array $d): array => ['conversions' => 0.0] + $d,
+            self::days('2026-10-20', '2026-12-10', 100.0, 25.0)
+        );
+        $a = Pacing::answer($days, '2026-12-10', ['budget' => 3000.0, 'target_cpa' => 30.0]);
+        self::assertSame(['state' => 'no_conversions'], $a['target']);
+        self::assertSame('budget', $a['plan']['set_by']);
+        self::assertNull($a['pace']['cost_per_sale']);
+        self::assertContains('No conversions in the last 42 days, so only spend is forecast.', $a['notes']);
+    }
+
+    public function testNoCostIsSaid(): void
+    {
+        $days = array_map(
+            static fn (array $d): array => ['cost' => 0.0] + $d,
+            self::days('2026-11-20', '2026-12-10', 100.0, 25.0)
+        );
+        $a = Pacing::answer($days, '2026-12-10', []);
+        self::assertSame(0.0, $a['forecast']['spend']['mid']);
+        self::assertStringContainsString('No cost was recorded', implode(' ', $a['notes']));
+    }
+
+    public function testDaysWithNoClicksCountAsNothingSpent(): void
+    {
+        $days = array_values(array_filter(
+            self::days('2026-11-01', '2026-12-10', 100.0, 25.0),
+            static fn (array $d): bool => !in_array($d['date'], ['2026-12-03', '2026-12-04'], true)
+        ));
+        $a = Pacing::answer($days, '2026-12-10', []);
+        self::assertContains('2 days this month had no clicks, so they count as nothing spent.', $a['notes']);
+        self::assertCount(9, $a['days']);
+        self::assertSame(0.0, $a['days'][2]['spend']);
+    }
+
+    public function testRevenueIsForecastOnlyWhenThereIsSome(): void
+    {
+        $without = Pacing::answer(self::days('2026-11-01', '2026-12-10', 100.0, 25.0), '2026-12-10', []);
+        self::assertNull($without['forecast']['revenue']);
+        self::assertNull($without['so_far']['revenue']);
+        $with = Pacing::answer(self::days('2026-11-01', '2026-12-10', 100.0, 25.0, 60.0), '2026-12-10', []);
+        self::assertGreaterThan($with['so_far']['revenue'], $with['forecast']['revenue']);
+        self::assertEqualsWithDelta(2.4, $with['forecast']['roas'], 0.3);
+    }
+
+    public function testTheVerdictAllowsOneAndAHalfPercent(): void
+    {
+        self::assertNull(Pacing::verdict(1000.0, null));
+        self::assertSame('on_budget', Pacing::verdict(10150.0, 10000.0));
+        self::assertSame('over', Pacing::verdict(10151.0, 10000.0));
+        self::assertSame('under', Pacing::verdict(9849.0, 10000.0));
+        self::assertSame('on_budget', Pacing::verdict(51.0, 50.0), 'at least $1');
+    }
+
+    public function testAnUnknownPlatformIsRefused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        Pacing::answer([], '2026-12-10', ['platform' => 'tiktok']);
+    }
+}

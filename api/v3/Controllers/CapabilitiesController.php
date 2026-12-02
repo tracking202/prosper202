@@ -199,6 +199,10 @@ class CapabilitiesController
                     // together. A sync writes a redirector this way when
                     // the target advertises it.
                     'rotator_with_rules' => true,
+                    // GET /reports/pacing: this month's spend forecast and
+                    // the daily budget that lands it on budget or target
+                    // (`p202 report pacing`, the connector's report_pacing).
+                    'report_pacing' => true,
                     // GET /reports/payout?aff_campaign_id=: a campaign's
                     // default payout under the reports' rules (reports:read,
                     // masked for a role without access_to_campaign_data), so
