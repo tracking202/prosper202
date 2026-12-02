@@ -304,7 +304,7 @@ template_top('Budget Curves');
             <div class="p202-tile__value"><?php echo $report['chance_better'] === null
                 ? ''
                 : (int) round($report['chance_better'] * 100) . '%'; ?></div>
-            <div class="p202-tile__sub">than today's split</div>
+            <div class="p202-tile__sub">than today's shares</div>
         </div>
         <div class="p202-tile is-muted">
             <div class="p202-tile__label">At the best split</div>
