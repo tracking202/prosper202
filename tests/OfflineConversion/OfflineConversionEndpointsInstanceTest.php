@@ -25,9 +25,12 @@ use PHPUnit\Framework\TestCase;
  * The suite's clicks come from its own address (127.0.0.1 on a local
  * instance), which a new account's privacy (eu since 1.9.79) stores masked
  * and without a p202vid cookie, so gpx.php's guess from the address finds
- * several masked clicks and records nothing. The suite turns the campaign
- * owner's privacy off for its run and puts it back afterwards, rather than
- * depend on an instance seeded that way (tests/fixtures/agent-eval/seed.sh).
+ * several masked clicks and records nothing. A new account also has the
+ * guess itself off (SameIpFallback). The suite turns the campaign owner's
+ * privacy off and the guess on for its run and puts both back afterwards,
+ * rather than depend on an instance seeded or eval-run that way, and its
+ * pixel names its campaign (cid): without one gpx.php guesses only while a
+ * single account has campaigns, and the eval suite makes a second.
  *
  * @group integration
  * @group instance
@@ -45,7 +48,8 @@ final class OfflineConversionEndpointsInstanceTest extends TestCase
     private static string $tracker = '';
     private static bool $converted = false;
     private static int $owner = 0;
-    private static ?string $privacyWas = null;
+    /** @var array<string, mixed> the owner's preferences the suite changed, as they were */
+    private static array $preferencesWere = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -73,7 +77,10 @@ final class OfflineConversionEndpointsInstanceTest extends TestCase
             if (self::$owner < 1) {
                 throw new \RuntimeException('The campaign was answered without its user_id.');
             }
-            self::$privacyWas = self::setPrivacy(self::$owner, 'disabled');
+            self::$preferencesWere = self::setPreferences(self::$owner, [
+                'user_pref_privacy' => 'disabled',
+                'user_pref_same_ip_fallback' => 1,
+            ]);
             $source = (int) self::createRow('ppc-networks', ['ppc_network_name' => "$run source"])['ppc_network_id'];
             $account = (int) self::createRow('ppc-accounts', [
                 'ppc_account_name' => "$run account", 'ppc_network_id' => $source,
@@ -91,8 +98,8 @@ final class OfflineConversionEndpointsInstanceTest extends TestCase
 
     public static function tearDownAfterClass(): void
     {
-        if (self::$privacyWas !== null && self::$privacyWas !== 'disabled') {
-            self::setPrivacy(self::$owner, self::$privacyWas);
+        if (self::$preferencesWere !== []) {
+            self::setPreferences(self::$owner, self::$preferencesWere);
         }
     }
 
@@ -111,12 +118,13 @@ final class OfflineConversionEndpointsInstanceTest extends TestCase
                     'click_id' => self::click($ids), 'payout' => 2, 'transaction_id' => "$run-$i",
                 ]);
             }
-            // Nothing names this one: gpx.php converts the latest click from the
-            // address, with the account's postback token, as Setup hands it out.
+            // Nothing names this one: gpx.php converts the campaign's latest
+            // click from the address, with the account's postback token, as
+            // Setup hands out the advanced pixel.
             $token = (string) (self::get('conversions/postback-auth')['data']['token'] ?? '');
             self::click("gclid=$run-E");
             [$status, $headers, $body] = self::request(
-                self::$base . '/tracking202/static/gpx.php?amount=1&p202_token=' . $token,
+                self::$base . '/tracking202/static/gpx.php?amount=1&cid=' . self::$campaign . '&p202_token=' . $token,
                 [CURLOPT_USERAGENT => self::UA]
             );
             self::assertSame(200, $status, $headers . $body);
@@ -300,26 +308,39 @@ final class OfflineConversionEndpointsInstanceTest extends TestCase
     }
 
     /**
-     * Sets an account's privacy (PUT /users/{id}/preferences) and answers what it was.
+     * Sets an account's preferences (PUT /users/{id}/preferences) and answers
+     * what each of them was.
+     *
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>
      */
-    private static function setPrivacy(int $user, string $privacy): string
+    private static function setPreferences(int $user, array $values): array
     {
         $path = self::$base . '/api/v3/users/' . $user . '/preferences';
         [$status, , $body] = self::request($path, self::auth());
-        $was = json_decode($body, true)['data']['user_pref_privacy'] ?? null;
-        if ($status !== 200 || !is_string($was)) {
+        $current = json_decode($body, true)['data'] ?? null;
+        if ($status !== 200 || !is_array($current)) {
             throw new \RuntimeException("GET /users/$user/preferences answered $status: " . substr($body, 0, 300));
+        }
+        $were = [];
+        foreach (array_keys($values) as $name) {
+            if (!array_key_exists($name, $current)) {
+                throw new \RuntimeException(
+                    "GET /users/$user/preferences answered without $name: " . substr($body, 0, 300)
+                );
+            }
+            $were[$name] = $current[$name];
         }
         [$status, , $body] = self::request($path, [
             CURLOPT_CUSTOMREQUEST => 'PUT',
-            CURLOPT_POSTFIELDS => json_encode(['user_pref_privacy' => $privacy], JSON_THROW_ON_ERROR),
+            CURLOPT_POSTFIELDS => json_encode($values, JSON_THROW_ON_ERROR),
             CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . self::$key, 'Content-Type: application/json'],
         ]);
         if ($status !== 200) {
             throw new \RuntimeException("PUT /users/$user/preferences answered $status: " . substr($body, 0, 300));
         }
 
-        return $was;
+        return $were;
     }
 
     /**
