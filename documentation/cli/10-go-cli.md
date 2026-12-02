@@ -727,7 +727,10 @@ only those given are sent. `install` writes `<folder>/<skill>/SKILL.md` into
 reads every skill before writing any, and a `SKILL.md` already there with
 other text stops the install with nothing written (exit 1) unless `--force`
 is given; its answer says of each skill `written`, `unchanged` or
-`replaced`. For claude.ai, download the ZIPs from My Account › AI Skills.
+`replaced`. `check` exits 1 listing each problem the check finds, so
+`p202 skill check ./my-skill && …` stops at a `SKILL.md` that fails. Given a
+folder it also checks that the skill's name is the folder's; given a file, it
+checks the name against `--folder` when that is set. For claude.ai, download the ZIPs from My Account › AI Skills.
 
 ## Config Defaults
 

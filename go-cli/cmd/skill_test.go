@@ -163,20 +163,110 @@ func TestSkillSettingsSendTheCanonicalEnumValues(t *testing.T) {
 	}
 }
 
-func TestSkillCheckSendsTheTextAndItsFolder(t *testing.T) {
-	_, seen := skillServer(t)
-	dir := filepath.Join(t.TempDir(), "my-skill")
+// skillCheckServer answers reports/skills/check with the given answer and
+// records each body it was sent.
+func skillCheckServer(t *testing.T, answer string) *[]map[string]interface{} {
+	t.Helper()
+	var bodies []map[string]interface{}
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/reports/skills/check" || r.Method != "POST" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":true,"message":"not found"}`))
+			return
+		}
+		var body map[string]interface{}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decoding the body: %v", err)
+		}
+		bodies = append(bodies, body)
+		_, _ = w.Write([]byte(answer))
+	}))
+	t.Cleanup(srv.Close)
+	home := t.TempDir()
+	setTestHome(t, home)
+	writeTestConfig(t, home, srv.URL, "test-key")
+	return &bodies
+}
+
+func writeSkillDraft(t *testing.T, dir string) string {
+	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: my-skill\n---\n"), 0o644); err != nil {
+	path := filepath.Join(dir, "SKILL.md")
+	if err := os.WriteFile(path, []byte("---\nname: my-skill\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+func TestSkillCheckSendsTheTextAndItsFolder(t *testing.T) {
+	bodies := skillCheckServer(t, `{"data":{"ok":true,"problems":[]}}`)
+	dir := filepath.Join(t.TempDir(), "my-skill")
+	writeSkillDraft(t, dir)
 	if _, _, err := executeCommand("skill", "check", dir); err != nil {
 		t.Fatal(err)
 	}
-	if len(*seen) == 0 || !strings.HasPrefix((*seen)[len(*seen)-1], "POST /api/v3/reports/skills/check") {
-		t.Errorf("requests %v", *seen)
+	if len(*bodies) != 1 || (*bodies)[0]["folder"] != "my-skill" || (*bodies)[0]["skill_md"] != "---\nname: my-skill\n---\n" {
+		t.Errorf("sent %v, want the text and folder my-skill", *bodies)
+	}
+}
+
+// A file named on its own may be a draft not yet in its folder, so the folder
+// it happens to sit in is not sent; --folder names the folder it will go in.
+func TestSkillCheckOfAFileSendsAFolderOnlyWhenNamed(t *testing.T) {
+	bodies := skillCheckServer(t, `{"data":{"ok":true,"problems":[]}}`)
+	path := writeSkillDraft(t, filepath.Join(t.TempDir(), "Downloads"))
+	if _, _, err := executeCommand("skill", "check", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeCommand("skill", "check", path, "--folder", "my-skill"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*bodies) != 2 {
+		t.Fatalf("sent %v", *bodies)
+	}
+	if folder, sent := (*bodies)[0]["folder"]; sent {
+		t.Errorf("a file alone sent folder %v", folder)
+	}
+	if (*bodies)[1]["folder"] != "my-skill" {
+		t.Errorf("--folder sent %v", (*bodies)[1]["folder"])
+	}
+}
+
+// A check that finds problems fails (exit 1) naming them, so `p202 skill check
+// x && upload` does not go on with a SKILL.md that fails the check.
+func TestSkillCheckWithProblemsExitsOne(t *testing.T) {
+	skillCheckServer(t, `{"data":{"ok":false,"problems":["name is missing.","description is missing."]}}`)
+	dir := filepath.Join(t.TempDir(), "my-skill")
+	writeSkillDraft(t, dir)
+	for _, args := range [][]string{{"skill", "check", dir}, {"skill", "check", dir, "--json"}} {
+		stdout, _, err := executeCommand(args...)
+		if err == nil {
+			t.Fatalf("%v: no error for ok:false (stdout %q)", args, stdout)
+		}
+		if exitCodeForError(err) != 1 {
+			t.Errorf("%v: exit %d, want 1", args, exitCodeForError(err))
+		}
+		if !strings.Contains(err.Error(), "name is missing.") || !strings.Contains(err.Error(), "description is missing.") {
+			t.Errorf("%v: error %q does not list the problems", args, err)
+		}
+		if hintFor(err) == "" {
+			t.Errorf("%v: no hint", args)
+		}
+		if stdout != "" {
+			t.Errorf("%v: stdout %q, want nothing on failure", args, stdout)
+		}
+	}
+}
+
+// An answer the CLI cannot read is not a pass.
+func TestSkillCheckOfAnUnreadableAnswerFails(t *testing.T) {
+	skillCheckServer(t, `{"data":{"problems":[]}}`)
+	dir := filepath.Join(t.TempDir(), "my-skill")
+	writeSkillDraft(t, dir)
+	if _, _, err := executeCommand("skill", "check", dir); err == nil {
+		t.Fatal("an answer without ok passed")
 	}
 }
 

@@ -33,7 +33,7 @@ var skillCmd = &cobra.Command{
 		"  p202 skill show ad-account-audit --business store --target 3\n" +
 		"  p202 skill install --business leads --target 40      # into ~/.claude/skills\n" +
 		"  p202 skill install weekly-performance-review --project\n" +
-		"  p202 skill check ./my-skill/SKILL.md",
+		"  p202 skill check ./my-skill                           # exits 1 listing any problems",
 }
 
 // skillIDPattern is a skill's name, which is also its folder: install
@@ -284,12 +284,22 @@ var skillCheckCmd = &cobra.Command{
 	Short: "Check a SKILL.md you wrote or changed against the skill format",
 	Long: "Sends the file's text to the server, which answers ok and the problems it found (the\n" +
 		"name's form and its folder, the description's length, unknown fields, the body's length).\n" +
-		"Stores nothing. Given a folder, it checks the SKILL.md inside it.",
+		"Stores nothing. Given a folder, it checks the SKILL.md inside it and that the name matches\n" +
+		"the folder's; given a file, the name is checked against --folder when it is set. Problems\n" +
+		"exit 1 with each one listed.",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
+		folder, _ := cmd.Flags().GetString("folder")
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
 			path = filepath.Join(path, "SKILL.md")
+			if folder == "" {
+				if abs, err := filepath.Abs(args[0]); err == nil {
+					if base := filepath.Base(abs); base != string(filepath.Separator) && base != "." {
+						folder = base
+					}
+				}
+			}
 		}
 		text, err := os.ReadFile(path)
 		if err != nil {
@@ -299,10 +309,8 @@ var skillCheckCmd = &cobra.Command{
 			return validationError("%s is empty", path)
 		}
 		body := map[string]interface{}{"skill_md": string(text)}
-		if abs, err := filepath.Abs(path); err == nil {
-			if folder := filepath.Base(filepath.Dir(abs)); folder != "" && folder != string(filepath.Separator) && folder != "." {
-				body["folder"] = folder
-			}
+		if folder != "" {
+			body["folder"] = folder
 		}
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -311,6 +319,26 @@ var skillCheckCmd = &cobra.Command{
 		data, err := c.Post("reports/skills/check", body)
 		if err != nil {
 			return err
+		}
+		var answer struct {
+			Data struct {
+				OK       *bool    `json:"ok"`
+				Problems []string `json:"problems"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(data, &answer); err != nil {
+			return fmt.Errorf("reading the check's answer: %w", err)
+		}
+		if answer.Data.OK == nil {
+			return fmt.Errorf("the server's answer to the check says neither ok nor not ok")
+		}
+		if !*answer.Data.OK {
+			if len(answer.Data.Problems) == 0 {
+				return validationError("%s fails the skill format check", path).
+					WithHint("Run p202 skill show <id> --markdown to see a SKILL.md that passes.")
+			}
+			return validationError("%s fails the skill format check:\n- %s", path, strings.Join(answer.Data.Problems, "\n- ")).
+				WithHint("Fix each problem listed, then run p202 skill check again.")
 		}
 		return render(data)
 	},
@@ -324,6 +352,7 @@ func init() {
 	skillInstallCmd.Flags().String("dir", "", "Install into this folder (each skill in a folder of its own)")
 	skillInstallCmd.Flags().Bool("project", false, "Install into .claude/skills in the current folder")
 	skillInstallCmd.Flags().Bool("force", false, "Replace a SKILL.md that is there with other text")
+	skillCheckCmd.Flags().String("folder", "", "The name of the folder the SKILL.md will go in, which its name must match (default: the folder given)")
 	skillCmd.AddCommand(skillListCmd, skillShowCmd, skillInstallCmd, skillCheckCmd)
 	rootCmd.AddCommand(skillCmd)
 }
