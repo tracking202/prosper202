@@ -294,6 +294,7 @@ var mcpReadToolRequired = map[string]map[string]string{
 	"maxx_experiment_stats":    {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_insights": {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_live":     {"key": "exp_abcdefgh1234"},
+	"ltv_payback":              {"gross_margin_pct": "80"},
 }
 
 // A read tool's POST that changes no setup (api.isReadOnlyPost), with why.

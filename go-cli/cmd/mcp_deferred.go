@@ -104,6 +104,12 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note: "Per day or hour and ad: impressions, clicks, spend, your clicks that carried the ad, and spend no click carried (unallocated); reaches says how far it goes. No rows: the ad account's hourly pull may be off.",
 		Words: []string{"ad spend", "what did chatgpt ads cost", "openai ads spend", "spend per ad", "cost per ad", "ad platform billed",
 			"unallocated spend", "spend ledger"}},
+	// Payback and LTV:CAC per source (Customer LTV). Local only: AI connection keys reach no LTV data (AiConnect::READ_AREAS).
+	{Name: "ltv_payback", Command: []string{"ltv", "payback"}, Title: "Payback months and LTV:CAC per traffic source", Kind: mcpRead, NotHosted: true,
+		Required: []string{"gross_margin_pct"},
+		Note:     "gross_margin_pct is the business's own; ask for it rather than guess. A source whose basis is account has too few paying customers for rates of its own.",
+		Words: []string{"payback period", "cac payback", "ltv to cac", "ltv:cac", "ltv cac ratio", "customer acquisition cost payback",
+			"saas payback", "unit economics", "months to recover acquisition cost"}},
 	{Name: "ad_spend_sync_status", Command: []string{"spend", "sync", "list"}, Title: "ChatGPT Ads spend sync status", Kind: mcpRead, NotHosted: true,
 		Words: []string{"spend sync", "is my spend sync working", "spend sync status", "last spend pull", "spend sync error", "chatgpt ads sync", "openai ads sync"}},
 

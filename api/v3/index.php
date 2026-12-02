@@ -817,7 +817,7 @@ try {
         });
 
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
-        $router->group('/ltv', function (Router $r) use ($crud, $queryParams) {
+        $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $auth) {
             $cls = \Api\V3\Controllers\LtvController::class;
             $r->get('/summary',        fn() => $crud($cls)->summary($queryParams));
             $r->get('/customers',      fn() => $crud($cls)->customers($queryParams));
@@ -834,6 +834,13 @@ try {
             $r->get('/companies',      fn() => $crud($cls)->listCompanies($queryParams));
             $r->get('/subscriptions',  fn() => $crud($cls)->listSubscriptions($queryParams));
             $r->get('/fields',         fn() => $crud($cls)->fieldsList($queryParams));
+            // Payback months and LTV:CAC per traffic source: the customers'
+            // figures beside the reports' cost, so a key needs read scope on
+            // both, as /rotators/{id}/stats needs reports:read.
+            $r->get('/payback', function () use ($crud, $queryParams, $auth) {
+                $auth->requireScope('reports:read');
+                return $crud(\Api\V3\Controllers\PaybackController::class)->payback($queryParams);
+            });
         }, [
             static function () use ($auth): void {
                 $auth->requireScope('ltv:read');

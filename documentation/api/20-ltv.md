@@ -78,6 +78,7 @@ A write that needs a customer and names none is a `422`
 | `GET` | `/ltv/cohorts` | Revenue by acquisition month and months since first seen (`months`, 1–24, default 6), in the account's timezone |
 | `GET` | `/ltv/mrr` | Active MRR/ARR, status counts, monthly churn with its inputs |
 | `GET` | `/ltv/predict` | A deterministic LTV projection with its guards and inputs (`by` as for breakdown) |
+| `GET` | `/ltv/payback` | Payback months and LTV:CAC per traffic source (below) |
 | `GET` | `/ltv/products` | The product catalog, newest first |
 | `GET` | `/ltv/subscriptions` | Subscriptions joined to customers (`status`: `trialing`, `active`, `past_due`, `paused`, `canceled`) |
 | `GET` | `/ltv/companies` | Companies (ABM accounts) with live rollups |
@@ -149,6 +150,56 @@ p202 ltv breakdown --by campaign --period thismonth
 p202 ltv cohorts --months 12
 p202 ltv predict --by ppc_account
 p202 ltv subscriptions --status past_due
+```
+
+### Payback and LTV:CAC: `GET /ltv/payback`
+
+How many months each traffic source takes to earn back what a new customer
+cost, and what a customer is worth against that cost. It needs `reports:read`
+as well as `ltv:read`, since the cost is the reports' spend. Analyze › Payback
+in the app and `p202 ltv payback` answer the same.
+
+- **Cost per new customer** (`cac`): the source's `total_cost` in the window,
+  as `GET /reports/breakdown` states it, over the customers first seen in the
+  window whose first click (at its latest visit) came through that source.
+  The window is `period` (default `last90`) or `time_from`/`time_to`, never
+  both (`422`), since the spend and the new customers are counted over the
+  same one.
+- **Revenue per account** (`arpa`): active subscriptions' MRR in the
+  account's currency over the paying customers. **Customer churn**:
+  cancellations in the last 90 days, a month's worth, over the subscriptions
+  active at some point in them. **Revenue churn and expansion**: each
+  customer's monthly-billed revenue month on month over the last six complete
+  months in the account's timezone. These are the source's customers' as they
+  stand, whenever they were acquired.
+- A source with fewer than 20 paying customers is judged on the account's
+  rates with its own cost: its `measured.basis` is `account`, with the reason.
+- **Gross margin** is yours: `gross_margin_pct` is required (above 0, up to
+  100). Payback is counted in gross profit, so leaving it at 100 would make it
+  shorter than the real one by the margin.
+- `other_spend` (spend no click carries: salaries, tools) moves the account's
+  `blended` figure; `annual_discount_pct` (0–90) moves the cash payback of
+  customers on yearly plans; `horizon_months` (12–240, default 60) is how far
+  ahead lifetime value counts gross profit. Each is a plain decimal: `80`,
+  `12000.5`; `80%`, `1e3` and `-5` are `422`s naming the field.
+
+Each row answers `cac`, `payback_months` (`null` when it does not pay back in
+600 months), `cash_payback_months`, `simple_payback_months`, `ltv`,
+`ltv_cac`, `profit_per_customer`, `payback_mark` and `ltv_cac_mark` (`ok`:
+payback in 12 months or less, LTV:CAC of 3 or more; `warn`: 24 months, 1;
+`bad` past either), `levers` (what cutting cost 10%, raising revenue per
+account 10%, cutting churn 10%, five more points of margin, half a point more
+expansion or 20% more customers on yearly plans would make of it), and
+`measured`. A row that cannot be judged (no spend, or no paying customers to
+measure) has those `null` and `problems` saying what is missing. `total` is
+the account's: `paid` (the spend over the customers whose source spent),
+`blended` (with `other_spend`, over every new customer), `main`, the
+`curve` of cumulative gross profit and cash, and `unattributed_spend` and
+`untracked_new_customers` for what no source carries.
+
+```bash
+p202 ltv payback --gross-margin-pct 80
+p202 ltv payback --gross-margin-pct 75 --by campaign --period last30 --json
 ```
 
 ## Revenue from another system: `POST /ltv/revenue`

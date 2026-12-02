@@ -1,0 +1,155 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Ltv\Payback;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Ltv\Payback\PaybackEngine;
+use Prosper202\Ltv\Payback\PaybackReport;
+
+final class PaybackReportTest extends TestCase
+{
+    private const array SETTINGS = ['gross_margin' => 0.8, 'annual_discount' => 0.0, 'horizon_months' => 60,
+        'other_spend' => 0.0];
+
+    /** @return array<string, mixed> */
+    private static function subs(?int $id, int $paying, float $mrr, int $active, int $annual, int $canceled): array
+    {
+        return [
+            'id' => $id, 'name' => $id === null ? null : "Source $id", 'paying_customers' => $paying, 'mrr' => $mrr,
+            'active' => $active, 'active_annual' => $annual, 'canceled_in_window' => $canceled,
+            'other_currency_active' => 0,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function move(?int $id, float $starting, float $lost, float $contraction, float $expansion): array
+    {
+        return ['id' => $id, 'name' => null, 'starting' => $starting, 'lost' => $lost,
+            'contraction' => $contraction, 'expansion' => $expansion];
+    }
+
+    public function testASourceIsJudgedOnItsOwnCustomersAndItsOwnSpend(): void
+    {
+        $report = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
+            6000.0,
+            [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+            [self::subs(1, 40, 2000.0, 40, 10, 6)],
+            [self::move(1, 10000.0, 300.0, 100.0, 200.0)],
+            self::SETTINGS
+        );
+        $row = $report['rows'][0];
+        $measured = $row['measured'];
+        self::assertSame('source', $measured['basis']);
+        self::assertEqualsWithDelta(50.0, $measured['arpa'], 1e-9, 'MRR over paying customers');
+        self::assertEqualsWithDelta((6 / 3) / 46, $measured['logo_churn'], 1e-12, 'GET /ltv/mrr\'s churn');
+        $why = 'lost and contraction over starting revenue';
+        self::assertEqualsWithDelta(0.04, $measured['revenue_churn'], 1e-12, $why);
+        self::assertEqualsWithDelta(0.02, $measured['expansion'], 1e-12);
+        self::assertEqualsWithDelta(0.25, $measured['annual_share'], 1e-12);
+
+        $engine = PaybackEngine::calc([
+            'paid_spend' => 6000.0, 'paid_customers' => 30.0, 'arpa' => 50.0, 'gross_margin' => 0.8,
+            'logo_churn' => (6 / 3) / 46, 'revenue_churn' => 0.04, 'expansion' => 0.02, 'annual_share' => 0.25,
+            'annual_discount' => 0.0, 'horizon_months' => 60.0,
+        ]);
+        self::assertEqualsWithDelta(200.0, $row['cac'], 1e-9);
+        self::assertSame($engine['paid']['payback_months'], $row['payback_months']);
+        self::assertSame($engine['paid']['ltv_cac'], $row['ltv_cac']);
+        self::assertSame($engine['ltv'], $row['ltv']);
+        self::assertNull($row['problems']);
+        self::assertCount(6, $row['levers']);
+    }
+
+    public function testASmallSourceBorrowsTheAccountsRatesButKeepsItsOwnCost(): void
+    {
+        $report = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0], ['id' => 2, 'name' => 'Social', 'cost' => 900.0]],
+            6900.0,
+            [
+                ['id' => 1, 'name' => 'Search', 'new_customers' => 30],
+                ['id' => 2, 'name' => 'Social', 'new_customers' => 3],
+            ],
+            [self::subs(1, 40, 2000.0, 40, 0, 6), self::subs(2, 5, 1000.0, 5, 0, 0)],
+            [self::move(1, 10000.0, 300.0, 100.0, 200.0), self::move(2, 4000.0, 0.0, 0.0, 0.0)],
+            self::SETTINGS
+        );
+        $social = $report['rows'][1];
+        self::assertSame(2, $social['id']);
+        self::assertSame('account', $social['measured']['basis']);
+        self::assertSame(5, $social['measured']['paying_customers'], 'its own count, to say why');
+        self::assertStringContainsString('fewer than 20', (string) $social['measured']['basis_reason']);
+        self::assertEqualsWithDelta(3000.0 / 45, $social['measured']['arpa'], 1e-9, 'the account\'s ARPA');
+        self::assertEqualsWithDelta(300.0, $social['cac'], 1e-9, 'its own spend over its own customers');
+    }
+
+    public function testRowsComeMostSpendFirstAndAnOrganicSourceIsListedWithWhatStopsIt(): void
+    {
+        $report = PaybackReport::build(
+            [['id' => 3, 'name' => 'Cheap', 'cost' => 100.0], ['id' => 1, 'name' => 'Dear', 'cost' => 5000.0],
+                ['id' => 9, 'name' => 'Idle', 'cost' => 0.0]],
+            5100.0,
+            [
+                ['id' => 1, 'name' => 'Dear', 'new_customers' => 10],
+                ['id' => 3, 'name' => 'Cheap', 'new_customers' => 2],
+                ['id' => 4, 'name' => 'Organic', 'new_customers' => 7],
+                ['id' => null, 'name' => null, 'new_customers' => 5],
+            ],
+            [self::subs(null, 30, 1500.0, 30, 0, 3)],
+            [],
+            self::SETTINGS
+        );
+        $why = 'a source with no spend and no customers is left out';
+        self::assertSame([1, 3, 4], array_column($report['rows'], 'id'), $why);
+        $organic = $report['rows'][2];
+        self::assertNull($organic['cac']);
+        self::assertArrayHasKey('spend', $organic['problems']);
+
+        $total = $report['total'];
+        self::assertSame(24, $total['new_customers']);
+        self::assertSame(12, $total['paid_customers'], 'customers of sources that spent');
+        self::assertSame(5, $total['untracked_new_customers']);
+        self::assertEqualsWithDelta(5100.0 / 12, $total['paid']['cac'], 1e-9);
+        self::assertEqualsWithDelta(5100.0 / 24, $total['blended']['cac'], 1e-9, 'every new customer, tracked or not');
+        self::assertSame('blended', $total['main']);
+        self::assertNull($total['measured']['revenue_churn'], 'no monthly revenue to compare');
+        self::assertNull($total['measured']['expansion']);
+        self::assertSame([], $total['notes'], 'revenue churn read from customer churn, and no expansion to note');
+    }
+
+    public function testSpendNoSourceCarriesCountsTowardTheAccountOnly(): void
+    {
+        $report = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 1000.0]],
+            1250.0,
+            [['id' => 1, 'name' => 'Search', 'new_customers' => 10]],
+            [self::subs(1, 25, 1250.0, 25, 0, 1)],
+            [],
+            ['other_spend' => 750.0] + self::SETTINGS
+        );
+        self::assertEqualsWithDelta(250.0, $report['total']['unattributed_spend'], 1e-9);
+        self::assertEqualsWithDelta(125.0, $report['total']['paid']['cac'], 1e-9);
+        self::assertEqualsWithDelta(200.0, $report['total']['blended']['cac'], 1e-9, 'with other_spend');
+        self::assertEqualsWithDelta(100.0, $report['rows'][0]['cac'], 1e-9);
+    }
+
+    public function testNoSubscriptionsIsAProblemNotAZero(): void
+    {
+        $report = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 1000.0]],
+            1000.0,
+            [['id' => 1, 'name' => 'Search', 'new_customers' => 10]],
+            [],
+            [],
+            self::SETTINGS
+        );
+        self::assertNull($report['total']['measured']['arpa']);
+        self::assertNull($report['total']['measured']['logo_churn']);
+        self::assertArrayHasKey('arpa', $report['total']['problems']);
+        self::assertArrayHasKey('logo_churn', $report['total']['problems']);
+        self::assertNull($report['total']['paid']);
+        self::assertArrayHasKey('arpa', $report['rows'][0]['problems']);
+    }
+}

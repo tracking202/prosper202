@@ -22,6 +22,7 @@ final class LtvPagesRequirePermissionTest extends TestCase
     private const PAGES = [
         'tracking202/analyze/ltv.php' => null,
         'tracking202/analyze/ltv_download.php' => null,
+        'tracking202/analyze/payback.php' => null,
         'tracking202/ajax/ltv_company.php' => null,
         'tracking202/ajax/ltv_merge_search.php' => null,
         'tracking202/ajax/ltv_snapshot.php' => null,
