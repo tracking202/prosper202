@@ -36,7 +36,7 @@ var geoTableFields = []string{"location", "class", "bid_adjustment", "chance_bea
 
 var reportGeoCmd = &cobra.Command{
 	Use:   "geo",
-	Short: "How sure each country's, region's or city's results are, and the bid change each earns",
+	Short: "How sure each location's results are, and its bid change",
 	Long: "Judges each country, region or city with cost or a sale in the window against a target cost per sale\n" +
 		"(--metric cpa) or return on spend (--metric roas). A location's own figure is shrunk toward the account's by\n" +
 		"how much it has seen, so a few lucky sales are not read as a winner: estimate, with a 10th-90th percentile\n" +

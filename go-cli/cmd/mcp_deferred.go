@@ -212,6 +212,27 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_geo", Command: []string{"report", "geo"}, Title: "How sure each location's results are", Kind: mcpRead, Omit: append([]string{"export"}, rareFilters...),
 		Note:  "Each location's class (scale, keep, early, pull, exclude), bid_adjustment (0.25 = +25%), chance_beats_target and estimate range. exports holds the lists to paste, for the person to paste: nothing is changed on any platform. unplaced is the spend GeoIP could not place.",
 		Words: []string{"geo bid adjustments", "location bid adjustments", "which countries to scale", "country performance", "region performance", "city performance", "exclude countries", "geo targeting", "how sure", "location exclusions"}},
+
+	// Media buyer skills (My Account › AI Skills): instructions written for the
+	// account's settings, holding none of its figures (reports/skills).
+	{Name: "skill_list", Command: []string{"skill", "list"}, Title: "Media buyer skills", Kind: mcpRead,
+		Note:  "Audit, weekly review, search terms, creative fatigue: what each does and the report tools it uses.",
+		Words: skillWords("media buyer skills", "what skills can i install", "skills for claude")},
+	{Name: "skill_show", Command: []string{"skill", "show"}, Title: "A media buyer skill's SKILL.md", Kind: mcpRead,
+		Args:  []mcpArg{skillArg()},
+		Omit:  []string{"markdown"},
+		Note:  "Written for the settings given; save skill_md as <skill>/SKILL.md, or follow it now.",
+		Words: skillWords("skill text", "ad account audit", "weekly performance review", "search terms cleanup", "creative fatigue check")},
+}
+
+func skillArg() mcpArg {
+	return mcpArg{Name: "skill", Description: "The skill's name (from skill_list), such as ad-account-audit.", Required: true,
+		Pattern: skillIDPattern, Form: "a skill name such as ad-account-audit"}
+}
+
+// skillWords adds the words every skill task is also asked in.
+func skillWords(words ...string) []string {
+	return append(words, "skill.md", "agent skills", "media buying playbook")
 }
 
 func pixelAccountArg() mcpArg {

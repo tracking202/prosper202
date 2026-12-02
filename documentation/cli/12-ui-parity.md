@@ -110,6 +110,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | 3rd Party API Integrations: DNI networks | — | — | — hosted service |
 | Attribution: models, reports, journeys, exports | `/attribution/…` | `p202 attribution …` | ✅ |
 | User Management: users, roles, keys | `/users`, `/users/{id}/roles`, `/users/{id}/api-keys` | `p202 user …`, `user role …`, `user apikey …` | ✅ |
+| AI Skills: the media buyer skills for your settings, their ZIPs, checking a SKILL.md | `/reports/skills`, `/reports/skills/{id}`, `/reports/skills/check` | `p202 skill list/show/install/check` | ◐ the ZIPs for claude.ai are the page's; `p202 skill install` writes the folders Claude Code reads |
 | 1-click upgrade | — | — | ✗ run the upgrade from the page; `p202 system info` says when one is needed |
 | GeoIP database: MaxMind account, refresh now | — | — | ✗ set up and run in Settings › GeoIP database; `p202 system info` reads its age and how the last refresh ended (`geoip_database`, `geoip_refresh`) |
 | ClickServers, VIP Perks, App Store, Hot Deals, TV202, Help | — | — | — hosted services and content |
