@@ -57,8 +57,10 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// for by the two report tools' notes it replaced; items on
 	// tracker_create_with_url and tracker_update (many trackers in one call)
 	// about 410; report_summary's compare and report_timeseries' group_by
-	// about 360.
-	const budget = 101272
+	// about 360; autopilot_suggest (every traffic source account's moves for
+	// a user's own Claude to review, read-only, seed and step left out)
+	// about 1,450.
+	const budget = 102720
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
@@ -80,8 +82,10 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Characters. The three destination tools are about 2,100; a tool loaded
-	// on request still costs its description once it is loaded.
-	const budget = 40000
+	// on request still costs its description once it is loaded. Raised from
+	// 40,000 for the eight review_plan tools (6,759), which met the list at
+	// 35,811.
+	const budget = 43000
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -405,6 +409,8 @@ var mcpDeferredAnswerSources = map[string]string{
 	"ppc-account":   "PpcAccountPixelsController.php",
 	"maxx":          "MaxxController.php",
 	"report claims": "PlatformClaimsController.php",
+	"skill":         "SkillsController.php",
+	"review-plan":   "ReviewPlansController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -469,17 +475,20 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,destination_test,ad_connection_list,ad_connection_check,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,report_claims" {
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,report_claims,skill_list,skill_show,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete" {
 		t.Errorf("--deferred lists %s", got)
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ppc_account_pixel_list,"+
-		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,report_claims" {
+		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,report_claims,skill_list,skill_show,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,ad_connection_list,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,report_claims" {
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,report_claims,skill_list,skill_show,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}
 	for _, name := range names("mcp", "tools") {
@@ -527,6 +536,8 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 			"maxx_experiment_set_goal", "maxx_experiment_publish", "maxx_experiment_pause", "maxx_experiment_archive", "maxx_experiment_delete"} {
 			destructive[name] = true
 		}
+		// A review plan's update drops the checks it leaves out, with their runs; a delete removes the runs too.
+		destructive["review_plan_update"], destructive["review_plan_delete"] = true, true
 		if want := destructive[tool.Name]; tool.Annotations.DestructiveHint != want {
 			t.Errorf("%s destructiveHint %v, want %v", tool.Name, tool.Annotations.DestructiveHint, want)
 		}

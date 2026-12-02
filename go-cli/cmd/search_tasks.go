@@ -140,6 +140,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"pause a maxx test", "stop the landing page test"}},
 	{Run: "p202 maxx experiment stats",
 		Phrases: []string{"maxx test results", "which landing page variant is winning", "a/b test results by variant"}},
+	{Run: "p202 maxx experiment sources",
+		Phrases: []string{"maxx test results by traffic source", "which landing page variant wins on each traffic source", "a/b test results per traffic source account", "maxx experiment results by traffic source", "experiment breakdown by ad network account"}},
 	{Run: "p202 maxx site list",
 		Phrases: []string{"maxx snippet", "maxx sites", "maxx postback url"}},
 	{Run: "p202 maxx site seen",
@@ -197,6 +199,10 @@ var searchTasks = []searchTask{
 	{Run: "p202 report summary --aff-campaign-id 1,4",
 		Phrases: []string{"combined total", "several campaigns together", "total for a set of campaigns"}},
 
+	{Run: "p202 autopilot suggest",
+		Phrases: []string{"budget suggestions", "what to scale", "where to move budget", "which traffic source to pause",
+			"next week's budget", "autopilot", "budget allocation", "suggest budget changes"}},
+
 	// Analyze: each page is one breakdown dimension.
 	{Run: "p202 report breakdown --breakdown keyword", Pages: []string{"Analyze › Keywords"}},
 	{Run: "p202 report breakdown --breakdown text_ad", Pages: []string{"Analyze › Text Ads"}},
@@ -232,6 +238,13 @@ var searchTasks = []searchTask{
 		Phrases: []string{"rotate webhook secret", "new webhook signing secret", "webhook secret leaked", "change webhook secret"}},
 	{Run: "p202 app report", Pages: []string{"Analyze › Mobile Apps"},
 		Phrases: []string{"app installs report", "skadnetwork postbacks"}},
+	{Run: "p202 review-plan list", Pages: []string{"Analyze › Review Plans"},
+		Phrases: []string{"review plan", "saved review plans", "scheduled report checks", "action points",
+			"weekly account review", "alert when a keyword goes over target cpa"}},
+	{Run: "p202 review-plan suggest --from-data",
+		Phrases: []string{"suggest a review plan", "what should I check every week", "reporting cadence", "review schedule"}},
+	{Run: "p202 review-plan run",
+		Phrases: []string{"run review plan now", "which rows to cut or scale", "check my plan now"}},
 
 	// Update
 	{Run: "p202 conversion mark-subids", Pages: []string{"Update › Update Subids"}},
@@ -271,8 +284,14 @@ var searchTasks = []searchTask{
 		Phrases: []string{"clickbank url", "jvzoo url", "instant notification url", "shopify webhook url"}},
 	{Run: "p202 system integrations record-held",
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
-	// The CLI's own setting: the docs call it the install's base URL.
-	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url"}},
+	// The CLI's own setting: the docs call it the install's base URL, and
+	// its summary the URL the API is reached at.
+	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url"}},
+	{Run: "p202 skill install", Pages: []string{"AI Skills"},
+		Phrases: []string{"media buyer skills", "install skills for claude", "claude code skills", "ad account audit skill",
+			"weekly performance review", "search terms cleanup", "creative fatigue check"}},
+	{Run: "p202 skill check",
+		Phrases: []string{"check a skill file", "validate skill.md"}},
 	{Run: "p202 user list", Pages: []string{"User Management"},
 		Phrases: []string{"team members"}},
 	{Run: "p202 attribution breakdown", Pages: []string{"Attribution"},

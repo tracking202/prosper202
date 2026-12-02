@@ -203,12 +203,20 @@ class CapabilitiesController
                     // conversions beside the traffic source's own count
                     // (`p202 report claims`, the connector's report_claims).
                     'report_claims' => true,
+                    // GET /reports/skills[/{id}] and POST /reports/skills/check:
+                    // the media buyer skills (SKILL.md for an AI assistant)
+                    // written for the settings sent, and the format check
+                    // (`p202 skill`, the connector's skill_list and skill_show).
+                    'report_skills' => true,
                     // GET /reports/payout?aff_campaign_id=: a campaign's
                     // default payout under the reports' rules (reports:read,
                     // masked for a role without access_to_campaign_data), so
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // /reports/review-plans: saved checks with action points,
+                    // run hourly when due and on POST /{id}/run.
+                    'review_plans' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the
