@@ -768,6 +768,8 @@ var readOnlyPost = map[string]bool{
 	"goals/evaluate": true, // definitions against events
 	// What the AI agent limits decide for a call: logged with its decision, no setup changed.
 	"agent-guard/check": true,
+	// a SKILL.md's format
+	"reports/skills/check": true,
 }
 
 // A landing page's code check fetches the page's saved URL and keeps what

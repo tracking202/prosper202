@@ -142,10 +142,10 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // it was written). A catalog that outgrows this has stopped being cheap, and
 // the summaries are where to cut. Raised to 34,000 for `p202 maxx`'s 21
 // commands (1,425 bytes at their shortest), which arrived with the catalog
-// 4 bytes under the old budget. Raised to 34,100 for `p202 agent-guard`'s 6
-// commands (cut to their shortest), which arrived with `p202 maxx experiment
-// sources` 45 bytes over 34,000.
-const briefCatalogBudget = 34100
+// 4 bytes under the old budget. Raised to 34,400 for `p202 agent-guard`'s 6
+// commands (409 bytes, cut to their shortest), which arrived with the catalog
+// 37 bytes under 34,000.
+const briefCatalogBudget = 34400
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

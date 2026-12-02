@@ -66,6 +66,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="lpo_retry"' => 'retries the pairing; posts no values',
             'type="submit">Connect</button>' => 'starts the pairing; posts no values',
         ],
+        '202-account/ai-skills.php' => [
+            'name="skill_md"' => 'checks pasted text against the skill format; stores nothing',
+        ],
         '202-account/attribution.php' => [
             'value="set_default"' => 'acts on the model it names',
             'value="set_status"' => 'acts on the model it names',
