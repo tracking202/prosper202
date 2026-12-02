@@ -207,8 +207,8 @@ class CapabilitiesController
                     'report_payout' => true,
                     // GET /reports/waste: each breakdown row's odds of losing
                     // money, the wasted total, and lists to paste into each
-                    // ad platform. `report losers` reads its odds (`sure`)
-                    // from it where the server has it.
+                    // ad platform. `report losers` reads each row's
+                    // `sure_over_target` from it, page by page (`offset`).
                     'report_waste' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is

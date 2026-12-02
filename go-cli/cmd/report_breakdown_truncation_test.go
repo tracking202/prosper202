@@ -233,8 +233,11 @@ func TestLosersReadsEveryPage(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout), &answer); err != nil {
 				t.Fatal(err)
 			}
-			if len(answer.Data) != 1200 || answer.Truncated == nil || *answer.Truncated || stderr != "" {
-				t.Errorf("want all 1200 losers and truncated=false, got %d rows, truncated %v, stderr %q", len(answer.Data), answer.Truncated, stderr)
+			// This server answers no /capabilities, so it cannot be asked for
+			// the waste model's odds, and the one note says so.
+			noOdds := "Note: the server didn't say what it serves (GET /capabilities failed), so the rows are listed without the waste model's odds and --min-sure holds none back\n"
+			if len(answer.Data) != 1200 || answer.Truncated == nil || *answer.Truncated || stderr != noOdds {
+				t.Errorf("want all 1200 losers, truncated=false and the no-odds note, got %d rows, truncated %v, stderr %q", len(answer.Data), answer.Truncated, stderr)
 			}
 			var pages []string
 			for _, r := range requests() {

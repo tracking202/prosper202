@@ -89,6 +89,8 @@ final class WasteScorerTest extends TestCase
         $j = self::cpa()->judge(300.0, 20.0, 0.0);
         self::assertSame('winner', $j['verdict']);
         self::assertSame(0.0, $j['overspend']);
+        self::assertNull($j['action'], 'a row within its target has nothing to fix');
+        self::assertNull($j['bid_adjust']);
     }
 
     public function testOneSaleIsNeverAWinner(): void

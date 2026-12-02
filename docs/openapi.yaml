@@ -4879,8 +4879,8 @@ paths:
         Each row carries `sure_over_target` (the chance, in whole percent up
         to 99, that its true cost per conversion is above the target), an
         `action` (`cut` when it has no conversions or earns under 30% of its
-        target, else `bid_down` by `bid_adjust`), `sure` (the odds the
-        action rests on: a bid-down is judged against the target plus 25%),
+        target, else `bid_down` by `bid_adjust`; null within its target),
+        `sure` (the odds the action rests on: a bid-down is judged against the target plus 25%),
         a `verdict` (`waste` at 90% sure and overspent, `watch` at 70%,
         `winner`, `ok`), its `overspend` and `spend_to_be_sure`.
         `totals.wasted` adds the overspend of the waste rows only.
@@ -4932,6 +4932,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
         - $ref: "#/components/parameters/period"
         - $ref: "#/components/parameters/windowFrom"
         - $ref: "#/components/parameters/windowTo"
@@ -4986,9 +4987,12 @@ paths:
                             action:
                               type: string
                               enum: [cut, bid_down]
+                              nullable: true
+                              description: Null for a row within its target, which has nothing to fix.
                             bid_adjust:
                               type: integer
-                              description: -100 for a cut, else -10 to -90 in fives.
+                              nullable: true
+                              description: -100 for a cut, else -10 to -90 in fives; null with action.
                             overspend:
                               type: number
                               description: What it spent beyond what its sales allow at the target.
@@ -5127,6 +5131,8 @@ paths:
                   matching:
                     type: integer
                   limit:
+                    type: integer
+                  offset:
                     type: integer
                   truncated:
                     type: boolean

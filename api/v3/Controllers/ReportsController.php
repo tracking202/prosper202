@@ -205,7 +205,7 @@ class ReportsController
     ];
 
     /** What a waste report takes besides the window and the filters. */
-    private const array WASTE_PARAMS = ['breakdown', 'target_cpa', 'target_roas', 'payout', 'verdict', 'platform', 'limit'];
+    private const array WASTE_PARAMS = ['breakdown', 'target_cpa', 'target_roas', 'payout', 'verdict', 'platform', 'limit', 'offset'];
 
     /**
      * The breakdown rows a waste report judges, the costliest first. Past
@@ -635,8 +635,8 @@ class ReportsController
      * (late sales and repeat sales included: a click's income is all it has
      * earned so far), by Prosper202\Report\Waste\WasteScorer, against the
      * account's own totals over the same window and filters. The costliest
-     * WASTE_MAX_ROWS rows are judged; `data` is the first `limit` of them,
-     * waste first, or only the verdicts `verdict` names. The totals and the
+     * WASTE_MAX_ROWS rows are judged; `data` is `limit` of them from
+     * `offset`, waste first, or only the verdicts `verdict` names. The totals and the
      * lists cover every row judged.
      *
      * @param array<string, mixed> $params
@@ -657,6 +657,7 @@ class ReportsController
             );
         }
         $limit = self::wholeNumber($params, 'limit', 50, 1, self::BREAKDOWN_MAX_LIMIT, 'the rows to list; the totals and fix lists cover every row judged');
+        $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX, 'the listed rows to skip');
         $targetCpa = self::positiveAmount($params, 'target_cpa', 'the most a conversion may cost');
         $targetRoas = self::positiveAmount($params, 'target_roas', 'revenue per unit of cost a row must earn; 1 is break-even');
         $payout = self::positiveAmount($params, 'payout', 'what one conversion is worth, in place of the recorded revenue');
@@ -726,7 +727,7 @@ class ReportsController
             : array_values(array_filter($scored, static fn (array $r): bool => in_array($r['verdict'], $verdicts, true)));
 
         return [
-            'data' => array_slice($listed, 0, $limit),
+            'data' => array_slice($listed, $offset, $limit),
             'breakdown' => $breakdownType,
             'totals' => WasteScorer::totals($scored),
             'account' => [
@@ -737,9 +738,10 @@ class ReportsController
             'model' => $model?->describe(),
             'word_drains' => $drains,
             'fixes' => WasteFixes::forPlatforms($breakdownType, $scored, $drains, $platforms),
-            'listed' => min($limit, count($listed)),
+            'listed' => max(0, min($limit, count($listed) - $offset)),
             'matching' => count($listed),
             'limit' => $limit,
+            'offset' => $offset,
             'truncated' => $truncated,
             'rows_judged' => count($scored),
         ] + $this->money($params) + $this->ledgerMeta($ledger);

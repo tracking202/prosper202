@@ -872,6 +872,18 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 				return validationError("--payout must be at most %.0f; got %g", maxPayout, payoutFlag).
 					WithHint("Pass your revenue per conversion, like 160 for a $160 average order.")
 			}
+			minSure := int64(-1)
+			if cmd.Flags().Lookup("min-sure") != nil {
+				minSure, _ = cmd.Flags().GetInt64("min-sure")
+				if minSure < 0 || minSure > 99 {
+					return validationError("--min-sure must be 0 to 99; got %d", minSure).
+						WithHint("90 (the default) lists the rows the waste model is 90%% sure or more lose money; 0 lists every row with its odds.")
+				}
+				if mc, _ := cmd.Flags().GetFloat64("max-cpc"); mc > 0 && cmd.Flags().Changed("min-sure") {
+					return validationError("--min-sure judges a row's cost per conversion, which --max-cpc (a cost per click) doesn't set").
+						WithHint("Drop --max-cpc and pass --payout (your revenue per conversion) to judge rows with odds, or drop --min-sure.")
+				}
+			}
 			campaignID, _ := cmd.Flags().GetString("aff_campaign_id")
 			if campaignID != "" && !isAllDigits(campaignID) {
 				return campaignIDError(campaignID)
@@ -992,6 +1004,32 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 				}
 			} else if payoutFlag > 0 && len(picked) > 0 {
 				notes = append(notes, salesNote)
+			}
+			// The waste model's odds: losers lists the rows it is --min-sure sure lose money, with how sure.
+			if minSure >= 0 && len(picked) > 0 {
+				if maxCPC > 0 {
+					notes = append(notes, "with --max-cpc the rows are listed without the waste model's odds, which judge a cost per conversion")
+				} else {
+					want := map[string]bool{}
+					for _, t := range picked {
+						if k, ok := wasteRowKey(t.row["id"]); ok {
+							want[k] = true
+						}
+					}
+					odds, why, err := wasteOdds(client, params, payout, want)
+					if err != nil {
+						return err
+					}
+					if why != "" {
+						notes = append(notes, why)
+					} else {
+						var held string
+						picked, held = applyWasteOdds(picked, odds, int(minSure))
+						if held != "" {
+							notes = append(notes, held)
+						}
+					}
+				}
 			}
 			listed := make([]map[string]interface{}, 0, len(picked))
 			for _, t := range picked {
@@ -1165,6 +1203,11 @@ func init() {
 		"false. --no-attribution-check turns it off.\n\n" +
 		"total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them;\n" +
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
+		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +
+		"in its reason): the chance its true cost per conversion is above break-even, read from `p202 report waste` for the\n" +
+		"same window, filters and payout. A row starts as an average one and its own traffic moves it, so a row with a few\n" +
+		"clicks is not called a loser on noise. Rows under --min-sure (default 90) aren't listed; a stderr note counts them.\n" +
+		"On a server without the waste report, or a key whose role may not read it, the rows are listed without odds.\n\n" +
 		triageReadNote
 	winners := triageCmd("winners", "Rows to SCALE: profitable, converting keywords/geos; closers come back as CLOSER", true)
 	winners.Long = "Rows to SCALE from the classic (last-click) report: profitable and converting. Profit is the campaign's\n" +
@@ -1196,4 +1239,5 @@ func init() {
 	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (default: the first active First touch model)")
 	winners.Flags().Bool("no-attribution-check", false, "List classic last-click winners only, without the first-touch closer check")
 	losers.Flags().Int64("min-assists", 1, "A CUT row with at least this many assisted sales comes back as TEST (0 turns the assists rule off)")
+	losers.Flags().Int64("min-sure", 90, "List only rows this % sure to lose money (0 to 99; 0: all)")
 }

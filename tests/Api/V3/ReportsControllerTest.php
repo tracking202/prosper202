@@ -343,6 +343,80 @@ final class ReportsControllerTest extends TestCase
         self::assertSame([500, 1000], [$result['limit'], $result['offset']]);
     }
 
+    // ─── waste ──────────────────────────────────────────────────────
+
+    /** Three keywords over the window: a sure loser, a seller, a small zero-conversion row. */
+    private function wasteDb(): \mysqli
+    {
+        $rows = [
+            ['id' => 1, 'name' => 'free stuff', 'total_clicks' => 100, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 100],
+            ['id' => 2, 'name' => 'running shoes', 'total_clicks' => 50, 'total_leads' => 10, 'total_income' => 200, 'total_cost' => 50],
+            ['id' => 3, 'name' => 'free tips', 'total_clicks' => 10, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 10],
+        ];
+
+        return $this->createMysqliMock([
+            '202_conversion_logs' => [],
+            'user_account_currency' => [],
+            'GROUP BY' => $rows,
+            'FROM 202_dataengine' => ['total_clicks' => 160, 'total_leads' => 10, 'total_income' => 200, 'total_cost' => 160],
+        ]);
+    }
+
+    public function testWastePagesItsListedRowsAndKeepsTheTotalsWhole(): void
+    {
+        $all = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste([]);
+        self::assertSame(['free stuff', 'free tips', 'running shoes'], array_column($all['data'], 'name'));
+        self::assertSame([3, 3, 0], [$all['listed'], $all['matching'], $all['offset']]);
+
+        $page = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste(['limit' => '1', 'offset' => '1']);
+        self::assertSame(['free tips'], array_column($page['data'], 'name'));
+        self::assertSame([1, 3, 1, 1], [$page['listed'], $page['matching'], $page['limit'], $page['offset']]);
+        self::assertSame($all['totals'], $page['totals'], 'the totals cover every row judged, whatever the page');
+        self::assertSame($all['fixes'], $page['fixes']);
+
+        $past = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste(['offset' => '9']);
+        self::assertSame([[], 0, 3], [$past['data'], $past['listed'], $past['matching']]);
+    }
+
+    public function testWasteWithinItsTargetHasNoAction(): void
+    {
+        $all = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste([]);
+        $byName = array_column($all['data'], null, 'name');
+        self::assertSame('cut', $byName['free stuff']['action']);
+        self::assertNull($byName['running shoes']['action']);
+        self::assertNull($byName['running shoes']['bid_adjust']);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function refusedWasteParams(): iterable
+    {
+        yield 'offset not a number' => [['offset' => 'x'], 'offset'];
+        yield 'negative offset' => [['offset' => '-1'], 'offset'];
+        yield 'limit past the cap' => [['limit' => '501'], 'limit'];
+        yield 'target not a number' => [['target_cpa' => 'abc'], 'target_cpa'];
+        yield 'zero target' => [['target_roas' => '0'], 'target_roas'];
+        yield 'cost target with a payout' => [['target_cpa' => '5', 'payout' => '10'], 'target_cpa'];
+        yield 'unknown verdict' => [['verdict' => 'waste,bad'], 'verdict'];
+        yield 'unknown platform' => [['platform' => 'yahoo'], 'platform'];
+        yield 'unknown breakdown' => [['breakdown' => 'moon'], 'breakdown'];
+    }
+
+    /**
+     * @param array<string, string> $params
+     * @dataProvider refusedWasteParams
+     */
+    public function testWasteRefusesWhatItCannotRead(array $params, string $field): void
+    {
+        try {
+            (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste($params);
+            self::fail('accepted ' . json_encode($params));
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey($field, $e->getFieldErrors(), $e->getMessage());
+        }
+    }
+
     // ─── breakdown truncation ───────────────────────────────────────
 
     /**

@@ -204,6 +204,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Wasted Spend: the odds each row loses money, the money wasted, and lists to paste into ad platforms.
+	{Name: "report_waste", Command: []string{"report", "waste"}, Title: "Wasted spend and lists to paste", Kind: mcpRead, Omit: append([]string{"fixes"}, rareFilters...),
+		Note:  "fixes holds each platform's lists to paste (text), for the person to paste: nothing is changed on any platform.",
+		Words: []string{"wasted spend", "wasted ad spend", "losing money", "negative keywords", "exclusion list", "placement exclusions", "bid adjustments", "google ads", "meta ads", "tiktok ads", "microsoft ads", "how sure"}},
 }
 
 func pixelAccountArg() mcpArg {

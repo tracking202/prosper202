@@ -16,6 +16,7 @@ use Prosper202\Statistics\GammaPoisson;
  *    target, as a whole percent (99 at most: nothing here is certain);
  *  - action: cut when it has no conversions or earns under 30% of its
  *    target, else bid down by the share it misses (10% to 90%, in fives);
+ *    null with bid_adjust for a row within its target;
  *  - sure: the odds its verdict rests on. A cut is judged against the
  *    target, a bid-down against the target plus 25%, so a row a little over
  *    the line is not called overpriced on noise;
@@ -99,8 +100,8 @@ final class WasteScorer
     /**
      * One row's figures judged.
      *
-     * @return array{verdict: string, sure: int, sure_over_target: int, odds: float, action: string,
-     *   bid_adjust: int, overspend: float, est_cpa: float, target_cpa: float, spend_to_be_sure: float}
+     * @return array{verdict: string, sure: int, sure_over_target: int, odds: float, action: ?string,
+     *   bid_adjust: ?int, overspend: float, est_cpa: float, target_cpa: float, spend_to_be_sure: float}
      */
     public function judge(float $cost, float $conversions, float $income): array
     {
@@ -124,6 +125,12 @@ final class WasteScorer
             // Halves round up, as the door's engine (JavaScript) rounds them.
             $adjust = (int) max(-90, min(-10, floor(($share - 1.0) * 100.0 / 5.0 + 0.5) * 5));
             $odds = $overMargin;
+        }
+
+        if ($overspend <= 0.0) {
+            // Within its target: nothing to cut or bid down.
+            $action = null;
+            $adjust = null;
         }
 
         $verdict = match (true) {
