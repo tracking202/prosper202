@@ -145,9 +145,9 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // 4 bytes under the old budget. Raised to 34,200 when `report waste` and the
 // four `skill` commands arrived together: 116 bytes over, and 94 after
 // trimming the waste summary.
-// Raised to 34,800 when 1.9.81's `review-plan` commands met `report waste`
-// and the `skill` commands on this branch.
-const briefCatalogBudget = 34800
+// Raised to 34,500 when 1.9.81's `review-plan` commands met `report waste`
+// and the `skill` commands: 34,456 bytes together.
+const briefCatalogBudget = 34500
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
