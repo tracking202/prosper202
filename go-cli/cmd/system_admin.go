@@ -100,7 +100,7 @@ func systemMalformed(what string, err error) error {
 
 var systemInfoCmd = &cobra.Command{
 	Use:   "info",
-	Short: "Versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
+	Short: "What Account › Settings shows: versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
 	Long: "The Prosper202 code and database versions (database_upgrade_needed when they differ), PHP\n" +
 		"and MySQL versions, memcache, the PHP limits uploads and long reports run under, clicks\n" +
 		"recorded to date, database size, when the cron job last ran, and the DataEngine's progress.\n" +
@@ -183,7 +183,7 @@ var systemMetricsCmd = &cobra.Command{
 
 var systemIntegrationsCmd = &cobra.Command{
 	Use:   "integrations",
-	Short: "The URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart and Shopify",
+	Short: "The URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart and Shopify for this install",
 	Long: "Each integration's notification URL (INS, IPN, ZPN, webhook) on this install's tracking base,\n" +
 		"and whether its secret is stored (secret_stored; set it with `p202 user prefs update <user_id>`). The\n" +
 		"secrets themselves are never shown. --json adds base_url; --wide shows the URLs in full.\n\n" +
