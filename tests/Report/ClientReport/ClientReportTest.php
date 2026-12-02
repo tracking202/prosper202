@@ -213,4 +213,62 @@ final class ClientReportTest extends TestCase
             self::assertStringEndsWith('.', $step['why']);
         }
     }
+
+    public function testSpendIsGivenAsTheCauseOnlyWhenItMovedTheSameWayAsConversions(): void
+    {
+        $fell = implode(' ', self::build(self::t(1100, 50000, 700), self::t(1000, 50000, 1000))['why']);
+        self::assertStringNotContainsString('because spend', $fell);
+        self::assertStringContainsString('Conversions fell 30% as each conversion cost 57% more, despite a 10% rise in spend.', $fell);
+
+        $rose = implode(' ', self::build(self::t(900, 50000, 1300), self::t(1000, 50000, 1000))['why']);
+        self::assertStringNotContainsString('because spend', $rose);
+        self::assertStringContainsString('Conversions rose 30% as each conversion cost 31% less, despite a 10% fall in spend.', $rose);
+
+        $steady = implode(' ', self::build(self::t(1000, 50000, 1300), self::t(1000, 50000, 1000))['why']);
+        self::assertStringNotContainsString('because spend', $steady);
+        self::assertStringContainsString('Conversions rose 30% as each conversion cost 23% less, with spend steady.', $steady);
+
+        $both = implode(' ', self::build(self::t(1300, 50000, 1300), self::t(1000, 50000, 1000))['why']);
+        self::assertStringContainsString('Conversions rose 30% because spend rose 30%.', $both);
+    }
+
+    public function testConversionsFromNoneMakeNoClaimAboutTheCostOfEach(): void
+    {
+        $r = self::build(self::t(1000, 5000, 50), self::t(1000, 5000, 0));
+
+        self::assertSame('Conversions up from none, at $20.00 each.', $r['headline']);
+    }
+
+    public function testAPeriodWithNoRecordedSpendHasNoCostPerConversionToCompareWith(): void
+    {
+        $r = self::build(self::t(1000, 5000, 100), self::t(0, 5000, 100));
+
+        self::assertNull(ClientReport::derive(self::t(0, 5000, 100))['cpa'], 'nothing recorded is not free');
+        self::assertNull(ClientReport::derive(self::t(0, 5000, 100))['cpc']);
+        self::assertSame('Steady conversions, at $10.00 each.', $r['headline']);
+        self::assertStringNotContainsString('$0.00', implode(' ', $r['what_happened']));
+        self::assertStringContainsString('the ads spent $1,000 (none was recorded in October)', implode(' ', $r['what_happened']));
+        self::assertNull(self::figures($r)['cpa']['better']);
+    }
+
+    public function testAnAccountThatRecordsNoCostIsToldAboutItsConversionsAndRevenue(): void
+    {
+        $r = self::build(self::t(0, 3000, 150, 4500), self::t(0, 3000, 100, 3000), ['goal' => 'cpa']);
+
+        self::assertSame('Conversions up 50%; no ad spend was recorded.', $r['headline']);
+        $happened = implode(' ', $r['what_happened']);
+        self::assertStringContainsString('Prosper202 recorded 150 conversions (up 50%) and no ad spend.', $happened);
+        self::assertStringContainsString('Revenue was $4,500, up from $3,000.', $happened);
+        self::assertSame([], $r['why'], 'with no spend there is no cost to explain');
+
+        $none = self::build(self::t(0, 0, 0), self::t(0, 0, 0));
+        self::assertSame('No ad spend was recorded in this period.', $none['headline']);
+    }
+
+    public function testASteadyHeadlineNamesOnlyTheFiguresItTested(): void
+    {
+        $r = self::build(self::t(1000, 5000, 0, 3000), self::t(1000, 5000, 5, 3000), ['goal' => 'roas']);
+
+        self::assertSame('A steady period: revenue and return on ad spend held.', $r['headline']);
+    }
 }

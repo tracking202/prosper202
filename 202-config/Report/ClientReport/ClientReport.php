@@ -103,17 +103,21 @@ final class ClientReport
         return str_ends_with($w, 's') ? substr($w, 0, -1) : $w;
     }
 
-    /** Totals with the rates derived from them; a rate over nothing is null. */
+    /**
+     * Totals with the rates derived from them; a rate over nothing is null,
+     * and so is a cost rate where no cost was recorded (not recorded is not free).
+     */
     public static function derive(array $t): array
     {
         $q = static fn (float $a, float $b): ?float => $b > 0 ? $a / $b : null;
+        $costly = static fn (float $a, float $b): ?float => $a > 0 ? $q($a, $b) : null;
         $t = array_map('floatval', array_intersect_key($t, ['cost' => 0, 'clicks' => 0, 'conv' => 0, 'value' => 0]))
             + ['cost' => 0.0, 'clicks' => 0.0, 'conv' => 0.0, 'value' => 0.0];
 
         return $t + [
-            'cpc' => $q($t['cost'], $t['clicks']),
+            'cpc' => $costly($t['cost'], $t['clicks']),
             'cvr' => $q($t['conv'], $t['clicks']),
-            'cpa' => $q($t['cost'], $t['conv']),
+            'cpa' => $costly($t['cost'], $t['conv']),
             'roas' => $q($t['value'], $t['cost']),
             'aov' => $q($t['value'], $t['conv']),
         ];
@@ -275,8 +279,17 @@ final class ClientReport
         $eff = $M[$E];
 
         // The headline.
+        $mv = $roasGoal && $hasValue ? $M['value'] : $conv;
+        $subj = $roasGoal && $hasValue ? 'Revenue' : $Many;
+        $v = $ok && $mv['real'] ? $mv['direction'] : 0;
+        $vp = $mv['new'] ? 'from none' : ($mv['change_pct'] !== null ? $whole($mv['change_pct']) . '%' : '');
         if (!($c['cost'] > 0)) {
-            $headline = 'No ad spend was recorded in this period.';
+            $headline = $c['conv'] <= 0 && !$hasValue
+                ? 'No ad spend was recorded in this period.'
+                : ($v !== 0 ? $subj . ($v > 0 ? ' up ' : ' down ') . $vp
+                    : ($ok ? 'Steady ' . strtolower($subj)
+                        : ($roasGoal && $hasValue ? $money($c['value']) . ' in revenue' : ucfirst($this->counted($c['conv'])))))
+                . '; no ad spend was recorded.';
         } elseif ($c['conv'] <= 0 && !$hasValue) {
             $headline = $ok && $p['conv'] > 0
                 ? 'No ' . $many . ' recorded this period, after ' . ClientReportFormat::count($p['conv']) . ' the period before.'
@@ -286,14 +299,16 @@ final class ClientReport
                 ? $money($c['value']) . ' in revenue at a ' . $x($c['roas']) . ' return on ad spend.'
                 : $this->counted($c['conv']) . ' at ' . $money($c['cpa']) . ' each.';
         } else {
-            $ef = $eff['real'] ? $eff['better'] : 0;
-            $ep = $eff['change_pct'] !== null ? $whole($eff['change_pct']) . '%' : '';
-            $mv = $roasGoal && $hasValue ? $M['value'] : $conv;
-            $subj = $roasGoal && $hasValue ? 'Revenue' : $Many;
-            $v = $mv['real'] ? $mv['direction'] : 0;
-            $vp = $mv['new'] ? 'from none' : ($mv['change_pct'] !== null ? $whole($mv['change_pct']) . '%' : '');
+            // An efficiency with no earlier value to compare (nothing recorded
+            // before) is stated, never called steady, better or worse.
+            $effKnown = $eff['change_pct'] !== null;
+            $ef = $effKnown && $eff['real'] ? $eff['better'] : 0;
+            $ep = $effKnown ? $whole($eff['change_pct']) . '%' : '';
             $steadyEff = $roasGoal ? 'return on ad spend' : 'cost per ' . $one;
+            $effNow = $roasGoal ? 'at a ' . $x($c['roas']) . ' return on ad spend' : 'at ' . $money($c['cpa']) . ' each';
             $headline = match (true) {
+                !$effKnown && $v === 0 => 'Steady ' . strtolower($subj) . ($eff['value'] !== null ? ', ' . $effNow : '') . '.',
+                !$effKnown => $subj . ($v > 0 ? ' up ' : ' down ') . $vp . ($eff['value'] !== null ? ', ' . $effNow : '') . '.',
                 $v > 0 && $ef > 0 => $subj . ' up ' . $vp . ', ' . ($roasGoal ? 'at a better return on ad spend.' : 'and each one cheaper.'),
                 $v > 0 && $ef < 0 => $subj . ' up ' . $vp . ', but ' . ($roasGoal ? 'at a lower return on ad spend.' : 'each one cost more.'),
                 $v < 0 && $ef > 0 => $roasGoal ? 'Less revenue, but a better return on ad spend.' : 'Fewer ' . $many . ', but each one cheaper.',
@@ -302,14 +317,14 @@ final class ClientReport
                 $v === 0 && $ef < 0 => $roasGoal ? 'Steady revenue, but the return on ad spend fell ' . $ep . '.' : 'Steady ' . $many . ', but each one cost ' . $ep . ' more.',
                 $v > 0 => $subj . ' up ' . $vp . ' at a steady ' . $steadyEff . '.',
                 $v < 0 => $subj . ' down ' . $vp . ' at a steady ' . $steadyEff . '.',
-                default => 'A steady period: ' . $many . ' and ' . $steadyEff . ' held.',
+                default => 'A steady period: ' . strtolower($subj) . ' and ' . $steadyEff . ' held.',
             };
         }
 
         // What happened.
         if ($c['cost'] > 0) {
             $spendNote = $ok
-                ? ' (' . ($M['cost']['direction'] === 0 ? 'about the same as' : ClientReportFormat::change($M['cost']['change_pct'], $M['cost']['new']) . ' on') . ' ' . $vsShort . ')'
+                ? ' (' . ($M['cost']['new'] ? 'none was recorded in' : ($M['cost']['direction'] === 0 ? 'about the same as' : ClientReportFormat::change($M['cost']['change_pct'], false) . ' on')) . ' ' . $vsShort . ')'
                 : '';
             $convNote = $ok && ($conv['change_pct'] !== null || $conv['new'])
                 ? ' (' . ($conv['direction'] === 0 ? 'flat' : ClientReportFormat::change($conv['change_pct'], $conv['new'])) . ')'
@@ -345,8 +360,24 @@ final class ClientReport
             }
         }
 
-        // Why: the change in efficiency split into its parts.
-        if ($ok && $hasClicks && $p['clicks'] > 0 && $c['conv'] > 0 && $p['conv'] > 0) {
+        if (!($c['cost'] > 0) && ($c['conv'] > 0 || $hasValue)) {
+            $convNote = $ok && ($conv['change_pct'] !== null || $conv['new'])
+                ? ' (' . ($conv['direction'] === 0 ? 'flat' : ClientReportFormat::change($conv['change_pct'], $conv['new'])) . ')'
+                : '';
+            $opening = $cur['from'] === $cur['to'] ? 'On ' : (!empty($o['to_date']) || !preg_match('/^([A-Z][a-z]+ )?\d{4}$/', ClientReportFormat::range($cur['from'], $cur['to'])) ? 'From ' : 'In ');
+            $happened[] = $opening . $curLabel . ', Prosper202 recorded ' . $this->counted($c['conv']) . $convNote . ' and no ad spend.';
+            if ($hasValue) {
+                $rv = $M['value'];
+                $happened[] = 'Revenue was ' . $money($c['value']) . (!$ok || $rv['change_pct'] === null ? '.'
+                    : ($rv['direction'] === 0 ? ', about the same as before.'
+                        : ', ' . ($rv['direction'] > 0 ? 'up' : 'down') . ' from ' . $money($p['value'])
+                            . ($rv['real'] ? '.' : ', a change that could be chance.')));
+            }
+        }
+
+        // Why: the change in efficiency split into its parts. Only where both
+        // periods recorded spend: with none there is no cost to explain.
+        if ($ok && $c['cost'] > 0 && $p['cost'] > 0 && $hasClicks && $p['clicks'] > 0 && $c['conv'] > 0 && $p['conv'] > 0) {
             $L = static fn (?float $a, ?float $b): float => $a !== null && $b !== null && $a > 0 && $b > 0 ? log($a / $b) : 0.0;
             $parts = [['k' => 'cvr', 'g' => $L($c['cvr'], $p['cvr'])], ['k' => 'cpc', 'g' => -$L($c['cpc'], $p['cpc'])]];
             if ($roasGoal && $hasValue && $p['value'] > 0) {
@@ -399,13 +430,21 @@ final class ClientReport
                     : 'Click prices and conversion rates stayed close to ' . $vsShort . '.';
             }
             if ($conv['real'] && $M['cost']['change_pct'] !== null) {
+                // Spend is a cause only when it moved the same way as conversions;
+                // otherwise the cost of each conversion is what moved them.
                 $cpaP = $M['cpa']['change_pct'] ?? 0.0;
                 $costDir = $M['cost']['direction'];
-                $s = $Many . ' ' . ($conv['direction'] > 0 ? 'rose' : 'fell') . ' ' . $whole((float) $conv['change_pct']) . '% because spend '
-                    . ($costDir === 0 ? 'held steady' : ($costDir > 0 ? 'rose ' : 'fell ') . $whole($M['cost']['change_pct']) . '%');
-                if (abs($cpaP) >= 0.03) {
-                    $s .= ($sign(-$cpaP) === $sign($M['cost']['change_pct']) || $costDir === 0 ? ' and ' : ' while ')
-                        . 'each ' . $one . ' cost ' . $whole($cpaP) . '% ' . ($cpaP < 0 ? 'less' : 'more');
+                $costPct = $M['cost']['change_pct'];
+                $s = $Many . ' ' . ($conv['direction'] > 0 ? 'rose' : 'fell') . ' ' . $whole((float) $conv['change_pct']) . '%';
+                $each = 'each ' . $one . ' cost ' . $whole($cpaP) . '% ' . ($cpaP < 0 ? 'less' : 'more');
+                if ($costDir === $conv['direction']) {
+                    $s .= ' because spend ' . ($costDir > 0 ? 'rose ' : 'fell ') . $whole($costPct) . '%';
+                    if (abs($cpaP) >= 0.03) {
+                        $s .= ($sign(-$cpaP) === $conv['direction'] ? ' and ' : ', while ') . $each;
+                    }
+                } else {
+                    $s .= (abs($cpaP) >= 0.03 ? ' as ' . $each . ',' : '')
+                        . ($costDir === 0 ? ' with spend steady' : ' despite a ' . $whole($costPct) . '% ' . ($costDir > 0 ? 'rise' : 'fall') . ' in spend');
                 }
                 $why[] = $s . '.';
             }

@@ -259,7 +259,9 @@ and needs a window with both ends: a period other than `alltime`, or
 - `next_steps`: up to three, each with an `id`, a `title` and a `why`.
 - `figures`: spend, clicks, conversions, revenue and the rates, each with its
   `value`, `previous`, `change_pct`, `better` (null when it is neither) and
-  `could_be_chance`. A change is called only when it is 3% or more and too
+  `could_be_chance`. A rate over nothing is `null`, and so are cost per click
+  and cost per conversion in a window that recorded no cost, which the
+  sentences then neither compare nor explain. A change is called only when it is 3% or more and too
   large for the traffic behind it to be chance (a two-sided test at 95% on the
   counts behind the rate); the others are marked `could_be_chance` and left out
   of the sentences.
