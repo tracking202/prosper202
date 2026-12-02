@@ -212,6 +212,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
 		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",
 		Words: []string{"sales still to come", "late conversions", "conversion lag", "delayed sales", "time to convert", "expected cpa", "true roi of recent days", "conversions not in yet"}},
+	// Setup › Check Ad Copy: rules only, nothing stored. --file is the CLI's: a tool call passes the copy itself.
+	{Name: "text_ad_check_copy", Command: []string{"text-ad", "check-copy"}, Title: "Check ad copy against the platforms' limits and rules", Kind: mcpRead,
+		Omit:  []string{"file"},
+		Note:  "Pass copy (labelled lines or an export), text_ad_id, or all. Each line answers status fix, check or fits, with issues and a suggested rewrite.",
+		Words: []string{"check ad copy", "character limits", "headline too long", "ad policy", "editorial policy", "responsive search ad", "text ads", "pins", "ad copy"}},
 	// Analyze › Bot Clicks: each click scored for bot likelihood, with exclusions and a review request to send.
 	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
 		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
