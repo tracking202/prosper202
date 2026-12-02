@@ -554,9 +554,10 @@ final class CampaignEconomics
         if ($field === 'horizon_months') {
             return preg_match('/^[0-9]{1,3}$/D', $raw) === 1 ? (int) $raw : $raw;
         }
-        $raw = str_replace(',', '', $raw);
-        if (preg_match('/^[0-9]+(\.[0-9]+)?$/D', $raw) === 1) {
-            return (float) $raw;
+        // A comma is read only as a thousands separator ("1,250.50"): "1,2"
+        // is left as typed, to be refused naming the field.
+        if (preg_match('/^([0-9]+|[0-9]{1,3}(,[0-9]{3})+)(\.[0-9]+)?$/D', $raw) === 1) {
+            return (float) str_replace(',', '', $raw);
         }
 
         return $raw;

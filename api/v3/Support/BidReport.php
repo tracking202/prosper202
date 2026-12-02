@@ -25,11 +25,15 @@ use Prosper202\Database\Connection;
  *  - conversion rate: leads per click (the clicks the ads paid for, not
  *    the click-throughs the reports' conv_rate divides by), as `p202
  *    report breakeven` reads it;
- *  - order value: income per lead, or a subscription's average MRR when
- *    the campaign's customers have enough subscriptions; the campaign's
- *    payout when it has no income in the window;
+ *  - order value: income per lead, or under the subscription model a
+ *    subscription's average MRR when the campaign's customers have enough
+ *    subscriptions; the campaign's payout when it has no income in the
+ *    window;
  *  - refund rate: the summary's refunds per conversion;
- *  - repeat orders and monthly churn: MeasuredCustomers;
+ *  - repeat orders, monthly churn and a subscription's price:
+ *    MeasuredCustomers, over all of the campaign's customers (churn over
+ *    the last 90 days), not the report's window: a lifetime is not seen
+ *    in a week of clicks;
  *  - the cost per click paid now: the window's average CPC.
  *
  * Beside the campaign's bids, each traffic source's: its own leads per
@@ -147,7 +151,9 @@ final class BidReport
         foreach (['order_value', 'conv_rate_pct'] as $required) {
             if ($inputs[$required]['value'] === null) {
                 $problems[] = match ($required) {
-                    'order_value' => 'The campaign has no income in this window and no payout: give an order value.',
+                    'order_value' => $measured['income'] > 0
+                        ? 'The campaign has income but no leads in this window to divide it by: give an order value.'
+                        : 'The campaign has no income in this window and no payout: give an order value.',
                     default => 'The campaign has no leads in this window: give a conversion rate,'
                         . ' or pick a window with leads.',
                 };
@@ -237,11 +243,13 @@ final class BidReport
 
     /**
      * The campaign's own figures, as the answer shows them (`shown`) and as
-     * inputs (`inputs`, a field only where the figure is there to use).
+     * inputs (`inputs`, a field only where the figure is there to use;
+     * the order value by model in `order_values`).
      *
      * @param array<string, mixed> $traffic the summary's data
      * @param array<string, mixed> $customers MeasuredCustomers::forCampaign()
-     * @return array{shown: array<string, mixed>, inputs: array<string, mixed>}
+     * @return array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float,
+     *     order_values: array{subscription: ?float, orders: ?float}}
      */
     private static function measured(array $traffic, array $customers, float $payout): array
     {
@@ -261,12 +269,13 @@ final class BidReport
                 $inputs['monthly_churn_pct'] = $customers['monthly_churn_pct'];
             }
         }
+        // The order value is measured for the model the answer ends up with
+        // (resolve()): a subscription's average MRR is no order's value.
+        $perLead = $leads > 0 && $income > 0 ? $income / $leads : null;
         $enoughPrices = $customers['subscriptions_priced'] >= MeasuredCustomers::MIN_SAMPLE;
-        if ($enoughSubs && $enoughPrices && $customers['monthly_price'] > 0) {
-            $inputs['order_value'] = $customers['monthly_price'];
-        } elseif ($leads > 0 && $income > 0) {
-            $inputs['order_value'] = $income / $leads;
-        }
+        $mrr = $enoughSubs && $enoughPrices && $customers['monthly_price'] > 0
+            ? (float) $customers['monthly_price'] : null;
+        $orderValues = ['subscription' => $mrr ?? $perLead, 'orders' => $perLead];
         if ($customers['customers'] >= MeasuredCustomers::MIN_SAMPLE && $customers['repeat_orders_per_year'] !== null) {
             $inputs['repeat_orders_per_year'] = min(365.0, $customers['repeat_orders_per_year']);
         }
@@ -296,7 +305,7 @@ final class BidReport
                 'monthly_price' => self::rounded($customers['monthly_price']),
                 'min_sample' => MeasuredCustomers::MIN_SAMPLE,
             ],
-        ] + ['payout' => $payout];
+        ] + ['payout' => $payout, 'income' => $income, 'order_values' => $orderValues];
     }
 
     /**
@@ -305,7 +314,8 @@ final class BidReport
      *
      * @param array<string, mixed> $overrides
      * @param Economics $saved
-     * @param array{shown: array<string, mixed>, inputs: array<string, mixed>, payout?: float} $measured
+     * @param array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float,
+     *     order_values: array{subscription: ?float, orders: ?float}} $measured
      * @return array{
      *     0: array<string, array{value: mixed, source: string}>,
      *     1: array{list: list<array{name: string, ctr_pct: float, converts_pct: float}>, source: string},
@@ -323,12 +333,21 @@ final class BidReport
                 $inputs[$field] = ['value' => $overrides[$field], 'source' => 'override'];
             } elseif ($saved[$field] !== null) {
                 $inputs[$field] = ['value' => $saved[$field], 'source' => 'saved'];
+            } elseif ($field === 'order_value') {
+                // model comes first in FIELDS, so it is resolved by now.
+                $measuredValue = $measured['order_values'][$inputs['model']['value']] ?? null;
+                $inputs[$field] = match (true) {
+                    $measuredValue !== null => ['value' => $measuredValue, 'source' => 'measured'],
+                    // The payout stands in only for income there is none of:
+                    // income without leads to divide it by is no payout.
+                    $measured['income'] <= 0 && $measured['payout'] > 0
+                        => ['value' => $measured['payout'], 'source' => 'payout'],
+                    default => ['value' => null, 'source' => 'default'],
+                };
             } elseif (array_key_exists($field, $measured['inputs'])) {
                 $inputs[$field] = ['value' => $measured['inputs'][$field], 'source' => 'measured'];
             } elseif ($field === 'model') {
                 $inputs[$field] = ['value' => 'orders', 'source' => 'default'];
-            } elseif ($field === 'order_value' && ($measured['payout'] ?? 0) > 0) {
-                $inputs[$field] = ['value' => $measured['payout'], 'source' => 'payout'];
             } else {
                 $inputs[$field] = ['value' => self::DEFAULTS[$field] ?? null, 'source' => 'default'];
             }

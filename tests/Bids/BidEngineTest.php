@@ -12,6 +12,10 @@ use Prosper202\Bids\BidEngine;
  * to the calculator's own: fixtures/bid-calculator-goldens.json is
  * the JavaScript engine's output for these inputs (run under node), and
  * every figure here must match it to 1e-9, the drivers in the same order.
+ * One difference is kept on purpose: the calculator stopped the margin
+ * driver's better swing at 99%, this stops it at 100%, the most a margin
+ * can be, so the two margin drivers past 83% (saas, course) carry this
+ * engine's figure.
  */
 final class BidEngineTest extends TestCase
 {
@@ -48,6 +52,34 @@ final class BidEngineTest extends TestCase
             self::assertNumber($case['profit'][$n], BidEngine::profit($inputs, $months), "profit($months)");
             self::assertNumber($case['revenue'][$n], BidEngine::revenue($inputs, $months), "revenue($months)");
         }
+    }
+
+    public function testADriverAtItsMostStaysThere(): void
+    {
+        $inputs = self::inputs([
+            'model' => 'orders', 'price' => 100, 'churn' => 0, 'repeat' => 2, 'horizon' => 12,
+            'margin' => 1, 'fees' => 0, 'refunds' => 1, 'fixed' => 0, 'cr' => 0.05, 'close' => 1, 'keep' => 0.3,
+            'current' => 0, 'platforms' => [],
+        ]);
+        $margin = ['margin' => 0.8] + $inputs;
+        $better = array_column(BidEngine::drivers($margin), null, 'k');
+        self::assertSame(
+            BidEngine::core(['margin' => 0.96] + $inputs)['tgtCpc'] - BidEngine::core($margin)['tgtCpc'],
+            $better['margin']['better'],
+            'a margin moved 20% is that margin'
+        );
+
+        $refunds = ['refunds' => 0.9] + $inputs;
+        $worse = array_column(BidEngine::drivers($refunds), null, 'k');
+        self::assertSame(
+            BidEngine::core(['refunds' => 1.0] + $inputs)['tgtCpc'] - BidEngine::core($refunds)['tgtCpc'],
+            $worse['refunds']['worse'],
+            'refunds moved past 100% stop at 100%'
+        );
+
+        $refunds = ['refunds' => 0.1] + $inputs;
+        $atMost = array_column(BidEngine::drivers($refunds), null, 'k');
+        self::assertSame(0.0, $atMost['margin']['better'], 'a margin of 100% cannot get better');
     }
 
     public function testRefusesWhatTheCalculatorRefuses(): void

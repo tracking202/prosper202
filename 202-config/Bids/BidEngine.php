@@ -155,10 +155,10 @@ final class BidEngine
                 $j = $i;
                 $k = $d['k'];
                 $j[$k] = $i[$k] * $f;
-                if ($k === 'margin') {
-                    $j['margin'] = min(0.99, $j['margin']);
-                }
-                if ($k === 'close' || $k === 'cr') {
+                // A share moved past what it can be is a scenario that cannot
+                // happen: stop at 100%, as the inputs do. (The JavaScript
+                // calculator stopped margin at 99%.)
+                if (in_array($k, ['margin', 'close', 'cr', 'refunds'], true)) {
                     $j[$k] = min(1.0, $j[$k]);
                 }
                 if ($k === 'churn') {

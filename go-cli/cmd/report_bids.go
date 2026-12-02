@@ -182,8 +182,8 @@ var reportBidsCmd = &cobra.Command{
 		"Margin, payment fees, refunds, a fixed cost per customer and the close rate come off it, and the target keeps\n" +
 		"--keep-profit-pct of each customer's profit; max_cpc keeps none.\n\n" +
 		"Each input comes from the first of: a flag here, the campaign's saved economics (`p202 campaign economics`),\n" +
-		"the campaign's own figures in the window (conversion rate, income per lead, refunds; repeat orders and churn\n" +
-		"once 20 customers or subscriptions are tracked), its payout for the order value, and a default. inputs says\n" +
+		"the campaign's own figures (conversion rate, income per lead and refunds in the window; repeat orders and churn\n" +
+		"from all its customers once 20 are tracked), its payout for the order value, and a default. inputs says\n" +
 		"which, and assumptions names each default that stands in for something only you know.\n\n" +
 		"current compares the campaign's own average CPC (or --current-cpc) with the target; traffic_sources does the\n" +
 		"same for each traffic source at its own conversion rate; drivers ranks the inputs by how far a 20% change moves\n" +

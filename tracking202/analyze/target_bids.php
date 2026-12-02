@@ -351,7 +351,8 @@ template_top('Target Bids');
         'name' => 'aff_campaign_id', 'label' => 'Campaign', 'type' => 'select', 'any' => 'Pick a campaign',
         'options' => $campaigns, 'value' => $campaignId === null ? '' : (string) $campaignId, 'error' => $campaignError,
     ]],
-    'note' => 'Conversion rate, order value, refunds, repeat orders and churn are measured over this range.'
+    'note' => 'Conversion rate, order value and refunds are measured over this range;'
+        . ' repeat orders and churn over all of the campaign\'s customers.'
         . ' The range is shared with your other reports.',
 ]); ?>
 

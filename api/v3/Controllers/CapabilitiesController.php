@@ -209,9 +209,8 @@ class CapabilitiesController
                     // and most-to-pay cost per sale, click and 1,000 views
                     // from what a customer is worth over a horizon, and
                     // GET|PATCH /campaigns/{id}/economics, the figures the
-                    // owner gives it (BidReport). `report breakeven` prices
-                    // clicks at the customer's lifetime profit when a
-                    // campaign has economics saved.
+                    // owner gives it (BidReport). `report breakeven` stays
+                    // payout-based: lifetime value is this report's.
                     'report_bids' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is

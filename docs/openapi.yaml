@@ -1932,7 +1932,7 @@ paths:
         Changes the figures the body names and keeps the rest; null clears a
         figure, so the bids go back to the measured one or the default. A
         key that is not a figure, a number sent as text, or a value out of
-        range is a 422 naming it. PUT is the same. Role permission
+        range is a 422 naming it. Role permission
         `access_to_setup_section`. Not staged and no dry run: the change is
         undone by sending the old figures back.
       operationId: updateCampaignEconomics
@@ -4972,7 +4972,8 @@ paths:
         profit the owner wants (`keep_profit_pct`); the most to bid keeps
         none. Each figure in `inputs` says where it came from: `override`
         (this request), `saved` (PATCH /campaigns/{id}/economics), `measured`
-        (the campaign's clicks, leads, refunds and customers in the window),
+        (the campaign's clicks, leads and refunds in the window, and repeat
+        orders, churn and a subscription's price from all of its customers),
         `payout` (the campaign's payout, when it had no income) or
         `default`. A figure that is needed and found nowhere (an order value,
         a conversion rate) is listed in `problems`, and `result` is null.
@@ -5128,6 +5129,9 @@ paths:
                               enum: [override, saved, measured, payout, default]
                       platforms_source:
                         type: string
+                        description: >-
+                          `saved` (the campaign's economics) or `default`. This route takes no
+                          platforms of its own; `override` is Analyze › Target Bids trying a form.
                         enum: [override, saved, default]
                       assumptions:
                         type: array
@@ -5136,7 +5140,10 @@ paths:
                           type: string
                       measured:
                         type: object
-                        description: The campaign's own figures in the window, whether or not they were used
+                        description: >-
+                          The campaign's own figures, whether or not they were used: clicks, leads,
+                          income and refunds in the window; customers, repeat orders, subscriptions,
+                          churn and monthly price from all of its customers
                         additionalProperties: true
                       problems:
                         type: array

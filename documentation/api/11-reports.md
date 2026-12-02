@@ -252,7 +252,7 @@ each came from:
 | ------ | ------- |
 | `override` | given in this request (`order_value=49`, `gross_margin_pct=70`, …) |
 | `saved` | the campaign's economics (`GET`/`PATCH /campaigns/{id}/economics`) |
-| `measured` | the campaign's own figures in the window: leads per click, income per lead (or the average monthly price when its customers have enough subscriptions), refunds per conversion, repeat orders and monthly churn from its customers |
+| `measured` | the campaign's own figures in the window (leads per click, income per lead, refunds per conversion), and from all of its customers, whatever the window (repeat orders, monthly churn over the last 90 days, and under the `subscription` model the average monthly price when enough subscriptions stand behind it) |
 | `payout` | the campaign's payout, when it had no income in the window |
 | `default` | a stand-in, named in `assumptions` when it is something only you know (gross margin 100%, keep 30% of a customer's profit) |
 
@@ -276,7 +276,8 @@ nowhere (an order value, a conversion rate) is listed in `problems`, and
 ```
 
 `platforms` turns the target into a cost per 1,000 views with each ad
-platform's click-through rate (five defaults, or the campaign's saved list);
+platform's click-through rate (five defaults, or the campaign's saved list;
+this route takes no list of its own, so save one to change them);
 `traffic_sources` prices each source's own conversion rate at the campaign's
 customer value; `drivers` ranks the figures by how far a 20% change moves
 the target CPC. The route takes the reports' window and filters, needs
@@ -287,7 +288,7 @@ is not the account's is a `404`. Servers that serve it list
 ### A campaign's economics
 
 `GET /campaigns/{id}/economics` is what you gave the campaign, each figure
-`null` when not given, with `updated_at`. `PATCH` (or `PUT`) changes the
+`null` when not given, with `updated_at`. `PATCH` changes the
 figures the body names and keeps the rest; `null` clears one, so the bids go
 back to measured or default. `platforms` is a list of up to 10
 `{"name", "ctr_pct", "converts_pct"}`, `converts_pct` being how well the

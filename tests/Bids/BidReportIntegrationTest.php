@@ -39,6 +39,7 @@ final class BidReportIntegrationTest extends TestCase
     private static int $customersCampaign = 0;
     private static int $others = 0;
     private static int $deleted = 0;
+    private static int $incomeOnly = 0;
 
     public static function setUpBeforeClass(): void
     {
@@ -140,7 +141,8 @@ final class BidReportIntegrationTest extends TestCase
      * and a click costs 0.50. The quiet campaign has no traffic and no
      * payout. The customers campaign has 25 subscriptions of 40 a month
      * (5 cancelled in the last 90 days) and 25 customers who each ordered
-     * twice over a year.
+     * twice over a year. The income-only campaign has 250 of income from
+     * 100 clicks and no leads.
      */
     private static function seed(): void
     {
@@ -150,12 +152,14 @@ final class BidReportIntegrationTest extends TestCase
         self::$customersCampaign = self::campaign($u, 'bids customers', 10);
         self::$others = self::campaign(self::OTHER, 'bids not yours', 30);
         self::$deleted = self::campaign($u, 'bids deleted', 30, 1);
+        self::$incomeOnly = self::campaign($u, 'bids income only', 30);
         $network = "INSERT INTO 202_ppc_networks SET user_id = $u, ppc_network_time = 0, ppc_network_name = ";
         $search = self::q($network . "'bids search'");
         $social = self::q($network . "'bids social'");
         self::row($u, self::$traffic, $search, 600, 18, '900.00000', '420.00000');
         self::row($u, self::$traffic, $social, 400, 2, '100.00000', '80.00000');
         self::row(self::OTHER, self::$others, 0, 1000, 500, '99999.00000', '1.00000');
+        self::row($u, self::$incomeOnly, 0, 100, 0, '250.00000', '10.00000');
 
         $now = time();
         $year = 31557600;
@@ -431,6 +435,29 @@ final class BidReportIntegrationTest extends TestCase
         );
         self::assertSame(25, $d['measured']['customers']);
         self::assertEqualsWithDelta(1.0, (float) $d['measured']['repeat_orders_per_year'], 0.05);
+    }
+
+    public function testAnOrdersModelIsNotPricedAtASubscriptionsPrice(): void
+    {
+        $d = $this->bids([
+            'aff_campaign_id' => (string) self::$customersCampaign, 'model' => 'orders', 'conv_rate_pct' => '1',
+        ]);
+
+        self::assertSame(['value' => 'orders', 'source' => 'override'], $d['inputs']['model']);
+        self::assertSame(['value' => 10.0, 'source' => 'payout'], $d['inputs']['order_value'], 'no income: the payout');
+        self::assertSame(40.0, $d['measured']['monthly_price'], 'still shown');
+    }
+
+    public function testIncomeWithoutLeadsIsNoPayout(): void
+    {
+        $d = $this->bids(['aff_campaign_id' => (string) self::$incomeOnly, 'conv_rate_pct' => '1']);
+
+        self::assertNull($d['result']);
+        self::assertSame(['value' => null, 'source' => 'default'], $d['inputs']['order_value']);
+        self::assertSame(
+            ['The campaign has income but no leads in this window to divide it by: give an order value.'],
+            $d['problems']
+        );
     }
 
     public function testAnotherAccountsCampaignIsNotFound(): void
