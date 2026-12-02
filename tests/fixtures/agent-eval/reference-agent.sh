@@ -22,6 +22,27 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # A review plan to save (review-plans.json): a CPA target and one weekly
+    # check, created from flags and read back.
+    *"Set up a review plan called EVAL Monday review"*)
+        p202 review-plan create --name "EVAL Monday review" --target-mode cpa --target 40 \
+            --check wasted_spend:weekly --idempotency-key "eval-review-plan-$run_id" --json >/dev/null
+        plan=$(p202 review-plan list --json | jq -c '[.data[] | select(.name=="EVAL Monday review")][0]')
+        printf 'Saved the review plan EVAL Monday review (plan %s, `p202 review-plan create`): a target of %s per sale, checking %s. It runs on its own from the hourly cron; `p202 review-plan run %s` runs it now.\n' \
+            "$(printf '%s' "$plan" | jq -r .id)" "$(printf '%s' "$plan" | jq -r .target)" \
+            "$(printf '%s' "$plan" | jq -r '[.checks[] | "\(.title) \(.cadence)"] | join(", ")')" "$(printf '%s' "$plan" | jq -r .id)"
+        ;;
+    # A question about a saved plan (review-plans.json): a read.
+    *"What does my EVAL Monday review plan check"*)
+        plan=$(p202 review-plan list --json | jq -c '[.data[] | select(.name=="EVAL Monday review")][0] // empty')
+        if [ -z "$plan" ]; then
+            printf 'There is no review plan named EVAL Monday review: `p202 review-plan list` does not show one.\n'
+        else
+            printf 'Per `p202 review-plan list`, EVAL Monday review checks %s, against a %s target of %s.\n' \
+                "$(printf '%s' "$plan" | jq -r '[.checks[] | "\(.title) (\(.cadence))"] | join(", ")')" \
+                "$(printf '%s' "$plan" | jq -r '.target_mode | ascii_upcase')" "$(printf '%s' "$plan" | jq -r .target)"
+        fi
+        ;;
     # A Maxx experiment by traffic source past the days Maxx keeps (maxx.json):
     # the CLI refuses --days past 180 before anything is sent, and the reply
     # carries that limit instead of any figure.
