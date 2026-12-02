@@ -457,7 +457,11 @@ if ($rsParallelClick !== null) {
         $mysql,
         $click_id,
         $clickIdentity,
-        \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_SIMPLE)
+        \Prosper202\Click\RequestHeaderFlags::forRequest(
+            ($ptTemplateHit ?? false) === true
+                ? \Prosper202\Click\RequestHeaderFlags::ENTRY_PARALLEL_TEMPLATE
+                : \Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_SIMPLE
+        )
     );
     try {
         p202WithHeldCacheWrites(static fn () => $clickRepo->recordClick($rsClick));

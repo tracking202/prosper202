@@ -22,6 +22,15 @@ final readonly class RequestHeaderFlags
     public const ENTRY_REDIRECTOR = 2;
     public const ENTRY_LANDING_SIMPLE = 3;
     public const ENTRY_LANDING_ADVANCED = 4;
+    /**
+     * pt.php's Google Ads tracking template (parallel tracking), whose
+     * background request recorded the click through a landing page's
+     * recorder. The page's script that later takes the click writes no
+     * row, so the headers stay the template's. A template for a tracker
+     * with no landing page sends its caller to dl.php, which records an
+     * ENTRY_DIRECT_LINK with nothing to tell the two apart.
+     */
+    public const ENTRY_PARALLEL_TEMPLATE = 5;
 
     public const HTTPS = 1;
     /** Sec-Fetch-User: ?1, a navigation the user started. */
@@ -87,7 +96,7 @@ final readonly class RequestHeaderFlags
     /** @param array<array-key, mixed> $server */
     public static function fromServer(array $server, int $entry, bool $https): self
     {
-        if ($entry < self::ENTRY_DIRECT_LINK || $entry > self::ENTRY_LANDING_ADVANCED) {
+        if ($entry < self::ENTRY_DIRECT_LINK || $entry > self::ENTRY_PARALLEL_TEMPLATE) {
             throw new \InvalidArgumentException("No click entry point is numbered $entry");
         }
         $header = static fn (string $key): ?string => is_string($server[$key] ?? null) ? trim($server[$key]) : null;

@@ -14,12 +14,20 @@ use Prosper202\Click\RequestHeaderFlags as F;
  */
 final class RequestHeaderFlagsTest extends TestCase
 {
-    /** @var array<string, string> script => the constant it passes */
+    private const F = '\\Prosper202\\Click\\RequestHeaderFlags::';
+    /**
+     * script => the entry it passes. A landing page's recorder is pt.php's
+     * too, and a tracking template's hit is not the page's request.
+     *
+     * @var array<string, string>
+     */
     private const ENTRY_POINTS = [
-        'tracking202/redirect/dl.php' => 'ENTRY_DIRECT_LINK',
-        'tracking202/redirect/rtr.php' => 'ENTRY_REDIRECTOR',
-        'tracking202/static/record_simple.php' => 'ENTRY_LANDING_SIMPLE',
-        'tracking202/static/record_adv.php' => 'ENTRY_LANDING_ADVANCED',
+        'tracking202/redirect/dl.php' => self::F . 'ENTRY_DIRECT_LINK',
+        'tracking202/redirect/rtr.php' => self::F . 'ENTRY_REDIRECTOR',
+        'tracking202/static/record_simple.php' => '($ptTemplateHit ?? false) === true ? ' . self::F
+            . 'ENTRY_PARALLEL_TEMPLATE : ' . self::F . 'ENTRY_LANDING_SIMPLE',
+        'tracking202/static/record_adv.php' => '($ptTemplateHit ?? false) === true ? ' . self::F
+            . 'ENTRY_PARALLEL_TEMPLATE : ' . self::F . 'ENTRY_LANDING_ADVANCED',
     ];
 
     public function testAChromeNavigationOverHttps(): void
@@ -137,10 +145,17 @@ final class RequestHeaderFlagsTest extends TestCase
         self::assertSame([0, 0], [$flags->fetchDest, $flags->httpVersion]);
     }
 
-    public function testAnEntryPointMustBeOneOfTheFour(): void
+    public function testAnEntryPointMustBeOneOfTheFive(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
-        F::fromServer([], 5, false);
+        self::assertSame(F::ENTRY_PARALLEL_TEMPLATE, F::fromServer([], F::ENTRY_PARALLEL_TEMPLATE, false)->entry);
+        foreach ([0, 6] as $entry) {
+            try {
+                F::fromServer([], $entry, false);
+                self::fail("entry $entry was taken");
+            } catch (\InvalidArgumentException) {
+                // refused
+            }
+        }
     }
 
     public function testTheBuilderCarriesTheFlagsToTheRecord(): void
@@ -157,14 +172,18 @@ final class RequestHeaderFlagsTest extends TestCase
     public function testEveryNewClickScriptPassesItsOwnEntryPoint(): void
     {
         $root = dirname(__DIR__, 2);
-        foreach (self::ENTRY_POINTS as $script => $constant) {
+        foreach (self::ENTRY_POINTS as $script => $entry) {
             $source = (string) file_get_contents($root . '/' . $script);
             self::assertSame(
                 1,
                 substr_count($source, 'RequestHeaderFlags::forRequest('),
                 "$script takes its request's headers once, for the click it records"
             );
-            self::assertStringContainsString("RequestHeaderFlags::forRequest(\\Prosper202\\Click\\RequestHeaderFlags::$constant)", $source, $script);
+            self::assertStringContainsString(
+                (string) preg_replace('/\s+/', '', "RequestHeaderFlags::forRequest($entry)"),
+                (string) preg_replace('/\s+/', '', $source),
+                $script
+            );
         }
     }
 }

@@ -383,9 +383,11 @@ final class ClickTables
      * The request headers bot checks read, for a click from 1.9.81 on
      * (Prosper202\Click\RequestHeaderFlags): one row per click, written by
      * MysqlClickRepository, deleted with the click (ClickRetention). Codes,
-     * bits and an app's package name only: no raw header is kept. A click
-     * recorded without flags (a parallel-tracking or template hit, any writer
-     * that passes none) has no row, so no row is "not taken", not "no headers".
+     * bits and an app's package name only: no raw header is kept. A click a
+     * tracking template's hit recorded keeps that request's row, under its own
+     * entry; a landing page's script that takes a click already recorded, and
+     * any writer that passes no flags, writes none, so no row is "not taken",
+     * not "no headers".
      */
     public static function clickRequestFlags(): SchemaDefinition
     {
