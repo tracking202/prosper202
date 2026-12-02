@@ -1228,7 +1228,7 @@ class ReportsController
         // read unbuffered: the history window can hold many clicks, and only
         // the counts by source and bucket are kept.
         $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
-                GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag
+                GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag_seconds
             FROM 202_dataengine de
             INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
                 AND cl.reverses_conv_id IS NULL
