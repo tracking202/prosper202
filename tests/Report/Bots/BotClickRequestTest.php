@@ -38,6 +38,7 @@ final class BotClickRequestTest extends TestCase
             $m->add("203.0.113.$i", true, [
                 self::click(self::NOON + $i * 100, ['click_id' => $i === 1] + $farmClick),
                 self::click(self::NOON + $i * 100 + 10, $farmClick),
+                self::click(self::NOON + $i * 100 + 20, $farmClick),
             ]);
         }
         $m->add('2001:db8:5::9', true, [
@@ -54,12 +55,12 @@ final class BotClickRequestTest extends TestCase
         $text = BotClickRequest::draft(self::scored(), 'google', 'USD', null, true);
 
         self::assertStringStartsWith("Subject: Invalid click investigation request\n", $text);
-        self::assertStringContainsString('shows 8 clicks on 2026-06-01 with strong signs', $text);
-        self::assertStringContainsString('costing about $14.00', $text);
+        self::assertStringContainsString('shows 11 clicks on 2026-06-01 with strong signs', $text);
+        self::assertStringContainsString('costing about $20.00', $text);
         self::assertStringContainsString('Account: [your 10-digit Customer ID]', $text);
         self::assertStringContainsString('Campaigns: Spring sale', $text);
         self::assertStringContainsString('Keywords: running shoes', $text);
-        self::assertStringContainsString('- Data-centre or hosting network: 6 of the 8 clicks', $text);
+        self::assertStringContainsString('- Data-centre or hosting network: 9 of the 11 clicks', $text);
         self::assertStringContainsString('- Conversions from these clicks: 0', $text);
         self::assertStringContainsString('- 3 addresses in 203.0.113.*', $text);
         self::assertStringContainsString('- 2001:db8:5::9: 1 of 1 click scored likely, Comcast Cable, DE', $text);
@@ -135,7 +136,7 @@ final class BotClickRequestTest extends TestCase
         foreach (BotClickRequest::platforms() as $platform) {
             $text = BotClickRequest::draft($result, $platform, 'EUR', 'Acme 123');
             self::assertStringContainsString('Account: Acme 123', $text, $platform);
-            self::assertStringContainsString('costing about €14.00', $text, $platform);
+            self::assertStringContainsString('costing about €20.00', $text, $platform);
             if ($platform !== 'google') {
                 self::assertStringStartsWith('Subject: Request to review suspected invalid clicks', $text, $platform);
                 self::assertStringContainsString('whether any adjustment applies', $text, $platform);
@@ -159,6 +160,43 @@ final class BotClickRequestTest extends TestCase
         }
         $text = BotClickRequest::draft($m->result(), 'google', 'USD');
         self::assertSame(BotClickRequest::REQUEST_ADDRESSES, preg_match_all('/^- 10\.0\.\d+\.1: /m', $text));
+    }
+
+    /**
+     * Wildcards are listed up to MAX_WILDCARDS by the model and MAX_IP_LIST
+     * in the answer, with a total,
+     * and the request names REQUEST_WILDCARDS of them and counts the rest,
+     * so a farm spread over many /24s cannot grow either without bound.
+     */
+    public function testWildcardsAreCappedInTheAnswerAndTheRequest(): void
+    {
+        $blocks = BotClickAnswer::MAX_IP_LIST + 2;
+        $m = new BotClickModel();
+        for ($b = 0; $b < $blocks; $b++) {
+            for ($i = 1; $i <= 3; $i++) {
+                $m->add(sprintf('10.%d.%d.%d', intdiv($b, 256), $b % 256, $i), true, [
+                    self::click(self::NOON + $b, ['bot' => true]),
+                ]);
+            }
+        }
+        $result = $m->result();
+        self::assertSame($blocks, $result['wildcards_total']);
+        self::assertCount(BotClickModel::MAX_WILDCARDS, $result['wildcards'], 'the model keeps a bounded list');
+        self::assertCount($blocks, array_filter($result['ip_list'], static fn (string $ip): bool => str_ends_with($ip, '.*')));
+
+        $text = BotClickRequest::draft($result, 'google', 'USD', null, true);
+        self::assertSame(1, preg_match('/^- (.*)$/m', substr($text, (int) strpos($text, '- 3 addresses in')), $line));
+        self::assertSame(BotClickRequest::REQUEST_WILDCARDS, substr_count($line[1], '3 addresses in '));
+        self::assertStringEndsWith(
+            sprintf('; and %d more ranges like these', $blocks - BotClickRequest::REQUEST_WILDCARDS),
+            $line[1]
+        );
+
+        $options = BotClickAnswer::options([]);
+        $answer = BotClickAnswer::answer($result, $options, 'USD', true);
+        self::assertCount(BotClickAnswer::MAX_IP_LIST, $answer['exclusions']['wildcards']);
+        self::assertSame($blocks, $answer['exclusions']['wildcards_total']);
+        self::assertSame(['block' => '10.0.0.*', 'addresses' => 3], $answer['exclusions']['wildcards'][0]);
     }
 
     public function testExclusionsKeepWhatEachPlatformTakes(): void

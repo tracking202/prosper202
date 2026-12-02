@@ -56,6 +56,84 @@ final class BotClickModelTest extends TestCase
         self::assertSame(['198.51.100.1', '198.51.100.2'], $r['exclude_ips'], 'a converting address is not excluded');
     }
 
+    /**
+     * An address is offered for exclusion only with 3 likely clicks, unless
+     * the bot check, the list or a crawler range flagged one: one or two
+     * clicks that only look odd may be a person's.
+     */
+    public function testOneOrTwoClicksThatOnlyLookOddDoNotExcludeAnAddress(): void
+    {
+        $dcBounce = ['isp' => 'Hetzner Online GmbH', 'clicked_out' => false];
+        $m = new BotClickModel(['US']);
+        $m->add('198.51.100.1', true, [self::click(self::NOON, $dcBounce)]);
+        $m->add('198.51.100.2', true, [
+            self::click(self::NOON, ['country' => 'BR']),
+            self::click(self::NOON + 20, ['country' => 'BR']),
+        ]);
+        $m->add('198.51.100.3', true, [
+            self::click(self::NOON, ['country' => 'BR']),
+            self::click(self::NOON + 20, ['country' => 'BR']),
+            self::click(self::NOON + 40, ['country' => 'BR']),
+        ]);
+        $m->add('198.51.100.4', true, [self::click(self::NOON, ['bot' => true])]);
+        $m->add('198.51.100.5', true, [self::click(self::NOON, ['crawler' => true, 'clicked_out' => false])]);
+        // three single odd clicks in one /24 make no wildcard either
+        foreach ([1, 2, 3] as $i) {
+            $m->add("192.0.2.$i", true, [self::click(self::NOON + $i, $dcBounce)]);
+        }
+        $r = $m->result();
+
+        self::assertSame(1 + 2 + 3 + 1 + 1 + 3, $r['likely'], 'each odd click still scores likely');
+        self::assertSame(['198.51.100.3', '198.51.100.4', '198.51.100.5'], $r['exclude_ips']);
+        self::assertSame([], $r['wildcards']);
+    }
+
+    public function testDataCentreNamesMatchAsWordsAndLeaveOutNetworksPeopleUse(): void
+    {
+        foreach (
+            [
+                'Amazon.com, Inc.' => true, 'Amazon AWS' => true, 'AWS EC2 (us-east-1)' => true, 'Hetzner Online GmbH' => true,
+                'ServerMania Inc.' => true, 'OVH SAS' => true, 'Microsoft Azure' => true, 'NordVPN' => false,
+                'Example VPN Services' => true, 'Dawson Communications' => false, 'Observer Networks' => false,
+                'Cloudflare, Inc.' => false, 'Cogent Communications' => false, 'Hurricane Electric LLC' => false,
+                'Comcast Cable' => false, 'Spectrum' => false,
+            ] as $isp => $dc
+        ) {
+            self::assertSame($dc, preg_match(BotClickModel::DATA_CENTRE, $isp) === 1, $isp);
+        }
+    }
+
+    /**
+     * A click from where a user of the install signed in is the owner's
+     * own test click: not scored, its address never excluded, and its /24
+     * never widened over.
+     */
+    public function testTheOwnersOwnClicksAreNotScoredOrExcluded(): void
+    {
+        $m = new BotClickModel();
+        $m->startAddress('203.0.113.9', true);
+        for ($i = 0; $i < 4; $i++) {
+            $m->ownClick();
+        }
+        $m->endAddress();
+        foreach ([1, 2, 3] as $i) {
+            $m->add("203.0.113.$i", true, [self::click(self::NOON + $i, ['bot' => true])]);
+        }
+        $m->startAddress('198.51.100.7', true);
+        $m->ownClick();
+        foreach ([0, 10, 20] as $s) {
+            $m->click(self::click(self::NOON + $s, ['bot' => true]));
+        }
+        $m->endAddress();
+        $r = $m->result();
+
+        self::assertSame(6, $r['clicks'], 'own clicks are not scored');
+        self::assertSame(4, $r['addresses'], 'an address with only own clicks is not counted');
+        self::assertSame(['203.0.113.1', '203.0.113.2', '203.0.113.3'], $r['ip_list'], 'no wildcard over the owner');
+        self::assertNotContains('198.51.100.7', $r['exclude_ips'], 'an address the owner clicked from is kept');
+        self::assertStringContainsString('Your own clicks: 5 clicks came', implode(' ', $r['not_checked']));
+    }
+
     public function testACrawlerRangeIsADataCentreWhateverItsIspSays(): void
     {
         $m = new BotClickModel();

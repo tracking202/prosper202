@@ -200,7 +200,7 @@ amount.
               "flagged_placements": 1, "masked_clicks": 2},
   "signals": [{"signal": "dc", "clicks": 8}],
   "not_checked": ["..."],
-  "exclusions": {"platform": "google", "ip_list_total": 2, "placements_total": 1, "wildcards": [], "ips": ["203.0.113.7", "2001:db8::9"],
+  "exclusions": {"platform": "google", "ip_list_total": 2, "placements_total": 1, "wildcards_total": 0, "wildcards": [], "ips": ["203.0.113.7", "2001:db8::9"],
                  "ip_max": 500, "over_limit": false, "ip_note": "...", "placements": ["games.example"], "placement_note": "..."},
   "request": {"platform": "google", "platform_name": "Google Ads", "where": "...", "what": "...", "all_traffic_sources": false, "text": "Subject: ..."},
   "window": {"first_click_day": "2026-06-01", "last_click_day": "2026-06-07"},
@@ -215,7 +215,14 @@ not show (no landing page clicks, masked addresses, no `targets`).
 `exclusions` lists every address to exclude, three or more IPv4 addresses in
 one /24 as one wildcard first (only when every address read in that /24 is
 excluded, so a wildcard never covers one that converted, was not flagged or
-is masked), IPv4 only for Microsoft Advertising; `ip_max`
+is masked), IPv4 only for Microsoft Advertising. An address is excluded
+only when 3 or more of its clicks scored likely, at least half of them did,
+and none converted, unless Prosper202's bot check, the always-filtered list
+or the crawler ranges flagged one of them; one or two clicks that only look
+odd do not block an address. Clicks from an address a user of the install
+signed in from are your own and are not scored (`not_checked` counts them).
+`wildcards` lists up to 5,000 blocks and `wildcards_total` counts them all,
+and the request names the first 10. `ip_max`
 is what the platform takes (0 where it takes no address list, with
 `ip_note` saying so) and `over_limit` whether the list is longer. Addresses
 and placements that converted are not excluded. `request.text` is a review

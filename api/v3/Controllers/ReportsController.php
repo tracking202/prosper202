@@ -16,6 +16,7 @@ use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
+use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
@@ -1312,6 +1313,11 @@ class ReportsController
                 $stmt->close();
                 throw new DatabaseException('Bot click row is not readable');
             }
+            if ($reason === ClickFilterVerdict::SIGN_IN_ADDRESS) {
+                $model->ownClick();
+
+                continue;
+            }
             $local = (int) $localSeconds;
             $onLanding = is_numeric($landingPageId) && (int) $landingPageId > 0;
             $model->click([
@@ -1324,8 +1330,8 @@ class ReportsController
                 'conv' => is_numeric($leads) && (int) $leads > 0,
                 'cost' => $clickCost === null ? 0.0 : (float) $clickCost,
                 'bot' => (int) $bot === 1,
-                'listed' => $reason === 'filter_list',
-                'crawler' => $reason === 'crawler_range',
+                'listed' => $reason === ClickFilterVerdict::FILTER_LIST,
+                'crawler' => $reason === ClickFilterVerdict::CRAWLER_RANGE,
                 'clicked_out' => $onLanding ? (int) $clickOut > 0 : null,
                 'campaign' => is_string($campaign) ? $campaign : '',
                 'keyword' => is_string($keyword) ? $keyword : '',

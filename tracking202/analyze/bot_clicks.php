@@ -321,7 +321,9 @@ template_top('Bot Clicks');
                 ? 'The ' . count($report['data']) . ' costliest of '
                     . number_format((int) $s['flagged_addresses']) . ' flagged addresses are listed. '
                 : '';
-        ?>An address is excluded when at least half its clicks are likely bots and none converted. A masked
+        ?>An address is excluded when 3 or more of its clicks are likely bots, at least half of them are, and none
+            converted, or when Prosper202's bot check, your always-filtered list or the crawler ranges flagged one of
+            them. Your own clicks (from where a user of this install signed in) are not scored. A masked
             address stands for its range and is never excluded. Three or more excluded addresses in one /24 go
             as one wildcard only when every address seen in it is excluded.</p>
     <?php } ?>
@@ -440,6 +442,10 @@ template_top('Bot Clicks');
             <div class="p202-panel">
                 <div class="p202-panel__head"><h3 class="p202-panel__title">Review request</h3></div>
                 <div class="p202-panel__body">
+                    <?php if ((int) $s['likely'] === 0) { ?>
+                        <p class="form-text mt-0">No click scored as a likely bot, so there is nothing to ask
+                            <?php echo $e($request['platform_name']); ?> to review.</p>
+                    <?php } else { ?>
                     <div class="d-flex justify-content-between align-items-center gap-2">
                         <span class="form-text mt-0">Send to <?php echo $e($request['where']); ?></span>
                         <button type="button" class="btn btn-secondary btn-sm p202-copy"
@@ -449,6 +455,7 @@ template_top('Bot Clicks');
                     <textarea class="form-control form-control-sm mt-2" rows="12" readonly
                         aria-label="Review request"><?php echo $e($request['text']); ?></textarea>
                     <p class="form-text"><?php echo $e($request['what']); ?></p>
+                    <?php } ?>
                 </div>
             </div>
         </div>

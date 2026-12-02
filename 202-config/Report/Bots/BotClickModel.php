@@ -44,13 +44,26 @@ final class BotClickModel
     public const int SUSPECT = 3;
     /** What a conversion takes off a click's score, unless Prosper202's bot check flagged it. */
     public const int CONVERTED_CREDIT = 3;
+    /**
+     * Likely clicks an address needs before it is offered for exclusion,
+     * unless one of them was flagged by Prosper202's bot check, the
+     * always-filtered list or the crawler ranges: one or two clicks that
+     * only look odd (a data-centre ISP and a bounce, two quick clicks from
+     * abroad) are not enough to block an address that may be a person's.
+     */
+    public const int EXCLUDE_LIKELY = 3;
 
-    /** ISP and organisation names of data centres, hosting, proxies and VPNs. */
-    public const string DATA_CENTRE = '/amazon|aws|ec2|google cloud|googlecloud|gcp|microsoft azure|azure|digitalocean'
-        . '|digital ocean|\bovh|hetzner|linode|akamai connected|vultr|choopa|leaseweb|contabo|\bm247\b|datacamp'
-        . '|cloudflare|oracle cloud|alibaba|aliyun|tencent cloud|scaleway|hostinger|hostwinds|colocrossing|quadranet'
-        . '|psychz|zenlayer|cogent|hurricane electric|data ?cent(er|re)|hosting|\bvps\b|server|cdn77|g-core|gcore'
-        . '|\bproxy\b|\bvpn\b|tor exit/i';
+    /**
+     * ISP and organisation names of data centres, hosting, proxies and VPNs.
+     * Short names match only as words ("Dawson" is not AWS). Networks that
+     * also carry people are left out: Cloudflare (WARP, iCloud Private
+     * Relay) and the transit carriers (Cogent, Hurricane Electric).
+     */
+    public const string DATA_CENTRE = '/amazon|\baws\b|\bec2\b|google cloud|googlecloud|\bgcp\b|microsoft azure'
+        . '|\bazure\b|digitalocean|digital ocean|\bovh|hetzner|linode|akamai connected|vultr|choopa|leaseweb|contabo'
+        . '|\bm247\b|datacamp|oracle cloud|alibaba|aliyun|tencent cloud|scaleway|hostinger|hostwinds|colocrossing'
+        . '|quadranet|psychz|zenlayer|data ?cent(er|re)|hosting|\bvps\b|\bserver|cdn77|g-core|gcore|\bproxy\b'
+        . '|\bvpn\b|tor exit/i';
 
     /** Keywords the review request names, at most. */
     public const int MAX_KEYWORDS = 10;
@@ -58,6 +71,8 @@ final class BotClickModel
     public const int MAX_CAMPAIGNS = 25;
     /** Flagged addresses result() lists, the costliest first; flagged_total counts them all. */
     public const int KEEP_FLAGGED = 1000;
+    /** /24 wildcards result() lists, the costliest first, at most; wildcards_total counts them all. */
+    public const int MAX_WILDCARDS = 5000;
     /** Placements counted, at most; clicks from placements past it are counted in no placement. */
     public const int MAX_PLACES = 20000;
 
@@ -72,6 +87,7 @@ final class BotClickModel
     private int $likelyFiltered = 0;
     private int $likelyWithClickId = 0;
     private int $maskedClicks = 0;
+    private int $ownClicks = 0;
     private int $landingClicks = 0;
     private int $ispClicks = 0;
     private int $countryClicks = 0;
@@ -189,7 +205,7 @@ final class BotClickModel
         $this->byAddress = $address !== '' && $usable;
         $this->group = [
             'address' => $address, 'masked' => $address !== '' && !$usable, 'n' => 0, 'likely' => 0, 'suspect' => 0,
-            'cost' => 0.0, 'bad' => 0.0, 'conv' => 0, 'sig' => [], 'country' => [], 'isp' => [],
+            'cost' => 0.0, 'bad' => 0.0, 'conv' => 0, 'sig' => [], 'country' => [], 'isp' => [], 'proved' => 0,
         ];
         $this->pending = [];
         $this->day = null;
@@ -251,6 +267,20 @@ final class BotClickModel
         $this->pending[] = $c;
     }
 
+    /**
+     * A click of the address being read that came from where a user of
+     * this install signed in (the owner's own test click): it is counted
+     * here and not scored, and its address is never offered for exclusion.
+     */
+    public function ownClick(): void
+    {
+        if ($this->address === null) {
+            throw new \LogicException('BotClickModel: startAddress() before its clicks');
+        }
+        $this->ownClicks++;
+        $this->group['own'] = true;
+    }
+
     /** Ends the address: scores what waits and keeps the address if any click was flagged. */
     public function endAddress(): void
     {
@@ -268,9 +298,19 @@ final class BotClickModel
         if ($address === '') {
             return;
         }
+        if ($group['n'] === 0) {
+            // only the owner's own clicks: nothing scored, and nothing near it widened
+            if (self::isV4($address)) {
+                $this->keptBlocks[self::blockKey($address)] = true;
+            }
+
+            return;
+        }
         $this->addresses++;
-        $group['exclude'] = !$group['masked'] && $group['likely'] > 0 && $group['conv'] === 0
-            && $group['likely'] >= $group['n'] / 2;
+        $group['exclude'] = !$group['masked'] && !isset($group['own']) && $group['likely'] > 0 && $group['conv'] === 0
+            && $group['likely'] >= $group['n'] / 2
+            && ($group['likely'] >= self::EXCLUDE_LIKELY || $group['proved'] > 0);
+        unset($group['own']);
         if (!$group['exclude'] && self::isV4($address)) {
             $this->keptBlocks[self::blockKey($address)] = true;
         }
@@ -397,6 +437,7 @@ final class BotClickModel
         if ($verdict === 'likely') {
             $this->group['likely']++;
             $this->group['bad'] += $cost;
+            $this->group['proved'] += $c['bot'] || $c['listed'] || $c['crawler'] ? 1 : 0;
         } elseif ($verdict === 'suspect') {
             $this->group['suspect']++;
         }
@@ -488,22 +529,25 @@ final class BotClickModel
             $exclude[] = $this->exAddress[$i];
         }
         unset($order);
-        $wildcards = [];
+        // block => how many of its addresses the wildcard stands for; a count, not the addresses, since a farm
+        // spread over tens of thousands of /24s would otherwise hold a list per block
         $inWildcard = [];
         foreach ($exclude as $ip) {
-            if (!self::isV4($ip)) {
-                continue;
-            }
-            if ($this->widens($ip)) {
-                $inWildcard[implode('.', array_slice(explode('.', $ip), 0, 3))][] = $ip;
+            if (self::isV4($ip) && $this->widens($ip)) {
+                $block = substr($ip, 0, (int) strrpos($ip, '.'));
+                $inWildcard[$block] = ($inWildcard[$block] ?? 0) + 1;
             }
         }
-        foreach ($inWildcard as $block => $ips) {
-            $wildcards[] = ['block' => $block . '.*', 'addresses' => $ips];
+        $ipList = [];
+        $wildcards = [];
+        foreach ($inWildcard as $block => $n) {
+            $ipList[] = $block . '.*';
+            if (count($wildcards) < self::MAX_WILDCARDS) {
+                $wildcards[] = ['block' => $block . '.*', 'addresses' => $n];
+            }
         }
-        $ipList = array_column($wildcards, 'block');
         foreach ($exclude as $ip) {
-            if (!self::isV4($ip) || !$this->widens($ip)) {
+            if (!self::isV4($ip) || !isset($inWildcard[substr($ip, 0, (int) strrpos($ip, '.'))])) {
                 $ipList[] = $ip;
             }
         }
@@ -545,6 +589,7 @@ final class BotClickModel
             'places' => $places,
             'exclude_ips' => $exclude,
             'wildcards' => $wildcards,
+            'wildcards_total' => count($inWildcard),
             'ip_list' => $ipList,
             'exclude_places' => $excludePlaces,
             'not_checked' => $this->notChecked(),
@@ -580,6 +625,15 @@ final class BotClickModel
                 $this->unplacedClicks,
                 $this->unplacedClicks === 1 ? 'click' : 'clicks',
                 $this->unplacedClicks === 1 ? 'is' : 'are'
+            );
+        }
+        if ($this->ownClicks > 0) {
+            $out[] = sprintf(
+                'Your own clicks: %d %s from an address a user of this install signed in from, so %s not scored'
+                . ' and those addresses are not offered for exclusion.',
+                $this->ownClicks,
+                $this->ownClicks === 1 ? 'click came' : 'clicks came',
+                $this->ownClicks === 1 ? 'it was' : 'they were'
             );
         }
         if ($this->maskedClicks > 0) {

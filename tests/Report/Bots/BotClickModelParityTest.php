@@ -23,6 +23,14 @@ use Prosper202\Report\Bots\BotClickModel;
  * a wildcard never covers an address that converted or was kept. The
  * expected wildcards and IP list are the engine's excluded addresses put
  * through that rule (portWildcards()).
+ *
+ * Two more depart on purpose. The port offers an address for exclusion only
+ * with BotClickModel::EXCLUDE_LIKELY likely clicks (these logs carry no bot
+ * check, list or crawler flag, which lift that floor), so the engine's
+ * excluded addresses are put through that floor first (portExclude()). And
+ * the port's data-centre names match short names only as words and leave
+ * out networks that also carry people; every ISP these logs use is read
+ * alike by both, which the test asserts.
  */
 final class BotClickModelParityTest extends TestCase
 {
@@ -115,6 +123,25 @@ final class BotClickModelParityTest extends TestCase
     }
 
     /**
+     * The engine's excluded addresses with fewer likely clicks than the port
+     * excludes on left out.
+     *
+     * @param list<string> $exclude
+     * @param list<array<string, mixed>> $ips the engine's addresses, with their likely clicks
+     * @return array{0: list<string>, 1: int} the addresses, and how many the floor left out
+     */
+    private static function portExclude(array $exclude, array $ips): array
+    {
+        $likely = array_column($ips, 'likely', 'k');
+        $kept = array_values(array_filter(
+            $exclude,
+            static fn (string $ip): bool => ($likely[$ip] ?? 0) >= BotClickModel::EXCLUDE_LIKELY
+        ));
+
+        return [$kept, count($exclude) - count($kept)];
+    }
+
+    /**
      * The engine's excluded addresses, widened as the port widens them.
      *
      * @param list<string> $exclude
@@ -195,7 +222,17 @@ final class BotClickModelParityTest extends TestCase
         $seen = [
             'dc' => false, 'fast' => false, 'repeat' => false, 'hour' => false, 'geo' => false,
             'wildcard' => false, 'suppressed wildcard' => false, 'place' => false, 'converted' => false,
+            'below the exclusion floor' => false,
         ];
+        $engineDc = trim((string) shell_exec(escapeshellarg($node) . ' -e ' . escapeshellarg(
+            'const {DC}=require(' . json_encode(__DIR__ . '/bot-engine.js') . ');'
+            . 'process.stdout.write(JSON.stringify(' . json_encode(self::ISPS) . '.map(i=>i!==""&&DC.test(i))))'
+        )));
+        self::assertSame(
+            array_map(static fn (string $i): bool => $i !== '' && preg_match(BotClickModel::DATA_CENTRE, $i) === 1, self::ISPS),
+            json_decode($engineDc, true, 512, JSON_THROW_ON_ERROR),
+            'the logs\' ISPs read alike as data centres in the engine and the port'
+        );
         foreach ($cases as $i => [$name, $rows, $targets, $cpc]) {
             $want = $engine[$i];
             $model = new BotClickModel($targets, $cpc);
@@ -260,10 +297,17 @@ final class BotClickModelParityTest extends TestCase
                 self::assertSame(array_slice($w['isp'], 0, 1), array_map('strval', array_keys($g['isp'])), "$at: ISP");
                 $seen['converted'] = $seen['converted'] || ($g['conv'] > 0 && $g['likely'] + $g['suspect'] > 0);
             }
-            self::assertSame($want['excludeIps'], $got['exclude_ips'], "$name: excluded addresses");
-            [$wantList, $wantWild, $suppressed] = self::portWildcards($want['excludeIps'], $want['allIps']);
+            [$wantExclude, $belowFloor] = self::portExclude($want['excludeIps'], $want['ips']);
+            self::assertSame($wantExclude, $got['exclude_ips'], "$name: excluded addresses");
+            $seen['below the exclusion floor'] = $seen['below the exclusion floor'] || $belowFloor > 0;
+            [$wantList, $wantWild, $suppressed] = self::portWildcards($wantExclude, $want['allIps']);
             self::assertSame($wantList, $got['ip_list'], "$name: the IP list");
-            self::assertSame($wantWild, $got['wildcards'], "$name: wildcards");
+            self::assertSame(
+                array_map(static fn (array $w): array => ['block' => $w['block'], 'addresses' => count($w['addresses'])], $wantWild),
+                $got['wildcards'],
+                "$name: wildcards"
+            );
+            self::assertSame(count($wantWild), $got['wildcards_total'], "$name: wildcards total");
             $seen['wildcard'] = $seen['wildcard'] || $got['wildcards'] !== [];
             $seen['suppressed wildcard'] = $seen['suppressed wildcard'] || $suppressed > 0;
 

@@ -4871,7 +4871,11 @@ paths:
         `targets`, a country outside them (`geo`, 2). A click scoring 5 or
         more is likely a bot, 3 or 4 suspect; a click that converted loses 3
         unless the bot check flagged it. A masked address skips the address
-        checks and is never excluded.
+        checks and is never excluded. An address is excluded only with 3 or
+        more likely clicks, at least half its clicks, and no conversion,
+        unless the bot check, the always-filtered list or the crawler ranges
+        flagged one of them. Clicks from an address a user of the install
+        signed in from are not scored.
 
 
         `data` lists the addresses with likely or suspect clicks and
@@ -4880,7 +4884,7 @@ paths:
         every address (three or more IPv4 addresses in one /24 as one
         wildcard, when every address read in that /24 is excluded; IPv4 only for Microsoft Advertising; `ip_max` is 0 where
         the platform takes no address list and `ip_note` says what it takes
-        instead) and placement to exclude on `platform`, and `request` a review request as text for the
+        instead; `wildcards` lists up to 5000 with `wildcards_total` counting them) and placement to exclude on `platform`, and `request` a review request as text for the
         owner to send. Unless `ppc_account_id` or `ppc_network_id` (without
         `none`) narrows the clicks to a traffic source,
         `request.all_traffic_sources` is true and the request text and
@@ -5024,7 +5028,8 @@ paths:
                       platform: {type: string}
                       ip_list_total: {type: integer}
                       placements_total: {type: integer}
-                      wildcards: {type: array, items: {type: object}}
+                      wildcards_total: {type: integer}
+                      wildcards: {type: array, items: {type: object}, description: "At most 5000"}
                       ips: {type: array, items: {type: string}, description: "At most 5000"}
                       ip_max: {type: integer, description: "What the platform takes; 0 where it takes no address list"}
                       over_limit: {type: boolean}

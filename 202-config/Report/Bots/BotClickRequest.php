@@ -85,6 +85,8 @@ final class BotClickRequest
 
     /** Addresses the request lists, at most. */
     public const int REQUEST_ADDRESSES = 15;
+    /** /24 blocks the request names, at most; the rest are counted. */
+    public const int REQUEST_WILDCARDS = 10;
 
     private function __construct()
     {
@@ -199,10 +201,14 @@ final class BotClickRequest
         }
         $l[] = sprintf('- Conversions from these clicks: %d', $result['likely_conversions']);
         if ($result['wildcards'] !== []) {
-            $l[] = '- ' . implode('; ', array_map(
-                static fn (array $w): string => count($w['addresses']) . ' addresses in ' . $w['block'],
-                $result['wildcards']
-            ));
+            $named = array_map(
+                static fn (array $w): string => $w['addresses'] . ' addresses in ' . $w['block'],
+                array_slice($result['wildcards'], 0, self::REQUEST_WILDCARDS)
+            );
+            $more = (int) $result['wildcards_total'] - count($named);
+            $l[] = '- ' . implode('; ', $named) . ($more > 0
+                ? sprintf('; and %d more %s like these', $more, $more === 1 ? 'range' : 'ranges')
+                : '');
         }
         $l[] = '';
         $l[] = 'IP addresses with the most likely bot clicks:';

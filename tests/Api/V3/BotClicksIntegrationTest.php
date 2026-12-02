@@ -208,12 +208,20 @@ final class BotClicksIntegrationTest extends TestCase
     public function testTheAccountsClicksAreScoredOneAddressAtATime(): void
     {
         $farm = 'Hetzner Online GmbH';
-        // Three data-centre addresses in one /24, each clicking twice within a minute: likely (4 + 3).
+        // Three data-centre addresses in one /24, each clicking three times within a minute: likely (4 + 3 + 3),
+        // and enough likely clicks for each to be excluded.
         foreach (['203.0.113.5', '203.0.113.6', '203.0.113.7'] as $k => $address) {
             $ip = self::ip($address);
             $farmClick = ['isp' => $farm, 'referer' => 'games.example', 'cost' => 2.0];
             self::click(self::ACCOUNT, $ip, self::NOON + $k * 600, $farmClick + ['ad_id' => $k === 0]);
             self::click(self::ACCOUNT, $ip, self::NOON + $k * 600 + 20, $farmClick);
+            self::click(self::ACCOUNT, $ip, self::NOON + $k * 600 + 40, $farmClick);
+        }
+        // The owner's own test clicks, filtered as from a sign-in address: three in twenty seconds would score
+        // likely, and are not scored at all.
+        $own = ['reason' => 'sign_in_address', 'filtered' => true];
+        foreach ([0, 10, 20] as $s) {
+            self::click(self::ACCOUNT, self::ip('198.51.100.44'), self::NOON + 200 + $s, $own);
         }
         // One address in two 202_ips rows, three clicks an hour apart on one
         // day: suspect (repeat, 3) only if read as one.
@@ -254,7 +262,7 @@ final class BotClicksIntegrationTest extends TestCase
 
         self::assertSame('America/New_York', $answer['timezone']);
         self::assertFalse($answer['period_defaulted']);
-        self::assertSame(19, $s['clicks'], 'the account\'s clicks only');
+        self::assertSame(22, $s['clicks'], 'the account\'s clicks only, the owner\'s own left out');
         $rows = self::byAddress($answer);
         $split = $rows['198.51.100.20'];
         self::assertSame([3, 0, 3], [$split['clicks'], $split['likely'], $split['suspect']], 'two rows, one address');
@@ -274,14 +282,16 @@ final class BotClicksIntegrationTest extends TestCase
         self::assertArrayNotHasKey('192.0.2.0', $rows, 'a masked address skips the minute and repeat checks');
         foreach (['203.0.113.5', '203.0.113.6', '203.0.113.7'] as $address) {
             $row = $rows[$address];
-            self::assertSame([2, 2, 4.0], [$row['clicks'], $row['likely'], $row['likely_cost']], $address);
+            self::assertSame([3, 3, 6.0], [$row['clicks'], $row['likely'], $row['likely_cost']], $address);
             self::assertSame('bcit Hetzner Online GmbH', $rows[$address]['isp']);
         }
 
+        self::assertArrayNotHasKey('198.51.100.44', $rows, 'the owner\'s own clicks are not scored');
+        self::assertStringContainsString('Your own clicks: 3 clicks came', implode(' ', $answer['not_checked']));
         self::assertSame(
-            11,
+            14,
             $s['likely'],
-            'six farm clicks, the bot, the listed one, the crawler, the small hours and the one with no address'
+            'nine farm clicks, the bot, the listed one, the crawler, the small hours and the one with no address'
         );
         self::assertSame(4, $s['suspect']);
         self::assertSame(2, $s['likely_already_filtered']);
@@ -290,17 +300,19 @@ final class BotClicksIntegrationTest extends TestCase
         self::assertSame(3, $s['masked_clicks']);
         self::assertTrue($s['cost_known']);
         // farm clicks cost $2 each; every other click $1
-        self::assertEqualsWithDelta(12.0 + 5.0, $s['likely_cost'], 1e-9);
+        self::assertEqualsWithDelta(18.0 + 5.0, $s['likely_cost'], 1e-9);
 
         $ex = $answer['exclusions'];
         self::assertSame('google', $ex['platform']);
         self::assertSame([['block' => '203.0.113.*', 'addresses' => 3]], $ex['wildcards']);
+        self::assertSame(1, $ex['wildcards_total']);
+        self::assertNotContains('198.51.100.44', $ex['ips'], 'the owner\'s own address is never excluded');
         self::assertContains('203.0.113.*', $ex['ips']);
         self::assertNotContains('203.0.113.5', $ex['ips'], 'a wildcard stands in for its addresses');
         self::assertContains('2001:db8:5::9', $ex['ips']);
         self::assertNotContains('192.0.2.0', $ex['ips'], 'a masked address is never excluded');
         $placements = array_column($answer['placements'], null, 'placement');
-        self::assertSame(6, $placements['bcit-games.example']['likely']);
+        self::assertSame(9, $placements['bcit-games.example']['likely']);
         self::assertStringContainsString('bcit Spring sale', $answer['request']['text']);
         self::assertStringContainsString('bcit running shoes', $answer['request']['text']);
         self::assertSame('2026-06-01', $answer['window']['first_click_day']);

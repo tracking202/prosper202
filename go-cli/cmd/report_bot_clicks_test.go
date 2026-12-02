@@ -357,3 +357,30 @@ func TestReportBotClicksPrintPutsTheTrafficSourceNoticeOnStderr(t *testing.T) {
 		t.Errorf("--json keeps request.all_traffic_sources (err %v): %v", err, answer.Request)
 	}
 }
+
+// With no likely click there is nothing to ask a platform to review: --print request writes no text to paste and
+// says so on stderr, while the exclusion lists still print as they are.
+func TestReportBotClicksPrintRequestWithNoLikelyClickSaysThereIsNothingToSend(t *testing.T) {
+	body := strings.Replace(botClicksBody, `"summary":{"clicks":40,"likely":6,`, `"summary":{"clicks":40,"likely":0,`, 1)
+	if body == botClicksBody {
+		t.Fatal("the fixture's summary was not rewritten")
+	}
+	botClicksServer(t, true, 200, body)
+	for _, extra := range [][]string{nil, {"--json"}} {
+		args := append([]string{"report", "bot-clicks", "--print", "request"}, extra...)
+		stdout, stderr, err := executeCommand(args...)
+		if err != nil {
+			t.Fatalf("%q: %v (stderr %q)", args, err, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("%q: stdout %q, want nothing to paste", args, stdout)
+		}
+		if !strings.Contains(stderr, "No click scored as a likely bot") {
+			t.Errorf("%q: stderr does not say why: %q", args, stderr)
+		}
+	}
+	stdout, _, err := executeCommand("report", "bot-clicks", "--print", "exclusions")
+	if err != nil || stdout != "203.0.113.7\n2001:db8::9\n" {
+		t.Errorf("--print exclusions: %q, %v", stdout, err)
+	}
+}

@@ -35,7 +35,11 @@ final class BotClickAnswer
     public const int MAX_LIMIT = 500;
     /** Countries --targets names, at most. */
     public const int MAX_TARGETS = 100;
-    /** Excluded addresses the answer lists, at most; ip_list_total counts them all. */
+    /**
+     * Excluded addresses, placements and /24 wildcards the answer lists, at
+     * most, each; ip_list_total, placements_total and wildcards_total count
+     * them all.
+     */
     public const int MAX_IP_LIST = 5000;
 
     /**
@@ -266,9 +270,13 @@ final class BotClickAnswer
                 'platform' => $platform,
                 'ip_list_total' => $ipTotal,
                 'placements_total' => $placeTotal,
+                'wildcards_total' => $result['wildcards_total'],
                 'wildcards' => array_map(
-                    static fn (array $w): array => ['block' => $w['block'], 'addresses' => count($w['addresses'])],
-                    $result['wildcards']
+                    static fn (array $w): array => [
+                        'block' => (string) ResponseSanitizer::cleanVisitorString($w['block']),
+                        'addresses' => $w['addresses'],
+                    ],
+                    array_slice($result['wildcards'], 0, self::MAX_IP_LIST)
                 ),
             ] + $exclusions,
             'request' => [

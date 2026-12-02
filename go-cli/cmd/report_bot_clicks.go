@@ -86,6 +86,11 @@ var reportBotClicksCmd = &cobra.Command{
 				Message: fmt.Sprintf("the bot click report could not be read (%v)", err),
 				Hint:    "The server answered something other than a bot click report. Check it with `p202 system health`, or read the answer with --json."}
 		}
+		if print == "request" && answer.Summary.Likely == 0 {
+			// a request about no clicks would ask the platform to review nothing; stdout stays empty to paste from
+			fmt.Fprintln(cmd.ErrOrStderr(), "No click scored as a likely bot, so there is no review request to send.")
+			return nil
+		}
 		if print != "" {
 			// stdout stays the text alone, to paste; the notice goes beside it, under --json too.
 			if notice := botClickScopeNotice(answer); notice != "" {
