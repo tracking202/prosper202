@@ -205,6 +205,27 @@ final class PlatformClaimsIntegrationTest extends TestCase
         self::assertSame(30, $out['totals']['claimed_sources_conversions']);
     }
 
+    public function testAClaimOnASourceThatCountedNothingIsAnOverClaim(): void
+    {
+        // The source sold nothing in the window while the others sold 65.
+        self::q("INSERT INTO 202_ppc_networks SET user_id = " . self::USER . ", ppc_network_name = 'TikTok', ppc_network_time = 0");
+        $idle = (int) self::$db->insert_id;
+        try {
+            $out = (new PlatformClaimsController(self::$db, self::USER))->claims([
+                'time_from' => (string) (time() - 86400),
+                'claimed_conversions' => "$idle:50",
+            ]);
+        } finally {
+            self::q("DELETE FROM 202_ppc_networks WHERE ppc_network_id = $idle");
+        }
+        self::assertSame(0, $out['data'][0]['tracked_conversions']);
+        self::assertTrue($out['data'][0]['claim_above_sales']);
+        self::assertSame(0, $out['totals']['claimed_sources_conversions']);
+        self::assertSame(65, $out['totals']['other_conversions']);
+        self::assertNull($out['totals']['over_claim']);
+        self::assertSame('over', $out['totals']['verdict']);
+    }
+
     public function testTheSourceListOffersDeletedSourcesLast(): void
     {
         self::q("INSERT INTO 202_ppc_networks SET user_id = " . self::USER . ", ppc_network_name = 'Archived', ppc_network_time = 0, ppc_network_deleted = 1");
