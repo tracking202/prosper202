@@ -22,7 +22,9 @@ namespace Prosper202\Report\LateSales;
  * curve says almost nothing can be in yet is not a rate of thousands. With
  * no such rate the run's own is used only once a tenth of its clicks'
  * sales can be in (MIN_OWN_ARRIVED) and it is at most one sale per click;
- * otherwise the projection is not known, which is not 0 to come.
+ * otherwise the projection is not known, which is not 0 to come. A run of
+ * its own with no sale reads its rate as half a sale over what is in (the
+ * mean of Gamma(0.5, clicks arrived)), not as 0 with nothing to come.
  *
  * A click is one sale at most, so no day expects more than its clicks less
  * its sales, its range included.
@@ -77,16 +79,15 @@ final class Projector
             $scale = self::PRIOR_STRENGTH / $historyRate + $exposure;
             $rate = min(1.0, $shape / $scale);
             $known = true;
-        } elseif ($units <= 0.0 || ($historyRate === 0.0 && $seenAll === 0)) {
-            // Nothing to come, or a history that measured no sale and a run
-            // with none either.
+        } elseif ($units <= 0.0) {
             [$shape, $scale, $rate, $known] = [0.0, 0.0, 0.0, true];
         } else {
             $shape = $seenAll + 0.5;
             $scale = $exposure;
-            $rate = $seenAll / $exposure;
+            $rate = ($seenAll > 0 ? $seenAll : 0.5) / $exposure;
             $known = $exposure >= self::MIN_OWN_ARRIVED * $units && $rate <= 1.0;
         }
+        $leansOnHistory = $historyRate !== null && $historyRate > 0.0;
         if (!$known) {
             $out = array_map(static fn (): array => ['to_come' => 0.0, 'variance' => 0.0, 'low' => 0, 'high' => 0], $prepared);
 
@@ -118,10 +119,10 @@ final class Projector
 
         // The run's spread also covers not knowing the pooled rate itself:
         // unseen ~ Poisson(rate × clicks still to arrive), rate ~
-        // Gamma(shape, scale). A run with no sale of its own leans on the
-        // days' spread alone: a run barely begun would otherwise read as
-        // knowing nothing.
-        if ($seenAll > 0 && $rate > 0.0) {
+        // Gamma(shape, scale). A run with no sale of its own that leans on
+        // the history rate takes the days' spread alone: a run barely begun
+        // would otherwise read as knowing nothing.
+        if ($rate > 0.0 && ($seenAll > 0 || !$leansOnHistory)) {
             $p = $scale / ($scale + $stillToArrive);
             if ($p < 1.0) {
                 $variance = max($variance, min($shape * (1 - $p) / ($p * $p), $ceilingAll ** 2 / 4));

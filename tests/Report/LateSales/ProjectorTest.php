@@ -74,18 +74,24 @@ final class ProjectorTest extends TestCase
         self::assertSame($dayRanges, array_map(static fn (array $d): array => [$d['low'], $d['high']], $p['days']));
     }
 
-    public function testNoSalesAtAllProjectsNothing(): void
+    public function testNoSaleIsNotNothingToCome(): void
     {
-        // 530 clicks' worth of sales in and none came: a rate of 0.
+        // 530 clicks' worth of sales in and none came: the rate is under
+        // about half a sale over them, not 0, and some may still come.
         $p = Projector::project([
             ['units' => 500, 'arrived' => 0.9, 'seen' => 0],
             ['units' => 800, 'arrived' => 0.1, 'seen' => 0],
         ], 0.1, 0.9);
 
         self::assertTrue($p['known']);
-        self::assertSame(0.0, $p['rate']);
-        self::assertSame(0.0, $p['to_come']);
-        self::assertSame([0, 0], [$p['days'][1]['low'], $p['days'][1]['high']]);
+        self::assertEqualsWithDelta(0.5 / 530, $p['rate'], 1e-12);
+        self::assertGreaterThan(0.0, $p['to_come']);
+        self::assertLessThan(1.5, $p['to_come']);
+        self::assertGreaterThanOrEqual($p['days'][1]['low'], $p['days'][1]['high']);
+        // No clicks: nothing to come, and known.
+        $none = Projector::project([['units' => 0, 'arrived' => 1.0, 'seen' => 0]], 0.1, 0.9);
+        self::assertTrue($none['known']);
+        self::assertSame(0.0, $none['to_come']);
     }
 
     public function testWithNoHistoryRateATooYoungRunIsNotKnown(): void
@@ -146,8 +152,9 @@ final class ProjectorTest extends TestCase
         $days[0]['seen'] = 9;
         self::assertEqualsWithDelta(9 / (450 + 80), Projector::project($days, 0.1, 0.9)['rate'], 1e-12);
         self::assertEqualsWithDelta(12 / (6 + 530), Projector::project($days, 0.1, 0.9, 0.5)['rate'], 1e-12);
-        // A rate of 0 is no rate.
-        self::assertSame(0.0, Projector::project([['units' => 5, 'arrived' => 0.5, 'seen' => 0]], 0.1, 0.9, 0.0)['to_come']);
+        // A history rate of 0 is no history rate: the run's own is read.
+        $run = [['units' => 50, 'arrived' => 0.5, 'seen' => 0]];
+        self::assertSame(Projector::project($run, 0.1, 0.9), Projector::project($run, 0.1, 0.9, 0.0));
     }
 
     public function testAFallbackRateThatIsNoRateIsRefused(): void

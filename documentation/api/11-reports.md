@@ -325,7 +325,9 @@ How it is worked out:
   each row it adds to has `estimate_known: false`, its sales so far, and null
   for `sales_to_come`, `sales_expected`, `sales_low`, `sales_high`,
   `share_arrived`, `income_expected`, `cpa_expected` and `roi_expected`. It is
-  never a 0 that reads as final.
+  never a 0 that reads as final. Once enough is in, a run with no sale reads
+  its rate as half a sale over the clicks that are in, not as 0, so some
+  sales are still expected.
 - **After the horizon.** A sale later than `horizon` days is not expected by
   any day. The measured ones are counted in the curve's
   `sales_after_horizon`; if that is large, ask with a longer `horizon`.

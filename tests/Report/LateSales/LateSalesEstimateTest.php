@@ -260,9 +260,12 @@ final class LateSalesEstimateTest extends TestCase
         $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], ['5' => self::source(5, [], 0, 0, 0)], self::NOW, 30, 'days');
 
         self::assertNull($answer['days'][1]['cpa_seen']);
-        self::assertNull($answer['days'][1]['cpa_expected']);
-        self::assertSame(0.0, $answer['days'][1]['sales_to_come']);
-        self::assertSame(1.0, $answer['days'][1]['share_arrived']);
+        // No sale and no history is not nothing to come: the clicks that are
+        // in say the rate is under about half a sale over them.
+        self::assertTrue($answer['days'][1]['estimate_known']);
+        self::assertGreaterThan(0.0, $answer['days'][1]['sales_to_come']);
+        self::assertSame(0.0, $answer['days'][1]['share_arrived']);
+        self::assertNotNull($answer['days'][1]['cpa_expected']);
     }
 
     public function testASourceWithNoRecentSaleIsProjectedAtItsHistoryRate(): void
@@ -287,10 +290,12 @@ final class LateSalesEstimateTest extends TestCase
         self::assertEqualsWithDelta(7.5 * $row['totals']['sales_to_come'], $row['totals']['income_expected'] - $row['totals']['total_income'], 0.06);
         self::assertGreaterThan($row['totals']['roi_seen'], $row['totals']['roi_expected']);
 
-        // With no history at all there is no rate to stand in.
+        // With no history at all there is no rate to stand in: the run's own
+        // clicks that are in, with no sale, put it under half a sale over them.
         $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], ['4' => self::source(4, [], 0, 0, 0)], self::NOW, 30, 'days');
         self::assertNull($answer['sources'][0]['curve']['history_sales_per_click']);
-        self::assertSame(0.0, $answer['sources'][0]['totals']['sales_to_come']);
+        self::assertGreaterThan(0.0, $answer['sources'][0]['totals']['sales_to_come']);
+        self::assertLessThan(2.0, $answer['sources'][0]['totals']['sales_to_come']);
     }
 
     public function testAHistoryRateLeansOnTheAccountsByFewSales(): void

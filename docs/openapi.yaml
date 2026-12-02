@@ -4884,7 +4884,9 @@ paths:
         as final. With no history rate, a source's own rate is used only once
         a tenth of its clicks' sales can be in; before that its estimate is
         not known, and every row it adds to has `estimate_known` false and
-        null expected figures. A click is one sale at most, so no row expects
+        null expected figures; once known, a run with no sale reads its rate as
+        half a sale over the clicks that are in, not 0. A click is one sale
+        at most, so no row expects
         more sales than it has clicks. A day's range is the 10th to 90th
         percentile of a negative binomial; the totals add the sources' means
         and variances. Sales later than the horizon are not expected, and the
