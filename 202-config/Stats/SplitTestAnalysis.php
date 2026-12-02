@@ -22,6 +22,16 @@ namespace Prosper202\Stats;
  * the same way when each visitor's revenue is known (its sum and sum of
  * squares), and the days left read from the test's own recent traffic.
  *
+ * The app also holds back a call the checker would make. The checker reads
+ * one paste; the app reruns on every look, and a fixed-horizon call checked
+ * every day is made on luck in about a third of tests where the versions are
+ * the same. So a winner, a best control or a challenger beating the control
+ * is reported as running (with the call in `verdict.held`) until the
+ * versions have 30 conversions each between them, the test has run a week
+ * (when its days are known), and each version has the visitors to confirm
+ * the difference the call rests on (`plan.more_visitors_to_call`). The
+ * parity test compares the call before it is held.
+ *
  * A version is {name, visitors, conversions}: conversions count the visitors
  * who converted, so never more than the visitors. Rates are per visitor.
  * The first version is the control.
@@ -34,12 +44,36 @@ final class SplitTestAnalysis
     public const DEFAULT_MDE = 0.1;
     public const DEFAULT_DRAWS = 40000;
     public const MAX_VERSIONS = 10;
+    /** The smallest observed lift the plan sizes a test for. */
+    private const SEEN_FLOOR = 0.005;
+    /** The conversions per version the versions need between them, and the days a test runs, before a call. */
+    private const MIN_CONVERSIONS = 30;
+    private const MIN_DAYS = 7;
+    /**
+     * The power the visitors a call waits for are sized at. The checker's
+     * plan uses 80%; read every day, a hold at 80% still called a difference
+     * that is not there in 5 to 6% of tests over 90 days.
+     */
+    private const HOLD_POWER = 0.9;
+    /** The calls held back until the test has the numbers for them. */
+    private const HELD_CALLS = ['winner', 'control', 'beats_control'];
 
     /** Verdict kinds, in the order they are decided. */
     public const VERDICTS = ['srm', 'winner', 'control', 'flat', 'beats_control', 'running'];
 
     private function __construct()
     {
+    }
+
+    /**
+     * Whether the versions have fewer conversions between them than the
+     * floor a call waits for (30 for each version).
+     *
+     * @param list<int> $conversions one per tested version
+     */
+    public static function shortOfConversions(array $conversions): bool
+    {
+        return array_sum($conversions) < self::MIN_CONVERSIONS * count($conversions);
     }
 
     /**
@@ -148,7 +182,8 @@ final class SplitTestAnalysis
         $tail = (1 - $conf) / 2;
         for ($j = 0; $j < $k; $j++) {
             $V[$j]['p_best'] = $wins[$j] / $draws;
-            $V[$j]['exp_loss'] = $loss[$j] / $draws;
+            // With nothing converted there is no rate to measure a loss against.
+            $V[$j]['exp_loss'] = $totalC > 0 ? $loss[$j] / $draws : null;
             if ($j === 0) {
                 continue;
             }
@@ -261,7 +296,7 @@ final class SplitTestAnalysis
                 $seen = max($seen, $v['lift'] !== null ? abs($v['lift']) : 0.0);
             }
         }
-        $needSeen = $nFor(min(max($seen, 0.005), 1.0));
+        $needSeen = $nFor(min(max($seen, self::SEEN_FLOOR), 1.0));
         $lo = 0.001;
         $hi = 20.0;
         for ($i = 0; $i < 60; $i++) {
@@ -274,13 +309,56 @@ final class SplitTestAnalysis
         }
 
         $warnings = [];
-        if ($days !== null && $days < 7) {
+        if ($days !== null && $days < self::MIN_DAYS) {
             $warnings[] = 'short_run';
         }
         foreach ($V as $v) {
-            if ($v['c'] < 30) {
+            if ($v['c'] < self::MIN_CONVERSIONS) {
                 $warnings[] = 'few_conversions';
                 break;
+            }
+        }
+        $moreVisitors = (int) max(0, ceil(($needSeen - $visitorsEach) * $k));
+
+        // The visitors the call waits for: each comparison it rests on (the
+        // leader against the control, or the leading control against every
+        // challenger) confirmed at HOLD_POWER with the visitors each side
+        // really has, and the rest coming at the test's split. The checker's
+        // plan above assumes equal sides, so a small side was read as the
+        // average one; and it sizes a control without conversions at a lift
+        // of nothing, a wait that never ends.
+        $shares = $usable ? array_map(static fn (float $w): float => $w / $W, $wts) : array_map(static fn (array $v): float => $v['n'] / $totalN, $V);
+        $zHold = Distributions::inverseNormalCdf(self::HOLD_POWER);
+        $toCall = 0;
+        $liftToCall = null;
+        $never = false;
+        foreach ($best['i'] > 0 ? [$best['i']] : range(1, $k - 1) as $j) {
+            $m = self::visitorsToConfirm($V[0], $V[$j], $shares[0], $shares[$j], ($zA + $zHold) * ($zA + $zHold));
+            if ($m === null) {
+                $never = true;
+            } elseif ($m >= $toCall) {
+                $toCall = $m;
+                $liftToCall = $V[$j]['lift'] === null ? null : abs($V[$j]['lift']);
+            }
+        }
+
+        $held = null;
+        $heldBy = [];
+        if (in_array($kind, self::HELD_CALLS, true)) {
+            if ($days !== null && $days < self::MIN_DAYS) {
+                $heldBy[] = 'short_run';
+            }
+            // Conversions between them, so a version that converts poorly or
+            // not at all holds nothing the others can settle.
+            if (self::shortOfConversions(array_column($V, 'c'))) {
+                $heldBy[] = 'few_conversions';
+            }
+            if ($never || $toCall > 0) {
+                $heldBy[] = 'sample_size';
+            }
+            if ($heldBy !== []) {
+                $held = $kind;
+                $kind = 'running';
             }
         }
 
@@ -323,18 +401,23 @@ final class SplitTestAnalysis
             'plan' => [
                 'observed_lift' => $seen,
                 'visitors_needed_per_version' => $needSeen,
-                'more_visitors' => (int) max(0, ceil(($needSeen - $visitorsEach) * $k)),
+                'more_visitors' => $moreVisitors,
                 'more_days' => $daysLeft($needSeen),
                 'visitors_needed_per_version_for_mde' => $needMde,
                 'more_visitors_for_mde' => (int) max(0, ceil(($needMde - $visitorsEach) * $k)),
                 'more_days_for_mde' => $daysLeft($needMde),
                 'detectable_lift_now' => $hi,
+                'more_visitors_to_call' => $never ? null : $toCall,
+                'more_days_to_call' => $never || $perDay === null ? null : (int) ceil($toCall / $perDay),
+                'observed_lift_to_call' => $never ? null : $liftToCall,
                 'days_run' => $days,
                 'visitors_per_day' => $perDay,
             ],
             'verdict' => [
                 'kind' => $kind,
                 'best' => $best['name'],
+                'held' => $held,
+                'held_by' => $heldBy,
                 'summary' => '',
             ],
             'settings' => ['confidence' => $conf, 'mde' => $mde, 'draws' => $draws],
@@ -347,6 +430,206 @@ final class SplitTestAnalysis
         $out['verdict']['summary'] = self::summary($out);
 
         return $out;
+    }
+
+    /**
+     * The analysis as a role that may not see a campaign's figures reads it
+     * (CampaignFigures::SPLIT_TEST): no visitors, conversions or revenue, and
+     * nothing they can be worked back from. The statistics that are a count
+     * in another form (z, the p-values, chi-square, standard errors, the
+     * lift detectable now) are left out; rates keep the two decimals of a
+     * percent the reports show, chances and lifts whole percents (a chance
+     * never rounded up to a certainty), losses and revenue per visitor
+     * two significant figures, and days one. What is left says how sure the
+     * test is, which tells its size only roughly. Whether a version is short
+     * of conversions is not said either: it is a visitor count's question.
+     *
+     * Until the versions have the conversions a call waits for between them
+     * (shortOfConversions()), a rate or a chance of a test that small pins
+     * its counts closely (two conversions at 0.67% are 300 visitors), so
+     * nothing read from the counts is kept: no rate, lift, chance, loss,
+     * days, revenue per visitor or leader, and the verdict is running (or
+     * srm) with a sentence that says only that it is too early.
+     *
+     * @param array<string, mixed> $a analyze()'s answer
+     * @return array<string, mixed>
+     */
+    public static function masked(array $a): array
+    {
+        if (isset($a['problems'])) {
+            return $a;
+        }
+        $short = self::shortOfConversions(
+            array_map(static fn (array $v): int => (int) $v['conversions'], $a['versions'])
+        );
+        // A chance short of certain is never rounded up to it.
+        $chance = static fn (?float $x): ?float => $x === null ? null : ($x < 1 ? min(0.99, round($x, 2)) : 1.0);
+        $places = static fn (?float $x, int $p): ?float => $x === null ? null : round($x, $p);
+        $figures = static function (?float $x, int $sig): ?float {
+            if ($x === null || $x == 0.0) {
+                return $x;
+            }
+
+            return round($x, $sig - 1 - (int) floor(log10(abs($x))));
+        };
+        $days = static fn (?int $d): ?int => $d === null ? null : (int) $figures((float) $d, 1);
+        foreach ($a['versions'] as &$v) {
+            $v['visitors'] = null;
+            $v['conversions'] = null;
+            $v['expected_visitors'] = null;
+            $v['conversion_rate'] = $places($v['conversion_rate'], 4);
+            $v['chance_best'] = $chance($v['chance_best']);
+            $v['expected_loss'] = $figures($v['expected_loss'], 2);
+            if (!$v['control']) {
+                foreach (['lift', 'lift_low', 'lift_high', 'lift_median'] as $key) {
+                    $v[$key] = $places($v[$key], 2);
+                }
+                $v['chance_beats_control'] = $chance($v['chance_beats_control']);
+                $v['chance_within_mde'] = $chance($v['chance_within_mde']);
+                $v['z'] = null;
+                $v['p_value'] = null;
+                $v['p_value_holm'] = null;
+            }
+        }
+        unset($v);
+        $a['sample_ratio']['chi_square'] = null;
+        $a['sample_ratio']['p_value'] = $figures($a['sample_ratio']['p_value'], 2);
+        foreach (['visitors_needed_per_version', 'more_visitors', 'visitors_needed_per_version_for_mde', 'more_visitors_for_mde',
+            'more_visitors_to_call', 'visitors_per_day', 'detectable_lift_now'] as $key) {
+            $a['plan'][$key] = null;
+        }
+        foreach (['more_days', 'more_days_for_mde', 'more_days_to_call'] as $key) {
+            $a['plan'][$key] = $days($a['plan'][$key]);
+        }
+        $a['plan']['observed_lift'] = $places($a['plan']['observed_lift'], 2);
+        $a['plan']['observed_lift_to_call'] = $places($a['plan']['observed_lift_to_call'], 2);
+        if (isset($a['revenue_per_visitor'])) {
+            foreach ($a['revenue_per_visitor']['versions'] as &$r) {
+                $r['revenue'] = null;
+                $r['revenue_per_visitor'] = $figures($r['revenue_per_visitor'], 2);
+                $r['standard_error'] = null;
+                $r['chance_best'] = $chance($r['chance_best']);
+                $r['expected_loss_per_visitor'] = $figures($r['expected_loss_per_visitor'], 2);
+                if (isset($r['chance_beats_control'])) {
+                    $r['chance_beats_control'] = $chance($r['chance_beats_control']);
+                }
+            }
+            unset($r);
+            $a['revenue_per_visitor']['chance_best'] = $chance($a['revenue_per_visitor']['chance_best']);
+        }
+        $a['warnings'] = array_values(array_diff($a['warnings'], ['few_conversions']));
+        $heldBy = $a['verdict']['held_by'];
+        if (in_array('few_conversions', $heldBy, true)) {
+            $heldBy = array_values(array_unique([...array_diff($heldBy, ['few_conversions']), 'sample_size']));
+            // No wait left in visitors would say the conversions are what it waits for.
+            if ($a['plan']['more_days_to_call'] === 0) {
+                $a['plan']['more_days_to_call'] = null;
+            }
+        }
+        $a['verdict']['held_by'] = $heldBy;
+        if ($short) {
+            return self::tooEarly($a);
+        }
+        $a['verdict']['summary'] = self::summary($a);
+
+        return $a;
+    }
+
+    /**
+     * masked()'s answer for a test short of the conversions a call waits
+     * for: every figure read from the counts null, no leader, and a verdict
+     * that is running unless the traffic split unevenly.
+     *
+     * @param array<string, mixed> $a
+     * @return array<string, mixed>
+     */
+    private static function tooEarly(array $a): array
+    {
+        foreach ($a['versions'] as &$v) {
+            foreach (['conversion_rate', 'chance_best', 'expected_loss'] as $key) {
+                $v[$key] = null;
+            }
+            if (!$v['control']) {
+                foreach (['lift', 'lift_low', 'lift_high', 'lift_median'] as $key) {
+                    $v[$key] = null;
+                }
+                foreach (['chance_beats_control', 'chance_within_mde'] as $key) {
+                    $v[$key] = null;
+                }
+            }
+        }
+        unset($v);
+        $a['sample_ratio']['p_value'] = null;
+        $a['sample_ratio']['furthest_off'] = null;
+        $plan = ['observed_lift', 'observed_lift_to_call', 'more_days', 'more_days_for_mde', 'more_days_to_call'];
+        foreach ($plan as $key) {
+            $a['plan'][$key] = null;
+        }
+        unset($a['revenue_per_visitor']);
+        $srm = $a['verdict']['kind'] === 'srm';
+        $shortRun = $a['plan']['days_run'] !== null && $a['plan']['days_run'] < self::MIN_DAYS;
+        $a['verdict'] = [
+            'kind' => $srm ? 'srm' : 'running',
+            'best' => null,
+            'held' => null,
+            'held_by' => $srm ? [] : [...($shortRun ? ['short_run'] : []), 'sample_size'],
+            'summary' => $srm
+                ? 'The traffic did not split as the test\'s weights say, so these results cannot be trusted: '
+                    . 'find what sends visitors unevenly before reading them.'
+                : 'Too early to call: the test needs more visitors before it can say which version converts best.'
+                    . ($shortRun ? ' It also calls nothing before it has run a week.' : ''),
+        ];
+
+        return $a;
+    }
+
+    /**
+     * How many more of the test's visitors, coming at its split, until the
+     * difference between the control and version $v is one a two-sided test
+     * finds at the hold's power with the visitors each side then has:
+     * zz * (p1(1-p1)/n1 + p2(1-p2)/n2) <= (p2 - p1)^2. Rates are taken with
+     * one conversion and one non-conversion added, so a side that has not
+     * converted still varies. Null when the two convert at the same rate:
+     * no number of visitors confirms a difference that is not there (nor one
+     * so small that it would take more than a trillion).
+     *
+     * @param array<string, mixed> $ctrl
+     * @param array<string, mixed> $v
+     */
+    private static function visitorsToConfirm(array $ctrl, array $v, float $ctrlShare, float $share, float $zz): ?int
+    {
+        if ($ctrl['c'] * $v['n'] === $v['c'] * $ctrl['n']) {
+            return null;
+        }
+        $p1 = ($ctrl['c'] + 1) / ($ctrl['n'] + 2);
+        $p2 = ($v['c'] + 1) / ($v['n'] + 2);
+        $gap = ($p2 - $p1) * ($p2 - $p1);
+        if ($gap <= 0.0) {
+            return null;
+        }
+        $short = static fn (float $more): bool => $zz * ($p1 * (1 - $p1) / ($ctrl['n'] + $more * $ctrlShare)
+            + $p2 * (1 - $p2) / ($v['n'] + $more * $share)) > $gap;
+        if (!$short(0.0)) {
+            return 0;
+        }
+        $hi = 1.0;
+        while ($short($hi)) {
+            $hi *= 2;
+            if ($hi > 1e12) {
+                return null;
+            }
+        }
+        $lo = $hi / 2;
+        while ($hi - $lo > 1) {
+            $mid = floor(($lo + $hi) / 2);
+            if ($short($mid)) {
+                $lo = $mid;
+            } else {
+                $hi = $mid;
+            }
+        }
+
+        return (int) $hi;
     }
 
     /**
@@ -449,33 +732,72 @@ final class SplitTestAnalysis
         $best = $by[$a['verdict']['best']];
         $plan = $a['plan'];
         // The sentence names no count of visitors: a role that may not see a
-        // test's figures still reads it (CampaignFigures::SPLIT_TEST).
-        $seen = array_sum(array_column($a['versions'], 'visitors'));
+        // test's figures still reads it (CampaignFigures::SPLIT_TEST, masked()).
+        $seen = array_sum(array_map(static fn (array $v): int => (int) ($v['visitors'] ?? 0), $a['versions']));
         $more = static function () use ($plan, $seen): string {
-            if ($plan['more_visitors'] === 0) {
+            // No wait is promised for a difference that is not there, or one
+            // under the floor the checker's plan is sized at.
+            $wait = $plan['more_visitors_to_call'];
+            $days = $plan['more_days_to_call'];
+            $lift = $plan['observed_lift_to_call'];
+            if ($lift !== null && $lift < self::SEEN_FLOOR) {
                 return '';
             }
-            $text = $plan['more_days'] !== null
-                ? ' About ' . ($plan['more_days'] === 1 ? '1 more day' : number_format($plan['more_days']) . ' more days') . ' at the current traffic'
-                : ' About ' . rtrim(rtrim(number_format(($seen + $plan['more_visitors']) / $seen, 1), '0'), '.') . ' times the visitors so far';
+            if ($days !== null && $days > 0) {
+                $text = ' About ' . ($days === 1 ? '1 more day' : number_format($days) . ' more days') . ' at the current traffic';
+            } elseif ($days === null && $wait !== null && $wait > 0 && $seen > 0) {
+                $text = ' About ' . rtrim(rtrim(number_format(($seen + $wait) / $seen, 1), '0'), '.') . ' times the visitors so far';
+            } else {
+                return '';
+            }
 
-            return $text . ' would confirm the ' . rtrim(rtrim(number_format($plan['observed_lift'] * 100, 1), '0'), '.') . '% difference it shows now, if it is real.';
+            return $text . ' would confirm the ' . ($lift === null ? '' : rtrim(rtrim(number_format($lift * 100, 1), '0'), '.') . '% ')
+                . 'difference it shows now, if it is real.';
         };
+        // Why the call the numbers lean to waits: a test read every day
+        // before it has these calls a winner on luck.
+        $waits = static function () use ($a, $more): string {
+            $parts = [];
+            $heldBy = $a['verdict']['held_by'];
+            if (in_array('few_conversions', $heldBy, true)) {
+                $parts[] = 'the versions have ' . (self::MIN_CONVERSIONS * count($a['versions'])) . ' conversions between them';
+            }
+            if (in_array('short_run', $heldBy, true)) {
+                $parts[] = 'the test has run a week';
+            }
+            $confirm = in_array('sample_size', $heldBy, true) ? $more() : '';
+            if (in_array('sample_size', $heldBy, true) && $confirm === '') {
+                $parts[] = 'it has the visitors to confirm the difference';
+            }
+            $last = array_pop($parts);
+            $list = $parts === [] ? $last : implode(', ', $parts) . ' and ' . $last;
+
+            return ($last === null ? '' : ' It calls a result once ' . $list . '.') . $confirm;
+        };
+        // A version leads only when it converts at a higher rate than every other.
+        $leads = true;
+        foreach ($a['versions'] as $v) {
+            if ($v['name'] !== $best['name'] && $v['conversion_rate'] >= $best['conversion_rate']) {
+                $leads = false;
+            }
+        }
 
         return match ($a['verdict']['kind']) {
             'srm' => 'The traffic did not split as the test\'s weights say (' . $a['sample_ratio']['furthest_off']
                 . ' is furthest off, p = ' . sprintf('%.2g', $a['sample_ratio']['p_value'])
                 . '), so these results cannot be trusted: find what sends visitors unevenly before reading them.',
-            'winner' => $best['name'] . ' wins: ' . $aPct($best['chance_best']) . ' chance it converts best, and at least '
-                . $pct($best['lift_low']) . ' better than ' . $control . '.',
+            'winner' => $best['name'] . ' wins: ' . $aPct($best['chance_best']) . ' chance it converts best, and '
+                . ($best['lift'] !== null ? 'at least ' . $pct($best['lift_low']) . ' better than ' . $control : $control . ' has not converted') . '.',
             'control' => $control . ' (the control) is best: ' . $aPct($best['chance_best'])
                 . ' chance it converts best, and no challenger is likely to beat it.',
             'flat' => 'No version is more than ' . $pct($a['settings']['mde']) . ' apart from ' . $control
                 . ': pick whichever is easier to keep.',
             'beats_control' => $best['name'] . ' beats ' . $control . ' (' . $aPct($best['chance_beats_control'])
                 . ' chance), but it is not yet clear which challenger is best.' . $more(),
-            default => 'Too early to call: ' . $best['name'] . ' leads with ' . $aPct($best['chance_best'])
-                . ' chance of being best.' . $more(),
+            default => 'Too early to call: ' . ($leads
+                ? $best['name'] . ' leads with ' . $aPct($best['chance_best']) . ' chance of being best.'
+                : 'no version converts better than the others yet.')
+                . ($a['verdict']['held'] !== null ? $waits() : $more()),
         };
     }
 }

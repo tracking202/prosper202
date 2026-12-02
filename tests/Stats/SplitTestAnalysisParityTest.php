@@ -85,7 +85,10 @@ final class SplitTestAnalysisParityTest extends TestCase
                 continue;
             }
             self::assertArrayNotHasKey('problems', $ours, "case $i");
-            self::assertSame($checker[$i]['verdict'], array_intersect_key($ours['verdict'], ['kind' => 1, 'best' => 1]), "case $i: the verdict");
+            // The app holds some calls back until the test has the numbers for
+            // them; the call it holds is the checker's.
+            $call = ['kind' => $ours['verdict']['held'] ?? $ours['verdict']['kind'], 'best' => $ours['verdict']['best']];
+            self::assertSame($checker[$i]['verdict'], $call, "case $i: the verdict");
             self::assertSame($checker[$i]['warnings'], $ours['warnings'], "case $i: the warnings");
             self::assertSame($checker[$i]['sample_ratio']['mismatch'], $ours['sample_ratio']['mismatch'], "case $i");
             self::assertSame($checker[$i]['sample_ratio']['furthest_off'], $ours['sample_ratio']['furthest_off'], "case $i");

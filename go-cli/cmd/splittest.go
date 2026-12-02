@@ -183,7 +183,7 @@ func rotatorTestNotFound(err error, id, rule, command string) error {
 	}
 	switch msg := strings.ToLower(apiErr.Message); {
 	case strings.Contains(msg, "destination"):
-		return withHint(err, "Give the rule a second destination with a weight (`p202 rotator rule-update`) to split-test it.")
+		return withHint(err, "Give the rule a second destination with a weight (`p202 rotator rule-update %s %s`) to split-test it.", id, rule)
 	case strings.Contains(msg, "rule not found"):
 		return withHint(err, "No rule %s on rotator %s of this account; `p202 rotator get %s` lists its rules.", rule, id, id)
 	}
