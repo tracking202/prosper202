@@ -8,6 +8,7 @@ use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Database\Connection;
@@ -59,20 +60,43 @@ final class SplitTestsController
 
     /**
      * The answer as a role reads it: one without campaign data
-     * ($figures false) gets the analysis SplitTestAnalysis::masked() leaves,
-     * and the route then nulls the counts (CampaignFigures::SPLIT_TEST). The
-     * Setup page asks this too.
+     * ($figures false) gets the analysis SplitTestAnalysis::masked() leaves
+     * (nothing read from the counts while the test is short of the
+     * conversions a call waits for), with the counts nulled
+     * (CampaignFigures::SPLIT_TEST). The Setup page asks this too.
      *
      * @param array{data: array<string, mixed>} $answer
      * @return array{data: array<string, mixed>}
      */
     public static function asSeenBy(array $answer, bool $figures): array
     {
-        if (!$figures && is_array($answer['data']['analysis'] ?? null)) {
+        if ($figures) {
+            return $answer;
+        }
+        if (is_array($answer['data']['analysis'] ?? null)) {
             $answer['data']['analysis'] = SplitTestAnalysis::masked($answer['data']['analysis']);
         }
+        /** @var array{data: array<string, mixed>} */
+        return CampaignFigures::mask($answer, CampaignFigures::SPLIT_TEST);
+    }
 
-        return $answer;
+    /**
+     * The conversion rate a listed version shows: from its counts, else
+     * (a role without campaign data) the analysis's, which is rounded, and
+     * null until the test has the conversions a call waits for; null for a
+     * version with no visitors or none in the analysis.
+     *
+     * @param array<string, mixed> $version an entry of the answer's versions
+     * @param array<string, mixed>|null $analysed its entry in analysis.versions
+     */
+    public static function shownRate(array $version, ?array $analysed): ?float
+    {
+        if (is_int($version['visitors'] ?? null) && is_int($version['conversions'] ?? null)) {
+            return $version['visitors'] > 0 ? $version['conversions'] / $version['visitors'] : null;
+        }
+        $rate = $analysed['conversion_rate'] ?? null;
+
+        return is_int($rate) || is_float($rate) ? (float) $rate : null;
     }
 
     /**

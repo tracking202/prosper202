@@ -111,7 +111,13 @@ be worked back from are left out too (z, the p-values, the chi-square, the
 lift detectable now, the revenue's standard error), and the rest are
 rounded: rates to two decimals of a percent, chances and lifts to whole
 percents, losses to two significant figures and days to one. The sentence
-then says the test waits for visitors rather than for conversions.
+then says the test waits for visitors rather than for conversions. Until the
+variants have 30 conversions each between them, a rate or a chance says a
+small test's counts too closely (two conversions at 0.67% are 300 visitors),
+so that user sees no rate, lift, chance, expected loss, days left or leader
+at all: the verdict is `running` (or `srm`) with a sentence that says only
+that it is too early, and Setup › Landing Pages shows a dash in those
+columns. From the floor on, the rounded figures appear.
 
 The numbers are the same, to 1e-9, as the split test checker's
 (`tests/Stats/SplitTestAnalysisParityTest.php` runs both), and so is the call

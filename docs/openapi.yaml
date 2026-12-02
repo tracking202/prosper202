@@ -20854,7 +20854,14 @@ components:
         the counts are null, as are z, the p-values, chi_square,
         detectable_lift_now and standard_error, and the rest is rounded:
         rates to 0.0001, chances and lifts to 0.01, losses and revenue per
-        visitor to two significant figures, days to one.
+        visitor to two significant figures, days to one. Until the
+        versions have 30 conversions each between them, that role gets
+        nothing read from the counts: conversion_rate, chance_best,
+        expected_loss, the lifts, the chances against the control,
+        sample_ratio.p_value and furthest_off, observed_lift and the days
+        left are null, revenue_per_visitor is absent, verdict.best and
+        verdict.held are null, and the verdict is running (or srm) with a
+        summary that says only that it is too early.
       properties:
         test:
           type: object
@@ -20899,8 +20906,8 @@ components:
                   control: {type: boolean}
                   visitors: {type: integer, nullable: true}
                   conversions: {type: integer, nullable: true}
-                  conversion_rate: {type: number}
-                  chance_best: {type: number, description: The chance this version really converts best}
+                  conversion_rate: {type: number, nullable: true}
+                  chance_best: {type: number, nullable: true, description: The chance this version really converts best}
                   expected_loss:
                     type: number
                     nullable: true
@@ -20912,11 +20919,11 @@ components:
                   expected_visitors: {type: number, nullable: true}
                   split_share: {type: number}
                   lift: {type: number, nullable: true, description: "Relative to the control; null when the control has no conversions"}
-                  lift_low: {type: number}
-                  lift_high: {type: number}
-                  lift_median: {type: number}
-                  chance_beats_control: {type: number}
-                  chance_within_mde: {type: number}
+                  lift_low: {type: number, nullable: true}
+                  lift_high: {type: number, nullable: true}
+                  lift_median: {type: number, nullable: true}
+                  chance_beats_control: {type: number, nullable: true}
+                  chance_within_mde: {type: number, nullable: true}
                   z: {type: number, nullable: true}
                   p_value: {type: number, nullable: true}
                   p_value_holm: {type: number, nullable: true}
@@ -20924,14 +20931,14 @@ components:
               type: object
               properties:
                 chi_square: {type: number, nullable: true}
-                p_value: {type: number}
+                p_value: {type: number, nullable: true}
                 mismatch: {type: boolean, description: "p below 0.001 with more than 200 visitors: the traffic did not split as the weights say"}
                 weights: {type: string, enum: [test, equal]}
-                furthest_off: {type: string}
+                furthest_off: {type: string, nullable: true}
             plan:
               type: object
               properties:
-                observed_lift: {type: number}
+                observed_lift: {type: number, nullable: true}
                 visitors_needed_per_version: {type: integer, nullable: true}
                 more_visitors: {type: integer, nullable: true}
                 more_days: {type: integer, nullable: true}
@@ -20956,7 +20963,7 @@ components:
               type: object
               properties:
                 kind: {type: string, enum: [srm, winner, control, flat, beats_control, running]}
-                best: {type: string}
+                best: {type: string, nullable: true, description: Null only for a role without campaign data while the test is short of the floor}
                 held:
                   type: string
                   nullable: true
@@ -20977,7 +20984,11 @@ components:
                 summary: {type: string, description: One plain sentence that says what the numbers say and what to do}
             revenue_per_visitor:
               type: object
-              description: Present when some version earned; each version's revenue per visitor compared the same way
+              description: >-
+                Present when some version earned (and, for a role without
+                campaign data, once the versions have 30 conversions each
+                between them); each version's revenue per visitor compared
+                the same way
               properties:
                 best: {type: string}
                 chance_best: {type: number}

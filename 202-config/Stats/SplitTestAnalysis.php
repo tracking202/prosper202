@@ -66,6 +66,17 @@ final class SplitTestAnalysis
     }
 
     /**
+     * Whether the versions have fewer conversions between them than the
+     * floor a call waits for (30 for each version).
+     *
+     * @param list<int> $conversions one per tested version
+     */
+    public static function shortOfConversions(array $conversions): bool
+    {
+        return array_sum($conversions) < self::MIN_CONVERSIONS * count($conversions);
+    }
+
+    /**
      * @param list<Version> $versions the control first
      * @param array{confidence?: float, mde?: float, draws?: int, weights?: list<int|float>|null, days?: float|null, visitors_per_day?: float|null} $options
      *   confidence: how sure a verdict must be (0.95); mde: the smallest
@@ -339,7 +350,7 @@ final class SplitTestAnalysis
             }
             // Conversions between them, so a version that converts poorly or
             // not at all holds nothing the others can settle.
-            if ($totalC < self::MIN_CONVERSIONS * $k) {
+            if (self::shortOfConversions(array_column($V, 'c'))) {
                 $heldBy[] = 'few_conversions';
             }
             if ($never || $toCall > 0) {
@@ -433,6 +444,13 @@ final class SplitTestAnalysis
      * test is, which tells its size only roughly. Whether a version is short
      * of conversions is not said either: it is a visitor count's question.
      *
+     * Until the versions have the conversions a call waits for between them
+     * (shortOfConversions()), a rate or a chance of a test that small pins
+     * its counts closely (two conversions at 0.67% are 300 visitors), so
+     * nothing read from the counts is kept: no rate, lift, chance, loss,
+     * days, revenue per visitor or leader, and the verdict is running (or
+     * srm) with a sentence that says only that it is too early.
+     *
      * @param array<string, mixed> $a analyze()'s answer
      * @return array<string, mixed>
      */
@@ -441,6 +459,9 @@ final class SplitTestAnalysis
         if (isset($a['problems'])) {
             return $a;
         }
+        $short = self::shortOfConversions(
+            array_map(static fn (array $v): int => (int) $v['conversions'], $a['versions'])
+        );
         // A chance short of certain is never rounded up to it.
         $chance = static fn (?float $x): ?float => $x === null ? null : ($x < 1 ? min(0.99, round($x, 2)) : 1.0);
         $places = static fn (?float $x, int $p): ?float => $x === null ? null : round($x, $p);
@@ -506,7 +527,58 @@ final class SplitTestAnalysis
             }
         }
         $a['verdict']['held_by'] = $heldBy;
+        if ($short) {
+            return self::tooEarly($a);
+        }
         $a['verdict']['summary'] = self::summary($a);
+
+        return $a;
+    }
+
+    /**
+     * masked()'s answer for a test short of the conversions a call waits
+     * for: every figure read from the counts null, no leader, and a verdict
+     * that is running unless the traffic split unevenly.
+     *
+     * @param array<string, mixed> $a
+     * @return array<string, mixed>
+     */
+    private static function tooEarly(array $a): array
+    {
+        foreach ($a['versions'] as &$v) {
+            foreach (['conversion_rate', 'chance_best', 'expected_loss'] as $key) {
+                $v[$key] = null;
+            }
+            if (!$v['control']) {
+                foreach (['lift', 'lift_low', 'lift_high', 'lift_median'] as $key) {
+                    $v[$key] = null;
+                }
+                foreach (['chance_beats_control', 'chance_within_mde'] as $key) {
+                    $v[$key] = null;
+                }
+            }
+        }
+        unset($v);
+        $a['sample_ratio']['p_value'] = null;
+        $a['sample_ratio']['furthest_off'] = null;
+        $plan = ['observed_lift', 'observed_lift_to_call', 'more_days', 'more_days_for_mde', 'more_days_to_call'];
+        foreach ($plan as $key) {
+            $a['plan'][$key] = null;
+        }
+        unset($a['revenue_per_visitor']);
+        $srm = $a['verdict']['kind'] === 'srm';
+        $shortRun = $a['plan']['days_run'] !== null && $a['plan']['days_run'] < self::MIN_DAYS;
+        $a['verdict'] = [
+            'kind' => $srm ? 'srm' : 'running',
+            'best' => null,
+            'held' => null,
+            'held_by' => $srm ? [] : [...($shortRun ? ['short_run'] : []), 'sample_size'],
+            'summary' => $srm
+                ? 'The traffic did not split as the test\'s weights say, so these results cannot be trusted: '
+                    . 'find what sends visitors unevenly before reading them.'
+                : 'Too early to call: the test needs more visitors before it can say which version converts best.'
+                    . ($shortRun ? ' It also calls nothing before it has run a week.' : ''),
+        ];
 
         return $a;
     }

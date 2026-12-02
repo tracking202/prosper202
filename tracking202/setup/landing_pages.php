@@ -703,8 +703,8 @@ if ($error) {
 								foreach ($splitAnalysis['versions'] ?? [] as $splitVersion) {
 									$splitRows[$splitVersion['name']] = $splitVersion;
 								}
-								$splitCount = static fn (int $n): string => $splitFigures ? number_format($n) : '?';
-								$splitPct = static fn (float $x, int $places = 1): string => number_format($x * 100, $places) . '%';
+								$splitCount = static fn (?int $n): string => $n === null ? '?' : number_format($n);
+								$splitPct = static fn (?float $x, int $p = 1): string => $x === null ? '–' : number_format($x * 100, $p) . '%';
 							?>
 								<h3 class="h6 mt-4 mb-2" id="split-results">Results so far</h3>
 								<?php if ($splitAnalysis !== null) { ?>
@@ -724,15 +724,15 @@ if ($error) {
 													<td class="num"><?php echo (int) $splitVersion['weight']; ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
-													<td class="num"><?php echo $splitVersion['visitors'] > 0 ? $splitPct($splitVersion['conversions'] / $splitVersion['visitors'], 2) : '–'; ?></td>
-													<td class="num"><?php echo $splitRow === null ? '–' : ($splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'])); ?></td>
-													<td class="num"><?php echo $splitRow !== null && $splitRow['expected_loss'] !== null ? $splitPct($splitRow['expected_loss'], 3) : '–'; ?></td>
+													<td class="num"><?php echo $splitPct(\Api\V3\Controllers\SplitTestsController::shownRate($splitVersion, $splitRow), 2); ?></td>
+													<td class="num"><?php echo ($splitRow['chance_best'] ?? null) !== null && $splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'] ?? null); ?></td>
+													<td class="num"><?php echo $splitPct($splitRow['expected_loss'] ?? null, 3); ?></td>
 												</tr>
 											<?php } ?>
 										</tbody>
 									</table>
 								</div>
-								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.</div>
+								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
 							<?php } ?>
 						</div>
 					</details>

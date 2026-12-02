@@ -15,6 +15,8 @@ use Prosper202\Stats\SplitTestAnalysis;
  * or conversions, and with nothing such a count can be worked back from: the
  * figures that are a count in another form are left out, and the rest are
  * rounded to what the role needs to read the test (SplitTestAnalysis::masked()).
+ * Until the versions have 30 conversions each between them, nothing read
+ * from the counts is left at all.
  */
 final class SplitTestFiguresAreMaskedTest extends TestCase
 {
@@ -126,9 +128,8 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
      * count; from the masked one the figures they need are gone, a rate is no
      * longer the exact fraction, and for a test of some size the chance that
      * stands in for the statistic leaves a range wider than 5% either side.
-     * (The rates and chances left say a small test's size more closely: two
-     * conversions at 0.67% are about 300 visitors, as the rate alone says in
-     * the reports the role reads.)
+     * A test short of the floor keeps no rate or chance at all
+     * (testBelowTheFloorNothingReadFromTheCountsIsLeft).
      */
     public function testNoCountCanBeWorkedBackFromWhatIsLeft(): void
     {
@@ -137,7 +138,12 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
 
             return $pooled * (1 - $pooled) * (1 / $shareA + 1 / (1 - $shareA)) * $z * $z / (($rateB - $rateA) * ($rateB - $rateA));
         };
+        $read = 0;
         foreach (self::analyses() as $i => $full) {
+            if (SplitTestAnalysis::shortOfConversions(array_column($full['versions'], 'conversions'))) {
+                continue;
+            }
+            $read++;
             $masked = self::asTheRoleReadsIt($full)['data']['analysis'];
             [$a, $b] = $full['versions'];
             $total = $a['visitors'] + $b['visitors'];
@@ -156,6 +162,7 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
                 self::assertLessThan(10001, self::denominator($v['conversion_rate']), "case $i: the rate is no exact fraction of the count");
             }
         }
+        self::assertSame(3, $read, 'the tests at or above the floor are read');
 
         $full = self::equalTest();
         $masked = self::asTheRoleReadsIt($full)['data']['analysis'];
@@ -179,22 +186,161 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
 
     public function testTheMaskedSentenceSaysNothingOfConversionsShort(): void
     {
-        $held = SplitTestAnalysis::analyze([
+        // At the floor between them, with one version short of 30 of its own.
+        $uneven = SplitTestAnalysis::analyze([
             ['name' => 'A', 'visitors' => 2000, 'conversions' => 25],
-            ['name' => 'B', 'visitors' => 2000, 'conversions' => 31],
+            ['name' => 'B', 'visitors' => 2000, 'conversions' => 40],
         ], ['days' => 10]);
-        $heldMasked = SplitTestAnalysis::masked(SplitTestAnalysis::analyze([
+        $below = SplitTestAnalysis::analyze([
             ['name' => 'A', 'visitors' => 1000, 'conversions' => 0],
             ['name' => 'B', 'visitors' => 1000, 'conversions' => 25],
-        ], ['days' => 10]));
-        self::assertContains('few_conversions', $held['warnings']);
-        foreach ([SplitTestAnalysis::masked($held), $heldMasked] as $masked) {
+        ], ['days' => 10]);
+        self::assertContains('few_conversions', $uneven['warnings']);
+        self::assertContains('few_conversions', $below['verdict']['held_by']);
+        foreach ([SplitTestAnalysis::masked($uneven), SplitTestAnalysis::masked($below)] as $masked) {
             self::assertNotContains('few_conversions', $masked['warnings']);
             self::assertNotContains('few_conversions', $masked['verdict']['held_by']);
             self::assertStringNotContainsString('conversions', $masked['verdict']['summary']);
         }
-        self::assertSame('winner', $heldMasked['verdict']['held']);
-        self::assertSame(['sample_size'], $heldMasked['verdict']['held_by']);
+        $masked = SplitTestAnalysis::masked($below);
+        self::assertNull($masked['verdict']['held'], 'the call the numbers lean to names the leader');
+        self::assertSame(['sample_size'], $masked['verdict']['held_by']);
+    }
+
+    /**
+     * Short of the floor (30 conversions for each version, between them), a
+     * rate or a chance pins a small test's counts (two conversions at 0.67%
+     * are 300 visitors), so the role reads nothing taken from the counts:
+     * no number but the settings and the weights' shares, no leader, and an
+     * answer that is the same for any counts short of the floor and any
+     * setting a search could sweep.
+     */
+    public function testBelowTheFloorNothingReadFromTheCountsIsLeft(): void
+    {
+        $small = static fn (array $options = []): array => SplitTestAnalysis::analyze([
+            ['name' => 'A', 'visitors' => 300, 'conversions' => 2],
+            ['name' => 'B', 'visitors' => 310, 'conversions' => 9],
+        ], ['days' => 9, ...$options]);
+        $full = $small();
+        self::assertSame('B', $full['verdict']['best']);
+        self::assertNotNull($full['versions'][1]['conversion_rate']);
+        $masked = self::asTheRoleReadsIt($full)['data']['analysis'];
+
+        $numbers = [];
+        $walk = static function (array $node, string $path) use (&$walk, &$numbers): void {
+            foreach ($node as $key => $value) {
+                if (is_array($value)) {
+                    $walk($value, "$path.$key");
+                } elseif ((is_int($value) || is_float($value)) && !in_array($key, self::EXACT, true)) {
+                    $numbers[] = "$path.$key";
+                }
+            }
+        };
+        $walk($masked, 'analysis');
+        self::assertSame([], $numbers);
+        foreach ($masked['versions'] as $v) {
+            self::assertNull($v['conversion_rate']);
+            self::assertNull($v['chance_best']);
+            self::assertNull($v['expected_loss']);
+        }
+        self::assertNull($masked['versions'][1]['lift']);
+        self::assertNull($masked['versions'][1]['chance_beats_control']);
+        self::assertSame('running', $masked['verdict']['kind']);
+        self::assertNull($masked['verdict']['best']);
+        self::assertNull($masked['verdict']['held']);
+        self::assertNull($masked['sample_ratio']['furthest_off']);
+        self::assertArrayNotHasKey('revenue_per_visitor', $masked);
+        self::assertStringStartsWith('Too early to call', $masked['verdict']['summary']);
+        foreach (['A', 'B', '%'] as $said) {
+            self::assertStringNotContainsString($said, $masked['verdict']['summary']);
+        }
+
+        $without = static function (array $a): array {
+            unset($a['settings']);
+
+            return $a;
+        };
+        $other = self::asTheRoleReadsIt(SplitTestAnalysis::analyze([
+            ['name' => 'A', 'visitors' => 5000, 'conversions' => 30],
+            ['name' => 'B', 'visitors' => 4900, 'conversions' => 29],
+        ], ['days' => 9]))['data']['analysis'];
+        self::assertSame($without($masked), $without($other), 'any counts short of the floor read the same');
+        foreach ([['mde' => 0.01], ['mde' => 5.0], ['confidence' => 0.6], ['confidence' => 0.99]] as $setting) {
+            $swept = self::asTheRoleReadsIt($small($setting))['data']['analysis'];
+            self::assertSame($without($masked), $without($swept), json_encode($setting) ?: '');
+        }
+        // With revenue the same holds, and the whole answer the route sends carries no count.
+        $answer = SplitTestsController::asSeenBy(['data' => [
+            'versions' => [['name' => 'A', 'visitors' => 300, 'conversions' => 2, 'revenue' => 40.0]],
+            'clicks_outside_test' => 7,
+            'analysis' => SplitTestAnalysis::analyze([
+                ['name' => 'A', 'visitors' => 300, 'conversions' => 2, 'revenue' => 40.0, 'revenue_squares' => 800.0],
+                ['name' => 'B', 'visitors' => 310, 'conversions' => 9, 'revenue' => 180.0, 'revenue_squares' => 3600.0],
+            ], ['days' => 9]),
+        ]], false);
+        self::assertSame($without($masked), $without($answer['data']['analysis']));
+        self::assertNull($answer['data']['versions'][0]['visitors']);
+        self::assertNull($answer['data']['versions'][0]['conversions']);
+        self::assertNull($answer['data']['versions'][0]['revenue']);
+        self::assertNull($answer['data']['clicks_outside_test']);
+        self::assertTrue($answer['masked']);
+
+        $srm = SplitTestAnalysis::masked(SplitTestAnalysis::analyze([
+            ['name' => 'Alpha', 'visitors' => 1000, 'conversions' => 10],
+            ['name' => 'Beta', 'visitors' => 500, 'conversions' => 10],
+        ], ['days' => 9]));
+        self::assertSame('srm', $srm['verdict']['kind']);
+        self::assertTrue($srm['sample_ratio']['mismatch']);
+        self::assertNull($srm['sample_ratio']['p_value']);
+        self::assertNull($srm['sample_ratio']['furthest_off']);
+        foreach (['Alpha', 'Beta', 'p ='] as $said) {
+            self::assertStringNotContainsString($said, $srm['verdict']['summary']);
+        }
+    }
+
+    /** The floor is 30 conversions for each tested version, between them, and from it the rounded figures are read. */
+    public function testFromTheFloorTheRoundedFiguresAreRead(): void
+    {
+        foreach ([[[30, 29], [30, 30]], [[30, 30, 29], [30, 30, 30]]] as [$short, $enough]) {
+            $read = static fn (array $conversions): array => self::asTheRoleReadsIt(SplitTestAnalysis::analyze(
+                array_map(
+                    static fn (int $c, int $i): array => ['name' => "V$i", 'visitors' => 2000 + 100 * $i,
+                        'conversions' => $c],
+                    $conversions,
+                    array_keys($conversions)
+                ),
+                ['days' => 9]
+            ))['data']['analysis'];
+            $under = $read($short);
+            $at = $read($enough);
+            $n = count($enough) . ' versions, ';
+            self::assertNull($under['versions'][0]['conversion_rate'], $n . array_sum($short) . ' conversions');
+            self::assertNull($under['verdict']['best'], $n . array_sum($short) . ' conversions');
+            foreach ($at['versions'] as $v) {
+                self::assertNotNull($v['conversion_rate'], $n . array_sum($enough) . ' conversions');
+                self::assertSame(round($v['conversion_rate'], 4), $v['conversion_rate']);
+                self::assertNotNull($v['chance_best']);
+                self::assertSame(round($v['chance_best'], 2), $v['chance_best']);
+            }
+            self::assertNotNull($at['versions'][1]['lift']);
+            self::assertNotNull($at['verdict']['best']);
+        }
+    }
+
+    /** A role with campaign data reads the answer as it is, short of the floor too. */
+    public function testTheFullRoleSeesEverything(): void
+    {
+        $analysis = SplitTestAnalysis::analyze([
+            ['name' => 'A', 'visitors' => 300, 'conversions' => 2],
+            ['name' => 'B', 'visitors' => 310, 'conversions' => 9],
+        ], ['days' => 9]);
+        $answer = ['data' => [
+            'versions' => [['name' => 'A', 'visitors' => 300, 'conversions' => 2, 'revenue' => 0.0]],
+            'analysis' => $analysis,
+        ]];
+        self::assertSame($answer, SplitTestsController::asSeenBy($answer, true));
+        self::assertSame(2 / 300, $analysis['versions'][0]['conversion_rate']);
+        self::assertSame('winner', $analysis['verdict']['held']);
     }
 
     /**
