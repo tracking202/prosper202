@@ -18,7 +18,7 @@ var clickCmd = &cobra.Command{
 
 var clickListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List tracked clicks, filtered by campaign, time range or bot status",
+	Short: "List tracked clicks with optional filters by campaign, time range, or bot status",
 	Long: "Lists clicks newest first, with what the Visitors page shows for each: campaign,\n" +
 		"traffic source, keyword, IP, location, device, referrer and landing URLs, and the\n" +
 		"ad platforms' click ids it arrived with (gclid, gbraid, wbraid, ttclid, msclkid,\n" +

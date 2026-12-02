@@ -14,7 +14,7 @@ const destinationPayloadMaxBytes = 1 << 20
 
 var destinationCheckPayloadCmd = &cobra.Command{
 	Use:   "check-payload",
-	Short: "Check a conversions API payload for what an ad platform would refuse",
+	Short: "Check a conversions API payload for what the platform would refuse (sends nothing)",
 	Long: "Reads the request body you send an ad platform's conversions API (Meta's Conversions API, TikTok's Events\n" +
 		"API, Google's Data Manager or Ads conversion upload, LinkedIn's Conversions API) and answers what the\n" +
 		"platform would reject and what would cost matches: an unhashed email, a hash of the wrong clean-up, a time\n" +
@@ -90,7 +90,7 @@ func readPayloadFile(file string) (string, error) {
 
 var destinationHashMatchCmd = &cobra.Command{
 	Use:   "hash-match",
-	Short: "Which clean-up of an email or phone gives a SHA-256 hash",
+	Short: "Which platform's clean-up of an email or phone gives a hash (sends nothing)",
 	Long: "Cleans up an email address or phone number the way each ad platform asks before hashing (Meta, TikTok\n" +
 		"and LinkedIn lowercase an email; Google also drops a Gmail address's dots and +tag; Google and TikTok\n" +
 		"hash a phone with its +, Meta and LinkedIn without) and compares each SHA-256 with --hash. Without\n" +

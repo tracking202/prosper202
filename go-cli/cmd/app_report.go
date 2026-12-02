@@ -42,7 +42,7 @@ var appReportSharedFilters = map[string]bool{"time-from": true, "time-to": true,
 
 var appReportCmd = &cobra.Command{
 	Use:   "report",
-	Short: "iOS postbacks and Android installs, with the goals they reached",
+	Short: "Cross-platform app report: iOS postbacks and Android installs, with the goals they reached",
 	Long: "Reports Apple's postbacks by default (--platform ios, what this report meant before Android),\n" +
 		"Android installs with --platform android, and both with --platform all. Any platform groups by\n" +
 		"day (UTC), registration or platform; iOS also by ad-network, source, country, version, protocol\n" +

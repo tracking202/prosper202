@@ -488,7 +488,7 @@ func fetchPostbackCode(params map[string]string) ([]byte, *postbackCode, error) 
 
 var conversionPostbackURLCmd = &cobra.Command{
 	Use:   "postback-url",
-	Short: "Print the server-to-server postback URL to give your affiliate network",
+	Short: "Print the server-to-server postback URL to give your affiliate network (Setup > Postback / Pixel)",
 	Long: "Prints the postback URL Setup > Postback / Pixel shows: gpb.php on this install's\n" +
 		"tracking domain, which the network calls with the conversion's sub id (and amount).\n\n" +
 		"  --subid   the network's sub id macro, e.g. {aff_sub} (HasOffers), #s2# (Cake)\n" +
@@ -534,7 +534,7 @@ var conversionPostbackURLCmd = &cobra.Command{
 
 var conversionPixelCmd = &cobra.Command{
 	Use:   "pixel",
-	Short: "Print the conversion pixel for your thank-you page",
+	Short: "Print the conversion pixel for your thank-you page (Setup > Postback / Pixel)",
 	Long: "Prints the pixel Setup > Postback / Pixel shows, to put on the conversion or\n" +
 		"thank-you page:\n\n" +
 		"  --type simple     an image pixel (gpx.php): one click tracked at a time (default)\n" +

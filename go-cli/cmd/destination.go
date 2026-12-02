@@ -799,7 +799,7 @@ var destinationUpdateCmd = &cobra.Command{
 
 var destinationDeleteCmd = &cobra.Command{
 	Use:   "delete <id>",
-	Short: "Delete a destination (the log stays)",
+	Short: "Delete a destination (unsent conversions cancelled; the log stays)",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		for _, a := range args {
@@ -908,7 +908,7 @@ var destinationResendStatuses = newEnum([]string{"failed", "withheld"})
 
 var destinationResendCmd = &cobra.Command{
 	Use:   "resend <id> (--delivery-id <n> | --status failed|withheld)",
-	Short: "Resend failed or withheld conversions",
+	Short: "Resend failed or withheld conversions: one delivery, or every one of a status",
 	Long: "After you fix what the platform refused (a token, an account, a conversion action), the conversions\n" +
 		"that ran out of tries stay failed until they are sent again. --status takes the deliveries of the last\n" +
 		"90 days, 5,000 a call (the answer's `more` says to run it again); a withheld one is checked again and\n" +

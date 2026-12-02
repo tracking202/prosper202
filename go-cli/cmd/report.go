@@ -269,7 +269,7 @@ func breakdownFiltersSet(cmd *cobra.Command) bool {
 
 var reportTimeseriesCmd = &cobra.Command{
 	Use:   "timeseries",
-	Short: "Stats over time: daily or hourly buckets of clicks, conversions and revenue",
+	Short: "Get stats over time — daily/hourly buckets of clicks, conversions, revenue, etc.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
