@@ -287,11 +287,14 @@ final class AgentGuardGate
         if ($bids !== null) {
             $read['state']['bids'] = $bids;
         }
-        $res = GuardEngine::evaluate($policy, $call, $read['state']);
+        $judged = GuardState::killPolicy($policy, $read['unknown']);
+        $res = GuardEngine::evaluate($judged, $call, $read['state']);
         // The engine adds a turned-on or new campaign's budget to the caps
         // only when it has one; under a cap, a budget it does not have is
         // unknown, never nothing (CLAUDE.md #11).
-        if ($caps && $kind === 'enable' && !isset($read['unknown']['budgets'])) {
+        // An ad group or ad being turned on spends within its campaign's
+        // budget, which is already counted; only a campaign adds one.
+        if ($caps && $kind === 'enable' && !in_array($call['tool'], ['ad_group_activate', 'ad_activate'], true) && !isset($read['unknown']['budgets'])) {
             $campaign = $res['campaign'] ?? null;
             if ($campaign === null || (!array_key_exists($campaign, $read['state']['budgets'] ?? []) && !array_key_exists($campaign, $read['state']['paused_budgets'] ?? []))) {
                 $read['unknown']['campaign_budget'] = 'The daily budget of ' . ($campaign ?? 'the campaign being turned on')
@@ -309,7 +312,7 @@ final class AgentGuardGate
                 $res['reasons'][] = ['code' => self::UNKNOWN_REASON, 'text' => $why];
             }
         }
-        $kill = GuardEngine::killStatus($policy, $read['state']);
+        $kill = GuardEngine::killStatus($judged, $read['state']);
         // The engine checks the kill switch only for tools it holds to the
         // limits; the switch's promise is that a held key may only pause.
         if ($kill['tripped'] && !in_array($kind, ['pause', 'read'], true) && !in_array($kill['code'], array_column($res['reasons'], 'code'), true)) {

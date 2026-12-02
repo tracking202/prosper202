@@ -446,6 +446,15 @@ final class AgentGuardIntegrationTest extends TestCase
             ->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true));
         $unread = self::guardRefusal(fn () => self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_2/activate', 'ad-connections', AgentGuardGate::DIRECT, true));
         self::assertSame(['ask', 'state_unknown'], [$unread->getDetails()['decision'], $unread->getDetails()['reasons'][0]['code']], 'a budget not read is not known');
+
+        // An ad group or ad is turned on within its campaign's budget, which is
+        // counted already: it is not a campaign missing from the lists.
+        $given = [['budgets' => ['cmp_1' => 100], 'paused_budgets' => []], null];
+        foreach (['ad-groups/g7' => 'ad_group_activate', 'ads/ad7' => 'ad_activate'] as $object => $tool) {
+            self::assertIsInt(self::gate(self::AI_KEY, false, $given)->check(self::USER, 'POST', "/ad-connections/4/$object/activate", 'ad-connections', AgentGuardGate::DIRECT, true), $tool);
+        }
+        $campaign = self::guardRefusal(fn () => self::gate(self::AI_KEY, false, $given)->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_9/activate', 'ad-connections', AgentGuardGate::DIRECT, true));
+        self::assertStringContainsString('The daily budget of cmp_9 was not among the budgets given', $campaign->getDetails()['reasons'][0]['text']);
     }
 
     public function testACheckWithoutTheAccountsBudgetsDoesNotAddThemUpAsNone(): void
@@ -505,36 +514,71 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertSame('allow', self::api()->check(['tool' => 'meta.create_campaign', 'args' => []] + $budgets)['data']['decision']);
     }
 
-    public function testConversionsInAnotherCurrencyDoNotLowerTheCostPerConversion(): void
+    public function testConversionsInAnotherCurrencyLeaveTheKillSwitchUnknownNotTripped(): void
     {
+        self::syncSpend();
         $hour = intdiv(self::NOW_MS, 1000) - intdiv(self::NOW_MS, 1000) % 3600;
         for ($i = 0; $i < 6; $i++) {
             self::q('INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
                 . ' VALUES (' . self::USER . ", 'chatgpt_ads', 'acct', 'cmp', 'ad$i', " . ($hour - $i * 3600) . ", 20, 'USD', $hour, $hour)");
         }
-        $sale = static function (int $n, string $currency) use ($hour): void {
-            self::q('INSERT INTO 202_conversion_logs SET click_id = ' . (619100 + $n) . ', user_id = ' . self::USER . ', campaign_id = 0, click_payout = 0,'
+        $sale = static function (int $n, string $currency, float $payout = 0.0) use ($hour): void {
+            self::q('INSERT INTO 202_conversion_logs SET click_id = ' . (619100 + $n) . ', user_id = ' . self::USER . ', campaign_id = 0, click_payout = ' . $payout . ','
                 . ' click_time = ' . ($hour - 7200) . ', conv_time = ' . ($hour - 1800) . ", time_difference = '', ip = '', pixel_type = 0, user_agent = '',"
                 . " deleted = 0, source = 'pixel', payable = 1, dedupe_key = 'guard-$n', currency = " . self::str($currency));
         };
+        $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        $setBudget = ['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 100], 'budgets' => ['1' => 100]];
+        $write = fn () => self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true);
+        $base = ['mode' => 'enforce', 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]];
+
         // 120 of spend over six hours against a limit of 80 per conversion.
-        self::api()->put(self::settings(['kill_switch' => ['target_cpa' => 40, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0]]));
+        self::api()->put(self::settings($base + ['kill_switch' => ['target_cpa' => 40, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0]]));
         $sale(1, 'USD');
         $sale(2, 'USD');
         $status = self::api()->get()['data']['status'];
         self::assertSame([false, false], [$status['kill_switch']['tripped'], isset(((array) $status['unknown'])['conv_currency'])], 'two sales: 60 each');
+        self::assertSame('allow', self::api()->check($setBudget)['data']['decision']);
+
+        foreach (['EUR' => 'Some conversions are in EUR', '' => 'Some conversions are in no recorded currency'] as $currency => $said) {
+            self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
+            $sale(3, $currency);
+            $sale(4, $currency);
+            $status = self::api()->get()['data']['status'];
+            self::assertFalse($status['kill_switch']['tripped'], "sales in '$currency' answer spend in that currency: the cost per conversion is not known, not over");
+            self::assertStringContainsString($said, ((array) $status['unknown'])['conv_currency'] ?? '');
+            self::assertIsInt($write(), "a held write is not refused by a kill switch that is not known ('$currency')");
+            self::assertFalse(self::api()->get()['data']['killed'], "nor is the switch kept on ('$currency')");
+            $asked = self::api()->check($setBudget)['data'];
+            self::assertSame(['ask', ['state_unknown']], [$asked['decision'], array_column($asked['reasons'], 'code')], "an allow resting on it asks ('$currency')");
+            self::assertStringContainsString($said, $asked['reasons'][0]['text']);
+        }
 
         self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
-        $sale(3, 'EUR');
-        $sale(4, 'EUR');
+        self::assertSame('kill_cpa', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'no sales at all on 120 of spend');
+        $e = self::guardRefusal($write);
+        self::assertSame('kill_cpa', $e->getDetails()['reasons'][0]['code']);
+        self::assertTrue(self::api()->get()['data']['killed']);
+
+        // The return-on-spend floor: sales in euros are not a return on dollars.
+        self::api()->put(self::settings($base + ['kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 2]]));
+        self::api()->kill([], false);
+        $sale(5, 'EUR', 500.0);
         $status = self::api()->get()['data']['status'];
-        self::assertSame('kill_cpa', $status['kill_switch']['code'] ?? null, 'sales in euros answer spend in euros, not this spend');
-        self::assertStringContainsString('Some conversions are in EUR', ((array) $status['unknown'])['conv_currency'] ?? '');
+        self::assertFalse($status['kill_switch']['tripped'], 'a return in euros is not known in dollars');
+        self::assertStringContainsString('Some sales are in EUR', ((array) $status['unknown'])['value_currency'] ?? '');
+        self::assertIsInt($write());
+        self::assertFalse(self::api()->get()['data']['killed']);
+        self::assertSame('ask', self::api()->check($setBudget)['data']['decision']);
+        self::q('UPDATE 202_conversion_logs SET conv_time = ' . ($hour - 10 * 3600) . ' WHERE user_id = ' . self::USER);
+        self::assertSame('kill_roas', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'a sale before the six hours watched is not in them');
+        self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
+        self::assertSame('kill_roas', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'no return at all on 120 of spend');
 
         $policy = self::api()->get()['data']['policy'];
-        self::assertArrayHasKey('conv_currency', GuardState::relevantUnknowns($policy, 'budget', ['conv_currency' => 'x']));
-        $policy['kill_switch']['target_cpa'] = 0;
-        self::assertSame([], GuardState::relevantUnknowns($policy, 'budget', ['conv_currency' => 'x']), 'without a cost-per-conversion rule nothing rests on it');
+        self::assertArrayHasKey('value_currency', GuardState::relevantUnknowns($policy, 'budget', ['value_currency' => 'x']));
+        $policy['kill_switch']['roas_floor'] = 0;
+        self::assertSame([], GuardState::relevantUnknowns($policy, 'budget', ['value_currency' => 'x']), 'without a return floor nothing rests on it');
     }
 
     public function testACheckLogsTheToolsArgumentsWithoutTheirSecrets(): void

@@ -48,7 +48,7 @@ final class AgentGuardController
         $policy = $guard['policy'] ?? Policy::starting($currency !== RowCurrency::UNKNOWN ? $currency : 'USD');
         $nowMs = ($this->clock)();
         $read = (new GuardState($this->conn, $this->store))->read($this->userId, $policy, $guard['killed'] ?? false, $nowMs);
-        $kill = GuardEngine::killStatus($policy, $read['state']);
+        $kill = GuardEngine::killStatus(GuardState::killPolicy($policy, $read['unknown']), $read['state']);
 
         return ['data' => [
             'saved' => $guard !== null,

@@ -94,6 +94,10 @@ final class GuardState
                 $hourValue[$i] += (float) $r['value'];
                 continue;
             }
+            // Only the kill switch's own hours decide what it does not know.
+            if ($i < $hourCount - $killHours) {
+                continue;
+            }
             $other = (string) $r['currency'] !== '' ? (string) $r['currency'] : 'no recorded currency';
             if ((float) $r['conv'] != 0.0) {
                 $unknown['conv_currency'] = 'Some conversions are in ' . $other . ', not ' . $currency
@@ -127,6 +131,29 @@ final class GuardState
         }
 
         return ['state' => $state, 'unknown' => $unknown];
+    }
+
+    /**
+     * The policy the kill switch is judged by: a rule whose figures are not
+     * known is left out, so it neither trips nor is kept on (an allow that
+     * rests on it asks, through relevantUnknowns()). Without this, sales in
+     * another currency read as no sales, and the cost-per-conversion rule
+     * tripped on every write.
+     *
+     * @param array<string, mixed> $policy
+     * @param array<string, string> $unknown
+     * @return array<string, mixed>
+     */
+    public static function killPolicy(array $policy, array $unknown): array
+    {
+        if (isset($unknown['conv_currency'])) {
+            $policy['kill_switch']['target_cpa'] = 0;
+        }
+        if (isset($unknown['value_currency'])) {
+            $policy['kill_switch']['roas_floor'] = 0;
+        }
+
+        return $policy;
     }
 
     /**

@@ -51,7 +51,9 @@ place when the policy lists it.
   conversions in another currency, a campaign's budget the platform did not
   answer, a campaign being turned on that is in neither budget list, a create
   tool with no `value_arg` under a cap) asks instead of allowing. Conversions
-  in another currency are not counted toward the cost per conversion.
+  in another currency are not counted toward the cost per conversion. An ad
+  group or ad being turned on spends within its campaign's budget, so it adds
+  nothing to the caps.
 - A held key's writes to one account are checked and run one at a time: the
   decision, its log entry and the write happen before the next is checked. A
   write that waits more than 15 seconds for another is refused with 409
@@ -95,7 +97,11 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 - `kill_switch`: over the last `hours`, once `min_spend` is spent, a cost per
   conversion over `target_cpa` × `cpa_multiple`, or a return on spend under
   `roas_floor`, turns the kill switch on (in enforce mode). While it is on, a
-  held key may only pause, until a person resets it.
+  held key may only pause, until a person resets it. A rule whose figures are
+  not known is not applied: with conversions in another currency (or none
+  recorded) in those hours the cost per conversion is not known, and with
+  sales in another currency the return on spend is not; neither trips the
+  switch, and a write that rests on the rule asks instead.
 - `anomaly`: when the last hour's spend is over `spend_multiple` times the
   median hour of the `baseline_hours` before it, a change that adds spend asks
   a person first.
