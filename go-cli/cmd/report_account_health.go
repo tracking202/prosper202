@@ -53,6 +53,7 @@ type accountHealthCheck struct {
 			Keywords struct {
 				Matched         int  `json:"matched"`
 				InSeveralPlaces int  `json:"in_several_places"`
+				TooFewClicks    int  `json:"too_few_clicks"`
 				NotFound        int  `json:"not_found"`
 				Truncated       bool `json:"truncated"`
 			} `json:"keywords"`
@@ -65,6 +66,9 @@ type accountHealthCheck struct {
 				Google *json.Number `json:"google"`
 				Used   *json.Number `json:"used"`
 			} `json:"conversions"`
+			Window struct {
+				SalesMayStillArrive bool `json:"sales_may_still_arrive"`
+			} `json:"window"`
 		} `json:"tracked"`
 		FixList *string `json:"fix_list"`
 	} `json:"data"`
@@ -178,7 +182,9 @@ var reportAccountHealthCmd = &cobra.Command{
 		"With --ppc-network-id, the traffic source the account's clicks were sent through, the waste\n" +
 		"checks judge spend on the sales Prosper202 tracked from that source, not on Google's conversion\n" +
 		"count: a keyword takes the sales of Prosper202's keyword of the same text, and a campaign those\n" +
-		"of the utm_campaign of the same name, or of its keywords when every one that spent was matched.\n" +
+		"of the utm_campaign of the same name, or of its keywords when every one that spent was matched,\n" +
+		"each only where Prosper202 saw at least half of Google's clicks. The other checks keep Google's\n" +
+		"count, and one more compares the two.\n" +
 		"The dates are the export's own, or --time-from and --time-to (or --period). tracked in the\n" +
 		"answer says what was matched; each check's judged_on says whose count it used.\n\n" +
 		"Nothing is stored and nothing is changed in Google Ads, and no AI model is asked: the checks are\n" +
@@ -257,9 +263,12 @@ func printAccountHealth(cmd *cobra.Command, data []byte) error {
 		if t.Conversions.Used != nil {
 			used = t.Conversions.Used.String()
 		}
-		_, _ = fmt.Fprintf(out, "Judged on %s's tracked sales: %s conversions in place of Google's %s; keywords %d matched, %d in several places, %d not found; campaigns %d by utm_campaign, %d by keywords, %d not matched\n",
-			t.TrafficSource.Name, used, google, t.Keywords.Matched, t.Keywords.InSeveralPlaces, t.Keywords.NotFound,
+		_, _ = fmt.Fprintf(out, "Waste checks judged on %s's tracked sales: %s conversions in place of Google's %s; keywords %d matched, %d in several places, %d with under half of Google's clicks, %d not found; campaigns %d by utm_campaign, %d by keywords, %d not matched\n",
+			t.TrafficSource.Name, used, google, t.Keywords.Matched, t.Keywords.InSeveralPlaces, t.Keywords.TooFewClicks, t.Keywords.NotFound,
 			t.Campaigns.ByUtm, t.Campaigns.ByKeywords, t.Campaigns.NotMatched)
+		if t.Window.SalesMayStillArrive {
+			_, _ = fmt.Fprintln(out, "The dates end within the last week, so sales from those days may still arrive")
+		}
 		if t.Keywords.Truncated {
 			_, _ = fmt.Fprintln(out, "Prosper202's keyword report had more rows than were read; keywords past them keep Google's count")
 		}

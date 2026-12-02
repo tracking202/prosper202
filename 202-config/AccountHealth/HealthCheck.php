@@ -49,12 +49,27 @@ final class HealthCheck
      * @param string $currencyFrom 'export' when the export's headers named it, else 'account'
      * @param array<string, mixed>|null $tracked what TrackedSales matched, with the
      *     source and window it read; null when the export's own counts were used
+     * @param array<string, mixed>|null $gap TrackedSales::gapCheck()'s result, scored with the checks
      * @return array<string, mixed>
      */
-    public static function answer(AccountExport $d, string $currency, string $currencyFrom, ?array $tracked): array
+    public static function answer(AccountExport $d, string $currency, string $currencyFrom, ?array $tracked, ?array $gap = null): array
     {
         $audit = new AccountAudit(self::symbol($currency));
-        $a = $audit->audit($d);
+        if ($tracked === null) {
+            $a = $audit->audit($d);
+        } else {
+            // The waste checks read the tracked sales; every other check,
+            // and the totals answered, Google's own counts.
+            $on = false;
+            $a = $audit->audit($d, static function (string $id) use ($d, &$on): void {
+                $want = in_array($id, TrackedSales::TRACKED_CHECKS, true);
+                if ($want !== $on) {
+                    TrackedSales::counts($d, $want);
+                    $on = $want;
+                }
+            }, $gap === null ? [] : [$gap]);
+            TrackedSales::counts($d, false);
+        }
         $levels = $tracked['judged_on'] ?? null;
 
         $checks = [];

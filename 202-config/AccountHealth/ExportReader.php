@@ -74,6 +74,16 @@ final class ExportReader
     /** @var array<string, string>|null */
     private static ?array $lookup = null;
 
+    /**
+     * The most rows one export may hold, all kinds together. Rows, not
+     * bytes, decide the memory a check takes (a keyword with a campaign of
+     * its own takes about 3 KB, whatever its text): at MAX_ROWS rows of the
+     * costliest kind a check takes under 80 MB, leaving a 128 MB request
+     * room for the rest (ExportScaleTest). An export over it is refused,
+     * not cut short.
+     */
+    public const int MAX_ROWS = 25_000;
+
     public static function read(string $text): AccountExport
     {
         if (str_starts_with($text, "\u{FEFF}")) {
@@ -82,43 +92,59 @@ final class ExportReader
         if (Numbers::trim($text) === '') {
             throw new \InvalidArgumentException('Paste a Google Ads export to start: a Google Ads Editor export, or one or more reports (campaigns, keywords, search terms, ads) pasted one after another.');
         }
-        $chunks = array_values(array_filter(
-            preg_split('/\r?\n[ \t,;]*\r?\n/', $text) ?: [],
-            static fn (string $c): bool => Numbers::trim($c) !== ''
-        ));
-        $blocks = [];
+        $b = new self();
         $skipped = [];
         $range = null;
         $currencies = [];
-        foreach ($chunks as $chunk) {
-            $rows = self::csv($chunk, self::sniff($chunk));
+        $blocks = 0;
+        $rowCount = 0;
+        // One block at a time, and each block's rows one at a time: the
+        // export is held once, as the text it came in.
+        foreach (self::chunks($text) as $chunk) {
             $hi = -1;
             $cols = [];
-            for ($i = 0; $i < min(count($rows), 8); $i++) {
-                $c = array_map([self::class, 'columnOf'], $rows[$i]);
+            $head = [];
+            $rows = self::rows($chunk, self::sniff($chunk));
+            foreach ($rows as $row) {
+                $head[] = $row;
+                $c = array_map([self::class, 'columnOf'], $row);
                 if (count(array_filter($c, static fn (?string $k): bool => $k !== null)) >= 2) {
-                    $hi = $i;
+                    $hi = count($head) - 1;
                     $cols = $c;
                     break;
                 }
+                if (count($head) === 8) {
+                    break;
+                }
             }
-            $pre = array_map(
-                static fn (array $r): string => implode(' ', $r),
-                array_slice($rows, 0, $hi < 0 ? count($rows) : $hi)
-            );
-            $range ??= self::rangeIn($pre);
             if ($hi < 0) {
-                if ($rows !== []) {
+                // No header: every line may still carry the report's dates.
+                $any = $head !== [];
+                if ($range === null) {
+                    $range = self::rangeIn(array_map(static fn (array $r): string => implode(' ', $r), $head));
+                }
+                $rows->next();
+                while ($rows->valid()) {
+                    $any = true;
+                    if ($range === null) {
+                        $range = self::rangeIn([implode(' ', $rows->current())]);
+                    }
+                    $rows->next();
+                }
+                if ($any) {
                     $skipped[self::SKIP_NO_HEADER] = ($skipped[self::SKIP_NO_HEADER] ?? 0) + 1;
                 }
                 continue;
             }
+            $range ??= self::rangeIn(array_map(static fn (array $r): string => implode(' ', $r), array_slice($head, 0, $hi)));
+            $header = $head[$hi];
+            unset($head);
             $idx = [];
             foreach ($cols as $i => $k) {
                 if ($k !== null && !isset($idx[$k])) {
                     $idx[$k] = $i;
                 }
-                $currency = $k !== null ? self::currencyOf($rows[$hi][$i]) : null;
+                $currency = $k !== null ? self::currencyOf($header[$i]) : null;
                 if ($currency !== null) {
                     $currencies[$currency] = true;
                 }
@@ -127,8 +153,15 @@ final class ExportReader
                 $idx['keyword'] = $idx['negkw'];
             }
             $neg = isset($idx['negkw']);
-            $out = [];
-            foreach (array_slice($rows, $hi + 1) as $r) {
+            foreach (array_keys($idx) as $k) {
+                if ($k !== 'negkw') {
+                    $b->has[$k] = true;
+                }
+            }
+            $rows->next();
+            while ($rows->valid()) {
+                $r = $rows->current();
+                $rows->next();
                 $first = '';
                 foreach ($r as $cell) {
                     if ($cell !== '') {
@@ -143,23 +176,50 @@ final class ExportReader
                     $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
                     continue;
                 }
+                if (++$rowCount > self::MAX_ROWS) {
+                    throw new \InvalidArgumentException('The export has more than ' . number_format(self::MAX_ROWS) . ' rows, more than one check reads. Export fewer reports, or fewer campaigns at a time, and check the rest separately.');
+                }
                 $o = [];
                 foreach ($idx as $k => $i) {
                     $o[$k] = $r[$i] ?? '';
                 }
                 $o['neg'] = $neg || preg_match('/negative/i', $o['match'] ?? '') === 1;
-                $out[] = $o;
+                $b->add($blocks, $o);
             }
-            $blocks[] = ['cols' => array_values(array_filter(array_keys($idx), static fn (string $k): bool => $k !== 'negkw')), 'rows' => $out];
+            $blocks++;
         }
-        if ($blocks === []) {
+        if ($blocks === 0) {
             throw new \InvalidArgumentException('No column headers were found. Each pasted report should start with its header row (Campaign, Ad group, Keyword, Cost and so on).');
         }
 
-        $export = self::build($blocks, $skipped, $range);
+        $export = $b->finish($blocks, $skipped, $range);
         $export->currencies = array_keys($currencies);
 
         return $export;
+    }
+
+    /**
+     * The export's blocks, split at blank lines (or lines of only
+     * separators), the blank ones left out.
+     *
+     * @return \Generator<int, string>
+     */
+    private static function chunks(string $text): \Generator
+    {
+        $at = 0;
+        $len = strlen($text);
+        while ($at <= $len) {
+            if (preg_match('/\r?\n[ \t,;]*\r?\n/', $text, $m, PREG_OFFSET_CAPTURE, $at) === 1) {
+                $chunk = substr($text, $at, $m[0][1] - $at);
+                $at = $m[0][1] + strlen($m[0][0]);
+            } else {
+                $chunk = substr($text, $at);
+                $at = $len + 1;
+            }
+            if (Numbers::trim($chunk) !== '') {
+                yield $chunk;
+            }
+        }
     }
 
     /** The column a header names, or null: headlines and descriptions are h1…h15, d1…d4, their pins hp1, dp1. */
@@ -213,11 +273,10 @@ final class ExportReader
      * with a quote (after blanks) runs to its closing quote, "" inside it
      * being one quote.
      *
-     * @return list<list<string>>
+     * @return \Generator<int, list<string>>
      */
-    public static function csv(string $text, string $d): array
+    private static function rows(string $text, string $d): \Generator
     {
-        $rows = [];
         $row = [];
         $cell = '';
         $q = false;
@@ -252,7 +311,7 @@ final class ExportReader
             }
             if ($c === "\n") {
                 $row[] = Numbers::trim($cell);
-                $rows[] = $row;
+                yield $row;
                 $row = [];
                 $cell = '';
                 continue;
@@ -261,10 +320,18 @@ final class ExportReader
         }
         if ($cell !== '' || $row !== []) {
             $row[] = Numbers::trim($cell);
-            $rows[] = $row;
+            yield $row;
         }
+    }
 
-        return $rows;
+    /**
+     * Splits delimited text into rows of trimmed cells (rows()).
+     *
+     * @return list<list<string>>
+     */
+    public static function csv(string $text, string $d): array
+    {
+        return iterator_to_array(self::rows($text, $d), false);
     }
 
     /** Tab, comma or semicolon: the one that gives the most lines the same, widest cell count. */
@@ -359,239 +426,271 @@ final class ExportReader
         return $m !== '' ? 'broad' : '';
     }
 
-    /**
-     * @param list<array{cols: list<string>, rows: list<array<string, mixed>>}> $blocks
-     * @param array<string, int> $skipped
-     * @param array{from: string, to: string, days: int}|null $range
-     */
-    private static function build(array $blocks, array $skipped, ?array $range): AccountExport
+    /** @var array<string, bool> the columns any block carried */
+    private array $has = [];
+    /** @var array<string, ExportCampaign> */
+    private array $camps = [];
+    /** @var array<string, ExportGroup> */
+    private array $groups = [];
+    /** @var list<ExportKeyword> */
+    private array $kws = [];
+    /** @var list<ExportNegative> */
+    private array $negs = [];
+    /** @var list<ExportAd> */
+    private array $ads = [];
+    /** @var list<ExportTerm> */
+    private array $terms = [];
+    /** @var array<string, int> */
+    private array $read = ['campaigns' => 0, 'adgroups' => 0, 'keywords' => 0, 'negatives' => 0, 'ads' => 0, 'terms' => 0];
+    /** @var array<string, string> one copy of each repeated name and status */
+    private array $pool = [];
+
+    private const array KIND_READ = ['camp' => 'campaigns', 'ag' => 'adgroups', 'kw' => 'keywords', 'neg' => 'negatives', 'ad' => 'ads', 'term' => 'terms'];
+
+    private function __construct()
     {
-        $has = [];
-        foreach ($blocks as $b) {
-            foreach ($b['cols'] as $c) {
-                $has[$c] = true;
+    }
+
+    /** The one copy of a value many rows repeat (a campaign's name, a status). */
+    private function same(string $s): string
+    {
+        return $this->pool[$s] ??= $s;
+    }
+
+    private function camp(string $name): ExportCampaign
+    {
+        $k = $name !== '' ? $name : self::NO_CAMPAIGN;
+        if (!isset($this->camps[$k])) {
+            $c = new ExportCampaign();
+            $c->name = $k;
+            $c->rows = 0;
+            $c->kw = 0;
+            $c->ag = [];
+            $c->statBlock = null;
+            $c->statRows = 0;
+            foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $s) {
+                $c->$s = NAN;
+            }
+            $c->statusCol = '';
+            $c->fromKw = false;
+            foreach (self::CAMPAIGN_KEYS as $s) {
+                $c->$s = '';
+            }
+            $this->camps[$k] = $c;
+        }
+
+        return $this->camps[$k];
+    }
+
+    private function grp(string $c, string $g): ExportGroup
+    {
+        $k = $c . "\u{0001}" . $g;
+        if (!isset($this->groups[$k])) {
+            $o = new ExportGroup();
+            $o->campaign = $c;
+            $o->name = $g;
+            $o->kws = [];
+            $o->ads = [];
+            $o->explicit = false;
+            $o->status = '';
+            $o->key = $k;
+            $this->groups[$k] = $o;
+        }
+
+        return $this->groups[$k];
+    }
+
+    /**
+     * Sorts one row into a campaign, ad group, keyword, negative, ad or
+     * search term by the columns it fills.
+     *
+     * @param array<string, mixed> $r the row's cells by column key
+     */
+    private function add(int $bi, array $r): void
+    {
+        $s = fn (string $k): string => isset($r[$k]) && $r[$k] !== '' ? $this->same((string) $r[$k]) : '';
+        $hasHeadline = false;
+        foreach ($r as $k => $v) {
+            if (preg_match('/^h[0-9]/', (string) $k) === 1 && $v !== '' && $v !== false) {
+                $hasHeadline = true;
+                break;
             }
         }
-        /** @var array<string, \stdClass> $camps */
-        $camps = [];
-        /** @var array<string, \stdClass> $groups */
-        $groups = [];
-        $kws = [];
-        $negs = [];
-        $ads = [];
-        $terms = [];
-        $camp = static function (string $name) use (&$camps): \stdClass {
-            $k = $name !== '' ? $name : self::NO_CAMPAIGN;
-            if (!isset($camps[$k])) {
-                $c = new \stdClass();
-                $c->name = $k;
-                $c->rows = 0;
-                $c->kw = 0;
-                $c->ag = [];
-                $c->statBlock = null;
-                $c->statRows = 0;
-                foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $s) {
-                    $c->$s = NAN;
-                }
-                $c->statusCol = '';
-                $c->fromKw = false;
-                foreach (self::CAMPAIGN_KEYS as $s) {
-                    $c->$s = '';
-                }
-                $camps[$k] = $c;
+        if ($s('term') !== '') {
+            $kind = 'term';
+        } elseif ($s('keyword') !== '' && $r['neg']) {
+            $kind = 'neg';
+        } elseif ($s('keyword') !== '') {
+            $kind = 'kw';
+        } elseif ($hasHeadline || $s('adtype') !== '' || $s('strength') !== '') {
+            $kind = 'ad';
+        } elseif ($s('adgroup') !== '') {
+            $kind = 'ag';
+        } elseif ($s('campaign') !== '') {
+            $kind = 'camp';
+        } else {
+            return;
+        }
+        $this->read[self::KIND_READ[$kind]]++;
+        $c = $this->camp($s('campaign'));
+        $stats = [];
+        foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $k) {
+            $stats[$k] = array_key_exists($k, $r) ? Numbers::num((string) $r[$k]) : NAN;
+        }
+        foreach (self::CAMPAIGN_KEYS as $k) {
+            if ($c->$k === '' && $s($k) !== '') {
+                $c->$k = $s($k);
             }
-
-            return $camps[$k];
-        };
-        $grp = static function (string $c, string $g) use (&$groups): \stdClass {
-            $k = $c . "\u{0001}" . $g;
-            if (!isset($groups[$k])) {
-                $o = new \stdClass();
-                $o->campaign = $c;
-                $o->name = $g;
-                $o->kws = [];
-                $o->ads = [];
-                $o->explicit = false;
-                $o->status = '';
-                $o->key = $k;
-                $groups[$k] = $o;
+        }
+        if ($kind === 'camp') {
+            $c->rows++;
+            if ($s('status') !== '' && $c->cstatus === '') {
+                $c->cstatus = $s('status');
             }
-
-            return $groups[$k];
-        };
-        $read = ['campaigns' => 0, 'adgroups' => 0, 'keywords' => 0, 'negatives' => 0, 'ads' => 0, 'terms' => 0];
-        $kindRead = ['camp' => 'campaigns', 'ag' => 'adgroups', 'kw' => 'keywords', 'neg' => 'negatives', 'ad' => 'ads', 'term' => 'terms'];
-        foreach ($blocks as $bi => $b) {
-            foreach ($b['rows'] as $r) {
-                $s = static fn (string $k): string => (string) ($r[$k] ?? '');
-                $hasHeadline = false;
-                foreach ($r as $k => $v) {
-                    if (preg_match('/^h[0-9]/', (string) $k) === 1 && $v !== '' && $v !== false) {
-                        $hasHeadline = true;
+            if ($s('status') !== '' && $c->statusCol === '') {
+                $c->statusCol = $s('status');
+            }
+            // Rows for one campaign in one report add up (a report
+            // split by day); a second report of it is not counted again.
+            $any = is_finite($stats['impr']) || is_finite($stats['clicks']) || is_finite($stats['cost']) || is_finite($stats['conv']);
+            if ($any && ($c->statBlock === null || $c->statBlock === $bi)) {
+                $c->statBlock = $bi;
+                $c->statRows++;
+                foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $k) {
+                    if (is_finite($stats[$k])) {
+                        $c->$k = (is_finite($c->$k) ? $c->$k : 0.0) + $stats[$k];
+                    }
+                }
+            }
+        }
+        if ($kind === 'ag') {
+            $g = $this->grp($s('campaign'), $s('adgroup'));
+            $g->explicit = true;
+            if ($g->status === '') {
+                $g->status = $s('gstatus') !== '' ? $s('gstatus') : $s('status');
+            }
+            $c->ag[$g->key] = $g;
+        }
+        if ($kind === 'kw' || $kind === 'ad') {
+            $g = $s('adgroup') !== '' ? $this->grp($s('campaign'), $s('adgroup')) : null;
+            if ($g !== null) {
+                if ($g->status === '' && $s('gstatus') !== '') {
+                    $g->status = $s('gstatus');
+                }
+                $c->ag[$g->key] = $g;
+            }
+            $o = $kind === 'kw' ? new ExportKeyword() : new ExportAd();
+            $o->campaign = $s('campaign');
+            $o->adgroup = $s('adgroup');
+            $o->status = $s('status');
+            $o->gstatus = $s('gstatus') !== '' ? $s('gstatus') : ($g !== null ? $g->status : '');
+            $o->cstatus = $s('cstatus');
+            foreach ($stats as $k => $v) {
+                $o->$k = $v;
+            }
+            if ($o instanceof ExportKeyword) {
+                $o->text = self::keywordText($s('keyword'));
+                $o->raw = $s('keyword');
+                $o->match = self::matchOf($r);
+                $o->qs = Numbers::qualityScore($s('qs'));
+                $o->ectr = $s('ectr');
+                $o->arel = $s('arel');
+                $o->lp = $s('lp');
+                $o->url = $s('url');
+                $this->kws[] = $o;
+                if ($g !== null) {
+                    $g->kws[] = $o;
+                }
+                $c->kw++;
+            } else {
+                $o->H = [];
+                $o->HP = [];
+                $o->D = [];
+                $o->DP = [];
+                for ($i = 1; $i <= 15; $i++) {
+                    if ($s("h$i") !== '') {
+                        $o->H[] = $s("h$i");
+                        $o->HP[] = $s("hp$i");
+                    }
+                }
+                for ($i = 1; $i <= 4; $i++) {
+                    if ($s("d$i") !== '') {
+                        $o->D[] = $s("d$i");
+                        $o->DP[] = $s("dp$i");
+                    }
+                }
+                $t = strtolower($s('adtype'));
+                $o->type = str_contains($t, 'responsive search') ? 'rsa'
+                    : (preg_match('/expanded text|^text ad$|^text$/', $t) === 1 ? 'eta'
+                    : ($t !== '' ? 'other' : ($o->H !== [] ? 'rsa' : 'unknown')));
+                $o->path1 = $s('path1');
+                $o->path2 = $s('path2');
+                $o->url = $s('url');
+                $o->strength = $s('strength');
+                $o->approval = $s('approval');
+                $o->hasPins = false;
+                foreach (array_keys($r) as $k) {
+                    if (preg_match('/^[hd]p[0-9]/', (string) $k) === 1) {
+                        $o->hasPins = true;
                         break;
                     }
                 }
-                if ($s('term') !== '') {
-                    $kind = 'term';
-                } elseif ($s('keyword') !== '' && $r['neg']) {
-                    $kind = 'neg';
-                } elseif ($s('keyword') !== '') {
-                    $kind = 'kw';
-                } elseif ($hasHeadline || $s('adtype') !== '' || $s('strength') !== '') {
-                    $kind = 'ad';
-                } elseif ($s('adgroup') !== '') {
-                    $kind = 'ag';
-                } elseif ($s('campaign') !== '') {
-                    $kind = 'camp';
-                } else {
-                    continue;
-                }
-                $read[$kindRead[$kind]]++;
-                $c = $camp($s('campaign'));
-                $stats = [];
-                foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $k) {
-                    $stats[$k] = array_key_exists($k, $r) ? Numbers::num((string) $r[$k]) : NAN;
-                }
-                foreach (self::CAMPAIGN_KEYS as $k) {
-                    if ($c->$k === '' && $s($k) !== '') {
-                        $c->$k = $s($k);
-                    }
-                }
-                if ($kind === 'camp') {
-                    $c->rows++;
-                    if ($s('status') !== '' && $c->cstatus === '') {
-                        $c->cstatus = $s('status');
-                    }
-                    if ($s('status') !== '' && $c->statusCol === '') {
-                        $c->statusCol = $s('status');
-                    }
-                    // Rows for one campaign in one report add up (a report
-                    // split by day); a second report of it is not counted again.
-                    $any = is_finite($stats['impr']) || is_finite($stats['clicks']) || is_finite($stats['cost']) || is_finite($stats['conv']);
-                    if ($any && ($c->statBlock === null || $c->statBlock === $bi)) {
-                        $c->statBlock = $bi;
-                        $c->statRows++;
-                        foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $k) {
-                            if (is_finite($stats[$k])) {
-                                $c->$k = (is_finite($c->$k) ? $c->$k : 0.0) + $stats[$k];
-                            }
-                        }
-                    }
-                }
-                if ($kind === 'ag') {
-                    $g = $grp($s('campaign'), $s('adgroup'));
-                    $g->explicit = true;
-                    if ($g->status === '') {
-                        $g->status = $s('gstatus') !== '' ? $s('gstatus') : $s('status');
-                    }
-                    $c->ag[$g->key] = $g;
-                }
-                if ($kind === 'kw' || $kind === 'ad') {
-                    $g = $s('adgroup') !== '' ? $grp($s('campaign'), $s('adgroup')) : null;
-                    if ($g !== null) {
-                        if ($g->status === '' && $s('gstatus') !== '') {
-                            $g->status = $s('gstatus');
-                        }
-                        $c->ag[$g->key] = $g;
-                    }
-                    $o = new \stdClass();
-                    $o->campaign = $s('campaign');
-                    $o->adgroup = $s('adgroup');
-                    $o->status = $s('status');
-                    $o->gstatus = $s('gstatus') !== '' ? $s('gstatus') : ($g !== null ? $g->status : '');
-                    $o->cstatus = $s('cstatus');
-                    foreach ($stats as $k => $v) {
-                        $o->$k = $v;
-                    }
-                    if ($kind === 'kw') {
-                        $o->text = self::keywordText($s('keyword'));
-                        $o->raw = $s('keyword');
-                        $o->match = self::matchOf($r);
-                        $o->qs = Numbers::qualityScore($s('qs'));
-                        $o->ectr = $s('ectr');
-                        $o->arel = $s('arel');
-                        $o->lp = $s('lp');
-                        $o->url = $s('url');
-                        $kws[] = $o;
-                        if ($g !== null) {
-                            $g->kws[] = $o;
-                        }
-                        $c->kw++;
-                    } else {
-                        $o->H = [];
-                        $o->HP = [];
-                        $o->D = [];
-                        $o->DP = [];
-                        for ($i = 1; $i <= 15; $i++) {
-                            if ($s("h$i") !== '') {
-                                $o->H[] = $s("h$i");
-                                $o->HP[] = $s("hp$i");
-                            }
-                        }
-                        for ($i = 1; $i <= 4; $i++) {
-                            if ($s("d$i") !== '') {
-                                $o->D[] = $s("d$i");
-                                $o->DP[] = $s("dp$i");
-                            }
-                        }
-                        $t = strtolower($s('adtype'));
-                        $o->type = str_contains($t, 'responsive search') ? 'rsa'
-                            : (preg_match('/expanded text|^text ad$|^text$/', $t) === 1 ? 'eta'
-                            : ($t !== '' ? 'other' : ($o->H !== [] ? 'rsa' : 'unknown')));
-                        $o->path1 = $s('path1');
-                        $o->path2 = $s('path2');
-                        $o->url = $s('url');
-                        $o->strength = $s('strength');
-                        $o->approval = $s('approval');
-                        $o->hasPins = false;
-                        foreach (array_keys($r) as $k) {
-                            if (preg_match('/^[hd]p[0-9]/', (string) $k) === 1) {
-                                $o->hasPins = true;
-                                break;
-                            }
-                        }
-                        $ads[] = $o;
-                        if ($g !== null) {
-                            $g->ads[] = $o;
-                        }
-                    }
-                }
-                if ($kind === 'neg') {
-                    $m = $s('match');
-                    $k = $s('keyword');
-                    $n = new \stdClass();
-                    $n->campaign = $s('campaign');
-                    $n->adgroup = $s('adgroup');
-                    $n->text = self::keywordText($k);
-                    $n->match = stripos($m, 'exact') !== false ? 'exact'
-                        : (stripos($m, 'phrase') !== false ? 'phrase'
-                        : (preg_match('/^\[.*\]$/s', $k) === 1 ? 'exact'
-                        : (preg_match('/^".*"$/s', $k) === 1 ? 'phrase' : 'broad')));
-                    $n->level = stripos($m, 'campaign') !== false || $s('adgroup') === '' ? 'campaign' : 'adgroup';
-                    $n->status = $s('status');
-                    $negs[] = $n;
-                }
-                if ($kind === 'term') {
-                    $t = new \stdClass();
-                    $t->campaign = $s('campaign');
-                    $t->adgroup = $s('adgroup');
-                    $t->text = self::keywordText($s('term'));
-                    $t->raw = $s('term');
-                    $t->added = $s('added');
-                    $t->kw = self::keywordText($s('keyword'));
-                    foreach ($stats as $k => $v) {
-                        $t->$k = $v;
-                    }
-                    $terms[] = $t;
+                $this->ads[] = $o;
+                if ($g !== null) {
+                    $g->ads[] = $o;
                 }
             }
         }
+        if ($kind === 'neg') {
+            $m = $s('match');
+            $k = $s('keyword');
+            $n = new ExportNegative();
+            $n->campaign = $s('campaign');
+            $n->adgroup = $s('adgroup');
+            $n->text = self::keywordText($k);
+            $n->match = stripos($m, 'exact') !== false ? 'exact'
+                : (stripos($m, 'phrase') !== false ? 'phrase'
+                : (preg_match('/^\[.*\]$/s', $k) === 1 ? 'exact'
+                : (preg_match('/^".*"$/s', $k) === 1 ? 'phrase' : 'broad')));
+            $n->level = stripos($m, 'campaign') !== false || $s('adgroup') === '' ? 'campaign' : 'adgroup';
+            $n->status = $s('status');
+            $this->negs[] = $n;
+        }
+        if ($kind === 'term') {
+            $t = new ExportTerm();
+            $t->campaign = $s('campaign');
+            $t->adgroup = $s('adgroup');
+            $t->text = self::keywordText($s('term'));
+            $t->raw = $s('term');
+            $t->added = $s('added');
+            $t->kw = self::keywordText($s('keyword'));
+            foreach ($stats as $k => $v) {
+                $t->$k = $v;
+            }
+            $this->terms[] = $t;
+        }
+    }
+
+    /**
+     * @param array<string, int> $skipped
+     * @param array{from: string, to: string, days: int}|null $range
+     */
+    private function finish(int $blocks, array $skipped, ?array $range): AccountExport
+    {
+        $camps = $this->camps;
+        $this->pool = [];
         // The placeholder campaign goes when nothing real used it.
         if (isset($camps[self::NO_CAMPAIGN]) && count($camps) > 1) {
             $c = $camps[self::NO_CAMPAIGN];
             if ($c->rows === 0 && $c->kw === 0 && $c->ag === []) {
                 unset($camps[self::NO_CAMPAIGN]);
             }
+        }
+        // A campaign's keywords, by the campaign name they give, for a
+        // campaign with no campaign report to take its spend from.
+        $kwsOf = [];
+        foreach ($this->kws as $k) {
+            $kwsOf[$k->campaign][] = $k;
         }
         foreach ($camps as $c) {
             $c->bidL = mb_strtolower($c->bid, 'UTF-8');
@@ -620,8 +719,8 @@ final class ExportReader
                 $cost = 0.0;
                 $conv = 0.0;
                 $found = false;
-                foreach ($kws as $k) {
-                    if ($k->campaign === $c->name && is_finite($k->cost)) {
+                foreach ($kwsOf[$c->name] ?? [] as $k) {
+                    if (is_finite($k->cost)) {
                         $found = true;
                         $cost += $k->cost;
                         $conv += is_finite($k->conv) ? $k->conv : 0.0;
@@ -634,34 +733,35 @@ final class ExportReader
                 }
             }
         }
-        $campOf = static fn (string $name): ?\stdClass => $camps[$name !== '' ? $name : self::NO_CAMPAIGN] ?? null;
-        foreach ($groups as $g) {
+        unset($kwsOf);
+        $campOf = static fn (string $name): ?ExportCampaign => $camps[$name !== '' ? $name : self::NO_CAMPAIGN] ?? null;
+        foreach ($this->groups as $g) {
             $c = $campOf($g->campaign);
             $g->live = !self::dead($g->status) && !($c !== null && !$c->live);
             $g->c = $c;
         }
-        foreach ($kws as $k) {
+        foreach ($this->kws as $k) {
             $c = $campOf($k->campaign);
             $k->live = !self::dead($k->status) && !self::dead($k->gstatus) && !self::dead($k->cstatus) && !($c !== null && !$c->live);
             $k->c = $c;
         }
-        foreach ($ads as $a) {
+        foreach ($this->ads as $a) {
             $c = $campOf($a->campaign);
             $a->live = !self::dead($a->status) && !self::dead($a->gstatus) && !self::dead($a->cstatus) && !($c !== null && !$c->live);
         }
 
         $export = new AccountExport(
-            count($blocks),
-            $read,
+            $blocks,
+            $this->read,
             $skipped,
             $range,
-            $has,
+            $this->has,
             array_values($camps),
-            array_values($groups),
-            $kws,
-            $negs,
-            $ads,
-            $terms
+            array_values($this->groups),
+            $this->kws,
+            $this->negs,
+            $this->ads,
+            $this->terms
         );
         $export->total();
 

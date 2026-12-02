@@ -230,11 +230,14 @@ template_top('Account Health');
     <?php if (is_array($tracked)) {
         $k = $tracked['keywords'];
         $c = $tracked['campaigns']; ?>
-        <p>Waste judged on <?php echo $e($tracked['traffic_source']['name']); ?>'s tracked sales<?php echo $tracked['ppc_account'] === null ? '' : ' (' . $e($tracked['ppc_account']['name']) . ')'; ?>:
-            <?php echo $count($tracked['conversions']['used']); ?> conversions in place of Google's <?php echo $count($tracked['conversions']['google']); ?>.
-            Keywords: <?php echo $count($k['matched']); ?> matched, <?php echo $count($k['in_several_places']); ?> in several places and <?php echo $count($k['not_found']); ?> not found in Prosper202, which keep Google's count.
+        <p>The waste checks (keywords and campaigns with no sales, and costly campaigns) are judged on <?php echo $e($tracked['traffic_source']['name']); ?>'s tracked sales<?php echo $tracked['ppc_account'] === null ? '' : ' (' . $e($tracked['ppc_account']['name']) . ')'; ?>:
+            <?php echo $count($tracked['conversions']['used']); ?> conversions in place of Google's <?php echo $count($tracked['conversions']['google']); ?>. The other checks use Google's count, which its bidding learns from.
+            Keywords: <?php echo $count($k['matched']); ?> matched; <?php echo $count($k['in_several_places']); ?> in several places, <?php echo $count($k['too_few_clicks']); ?> with under half of Google's clicks in Prosper202 and <?php echo $count($k['not_found']); ?> not found keep Google's count.
             Campaigns: <?php echo $count($c['matched_by_utm_campaign'] + $c['matched_by_keywords']); ?> matched, <?php echo $count($c['not_matched']); ?> not.
             Search terms always use Google's count.</p>
+        <?php if ($tracked['window']['sales_may_still_arrive']) { ?>
+            <p class="form-text">The dates end within the last week, so sales from those days may still arrive.</p>
+        <?php } ?>
         <?php if ($k['not_found_by_spend'] !== []) { ?>
             <p class="form-text">Spending keywords Prosper202 saw no click on: <?php echo $e(implode(', ', $k['not_found_by_spend'])); ?>. Check that their final URLs carry the tracking link.</p>
         <?php }

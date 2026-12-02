@@ -161,9 +161,11 @@ final class AccountHealthIntegrationTest extends TestCase
         for ($i = 0; $i < 9; $i++) {
             $row(self::USER, $google, self::$ids['second'], 'roof repair', 0, 1, 100.0, $inWindow);
         }
-        // gutter cleaning: one sale, under utm_campaign Gutters, on the main account.
+        // gutter cleaning: 6 of Google's 10 clicks and one sale, under utm_campaign Gutters, on the main account.
         $row(self::USER, $google, self::$ids['main'], 'gutter cleaning', self::$ids['utm:Gutters'], 1, 50.0, $inWindow);
-        $row(self::USER, $google, self::$ids['main'], 'gutter cleaning', self::$ids['utm:Gutters'], 0, 0.0, $inWindow);
+        for ($i = 0; $i < 5; $i++) {
+            $row(self::USER, $google, self::$ids['main'], 'gutter cleaning', self::$ids['utm:Gutters'], 0, 0.0, $inWindow);
+        }
         // After the export's dates: not counted.
         for ($i = 0; $i < 5; $i++) {
             $row(self::USER, $google, self::$ids['main'], 'gutter cleaning', self::$ids['utm:Gutters'], 1, 50.0, $after);
@@ -177,14 +179,15 @@ final class AccountHealthIntegrationTest extends TestCase
 
     public function testTrackedSalesTakeGooglesPlaceWhereTheMatchIsSure(): void
     {
-        $answer = (new AccountHealthController(self::$db, self::USER))->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google']])['data'];
+        $answer = (new AccountHealthController(self::$db, self::USER, null, self::utc('2026-12-20 00:00:00')))->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google']])['data'];
         $t = $answer['tracked'];
 
         self::assertSame(['id' => self::$ids['google'], 'name' => 'Google Ads'], $t['traffic_source']);
         self::assertNull($t['ppc_account']);
-        self::assertSame(['time_from' => '2026-11-01', 'time_to' => '2026-11-30', 'period' => null, 'from_export' => true], $t['window']);
+        self::assertSame(['time_from' => '2026-11-01', 'time_to' => '2026-11-30', 'period' => null, 'from_export' => true, 'sales_may_still_arrive' => false], $t['window']);
         self::assertSame(2, $t['keywords']['matched']);
         self::assertSame(2, $t['keywords']['in_several_places']);
+        self::assertSame(0, $t['keywords']['too_few_clicks']);
         self::assertSame(1, $t['keywords']['not_found'], 'gutter guards: no click');
         self::assertSame(3, $t['keywords']['prosper202_rows']);
         self::assertFalse($t['keywords']['truncated']);
@@ -192,17 +195,51 @@ final class AccountHealthIntegrationTest extends TestCase
         // Roof keeps its keywords' mix (0 tracked + 2 + 1 Google's); Gutters takes utm_campaign Gutters' 1 sale.
         self::assertSame(10.0, (float) $t['conversions']['google']);
         self::assertSame(4.0, (float) $t['conversions']['used']);
+        self::assertSame([7.0, 1.0], [$t['conversions']['matched_google'], $t['conversions']['matched_tracked']]);
         self::assertSame(10, $t['conversions']['prosper202_total']);
         self::assertSame(950.0, $t['conversions']['prosper202_revenue']);
         self::assertSame(['account' => 'mixed', 'campaigns' => 'mixed', 'keywords' => 'mixed', 'search_terms' => 'google'], $t['judged_on']);
 
         $byId = array_column($answer['checks'], null, 'id');
         self::assertSame('mixed', $byId['kw-waste']['judged_on']);
-        // The average is the tracked 140 / 4 = $35.00, not Google's 140 / 10 = $14.00.
+        // The waste checks' average is the tracked 140 / 4 = $35.00; the
+        // check on Google's own conversion tracking reads Google's 140 / 10.
         self::assertStringContainsString('($35.00)', $byId['kw-waste']['evidence']);
-        self::assertStringContainsString('$35.00 each', $byId['conv-any']['evidence']);
+        self::assertSame('google', $byId['conv-any']['judged_on']);
+        self::assertStringContainsString('$14.00 each', $byId['conv-any']['evidence']);
         self::assertSame(140.0, $answer['totals']['cost']);
-        self::assertSame(4.0, (float) $answer['totals']['conversions']);
+        self::assertSame(10.0, (float) $answer['totals']['conversions']);
+        // 1 sale tracked where Google counted 7 on the same keywords.
+        self::assertSame('fix', $byId['tracked-gap']['status']);
+        self::assertStringStartsWith('1 sale tracked against Google\'s 7 conversions on the 2 keywords matched.', (string) $byId['tracked-gap']['evidence']);
+    }
+
+    private static function utc(string $time): int
+    {
+        return (new \DateTimeImmutable($time, new \DateTimeZone('UTC')))->getTimestamp();
+    }
+
+    /**
+     * Whether the dates end too recently for every sale to be in is read
+     * with the window's last day in the account's zone, as the reports read
+     * it (CLAUDE.md #29): 30 November ends 14 hours earlier at UTC+14.
+     */
+    public function testWhetherSalesMayStillArriveIsReadInTheAccountsZone(): void
+    {
+        $now = self::utc('2026-12-07 22:59:59');
+        $late = static fn (): bool => (new AccountHealthController(self::$db, self::USER, null, $now))
+            ->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google']])['data']['tracked']['window']['sales_may_still_arrive'];
+
+        self::assertTrue($late(), 'at UTC, 30 November ended 23 hours under 7 days ago');
+        self::q("UPDATE 202_users SET user_timezone = 'Pacific/Kiritimati' WHERE user_id = " . self::USER);
+        try {
+            self::assertFalse($late(), 'at UTC+14 it ended 13 hours over 7 days ago');
+        } finally {
+            self::q("UPDATE 202_users SET user_timezone = 'UTC' WHERE user_id = " . self::USER);
+        }
+        $period = (new AccountHealthController(self::$db, self::USER, null, $now))
+            ->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google'], 'period' => 'lastmonth'])['data']['tracked']['window'];
+        self::assertTrue($period['sales_may_still_arrive'], 'last month ended a week ago');
     }
 
     public function testOneAccountAndOtherDatesNarrowTheSales(): void

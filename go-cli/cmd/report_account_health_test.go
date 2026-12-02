@@ -60,8 +60,8 @@ const healthExport = "Campaign report\nCampaign,Cost,Conversions\nBrand,10.00,1\
 
 const healthAnswer = `{"data":{"score":72,"raw_score":72,"grade":"Needs work","min_checks":8,"checked":12,"total":55,"pass":7,"review":3,"fix":2,"not_checked":43,"not_applicable":0,
  "currency":"USD","totals":{"cost":140,"conversions":4,"cost_per_conversion":35,"from":"keywords"},"skipped":[{"what":"rows with no campaign","count":2}],
- "tracked":{"traffic_source":{"id":3,"name":"Google Ads"},"keywords":{"matched":2,"in_several_places":2,"not_found":1,"truncated":false},
-  "campaigns":{"matched_by_utm_campaign":0,"matched_by_keywords":1,"not_matched":1},"conversions":{"google":10,"used":4}},
+ "tracked":{"traffic_source":{"id":3,"name":"Google Ads"},"keywords":{"matched":2,"in_several_places":2,"too_few_clicks":1,"not_found":1,"truncated":false},
+  "campaigns":{"matched_by_utm_campaign":0,"matched_by_keywords":1,"not_matched":1},"conversions":{"google":10,"used":4},"window":{"sales_may_still_arrive":true}},
  "checks":[],"fix_list":"Fix first\n1. Pause the keywords spending with no sales\n"}}`
 
 func writeHealthExport(t *testing.T, content string) string {
@@ -121,7 +121,8 @@ func TestReportAccountHealthTextSaysTheScoreAndTheFixes(t *testing.T) {
 		"Score 72/100: Needs work\n",
 		"12 of 55 checks ran: 7 pass, 3 to review, 2 to fix; 43 need data the export does not hold",
 		"Spend 140 USD, 4 conversions, 35 each (from the keywords)",
-		"Judged on Google Ads's tracked sales: 4 conversions in place of Google's 10",
+		"Waste checks judged on Google Ads's tracked sales: 4 conversions in place of Google's 10; keywords 2 matched, 2 in several places, 1 with under half of Google's clicks, 1 not found",
+		"The dates end within the last week, so sales from those days may still arrive\n",
 		"Skipped: rows with no campaign (2)",
 		"Fix first\n1. Pause the keywords spending with no sales\n",
 	} {

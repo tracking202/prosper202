@@ -116,7 +116,11 @@ final class AccountAudit
     }
 
     /**
-     * The checks run over $d, scored.
+     * The checks run over $d, scored. $before is called with each check's id
+     * before it runs (to put the counts it reads in place), and $extra are
+     * results worked out elsewhere, listed and scored after the checks.
+     *
+     * @param list<array<string, mixed>> $extra
      *
      * @return array{
      *     results: list<array<string, mixed>>, score: ?int, raw: ?int, min: int, grade: ?string,
@@ -124,16 +128,22 @@ final class AccountAudit
      *     issues: list<array<string, mixed>>, biggest: ?array<string, mixed>, weightChecked: int, weightAll: int
      * }
      */
-    public function audit(AccountExport $d): array
+    public function audit(AccountExport $d, ?\Closure $before = null, array $extra = []): array
     {
         $results = [];
         foreach (self::CHECKS as [$id, $area, $weight, $title, $leak, $rule]) {
+            if ($before !== null) {
+                $before($id);
+            }
             try {
                 $r = $this->run($id, $d);
             } catch (\Throwable) {
                 $r = self::na('This check couldn’t read the data in this export.');
             }
             $results[] = ['id' => $id, 'g' => $area, 'w' => $weight, 't' => $title, 'leak' => $leak, 'rule' => $rule] + $r;
+        }
+        foreach ($extra as $r) {
+            $results[] = $r;
         }
         $scored = array_values(array_filter($results, static fn (array $r): bool => isset(self::POINTS[$r['s']])));
         $w = array_sum(array_column($scored, 'w'));
@@ -250,6 +260,77 @@ final class AccountAudit
 
         return $this->symbol . ($a >= 1000 ? Numbers::grouped(Numbers::round($x))
             : ($a >= 100 ? Numbers::text(Numbers::round($x)) : Numbers::fixed($x, 2)));
+    }
+
+    /**
+     * Each live keyword a negative in its campaign (or in none) blocks, with
+     * the first such negative in the export's order.
+     *
+     * Every word of a negative that blocks is a word of the keyword, at any
+     * match type, so a keyword is tried only against the negatives of its
+     * campaign filed under one of its own words: each negative under the
+     * word the fewest live keywords share.
+     *
+     * @return list<array{\stdClass, \stdClass}>
+     */
+    public static function negativeConflicts(AccountExport $d): array
+    {
+        $wordsOf = static fn (string $t): array => array_values(array_unique(explode(' ', $t)));
+        $live = [];
+        $seen = [];
+        foreach ($d->keywords as $k) {
+            if ($k->live) {
+                $live[] = $k;
+                foreach ($wordsOf($k->text) as $w) {
+                    $seen[$w] = ($seen[$w] ?? 0) + 1;
+                }
+            }
+        }
+        $filed = [];
+        foreach ($d->negatives as $i => $n) {
+            if ($n->text === '') {
+                continue;
+            }
+            $best = null;
+            foreach ($wordsOf($n->text) as $w) {
+                if ($best === null || ($seen[$w] ?? 0) < ($seen[$best] ?? 0)) {
+                    $best = $w;
+                }
+            }
+            if (isset($seen[$best])) {
+                $filed[$n->campaign][$best][] = $i;
+            }
+        }
+        $hit = [];
+        foreach ($live as $k) {
+            $tries = [];
+            foreach ($wordsOf($k->text) as $w) {
+                foreach ($filed[''][$w] ?? [] as $i) {
+                    $tries[] = $i;
+                }
+                if ($k->campaign !== '') {
+                    foreach ($filed[$k->campaign][$w] ?? [] as $i) {
+                        $tries[] = $i;
+                    }
+                }
+            }
+            if ($tries === []) {
+                continue;
+            }
+            sort($tries);
+            foreach ($tries as $i) {
+                $n = $d->negatives[$i];
+                if ($n->level === 'adgroup' && $n->adgroup !== '' && $n->adgroup !== $k->adgroup) {
+                    continue;
+                }
+                if (self::negativeBlocks($n, $k->text)) {
+                    $hit[] = [$k, $n];
+                    break;
+                }
+            }
+        }
+
+        return $hit;
     }
 
     /** Does negative $n stop keyword text $k from serving? (Close variants aside.) */
@@ -1028,24 +1109,7 @@ final class AccountAudit
                 if ($d->negatives === [] || $d->keywords === []) {
                     return self::na('Keywords and negative keywords together (a Google Ads Editor export has both).');
                 }
-                $hit = [];
-                foreach ($d->keywords as $k) {
-                    if (!$k->live) {
-                        continue;
-                    }
-                    foreach ($d->negatives as $n) {
-                        if ($n->campaign !== '' && $n->campaign !== $k->campaign) {
-                            continue;
-                        }
-                        if ($n->level === 'adgroup' && $n->adgroup !== '' && $n->adgroup !== $k->adgroup) {
-                            continue;
-                        }
-                        if (self::negativeBlocks($n, $k->text)) {
-                            $hit[] = [$k, $n];
-                            break;
-                        }
-                    }
-                }
+                $hit = self::negativeConflicts($d);
                 if ($hit === []) {
                     return self::s('pass', ['ev' => 'No negative keyword matches one of your live keywords.']);
                 }

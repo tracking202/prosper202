@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use Api\V3\Controllers\AccountHealthController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\AccountHealth\ExportReader;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FakeMysqliConnection;
 
@@ -17,7 +18,7 @@ use Tests\Support\FakeMysqliConnection;
  */
 final class AccountHealthControllerTest extends TestCase
 {
-    private const string EXPORT = "Keyword report\n\"November 1, 2026 - November 30, 2026\"\nCampaign,Ad group,Keyword,Cost (EUR),Conversions\nRoof,Leak,[roof leak],50.00,4\n";
+    private const string EXPORT = "Keyword report\n\"November 1, 2026 - November 30, 2026\"\nCampaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nRoof,Leak,[roof leak],10,50.00,4\n";
 
     /** @return iterable<string, array{array<string, mixed>, string, string}> */
     public static function refusals(): iterable
@@ -41,7 +42,9 @@ final class AccountHealthControllerTest extends TestCase
         yield 'date as a number' => [['export' => self::EXPORT, 'ppc_network_id' => 3, 'time_from' => 20261101], 'time_from', 'YYYY-MM-DD'];
         yield 'unknown key' => [['export' => self::EXPORT, 'traffic_source' => 3], 'traffic_source', ''];
         yield 'source with no conversions column' => [['export' => "Keyword report\nCampaign,Keyword,Cost\nRoof,leak,5\n", 'ppc_network_id' => 3], 'export', 'no Conversions column'];
-        yield 'source with no dates anywhere' => [['export' => "Keyword report\nCampaign,Keyword,Cost,Conversions\nRoof,leak,5,1\n", 'ppc_network_id' => 3], 'time_from', 'names no date range'];
+        yield 'source with no clicks column' => [['export' => "Keyword report\nCampaign,Keyword,Cost,Conversions\nRoof,leak,5,1\n", 'ppc_network_id' => 3], 'export', 'no Clicks column'];
+        yield 'source with no dates anywhere' => [['export' => "Keyword report\nCampaign,Keyword,Clicks,Cost,Conversions\nRoof,leak,2,5,1\n", 'ppc_network_id' => 3], 'time_from', 'names no date range'];
+        yield 'export over the row cap' => [['export' => "Campaign,Keyword,Cost\n" . str_repeat("Roof,leak,1\n", ExportReader::MAX_ROWS + 1)], 'export', 'more than 25,000 rows'];
     }
 
     /**

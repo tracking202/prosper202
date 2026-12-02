@@ -5709,15 +5709,20 @@ paths:
         Google Ads, so a key with `reports:read` may call it; role
         permission `access_to_campaign_data`. Not stageable, no dry run.
         With `ppc_network_id`, the traffic source the account's clicks were
-        sent through, the checks that read conversions judge spend on the
-        sales Prosper202 tracked from that source instead of Google's count:
-        a keyword takes the sales of Prosper202's keyword of the same text
-        (one export row of that text only; a text in several places keeps
-        Google's count), and a campaign those of the utm_campaign of the
-        same name, or the sum of its keywords when every keyword that spent
-        was matched. The sales are read over the export's own dates, or
-        `time_from` and `time_to` (or `period`). `tracked` says what was
-        matched, and each scored check's `judged_on` whose count it used.
+        sent through, the waste checks (kw-waste, camp-zero, cpa-outlier)
+        judge spend on the sales Prosper202 tracked from that source instead
+        of Google's count: a keyword takes the sales of Prosper202's keyword
+        of the same text (one export row of that text only; a text in
+        several places keeps Google's count), and a campaign those of the
+        utm_campaign of the same name, or the sum of its keywords when every
+        keyword that spent was matched; each only where Prosper202 saw at
+        least half of the clicks Google counted on it. The other checks keep
+        Google's count, and one more, tracked-gap, compares the two counts
+        on the rows matched and says when the dates end too recently for
+        every sale to have arrived. The sales are read over the export's own
+        dates, or `time_from` and `time_to` (or `period`). `tracked` says
+        what was matched, and each scored check's `judged_on` whose count it
+        used. An export of more than 25,000 rows is a 422.
         Money is in `currency`: the one the export's headers name, else the
         account's. Present when `features.account_health` is in
         /capabilities (1.9.81 and later).
@@ -17699,11 +17704,13 @@ components:
                 time_to: {type: string, nullable: true}
                 period: {type: string, nullable: true}
                 from_export: {type: boolean}
+                sales_may_still_arrive: {type: boolean, description: "The window ends within the last 7 days, in the account's time zone"}
             keywords:
               type: object
               properties:
                 matched: {type: integer}
                 in_several_places: {type: integer}
+                too_few_clicks: {type: integer, description: Keywords matched by text on which Prosper202 saw under half of the clicks Google counted; they keep Google's count}
                 not_found: {type: integer}
                 matched_spend_share: {type: number}
                 not_found_by_spend:
@@ -17725,6 +17732,8 @@ components:
               properties:
                 google: {type: number, nullable: true}
                 used: {type: number, nullable: true}
+                matched_google: {type: number, description: Google's conversions on the rows matched}
+                matched_tracked: {type: number, description: Prosper202's sales on the rows matched}
                 prosper202_total: {type: integer}
                 prosper202_revenue: {type: number}
                 revenue_currency: {type: string}

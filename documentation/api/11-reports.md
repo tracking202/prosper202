@@ -259,15 +259,20 @@ the spend at stake (`money`, with `money_kind`) and the `fix`. `score` (0 to
 the fixes as plain text. Money is in `currency`, the one the export's headers
 name or else the account's.
 
-With `ppc_network_id`, the checks that read conversions (no conversions
-anywhere, campaigns with none, cost per conversion, budgets, bidding volume,
-keywords and search terms spending with none) judge spend on the sales
-Prosper202 tracked from that source, not on Google's count. A keyword takes
-the sales of Prosper202's keyword of the same text when that text is on one
-row of the export (a text in several ad groups keeps Google's count); a
-campaign takes those of the `utm_campaign` of the same name, or the sum of its
-keywords when every keyword that spent was matched. Search terms keep Google's
-count. The sales are read over the dates in the export's report titles, or
+With `ppc_network_id`, the waste checks (keywords and campaigns spending
+with no conversions, and campaigns paying far above the average) judge spend
+on the sales Prosper202 tracked from that source, not on Google's count. A
+keyword takes the sales of Prosper202's keyword of the same text when that
+text is on one row of the export (a text in several ad groups keeps Google's
+count); a campaign takes those of the `utm_campaign` of the same name, or the
+sum of its keywords when every keyword that spent was matched. Either is
+matched only where Prosper202 saw at least half of the clicks Google counted
+on it: a keyword Prosper202 saw 1 of 400 clicks of keeps Google's count. The
+other checks keep Google's count, since Smart Bidding, conversion values and
+conversion actions are Google's own, and one more check, `tracked-gap`,
+fails when Prosper202 tracked under half of Google's conversions on the rows
+matched and says when the dates end within the last 7 days (in the account's
+time zone), when sales may still arrive. Search terms keep Google's count. The sales are read over the dates in the export's report titles, or
 `time_from` and `time_to` (or `period`); `ppc_account_id` narrows them to one
 of the source's accounts. `data.tracked` says what was matched, and each
 scored check's `judged_on` (`google`, `prosper202` or `mixed`) whose count it
@@ -276,8 +281,9 @@ used.
 The route asks the `reports` read scope and `access_to_campaign_data`, stores
 nothing and changes nothing in Google Ads; it is not stageable and takes no
 `dry_run`. A malformed field, an unknown key, a source or account that is not
-the account's, an export with no Conversions column when a source is named, or
-an export with no dates and none given is a `422` naming the field. Servers
+the account's, an export with no Conversions or Clicks column when a source is named, an
+export of more than 25,000 rows, or an export with no dates and none given is
+a `422` naming the field. Servers
 that serve it list `features.account_health` in `/capabilities` (1.9.81 and
 later).
 

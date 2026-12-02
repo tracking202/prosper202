@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
+use Api\V3\Support\TimeBound;
 use Prosper202\AccountHealth\AccountExport;
 use Prosper202\AccountHealth\ExportReader;
 use Prosper202\AccountHealth\HealthCheck;
@@ -21,11 +23,13 @@ use Prosper202\AccountHealth\TrackedSales;
  *
  * With ppc_network_id, the waste checks judge spend on the sales Prosper202
  * tracked from that traffic source over the export's dates, not on Google's
- * conversion count (TrackedSales says what is matched to what).
+ * conversion count, and one more check compares the two (TrackedSales says
+ * what is matched to what).
  */
 final class AccountHealthController
 {
     use StatementHelpers;
+    use AccountTimezone;
 
     /** The largest export one check reads. */
     public const int MAX_EXPORT_BYTES = 4_194_304;
@@ -48,7 +52,8 @@ final class AccountHealthController
     public function __construct(
         private readonly \mysqli $db,
         private readonly int $userId,
-        private readonly ?ReportsController $reports = null
+        private readonly ?ReportsController $reports = null,
+        private readonly ?int $now = null
     ) {
     }
 
@@ -98,14 +103,15 @@ final class AccountHealthController
         }
 
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
-        $tracked = $network === null ? null : $this->tracked($d, $reports, $network, $account, $payload);
+        $gap = null;
+        $tracked = $network === null ? null : $this->tracked($d, $reports, $network, $account, $payload, $gap);
         if (count($d->currencies) === 1) {
             [$currency, $from] = [$d->currencies[0], 'export'];
         } else {
             [$currency, $from] = [$reports->accountCurrency(), 'account'];
         }
 
-        return ['data' => HealthCheck::answer($d, $currency, $from, $tracked)];
+        return ['data' => HealthCheck::answer($d, $currency, $from, $tracked, $gap)];
     }
 
     /**
@@ -113,13 +119,19 @@ final class AccountHealthController
      * (TrackedSales) and answers what was matched.
      *
      * @param array<string, mixed> $payload
+     * @param array<string, mixed>|null $gap set to TrackedSales::gapCheck()'s result
      * @return array<string, mixed>
      */
-    private function tracked(AccountExport $d, ReportsController $reports, int $network, ?int $account, array $payload): array
+    private function tracked(AccountExport $d, ReportsController $reports, int $network, ?int $account, array $payload, ?array &$gap): array
     {
         if (!isset($d->has['conv'])) {
             throw new ValidationException('Invalid export', [
                 'export' => 'has no Conversions column, so there is no conversion count for Prosper202\'s tracked sales to replace; add the Conversions column to the reports, or leave out ppc_network_id',
+            ]);
+        }
+        if (!isset($d->has['clicks'])) {
+            throw new ValidationException('Invalid export', [
+                'export' => 'has no Clicks column, so Prosper202\'s clicks cannot be compared with Google\'s to tell which tracked sales stand for a keyword\'s; add the Clicks column to the reports, or leave out ppc_network_id',
             ]);
         }
         $window = array_intersect_key($payload, array_flip(self::WINDOW));
@@ -142,6 +154,8 @@ final class AccountHealthController
         [$campaigns, $campaignsCut] = $this->rows($reports, $filters, 'utm_campaign', self::CAMPAIGN_PAGES);
         $clean = static fn (string $s): string => (string) ResponseSanitizer::cleanVisitorString($s);
         $matched = TrackedSales::apply($d, $keywords, $campaigns, $clean);
+        $late = $this->salesMayStillArrive($window);
+        $gap = TrackedSales::gapCheck($matched, $late, $source);
 
         return [
             'traffic_source' => ['id' => $network, 'name' => $source],
@@ -151,12 +165,15 @@ final class AccountHealthController
                 'time_to' => $window['time_to'] ?? null,
                 'period' => $window['period'] ?? null,
                 'from_export' => $fromExport,
+                'sales_may_still_arrive' => $late,
             ],
             'keywords' => $matched['keywords'] + ['prosper202_rows' => count($keywords), 'truncated' => $keywordsCut],
             'campaigns' => $matched['campaigns'] + ['prosper202_rows' => count($campaigns), 'truncated' => $campaignsCut],
             'conversions' => [
                 'google' => $matched['google_conversions'],
                 'used' => $matched['conversions_used'],
+                'matched_google' => $matched['matched']['google_conversions'],
+                'matched_tracked' => $matched['matched']['tracked_conversions'],
                 'prosper202_total' => (int) $summary['data']['total_leads'],
                 'prosper202_revenue' => (float) $summary['data']['total_income'],
                 'revenue_currency' => (string) $summary['data']['currency'],
@@ -164,6 +181,26 @@ final class AccountHealthController
             'search_terms' => TrackedSales::GOOGLE,
             'judged_on' => $matched['judged_on'],
         ];
+    }
+
+    /**
+     * Whether the window ends within TrackedSales::LATE_DAYS of now, so that
+     * sales of its last days may still be recorded. Its dates are read in
+     * the account's zone, as the reports read them.
+     *
+     * @param array<string, mixed> $window time_from, time_to and period, as given
+     */
+    private function salesMayStillArrive(array $window): bool
+    {
+        $now = $this->now ?? time();
+        $zone = fn (): string => $this->accountTimezone();
+        [, $end] = TimeBound::window($window, $zone);
+        if (($window['period'] ?? '') !== '') {
+            [, $periodEnd] = TimeBound::period($window['period'], $zone, $now);
+            $end = $end === null ? $periodEnd : ($periodEnd === null ? $end : min($end, $periodEnd));
+        }
+
+        return $end === null || $end > $now - TrackedSales::LATE_DAYS * 86400;
     }
 
     /**
