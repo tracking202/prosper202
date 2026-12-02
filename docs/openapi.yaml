@@ -5032,6 +5032,11 @@ paths:
                   budget:
                     type: number
                     nullable: true
+                    description: The total planned a day, the budget asked for or today's total (never below held_budget).
+                  budget_asked:
+                    type: number
+                    nullable: true
+                    description: The budget parameter as sent, or null.
                   current_budget:
                     type: number
                     nullable: true
@@ -5042,7 +5047,7 @@ paths:
                   moved:
                     type: number
                     nullable: true
-                    description: The budget a day one step moves.
+                    description: The budget a day one step moves; 0 unless verdict is move.
                   move_from:
                     type: array
                     items:
@@ -5105,14 +5110,23 @@ paths:
                         today:
                           type: number
                           nullable: true
-                          description: Today's budget a day.
+                          description: What it spends a day now (the last 7 days' average).
+                        at_budget:
+                          type: number
+                          nullable: true
+                          description: Its share of budget in today's shares (today when no budget was asked for).
                         new:
                           type: number
                           nullable: true
-                          description: The budget a day after one step.
+                          description: >-
+                            The suggested budget a day after one step when
+                            verdict is move; at_budget otherwise. No step goes
+                            past half its lowest or 1.5 times its highest day
+                            seen, unless at_budget already does.
                         change:
                           type: number
                           nullable: true
+                          description: new against today, as a share.
                         range_low:
                           type: number
                           nullable: true
@@ -5139,7 +5153,7 @@ paths:
                           nullable: true
                         returns:
                           type: array
-                          description: What other budgets are likely to bring, at -50%, -20%, 0, +20%, +50% and +100% of today's.
+                          description: What other budgets are likely to bring, at -50%, -20%, 0, +20%, +50% and +100% of today.
                           items:
                             type: object
                             properties:
