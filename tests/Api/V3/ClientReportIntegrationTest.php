@@ -131,6 +131,22 @@ final class ClientReportIntegrationTest extends TestCase
             'November in New York is 30 days and an hour, the hour the clocks went back');
     }
 
+    public function testAWindowThatEndsAfterNowIsComparedWithAsManyDaysBefore(): void
+    {
+        // Nov 5 at 12:00: November so far is Nov 1 to 5, against Oct 2 to Oct 6 at 12:00.
+        $now = (new \DateTimeImmutable('2026-11-05 12:00', new \DateTimeZone(self::ZONE)))->getTimestamp();
+        $answer = (new ReportsController(self::$db, self::USER))->clientReport(['time_from' => '2026-11-01', 'time_to' => '2026-11-30'], $now);
+        $r = $answer['data'];
+
+        self::assertSame('November 2026 (so far)', $r['period_label']);
+        self::assertSame('Oct 2 to 6, 2026', $r['previous_label']);
+        $f = array_column($r['figures'], null, 'metric');
+        self::assertSame([10.0, 1.0], [$f['cost']['previous'], $f['conv']['previous']], 'five days against five, not against thirty');
+
+        $named = $this->report(['period' => 'thismonth']);
+        self::assertStringEndsWith('(so far)', $named['data']['period_label'], 'a named period that ends now is so far too');
+    }
+
     public function testAWindowWithoutTwoEndsIsRefusedAsThisReportsOwnNeed(): void
     {
         foreach ([[], ['period' => 'alltime'], ['time_from' => '2026-11-01']] as $params) {

@@ -1161,6 +1161,8 @@ class ReportsController
             unset($params[$own]);
         }
         $timezone = $this->accountTimezone();
+        // One clock for both windows and for "so far".
+        $now ??= time();
         try {
             $windows = PreviousWindow::of($params, static fn (): string => $timezone, $now);
         } catch (ValidationException $refused) {
@@ -1171,7 +1173,9 @@ class ReportsController
             throw new ValidationException('Invalid window', ['period' => 'A client report covers a window with both ends and'
                 . ' compares it with the one before: give a period such as lastmonth or last30, or time_from and time_to']);
         }
-        $now ??= time();
+        // A window that ends after now is compared with as much of the one
+        // before (a named period that ends now already is).
+        $windows = PreviousWindow::soFar($windows, $now, new \DateTimeZone($timezone));
 
         $current = $this->summary($windows['current']);
         $previous = $this->summary($windows['previous']);
@@ -1229,7 +1233,8 @@ class ReportsController
             'currency' => $currency,
             'current' => ['from' => $localDay($windows['window']['time_from']), 'to' => $localDay($windows['window']['time_to'])],
             'previous' => ['from' => $localDay($windows['previous_window']['time_from']), 'to' => $localDay($windows['previous_window']['time_to'])],
-            'to_date' => $windows['window']['time_to'] > $now,
+            'to_date' => $windows['window']['time_to'] >= $now,
+            'other_currencies' => $current['other_currencies'],
             'goal' => $options['goal'],
             'target' => $options['target'],
             'conversion_word' => $options['conversion_word'],

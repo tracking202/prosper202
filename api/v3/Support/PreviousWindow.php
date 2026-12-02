@@ -91,6 +91,32 @@ final class PreviousWindow
         ];
     }
 
+    /**
+     * of()'s answer for a window that ends after $now, with the previous
+     * window cut to the same stretch of its own: as long after its start, on
+     * the account's wall clock, as $now is after the window's. A window that
+     * has ended is answered as it was.
+     *
+     * @param array{current: array<string, mixed>, previous: array<string, mixed>,
+     *     window: array{time_from: int, time_to: int}, previous_window: array{time_from: int, time_to: int}} $windows
+     * @return array{current: array<string, mixed>, previous: array<string, mixed>,
+     *     window: array{time_from: int, time_to: int}, previous_window: array{time_from: int, time_to: int}}
+     */
+    public static function soFar(array $windows, int $now, \DateTimeZone $zone): array
+    {
+        $from = $windows['window']['time_from'];
+        if ($windows['window']['time_to'] <= $now || $now < $from) {
+            return $windows;
+        }
+        $at = static fn (int $t): \DateTimeImmutable => (new \DateTimeImmutable('@' . $t))->setTimezone($zone);
+        $elapsed = $at($from)->diff($at($now));
+        $prevTo = min($windows['previous_window']['time_to'], $at($windows['previous_window']['time_from'])->add($elapsed)->getTimestamp());
+        $windows['previous_window']['time_to'] = $prevTo;
+        $windows['previous']['time_to'] = (string) $prevTo;
+
+        return $windows;
+    }
+
     private static function isDate(mixed $value): bool
     {
         return is_string($value) && preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', trim($value)) === 1;

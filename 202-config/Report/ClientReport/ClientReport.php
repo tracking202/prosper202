@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\ClientReport;
 
+use Prosper202\Conversion\Ledger\RevenueCurrencies;
+
 /**
  * A report to hand a client: one window's spend, conversions and revenue
  * against the window before it, which changes are bigger than chance, why
@@ -58,8 +60,9 @@ final class ClientReport
      *   every day of the window so far, oldest first, a day with no traffic as zeros
      * @param array{
      *   currency: string, current: array{from: string, to: string}, previous?: ?array{from: string, to: string},
-     *   to_date?: bool, goal?: string, target?: ?float, conversion_word?: string
-     * } $options
+     *   to_date?: bool, goal?: string, target?: ?float, conversion_word?: string,
+     *   other_currencies?: list<array{currency: ?string, conversions: int, amount: float|string}>
+     * } $options to_date: the window ends after now, so its last day is not over
      * @return array<string, mixed>
      */
     public static function build(array $current, ?array $previous, array $campaigns, array $days, array $options): array
@@ -148,7 +151,8 @@ final class ClientReport
     {
         $v1 = $c[$k];
         $v0 = $p[$k];
-        if ($v1 === null || $v0 === null) {
+        // A change across zero (refunds above charges) has no percent.
+        if ($v1 === null || $v0 === null || $v1 < 0 || $v0 < 0) {
             return ['metric' => $k, 'value' => $v1, 'previous' => $v0, 'change_pct' => null, 'new' => false,
                 'direction' => 0, 'real' => false, 'better' => 0];
         }
@@ -278,18 +282,23 @@ final class ClientReport
         $conv = $M['conv'];
         $eff = $M[$E];
 
-        // The headline.
+        // The headline. A change is called only when it is real; one that
+        // could be chance is given with its size and said so, never "steady".
         $mv = $roasGoal && $hasValue ? $M['value'] : $conv;
         $subj = $roasGoal && $hasValue ? 'Revenue' : $Many;
         $v = $ok && $mv['real'] ? $mv['direction'] : 0;
         $vp = $mv['new'] ? 'from none' : ($mv['change_pct'] !== null ? $whole($mv['change_pct']) . '%' : '');
+        $chance = static fn (array $m): bool => $m['direction'] !== 0 && !$m['real'];
+        $plainNow = $roasGoal && $hasValue ? $money($c['value']) . ' in revenue' : ucfirst($this->counted($c['conv']));
+        $lead = !$ok || ($mv['change_pct'] === null && !$mv['new'])
+            ? $plainNow
+            : ($mv['direction'] === 0 ? 'Steady ' . strtolower($subj)
+                : $subj . ($mv['direction'] > 0 ? ' up ' : ' down ') . $vp . ($chance($mv) ? ' (could be chance)' : ''));
+        $belowZero = $c['cost'] < 0 ? 'the spend recorded was ' . $money($c['cost']) . ', below zero' : '';
         if (!($c['cost'] > 0)) {
             $headline = $c['conv'] <= 0 && !$hasValue
-                ? 'No ad spend was recorded in this period.'
-                : ($v !== 0 ? $subj . ($v > 0 ? ' up ' : ' down ') . $vp
-                    : ($ok ? 'Steady ' . strtolower($subj)
-                        : ($roasGoal && $hasValue ? $money($c['value']) . ' in revenue' : ucfirst($this->counted($c['conv'])))))
-                . '; no ad spend was recorded.';
+                ? ($belowZero !== '' ? 'The spend recorded in this period was ' . $money($c['cost']) . ', below zero.' : 'No ad spend was recorded in this period.')
+                : $lead . '; ' . ($belowZero !== '' ? $belowZero : 'no ad spend was recorded') . '.';
         } elseif ($c['conv'] <= 0 && !$hasValue) {
             $headline = $ok && $p['conv'] > 0
                 ? 'No ' . $many . ' recorded this period, after ' . ClientReportFormat::count($p['conv']) . ' the period before.'
@@ -307,8 +316,10 @@ final class ClientReport
             $steadyEff = $roasGoal ? 'return on ad spend' : 'cost per ' . $one;
             $effNow = $roasGoal ? 'at a ' . $x($c['roas']) . ' return on ad spend' : 'at ' . $money($c['cpa']) . ' each';
             $headline = match (true) {
-                !$effKnown && $v === 0 => 'Steady ' . strtolower($subj) . ($eff['value'] !== null ? ', ' . $effNow : '') . '.',
-                !$effKnown => $subj . ($v > 0 ? ' up ' : ' down ') . $vp . ($eff['value'] !== null ? ', ' . $effNow : '') . '.',
+                !$effKnown => $lead . ($eff['value'] !== null ? ', ' . $effNow : '') . '.',
+                $mv['change_pct'] === null && !$mv['new'] => $lead . ', ' . $effNow . '.',
+                $chance($mv) || $chance($eff) => $lead . '; ' . $steadyEff
+                    . ($eff['direction'] === 0 ? ' steady' : ($eff['direction'] > 0 ? ' up ' : ' down ') . $ep . ($chance($eff) ? ' (could be chance)' : '')) . '.',
                 $v > 0 && $ef > 0 => $subj . ' up ' . $vp . ', ' . ($roasGoal ? 'at a better return on ad spend.' : 'and each one cheaper.'),
                 $v > 0 && $ef < 0 => $subj . ' up ' . $vp . ', but ' . ($roasGoal ? 'at a lower return on ad spend.' : 'each one cost more.'),
                 $v < 0 && $ef > 0 => $roasGoal ? 'Less revenue, but a better return on ad spend.' : 'Fewer ' . $many . ', but each one cheaper.',
@@ -324,10 +335,12 @@ final class ClientReport
         // What happened.
         if ($c['cost'] > 0) {
             $spendNote = $ok
-                ? ' (' . ($M['cost']['new'] ? 'none was recorded in' : ($M['cost']['direction'] === 0 ? 'about the same as' : ClientReportFormat::change($M['cost']['change_pct'], false) . ' on')) . ' ' . $vsShort . ')'
+                ? ' (' . ($M['cost']['new'] ? 'none was recorded in'
+                    : ($M['cost']['change_pct'] === null ? $money($p['cost']) . ' in'
+                        : ($M['cost']['direction'] === 0 ? 'about the same as' : ClientReportFormat::change($M['cost']['change_pct'], false) . ' on'))) . ' ' . $vsShort . ')'
                 : '';
             $convNote = $ok && ($conv['change_pct'] !== null || $conv['new'])
-                ? ' (' . ($conv['direction'] === 0 ? 'flat' : ClientReportFormat::change($conv['change_pct'], $conv['new'])) . ')'
+                ? ' (' . ($conv['direction'] === 0 ? 'flat' : ClientReportFormat::change($conv['change_pct'], $conv['new']) . ($chance($conv) ? ', could be chance' : '')) . ')'
                 : '';
             $opening = !empty($o['to_date']) || !preg_match('/^([A-Z][a-z]+ )?\d{4}$/', ClientReportFormat::range($cur['from'], $cur['to'])) ? 'From ' : 'In ';
             if ($cur['from'] === $cur['to']) {
@@ -335,9 +348,11 @@ final class ClientReport
             }
             $happened[] = $opening . $curLabel . ', the ads spent ' . $money($c['cost']) . $spendNote
                 . ' and brought ' . $this->counted($c['conv']) . $convNote . '.';
-            $before = static fn (array $m, string $was): string => $m['direction'] === 0
+            $before = static fn (array $m, string $was): string => $m['change_pct'] === null && !$m['new']
+                ? ', against ' . $was . ' before.'
+                : ($m['direction'] === 0
                 ? ', about the same as before.'
-                : ', ' . ($m['direction'] > 0 ? 'up' : 'down') . ' from ' . $was . '.';
+                : ', ' . ($m['direction'] > 0 ? 'up' : 'down') . ' from ' . $was . '.');
             if ($roasGoal && $hasValue) {
                 $happened[] = 'Revenue was ' . $money($c['value']) . ', a return of ' . $x($c['roas']) . ' on ad spend'
                     . ($ok && $p['roas'] !== null ? $before($M['roas'], $x($p['roas'])) : '.');
@@ -356,16 +371,17 @@ final class ClientReport
             if ($ok && !$eff['real'] && $eff['direction'] !== 0 && $eff['change_pct'] !== null) {
                 $happened[] = 'With ' . $this->counted(min($c['conv'], $p['conv'])) . ' in the smaller period, '
                     . ClientReportFormat::aPercent((int) $whole($eff['change_pct'])) . ' move in '
-                    . ($roasGoal ? 'return on ad spend' : 'cost per ' . $one) . ' can happen by chance, so read it as steady.';
+                    . ($roasGoal ? 'return on ad spend' : 'cost per ' . $one) . ' can happen by chance.';
             }
         }
 
         if (!($c['cost'] > 0) && ($c['conv'] > 0 || $hasValue)) {
             $convNote = $ok && ($conv['change_pct'] !== null || $conv['new'])
-                ? ' (' . ($conv['direction'] === 0 ? 'flat' : ClientReportFormat::change($conv['change_pct'], $conv['new'])) . ')'
+                ? ' (' . ($conv['direction'] === 0 ? 'flat' : ClientReportFormat::change($conv['change_pct'], $conv['new']) . ($chance($conv) ? ', could be chance' : '')) . ')'
                 : '';
             $opening = $cur['from'] === $cur['to'] ? 'On ' : (!empty($o['to_date']) || !preg_match('/^([A-Z][a-z]+ )?\d{4}$/', ClientReportFormat::range($cur['from'], $cur['to'])) ? 'From ' : 'In ');
-            $happened[] = $opening . $curLabel . ', Prosper202 recorded ' . $this->counted($c['conv']) . $convNote . ' and no ad spend.';
+            $happened[] = $opening . $curLabel . ', Prosper202 recorded ' . $this->counted($c['conv']) . $convNote
+                . ($c['cost'] < 0 ? ' and a recorded spend of ' . $money($c['cost']) . ', below zero.' : ' and no ad spend.');
             if ($hasValue) {
                 $rv = $M['value'];
                 $happened[] = 'Revenue was ' . $money($c['value']) . (!$ok || $rv['change_pct'] === null ? '.'
@@ -422,12 +438,23 @@ final class ClientReport
                 }
                 $why[] = $s;
             } else {
+                // Every part that moved 6% or more is named, each marked when
+                // its own test could not tell it from chance; "stayed close"
+                // only when none did.
                 $big = array_values(array_filter($sorted, static fn (array $part): bool => abs($part['g']) >= 0.06));
+                $named = fn (array $part): string => $say($part) . ($M[$part['k']]['real'] ? '' : ', a change that could be chance');
                 $ups = array_values(array_filter($big, static fn (array $part): bool => $part['g'] > 0));
                 $downs = array_values(array_filter($big, static fn (array $part): bool => $part['g'] < 0));
-                $why[] = $ups !== [] && $downs !== []
-                    ? $effName . ' held because two changes cancelled out: ' . $say($ups[0]) . ', while ' . $say($downs[0]) . '.'
-                    : 'Click prices and conversion rates stayed close to ' . $vsShort . '.';
+                if ($big === []) {
+                    $why[] = 'Click prices and conversion rates stayed close to ' . $vsShort . '.';
+                } elseif ($eff['direction'] === 0 && $ups !== [] && $downs !== []) {
+                    $why[] = $effName . ' held because two changes cancelled out: ' . $named($ups[0]) . ', while ' . $named($downs[0]) . '.';
+                } else {
+                    $effPct = $eff['change_pct'];
+                    $why[] = $effName . ($eff['direction'] === 0 || $effPct === null ? ' held'
+                        : ' ' . ($effPct > 0 ? 'rose ' : 'fell ') . $whole($effPct) . '%' . ($chance($eff) ? ', a change that could be chance' : ''))
+                        . ': ' . implode('; ', array_map($named, $big)) . '.';
+                }
             }
             if ($conv['real'] && $M['cost']['change_pct'] !== null) {
                 // Spend is a cause only when it moved the same way as conversions;
@@ -508,7 +535,8 @@ final class ClientReport
         if (count($series) >= 7 && $c['conv'] > 0) {
             $runs = [];
             $run = [];
-            foreach ($series as $d) {
+            // The last day of a window so far is not over: its conversions may still come.
+            foreach (!empty($o['to_date']) ? array_slice($series, 0, -1) : $series as $d) {
                 if ($d['conv'] <= 0 && $d['cost'] > 0) {
                     $run[] = $d;
                 } else {
@@ -577,10 +605,11 @@ final class ClientReport
                     . ($ok && $p['roas'] !== null ? ', against ' . $x($p['roas']) . ' before.' : '.');
             }
             $warn[] = $s;
-            $headline = ($ok && $conv['real']
-                ? $Many . ' ' . ($conv['direction'] > 0 ? 'up ' : 'down ') . ($conv['new'] ? 'from none' : $whole((float) $conv['change_pct']) . '%')
-                : ($ok ? 'Steady ' . $many : $this->counted($c['conv'])))
-                . ', but ' . $gap['days'] . ' days recorded none.';
+            $convLead = !$ok || ($conv['change_pct'] === null && !$conv['new']) ? ucfirst($this->counted($c['conv']))
+                : ($conv['direction'] === 0 ? 'Steady ' . $many
+                    : $Many . ($conv['direction'] > 0 ? ' up ' : ' down ') . ($conv['new'] ? 'from none' : $whole((float) $conv['change_pct']) . '%')
+                        . ($chance($conv) ? ' (could be chance)' : ''));
+            $headline = $convLead . ', but ' . $gap['days'] . ' days recorded none.';
             array_unshift($why, 'Part of any change comes from the ' . $gap['days'] . ' days with no ' . $many . ' recorded, set out below.');
         }
         if ($trend !== null) {
@@ -588,6 +617,13 @@ final class ClientReport
             $warn[] = ($isRoas ? 'Return on ad spend ' : 'Cost per ' . $one . ' ') . ($trend['worse'] ? 'got worse' : 'improved')
                 . ' through the period: ' . ($isRoas ? $x($trend['first']) : $money($trend['first'])) . ' in the first half, '
                 . ($isRoas ? $x($trend['second']) : $money($trend['second'])) . ' in the second.';
+        }
+
+        $others = array_map(static fn (array $row): array => ['currency' => $row['currency'], 'conversions' => (int) $row['conversions'],
+            'amount' => (string) $row['amount']], $o['other_currencies'] ?? []);
+        $currencyNote = RevenueCurrencies::sentence($others, $f->currency());
+        if ($currencyNote !== '') {
+            $warn[] = $currencyNote;
         }
 
         $next = $this->nextSteps($c, $p, $ok, $M, $camps, $gap, $trend, $goal, $cur);
@@ -755,10 +791,14 @@ final class ClientReport
         }
         $costPct = $M['cost']['change_pct'];
         $conv = $M['conv'];
-        if ($ok && $costPct !== null && $costPct >= 0.15 && !($conv['real'] && ($conv['new'] || $conv['change_pct'] >= $costPct * 0.5))) {
+        // Only when conversions rose by under half as much as spend, as
+        // measured: a rise too small to call is still a rise.
+        if ($ok && $costPct !== null && $costPct >= 0.15 && !$conv['new'] && $conv['change_pct'] !== null && $conv['change_pct'] < $costPct * 0.5) {
+            $convPct = $conv['change_pct'];
             $push(55, 'hold_budgets', 'Hold budgets until the extra spend proves itself',
                 'Spend rose ' . $whole($costPct) . '% but ' . $many . ' '
-                . ($conv['real'] && $conv['direction'] > 0 ? 'rose only ' . $whole((float) $conv['change_pct']) . '%' : 'did not rise with it')
+                . ($conv['direction'] === 0 ? 'were about the same'
+                    : ($conv['direction'] > 0 ? 'rose only ' : 'fell ') . $whole($convPct) . '%' . ($conv['real'] ? '' : ', a change that could be chance'))
                 . '. Keep budgets where they are for two weeks and move money only to campaigns that beat the average.');
         }
         if ($trend !== null && $trend['worse']) {

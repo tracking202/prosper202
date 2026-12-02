@@ -244,7 +244,11 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `GET /reports/client?period=lastmonth` writes a window up for a client or a
 manager, against the window before it (stepped back as `compare=previous`
 steps: last month against the month before, last30 against the 30 days before
-it, dates as the same number of days before). It takes every report filter,
+it, dates as the same number of days before). A window that ends after now
+(this month, or dates running past today) is labelled "so far" and compared
+with as much of the window before, on the account's wall clock, and its last
+day, not yet over, is left out of the check for days with no conversions. It
+takes every report filter,
 and needs a window with both ends: a period other than `alltime`, or
 `time_from` and `time_to`; anything else is a `422` naming `period`. It asks
 `access_to_campaign_data`, as the Analyze pages do.
@@ -255,8 +259,9 @@ and needs a window with both ends: a period other than `alltime`, or
   sentences. `why` splits the change in cost per conversion (or return) into
   the conversion rate, the click price and the order value; `worth_knowing`
   names two or more days in a row with spend and no conversions where some
-  were expected (also in `tracking_gap`) and a second half weaker than the
-  first (`trend`).
+  were expected (also in `tracking_gap`), a second half weaker than the
+  first (`trend`), and revenue recorded in another currency
+  (`other_currencies`), which the totals add as recorded.
 - `next_steps`: up to three, each with an `id`, a `title` and a `why`.
 - `figures`: spend, clicks, conversions, revenue and the rates, each with its
   `value`, `previous`, `change_pct`, `better` (null when it is neither) and
@@ -264,8 +269,9 @@ and needs a window with both ends: a period other than `alltime`, or
   and cost per conversion in a window that recorded no cost, which the
   sentences then neither compare nor explain. A change is called only when it is 3% or more and too
   large for the traffic behind it to be chance (a two-sided test at 95% on the
-  counts behind the rate); the others are marked `could_be_chance` and left out
-  of the sentences.
+  counts behind the rate); the others are marked `could_be_chance`, and a
+  sentence that gives one says it could be chance rather than calling it
+  steady.
 - `campaigns`: the eight with the most spend, each with this window's and the
   last one's figures, then `more_campaigns`.
 - `goal` (`cpa` or `roas`; given, or roas when revenue is over a fifth of

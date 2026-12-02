@@ -66,7 +66,11 @@ final class ClientReportTest extends TestCase
         self::assertGreaterThan(0, $cpa['change_pct']);
         self::assertTrue($cpa['could_be_chance'], '10% on 10 conversions is inside chance');
         self::assertNull($cpa['better']);
-        self::assertSame('A steady period: conversions and cost per conversion held.', $r['headline']);
+        self::assertSame(
+            'Steady conversions; cost per conversion up 10% (could be chance).',
+            $r['headline'],
+            'a move that could be chance is said with its size, never as "held"'
+        );
         self::assertStringContainsString('With 10 conversions in the smaller period, a 10% move in cost per conversion can happen by chance',
             implode(' ', $r['what_happened']));
     }
@@ -276,5 +280,100 @@ final class ClientReportTest extends TestCase
         $r = self::build(self::t(1000, 5000, 0, 3000), self::t(1000, 5000, 5, 3000), ['goal' => 'roas']);
 
         self::assertSame('A steady period: revenue and return on ad spend held.', $r['headline']);
+    }
+
+    /** @return list<string> */
+    private static function stepIds(array $report): array
+    {
+        return array_column($report['next_steps'], 'id');
+    }
+
+    public function testHoldBudgetsIsAdvisedOnlyWhenConversionsLaggedWellBehindSpend(): void
+    {
+        $sameRate = self::build(self::t(130, 1300, 13), self::t(100, 1000, 10));
+        self::assertNotContains('hold_budgets', self::stepIds($sameRate), 'spend and conversions both rose 30%');
+        self::assertStringNotContainsString('did not rise', json_encode($sameRate, JSON_THROW_ON_ERROR));
+
+        $nearly = self::build(self::t(1200, 12000, 118), self::t(1000, 10000, 100));
+        self::assertNotContains('hold_budgets', self::stepIds($nearly), 'conversions rose 18% with spend up 20%');
+
+        $flat = self::build(self::t(1300, 13000, 100), self::t(1000, 10000, 100));
+        $hold = array_column($flat['next_steps'], 'why', 'id')['hold_budgets'] ?? '';
+        self::assertStringStartsWith('Spend rose 30% but conversions were about the same.', $hold);
+
+        $little = self::build(self::t(1300, 13000, 105), self::t(1000, 10000, 100));
+        $hold = array_column($little['next_steps'], 'why', 'id')['hold_budgets'] ?? '';
+        self::assertStringStartsWith('Spend rose 30% but conversions rose only 5%, a change that could be chance.', $hold);
+    }
+
+    public function testWhyNamesEachPartThatMovedAndNeverSaysItStayedClose(): void
+    {
+        foreach ([[2000, 100, 85, '4.25% of clicks, against 5% before'], [1000, 100, 80, '8% of clicks, against 10% before']] as [$clicks, $before, $now, $rates]) {
+            $r = self::build(self::t(1000, $clicks, $now), self::t(1000, $clicks, $before));
+            $why = implode(' ', $r['why']);
+            self::assertTrue(self::figures($r)['cvr']['could_be_chance']);
+            self::assertStringNotContainsString('stayed close', $why);
+            self::assertStringContainsString('fewer of the clicks turned into conversions (' . $rates . '), a change that could be chance', $why);
+        }
+
+        $quiet = implode(' ', self::build(self::t(1000, 10000, 202), self::t(1000, 10000, 200))['why']);
+        self::assertStringContainsString('Click prices and conversion rates stayed close to October.', $quiet, 'every part under 6%');
+
+        // A conversion rate down a third and clicks 8% cheaper did not cancel out:
+        // cost per conversion rose 38%, on too few conversions to call.
+        $lopsided = implode(' ', self::build(self::t(92, 100, 4), self::t(100, 100, 6))['why']);
+        self::assertStringNotContainsString('held', $lopsided);
+        self::assertStringContainsString('Cost per conversion rose 38%, a change that could be chance:', $lopsided);
+    }
+
+    public function testAHeadlineNeverCallsAMoveThatCouldBeChanceSteady(): void
+    {
+        $r = self::build(self::t(1000, 10000, 80), self::t(1000, 10000, 100));
+        self::assertSame('Conversions down 20% (could be chance); cost per conversion up 25% (could be chance).', $r['headline']);
+        self::assertStringContainsString('brought 80 conversions (down 20%, could be chance)', implode(' ', $r['what_happened']));
+    }
+
+    public function testTheLastDayOfAWindowSoFarIsLeftOutOfTheGapCheck(): void
+    {
+        $days = [];
+        $total = self::t(0, 0, 0);
+        for ($d = 1; $d <= 14; ++$d) {
+            $day = ['date' => sprintf('2026-11-%02d', $d)] + self::t(100, 200, $d >= 13 ? 0 : 4);
+            $days[] = $day;
+            foreach (['cost', 'clicks', 'conv'] as $k) {
+                $total[$k] += $day[$k];
+            }
+        }
+        $window = ['current' => ['from' => '2026-11-01', 'to' => '2026-11-30'], 'previous' => null];
+        self::assertNotNull(self::build($total, null, $window, [], $days)['tracking_gap'], 'two whole days with nothing');
+        $soFar = self::build($total, null, $window + ['to_date' => true], [], $days);
+        self::assertNull($soFar['tracking_gap'], 'today is not over: its conversions may still come');
+        self::assertSame('November 2026 (so far)', $soFar['period_label']);
+    }
+
+    public function testRevenueInOtherCurrenciesIsSaidWhereTheReportIsRead(): void
+    {
+        $others = [['currency' => 'EUR', 'conversions' => 3, 'amount' => 120.5]];
+        $r = self::build(self::t(1000, 4000, 40, 3000), self::t(1000, 4000, 40, 3000), ['other_currencies' => $others]);
+
+        self::assertStringStartsWith(
+            'Not all revenue in this period is in USD. Your account also recorded EUR 120.50 (3 conversions).',
+            implode(' ', $r['worth_knowing'])
+        );
+        self::assertSame([], self::build(self::t(1000, 4000, 40, 3000), null, ['previous' => null])['worth_knowing']);
+    }
+
+    public function testSpendBelowZeroIsNeverCalledNoSpend(): void
+    {
+        $r = self::build(self::t(-50, 1000, 20), self::t(100, 1000, 20));
+        $all = json_encode($r, JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString('no ad spend', strtolower($all));
+        self::assertStringContainsString('-$50.00', $r['headline']);
+        self::assertStringContainsString('a recorded spend of -$50.00', implode(' ', $r['what_happened']));
+        self::assertNull(self::figures($r)['cost']['change'], 'no percent across zero');
+        self::assertStringNotContainsString('150%', $all);
+
+        $none = self::build(self::t(-50, 0, 0), null, ['previous' => null]);
+        self::assertSame('The spend recorded in this period was -$50.00, below zero.', $none['headline']);
     }
 }

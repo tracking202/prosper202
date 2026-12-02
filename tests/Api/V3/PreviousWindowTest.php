@@ -127,4 +127,28 @@ final class PreviousWindowTest extends TestCase
             'aff_campaign_id' => '4,5',
         ], $w['previous']);
     }
+
+    public function testAWindowEndingAfterNowIsComparedWithAsMuchOfTheOneBefore(): void
+    {
+        $zone = new \DateTimeZone(self::ZONE);
+        $show = static fn (int $t): string => (new \DateTimeImmutable('@' . $t))->setTimezone($zone)->format('Y-m-d H:i:s');
+        $of = static fn (string $now): array => PreviousWindow::soFar(PreviousWindow::of(
+            ['time_from' => '2026-03-01', 'time_to' => '2026-03-31'],
+            static fn (): string => self::ZONE,
+            self::local($now)
+        ), self::local($now), $zone);
+
+        // March 1 to 10 at 14:00 crosses the clocks going forward on the 8th;
+        // the stretch before is as long on the wall clock: Jan 29 to Feb 7, 14:00.
+        $w = $of('2026-03-10 14:00:00');
+        self::assertSame(
+            ['2026-01-29 00:00:00', '2026-02-07 14:00:00'],
+            [$show($w['previous_window']['time_from']), $show($w['previous_window']['time_to'])]
+        );
+        self::assertSame((string) $w['previous_window']['time_to'], $w['previous']['time_to']);
+        self::assertSame('2026-03-31 23:59:59', $show($w['window']['time_to']), 'the window keeps its own end');
+
+        $ended = $of('2026-04-02 09:00:00');
+        self::assertSame('2026-02-28 23:59:59', $show($ended['previous_window']['time_to']), 'a window that has ended is not cut');
+    }
 }
