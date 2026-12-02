@@ -625,6 +625,7 @@ p202 maxx experiment create --site-key p202_abcdefgh1234 --name "Banner position
 p202 maxx experiment get exp_abcdefgh1234       # shows its version
 p202 maxx experiment publish exp_abcdefgh1234 --expected-version 3
 p202 maxx experiment stats exp_abcdefgh1234 --days 14
+p202 maxx experiment sources exp_abcdefgh1234 --days 14   # by traffic source account
 p202 maxx experiment pause exp_abcdefgh1234
 ```
 
