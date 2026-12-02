@@ -30,7 +30,7 @@ var ltvPaybackTableColumns = []string{"id", "name", "spend", "new_customers", "c
 
 var ltvPaybackCmd = &cobra.Command{
 	Use:   "payback",
-	Short: "Payback months and LTV:CAC per traffic source, from your spend and your customers' revenue, churn and expansion",
+	Short: "Payback months and LTV:CAC per traffic source",
 	Long: "How many months each traffic source takes to pay back what a new customer cost, and lifetime value\n" +
 		"against that cost (LTV:CAC). The cost is the reports' spend in the window over the customers first seen\n" +
 		"in it whose first click was through the source; revenue per account, churn, expansion and the share\n" +
