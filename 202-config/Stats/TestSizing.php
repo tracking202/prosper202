@@ -11,16 +11,17 @@ namespace Prosper202\Stats;
  * can stop, what it can catch if it stops sooner, and whether a test already
  * running has the power to answer.
  *
- * The method is the advent calendar's door 9 (09a-duration-engine.js), ported
- * step for step so the same numbers give the same plan on the door and in the
- * app (TestSizingParityTest runs both): a two-proportion z-test, pooled under
+ * The method is the published test duration planner's
+ * (tests/Stats/test-duration-engine.js), ported step for step so the same
+ * numbers give the same plan in the browser and in the app
+ * (TestSizingParityTest runs both): a two-proportion z-test, pooled under
  * the null and unpooled under the alternative (Fleiss, no continuity
  * correction), Bonferroni across the challengers' comparisons with the
- * control. What the app adds is outside the door's plan(): uneven weights
+ * control. What the app adds is outside the planner's plan(): uneven weights
  * (the slowest version sets the pace), dates, a power check at a chosen end
  * date and a running test's progress.
  *
- * Door 2's "visitors needed" (SplitTestAnalysis) sizes a test from the lift it
+ * The split test results' "visitors needed" (SplitTestAnalysis) sizes a test from the lift it
  * already shows with an unpooled formula; this sizes one before it starts,
  * from the smallest lift worth finding. The two answer different questions and
  * differ by a few percent on the same numbers.

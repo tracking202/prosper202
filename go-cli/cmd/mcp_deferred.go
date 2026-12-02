@@ -91,8 +91,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "rotator_split_test", Command: []string{"rotator", "split-test"}, Title: "Read a rotator rule's split test", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Omit: rareFilters, Note: splitTestNote,
 		Words: splitTestWords},
-	// Test plans: how big a split test has to be (TestSizing, the advent
-	// calendar's door 9), from given figures or from a test's own traffic.
+	// Test plans: how big a split test has to be (TestSizing), from given figures or from a test's own traffic.
 	{Name: "landing_page_test_plan", Command: []string{"landing-page", "test-plan"}, Title: "Size a landing page's split test from its clicks", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: testPlanOmit, Note: testPlanNote, Words: testPlanWords},
 	{Name: "rotator_test_plan", Command: []string{"rotator", "test-plan"}, Title: "Size a rotator rule's split test from its clicks", Kind: mcpRead,

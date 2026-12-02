@@ -20897,7 +20897,7 @@ components:
         under the null and unpooled under the alternative (no continuity
         correction), corrected across the challengers' comparisons with the
         control, and days rounded up to whole weeks. The same method as the
-        advent calendar's test duration planner. Rates, lifts and power are
+        published test duration planner. Rates, lifts and power are
         fractions (0.032 is 3.2%). With uneven weights the version with the
         fewest visitors sets the pace.
       properties:

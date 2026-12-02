@@ -3,7 +3,7 @@
 /**
  * Analyze › Test Planner: how big a split test has to be before it starts,
  * the day it can stop, and whether it has the power to answer by a deadline
- * (Prosper202\Stats\TestSizing, the advent calendar's door 9).
+ * (Prosper202\Stats\TestSizing).
  *
  * The figures are GET /reports/test-plan's, or, for a test that exists, GET
  * /landing-pages/{id}/test-plan's and /rotators/{id}/rules/{ruleId}/test-plan's

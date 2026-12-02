@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Stats\TestSizing;
 
 /**
- * What the app adds to door 9's plan (TestSizingParityTest holds the rest):
+ * What the app adds to the published planner's plan (TestSizingParityTest holds the rest):
  * uneven weights, dates, a power check at an end date and a running test's
  * progress, and the inputs it refuses.
  */

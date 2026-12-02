@@ -1,7 +1,7 @@
-// Runs door 9's engine on the inputs in argv[2] (JSON: a list of plan()
+// Runs the test duration planner's engine on the inputs in argv[2] (JSON: a list of plan()
 // inputs) and prints what it answers, in TestSizing's names.
 'use strict';
-const engine = require('./door9-duration-engine.js');
+const engine = require('./test-duration-engine.js');
 const opt = (o) => ({ visitors_needed_per_variant: o.n, exact_days: o.rawDays, weeks: o.weeks });
 const out = JSON.parse(process.argv[2]).map((inp) => {
   const r = engine.plan(inp);
