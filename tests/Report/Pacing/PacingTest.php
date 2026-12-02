@@ -12,7 +12,7 @@ use Prosper202\Report\Pacing\Pacing;
  * The pacing answer the page, the API and the CLI share: the month is the
  * account's current one with today as a day left, and the recommendation is
  * Pacing picks (the budget's pace, or the target's daily spend
- * where that is more than 50 cents lower).
+ * where the target binds).
  */
 final class PacingTest extends TestCase
 {
@@ -125,12 +125,84 @@ final class PacingTest extends TestCase
         self::assertSame('target', $plan['set_by']);
         self::assertEqualsWithDelta($a['target']['daily_spend'], $plan['daily_budget'], 1e-9);
         self::assertLessThan($plan['even_pace'] - 0.5, $plan['daily_budget']);
+        self::assertGreaterThan(27.0, $a['target']['month_cpa_at_budget']);
+        self::assertLessThanOrEqual(27.0, $a['target']['month_cpa_at_daily_spend']);
         $last = $plan['schedule'][21]['month_so_far'];
         $expected = $a['so_far']['spend'] + 22 * $plan['daily_budget'];
         self::assertEqualsWithDelta($expected, $last, 1e-6, 'the schedule follows the daily budget set');
         self::assertContains('day_can_run_over', $plan['flags']);
         self::assertEqualsWithDelta(1.25 * $plan['daily_budget'], $plan['day_cap'], 1e-9);
         self::assertNull($plan['month_cap']);
+    }
+
+    /**
+     * The solver stops at three times the recent pace, and that ceiling is
+     * not a target that binds: a generous target leaves the budget's pace to
+     * set the daily budget, and says it is not what limits spend.
+     */
+    public function testAGenerousTargetDoesNotSetTheDailyBudget(): void
+    {
+        $days = self::days('2026-10-14', '2026-12-16', 100.0, 25.0);
+        $a = Pacing::answer($days, '2026-12-16', ['budget' => 20000.0, 'target_cpa' => 100.0]);
+        self::assertSame('budget', $a['plan']['set_by']);
+        self::assertEqualsWithDelta($a['plan']['even_pace'], $a['plan']['daily_budget'], 1e-9);
+        self::assertContains($a['target']['state'], ['on_target', 'not_limiting']);
+        self::assertLessThanOrEqual(100.0, $a['target']['month_cpa_at_budget']);
+    }
+
+    /**
+     * After a costly start more spend lowers the month's cost per sale, so the
+     * spends that meet the target can all lie above the budget's pace: the
+     * target is then out of reach within the budget, never "on target".
+     */
+    public function testOnTargetMeansTheBudgetsPaceMeetsIt(): void
+    {
+        $days = [];
+        $n = 0;
+        for ($d = PaceEngine::dayOf('2026-10-01'); $d < PaceEngine::dayOf('2026-12-20'); $d++, $n++) {
+            $date = PaceEngine::dateOf($d);
+            $days[] = ['date' => $date, 'cost' => 100.0, 'conversions' => $date < '2026-12-01' ? 4.0 : ($n % 3 === 0 ? 1.0 : 0.0), 'revenue' => 0.0];
+        }
+        $a = Pacing::answer($days, '2026-12-20', ['budget' => 2900.0, 'target_cpa' => 130.0]);
+        self::assertGreaterThan(130.0, $a['target']['month_cpa_at_budget']);
+        self::assertSame('out_of_reach', $a['target']['state']);
+        self::assertSame('budget', $a['plan']['set_by']);
+        self::assertEqualsWithDelta($a['target']['month_cpa_at_budget'], $a['target']['best_month_cpa'], 1e-9);
+    }
+
+    /**
+     * With no sale yet this month the month's cost per sale falls as spend
+     * rises, so 30% of the pace is the worst spend, not the best: the lowest
+     * the month can land is the minimum over every spend tried.
+     */
+    public function testBestMonthCpaIsTheLowestTheMonthCanLand(): void
+    {
+        $days = [];
+        for ($d = PaceEngine::dayOf('2026-10-01'); $d < PaceEngine::dayOf('2026-12-20'); $d++) {
+            $date = PaceEngine::dateOf($d);
+            $days[] = ['date' => $date, 'cost' => 100.0, 'conversions' => $date < '2026-12-01' ? 1.0 : 0.0, 'revenue' => 0.0];
+        }
+        $a = Pacing::answer($days, '2026-12-20', ['target_cpa' => 5.0]);
+        self::assertNull($a['so_far']['cpa']);
+        self::assertSame('out_of_reach', $a['target']['state']);
+        self::assertLessThanOrEqual($a['target']['month_cpa_at_last_7_days'], $a['target']['best_month_cpa']);
+        self::assertGreaterThan($a['pace']['last_7_days'], $a['target']['best_daily_spend']);
+    }
+
+    /**
+     * Where the budget's pace is past three times the recent pace, the target
+     * is looked for up to the budget's pace: a target that binds between the
+     * two holds the day to the spend that lands on it, not to the old ceiling.
+     */
+    public function testATargetBindingAboveThreeTimesThePaceIsFound(): void
+    {
+        $days = self::days('2026-10-01', '2026-12-05', 100.0, 25.0);
+        $a = Pacing::answer($days, '2026-12-05', ['budget' => 15000.0, 'target_cpa' => 25.8]);
+        self::assertSame('binds', $a['target']['state']);
+        self::assertSame('target', $a['plan']['set_by']);
+        self::assertGreaterThan(3 * $a['pace']['last_7_days'], $a['plan']['daily_budget']);
+        self::assertLessThan($a['plan']['even_pace'], $a['plan']['daily_budget']);
+        self::assertEqualsWithDelta(25.8, $a['target']['month_cpa_at_daily_spend'], 0.05);
     }
 
     public function testASpentBudgetPlansNothing(): void
@@ -173,11 +245,13 @@ final class PacingTest extends TestCase
     {
         $days = array_map(
             static fn (array $d): array => ['cost' => 0.0] + $d,
-            self::days('2026-11-20', '2026-12-10', 100.0, 25.0)
+            self::days('2026-10-08', '2026-12-10', 100.0, 25.0)
         );
         $a = Pacing::answer($days, '2026-12-10', []);
         self::assertSame(0.0, $a['forecast']['spend']['mid']);
         self::assertStringContainsString('No cost was recorded', implode(' ', $a['notes']));
+        // 63 days of rows are not "fewer than two weeks": the note above says why the pattern is flat.
+        self::assertStringNotContainsString('Fewer than two weeks', implode(' ', $a['notes']));
     }
 
     public function testDaysWithNoClicksCountAsNothingSpent(): void

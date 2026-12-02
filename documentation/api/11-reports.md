@@ -313,7 +313,7 @@ How it is worked out:
 - **The plan.** The budget left over the days left is the even pace
   (`even_pace`); `schedule` spreads it by the weekday pattern so the last day
   lands on the budget. `daily_budget` is the even pace, or the target's daily
-  spend where that is more than 50 cents lower (`set_by` says which, or
+  spend where the target binds (`set_by` says which, or
   `budget_spent`). `flags` warn: `platform_caps_month` (Google and Microsoft
   cap the rest of the month at the new daily budget times the days left,
   `month_cap`), `day_can_run_over` (Meta lets a day reach `day_cap`),
@@ -323,12 +323,17 @@ How it is worked out:
 - **The target.** Sales grow with spend to the power `elasticity.b`,
   measured from the last 42 days when their spend varied enough
   (`from_data`, leaning on 0.7 as far as the days are noisy) and 0.7
-  otherwise. `target.state` is `binds` (hold `daily_spend` a day to land the
-  month on the target), `on_target` (the budget's pace meets it),
-  `not_limiting` (three times the recent pace still meets it),
-  `out_of_reach` (even 30% of the recent pace misses it; `best_month_cpa` is
-  the nearest the month gets), `budget_spent` (no budget is left for the
-  target to limit), `no_conversions` or `no_recent_spend`.
+  otherwise. The month's cost per sale is not monotonic in the daily spend
+  (after a costly start, more spend can lower it), so with a budget the state
+  is decided by `month_cpa_at_budget` first. `target.state` is `binds` (the
+  budget's pace misses the target and `daily_spend`, lower, lands the month
+  on it; without a budget, hold `daily_spend` a day), `on_target` (the
+  budget's pace meets it), `not_limiting` (even `daily_spend`, the most
+  tried: three times the recent pace, or the budget's pace when that is
+  higher, still meets it), `out_of_reach` (no spend tried, and with a budget
+  none up to the budget's pace, meets it; `best_month_cpa` is the lowest the
+  month can land, at `best_daily_spend` a day), `budget_spent` (no budget is
+  left for the target to limit), `no_conversions` or `no_recent_spend`.
   `next_sale_cost` is what one more sale costs at the margin; `rough` is
   `true` when the daily spend is far from any spend seen.
 

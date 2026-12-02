@@ -5063,6 +5063,7 @@ paths:
                           conversions_at_daily_spend: {type: number, nullable: true}
                           spend_at_daily_spend: {type: number, nullable: true}
                           best_month_cpa: {type: number, nullable: true}
+                          best_daily_spend: {type: number, nullable: true}
                           next_sale_cost: {type: number, nullable: true}
                           rough: {type: boolean}
                       elasticity:

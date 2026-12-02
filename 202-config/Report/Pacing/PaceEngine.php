@@ -343,14 +343,22 @@ final class PaceEngine
         if ($target !== null && $left > 0 && $rate > 0 && $pace7 > 0) {
             $s0 = $pace7;
             $c0 = $pace7 * $rate;
+            $perDay = $plan['perDay'] ?? null;
             $monthCpa = static fn (float $s, float $b): float
                 => ($mtdSpend + $left * $s) / ($mtdConv + $left * $c0 * ($s / $s0) ** $b);
-            $solve = static function (float $b) use ($s0, $monthCpa, $target): ?float {
+            // The month's cost per sale is not monotonic in the daily spend:
+            // after a bad start more spend lowers it, so the spends that meet
+            // the target are an interval and solve() answers its upper end.
+            // The grid reaches the budget's pace when that is above 3x.
+            $lo = 0.3 * $s0;
+            $hi = max(3 * $s0, $perDay !== null && $perDay > 0 ? $perDay : 0.0);
+            $grid = [];
+            for ($i = 0; $i <= 270; $i++) {
+                $grid[] = $lo + ($hi - $lo) * $i / 270;
+            }
+            $solve = static function (float $b) use ($grid, $monthCpa, $target): ?float {
                 $best = null;
-                $lo = 0.3 * $s0;
-                $hi = 3 * $s0;
-                for ($i = 0; $i <= 270; $i++) {
-                    $s = $lo + ($hi - $lo) * $i / 270;
+                foreach ($grid as $s) {
                     if ($monthCpa($s, $b) <= $target) {
                         $best = $s;
                     }
@@ -362,11 +370,23 @@ final class PaceEngine
             $tgt['s'] = $solve($el['b']);
             $tgt['sLo'] = $solve($el['lo']);
             $tgt['sHi'] = $solve($el['hi']);
-            $tgt['best'] = $monthCpa(0.3 * $s0, $el['b']);
-            $tgt['capHit'] = $tgt['s'] !== null && $tgt['s'] >= 2.99 * $s0;
+            // The lowest the month can land, within the budget's pace when
+            // there is a budget.
+            $reach = $perDay !== null && $perDay > 0
+                ? array_merge(array_values(array_filter($grid, static fn (float $s): bool => $s <= $perDay)), [$perDay])
+                : $grid;
+            $tgt['best'] = INF;
+            $tgt['bestS'] = null;
+            foreach ($reach as $s) {
+                $v = $monthCpa($s, $el['b']);
+                if ($v < $tgt['best']) {
+                    $tgt['best'] = $v;
+                    $tgt['bestS'] = $s;
+                }
+            }
+            $tgt['capHit'] = $tgt['s'] !== null && $tgt['s'] >= $hi * 0.999;
             $tgt['monthCpaAtPace'] = $monthCpa($s0, $el['b']);
             $tgt['marginal'] = 1 / ($rate * $el['b']);
-            $perDay = $plan['perDay'] ?? null;
             if ($perDay !== null && $perDay > 0) {
                 $tgt['monthCpaAtBudget'] = $monthCpa($perDay, $el['b']);
                 $tgt['convAtBudget'] = $mtdConv + $left * $c0 * ($perDay / $s0) ** $el['b'];
@@ -378,7 +398,10 @@ final class PaceEngine
             }
             $tgt['extrap'] = $perDay !== null && ($perDay > 1.5 * $s0 || $perDay < 0.5 * $s0);
             if ($perDay !== null) {
-                $tgt['use'] = $tgt['s'] === null ? null : min(max(0.0, $perDay), $tgt['s']);
+                // The target sets the daily budget only where the budget's
+                // pace misses it and a lower spend meets it.
+                $tgt['use'] = $perDay > 0 && $tgt['monthCpaAtBudget'] > $target
+                    && $tgt['s'] !== null && $tgt['s'] < $perDay ? $tgt['s'] : null;
             }
         }
 

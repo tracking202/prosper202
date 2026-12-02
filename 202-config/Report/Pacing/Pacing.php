@@ -113,7 +113,7 @@ final class Pacing
         } elseif ($r['rate'] <= 0) {
             $notes[] = 'No conversions in the last 42 days, so only spend is forecast.';
         }
-        if ($r['pattern']['n'] < 2) {
+        if ($spent > 0 && $r['pattern']['n'] < 2) {
             $notes[] = 'Fewer than two weeks of days, so the weekday pattern is mostly flat.';
         }
 
@@ -190,8 +190,8 @@ final class Pacing
     /**
      * The plan for the days left, from a monthly budget: null with none.
      * `daily_budget` is the one to set, picked here: the
-     * budget's even pace, or the target's daily spend where that is more than
-     * 50 cents lower.
+     * budget's even pace, or the target's daily spend where the target binds
+     * (the budget's pace misses it and a lower spend meets it).
      *
      * @param array<string, mixed> $r
      * @return ?array<string, mixed>
@@ -205,7 +205,7 @@ final class Pacing
         $perDay = $plan['perDay'];
         $pace7 = $r['pace7'];
         $tgtUse = $r['tgt']['use'] ?? null;
-        $byTarget = $perDay > 0 && $tgtUse !== null && $tgtUse < $perDay - 0.5;
+        $byTarget = $perDay > 0 && $tgtUse !== null;
         $use = $perDay <= 0 ? 0.0 : ($byTarget ? $tgtUse : $perDay);
         $scale = $byTarget ? $use / $perDay : 1.0;
         $rule = PaceEngine::RULES[$r['rule']];
@@ -265,10 +265,14 @@ final class Pacing
     /**
      * How the target cost per sale reads: null with no target. `state` is
      * no_conversions or no_recent_spend (nothing to judge it by), budget_spent
-     * (no budget is left for it to limit), out_of_reach (even 30% of the
-     * recent pace misses it), not_limiting (three times the pace still meets
-     * it), on_target (the budget's pace meets it) or binds (hold
-     * `daily_spend` to meet it).
+     * (no budget is left for it to limit), on_target (the budget's pace meets
+     * it), not_limiting (the most the solver tries, `daily_spend`, still meets
+     * it), binds (hold `daily_spend`, below the budget's pace, to meet it) or
+     * out_of_reach (no spend within the budget's pace, or none tried without
+     * a budget, meets it; `best_month_cpa` is the lowest the month can land,
+     * at `best_daily_spend`). With a budget the state is decided by
+     * `month_cpa_at_budget` first: the month's cost per sale is not monotonic
+     * in the spend, so where the solver stops says nothing about the budget.
      *
      * @param array<string, mixed> $r
      * @return ?array<string, mixed>
@@ -283,11 +287,14 @@ final class Pacing
             return ['state' => $r['rate'] > 0 ? 'no_recent_spend' : 'no_conversions'];
         }
         $perDay = $r['plan']['perDay'] ?? null;
+        $target = (float) $r['target'];
         $state = match (true) {
             $perDay !== null && $perDay <= 0 => 'budget_spent',
+            $perDay !== null && $tgt['monthCpaAtBudget'] <= $target
+                => $tgt['capHit'] ? 'not_limiting' : 'on_target',
+            $perDay !== null => $tgt['use'] !== null ? 'binds' : 'out_of_reach',
             $tgt['s'] === null => 'out_of_reach',
             $tgt['capHit'] => 'not_limiting',
-            $perDay !== null && $tgt['s'] >= $perDay => 'on_target',
             default => 'binds',
         };
 
@@ -303,6 +310,7 @@ final class Pacing
             'conversions_at_daily_spend' => $tgt['convAtS'] ?? null,
             'spend_at_daily_spend' => $tgt['spendAtS'] ?? null,
             'best_month_cpa' => $tgt['best'],
+            'best_daily_spend' => $tgt['bestS'],
             'next_sale_cost' => $tgt['marginal'],
             'rough' => $tgt['extrap'],
         ];

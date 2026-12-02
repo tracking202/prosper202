@@ -228,3 +228,37 @@ func TestPacingSaysASpentBudgetLeavesTheTargetNothingToLimit(t *testing.T) {
 		t.Errorf("targetLines: %q", got)
 	}
 }
+
+// Out of reach names the lowest the month can land and the spend that gets
+// it there, and a month with no sale yet says so rather than a blank cost.
+func TestPacingOutOfReachNamesTheLowestTheMonthCanLand(t *testing.T) {
+	a, err := parsePacing([]byte(`{"data":{"currency":"USD","target_cpa":5,"so_far":{"spend":1900,"cpa":null},` +
+		`"target":{"state":"out_of_reach","best_month_cpa":700.45,"best_daily_spend":300,"rough":false}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(a.targetLines(), "\n")
+	if !strings.Contains(got, "The month can't get back to the 5.00 USD target (no sales yet this month on 1900.00 USD spent): the lowest it can land is near 700.45 USD per sale, at about 300.00 USD a day. No daily spend up to three times the recent pace gets it there.") {
+		t.Errorf("targetLines: %q", got)
+	}
+	if strings.Contains(got, "30%") {
+		t.Errorf("targetLines still name 30%% of the pace: %q", got)
+	}
+}
+
+// A budget spent to the cent is not "0.00 over".
+func TestPacingABudgetSpentExactlyIsNotOver(t *testing.T) {
+	for body, over := range map[string]bool{
+		`{"data":{"currency":"USD","budget":900,"so_far":{"spend":900},"plan":{"set_by":"budget_spent","remaining":0}}}`:   false,
+		`{"data":{"currency":"USD","budget":900,"so_far":{"spend":950},"plan":{"set_by":"budget_spent","remaining":-50}}}`: true,
+	} {
+		a, err := parsePacing([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(a.planLines(), "\n")
+		if strings.Contains(got, "USD over") != over || strings.Contains(got, " 0.00 USD over") {
+			t.Errorf("planLines for %s: %q", body, got)
+		}
+	}
+}

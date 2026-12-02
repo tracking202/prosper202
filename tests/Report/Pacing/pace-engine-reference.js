@@ -233,17 +233,24 @@
     const tgt = {};
     if (target && left > 0 && rate > 0 && pace7 > 0) {
       const s0 = pace7, c0 = pace7 * rate;
+      const perDay = plan.perDay;
       const monthCpa = (s, b) => (mtdSpend + left * s) / (mtdConv + left * c0 * Math.pow(s / s0, b));
-      const solve = b => { let best = null; const lo = 0.3 * s0, hi = 3 * s0; for (let i = 0; i <= 270; i++) { const s = lo + (hi - lo) * i / 270; if (monthCpa(s, b) <= target) best = s; } return best; };
+      // Not monotonic in s: the spends meeting the target are an interval, solve() answers its top.
+      const lo = 0.3 * s0, hi = Math.max(3 * s0, perDay != null && perDay > 0 ? perDay : 0);
+      const grid = []; for (let i = 0; i <= 270; i++) grid.push(lo + (hi - lo) * i / 270);
+      const solve = b => { let best = null; for (const s of grid) { if (monthCpa(s, b) <= target) best = s; } return best; };
       tgt.s0 = s0; tgt.s = solve(el.b); tgt.sLo = solve(el.lo); tgt.sHi = solve(el.hi);
-      tgt.best = monthCpa(0.3 * s0, el.b);
-      tgt.capHit = tgt.s != null && tgt.s >= 2.99 * s0;
+      const reach = perDay != null && perDay > 0 ? grid.filter(s => s <= perDay).concat([perDay]) : grid;
+      tgt.best = Infinity; tgt.bestS = null;
+      for (const s of reach) { const v = monthCpa(s, el.b); if (v < tgt.best) { tgt.best = v; tgt.bestS = s; } }
+      tgt.capHit = tgt.s != null && tgt.s >= hi * 0.999;
       tgt.monthCpaAtPace = monthCpa(s0, el.b);
       tgt.marginal = rate > 0 ? 1 / (rate * el.b) : null; // cost of the next sale at today's pace
-      if (plan.perDay > 0) { tgt.monthCpaAtBudget = monthCpa(plan.perDay, el.b); tgt.convAtBudget = mtdConv + left * c0 * Math.pow(plan.perDay / s0, el.b); }
+      if (perDay > 0) { tgt.monthCpaAtBudget = monthCpa(perDay, el.b); tgt.convAtBudget = mtdConv + left * c0 * Math.pow(perDay / s0, el.b); }
       if (tgt.s != null) { tgt.monthCpaAtS = monthCpa(tgt.s, el.b); tgt.convAtS = mtdConv + left * c0 * Math.pow(tgt.s / s0, el.b); tgt.spendAtS = mtdSpend + left * tgt.s; }
-      tgt.extrap = plan.perDay != null && (plan.perDay > 1.5 * s0 || plan.perDay < 0.5 * s0);
-      if (plan.perDay != null) tgt.use = tgt.s == null ? null : Math.min(Math.max(0, plan.perDay), tgt.s);
+      tgt.extrap = perDay != null && (perDay > 1.5 * s0 || perDay < 0.5 * s0);
+      // The target sets the daily budget only where the budget's pace misses it and a lower spend meets it.
+      if (perDay != null) tgt.use = perDay > 0 && tgt.monthCpaAtBudget > target && tgt.s != null && tgt.s < perDay ? tgt.s : null;
     }
 
     return {

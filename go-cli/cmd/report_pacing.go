@@ -31,7 +31,7 @@ var pacingMoneyFlags = []struct{ flag, param, what string }{
 
 var reportPacingCmd = &cobra.Command{
 	Use:   "pacing",
-	Short: "Where this month's spend lands at today's pace, and the daily budget that lands it on budget or on a target cost per sale",
+	Short: "Month-end spend at today's pace, and the daily budget that meets a monthly budget or target cost per sale",
 	Long: "Forecasts this month's spend, conversions and cost per sale from the account's own days\n" +
 		"(the last 63 days through yesterday, in the account's timezone), with a range that holds\n" +
 		"8 times in 10. With --budget it gives the chance the month passes it, and the average daily\n" +
@@ -304,7 +304,11 @@ func (a pacingAnswer) planLines() []string {
 	var out []string
 	switch a.str("plan", "set_by") {
 	case "budget_spent":
-		out = append(out, fmt.Sprintf("The budget is already spent: %s of %s. Pause or cut to the minimum for the days left, or agree the overage now.", a.money("so_far", "spend"), a.money("budget")))
+		over := ""
+		if remaining, ok := a.num("plan", "remaining"); ok && remaining < -0.005 {
+			over = ", " + formatPacingMoney(-remaining, a.str("currency")) + " over"
+		}
+		out = append(out, fmt.Sprintf("The budget is already spent: %s of %s%s. Pause or cut to the minimum for the days left, or agree the overage now.", a.money("so_far", "spend"), a.money("budget"), over))
 	case "target":
 		out = append(out, fmt.Sprintf("Set the average daily budget to %s: that keeps the month at the %s cost per sale. The full budget's pace would be %s a day.", a.money("plan", "daily_budget"), a.money("target_cpa"), a.money("plan", "even_pace")))
 	default:
@@ -348,11 +352,19 @@ func (a pacingAnswer) targetLines() []string {
 	case "no_recent_spend":
 		out = append(out, "Nothing was spent in the last 7 days, so there is no pace to judge the "+target+" target by.")
 	case "out_of_reach":
-		out = append(out, fmt.Sprintf("The month can't get back to the %s target: even at 30%% of the recent pace it lands near %s per sale.", target, a.money("target", "best_month_cpa")))
+		where, reach := "back to", "No daily spend up to three times the recent pace gets it there"
+		if a.at("plan") != nil {
+			where, reach = "within the budget to", "No daily spend within the budget gets it there, only a better rate does"
+		}
+		soFar := fmt.Sprintf("it is at %s per sale so far", a.money("so_far", "cpa"))
+		if _, ok := a.num("so_far", "cpa"); !ok {
+			soFar = fmt.Sprintf("no sales yet this month on %s spent", a.money("so_far", "spend"))
+		}
+		out = append(out, fmt.Sprintf("The month can't get %s the %s target (%s): the lowest it can land is near %s per sale, at about %s a day. %s.", where, target, soFar, a.money("target", "best_month_cpa"), a.money("target", "best_daily_spend"), reach))
 	case "budget_spent":
 		out = append(out, "The "+target+" target has nothing left to limit: the month's budget is already spent.")
 	case "not_limiting":
-		out = append(out, fmt.Sprintf("The %s target is not what limits spend: even three times the recent pace keeps the month under it.", target))
+		out = append(out, fmt.Sprintf("The %s target is not what limits spend: even %s a day keeps the month under it.", target, a.money("target", "daily_spend")))
 	case "on_target":
 		out = append(out, fmt.Sprintf("Spending the budget keeps the month under %s per sale (about %s); up to about %s a day still would.", target, a.money("target", "month_cpa_at_budget"), a.money("target", "daily_spend")))
 	case "binds":

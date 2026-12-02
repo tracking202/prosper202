@@ -255,8 +255,8 @@ template_top('Pacing');
         <ul>
             <?php if ($plan['set_by'] === 'budget_spent') { ?>
                 <li><strong>The budget is already spent.</strong>
-                    You've spent <?php echo $money($report['so_far']['spend']); ?> of <?php echo $money($budget); ?>,
-                    <?php echo $money(-$plan['remaining']); ?> over. Pause or cut to the minimum for the last
+                    You've spent <?php echo $money($report['so_far']['spend']); ?> of <?php echo $money($budget); ?><?php
+                    echo $plan['remaining'] < -0.005 ? ', ' . $money(-$plan['remaining']) . ' over' : ''; ?>. Pause or cut to the minimum for the last
                     <?php echo $e($days($plan['days_left'])); ?>, or agree the overage now.</li>
             <?php } else { ?>
                 <?php $change = $plan['change_vs_last_7_days']; ?>
@@ -325,17 +325,25 @@ template_top('Pacing');
             <?php } else { ?>
                 <li>
                     <?php if ($target['state'] === 'out_of_reach') { ?>
-                        <strong>The month can't get back to target.</strong>
-                        You're at <?php echo $money($report['so_far']['cpa']); ?> per sale so far.
-                        Even cutting to 30% of your recent pace, the month would land near
-                        <?php echo $money($target['best_month_cpa']); ?>.
-                        Cut the costliest campaigns now and judge next month on the target.
+                        <strong>The month can't get <?php echo $plan !== null ? 'to target within the budget' : 'back to target'; ?>.</strong>
+                        <?php if ($report['so_far']['cpa'] === null) { ?>
+                            No sales yet this month, on <?php echo $money($report['so_far']['spend']); ?> spent.
+                        <?php } else { ?>
+                            You're at <?php echo $money($report['so_far']['cpa']); ?> per sale so far.
+                        <?php } ?>
+                        The lowest the month can land is near
+                        <?php echo $money($target['best_month_cpa']); ?> per sale, at about
+                        <?php echo $money($target['best_daily_spend']); ?> a day.
+                        <?php echo $plan !== null
+                            ? 'No daily spend within the budget gets it to ' . $targetCpa . ', only a better rate does'
+                            : 'No daily spend up to three times your recent pace gets it to ' . $targetCpa; ?>:
+                        cut the costliest campaigns and judge next month on the target.
                     <?php } elseif ($target['state'] === 'budget_spent') { ?>
                         <strong>The target has nothing left to limit.</strong>
                         The month's budget is used up, so the plan above decides what to do next.
                     <?php } elseif ($target['state'] === 'not_limiting') { ?>
                         <strong>The target isn't what limits you.</strong>
-                        Even at three times your recent pace the month stays under <?php echo $targetCpa; ?> per sale.
+                        Even at <?php echo $money($target['daily_spend']); ?> a day the month stays under <?php echo $targetCpa; ?> per sale.
                     <?php } elseif ($target['state'] === 'on_target') { ?>
                         <strong>Spending the budget keeps you under <?php echo $targetCpa; ?>.</strong>
                         At <?php echo $money($plan['even_pace'] ?? null); ?> a day the month lands near
