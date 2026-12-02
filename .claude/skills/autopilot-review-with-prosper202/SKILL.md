@@ -126,7 +126,8 @@ the same window (`time_from` and `time_to` from the answer's `window`):
   cut with a raise only when the two together gain with at least an 80%
   chance, and never pauses or cuts a source that is profitable with high
   probability to feed another unless the weekly budget is under what those
-  sources spent (with no weekly budget, its reason says when a larger one
+  sources spent (with no weekly budget, or one no larger than last week's
+  spend, its reason says when a larger one
   would let the plan raise it). A cut with no `paired_with` whose
   reason says "to keep within the ... weekly budget" is there because the
   budget given is under last week's spend.

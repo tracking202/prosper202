@@ -920,8 +920,8 @@ func Suggest(in Input, C Config) (Output, error) {
 		return n / float64(N)
 	}
 	pool := in.Pool
-	defaultPool := pool <= 0
-	if defaultPool {
+
+	if pool <= 0 {
 		// Only what the plan moves: a skipped source keeps spending its own budget.
 		pool = 0
 		for si := range in.Sources {
@@ -1134,6 +1134,15 @@ func Suggest(in Input, C Config) (Output, error) {
 			if pc, pg := pair(si); pc >= C.ChangeConf && pg > 0 {
 				continue
 			}
+			// A raise gives back down to last week's budget, or to the
+			// minimum when last week's was under it, except for a source
+			// whose floor is a week it ran under the minimum.
+			lbOf := func(o int) float64 {
+				if floor[o] > 0 && floor[o] == before[o] {
+					return before[o]
+				}
+				return math.Max(before[o], minLive)
+			}
 			need := before[si] - final[si]
 			idle := math.Max(0, pool-sum(final))
 			give := make([]float64, S)
@@ -1141,14 +1150,14 @@ func Suggest(in Input, C Config) (Output, error) {
 			for got < need-1e-9 {
 				r := -1
 				for _, o := range receivers {
-					if lb := math.Max(before[o], minLive); before[o] > 0 && final[o]-give[o] > lb+1e-9 && (r < 0 || final[o]-give[o]-lb > final[r]-give[r]-math.Max(before[r], minLive)) {
+					if lb := lbOf(o); before[o] > 0 && final[o]-give[o] > lb+1e-9 && (r < 0 || final[o]-give[o]-lb > final[r]-give[r]-lbOf(r)) {
 						r = o
 					}
 				}
 				if r < 0 {
 					break
 				}
-				take := math.Min(need-got, final[r]-give[r]-math.Max(before[r], minLive))
+				take := math.Min(need-got, final[r]-give[r]-lbOf(r))
 				give[r] += take
 				got += take
 			}
@@ -1164,17 +1173,6 @@ func Suggest(in Input, C Config) (Output, error) {
 			break
 		}
 	}
-	if spent <= pool+1e-6 && len(receivers) == 0 {
-		// Nothing is raised and the pool holds last week's spend, so a cut
-		// that loses money on its own funds nothing: it was the steps'
-		// rounding, and the source keeps its week.
-		for si := range in.Sources {
-			if post[si] != nil && final[si] < before[si] && before[si] >= C.MinLive && ownGain(si) <= 0 {
-				final[si] = before[si]
-			}
-		}
-	}
-
 	budgetMoves := []Move{}
 	for si, s := range in.Sources {
 		P := post[si]
@@ -1274,7 +1272,7 @@ func Suggest(in Input, C Config) (Output, error) {
 		default:
 			mv.Kind = "keep"
 			mv.Reason = "keep it at " + money(b1) + " a week: about " + pctSigned(roi) + " ROI"
-			if defaultPool && b1+step <= capOf[si] && expProfit(P, b1+step) > expProfit(P, b1) && chanceProfitable(P, b1+step) >= C.ChangeConf {
+			if pool <= spent+1e-6 && b1+step <= capOf[si] && expProfit(P, b1+step) > expProfit(P, b1) && chanceProfitable(P, b1+step) >= C.ChangeConf {
 				mv.Reason += "; a larger weekly budget would let the plan raise it"
 			}
 		}

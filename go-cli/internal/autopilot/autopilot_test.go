@@ -2,6 +2,7 @@ package autopilot
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -714,4 +715,117 @@ func TestACutPaysForARaiseOnlyWhenThePairGains(t *testing.T) {
 		}
 	}
 	t.Logf("%d paired moves", paired)
+}
+
+// ownLossUnpaired reports each cut or pause that loses money on its own with
+// no raise named, on a pool that holds last week's spend: such a source keeps
+// its week instead.
+func ownLossUnpaired(t *testing.T, label string, in Input) {
+	t.Helper()
+	out := mustSuggest(t, in)
+	if out.Pool < spend(in)-1e-6 {
+		return
+	}
+	for _, m := range out.Moves {
+		if (m.Kind == "cut" || m.Kind == "pause") && m.ExpectedGain <= 0 && len(m.PairedWith) == 0 && !strings.Contains(m.Reason, "needs to run") {
+			t.Errorf("%s: %s %s %v→%v loses %v a week on its own, unpaired, on a pool of %v holding last week's %v: %s",
+				label, m.Kind, m.SourceName, m.From, m.To, m.ExpectedGain, out.Pool, spend(in), m.Reason)
+		}
+	}
+}
+
+// A raise of a source that ran under $100 can be given back down to what it
+// ran at, so the cut that would fund it is not made.
+func TestACutIsNotMadeForARaiseThatCanGiveItsMoneyBack(t *testing.T) {
+	src := func(a, acr, b, bcr, c, ccr float64) []Source {
+		return []Source{
+			{ID: "1", Name: "A", Days: weekly([]float64{a, a, a, a}, 0.5, acr)},
+			{ID: "2", Name: "B", Days: weekly([]float64{b, b, b, b}, 0.5, bcr)},
+			{ID: "3", Name: "C", Days: weekly([]float64{c, c, c, c}, 0.5, ccr)},
+		}
+	}
+	for name, s := range map[string][]Source{
+		"B cut for C":        src(300, 0.02, 210, 0.014, 90, 0.03),
+		"B paused (cr .016)": src(900, 0.03, 210, 0.016, 60, 0.03),
+		"B paused (cr .02)":  src(900, 0.03, 210, 0.02, 60, 0.03),
+	} {
+		ownLossUnpaired(t, name, Input{Days: 28, Step: 25, Seed: "a", Payout: 30, Sources: s})
+	}
+}
+
+// TestNoUnpairedOwnLossCutOnAPoolThatHoldsLastWeek: on a pool of at least
+// last week's spend a source is cut at its own loss only to pay for a raise
+// it names, with a source under $100 among them.
+func TestNoUnpairedOwnLossCutOnAPoolThatHoldsLastWeek(t *testing.T) {
+	for _, a := range []float64{300, 900} {
+		for _, b := range []float64{120, 210} {
+			for _, bcr := range []float64{0.012, 0.014, 0.016, 0.02} {
+				for _, c := range []float64{45, 60, 90, 140} {
+					for _, mult := range []float64{0, 1, 1.2, 1.5} {
+						for _, seed := range []string{"a", "b"} {
+							in := Input{Days: 28, Step: 25, Seed: seed, Payout: 30, Sources: []Source{
+								{ID: "1", Name: "A", Days: weekly([]float64{a, a, a, a}, 0.5, 0.03)},
+								{ID: "2", Name: "B", Days: weekly([]float64{b, b, b, b}, 0.5, bcr)},
+								{ID: "3", Name: "C", Days: weekly([]float64{c, c, c, c}, 0.5, 0.03)},
+							}}
+							in.Pool = math.Ceil(mult * spend(in))
+							ownLossUnpaired(t, fmt.Sprintf("A %v B %v cr %v C %v pool x%v seed %s", a, b, bcr, c, mult, seed), in)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// threeSources is A and C at cr 0.03 beside B, which ran $200 a week for three
+// weeks and nothing last week; the pool is mult × last week's spend.
+func threeSources(a, acr, c, mult float64, bDays []Day) Input {
+	in := Input{Days: 28, Step: 25, Seed: "a", Payout: 30, Sources: []Source{
+		{ID: "1", Name: "A", Days: weekly([]float64{a, a, a, a}, 0.5, acr)},
+		{ID: "3", Name: "C", Days: weekly([]float64{c, c, c, c}, 0.5, 0.03)},
+		{ID: "2", Name: "B", Days: bDays},
+	}}
+	in.Pool = math.Ceil(mult * spend(in))
+	return in
+}
+
+func pausedLastWeek(cr float64) []Day {
+	return append(weekly([]float64{200, 200, 200}, 0.5, cr), make([]Day, 7)...)
+}
+
+// Under a budget below last week's spend, the plan's other branches each
+// decide one move; each case below is one of them.
+func TestTheBudgetBranchesEachDecideTheirMove(t *testing.T) {
+	// C ($90, sure of at $100) paused by a budget under last week's spend
+	// says it is the budget's, not that the model is unsure of it.
+	in := threeSources(300, 0.03, 90, 0.8, pausedLastWeek(0.012))
+	if m := moveOf(mustSuggest(t, in), "3", "pause"); m == nil || !strings.Contains(m.Reason, "weekly budget") || strings.Contains(m.Reason, "not sure") {
+		t.Errorf("C: %+v, want paused for the weekly budget", m)
+	}
+	// At 0.9× last week's spend the rounds leave under $100 for C, and its
+	// jump to the minimum is funded out of A's least-earning steps.
+	in = threeSources(300, 0.03, 90, 0.9, pausedLastWeek(0.012))
+	if m := moveOf(mustSuggest(t, in), "3", "raise"); m == nil || m.To != 100 {
+		t.Errorf("C: %+v, want raised to $100 out of A's steps", m)
+	}
+	// C, within a step of last week, keeps $140: the difference comes out of
+	// a raise rather than a cut of $15.
+	in = threeSources(500, 0.02, 140, 0.8, pausedLastWeek(0.03))
+	out := mustSuggest(t, in)
+	if m := moveOf(out, "3", "keep"); m == nil || m.To != 140 {
+		t.Errorf("C: %+v, want kept at $140 (moves %+v)", m, out.Moves)
+	}
+}
+
+// With no room above last week's spend, a source the plan would raise if it
+// could says so; with room, it is raised instead.
+func TestAKeepSaysWhenALargerBudgetWouldRaiseIt(t *testing.T) {
+	for _, mult := range []float64{0, 1} {
+		in := threeSources(300, 0.02, 60, mult, weekly([]float64{210, 210, 210, 210}, 0.5, 0.012))
+		m := moveOf(mustSuggest(t, in), "1", "keep")
+		if m == nil || !strings.HasSuffix(m.Reason, "a larger weekly budget would let the plan raise it") {
+			t.Errorf("pool x%v: A %+v, want kept with the larger-budget hint", mult, m)
+		}
+	}
 }

@@ -423,8 +423,9 @@ sales, cost, revenue, bot share), with `where` it is made:
   never paused or cut to feed another: it keeps last week's budget (a cut that
   pays for itself on its own, as its price per click falls, is still
   suggested), unless `--weekly-budget` is under what those sources spent last
-  week. With no `--weekly-budget` every raise is paid for by another source,
-  so its reason says when a larger weekly budget would let the plan raise it.
+  week. With no `--weekly-budget`, or one no larger than last week's spend,
+  every raise is paid for by another source, so a kept source's reason says
+  when a larger weekly budget would let the plan raise it.
   A cut or pause that loses money on its own says why in its reason: it fits
   a `--weekly-budget` under last week's spend, or it pays for a raise, and
   then `paired_with` lists the sources raised; a cut is paired with a raise
