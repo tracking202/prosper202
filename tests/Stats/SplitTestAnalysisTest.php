@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Stats\SplitTestAnalysis;
 
 /**
- * What the app adds to door 2's engine, and what it refuses
- * (SplitTestAnalysisParityTest holds the rest to the door's answers).
+ * What the app adds to the split test checker's engine, and what it refuses
+ * (SplitTestAnalysisParityTest holds the rest to the checker's answers).
  */
 final class SplitTestAnalysisTest extends TestCase
 {

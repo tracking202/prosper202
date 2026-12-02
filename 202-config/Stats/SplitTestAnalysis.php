@@ -14,11 +14,11 @@ namespace Prosper202\Stats;
  * more visitors and days the test needs to confirm the lift it shows, at 80%
  * power.
  *
- * The method is the advent calendar's door 2 (02a-split-engine.js), ported
+ * The method is the split test checker's, ported
  * step for step: a beta-binomial model with a flat prior, sampled by a
- * seeded Monte Carlo, so the same numbers give the same answer on the door
+ * seeded Monte Carlo, so the same numbers give the same answer in the checker
  * and in the app (SplitTestAnalysisParityTest runs both). What the app adds
- * is what the door cannot know from a paste: revenue per visitor compared
+ * is what the checker cannot know from a paste: revenue per visitor compared
  * the same way when each visitor's revenue is known (its sum and sum of
  * squares), and the days left read from the test's own recent traffic.
  *

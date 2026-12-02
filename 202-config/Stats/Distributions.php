@@ -8,8 +8,8 @@ namespace Prosper202\Stats;
  * The distribution functions a test's statistics need, with no state: the
  * log of the gamma function, the regularized lower incomplete gamma P(a, x)
  * (so the chi-square survival function), the standard normal CDF and its
- * inverse. Each is the advent calendar door 2 engine's own formula
- * (02a-split-engine.js), so the app and the door give one answer.
+ * inverse. Each is the split test checker engine's own formula, so the app
+ * and the checker give one answer.
  */
 final class Distributions
 {

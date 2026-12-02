@@ -1,7 +1,7 @@
-// Runs door 2's engine on the cases in argv[2] (JSON: [{versions, options}])
+// Runs the split test checker's engine on the cases in argv[2] (JSON: [{versions, options}])
 // and prints what it answers, in SplitTestAnalysis's names.
 'use strict';
-const engine = require('./door2-split-engine.js');
+const engine = require('./split-test-checker-engine.js');
 const kinds = { 'beats-ctrl': 'beats_control' };
 const cases = JSON.parse(process.argv[2]);
 const out = cases.map(({ versions, options }) => {

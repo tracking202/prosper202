@@ -7,8 +7,8 @@ namespace Prosper202\Stats;
 /**
  * A seeded random stream (xorshift32), and the normal, gamma and beta draws
  * a Monte Carlo needs: the same seed gives the same draws, so the same
- * numbers always give the same answer, on every request and on the advent
- * calendar's door 2, whose stream and samplers these are, step for step.
+ * numbers always give the same answer, on every request and in the split
+ * test checker, whose stream and samplers these are, step for step.
  */
 final class SeededRandom
 {

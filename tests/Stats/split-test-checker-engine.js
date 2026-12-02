@@ -1,4 +1,4 @@
-/* Door 2 engine: split-test truth checker. Pure functions, no DOM. Bayesian beta-binomial with Monte Carlo,
+/* Split test checker engine. Pure functions, no DOM. Bayesian beta-binomial with Monte Carlo,
    plus the frequentist view (two-proportion z, Holm-corrected), a sample ratio mismatch check, and a duration plan. */
 (function (root) {
 'use strict';
