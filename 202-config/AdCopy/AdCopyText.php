@@ -58,8 +58,11 @@ final class AdCopyText
             return true;
         }
 
-        // A symbol drawn as an emoji (❤️) is wide; the same symbol as text (❤) is not.
-        return preg_match('/\p{Extended_Pictographic}/u', $grapheme) === 1 && str_contains($grapheme, "\u{FE0F}");
+        // A symbol drawn as an emoji is wide: one drawn so by default (✨ ✅ ⭐) unless FE0E asks for
+        // text, one FE0F asks for (❤️, where ❤ alone is text), and a keycap (1️⃣).
+        return str_contains($grapheme, "\u{20E3}")
+            || (preg_match('/^\p{Emoji_Presentation}/u', $grapheme) === 1 && !str_contains($grapheme, "\u{FE0E}"))
+            || (preg_match('/\p{Extended_Pictographic}/u', $grapheme) === 1 && str_contains($grapheme, "\u{FE0F}"));
     }
 
     /**

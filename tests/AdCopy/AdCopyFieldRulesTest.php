@@ -34,6 +34,37 @@ final class AdCopyFieldRulesTest extends TestCase
         self::assertSame('fix', $r['ads'][0]['lines'][0]['status']);
     }
 
+    /**
+     * An emoji drawn as one by default counts 2 wherever its code point
+     * sits, not only in the U+1Fxxx blocks; a keycap is an emoji too, and a
+     * symbol asked for as text (FE0E) is not.
+     *
+     * @return array<string, array{string, int}>
+     */
+    public static function emoji(): array
+    {
+        return [
+            'sparkles' => ["\u{2728}", 101],
+            'check mark' => ["\u{2705}", 101],
+            'star' => ["\u{2B50}", 101],
+            'watch' => ["\u{231A}", 101],
+            'keycap' => ["1\u{FE0F}\u{20E3}", 101],
+            'heart as emoji' => ["\u{2764}\u{FE0F}", 101],
+            'heart as text' => ["\u{2764}", 100],
+            'sparkles as text' => ["\u{2728}\u{FE0E}", 100],
+        ];
+    }
+
+    /** @dataProvider emoji */
+    public function testTikTokCountsAnEmojiAsTwo(string $emoji, int $count): void
+    {
+        $r = AdCopyCheck::checkCopy('Ad text: ' . str_repeat('a', 99) . $emoji, ['tiktok']);
+        $line = $r['ads'][0]['lines'][0];
+        self::assertSame($count, $line['counts'][0]['count']);
+        self::assertSame($count > 100 ? 'fix' : 'fits', $line['status']);
+        self::assertSame($count > 100 ? 1 : 0, $r['summary']['over_hard_limit']);
+    }
+
     public function testAPinToPositionZeroIsAPositionThatDoesNotExist(): void
     {
         $copy = "H: Boots for every trail [pin 0]\nH: Waterproof hiking boots\nH: Free returns on boots\n"

@@ -12,7 +12,7 @@ use Prosper202\AdCopy\AdCopyCheck;
  * request gets, whatever its shape: the readers hold at most the ads and
  * lines that will be checked and count the rest. Each shape runs in a child
  * PHP at memory_limit=128M, since running out of memory is a fatal error
- * no test in this process could see.
+ * no test in this process could see, and in the time its length allows.
  */
 final class AdCopyMemoryBoundTest extends TestCase
 {
@@ -53,15 +53,55 @@ final class AdCopyMemoryBoundTest extends TestCase
      */
     public function testTheLargestCopyOfThisShapeIsAnsweredWithin128M(string $build, array $answer): void
     {
+        $r = self::checkInAChild('substr(' . $build . ', 0, ' . (AdCopyCheck::MAX_COPY_BYTES - 1) . ')');
+        self::assertSame($answer, [$r['ads'], $r['lines'], $r['not_checked'], $r['skipped']]);
+        self::assertLessThan(64 * 1024 * 1024, $r['peak'], 'peak ' . $r['peak'] . ' bytes');
+    }
+
+    /**
+     * Cells of many quotes, each about 100 KB: the table reader reads a
+     * cell once whatever it holds, so each is answered in well under the
+     * bound (about 0.5 s here); read again at every quote, the first took
+     * minutes. The child stops at 20 s of CPU, which fails the test.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function quoteShapes(): array
+    {
+        return [
+            'a cell of 50,000 quotes' => ['"Headline,Description\nx" . str_repeat("a\"", 50000)'],
+            'a tab row of 50,000 quotes' => ['"Headline\tDescription\nx\t" . str_repeat("\"a", 50000)'],
+            'a JSON list cell read under every delimiter' => [
+                '"Headline,Description\nRSA,\"[" . str_repeat("\"\"abc\"\",", 12500) . "\"\"a\"\"]\"\n"',
+            ],
+        ];
+    }
+
+    /** @dataProvider quoteShapes */
+    public function testACellOfManyQuotesIsReadInTimeLinearInItsLength(string $build): void
+    {
+        $r = self::checkInAChild($build);
+        self::assertLessThan(3.0, $r['seconds'], sprintf('%.2f s', $r['seconds']));
+    }
+
+    /**
+     * Checks the copy $build makes in a child PHP at memory_limit=128M.
+     *
+     * @return array{ads: int, lines: int, not_checked: int, skipped: int, peak: int, seconds: float}
+     */
+    private static function checkInAChild(string $build): array
+    {
         $autoload = dirname(__DIR__, 2) . '/vendor/autoload.php';
         $code = 'require ' . var_export($autoload, true) . ';'
-            . ' $copy = substr(' . $build . ', 0, ' . (AdCopyCheck::MAX_COPY_BYTES - 1) . ');'
+            . ' $copy = ' . $build . ';'
+            . ' $t = hrtime(true);'
             . ' $r = \Prosper202\AdCopy\AdCopyCheck::checkCopy($copy, ["google"]);'
+            . ' $seconds = (hrtime(true) - $t) / 1e9;'
             . ' echo json_encode(["ads" => $r["summary"]["ads"], "lines" => $r["summary"]["lines"],'
             . ' "not_checked" => $r["ads_not_checked"], "skipped" => count($r["skipped"]),'
-            . ' "peak" => memory_get_peak_usage()]);';
+            . ' "peak" => memory_get_peak_usage(), "seconds" => $seconds]);';
         $proc = proc_open(
-            [PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'display_errors=stderr', '-r', $code],
+            [PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'max_execution_time=20', '-d', 'display_errors=stderr', '-r', $code],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes
         );
@@ -75,7 +115,7 @@ final class AdCopyMemoryBoundTest extends TestCase
         self::assertSame(0, $status, "exit $status: " . substr($out . $err, 0, 600));
         $r = json_decode($out, true, 8, JSON_THROW_ON_ERROR);
         self::assertIsArray($r);
-        self::assertSame($answer, [$r['ads'], $r['lines'], $r['not_checked'], $r['skipped']]);
-        self::assertLessThan(64 * 1024 * 1024, $r['peak'], 'peak ' . $r['peak'] . ' bytes');
+
+        return $r;
     }
 }

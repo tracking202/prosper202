@@ -311,12 +311,18 @@ final class AdCopyReader
      * ASCII byte, which no byte of a multi-byte UTF-8 character can be, so
      * reading bytes is reading characters here.
      *
+     * A quote opens a cell only while the cell so far is blank. Each byte
+     * is read for that once: what was read is remembered, not trimmed again
+     * at every quote, so a cell of many quotes costs its length.
+     *
      * @return \Generator<int, list<string>>
      */
     private static function rows(string $text, string $delimiter): \Generator
     {
         $row = [];
         $cell = '';
+        $blank = true;
+        $read = 0;
         $quoted = false;
         $n = strlen($text);
         for ($i = 0; $i < $n;) {
@@ -336,15 +342,25 @@ final class AdCopyReader
                 $i++;
                 continue;
             }
-            if ($c === '"' && AdCopyText::trim($cell) === '') {
-                $quoted = true;
-                $cell = '';
-                $i++;
-                continue;
+            if ($c === '"') {
+                if ($blank) {
+                    // Only what came after the last quote is new; it ends before this ASCII byte, on a character.
+                    $blank = AdCopyText::trim(substr($cell, $read)) === '';
+                    $read = strlen($cell);
+                }
+                if ($blank) {
+                    $quoted = true;
+                    $cell = '';
+                    $read = 0;
+                    $i++;
+                    continue;
+                }
             }
             if ($c === $delimiter) {
                 $row[] = AdCopyText::trim($cell);
                 $cell = '';
+                $blank = true;
+                $read = 0;
                 $i++;
                 continue;
             }
@@ -357,6 +373,8 @@ final class AdCopyReader
                 yield $row;
                 $row = [];
                 $cell = '';
+                $blank = true;
+                $read = 0;
                 $i++;
                 continue;
             }
