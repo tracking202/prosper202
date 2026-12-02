@@ -1322,7 +1322,7 @@ echo p202_account_render_flashes($extraFlashes);
 								<input class="form-check-input" type="checkbox" name="analytics_consent" id="analytics_consent" value="1"<?php echo $analyticsChecked; ?>>
 								<label class="form-check-label" for="analytics_consent"><strong>Share how I use Prosper202</strong>: the tips, guides and announcements
 									Tracking202 sends you are picked for how you use Prosper202, instead of being the same for everyone.
-									Nothing is sent until you tick this.
+									No usage data is sent until you tick this.
 									<span class="d-block">Sent: your account email and sign-up date; 30-day totals of clicks, conversions,
 									revenue and cost; your network, traffic source and campaign names, payouts and the shape of their links;
 									Customer LTV account totals; and which pages and features you use. Never sent: your visitors' or your

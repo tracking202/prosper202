@@ -1,0 +1,2 @@
+-- Fixed: Personal Settings' usage data box and the one-time usage question said nothing is sent before a yes. Usage data is not, but the support chat box identifies your account so it can open; both now say "no usage data"; the Full details page names what the chat sends.
+app: Fixed: The usage data question and the box in Personal Settings now say only usage data waits for your yes.

@@ -54,7 +54,7 @@
     never.appendChild(document.createTextNode('your visitors’ or your customers’ details.'));
 
     var change = el('p', 'small text-body-secondary mb-3',
-        'Nothing is sent unless you say yes. You can change this any time in Account Settings. ');
+        'No usage data is sent unless you say yes. You can change this any time in Account Settings. ');
     var learnMore = el('a', '', 'Full details');
     learnMore.href = base + '202-account/disclosure.php';
     learnMore.target = '_blank';

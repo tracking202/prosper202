@@ -74,7 +74,7 @@ test('yes and no thanks are the same kind of button, and the prompt says what is
     assert.equal(ui.buttons[1].textContent, 'No thanks');
     assert.equal(ui.buttons[0].className, ui.buttons[1].className);
     const all = ui.text(ui.body);
-    for (const phrase of ['Sent: ', 'Never sent: ', 'Nothing is sent unless you say yes', 'Account Settings']) {
+    for (const phrase of ['Sent: ', 'Never sent: ', 'No usage data is sent unless you say yes', 'Account Settings']) {
         assert.ok(all.includes(phrase), phrase);
     }
 });
