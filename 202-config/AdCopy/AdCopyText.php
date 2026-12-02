@@ -46,6 +46,10 @@ final class AdCopyText
 
     public static function isWide(string $grapheme): bool
     {
+        // One byte is one ASCII character, never wide; most ad text is these, so they skip the tests below.
+        if (strlen($grapheme) === 1) {
+            return false;
+        }
         $cp = mb_ord($grapheme, 'UTF-8');
         if ($cp === false) {
             return false;
