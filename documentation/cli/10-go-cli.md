@@ -704,6 +704,34 @@ changed. `update --clear-segments` ends segmentation. `delete` asks first
 editor for a person to open. A write whose answer was lost after it was sent
 exits 4 saying it may have been made: look before running it again.
 
+## Media Buyer Skills
+
+`p202 skill` hands an AI assistant four media buying jobs as skills: an ad
+account audit, a weekly performance review, a search terms cleanup and a
+creative fatigue check. Each is a `SKILL.md` the server writes for your
+settings ([Reports API](../api/11-reports.md#media-buyer-skills)); the
+assistant then reads your figures itself with the report tools.
+
+```bash
+p202 skill list
+p202 skill show search-terms-cleanup --business leads --target 40 --markdown
+p202 skill install --business store --target 3        # every skill, into ~/.claude/skills
+p202 skill install weekly-performance-review --project --week-start sun
+p202 skill check ./my-skill                           # a SKILL.md you wrote or changed
+```
+
+The settings are `--business` (leads, store, saas, app), `--target`,
+`--currency`, `--conversion`, `--late-days` and `--week-start` (mon, sun);
+only those given are sent. `install` writes `<folder>/<skill>/SKILL.md` into
+`~/.claude/skills`, `.claude/skills` here with `--project`, or `--dir`. It
+reads every skill before writing any, and a `SKILL.md` already there with
+other text stops the install with nothing written (exit 1) unless `--force`
+is given; its answer says of each skill `written`, `unchanged` or
+`replaced`. `check` exits 1 listing each problem the check finds, so
+`p202 skill check ./my-skill && …` stops at a `SKILL.md` that fails. Given a
+folder it also checks that the skill's name is the folder's; given a file, it
+checks the name against `--folder` when that is set. For claude.ai, download the ZIPs from My Account › AI Skills.
+
 ## Config Defaults
 
 Set per-profile defaults for frequently used flags.

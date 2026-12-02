@@ -35,7 +35,7 @@ const (
 
 var ltvCurvesCmd = &cobra.Command{
 	Use:   "curves",
-	Short: "Retention and lifetime value by monthly cohort, with the fitted curve and ranges, by cohort or traffic source",
+	Short: "Cohort retention and LTV curves with fitted ranges, by cohort or traffic source",
 	Long: "Customers grouped by the month they first paid: how many were still active each month after, the\n" +
 		"retention curve fitted to them and extended to 36 months with ranges, and what a starting customer\n" +
 		"is worth over 12, 24 and 36 months (months active times revenue per active customer-month over the\n" +
