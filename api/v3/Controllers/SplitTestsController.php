@@ -404,8 +404,9 @@ final class SplitTestsController
     }
 
     /**
-     * When the test's first click in the window came, when the window ends
-     * (now, at the latest), and how many clicks came in its last 7 days.
+     * When the tested versions' first click in the window came, when the
+     * window ends (now, at the latest), and how many of their clicks came in
+     * its last 7 days. The caller narrows the scope (testedScope()).
      *
      * @param list<string> $where
      * @param list<int|string> $binds

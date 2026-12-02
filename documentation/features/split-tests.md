@@ -70,7 +70,10 @@ expected loss. The same answer is `GET /landing-pages/{id}/split-test`,
 `landing_page_split_test`. A rotator rule that splits its visitors between two
 destinations or more is read the same way: `GET
 /rotators/{id}/rules/{ruleId}/split-test`, `p202 rotator split-test
-<rotator_id> <rule_id>`, and the MCP tool `rotator_split_test`.
+<rotator_id> <rule_id>`, and the MCP tool `rotator_split_test`. A test compares
+at most 10 versions, as a landing page's test holds: a rule with more
+destinations at a weight above 0 says so in `problems`, and a destination at
+weight 0 is listed but not compared.
 
 What it counts:
 

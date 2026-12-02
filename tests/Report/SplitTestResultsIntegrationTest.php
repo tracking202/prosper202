@@ -173,9 +173,6 @@ final class SplitTestResultsIntegrationTest extends TestCase
         $click($lp, $i['c4old'], null);
         $click($lp, $i['c4none'], null);
         $click($lp, null, null);
-        // Ten days earlier, a click outside the test: the test has not run
-        // ten days, so it moves neither its first click nor its days.
-        $click($lp + ['click_time' => self::$now - 86400 * 10], $i['c4none'], null);
         // Outside the window; another account's click on its page with the
         // same C4, and one naming this account's page id.
         $click($lp + ['click_time' => self::$now - 86400 * 400], $i['c4short'], null);
@@ -191,9 +188,19 @@ final class SplitTestResultsIntegrationTest extends TestCase
         $click($r + $lead(7), null, $through($i['dB']));
         $click($r + $lead(7), null, $through($i['dB']));
         $click($r, null, $through($i['dC']));
-        $click($r + ['click_time' => self::$now - 86400 * 10], null, $through($i['dC']));
         $click($r + ['click_bot' => 1, 'click_filtered' => 1], null, $through($i['dB']));
         $click(['user_id' => self::OTHER, 'rotator_id' => $i['rot']] + $lead(50), null, $through($i['dA']));
+
+        // Older clicks, inside the pace test's month and outside the others'
+        // hour: the tested versions' first click 20 days back, and earlier
+        // clicks the tests do not compare.
+        $daysAgo = static fn (int $d): array => ['click_time' => self::$now - 86400 * $d];
+        $click($lp + $daysAgo(20), $i['c4short'], null);
+        $click($lp + $daysAgo(25), $i['c4old'], null);
+        $click($lp + $daysAgo(25), $i['c4none'], null);
+        $click($r + $daysAgo(20), null, $through($i['dA']));
+        $click($r + $daysAgo(25), null, $through($i['dC']));
+        $click($r + $daysAgo(25), null, $through($i['dD']));
 
         self::q(ClickRollupSql::insertSelect('202_dataengine', '2c.user_id IN (' . self::USER . ', ' . self::OTHER . ')'));
     }
@@ -281,19 +288,27 @@ final class SplitTestResultsIntegrationTest extends TestCase
         self::assertSame('sti offer', $byId['analysis']['versions'][0]['name']);
     }
 
-    public function testATestHasRunSinceItsFirstTestedClick(): void
+    /**
+     * The pace (first click, days run, visitors a day) is the tested
+     * versions' own: a version at weight 0 and a click outside the test
+     * move neither the start nor the last 7 days' count.
+     */
+    public function testThePaceCountsOnlyTheTestedVersions(): void
     {
         $i = self::$ids;
-        $wide = ['time_from' => (string) (self::$now - 86400 * 20), 'time_to' => (string) (self::$now + 3600)];
+        $month = ['time_from' => (string) (self::$now - 86400 * 30), 'time_to' => (string) (self::$now + 3600)];
         $answers = [
-            'landing page' => $this->controller()->landingPage($i['lp'], $wide)['data'],
-            'rotator rule' => $this->controller()->rotatorRule($i['rot'], $i['rule'], $wide)['data'],
+            // stiShort 4 and stiLong 3 in the last 7 days; stiOld, stiNone and the no-C4 click are not counted.
+            'landing page' => [$this->controller()->landingPage($i['lp'], $month)['data'], 7],
+            // Offer A 3 and the campaign 2; destination C (weight "ab") and D (weight 0) are not counted.
+            'rotator rule' => [$this->controller()->rotatorRule($i['rot'], $i['rule'], $month)['data'], 5],
         ];
-        foreach ($answers as $what => $data) {
-            self::assertSame(self::$now, $data['first_click_at'], "$what: an untested version's earlier click is not the test's first");
-            self::assertSame(1.0, $data['analysis']['plan']['days_run'], "$what: nor does it add to the days run");
+        foreach ($answers as $what => [$data, $recent]) {
+            self::assertSame(self::$now - 86400 * 20, $data['first_click_at'], $what);
+            $plan = $data['analysis']['plan'];
+            self::assertEqualsWithDelta(20.0, $plan['days_run'], 0.1, $what);
+            self::assertEqualsWithDelta($recent / 7, $plan['visitors_per_day'], 1e-9, $what);
         }
-        self::assertSame(3, $answers['landing page']['clicks_outside_test'], 'the earlier click is still counted outside the test');
     }
 
     public function testAnotherAccountsRecordsAreNotFound(): void
