@@ -168,9 +168,10 @@ final class LateSalesIntegrationTest extends TestCase
         self::click(self::USER, self::$sources['slow'], $history, 60);
         self::q('UPDATE 202_dataengine SET click_lead = 0, leads = 0, income = 0 WHERE click_id = ' . self::lastClick());
         // A click naming another account's source reads as none, like one
-        // with no source.
-        self::click(self::USER, self::$sources['foreign'], $history, 3600);
-        self::click(self::USER, null, $history, 3600);
+        // with no source. Their sales come in fast's hour, so a count kept
+        // by delay alone would hand them to fast.
+        self::click(self::USER, self::$sources['foreign'], $history, 7200);
+        self::click(self::USER, null, $history, 7200);
         // The other account's sales shape nothing here.
         for ($i = 0; $i < 30; $i++) {
             self::click(self::OTHER, self::$sources['foreign'], $history, 20 * $day);
@@ -187,6 +188,10 @@ final class LateSalesIntegrationTest extends TestCase
             self::click(self::USER, self::$sources['fast'], self::$now - 3600 - $i, $i < 1 ? 60 : null);
             self::click(self::USER, self::$sources['slow'], self::$now - 3600 - $i);
         }
+        // Yesterday one free click each with no source and naming the other
+        // account's, so the no-source row and its curve are listed.
+        self::click(self::USER, null, $yesterday, cost: '0.00');
+        self::click(self::USER, self::$sources['foreign'], $yesterday, cost: '0.00');
     }
 
     /** @return array<string, mixed> */
@@ -217,6 +222,10 @@ final class LateSalesIntegrationTest extends TestCase
         self::assertLessThanOrEqual(1 - 11 / 31, $sources['Slow Social']['curve']['arrived_by'][1]['share']);
         self::assertGreaterThan($sources['Fast Search']['curve']['median_days'], $sources['Slow Social']['curve']['median_days']);
         self::assertNotContains('Not Yours', array_keys($sources));
+        $none = array_values(array_filter($answer['data']['sources'], static fn (array $s): bool => $s['ppc_network_id'] === null));
+        self::assertCount(1, $none);
+        self::assertNull($none[0]['ppc_network_name']);
+        self::assertSame(2, $none[0]['curve']['sales_measured']);
     }
 
     public function testTheDaysAreTheReportsFiguresInTheAccountsDays(): void
@@ -230,7 +239,7 @@ final class LateSalesIntegrationTest extends TestCase
             array_column($answer['data']['days'], 'date')
         );
         $totals = $answer['data']['totals'];
-        self::assertSame(300, $totals['total_clicks']);
+        self::assertSame(302, $totals['total_clicks']);
         self::assertSame(6, $totals['sales_seen']);
         self::assertEqualsWithDelta(30.0, $totals['total_cost'], 0.001);
         self::assertEqualsWithDelta(30.0, $totals['total_income'], 0.001);
@@ -259,6 +268,22 @@ final class LateSalesIntegrationTest extends TestCase
             $answer['data']['curve']['arrived_by'][0]['share']
         );
         self::assertSame(150, $answer['data']['totals']['total_clicks']);
+    }
+
+    public function testASourceWithNoSaleYetHasSalesToComeAtItsHistoryRate(): void
+    {
+        // Slow's clicks of today, an hour old, have no sale yet; its history
+        // is 11 sales from 12 clicks (the netted one is a click, not a sale).
+        $answer = self::answer(['ppc_network_id' => (string) self::$sources['slow'], 'days' => '1']);
+        $slow = $answer['data']['sources'][0];
+
+        self::assertSame(12, $slow['curve']['history_clicks']);
+        self::assertSame(round(11 / 12, 6), $slow['curve']['history_sales_per_click']);
+        self::assertSame(0, $slow['totals']['sales_seen']);
+        self::assertSame(50, $slow['totals']['total_clicks']);
+        self::assertGreaterThan(10.0, $slow['totals']['sales_to_come']);
+        // Each worth slow's income per sale over the history, $5.
+        self::assertEqualsWithDelta(5 * $slow['totals']['sales_to_come'], $slow['totals']['income_expected'], 0.05);
     }
 
     public function testNoTrafficSourceIsOneSource(): void

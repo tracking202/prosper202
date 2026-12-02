@@ -1084,7 +1084,8 @@ class ReportsController
         $sources = [];
         $source = static function (?int $id, ?string $name) use (&$sources): string {
             $key = $id === null ? 'none' : (string) $id;
-            $sources[$key] ??= ['id' => $id, 'name' => $name, 'days' => [], 'hours' => [], 'lags' => [], 'after_horizon' => 0];
+            $sources[$key] ??= ['id' => $id, 'name' => $name, 'days' => [], 'hours' => [], 'lags' => [], 'after_horizon' => 0,
+                'history_clicks' => 0, 'history_sales' => 0, 'history_income' => 0.0];
 
             return $key;
         };
@@ -1102,6 +1103,12 @@ class ReportsController
         }
         $cohortTo = $now - $horizon * 86400;
         $cohortFrom = $cohortTo - $history * 86400;
+        foreach ($this->lateSalesHistoryClicks($filters, $cohortFrom, $cohortTo) as $row) {
+            $key = $source($row['id'], $row['name']);
+            $sources[$key]['history_clicks'] = $row['clicks'];
+            $sources[$key]['history_sales'] = $row['sales'];
+            $sources[$key]['history_income'] = $row['income'];
+        }
         foreach ($this->lateSalesLags($filters, $cohortFrom, $cohortTo, $horizon) as $row) {
             $key = $source($row['id'], $row['name']);
             if ($row['bucket'] < 0) {
@@ -1142,12 +1149,13 @@ class ReportsController
         array_push($binds, $from, $to);
         $types .= 'ii';
         $local = LocalTime::datetimeSql('de.click_time', $timezone, $to);
-        $join = str_replace('INNER JOIN', 'LEFT JOIN', self::dimensionJoin('ppc_network'));
 
+        // dimensionJoin('ppc_network') as a LEFT JOIN, written out so the
+        // account tie is read where it stands (AccountScopedJoinTest).
         $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
                 DATE_FORMAT($local, '%Y-%m-%d') AS day, FLOOR(de.click_time / 3600) AS hour, SUM(de.clicks) AS clicks
             FROM 202_dataengine de
-            $join
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
             WHERE " . implode(' AND ', $where) . '
             GROUP BY source_id, source_name, day, hour');
         $this->bind($stmt, $types, ...$binds);
@@ -1160,6 +1168,40 @@ class ReportsController
             'hour' => (int) $r['hour'],
             'clicks' => (int) $r['clicks'],
         ], $this->fetchAll($stmt, 'Late sales clicks query failed'));
+    }
+
+    /**
+     * The clicks, sales and income of [$from, $to) by traffic source: what
+     * the sales the delay curves are measured on came from, so a source's
+     * sales per click and income per sale.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, clicks: int, sales: int, income: float}>
+     */
+    private function lateSalesHistoryClicks(array $filters, int $from, int $to): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time < ?';
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                SUM(de.clicks) AS clicks, SUM(de.leads) AS sales, SUM(de.income) AS income
+            FROM 202_dataengine de
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY source_id, source_name');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales history clicks query failed');
+
+        return array_map(static fn (array $r): array => [
+            'id' => $r['source_id'] === null ? null : (int) $r['source_id'],
+            'name' => $r['source_id'] === null ? null : (string) $r['source_name'],
+            'clicks' => (int) $r['clicks'],
+            'sales' => (int) $r['sales'],
+            'income' => (float) $r['income'],
+        ], $this->fetchAll($stmt, 'Late sales history clicks query failed'));
     }
 
     /**
@@ -1178,38 +1220,49 @@ class ReportsController
         $where[] = 'de.click_time >= ?';
         $where[] = 'de.click_time < ?';
         $where[] = 'de.leads > 0';
+        $where[] = LedgerReportSql::countedPredicate('cl');
         array_push($binds, $from, $to);
         $types .= 'ii';
-        $join = str_replace('INNER JOIN', 'LEFT JOIN', self::dimensionJoin('ppc_network'));
-        $hourly = LagCurve::HOURLY_DAYS * 86400;
-        $dayBucket = LagCurve::HOURLY_DAYS * 24 - LagCurve::HOURLY_DAYS;
-        $final = $horizon * 86400;
-
-        $stmt = $this->prepare("SELECT t.source_id, t.source_name,
-                CASE WHEN t.lag >= $final THEN -1
-                    WHEN t.lag < $hourly THEN FLOOR(t.lag / 3600)
-                    ELSE $dayBucket + FLOOR(t.lag / 86400) END AS bucket,
-                COUNT(*) AS sales
-            FROM (
-                SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
-                    GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag
-                FROM 202_dataengine de
-                INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
-                    AND cl.reverses_conv_id IS NULL AND " . LedgerReportSql::countedPredicate('cl') . "
-                $join
-                WHERE " . implode(' AND ', $where) . '
-                GROUP BY de.click_id, de.click_time, ref.ppc_network_id, ref.ppc_network_name
-            ) t
-            GROUP BY t.source_id, t.source_name, bucket');
+        // One row per converted click, at one level so the account tie and
+        // the filters are read where they stand (AccountScopedJoinTest), and
+        // read unbuffered: the history window can hold many clicks, and only
+        // the counts by source and bucket are kept.
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag
+            FROM 202_dataengine de
+            INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
+                AND cl.reverses_conv_id IS NULL
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY de.click_id, de.click_time, ref.ppc_network_id, ref.ppc_network_name');
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Late sales delay query failed');
 
-        return array_map(static fn (array $r): array => [
-            'id' => $r['source_id'] === null ? null : (int) $r['source_id'],
-            'name' => $r['source_id'] === null ? null : (string) $r['source_name'],
-            'bucket' => (int) $r['bucket'],
-            'sales' => (int) $r['sales'],
-        ], $this->fetchAll($stmt, 'Late sales delay query failed'));
+        $sourceId = $sourceName = $lag = null;
+        if (!$stmt->bind_result($sourceId, $sourceName, $lag)) {
+            $stmt->close();
+            throw new DatabaseException('Late sales delay query failed');
+        }
+        $counts = [];
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Late sales delay query failed');
+                }
+                $bucket = LagCurve::bucketOf((int) $lag, $horizon);
+                $id = $sourceId === null ? null : (int) $sourceId;
+                $key = ($id === null ? 'none' : (string) $id) . ':' . $bucket;
+                if (!isset($counts[$key])) {
+                    $counts[$key] = ['id' => $id, 'name' => $id === null ? null : (string) $sourceName, 'bucket' => $bucket, 'sales' => 0];
+                }
+                $counts[$key]['sales']++;
+            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
+        }
+
+        return array_values($counts);
     }
 
     public function daypart(array $params): array

@@ -15,6 +15,11 @@ namespace Prosper202\Report\LateSales;
  * PRIOR_STRENGTH + its seen sales and rate PRIOR_STRENGTH / pooled rate +
  * its clicks × arrived, and its unseen sales, Poisson(clicks × (1 − arrived)
  * × rate), are then negative binomial.
+ *
+ * A run with no sale yet has no pooled rate of its own, and door 4 then
+ * projects nothing: a slow source's first days would read as final. Where
+ * the caller knows a rate for these clicks (the source's sales per click
+ * over the history window), that rate stands in for the pooled one.
  */
 final class Projector
 {
@@ -33,10 +38,11 @@ final class Projector
 
     /**
      * @param list<array{units: float|int, arrived: float, seen: int}> $days
+     * @param ?float $fallbackRate sales per click to use when the run saw no sale
      * @return array{rate: ?float, to_come: float, variance: float,
      *   days: list<array{to_come: float, variance: float, low: int, high: int}>}
      */
-    public static function project(array $days, float $low, float $high): array
+    public static function project(array $days, float $low, float $high, ?float $fallbackRate = null): array
     {
         $seenAll = 0;
         $exposure = 0.0;
@@ -50,7 +56,11 @@ final class Projector
             $seenAll += $day['seen'];
             $exposure += $day['units'] * $arrived;
         }
-        $rate = $seenAll > 0 && $exposure > 0.0 ? $seenAll / $exposure : null;
+        if ($fallbackRate !== null && !($fallbackRate >= 0.0 && is_finite($fallbackRate))) {
+            throw new \InvalidArgumentException("A fallback rate is a sales per click of 0 or more, not $fallbackRate");
+        }
+        $own = $seenAll > 0 && $exposure > 0.0;
+        $rate = $own ? $seenAll / $exposure : ($fallbackRate !== null && $fallbackRate > 0.0 ? $fallbackRate : null);
 
         $out = [];
         $toCome = 0.0;
@@ -76,8 +86,9 @@ final class Projector
 
         // The run's spread also covers not knowing the pooled rate itself:
         // unseen ~ Poisson(rate × clicks still to arrive), rate ~
-        // Gamma(seen + 0.5, clicks arrived).
-        if ($rate !== null) {
+        // Gamma(seen + 0.5, clicks arrived). A rate from elsewhere was not
+        // measured on these clicks.
+        if ($own) {
             $r = $seenAll + 0.5;
             $p = $exposure / ($exposure + $stillToArrive);
             if ($p < 1.0) {

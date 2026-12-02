@@ -85,6 +85,38 @@ final class ProjectorTest extends TestCase
         self::assertSame([0, 0], [$p['days'][1]['low'], $p['days'][1]['high']]);
     }
 
+    public function testARunWithNoSaleUsesTheRateItIsGiven(): void
+    {
+        $days = [
+            ['units' => 500, 'arrived' => 0.9, 'seen' => 0],
+            ['units' => 800, 'arrived' => 0.1, 'seen' => 0],
+        ];
+        $p = Projector::project($days, 0.1, 0.9, 0.01);
+
+        self::assertSame(0.01, $p['rate']);
+        // Each day: PRIOR_STRENGTH sales' worth of the rate against its own
+        // clicks arrived, over the clicks still to arrive.
+        $mean = static fn (int $units, float $arrived): float => 3 * $units * (1 - $arrived) / (3 / 0.01 + $units * $arrived);
+        self::assertEqualsWithDelta($mean(500, 0.9) + $mean(800, 0.1), $p['to_come'], 1e-9);
+        self::assertGreaterThan(0, $p['days'][1]['high']);
+        // A rate not measured on these clicks is not widened as if it were:
+        // a run barely begun would otherwise read as knowing nothing.
+        $young = Projector::project([['units' => 10000, 'arrived' => 0.001, 'seen' => 0]], 0.1, 0.9, 0.01);
+        self::assertEqualsWithDelta($young['days'][0]['variance'], $young['variance'], 1e-9);
+
+        // A run with a sale of its own keeps its own rate.
+        $days[0]['seen'] = 9;
+        self::assertEqualsWithDelta(9 / (450 + 80), Projector::project($days, 0.1, 0.9, 0.5)['rate'], 1e-12);
+        // A rate of 0 is no rate.
+        self::assertSame(0.0, Projector::project([['units' => 5, 'arrived' => 0.5, 'seen' => 0]], 0.1, 0.9, 0.0)['to_come']);
+    }
+
+    public function testAFallbackRateThatIsNoRateIsRefused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        Projector::project([['units' => 5, 'arrived' => 0.5, 'seen' => 0]], 0.1, 0.9, NAN);
+    }
+
     public function testAYoungDayLeansOnThePooledRate(): void
     {
         // 2% of the clicks converted on the old days; today a tenth is in

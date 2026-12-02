@@ -63,6 +63,25 @@ final class LagCurve
     }
 
     /**
+     * The bucket a sale that many seconds after its click falls in, or -1
+     * when it came at or after the horizon, which no bucket holds. A
+     * negative delay is a sale stamped before its click and counts as 0.
+     */
+    public static function bucketOf(int $seconds, int $horizonDays): int
+    {
+        self::checkHorizon($horizonDays);
+        $seconds = max(0, $seconds);
+        if ($seconds >= $horizonDays * 86400) {
+            return -1;
+        }
+        if ($seconds < self::HOURLY_DAYS * 86400) {
+            return intdiv($seconds, 3600);
+        }
+
+        return self::HOURLY_DAYS * 24 + intdiv($seconds, 86400) - self::HOURLY_DAYS;
+    }
+
+    /**
      * A measured curve from sales counted by bucket (bucket => sales); null
      * when there are none. A bucket outside the grid is refused: the reader
      * counts the sales after the horizon apart.

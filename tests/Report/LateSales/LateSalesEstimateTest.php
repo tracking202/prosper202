@@ -21,7 +21,7 @@ final class LateSalesEstimateTest extends TestCase
      * @param array<int, int> $lags
      * @return array<string, mixed>
      */
-    private static function source(?int $id, array $lags, int $after = 0, int $todaySales = 1, int $yesterdaySales = 10): array
+    private static function source(?int $id, array $lags, int $after = 0, int $todaySales = 1, int $yesterdaySales = 10, int $historyClicks = 0): array
     {
         $todayStart = self::NOW - 12 * 3600;
 
@@ -38,6 +38,9 @@ final class LateSalesEstimateTest extends TestCase
             ],
             'lags' => $lags,
             'after_horizon' => $after,
+            'history_clicks' => $historyClicks,
+            'history_sales' => $historyClicks > 0 ? array_sum($lags) + $after : 0,
+            'history_income' => $historyClicks > 0 ? 7.5 * (array_sum($lags) + $after) : 0.0,
         ];
     }
 
@@ -121,9 +124,54 @@ final class LateSalesEstimateTest extends TestCase
         self::assertSame(1.0, $answer['days'][1]['share_arrived']);
     }
 
+    public function testASourceWithNoRecentSaleIsProjectedAtItsHistoryRate(): void
+    {
+        // A slow source: 20 sales on day 10 from 2000 history clicks, and
+        // nothing yet from its 1600 recent ones. Without its history it
+        // would read as final.
+        $slow = self::source(4, [56 => 20], 0, 0, 0, 2000);
+        $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], ['4' => $slow], self::NOW, 30, 'days');
+        $row = $answer['sources'][0];
+
+        self::assertSame(2000, $row['curve']['history_clicks']);
+        self::assertSame(0.01, $row['curve']['history_sales_per_click']);
+        self::assertSame(0, $row['totals']['sales_seen']);
+        // Its curve is half day 10 and half the days preset, so well under
+        // half is in after a day: most of the 1600 clicks × 1% is to come.
+        self::assertGreaterThan(8.0, $row['totals']['sales_to_come']);
+        self::assertLessThan(16.0, $row['totals']['sales_to_come']);
+        self::assertGreaterThan(0, $row['totals']['sales_high']);
+        self::assertLessThan(1.0, $row['totals']['share_arrived']);
+        // Worth its income per sale over the history, $7.50.
+        self::assertEqualsWithDelta(7.5 * $row['totals']['sales_to_come'], $row['totals']['income_expected'] - $row['totals']['total_income'], 0.06);
+        self::assertGreaterThan($row['totals']['roi_seen'], $row['totals']['roi_expected']);
+
+        // With no history at all there is no rate to stand in.
+        $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], ['4' => self::source(4, [], 0, 0, 0)], self::NOW, 30, 'days');
+        self::assertNull($answer['sources'][0]['curve']['history_sales_per_click']);
+        self::assertSame(0.0, $answer['sources'][0]['totals']['sales_to_come']);
+    }
+
+    public function testAHistoryRateLeansOnTheAccountsByFewSales(): void
+    {
+        // No clicks of its own in the window: the account's rate.
+        self::assertSame(0.02, LateSalesEstimate::historyRate(0, 0, 0.02));
+        // 2 sales from 100 clicks (2%) against an account at 1%: SHRINK
+        // sales' worth of the account's, (2 + 20) / (100 + 2000).
+        self::assertEqualsWithDelta(22 / 2100, LateSalesEstimate::historyRate(2, 100, 0.01), 1e-12);
+        // Many sales: its own.
+        self::assertEqualsWithDelta(0.05, LateSalesEstimate::historyRate(50000, 1000000, 0.01), 0.0003);
+        // No account rate: its own, or none.
+        self::assertSame(0.5, LateSalesEstimate::historyRate(1, 2, null));
+        self::assertNull(LateSalesEstimate::historyRate(0, 0, null));
+        $this->expectException(\InvalidArgumentException::class);
+        LateSalesEstimate::historyRate(-1, 10, 0.01);
+    }
+
     public function testASourceMeasuredOnlyInTheHistoryShapesTheCurveButIsNotListed(): void
     {
-        $old = ['id' => 9, 'name' => 'Old', 'days' => [], 'hours' => [], 'lags' => [0 => 50], 'after_horizon' => 0];
+        $old = ['id' => 9, 'name' => 'Old', 'days' => [], 'hours' => [], 'lags' => [0 => 50], 'after_horizon' => 0,
+            'history_clicks' => 0, 'history_sales' => 0, 'history_income' => 0.0];
         $answer = LateSalesEstimate::build([self::TODAY], ['9' => $old, '1' => self::source(1, [])], self::NOW, 30, 'days');
 
         self::assertSame([1], array_column($answer['sources'], 'ppc_network_id'));

@@ -4875,7 +4875,11 @@ paths:
         no sale was measured; each curve's `basis` says which (`measured`,
         `blended`, `account`, `preset`). The rate of sales per click is
         pooled over a source's days, so a young day leans on it rather than
-        on its own few sales. A day's range is the 10th to 90th percentile
+        on its own few sales; a source with no sale yet in the days is
+        projected at its sales per click over the history window (leaning
+        on the account's by 20 sales' worth), each sale worth its income per
+        sale there, so a slow source's first days do not read as final. A
+        day's range is the 10th to 90th percentile
         of a negative binomial; the totals add the sources' means and
         variances. Sales later than the horizon are not expected, and the
         measured ones are counted in `sales_after_horizon`.
@@ -17195,6 +17199,16 @@ components:
           type: number
         days_to_90:
           type: number
+        history_clicks:
+          type: integer
+          description: The clicks of the history window the curve was measured on
+        history_sales_per_click:
+          type: number
+          nullable: true
+          description: >-
+            Sales within the horizon per history click, leaning on the
+            account's by 20 sales' worth; the rate a source with no sale yet
+            in the days is projected at. Null when no history click is known
         arrived_by:
           type: array
           items:

@@ -260,7 +260,8 @@ as seen and as expected.
     "sources": [
       {"ppc_network_id": 3, "ppc_network_name": "Facebook",
        "curve": {"basis": "measured", "own_weight": 0.952, "sales_measured": 400, "sales_after_horizon": 6,
-                 "median_days": 1.3, "days_to_80": 5.1, "days_to_90": 9, "arrived_by": [{"days": 1, "share": 0.44}, "..."]},
+                 "median_days": 1.3, "days_to_80": 5.1, "days_to_90": 9, "history_clicks": 21000,
+                 "history_sales_per_click": 0.0191, "arrived_by": [{"days": 1, "share": 0.44}, "..."]},
        "totals": {"...": "..."}, "days": ["..."]}
     ],
     "totals": {"...": "..."},
@@ -310,11 +311,16 @@ How it is worked out:
   `sales_high` are its 10th and 90th percentiles. The days and the totals
   add the sources' means and variances; a total's range also covers not
   knowing the pooled rate itself.
+- **No sale yet.** A source with no sale in the days has no pooled rate of
+  its own, so it is projected at its sales per click over the history window
+  (the curve's `history_sales_per_click`, leaning on the account's by 20
+  sales' worth), and a slow source's first days do not read as final.
 - **After the horizon.** A sale later than `horizon` days is not expected by
   any day. The measured ones are counted in the curve's
   `sales_after_horizon`; if that is large, ask with a longer `horizon`.
 - **Income.** `income_expected` adds each sale still to come at the source's
-  income per sale over the days.
+  income per sale over the days, or over the history window when the days
+  have no sale.
 
 The method is the advent calendar's late sales estimator (door 4) with the
 account's own clicks as the exposure and a curve measured per source; for
@@ -325,7 +331,7 @@ itself and sends nothing anywhere. For a role without
 other reports.
 Servers that serve it list `features.report_late_sales` in `/capabilities`
 (1.9.81 and later). In the CLI: `p202 report late-sales`; in the Claude
-connector: `report_late_sales`; in the app: Analyze › Late Sales.
+connector: `report_late_sales`; in the app: Overview › Late Sales.
 
 ## Metrics Returned
 

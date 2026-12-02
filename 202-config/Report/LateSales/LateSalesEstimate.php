@@ -17,6 +17,12 @@ namespace Prosper202\Report\LateSales;
  * is all there is when no sale was measured. Each source is projected on
  * its own (Projector); the days and the totals add the sources' means and
  * variances and take the range of a negative binomial with those moments.
+ *
+ * A source with no sale yet in the recent days is projected at its sales
+ * per click over the history window (its sales within the horizon over its
+ * clicks), leaning on the account's the same SHRINK sales' worth, so a slow
+ * source's first days do not read as final; its sales still to come are
+ * then worth its income per sale over that window.
  */
 final class LateSalesEstimate
 {
@@ -42,8 +48,10 @@ final class LateSalesEstimate
      * @param array<string, array{id: ?int, name: ?string,
      *   days: array<string, array{clicks: int, cost: float, income: float, sales: int}>,
      *   hours: array<string, list<array{0: int, 1: int}>>,
-     *   lags: array<int, int>, after_horizon: int}> $sources keyed by id, `none` for no traffic source;
-     *   hours are each day's [hour start, clicks], lags the measured sales by LagCurve bucket
+     *   lags: array<int, int>, after_horizon: int, history_clicks: int, history_sales: int,
+     *   history_income: float}> $sources keyed by id, `none` for no traffic source; hours are each day's
+     *   [hour start, clicks], lags the measured sales by LagCurve bucket, history_* the clicks, sales
+     *   (any delay) and income of the window they were measured on
      * @return array{days: list<array<string, mixed>>, sources: list<array<string, mixed>>,
      *   totals: array<string, mixed>, curve: array<string, mixed>}
      */
@@ -59,6 +67,8 @@ final class LateSalesEstimate
             $afterAll += $source['after_horizon'];
         }
         $accountMeasured = array_sum($allLags);
+        $accountClicks = array_sum(array_column($sources, 'history_clicks'));
+        $accountRate = $accountClicks > 0 ? $accountMeasured / $accountClicks : null;
         [$account, $accountBasis, $accountWeight] = self::shrunk(
             LagCurve::measured($allLags, $horizonDays),
             $accountMeasured,
@@ -86,13 +96,19 @@ final class LateSalesEstimate
                 $figures = $source['days'][$date] ?? ['clicks' => 0, 'cost' => 0.0, 'income' => 0.0, 'sales' => 0];
                 $days[] = $figures + ['arrived' => self::arrived($curve, $source['hours'][$date] ?? [], $now)];
             }
+            $rate = self::historyRate($measured, $source['history_clicks'], $accountRate);
             $projection = Projector::project(
                 array_map(static fn (array $d): array => ['units' => $d['clicks'], 'arrived' => $d['arrived'], 'seen' => $d['sales']], $days),
                 self::LOW,
-                self::HIGH
+                self::HIGH,
+                $rate
             );
             $sales = array_sum(array_column($days, 'sales'));
-            $perSale = $sales > 0 ? array_sum(array_column($days, 'income')) / $sales : 0.0;
+            $perSale = match (true) {
+                $sales > 0 => array_sum(array_column($days, 'income')) / $sales,
+                $source['history_sales'] > 0 => $source['history_income'] / $source['history_sales'],
+                default => 0.0,
+            };
 
             $sourceDays = [];
             $sourceTotal = self::emptyFigures();
@@ -115,7 +131,8 @@ final class LateSalesEstimate
             $sourceRows[] = [
                 'ppc_network_id' => $source['id'],
                 'ppc_network_name' => $source['name'],
-                'curve' => self::describe($curve, $basis, $weight, $measured, $source['after_horizon']),
+                'curve' => self::describe($curve, $basis, $weight, $measured, $source['after_horizon'])
+                    + ['history_clicks' => $source['history_clicks'], 'history_sales_per_click' => $rate === null ? null : round($rate, 6)],
                 'totals' => self::present($sourceTotal),
                 'days' => $sourceDays,
             ];
@@ -135,8 +152,26 @@ final class LateSalesEstimate
             'days' => $days,
             'sources' => $sourceRows,
             'totals' => self::present($total),
-            'curve' => self::describe($account, $accountBasis, $accountWeight, $accountMeasured, $afterAll),
+            'curve' => self::describe($account, $accountBasis, $accountWeight, $accountMeasured, $afterAll)
+                + ['history_clicks' => $accountClicks, 'history_sales_per_click' => $accountRate === null ? null : round($accountRate, 6)],
         ];
+    }
+
+    /**
+     * A source's sales per click over the history window, leaning on the
+     * account's by SHRINK sales' worth; null when no click of the window is
+     * known, and the account's alone for a source with no clicks there.
+     */
+    public static function historyRate(int $sales, int $clicks, ?float $accountRate): ?float
+    {
+        if ($sales < 0 || $clicks < 0) {
+            throw new \InvalidArgumentException("A history of $clicks clicks and $sales sales");
+        }
+        if ($accountRate === null || $accountRate <= 0.0) {
+            return $clicks > 0 ? $sales / $clicks : null;
+        }
+
+        return ($sales + self::SHRINK) / ($clicks + self::SHRINK / $accountRate);
     }
 
     /**

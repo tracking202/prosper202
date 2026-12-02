@@ -21,6 +21,20 @@ final class LagCurveTest extends TestCase
         self::assertSame(51, LagCurve::bucketCount(5));
     }
 
+    public function testADelayFallsInTheBucketWhoseIntervalHoldsIt(): void
+    {
+        $grid = LagCurve::grid(5);
+        $edges = [0, 1, 3599, 3600, 2 * 86400 - 1, 2 * 86400, 3 * 86400 - 1, 3 * 86400, 5 * 86400 - 1];
+        foreach ($edges as $seconds) {
+            $b = LagCurve::bucketOf($seconds, 5);
+            self::assertLessThanOrEqual($seconds, (int) round($grid[$b] * 86400), "$seconds s");
+            self::assertGreaterThan($seconds, (int) round($grid[$b + 1] * 86400), "$seconds s");
+        }
+        self::assertSame(0, LagCurve::bucketOf(-7200, 5));
+        self::assertSame(-1, LagCurve::bucketOf(5 * 86400, 5));
+        self::assertSame(-1, LagCurve::bucketOf(40 * 86400, 5));
+    }
+
     public function testAMeasuredCurveIsTheShareOfSalesByThen(): void
     {
         // Half the sales within the first hour, a quarter in day 2-3, a quarter in day 4-5.
