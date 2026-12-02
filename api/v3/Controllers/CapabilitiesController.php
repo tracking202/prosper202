@@ -214,6 +214,9 @@ class CapabilitiesController
                     // chance of beating the CPA or ROAS target and the bid
                     // change it earns (`p202 report geo`).
                     'report_geo' => true,
+                    // /reports/review-plans: saved checks with action points,
+                    // run hourly when due and on POST /{id}/run.
+                    'review_plans' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the
