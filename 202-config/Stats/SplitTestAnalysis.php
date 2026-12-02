@@ -34,6 +34,8 @@ final class SplitTestAnalysis
     public const DEFAULT_MDE = 0.1;
     public const DEFAULT_DRAWS = 40000;
     public const MAX_VERSIONS = 10;
+    /** The smallest observed lift the plan sizes a test for. */
+    private const SEEN_FLOOR = 0.005;
 
     /** Verdict kinds, in the order they are decided. */
     public const VERDICTS = ['srm', 'winner', 'control', 'flat', 'beats_control', 'running'];
@@ -148,7 +150,8 @@ final class SplitTestAnalysis
         $tail = (1 - $conf) / 2;
         for ($j = 0; $j < $k; $j++) {
             $V[$j]['p_best'] = $wins[$j] / $draws;
-            $V[$j]['exp_loss'] = $loss[$j] / $draws;
+            // With nothing converted there is no rate to measure a loss against.
+            $V[$j]['exp_loss'] = $totalC > 0 ? $loss[$j] / $draws : null;
             if ($j === 0) {
                 continue;
             }
@@ -261,7 +264,7 @@ final class SplitTestAnalysis
                 $seen = max($seen, $v['lift'] !== null ? abs($v['lift']) : 0.0);
             }
         }
-        $needSeen = $nFor(min(max($seen, 0.005), 1.0));
+        $needSeen = $nFor(min(max($seen, self::SEEN_FLOOR), 1.0));
         $lo = 0.001;
         $hi = 20.0;
         for ($i = 0; $i < 60; $i++) {
@@ -452,7 +455,10 @@ final class SplitTestAnalysis
         // test's figures still reads it (CampaignFigures::SPLIT_TEST).
         $seen = array_sum(array_column($a['versions'], 'visitors'));
         $more = static function () use ($plan, $seen): string {
-            if ($plan['more_visitors'] === 0) {
+            // A difference under the floor the plan is sized at (none at all when
+            // the versions are equal or the control has not converted) is not
+            // one more traffic would confirm.
+            if ($plan['more_visitors'] === 0 || $plan['observed_lift'] < self::SEEN_FLOOR) {
                 return '';
             }
             $text = $plan['more_days'] !== null

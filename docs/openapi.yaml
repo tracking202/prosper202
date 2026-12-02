@@ -20640,9 +20640,11 @@ components:
                   chance_best: {type: number, description: The chance this version really converts best}
                   expected_loss:
                     type: number
+                    nullable: true
                     description: >-
                       What picking it costs if it is not the best, as a share
-                      of the control's rate
+                      of the control's rate; null while no version has
+                      converted
                   expected_visitors: {type: number, nullable: true}
                   split_share: {type: number}
                   lift: {type: number, nullable: true, description: "Relative to the control; null when the control has no conversions"}

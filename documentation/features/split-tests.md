@@ -93,7 +93,7 @@ What it says:
 | Field | What it means |
 |---|---|
 | `chance_best` | The chance this variant really converts best, from 40,000 draws of each variant's rate (a beta distribution on its visitors and conversions, drawn the same way each time, so the same numbers give the same answer) |
-| `expected_loss` | How much conversion rate, on average, you would give up by picking this variant if it is not really the best |
+| `expected_loss` | How much conversion rate, on average, you would give up by picking this variant if it is not really the best (none until a variant has converted) |
 | `lift`, `lift_low`, `lift_high` | The difference from the control, and the range it is likely in at the chosen confidence |
 | `p_value_holm` | The z-test of each variant against the control, corrected for comparing several at once (Holm) |
 | `sample_ratio` | Whether visitors split as the weights say (a chi-square test). A `mismatch` (p below 0.001, over 200 visitors) means something drops or misroutes visitors, so no winner is called until it is fixed |

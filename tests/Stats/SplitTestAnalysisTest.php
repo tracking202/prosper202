@@ -100,6 +100,30 @@ final class SplitTestAnalysisTest extends TestCase
         self::assertStringNotContainsString((string) $withDays['plan']['more_visitors'], $withDays['verdict']['summary']);
     }
 
+    public function testTheSummaryPromisesNoWaitForADifferenceItHasNotSeen(): void
+    {
+        // The control has not converted, so no lift can be measured.
+        $noControl = SplitTestAnalysis::analyze(self::two(50, 0, 50, 2), ['days' => 10]);
+        self::assertSame('Too early to call: B leads with an 88% chance of being best.', $noControl['verdict']['summary']);
+        // The versions are equal.
+        $equal = SplitTestAnalysis::analyze(self::two(200, 3, 200, 3), ['days' => 10]);
+        self::assertSame(0.0, $equal['plan']['observed_lift']);
+        self::assertStringNotContainsString('more days', $equal['verdict']['summary']);
+        self::assertStringNotContainsString('would confirm', $equal['verdict']['summary']);
+        self::assertStringNotContainsString('times the visitors', SplitTestAnalysis::analyze(self::two(200, 3, 200, 3))['verdict']['summary']);
+    }
+
+    public function testNoExpectedLossBeforeAnyVersionConverts(): void
+    {
+        $none = SplitTestAnalysis::analyze(self::two(200, 0, 200, 0), ['days' => 5]);
+        self::assertSame([null, null], array_column($none['versions'], 'expected_loss'));
+        $one = SplitTestAnalysis::analyze(self::two(200, 0, 200, 1), ['days' => 5]);
+        foreach ($one['versions'] as $v) {
+            self::assertIsFloat($v['expected_loss']);
+            self::assertLessThan(10.0, $v['expected_loss']);
+        }
+    }
+
     public function testAnUnevenSplitIsCalledBeforeAnyWinner(): void
     {
         $r = SplitTestAnalysis::analyze(self::two(7000, 350, 3000, 160), ['days' => 5]);
