@@ -119,7 +119,12 @@ func botClickParams(cmd *cobra.Command) (map[string]string, error) {
 		v, _ := cmd.Flags().GetString("targets")
 		seen := map[string]bool{}
 		var codes []string
-		for _, code := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' }) {
+		for _, entry := range strings.Split(v, ",") {
+			code := strings.TrimSpace(entry)
+			if code == "" {
+				return nil, validationError("invalid --targets: an empty entry between commas in %q", v).
+					WithHint("List the countries you target as two-letter codes separated by commas: --targets US,CA,GB.")
+			}
 			if !botClickCountry.MatchString(code) {
 				return nil, validationError("invalid --targets: %q is not a two-letter country code", code).
 					WithHint("List the countries you target as two-letter codes separated by commas: --targets US,CA,GB.")
@@ -256,8 +261,14 @@ func botClickNote(a botClickAnswer, byPlacement bool) string {
 		}
 	}
 	e := a.Exclusions
-	note += fmt.Sprintf(" To exclude on %s: %s, %s", a.Request.PlatformName, botClickCount(e.IPListTotal, "address entry", "address entries"),
-		botClickCount(e.PlaceTotal, "placement", "placements"))
+	if e.IPMax == 0 {
+		note += fmt.Sprintf(" %s has no IP exclusion setting, so the %s are for your records and its support; to exclude there: %s",
+			a.Request.PlatformName, botClickCount(e.IPListTotal, "address entry", "address entries"),
+			botClickCount(e.PlaceTotal, "placement", "placements"))
+	} else {
+		note += fmt.Sprintf(" To exclude on %s: %s, %s", a.Request.PlatformName,
+			botClickCount(e.IPListTotal, "address entry", "address entries"), botClickCount(e.PlaceTotal, "placement", "placements"))
+	}
 	if e.OverLimit {
 		note += fmt.Sprintf(" (more than the %d it takes; start with the first)", e.IPMax)
 	}

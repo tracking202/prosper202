@@ -896,6 +896,9 @@ final class ReportsControllerTest extends TestCase
         $refused = [
             [['targets' => 'USA'], 'targets'],
             [['targets' => 'US,c4'], 'targets'],
+            [['targets' => 'US,,CA'], 'targets'],
+            [['targets' => 'US,CA,'], 'targets'],
+            [['targets' => 'US CA'], 'targets'],
             [['targets' => ['US']], 'targets'],
             [['targets' => implode(',', array_map(
                 static fn (int $i): string => chr(65 + intdiv($i, 26)) . chr(65 + $i % 26),

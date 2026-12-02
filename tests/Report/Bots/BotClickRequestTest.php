@@ -63,7 +63,9 @@ final class BotClickRequestTest extends TestCase
         self::assertStringContainsString('- 3 addresses in 203.0.113.*', $text);
         self::assertStringContainsString('- 2001:db8:5::9: 1 click, Comcast Cable, DE', $text);
         self::assertStringContainsString('- 198.51.100.0 (masked, stands for its range): 1 click', $text);
-        self::assertStringContainsString('I can share the click IDs (1)', $text);
+        self::assertStringContainsString('My tracking recorded an ad click ID on 1 of these clicks.', $text);
+        self::assertStringNotContainsString('attached', $text, 'nothing is attached to the request');
+        self::assertStringContainsString('IP addresses with the most likely bot clicks:', $text);
         self::assertStringNotContainsString('192.0.2.9', $text, 'a buyer is not listed');
         self::assertStringEndsWith("[your name]", $text);
     }

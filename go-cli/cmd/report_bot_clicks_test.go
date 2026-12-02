@@ -158,6 +158,24 @@ func TestReportBotClicksPrintWritesOneText(t *testing.T) {
 	}
 }
 
+// A platform with no IP exclusion setting gets the addresses for its records, not as something to exclude.
+func TestReportBotClicksSaysWhereNoAddressListIsTaken(t *testing.T) {
+	body := strings.Replace(botClicksBody, `"ip_max":500`, `"ip_max":0`, 1)
+	body = strings.Replace(body, `"platform_name":"Google Ads"`, `"platform_name":"Meta Ads"`, 1)
+	if body == botClicksBody || !strings.Contains(body, `"ip_max":0`) || !strings.Contains(body, "Meta Ads") {
+		t.Fatal("the fixture did not change")
+	}
+	botClicksServer(t, true, 200, body)
+	_, stderr, err := executeCommand("report", "bot-clicks", "--table")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Meta Ads has no IP exclusion setting, so the 2 address entries are for your records and its support; to exclude there: 1 placement;"
+	if !strings.Contains(stderr, want) || strings.Contains(stderr, "To exclude on") {
+		t.Errorf("stderr lacks %q or still offers the addresses to exclude:\n%s", want, stderr)
+	}
+}
+
 // Money in another currency carries its code, not a dollar sign.
 func TestReportBotClicksNamesTheAccountsCurrency(t *testing.T) {
 	botClicksServer(t, true, 200, strings.Replace(botClicksBody, `"currency":"USD"`, `"currency":"EUR"`, 1))
@@ -181,6 +199,9 @@ func TestReportBotClicksRefusesBeforeAsking(t *testing.T) {
 	}{
 		{[]string{"--targets", "USA"}, `"USA" is not a two-letter country code`, "--targets US,CA,GB"},
 		{[]string{"--targets", "U1"}, `"U1" is not a two-letter country code`, "--targets US,CA,GB"},
+		{[]string{"--targets", "US,,CA"}, "an empty entry between commas", "--targets US,CA,GB"},
+		{[]string{"--targets", "US,CA,"}, "an empty entry between commas", "--targets US,CA,GB"},
+		{[]string{"--targets", "US CA"}, `"US CA" is not a two-letter country code`, "--targets US,CA,GB"},
 		{[]string{"--cpc", "$1"}, `invalid --cpc "$1"`, "no currency sign"},
 		{[]string{"--cpc", "0"}, `invalid --cpc "0"`, "--cpc 1.25"},
 		{[]string{"--account", " "}, "--account was given an empty value", ""},

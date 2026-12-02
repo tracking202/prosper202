@@ -51,9 +51,12 @@ final class BotClickAnswer
                     'targets' => 'Two-letter country codes separated by commas, like US,CA,GB',
                 ]);
             }
-            foreach (preg_split('/[\s,;]+/', trim($params['targets'])) ?: [] as $code) {
+            foreach (explode(',', $params['targets']) as $entry) {
+                $code = trim($entry);
                 if ($code === '') {
-                    continue;
+                    throw new ValidationException('Invalid targets', [
+                        'targets' => 'An empty entry between commas; give codes like US,CA,GB',
+                    ]);
                 }
                 $upper = strtoupper($code);
                 if (preg_match('/^[A-Z]{2}$/D', $upper) !== 1) {

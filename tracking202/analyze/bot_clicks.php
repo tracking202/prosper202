@@ -369,10 +369,11 @@ template_top('Bot Clicks');
     <div class="row g-3">
         <?php
         $ipText = implode("\n", $ex['ips']);
-        $placeText = implode("\n", $ex['placements']); ?>
+        $placeText = implode("\n", $ex['placements']);
+        $ipTitle = $ex['ip_max'] === 0 ? 'Addresses for your records' : 'Addresses to exclude'; ?>
         <div class="col-lg-4">
             <div class="p202-panel">
-                <div class="p202-panel__head"><h3 class="p202-panel__title">Addresses to exclude</h3></div>
+                <div class="p202-panel__head"><h3 class="p202-panel__title"><?php echo $e($ipTitle); ?></h3></div>
                 <div class="p202-panel__body">
                     <div class="d-flex justify-content-between align-items-center gap-2">
                         <span class="form-text mt-0"><?php echo $e($ex['ip_note']); ?></span>
@@ -383,10 +384,10 @@ template_top('Bot Clicks');
                         <?php } ?>
                     </div>
                     <?php if ($ipText === '') { ?>
-                        <p class="form-text">No address to exclude.</p>
+                        <p class="form-text">No address flagged.</p>
                     <?php } else { ?>
                         <textarea class="form-control form-control-sm font-monospace mt-2" rows="8" readonly
-                            aria-label="Addresses to exclude"><?php echo $e($ipText); ?></textarea>
+                            aria-label="<?php echo $e($ipTitle); ?>"><?php echo $e($ipText); ?></textarea>
                         <?php if ($ex['over_limit']) { ?>
                             <p class="form-text text-danger-emphasis"><?php echo $e(sprintf(
                                 '%d entries, more than the %d %s takes: start with the first ones,'

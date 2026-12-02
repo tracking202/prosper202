@@ -183,7 +183,7 @@ final class BotClickRequest
             ));
         }
         $l[] = '';
-        $l[] = 'IP addresses with the most suspect clicks:';
+        $l[] = 'IP addresses with the most likely bot clicks:';
         $listed = 0;
         foreach ($result['flagged'] as $g) {
             if ($g['likely'] === 0 || $g['address'] === '') {
@@ -206,13 +206,13 @@ final class BotClickRequest
         if ($result['likely_with_click_id'] > 0) {
             $l[] = '';
             $l[] = sprintf(
-                'I can share the click IDs (%d) for these clicks so you can match them to your records.',
+                'My tracking recorded an ad click ID on %d of these clicks.',
                 $result['likely_with_click_id']
             );
         }
         $l[] = '';
         $l[] = $platform === 'google'
-            ? 'Please investigate these clicks and credit any you confirm as invalid. I\'ve attached the click export.'
+            ? 'Please investigate these clicks and credit any you confirm as invalid. I can send the full click export.'
             : 'Please review these clicks and let me know what you find, and whether any adjustment applies.'
                 . ' I can send the full click export.';
         $l[] = '';
