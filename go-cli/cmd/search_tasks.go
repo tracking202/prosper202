@@ -270,6 +270,11 @@ var searchTasks = []searchTask{
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
 	// The CLI's own setting: the docs call it the install's base URL.
 	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url"}},
+	{Run: "p202 skill install", Pages: []string{"AI Skills"},
+		Phrases: []string{"media buyer skills", "install skills for claude", "claude code skills", "ad account audit skill",
+			"weekly performance review", "search terms cleanup", "creative fatigue check"}},
+	{Run: "p202 skill check",
+		Phrases: []string{"check a skill file", "validate skill.md"}},
 	{Run: "p202 user list", Pages: []string{"User Management"},
 		Phrases: []string{"team members"}},
 	{Run: "p202 attribution breakdown", Pages: []string{"Attribution"},
