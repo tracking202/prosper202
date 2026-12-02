@@ -24,7 +24,7 @@ const clientReportNameMax = 100
 
 var reportClientCmd = &cobra.Command{
 	Use:   "client",
-	Short: "A date range written up for a client: what happened, why, and what to do next (Analyze › Client Report)",
+	Short: "A date range written up for a client: what happened, why, what next",
 	Long: "The Client Report page: a window written up in plain sentences against the window\n" +
 		"before it. A headline, what happened and why (conversion rate, click price, order value),\n" +
 		"the campaigns that drove it, what is worth knowing (days with spend and no conversions,\n" +

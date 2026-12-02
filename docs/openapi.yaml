@@ -4990,6 +4990,159 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/skills:
+    get:
+      tags: [Reports]
+      summary: Media buyer skills
+      description: >-
+        The media buyer skills: each one a SKILL.md (the Agent Skills format
+        Claude Code and claude.ai read) that tells an AI assistant how to do
+        one job with this install's report tools: an ad account audit, a
+        weekly performance review, a search terms cleanup or a creative
+        fatigue check. A skill is written for the settings sent and the
+        account's currency; it holds no figure from the account's data, which
+        the assistant reads itself through its own connection, so the route
+        asks for no permission beyond reports:read. Every setting is
+        optional and a bad one is a 422 naming it. Servers that serve it say
+        `features.report_skills` in /capabilities (1.9.81 and later).
+      operationId: reportSkills
+      parameters:
+        - $ref: "#/components/parameters/skillBusiness"
+        - $ref: "#/components/parameters/skillTarget"
+        - $ref: "#/components/parameters/skillCurrency"
+        - $ref: "#/components/parameters/skillConversion"
+        - $ref: "#/components/parameters/skillLateDays"
+        - $ref: "#/components/parameters/skillWeekStart"
+      responses:
+        "200":
+          description: The settings read and each skill's summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [settings, skills]
+                    properties:
+                      settings:
+                        $ref: "#/components/schemas/SkillSettings"
+                      skills:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/SkillSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/skills/{id}:
+    get:
+      tags: [Reports]
+      summary: One media buyer skill's SKILL.md
+      description: >-
+        One skill's summary and its SKILL.md (`skill_md`) written for the
+        settings sent. Save the text as `<id>/SKILL.md` in a skills folder
+        (`p202 skill install` does), or zip that folder for claude.ai. An id
+        that names no skill is a 404 listing the skills.
+      operationId: reportSkill
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The skill's name, as GET /reports/skills lists it
+          schema:
+            type: string
+            pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+        - $ref: "#/components/parameters/skillBusiness"
+        - $ref: "#/components/parameters/skillTarget"
+        - $ref: "#/components/parameters/skillCurrency"
+        - $ref: "#/components/parameters/skillConversion"
+        - $ref: "#/components/parameters/skillLateDays"
+        - $ref: "#/components/parameters/skillWeekStart"
+      responses:
+        "200":
+          description: The skill, written for the settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/SkillSummary"
+                      - type: object
+                        required: [settings, skill_md]
+                        properties:
+                          settings:
+                            $ref: "#/components/schemas/SkillSettings"
+                          skill_md:
+                            type: string
+                            description: The SKILL.md, front matter (name, description) first
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/skills/check:
+    post:
+      tags: [Reports]
+      summary: Check a SKILL.md
+      description: >-
+        Checks a SKILL.md someone wrote or changed against the skill format:
+        front matter with only the known fields, a name of lower-case
+        letters, digits and single hyphens that matches its folder (when
+        `folder` is sent), a description of at most 1024 characters, and a
+        body under 500 lines. Stores nothing, so it is a read (reports:read)
+        although it is a POST. An unknown key in the body is a 422.
+      operationId: reportSkillCheck
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [skill_md]
+              properties:
+                skill_md:
+                  type: string
+                  minLength: 1
+                  description: The SKILL.md's text
+                folder:
+                  type: string
+                  nullable: true
+                  minLength: 1
+                  maxLength: 255
+                  description: The name of the folder the SKILL.md is in, which the skill's name must match
+      responses:
+        "200":
+          description: Whether it passes and what does not
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [ok, problems]
+                    properties:
+                      ok:
+                        type: boolean
+                      problems:
+                        type: array
+                        items:
+                          type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]
@@ -16420,6 +16573,62 @@ components:
   # ─── Shared parameters ──────────────────────────────────────────────
 
   parameters:
+    skillBusiness:
+      name: business
+      in: query
+      description: >-
+        What the account sells, which decides whether results are judged by
+        cost per conversion (leads, saas, app) or return on ad spend (store)
+        and the conversion's default word
+      schema:
+        type: string
+        enum: [leads, store, saas, app]
+        default: leads
+    skillTarget:
+      name: target
+      in: query
+      description: >-
+        The target: the cost per conversion to stay under in the currency,
+        or for `store` the return on ad spend to reach as a multiple (2.5
+        for 2.5x). A number above 0 with at most 4 decimals; unset leaves
+        the assistant to ask for it
+      schema:
+        type: string
+        pattern: '^([1-9][0-9]{0,8}(\.[0-9]{1,4})?|0\.([1-9][0-9]{0,3}|0[1-9][0-9]{0,2}|00[1-9][0-9]?|000[1-9]))$'
+    skillCurrency:
+      name: currency
+      in: query
+      description: A three-letter currency code; default the account's
+      schema:
+        type: string
+        pattern: '^[A-Za-z]{3}$'
+    skillConversion:
+      name: conversion
+      in: query
+      description: >-
+        What the account calls the conversion that counts (booked call, for
+        one); default lead, purchase, trial or install by business. Up to
+        40 letters, numbers, spaces, hyphens or apostrophes
+      schema:
+        type: string
+        maxLength: 40
+    skillLateDays:
+      name: late_days
+      in: query
+      description: How many days after its click a conversion can still arrive; the latest days are read as incomplete
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 90
+        default: 3
+    skillWeekStart:
+      name: week_start
+      in: query
+      description: The first day of the account's week, for the weekly review
+      schema:
+        type: string
+        enum: [mon, sun]
+        default: mon
     changeId:
       name: changeId
       in: path
@@ -17113,6 +17322,56 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    SkillSettings:
+      type: object
+      description: The settings a skill was written for, defaults filled in
+      required: [business, target, currency, conversion, late_days, week_start]
+      properties:
+        business:
+          type: string
+          enum: [leads, store, saas, app]
+        target:
+          type: number
+          nullable: true
+          description: Null when none was sent
+        currency:
+          type: string
+        conversion:
+          type: string
+        late_days:
+          type: integer
+        week_start:
+          type: string
+          enum: [mon, sun]
+    SkillSummary:
+      type: object
+      required: [id, folder, file, title, summary, description, tools, asks]
+      properties:
+        id:
+          type: string
+          description: The skill's name, which is also its folder's
+        folder:
+          type: string
+        file:
+          type: string
+          description: Where the SKILL.md goes, relative to a skills folder
+        title:
+          type: string
+        summary:
+          type: string
+        description:
+          type: string
+          description: The front matter's description, which tells the assistant when to use the skill
+        tools:
+          type: array
+          description: The connector tools the skill calls
+          items:
+            type: string
+        asks:
+          type: array
+          description: Things to say to the assistant that start the skill
+          items:
+            type: string
     UpstreamFailure:
       allOf:
         - $ref: "#/components/schemas/Error"
