@@ -9,7 +9,7 @@
 # Pinned to a patch release, not php:8.3-apache: without --pull, a host with
 # the moving tag cached keeps building on the PHP it pulled first. Dependabot
 # proposes each 8.3 patch (.github/dependabot.yml).
-FROM php:8.3.36-apache AS base
+FROM php:8.3.37-apache AS base
 
 # git/unzip for Composer; libmemcached for the optional memcached extension
 # used by 202-config/connect.php. Dev libs stay installed because the built
