@@ -122,7 +122,7 @@ final class WasteScorer
             $odds = $overTarget;
         } else {
             $action = self::ACTION_BID_DOWN;
-            // Halves round up, as the door's engine (JavaScript) rounds them.
+            // Halves round up (-12.5 to -10), not away from zero as round() would.
             $adjust = (int) max(-90, min(-10, floor(($share - 1.0) * 100.0 / 5.0 + 0.5) * 5));
             $odds = $overMargin;
         }
