@@ -5668,7 +5668,9 @@ paths:
         which converts best and how sure that is, whether the visitors split
         as the weights say, and how many more visitors and days would
         confirm the difference (SplitTestResult). Destinations with weight 0
-        are listed and not compared. `show` is `real` unless sent. Needs
+        are listed and not compared; more than 10 at a weight above 0 is
+        answered with analysis null and the limit in problems. `show` is
+        `real` unless sent. Needs
         read scope on `rotators` and on `reports`; a role without campaign
         data gets the counts as null and `masked: true`.
       operationId: rotatorRuleSplitTest
@@ -20620,10 +20622,10 @@ components:
               type: object
               properties:
                 observed_lift: {type: number}
-                visitors_needed_per_version: {type: integer}
+                visitors_needed_per_version: {type: integer, nullable: true}
                 more_visitors: {type: integer, nullable: true}
                 more_days: {type: integer, nullable: true}
-                visitors_needed_per_version_for_mde: {type: integer}
+                visitors_needed_per_version_for_mde: {type: integer, nullable: true}
                 more_visitors_for_mde: {type: integer, nullable: true}
                 more_days_for_mde: {type: integer, nullable: true}
                 detectable_lift_now: {type: number}

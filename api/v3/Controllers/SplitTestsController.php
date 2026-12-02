@@ -120,7 +120,12 @@ final class SplitTestsController
                 'metric' => $metric,
             ],
             'clicks_outside_test' => $outside,
-        ] + $this->analysis($versions, $params, $settings, $where, $binds, $types)];
+        ] + $this->analysis($versions, $params, $settings, static fn (array $tested): array => [
+            '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
+            [...$where, 'LOWER(c4.c4) IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
+            [...$binds, ...array_map(static fn (array $v): string => strtolower($v['name']), $tested)],
+            $types . str_repeat('s', count($tested)),
+        ])];
     }
 
     /**
@@ -215,7 +220,12 @@ final class SplitTestsController
                 'name' => (string) $rule['name'] . ' › ' . (string) $rule['rule_name'],
                 'metric' => 'conversions',
             ],
-        ] + $this->analysis($versions, $params, $settings, $where, $binds, $types)];
+        ] + $this->analysis($versions, $params, $settings, static fn (array $tested): array => [
+            '202_dataengine de',
+            [...$where, 'de.rule_redirect_id IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
+            [...$binds, ...array_map(static fn (array $v): int => $v['id'], $tested)],
+            $types . str_repeat('i', count($tested)),
+        ])];
     }
 
     /**
@@ -281,11 +291,11 @@ final class SplitTestsController
      * @param list<array<string, mixed>> $versions
      * @param array<string, mixed> $params
      * @param array{confidence: float, mde: float} $settings
-     * @param list<string> $where
-     * @param list<int|string> $binds
+     * @param callable(list<array<string, mixed>>): array{0: string, 1: list<string>, 2: list<int|string>, 3: string} $clicksOf
+     *        the FROM, WHERE, binds and types of the clicks on the versions given, which are never none
      * @return array<string, mixed>
      */
-    private function analysis(array $versions, array $params, array $settings, array $where, array $binds, string $types): array
+    private function analysis(array $versions, array $params, array $settings, callable $clicksOf): array
     {
         $tested = array_values(array_filter($versions, static fn (array $v): bool => $v['weight'] > 0));
         $control = $params['control'] ?? '';
@@ -308,7 +318,9 @@ final class SplitTestsController
             array_unshift($tested, ...array_splice($tested, $at, 1));
         }
 
-        [$first, $end, $recent] = $this->span($where, $binds, $types, $params);
+        // The pace is the tested versions' own: clicks outside the test or on a
+        // version at weight 0 are no visitors the test still needs.
+        [$first, $end, $recent] = $this->span($tested === [] ? null : $clicksOf($tested), $params);
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days === null ? null : ($days >= 7 ? $recent / 7 : null);
 
@@ -353,21 +365,25 @@ final class SplitTestsController
     }
 
     /**
-     * When the test's first click in the window came, when the window ends
-     * (now, at the latest), and how many clicks came in its last 7 days.
+     * When the tested versions' first click in the window came, when the
+     * window ends (now, at the latest), and how many of their clicks came in
+     * its last 7 days.
      *
-     * @param list<string> $where
-     * @param list<int|string> $binds
+     * @param array{0: string, 1: list<string>, 2: list<int|string>, 3: string}|null $clicks none when no version is tested
      * @param array<string, mixed> $params
      * @return array{0: ?int, 1: int, 2: int}
      */
-    private function span(array $where, array $binds, string $types, array $params): array
+    private function span(?array $clicks, array $params): array
     {
         [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
         $end = min(time(), $to ?? PHP_INT_MAX);
+        if ($clicks === null) {
+            return [null, $end, 0];
+        }
+        [$from, $where, $binds, $types] = $clicks;
         $stmt = $this->prepare(
-            'SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
-               FROM 202_dataengine de WHERE ' . implode(' AND ', $where)
+            "SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
+               FROM $from WHERE " . implode(' AND ', $where)
         );
         $this->bind($stmt, 'i' . $types, $end - 7 * 86400, ...$binds);
         $this->execute($stmt, 'Split test query failed');
