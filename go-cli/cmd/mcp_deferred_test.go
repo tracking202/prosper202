@@ -57,8 +57,10 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// for by the two report tools' notes it replaced; items on
 	// tracker_create_with_url and tracker_update (many trackers in one call)
 	// about 410; report_summary's compare and report_timeseries' group_by
-	// about 360.
-	const budget = 101272
+	// about 360; autopilot_suggest (every traffic source account's moves for
+	// a user's own Claude to review, read-only, seed and step left out)
+	// about 1,450.
+	const budget = 102720
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
