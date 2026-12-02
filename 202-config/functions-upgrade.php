@@ -5827,6 +5827,10 @@ class UPGRADE
                 // The sealed integration secrets store and its record of changes (0H6C).
                 \Prosper202\Database\Tables\SecretTables::integrationSecrets(),
                 \Prosper202\Database\Tables\SecretTables::integrationSecretEvents(),
+                // Review plans: saved checks of chosen reports, run on a schedule.
+                \Prosper202\Database\Tables\MiscTables::reviewPlans(),
+                \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),
+                \Prosper202\Database\Tables\MiscTables::reviewPlanRuns(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

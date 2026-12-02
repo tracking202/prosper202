@@ -224,6 +224,11 @@ final class TableRegistry
     // Forecast tables
     public const string FORECAST_EVENTS = '202_forecast_events';
 
+    // Review plans: saved checks of chosen reports, run on a schedule
+    public const string REVIEW_PLANS = '202_review_plans';
+    public const string REVIEW_PLAN_CHECKS = '202_review_plan_checks';
+    public const string REVIEW_PLAN_RUNS = '202_review_plan_runs';
+
     // App measurement (AppTables): the registry both platforms share, and
     // the Apple signal source's postbacks and SKAN encodings
     public const string APP_REGISTRATIONS = '202_app_registrations';

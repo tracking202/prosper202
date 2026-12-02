@@ -605,6 +605,37 @@ update`), a sync that is off, another currency, a request OpenAI refused
 ledger refused (`spend`). A run that stops at its budget or leaves a row out
 says "Not complete"; the next run goes on.
 
+## Review Plans
+
+`p202 review-plan` keeps the plans of which reports to check, how often, and
+the point at which a row is worth acting on: a CPA past the target times the
+cut multiple (1.5 unless the check says otherwise), or for the checks that
+also scale, one well inside it. The hourly cron runs each check when it is
+due and records what it found; `run` runs them now. The same plans are on
+Analyze › Review Plans ([Review Plans API](../api/32-review-plans.md)).
+
+```bash
+p202 review-plan suggest --target 40 --from-data --problems waste,pacing
+p202 review-plan suggest --target 40 --from-data --save --name "Monday review"
+p202 review-plan create --name "Monday review" --target-mode cpa --target 40 \
+  --monthly-budget 12000 --check wasted_spend:weekly --check pacing:weekly
+p202 review-plan update 3 --target 35 --check countries:monthly --remove-check pacing
+p202 review-plan run 3                     # every check now, or --check-id 11
+p202 review-plan runs 3 --limit 5
+p202 review-plan delete 3 --dry-run        # what would go: its checks and runs
+```
+
+`suggest` ranks the checks for your answers (`--from-data` reads the budget,
+sales and order value you leave out from the last 30 days) and `--save` saves
+its plan; without `--target` there is nothing to save. `--check` takes
+`<check>:<cadence>`, the cadences being `weekly`, `monthly`, `quarterly`,
+`half`, `once` and `launch`. On `update` it adds a check or changes the
+cadence of one the plan has, keeping its runs. A check's own settings
+(`lookback_days`, `cut_multiple`, `min_cost` and the rest) go in `--plan` or
+`--file`, the whole plan as JSON; on `create` the quick flags are applied on
+top of it, and on `update` it replaces the plan, so a check left out of it
+is deleted with its runs. `delete` asks first (`--force` skips it).
+
 ## Maxx (Landing Page Optimizer)
 
 `p202 maxx` runs Maxx tests from the command line: the sites Maxx serves and
