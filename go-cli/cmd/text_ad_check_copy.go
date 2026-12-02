@@ -202,7 +202,7 @@ func readFileLimited(path string, limit int64) ([]byte, error) {
 func newTextAdCheckCopyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "check-copy",
-		Short: "Check ad copy against Google, Microsoft, Meta, TikTok and LinkedIn limits and rules (Setup > Check Ad Copy)",
+		Short: "Check ad copy against Google, Microsoft, Meta, TikTok and LinkedIn rules",
 		Long: "Checks pasted ad copy, or your saved text ads, against each platform's character\n" +
 			"limits and its style and policy rules, and suggests a tidied line where a safe change\n" +
 			"exists. Nothing is stored, and no AI model is asked: the checks are rules.\n\n" +
