@@ -475,6 +475,23 @@ if ($posted) {
 		$splitText = \Prosper202\Setup\LandingPageSplitTest::formText($splitLoaded['variants']);
 	}
 }
+// What the edited page's split test has found so far, from its real clicks
+// (GET /landing-pages/{id}/split-test's answer). Counts show as '?' to a
+// role without campaign data, as the reports show them.
+$splitResults = null;
+$splitResultsError = false;
+if ($editing && !$posted && isset($splitLoaded) && $splitLoaded !== null && $splitLoaded['variants'] !== []) {
+	try {
+		AUTH::set_timezone($_SESSION['user_timezone'] ?? date_default_timezone_get());
+		$splitResults = (new \Api\V3\Controllers\SplitTestsController($db, (int) $_SESSION['user_id']))
+			->landingPage((int) ($row['landing_page_id'] ?? 0), [])['data'];
+	} catch (\Throwable $splitResultsFailure) {
+		error_log('landing_pages.php: the split test results of landing page ' . (int) ($row['landing_page_id'] ?? 0)
+			. ' could not be read: ' . $splitResultsFailure->getMessage());
+		$splitResultsError = true;
+	}
+}
+$splitFigures = $userObj->hasPermission('access_to_campaign_data');
 $fbpaOptions = static function (array $lookup): array {
 	$options = [];
 	foreach ($lookup as $id => [, $description]) {
@@ -676,6 +693,45 @@ if ($error) {
 								<label class="form-check-label" for="split_overwrite_c4">Replace a C4 the visit already has (from the traffic source's link or the page)</label>
 							</div>
 							<?php echo p202_setup_feedback($error, 'split_overwrite_c4'); ?>
+							<?php if ($splitResultsError) { ?>
+								<p class="form-text mt-3 mb-0">This test's results could not be read just now.</p>
+							<?php } elseif ($splitResults !== null) {
+								$splitAnalysis = $splitResults['analysis'];
+								$splitRows = [];
+								foreach ($splitAnalysis['versions'] ?? [] as $splitVersion) {
+									$splitRows[$splitVersion['name']] = $splitVersion;
+								}
+								$splitCount = static fn (int $n): string => $splitFigures ? number_format($n) : '?';
+								$splitPct = static fn (float $x, int $places = 1): string => number_format($x * 100, $places) . '%';
+							?>
+								<h3 class="h6 mt-4 mb-2" id="split-results">Results so far</h3>
+								<?php if ($splitAnalysis !== null) { ?>
+									<p class="mb-2"><?php echo p202_setup_e($splitAnalysis['verdict']['summary']); ?></p>
+								<?php } else { ?>
+									<p class="mb-2"><?php echo p202_setup_e(implode(' ', $splitResults['problems'])); ?></p>
+								<?php } ?>
+								<div class="p202-table-wrap">
+									<table class="table p202-table" aria-describedby="split-results">
+										<thead><tr><th>Variant</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
+										<tbody>
+											<?php foreach ($splitResults['versions'] as $splitVersion) {
+												$splitRow = $splitRows[$splitVersion['name']] ?? null;
+											?>
+												<tr>
+													<td><?php echo p202_setup_e($splitVersion['name']); ?></td>
+													<td class="num"><?php echo (int) $splitVersion['weight']; ?></td>
+													<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
+													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
+													<td class="num"><?php echo $splitVersion['visitors'] > 0 ? $splitPct($splitVersion['conversions'] / $splitVersion['visitors'], 2) : '–'; ?></td>
+													<td class="num"><?php echo $splitRow === null ? '–' : ($splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'])); ?></td>
+													<td class="num"><?php echo $splitRow !== null ? $splitPct($splitRow['expected_loss'], 3) : '–'; ?></td>
+												</tr>
+											<?php } ?>
+										</tbody>
+									</table>
+								</div>
+								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best. A variant with weight 0 is listed but not compared.</div>
+							<?php } ?>
 						</div>
 					</details>
 

@@ -59,10 +59,55 @@ for each view without one being kept. A kept variant that the test no longer
 shows (renamed, removed, or at weight 0) is replaced with a new pick, and
 turning the test off forgets it.
 
+## Reading the results
+
+When the page has a test, **Setup › Landing Pages** shows its results under
+**Split test** as you edit the page: one sentence that says what the numbers
+mean so far, and a row for each variant with its weight, visitors,
+conversions, conversion rate, its chance of really converting best, and its
+expected loss. The same answer is `GET /landing-pages/{id}/split-test`,
+`p202 landing-page split-test <id>`, and the MCP tool
+`landing_page_split_test`. A rotator rule that splits its visitors between two
+destinations or more is read the same way: `GET
+/rotators/{id}/rules/{ruleId}/split-test`, `p202 rotator split-test
+<rotator_id> <rule_id>`, and the MCP tool `rotator_split_test`.
+
+What it counts:
+
+- A visitor is a click on the page (or that matched the rule) in the window,
+  its latest visit. A landing page's variant is the click's C4; a click whose
+  C4 names no variant is counted in `clicks_outside_test`, not in any
+  variant.
+- A conversion is a click with a lead. With `metric=click_throughs` a landing
+  page's test counts the clicks that went on to the offer instead.
+- Filtered clicks (bots, repeat visits, the click filter) are left out unless
+  `show` says otherwise, as in the reports. The window, the filters and
+  `show` are the reports' own.
+- Revenue per visitor is compared too, when a variant earned.
+
+What it says:
+
+| Field | What it means |
+|---|---|
+| `chance_best` | The chance this variant really converts best, from 40,000 draws of each variant's rate (a beta distribution on its visitors and conversions, drawn the same way each time, so the same numbers give the same answer) |
+| `expected_loss` | How much conversion rate, on average, you would give up by picking this variant if it is not really the best |
+| `lift`, `lift_low`, `lift_high` | The difference from the control, and the range it is likely in at the chosen confidence |
+| `p_value_holm` | The z-test of each variant against the control, corrected for comparing several at once (Holm) |
+| `sample_ratio` | Whether visitors split as the weights say (a chi-square test). A `mismatch` (p below 0.001, over 200 visitors) means something drops or misroutes visitors, so no winner is called until it is fixed |
+| `plan.more_days` | About how many more days, at the last 7 days' traffic (the average since the test's first click when it has run less than a week), the test needs to confirm the difference it shows now; `more_days_for_mde` the days to find the smallest difference worth finding (`mde`, 10% unless set) |
+| `verdict` | `srm`, `winner`, `control` (the control is best), `beats_control`, `flat` (no difference worth having) or `running` (too early), with a one-sentence `summary` |
+
+`confidence` (95 unless set), `mde` and `control` (a variant's name, or a
+destination's id; the first variant listed unless set) change what is
+compared. The summary names no counts, so a user who may not see a
+campaign's figures sees the sentence, the chances and the rates without the
+visitors, conversions and revenue.
+
+The numbers are the same, to 1e-9, as the split test checker's
+(`tests/Stats/SplitTestAnalysisParityTest.php` runs both).
+
 ## What it does not do
 
-- It does not say which variant is ahead: compare them in a report grouped
-  by C4.
 - With parallel tracking, the C4 the ad platform's tracking template sends
   is written over the click's after the page's pageview, as every C4 from
   the template is.

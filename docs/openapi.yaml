@@ -5650,6 +5650,77 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /rotators/{id}/rules/{ruleId}/split-test:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      tags: [Rotators, Reports]
+      summary: A redirector rule's split test, read from its clicks
+      description: >-
+        A rule with two destinations or more splits its visitors between
+        them by weight. This reads each destination's clicks in the window
+        (the destination a click was sent to, its rule_redirect_id) and says
+        which converts best and how sure that is, whether the visitors split
+        as the weights say, and how many more visitors and days would
+        confirm the difference (SplitTestResult). Destinations with weight 0
+        are listed and not compared. `show` is `real` unless sent. Needs
+        read scope on `rotators` and on `reports`; a role without campaign
+        data gets the counts as null and `masked: true`.
+      operationId: rotatorRuleSplitTest
+      parameters:
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+        - $ref: "#/components/parameters/splitTestConfidence"
+        - $ref: "#/components/parameters/splitTestMde"
+        - name: control
+          in: query
+          description: >-
+            The destination to compare the others with, by its id; the first
+            destination by id when absent.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The test's versions and what their numbers say
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SplitTestResult"
+        "403":
+          description: The key lacks `rotators:read` or `reports:read`.
+        "404":
+          description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /rotators/{id}/rules/{ruleId}:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -15448,6 +15519,87 @@ paths:
   # `remove_traffic_source` first (as the Traffic Sources page does before
   # it shows the variables dialog).
 
+  /landing-pages/{id}/split-test:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Landing Pages, Reports]
+      summary: A landing page's split test, read from its clicks
+      description: >-
+        The page's split test (Setup › Landing Pages) sends each visitor one
+        variant and records it as the click's C4. This reads each variant's
+        clicks on the page in the window and says which converts best and
+        how sure that is, whether the visitors split as the weights say, and
+        how many more visitors and days would confirm the difference
+        (SplitTestResult). Variants with weight 0 are listed and not
+        compared; `clicks_outside_test` counts the page's clicks with no
+        variant's C4. `show` is `real` unless sent. Needs read scope on
+        `landing_pages` and on `reports`; a role without campaign data gets
+        the counts as null and `masked: true`.
+      operationId: landingPageSplitTest
+      parameters:
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+        - $ref: "#/components/parameters/splitTestConfidence"
+        - $ref: "#/components/parameters/splitTestMde"
+        - name: control
+          in: query
+          description: The variant to compare the others with, by name; the first variant listed when absent.
+          schema:
+            type: string
+        - name: metric
+          in: query
+          description: >-
+            What counts as converting: `conversions` (the click converted,
+            the default) or `click_throughs` (the visitor clicked through to
+            the offer).
+          schema:
+            type: string
+            enum: [conversions, click_throughs]
+      responses:
+        "200":
+          description: The test's versions and what their numbers say
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/SplitTestResult"
+                      - type: object
+                        properties:
+                          clicks_outside_test:
+                            type: integer
+                            nullable: true
+                            description: The page's clicks in the window whose C4 is no variant's
+        "403":
+          description: The key lacks `landing_pages:read` or `reports:read`.
+        "404":
+          description: The account has no live landing page with this id, or the page has no split test.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /landing-pages/{id}/code:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -16240,6 +16392,23 @@ components:
   # ─── Shared parameters ──────────────────────────────────────────────
 
   parameters:
+    splitTestConfidence:
+      name: confidence
+      in: query
+      description: >-
+        How sure a verdict must be, as a percent above 50 and below 100
+        (95 when absent).
+      schema:
+        type: number
+    splitTestMde:
+      name: mde
+      in: query
+      description: >-
+        The smallest relative difference worth finding, as a percent above 0
+        and up to 1000 (10 when absent): the plan says how many visitors
+        would find it.
+      schema:
+        type: number
     changeId:
       name: changeId
       in: path
@@ -20367,6 +20536,132 @@ components:
         limit:
           type: integer
 
+    SplitTestResult:
+      type: object
+      description: >-
+        A split test's versions and the analysis of the ones it sends
+        visitors to: a beta-binomial model with a flat
+        prior sampled by a seeded Monte Carlo (40,000 draws, so one set of
+        numbers always gives one answer), a two-proportion z-test against
+        the control with Holm's correction, a chi-square sample ratio
+        mismatch check, and visitors needed at 80% power. Rates, chances and
+        lifts are fractions (0.05 is 5%).
+      properties:
+        test:
+          type: object
+          properties:
+            kind: {type: string, enum: [landing_page, rotator_rule]}
+            landing_page_id: {type: integer}
+            rotator_id: {type: integer}
+            rule_id: {type: integer}
+            name: {type: string}
+            running: {type: boolean, description: "A landing page's test: whether it is on"}
+            metric: {type: string, enum: [conversions, click_throughs]}
+        versions:
+          type: array
+          description: Every version the test lists, with its clicks in the window
+          items:
+            type: object
+            properties:
+              id: {type: integer, description: "A destination's id (rotator rules)"}
+              name: {type: string}
+              weight: {type: integer}
+              tested: {type: boolean, description: "Whether the test sends it visitors (weight above 0)"}
+              visitors: {type: integer, nullable: true}
+              conversions: {type: integer, nullable: true}
+              revenue: {type: number, nullable: true}
+        first_click_at: {type: integer, nullable: true, description: The test's first click in the window (unix time)}
+        currency: {type: string}
+        problems:
+          type: array
+          items: {type: string}
+          description: Why there is no analysis yet (a version with no visitors, fewer than two versions)
+        analysis:
+          type: object
+          nullable: true
+          properties:
+            versions:
+              type: array
+              description: The tested versions, the control first
+              items:
+                type: object
+                properties:
+                  name: {type: string}
+                  control: {type: boolean}
+                  visitors: {type: integer, nullable: true}
+                  conversions: {type: integer, nullable: true}
+                  conversion_rate: {type: number}
+                  chance_best: {type: number, description: The chance this version really converts best}
+                  expected_loss:
+                    type: number
+                    description: >-
+                      What picking it costs if it is not the best, as a share
+                      of the control's rate
+                  expected_visitors: {type: number, nullable: true}
+                  split_share: {type: number}
+                  lift: {type: number, nullable: true, description: "Relative to the control; null when the control has no conversions"}
+                  lift_low: {type: number}
+                  lift_high: {type: number}
+                  lift_median: {type: number}
+                  chance_beats_control: {type: number}
+                  chance_within_mde: {type: number}
+                  z: {type: number}
+                  p_value: {type: number}
+                  p_value_holm: {type: number}
+            sample_ratio:
+              type: object
+              properties:
+                chi_square: {type: number}
+                p_value: {type: number}
+                mismatch: {type: boolean, description: "p below 0.001 with more than 200 visitors: the traffic did not split as the weights say"}
+                weights: {type: string, enum: [test, equal]}
+                furthest_off: {type: string}
+            plan:
+              type: object
+              properties:
+                observed_lift: {type: number}
+                visitors_needed_per_version: {type: integer}
+                more_visitors: {type: integer, nullable: true}
+                more_days: {type: integer, nullable: true}
+                visitors_needed_per_version_for_mde: {type: integer}
+                more_visitors_for_mde: {type: integer, nullable: true}
+                more_days_for_mde: {type: integer, nullable: true}
+                detectable_lift_now: {type: number}
+                days_run: {type: number, nullable: true}
+                visitors_per_day: {type: number, nullable: true}
+            verdict:
+              type: object
+              properties:
+                kind: {type: string, enum: [srm, winner, control, flat, beats_control, running]}
+                best: {type: string}
+                summary: {type: string, description: One plain sentence that says what the numbers say and what to do}
+            revenue_per_visitor:
+              type: object
+              description: Present when some version earned; each version's revenue per visitor compared the same way
+              properties:
+                best: {type: string}
+                chance_best: {type: number}
+                versions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name: {type: string}
+                      revenue: {type: number, nullable: true}
+                      revenue_per_visitor: {type: number}
+                      standard_error: {type: number}
+                      chance_best: {type: number}
+                      expected_loss_per_visitor: {type: number}
+                      chance_beats_control: {type: number}
+            settings:
+              type: object
+              properties:
+                confidence: {type: number}
+                mde: {type: number}
+                draws: {type: integer}
+            warnings:
+              type: array
+              items: {type: string, enum: [short_run, few_conversions]}
     ReportMetrics:
       type: object
       properties:

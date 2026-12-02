@@ -24,6 +24,17 @@ final class CampaignFigures
         'total_clicks', 'total_click_throughs', 'total_leads', 'total_income', 'total_cost', 'total_net',
     ];
 
+    /**
+     * A split test's absolute figures (SplitTestsController): each
+     * version's visitors, conversions and revenue, and the counts read from
+     * them. The chances, lifts, rates and revenue per visitor stay, as a
+     * report's ratios do.
+     */
+    public const array SPLIT_TEST = [
+        'visitors', 'conversions', 'revenue', 'revenue_squares', 'expected_visitors', 'clicks_outside_test',
+        'more_visitors', 'more_visitors_for_mde', 'visitors_per_day',
+    ];
+
     /** GET /reports/payout's money: the campaign's default payout. */
     public const array PAYOUT = ['aff_campaign_payout'];
 

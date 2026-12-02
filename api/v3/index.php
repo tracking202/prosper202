@@ -632,6 +632,7 @@ try {
         $recordMoney = \Api\V3\Support\CampaignFigures::RECORD;
         $otherCurrencies = \Api\V3\Support\CampaignFigures::OTHER_CURRENCIES;
         $reportFigures = [...\Api\V3\Support\CampaignFigures::REPORT, ...$otherCurrencies];
+        $splitTestFigures = \Api\V3\Support\CampaignFigures::SPLIT_TEST;
         $matchFigures = [...\Api\V3\Support\CampaignFigures::MATCH_METHODS, ...$otherCurrencies];
         // The summary's own counts (people, refunds, unmatched conversions) are campaign figures too.
         $summaryFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::SUMMARY];
@@ -1177,6 +1178,19 @@ try {
             $auth->requireScope('reports:read');
             return $campaignFigures($crud(\Api\V3\Controllers\ReportsController::class)->rotatorStats(PathId::of($ctx), $queryParams), $reportFigures);
         });
+        // A split test read from its clicks (SplitTestsController): which
+        // version is ahead and how sure that is, whether traffic split as its
+        // weights say, and how much longer it needs. Report data under the
+        // landing pages' and the rotators' paths, asked and masked as
+        // /rotators/{id}/stats is.
+        $router->get('/landing-pages/{id}/split-test', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $splitTestFigures) {
+            $auth->requireScope('reports:read');
+            return $campaignFigures($crud(\Api\V3\Controllers\SplitTestsController::class)->landingPage(PathId::of($ctx), $queryParams), $splitTestFigures);
+        });
+        $router->get('/rotators/{id}/rules/{ruleId}/split-test', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $splitTestFigures) {
+            $auth->requireScope('reports:read');
+            return $campaignFigures($crud(\Api\V3\Controllers\SplitTestsController::class)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $splitTestFigures);
+        });
 
         // ── Multi-touch attribution ──────────────────────────────────────
         // Gated by the same role permissions as the session pages (plan
@@ -1707,6 +1721,7 @@ try {
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
+                'split_tests'   => '/landing-pages/{id}/split-test, /rotators/{id}/rules/{ruleId}/split-test',
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',

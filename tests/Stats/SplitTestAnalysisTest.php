@@ -1,0 +1,112 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Stats;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Stats\SplitTestAnalysis;
+
+/**
+ * What the app adds to door 2's engine, and what it refuses
+ * (SplitTestAnalysisParityTest holds the rest to the door's answers).
+ */
+final class SplitTestAnalysisTest extends TestCase
+{
+    /** @return list<array{name: string, visitors: int, conversions: int}> */
+    private static function two(int $n1, int $c1, int $n2, int $c2): array
+    {
+        return [
+            ['name' => 'A', 'visitors' => $n1, 'conversions' => $c1],
+            ['name' => 'B', 'visitors' => $n2, 'conversions' => $c2],
+        ];
+    }
+
+    public function testNumbersItCannotReadAreProblemsNamingTheVersion(): void
+    {
+        self::assertSame(['A test needs at least two versions.'], SplitTestAnalysis::analyze([
+            ['name' => 'A', 'visitors' => 10, 'conversions' => 1],
+        ])['problems']);
+        self::assertSame(['B has no visitors yet.'], SplitTestAnalysis::analyze(self::two(10, 1, 0, 0))['problems']);
+        self::assertSame(['B has more conversions than visitors.'], SplitTestAnalysis::analyze(self::two(10, 1, 5, 6))['problems']);
+        $same = self::two(10, 1, 10, 2);
+        $same[1]['name'] = 'A';
+        self::assertSame(['Two versions are named A.'], SplitTestAnalysis::analyze($same)['problems']);
+    }
+
+    public function testSettingsOutsideTheirRangeAreRefused(): void
+    {
+        foreach ([['confidence' => 0.5], ['confidence' => 1.0], ['mde' => 0.0], ['mde' => 10.5], ['draws' => 999]] as $bad) {
+            try {
+                SplitTestAnalysis::analyze(self::two(100, 5, 100, 6), $bad);
+                self::fail('took ' . json_encode($bad));
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+        $this->expectException(\InvalidArgumentException::class);
+        SplitTestAnalysis::analyze(self::two(100, -1, 100, 6));
+    }
+
+    public function testTheSameNumbersGiveTheSameAnswer(): void
+    {
+        self::assertSame(
+            SplitTestAnalysis::analyze(self::two(4000, 200, 4000, 230), ['days' => 9]),
+            SplitTestAnalysis::analyze(self::two(4000, 200, 4000, 230), ['days' => 9])
+        );
+    }
+
+    public function testRevenuePerVisitorIsComparedWhenEveryVersionHasItsSums(): void
+    {
+        $versions = self::two(5000, 250, 5000, 300);
+        // A: 250 sales of 10.00; B: 300 of 15.00.
+        $versions[0] += ['revenue' => 2500.0, 'revenue_squares' => 25000.0];
+        $versions[1] += ['revenue' => 4500.0, 'revenue_squares' => 67500.0];
+        $r = SplitTestAnalysis::analyze($versions, ['days' => 10])['revenue_per_visitor'];
+        self::assertSame('B', $r['best']);
+        self::assertEqualsWithDelta(0.5, $r['versions'][0]['revenue_per_visitor'], 1e-12);
+        self::assertEqualsWithDelta(0.9, $r['versions'][1]['revenue_per_visitor'], 1e-12);
+        self::assertGreaterThan(0.99, $r['versions'][1]['chance_beats_control']);
+
+        unset($versions[1]['revenue_squares']);
+        self::assertArrayNotHasKey('revenue_per_visitor', SplitTestAnalysis::analyze($versions, ['days' => 10]));
+    }
+
+    public function testDaysLeftFollowTheTrafficGivenOverTheAverage(): void
+    {
+        $average = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112), ['days' => 10])['plan'];
+        $slower = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112), ['days' => 10, 'visitors_per_day' => 40.0])['plan'];
+        self::assertSame($average['more_visitors'], $slower['more_visitors']);
+        self::assertGreaterThan($average['more_days'], $slower['more_days']);
+        self::assertNull(SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112))['plan']['more_days']);
+    }
+
+    public function testTheSummaryNeverCallsAChanceCertain(): void
+    {
+        $r = SplitTestAnalysis::analyze(self::two(50000, 500, 50000, 1500), ['days' => 10]);
+        self::assertSame('winner', $r['verdict']['kind']);
+        self::assertStringNotContainsString('100%', $r['verdict']['summary']);
+        self::assertStringContainsString('more than 99.9% chance', $r['verdict']['summary']);
+    }
+
+    public function testTheSummaryNamesNoCountOfVisitors(): void
+    {
+        $noDays = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112));
+        self::assertSame('Too early to call: B leads with an 80% chance of being best. About 10.9 times the visitors so far'
+            . ' would confirm the 12% difference it shows now, if it is real.', $noDays['verdict']['summary']);
+        $withDays = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112), ['days' => 10]);
+        self::assertSame('Too early to call: B leads with an 80% chance of being best. About 100 more days at the current traffic'
+            . ' would confirm the 12% difference it shows now, if it is real.', $withDays['verdict']['summary']);
+        self::assertStringNotContainsString((string) $withDays['plan']['more_visitors'], $withDays['verdict']['summary']);
+    }
+
+    public function testAnUnevenSplitIsCalledBeforeAnyWinner(): void
+    {
+        $r = SplitTestAnalysis::analyze(self::two(7000, 350, 3000, 160), ['days' => 5]);
+        self::assertSame('srm', $r['verdict']['kind']);
+        self::assertSame('equal', $r['sample_ratio']['weights']);
+        $asMeant = SplitTestAnalysis::analyze(self::two(7000, 350, 3000, 160), ['days' => 5, 'weights' => [70, 30]]);
+        self::assertFalse($asMeant['sample_ratio']['mismatch']);
+        self::assertSame('test', $asMeant['sample_ratio']['weights']);
+    }
+}

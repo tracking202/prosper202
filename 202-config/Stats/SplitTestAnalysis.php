@@ -1,0 +1,481 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Stats;
+
+/**
+ * What a split test's numbers say: for each version, the chance it really
+ * converts best and what picking it would cost if it does not (expected
+ * loss); each challenger's lift over the control with its interval, the
+ * chance it beats the control, a two-proportion z-test against the control
+ * corrected for several challengers (Holm); whether traffic split as the
+ * test's weights say (a chi-square sample ratio mismatch check); and how many
+ * more visitors and days the test needs to confirm the lift it shows, at 80%
+ * power.
+ *
+ * The method is the advent calendar's door 2 (02a-split-engine.js), ported
+ * step for step: a beta-binomial model with a flat prior, sampled by a
+ * seeded Monte Carlo, so the same numbers give the same answer on the door
+ * and in the app (SplitTestAnalysisParityTest runs both). What the app adds
+ * is what the door cannot know from a paste: revenue per visitor compared
+ * the same way when each visitor's revenue is known (its sum and sum of
+ * squares), and the days left read from the test's own recent traffic.
+ *
+ * A version is {name, visitors, conversions}: conversions count the visitors
+ * who converted, so never more than the visitors. Rates are per visitor.
+ * The first version is the control.
+ *
+ * @phpstan-type Version array{name: string, visitors: int, conversions: int, revenue?: float|null, revenue_squares?: float|null}
+ */
+final class SplitTestAnalysis
+{
+    public const DEFAULT_CONFIDENCE = 0.95;
+    public const DEFAULT_MDE = 0.1;
+    public const DEFAULT_DRAWS = 40000;
+    public const MAX_VERSIONS = 10;
+
+    /** Verdict kinds, in the order they are decided. */
+    public const VERDICTS = ['srm', 'winner', 'control', 'flat', 'beats_control', 'running'];
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * @param list<Version> $versions the control first
+     * @param array{confidence?: float, mde?: float, draws?: int, weights?: list<int|float>|null, days?: float|null, visitors_per_day?: float|null} $options
+     *   confidence: how sure a verdict must be (0.95); mde: the smallest
+     *   relative lift worth finding (0.10 is 10%); weights: the split the
+     *   test means to send, one per version (equal when absent); days: how
+     *   long the numbers took; visitors_per_day: the test's traffic now,
+     *   when it is known better than the average over days
+     * @return array<string, mixed> `problems` (a list) when the numbers cannot be read; else the analysis
+     */
+    public static function analyze(array $versions, array $options = []): array
+    {
+        $conf = (float) ($options['confidence'] ?? self::DEFAULT_CONFIDENCE);
+        $mde = (float) ($options['mde'] ?? self::DEFAULT_MDE);
+        $draws = (int) ($options['draws'] ?? self::DEFAULT_DRAWS);
+        if (!($conf > 0.5 && $conf < 1)) {
+            throw new \InvalidArgumentException('confidence must be above 0.5 and below 1');
+        }
+        if (!($mde > 0 && $mde <= 10)) {
+            throw new \InvalidArgumentException('mde must be above 0 and at most 10');
+        }
+        if ($draws < 1000 || $draws > 200000) {
+            throw new \InvalidArgumentException('draws must be from 1000 to 200000');
+        }
+
+        $problems = [];
+        if (count($versions) < 2) {
+            $problems[] = 'A test needs at least two versions.';
+        }
+        if (count($versions) > self::MAX_VERSIONS) {
+            $problems[] = 'A test has at most ' . self::MAX_VERSIONS . ' versions.';
+        }
+        $V = [];
+        $names = [];
+        foreach (array_values($versions) as $i => $v) {
+            if (isset($names[$v['name']])) {
+                $problems[] = 'Two versions are named ' . $v['name'] . '.';
+            }
+            $names[$v['name']] = true;
+            $n = $v['visitors'];
+            $c = $v['conversions'];
+            if ($n < 0 || $c < 0) {
+                throw new \InvalidArgumentException('Visitors and conversions are counts, never below 0');
+            }
+            if ($c > $n) {
+                $problems[] = $v['name'] . ' has more conversions than visitors.';
+            }
+            if ($n === 0) {
+                $problems[] = $v['name'] . ' has no visitors yet.';
+            }
+            $V[] = [
+                'i' => $i, 'name' => $v['name'], 'n' => $n, 'c' => $c,
+                'rev' => isset($v['revenue']) ? (float) $v['revenue'] : null,
+                'rev2' => isset($v['revenue_squares']) ? (float) $v['revenue_squares'] : null,
+            ];
+        }
+        if ($problems !== []) {
+            return ['problems' => $problems];
+        }
+
+        $k = count($V);
+        $totalN = 0;
+        $totalC = 0;
+        foreach ($V as &$v) {
+            $v['cr'] = $v['c'] / $v['n'];
+            $v['a'] = 1 + $v['c'];
+            $v['b'] = 1 + $v['n'] - $v['c'];
+            $totalN += $v['n'];
+            $totalC += $v['c'];
+        }
+        unset($v);
+        $ctrl = $V[0];
+        $base = $ctrl['cr'] > 0 ? $ctrl['cr'] : max(1e-6, $totalC / $totalN);
+
+        // The Monte Carlo: in each draw, every version's rate from its
+        // posterior; the best of the draw wins it, and every other loses
+        // the gap to it.
+        $rng = new SeededRandom(SeededRandom::seedFrom(array_map(
+            static fn (array $v): int => $v['n'] * 7 + $v['c'],
+            $V
+        )));
+        $wins = array_fill(0, $k, 0);
+        $loss = array_fill(0, $k, 0.0);
+        $lifts = array_fill(0, $k, []);
+        $sample = array_fill(0, $k, 0.0);
+        for ($d = 0; $d < $draws; $d++) {
+            $best = -1.0;
+            $bi = 0;
+            for ($j = 0; $j < $k; $j++) {
+                $sample[$j] = $rng->beta($V[$j]['a'], $V[$j]['b']);
+                if ($sample[$j] > $best) {
+                    $best = $sample[$j];
+                    $bi = $j;
+                }
+            }
+            $wins[$bi]++;
+            for ($j = 0; $j < $k; $j++) {
+                $loss[$j] += ($best - $sample[$j]) / $base;
+                if ($j > 0) {
+                    $lifts[$j][] = $sample[$j] / $sample[0] - 1;
+                }
+            }
+        }
+        $tail = (1 - $conf) / 2;
+        for ($j = 0; $j < $k; $j++) {
+            $V[$j]['p_best'] = $wins[$j] / $draws;
+            $V[$j]['exp_loss'] = $loss[$j] / $draws;
+            if ($j === 0) {
+                continue;
+            }
+            $L = $lifts[$j];
+            sort($L);
+            $above = 0;
+            $inRope = 0;
+            foreach ($L as $x) {
+                if ($x > 0) {
+                    $above++;
+                }
+                if (abs($x) < $mde) {
+                    $inRope++;
+                }
+            }
+            $V[$j]['lift'] = $ctrl['c'] > 0 ? $V[$j]['cr'] / $ctrl['cr'] - 1 : null;
+            $V[$j]['lift_lo'] = Distributions::quantile($L, $tail);
+            $V[$j]['lift_hi'] = Distributions::quantile($L, 1 - $tail);
+            $V[$j]['lift_med'] = Distributions::quantile($L, 0.5);
+            $V[$j]['p_beat_ctrl'] = $above / $draws;
+            $V[$j]['p_in_rope'] = $inRope / $draws;
+            // The two-proportion z-test against the control.
+            $p = ($V[$j]['c'] + $ctrl['c']) / ($V[$j]['n'] + $ctrl['n']);
+            $se = sqrt($p * (1 - $p) * (1 / $V[$j]['n'] + 1 / $ctrl['n']));
+            $V[$j]['z'] = $se > 0 ? ($V[$j]['cr'] - $ctrl['cr']) / $se : 0.0;
+            $V[$j]['p_value'] = 2 * (1 - Distributions::normalCdf(abs($V[$j]['z'])));
+        }
+        unset($lifts);
+
+        // Holm's step-down correction over the challengers' p-values.
+        $order = range(1, $k - 1);
+        usort($order, static fn (int $x, int $y): int => $V[$x]['p_value'] <=> $V[$y]['p_value']);
+        $running = 0.0;
+        foreach ($order as $r => $j) {
+            $running = max($running, min(1.0, $V[$j]['p_value'] * (count($order) - $r)));
+            $V[$j]['p_holm'] = $running;
+        }
+
+        // The sample ratio mismatch: did the visitors split as the weights say?
+        $weights = $options['weights'] ?? null;
+        $usable = is_array($weights) && count($weights) === $k
+            && array_reduce($weights, static fn (bool $ok, mixed $w): bool => $ok && (is_int($w) || is_float($w)) && $w > 0, true);
+        $wts = $usable ? array_map('floatval', array_values($weights)) : array_fill(0, $k, 1.0);
+        $W = array_sum($wts);
+        $chi = 0.0;
+        foreach ($V as $j => &$v) {
+            $e = $totalN * $wts[$j] / $W;
+            $v['expected'] = $e;
+            $chi += ($v['n'] - $e) * ($v['n'] - $e) / $e;
+        }
+        unset($v);
+        $srmP = Distributions::chiSquareSurvival($chi, $k - 1);
+        $byGap = $V;
+        usort($byGap, static fn (array $x, array $y): int => abs($y['n'] / $y['expected'] - 1) <=> abs($x['n'] / $x['expected'] - 1));
+        $srmFlagged = $srmP < 0.001 && $totalN > 200;
+
+        // The plan: visitors per version to find a relative lift at 80% power,
+        // two-sided 5% split over the k - 1 comparisons (Bonferroni).
+        $alpha = 0.05 / max(1, $k - 1);
+        $zA = Distributions::inverseNormalCdf(1 - $alpha / 2);
+        $zB = Distributions::inverseNormalCdf(0.8);
+        $p1 = $ctrl['cr'] > 0 ? $ctrl['cr'] : 1 / ($ctrl['n'] + 2);
+        $nFor = static function (float $rel) use ($p1, $zA, $zB): int {
+            $p2 = min($p1 * (1 + $rel), 1 - 1e-9);
+
+            return (int) ceil(($zA + $zB) * ($zA + $zB) * ($p1 * (1 - $p1) + $p2 * (1 - $p2)) / (($p2 - $p1) * ($p2 - $p1)));
+        };
+        $needMde = $nFor($mde);
+        $visitorsEach = $totalN / $k;
+        $days = isset($options['days']) && $options['days'] > 0 ? (float) $options['days'] : null;
+        $perDay = isset($options['visitors_per_day']) && $options['visitors_per_day'] > 0
+            ? (float) $options['visitors_per_day']
+            : ($days !== null ? $totalN / $days : null);
+        $daysLeft = static fn (int $need): ?int => $perDay === null
+            ? null
+            : (int) max(0, ceil(($need - $visitorsEach) * $k / $perDay));
+
+        // The verdict.
+        $challengers = array_slice($V, 1);
+        $ranked = $V;
+        usort($ranked, static fn (array $x, array $y): int => $y['p_best'] <=> $x['p_best']);
+        $best = $ranked[0];
+        $all = static function (callable $test) use ($challengers): bool {
+            foreach ($challengers as $v) {
+                if (!$test($v)) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+        if ($srmFlagged) {
+            $kind = 'srm';
+        } elseif ($best['i'] > 0 && $best['p_best'] >= $conf && $best['p_beat_ctrl'] >= $conf && $best['lift_lo'] > 0) {
+            $kind = 'winner';
+        } elseif ($best['i'] === 0 && $best['p_best'] >= $conf && $all(static fn (array $v): bool => $v['p_beat_ctrl'] <= 1 - $conf)) {
+            $kind = 'control';
+        } elseif ($all(static fn (array $v): bool => $v['p_in_rope'] >= $conf)) {
+            $kind = 'flat';
+        } elseif ($k > 2 && $best['i'] > 0 && $best['p_beat_ctrl'] >= $conf && $best['p_best'] < $conf) {
+            $kind = 'beats_control';
+        } else {
+            $kind = 'running';
+        }
+        $seen = 0.0;
+        if ($best['i'] > 0 && $best['lift'] !== null) {
+            $seen = abs($best['lift']);
+        } else {
+            foreach ($challengers as $v) {
+                $seen = max($seen, $v['lift'] !== null ? abs($v['lift']) : 0.0);
+            }
+        }
+        $needSeen = $nFor(min(max($seen, 0.005), 1.0));
+        $lo = 0.001;
+        $hi = 20.0;
+        for ($i = 0; $i < 60; $i++) {
+            $mid = ($lo + $hi) / 2;
+            if ($nFor($mid) > $visitorsEach) {
+                $lo = $mid;
+            } else {
+                $hi = $mid;
+            }
+        }
+
+        $warnings = [];
+        if ($days !== null && $days < 7) {
+            $warnings[] = 'short_run';
+        }
+        foreach ($V as $v) {
+            if ($v['c'] < 30) {
+                $warnings[] = 'few_conversions';
+                break;
+            }
+        }
+
+        $out = [
+            'versions' => array_map(static function (array $v) use ($wts, $W): array {
+                $row = [
+                    'name' => $v['name'],
+                    'control' => $v['i'] === 0,
+                    'visitors' => $v['n'],
+                    'conversions' => $v['c'],
+                    'conversion_rate' => $v['cr'],
+                    'chance_best' => $v['p_best'],
+                    'expected_loss' => $v['exp_loss'],
+                    'expected_visitors' => $v['expected'],
+                    'split_share' => $wts[$v['i']] / $W,
+                ];
+                if ($v['i'] > 0) {
+                    $row += [
+                        'lift' => $v['lift'],
+                        'lift_low' => $v['lift_lo'],
+                        'lift_high' => $v['lift_hi'],
+                        'lift_median' => $v['lift_med'],
+                        'chance_beats_control' => $v['p_beat_ctrl'],
+                        'chance_within_mde' => $v['p_in_rope'],
+                        'z' => $v['z'],
+                        'p_value' => $v['p_value'],
+                        'p_value_holm' => $v['p_holm'],
+                    ];
+                }
+
+                return $row;
+            }, $V),
+            'sample_ratio' => [
+                'chi_square' => $chi,
+                'p_value' => $srmP,
+                'mismatch' => $srmFlagged,
+                'weights' => $usable ? 'test' : 'equal',
+                'furthest_off' => $byGap[0]['name'],
+            ],
+            'plan' => [
+                'observed_lift' => $seen,
+                'visitors_needed_per_version' => $needSeen,
+                'more_visitors' => (int) max(0, ceil(($needSeen - $visitorsEach) * $k)),
+                'more_days' => $daysLeft($needSeen),
+                'visitors_needed_per_version_for_mde' => $needMde,
+                'more_visitors_for_mde' => (int) max(0, ceil(($needMde - $visitorsEach) * $k)),
+                'more_days_for_mde' => $daysLeft($needMde),
+                'detectable_lift_now' => $hi,
+                'days_run' => $days,
+                'visitors_per_day' => $perDay,
+            ],
+            'verdict' => [
+                'kind' => $kind,
+                'best' => $best['name'],
+                'summary' => '',
+            ],
+            'settings' => ['confidence' => $conf, 'mde' => $mde, 'draws' => $draws],
+            'warnings' => $warnings,
+        ];
+        $revenue = self::revenuePerVisitor($V, $draws);
+        if ($revenue !== null) {
+            $out['revenue_per_visitor'] = $revenue;
+        }
+        $out['verdict']['summary'] = self::summary($out);
+
+        return $out;
+    }
+
+    /**
+     * Revenue per visitor, compared as the rates are: each version's mean
+     * revenue per visitor is normal about the observed mean with its standard
+     * error (the central limit theorem, from each visitor's revenue: the sum
+     * and the sum of squares), drawn with its own seeded stream. Null unless
+     * every version has both sums.
+     *
+     * @param list<array<string, mixed>> $V
+     * @return array<string, mixed>|null
+     */
+    private static function revenuePerVisitor(array $V, int $draws): ?array
+    {
+        foreach ($V as $v) {
+            if ($v['rev'] === null || $v['rev2'] === null) {
+                return null;
+            }
+        }
+        $k = count($V);
+        $stats = [];
+        foreach ($V as $v) {
+            $n = $v['n'];
+            $mean = $v['rev'] / $n;
+            $var = $n > 1 ? max(0.0, ($v['rev2'] - $n * $mean * $mean) / ($n - 1)) : 0.0;
+            $stats[] = ['mean' => $mean, 'se' => sqrt($var / $n)];
+        }
+        $rng = new SeededRandom(SeededRandom::seedFrom(array_map(
+            static fn (array $v): int => (int) round($v['rev'] * 100) & 0xFFFFFFFF,
+            $V
+        )));
+        $wins = array_fill(0, $k, 0);
+        $loss = array_fill(0, $k, 0.0);
+        $beat = array_fill(0, $k, 0);
+        $sample = array_fill(0, $k, 0.0);
+        for ($d = 0; $d < $draws; $d++) {
+            $best = -INF;
+            $bi = 0;
+            for ($j = 0; $j < $k; $j++) {
+                $sample[$j] = $stats[$j]['mean'] + $stats[$j]['se'] * $rng->normal();
+                if ($sample[$j] > $best) {
+                    $best = $sample[$j];
+                    $bi = $j;
+                }
+            }
+            $wins[$bi]++;
+            for ($j = 0; $j < $k; $j++) {
+                $loss[$j] += $best - $sample[$j];
+                if ($j > 0 && $sample[$j] > $sample[0]) {
+                    $beat[$j]++;
+                }
+            }
+        }
+        $rows = [];
+        foreach ($V as $j => $v) {
+            $row = [
+                'name' => $v['name'],
+                'revenue' => $v['rev'],
+                'revenue_per_visitor' => $stats[$j]['mean'],
+                'standard_error' => $stats[$j]['se'],
+                'chance_best' => $wins[$j] / $draws,
+                'expected_loss_per_visitor' => $loss[$j] / $draws,
+            ];
+            if ($j > 0) {
+                $row['chance_beats_control'] = $beat[$j] / $draws;
+            }
+            $rows[] = $row;
+        }
+        $ranked = $rows;
+        usort($ranked, static fn (array $x, array $y): int => $y['chance_best'] <=> $x['chance_best']);
+
+        return ['versions' => $rows, 'best' => $ranked[0]['name'], 'chance_best' => $ranked[0]['chance_best']];
+    }
+
+    /**
+     * One plain sentence that says what the numbers say and what to do, for
+     * every surface to show as it is.
+     *
+     * @param array<string, mixed> $a
+     */
+    private static function summary(array $a): string
+    {
+        $pct = static function (float $x): string {
+            $p = $x * 100;
+            // Never round a chance up to a certainty, nor call a sampled one certain.
+            if ($p > 99.9 && $p <= 100) {
+                return 'more than 99.9%';
+            }
+            $text = $p > 99 && $p < 100 ? number_format(floor($p * 10) / 10, 1) : number_format($p, abs($p) < 10 ? 1 : 0);
+
+            return (str_contains($text, '.') ? rtrim(rtrim($text, '0'), '.') : $text) . '%';
+        };
+        // "a 95% chance", "an 80% chance".
+        $aPct = static fn (float $x): string => (preg_match('/^(8|1[18](?![0-9]))/', $pct($x)) === 1 ? 'an ' : 'a ') . $pct($x);
+        $by = [];
+        foreach ($a['versions'] as $v) {
+            $by[$v['name']] = $v;
+        }
+        $control = $a['versions'][0]['name'];
+        $best = $by[$a['verdict']['best']];
+        $plan = $a['plan'];
+        // The sentence names no count of visitors: a role that may not see a
+        // test's figures still reads it (CampaignFigures::SPLIT_TEST).
+        $seen = array_sum(array_column($a['versions'], 'visitors'));
+        $more = static function () use ($plan, $seen): string {
+            if ($plan['more_visitors'] === 0) {
+                return '';
+            }
+            $text = $plan['more_days'] !== null
+                ? ' About ' . ($plan['more_days'] === 1 ? '1 more day' : number_format($plan['more_days']) . ' more days') . ' at the current traffic'
+                : ' About ' . rtrim(rtrim(number_format(($seen + $plan['more_visitors']) / $seen, 1), '0'), '.') . ' times the visitors so far';
+
+            return $text . ' would confirm the ' . rtrim(rtrim(number_format($plan['observed_lift'] * 100, 1), '0'), '.') . '% difference it shows now, if it is real.';
+        };
+
+        return match ($a['verdict']['kind']) {
+            'srm' => 'The traffic did not split as the test\'s weights say (' . $a['sample_ratio']['furthest_off']
+                . ' is furthest off, p = ' . sprintf('%.2g', $a['sample_ratio']['p_value'])
+                . '), so these results cannot be trusted: find what sends visitors unevenly before reading them.',
+            'winner' => $best['name'] . ' wins: ' . $aPct($best['chance_best']) . ' chance it converts best, and at least '
+                . $pct($best['lift_low']) . ' better than ' . $control . '.',
+            'control' => $control . ' (the control) is best: ' . $aPct($best['chance_best'])
+                . ' chance it converts best, and no challenger is likely to beat it.',
+            'flat' => 'No version is more than ' . $pct($a['settings']['mde']) . ' apart from ' . $control
+                . ': pick whichever is easier to keep.',
+            'beats_control' => $best['name'] . ' beats ' . $control . ' (' . $aPct($best['chance_beats_control'])
+                . ' chance), but it is not yet clear which challenger is best.' . $more(),
+            default => 'Too early to call: ' . $best['name'] . ' leads with ' . $aPct($best['chance_best'])
+                . ' chance of being best.' . $more(),
+        };
+    }
+}
