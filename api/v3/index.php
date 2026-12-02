@@ -935,6 +935,14 @@ try {
         // ── Destinations: the ad platforms conversions are sent to ───────
         // Setup's, like the traffic sources; the delivery log carries
         // conversion values, so it asks for campaign data too.
+        // A payload someone sends a platform themselves, checked, and which
+        // clean-up made a hash: computed over the body, nothing stored or
+        // sent, so a read (scope below) that arrives as POST.
+        $router->group('/destinations', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\DestinationsController::class;
+            $r->post('/payload-check', fn() => $crud($cls)->payloadCheck($payload, time()));
+            $r->post('/hash-match',    fn() => $crud($cls)->hashMatch($payload));
+        }, [$setupSection]);
         $router->group('/destinations', function (Router $r) use ($crud) {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('',      fn() => $crud($cls)->list());
@@ -1710,7 +1718,7 @@ try {
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
-                'destinations'  => '/destinations[/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
+                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
@@ -2111,6 +2119,11 @@ try {
             // override: verify?staged=1 stays a read, so a read-scoped key
             // reaches the staging branch's "staged is not supported here"
             // 422 instead of a baffling 403 about stage scope.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && ($path === '/destinations/payload-check' || $path === '/destinations/hash-match')) {
+            // Checking a payload or a hash computes over the body and stores
+            // and sends nothing: reads that arrive as POST, as below.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate')) {

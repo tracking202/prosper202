@@ -15,7 +15,9 @@ namespace Prosper202\Destinations\Capi;
  * (PayloadCheckParityTest runs both on the same inputs). It sends nothing,
  * stores nothing and keeps no copy of the payload. Where the browser's
  * checker would stop with a script error (a userIdentifiers that is not a
- * list), this one reports the field instead.
+ * list), this one reports the field instead. A field in a list is named
+ * by its position the way the API names body fields (data.0.event_id where
+ * the browser's checker writes data[0].event_id).
  */
 final class PayloadCheck
 {
@@ -153,7 +155,7 @@ final class PayloadCheck
         }
         foreach ($data as $i => $e) {
             $e = self::orEmpty($e);
-            $w = static fn (string $k): string => 'data[' . $i . '].' . $k;
+            $w = static fn (string $k): string => 'data.' . $i . '.' . $k;
             if (!Js::truthy(Js::get($e, 'event_name'))) {
                 $this->add('bad', $w('event_name'), 'event_name is missing.');
             }
@@ -247,7 +249,7 @@ final class PayloadCheck
         }
         foreach (is_array($data) ? $data : [] as $i => $e) {
             $e = self::orEmpty($e);
-            $w = static fn (string $k): string => 'data[' . $i . '].' . $k;
+            $w = static fn (string $k): string => 'data.' . $i . '.' . $k;
             $event = Js::get($e, 'event');
             if (!Js::truthy($event)) {
                 $this->add('bad', $w('event'), 'event is missing.');
@@ -291,16 +293,16 @@ final class PayloadCheck
             $a = self::orEmpty(Js::get($x, 'operatingAccount'));
             $accountId = Js::get($a, 'accountId');
             if (!Js::truthy($accountId)) {
-                $this->add('bad', 'destinations[' . $i . '].operatingAccount.accountId', 'The Google Ads customer ID is missing.');
+                $this->add('bad', 'destinations.' . $i . '.operatingAccount.accountId', 'The Google Ads customer ID is missing.');
             } elseif (preg_match('/\A\d{10}\z/', Js::string($accountId)) !== 1) {
-                $this->add('bad', 'destinations[' . $i . '].operatingAccount.accountId', '“' . Js::string($accountId) . '” should be the 10-digit customer ID with no dashes.');
+                $this->add('bad', 'destinations.' . $i . '.operatingAccount.accountId', '“' . Js::string($accountId) . '” should be the 10-digit customer ID with no dashes.');
             }
             $type = Js::get($a, 'accountType');
             if (Js::truthy($type) && $type !== 'GOOGLE_ADS') {
-                $this->add('warn', 'destinations[' . $i . '].operatingAccount.accountType', 'accountType is ' . Js::string($type) . '. For Google Ads conversions it’s GOOGLE_ADS.');
+                $this->add('warn', 'destinations.' . $i . '.operatingAccount.accountType', 'accountType is ' . Js::string($type) . '. For Google Ads conversions it’s GOOGLE_ADS.');
             }
             if (!Js::truthy(Js::get($x, 'productDestinationId'))) {
-                $this->add('bad', 'destinations[' . $i . '].productDestinationId', 'productDestinationId (the conversion action ID) is missing.');
+                $this->add('bad', 'destinations.' . $i . '.productDestinationId', 'productDestinationId (the conversion action ID) is missing.');
             }
         }
         if (!Js::truthy(Js::get($v, 'encoding'))) {
@@ -322,7 +324,7 @@ final class PayloadCheck
         }
         foreach ($events as $i => $e) {
             $e = self::orEmpty($e);
-            $w = static fn (string $k): string => 'events[' . $i . '].' . $k;
+            $w = static fn (string $k): string => 'events.' . $i . '.' . $k;
             $stamp = Js::get($e, 'eventTimestamp');
             if (!Js::truthy($stamp)) {
                 $this->add('bad', $w('eventTimestamp'), 'eventTimestamp is missing.');
@@ -347,7 +349,7 @@ final class PayloadCheck
             }
             foreach ($uids as $j => $u) {
                 $u = self::orEmpty($u);
-                $q = static fn (string $k): string => $w('userData.userIdentifiers[' . $j . '].' . $k);
+                $q = static fn (string $k): string => $w('userData.userIdentifiers.' . $j . '.' . $k);
                 if (Js::get($u, 'emailAddress') !== null) {
                     $this->hashed(Js::get($u, 'emailAddress'), $q('emailAddress'), 'emailAddress');
                 }
@@ -379,7 +381,7 @@ final class PayloadCheck
                     }
                 }
                 if (Js::keyCount($u) > 1) {
-                    $this->add('bad', $w('userData.userIdentifiers[' . $j . ']'), 'Each identifier entry holds one kind of value. Put email, phone and address in separate entries.');
+                    $this->add('bad', $w('userData.userIdentifiers.' . $j), 'Each identifier entry holds one kind of value. Put email, phone and address in separate entries.');
                 }
             }
             $this->value(Js::get($e, 'conversionValue'), Js::get($e, 'currency'), $w('conversionValue'));
@@ -395,7 +397,7 @@ final class PayloadCheck
         $this->add('warn', 'endpoint', 'This is the Google Ads API upload. Since June 15, 2026, new setups must use the Data Manager API instead.');
         foreach ((array) Js::get($v, 'conversions') as $i => $c) {
             $c = self::orEmpty($c);
-            $w = static fn (string $k): string => 'conversions[' . $i . '].' . $k;
+            $w = static fn (string $k): string => 'conversions.' . $i . '.' . $k;
             $action = self::firstTruthy(Js::get($c, 'conversionAction'), Js::get($c, 'conversion_action'));
             if (!Js::truthy($action)) {
                 $this->add('bad', $w('conversionAction'), 'conversionAction is missing.');
@@ -426,13 +428,13 @@ final class PayloadCheck
             foreach ($ui as $j => $u) {
                 $u = self::orEmpty($u);
                 if (Js::get($u, 'hashedEmail') !== null) {
-                    $this->hashed(Js::get($u, 'hashedEmail'), $w('userIdentifiers[' . $j . '].hashedEmail'), 'hashedEmail');
+                    $this->hashed(Js::get($u, 'hashedEmail'), $w('userIdentifiers.' . $j . '.hashedEmail'), 'hashedEmail');
                 }
                 if (Js::get($u, 'hashedPhoneNumber') !== null) {
-                    $this->hashed(Js::get($u, 'hashedPhoneNumber'), $w('userIdentifiers[' . $j . '].hashedPhoneNumber'), 'hashedPhoneNumber');
+                    $this->hashed(Js::get($u, 'hashedPhoneNumber'), $w('userIdentifiers.' . $j . '.hashedPhoneNumber'), 'hashedPhoneNumber');
                 }
                 if (Js::truthy(Js::get($u, 'addressInfo'))) {
-                    $this->add('bad', $w('userIdentifiers[' . $j . '].addressInfo'), 'addressInfo isn’t supported for click conversion uploads.');
+                    $this->add('bad', $w('userIdentifiers.' . $j . '.addressInfo'), 'addressInfo isn’t supported for click conversion uploads.');
                 }
             }
             if (!Js::truthy(Js::get($c, 'orderId')) && !Js::truthy(Js::get($c, 'order_id'))) {
@@ -452,7 +454,7 @@ final class PayloadCheck
         $list = is_array($elements) ? $elements : [$v];
         foreach ($list as $i => $e) {
             $e = self::orEmpty($e);
-            $w = static fn (string $k): string => (count($list) > 1 || is_array($elements) ? 'elements[' . $i . '].' : '') . $k;
+            $w = static fn (string $k): string => (count($list) > 1 || is_array($elements) ? 'elements.' . $i . '.' : '') . $k;
             $conversion = Js::get($e, 'conversion');
             if (!Js::truthy($conversion)) {
                 $this->add('bad', $w('conversion'), 'conversion (the conversion rule URN) is missing.');
@@ -487,11 +489,11 @@ final class PayloadCheck
                 $u = self::orEmpty($u);
                 $type = Js::string(self::firstTruthy(Js::get($u, 'idType'), ''));
                 if (str_starts_with($type, 'SHA256_')) {
-                    $this->hashed(Js::get($u, 'idValue'), $w('user.userIds[' . $j . ']'), Js::string(Js::get($u, 'idType')));
+                    $this->hashed(Js::get($u, 'idValue'), $w('user.userIds.' . $j), Js::string(Js::get($u, 'idType')));
                 } elseif (Js::get($u, 'idType') === 'LINKEDIN_FIRST_PARTY_ADS_TRACKING_UUID' || Js::get($u, 'idType') === 'PLAINTEXT_IP_ADDRESS') {
-                    $this->plain(Js::get($u, 'idValue'), $w('user.userIds[' . $j . ']'), (string) Js::get($u, 'idType'));
+                    $this->plain(Js::get($u, 'idValue'), $w('user.userIds.' . $j), (string) Js::get($u, 'idType'));
                 } elseif (str_contains($type, 'EMAIL')) {
-                    $this->add('bad', $w('user.userIds[' . $j . ']'), 'Use idType SHA256_EMAIL with a hashed email.');
+                    $this->add('bad', $w('user.userIds.' . $j), 'Use idType SHA256_EMAIL with a hashed email.');
                 }
             }
             if (!Js::truthy(Js::get($e, 'eventId'))) {

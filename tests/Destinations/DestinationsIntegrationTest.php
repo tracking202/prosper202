@@ -1823,7 +1823,7 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertStringContainsString('system_generated', $why, 'and names the setting that would send it');
         self::assertSame('failed', self::deliveries($full)[1]['status']);
         // With user data off and no click id, the event names no customer: the check fails it unsent, in its words.
-        self::assertSame('not sent: data[0].user_data: user_data is empty. Meta needs at least one customer field.', self::deliveries($noUserData)[1]['last_error']);
+        self::assertSame('not sent: data.0.user_data: user_data is empty. Meta needs at least one customer field.', self::deliveries($noUserData)[1]['last_error']);
 
         // A visitor who may be in the EEA, the UK or Switzerland is sent nothing, whatever the conversion carries.
         $visit(102);
@@ -1868,5 +1868,60 @@ final class DestinationsIntegrationTest extends TestCase
         $user = $this->capi[0]['body']['data'][0]['user'];
         self::assertSame(['E.C.P.tt-click-104', '198.51.100.0', $browser], [$user['ttclid'], $user['ip'], $user['user_agent']]);
         self::assertCount(1, self::deliveries($tiktok));
+    }
+
+    /**
+     * Setup › Destinations' checkers through the API's controller: a payload
+     * read the way its platform would, and which clean-up made a hash. Each
+     * refuses a body it cannot read by field, and answers a payload no
+     * platform would read with a verdict, not a failure.
+     */
+    public function testThePayloadCheckAndHashMatchAnswerThroughTheApi(): void
+    {
+        $api = new \Api\V3\Controllers\DestinationsController(self::$db, 1);
+        $now = 1_780_000_000;
+        $event = ['event_name' => 'Purchase', 'event_time' => $now - 60, 'action_source' => 'website', 'event_source_url' => 'https://shop.example.com/', 'event_id' => 'ORD-90',
+            'user_data' => ['em' => [hash('sha256', 'jane@example.com')], 'country' => [hash('sha256', 'us')], 'client_user_agent' => 'Mozilla/5.0', 'client_ip_address' => '198.51.100.7'],
+            'custom_data' => ['value' => 49.5, 'currency' => 'USD']];
+        $ok = $api->payloadCheck(['payload' => ['data' => [$event]]], $now)['data'];
+        self::assertSame(['ok', 'meta', 'Meta Conversions API', 0], [$ok['verdict'], $ok['kind'], $ok['platform'], $ok['bad']], json_encode($ok));
+        $asText = $api->payloadCheck(['payload' => "curl -X POST https://graph.facebook.com/v26.0/1/events -d '" . json_encode(['data' => [$event]]) . "'"], $now)['data'];
+        self::assertSame('ok', $asText['verdict'], 'a curl command around the body is skipped: ' . json_encode($asText));
+        $event['custom_data']['currency'] = 'usd';
+        $event['event_time'] = $now + 86400;
+        $bad = $api->payloadCheck(['payload' => ['data' => [$event]]], $now)['data'];
+        self::assertSame('rejected', $bad['verdict']);
+        self::assertGreaterThan(0, $bad['bad']);
+        self::assertSame('bad', $bad['findings'][0]['severity'], 'what would get it rejected comes first');
+        $unread = $api->payloadCheck(['payload' => '{"data": [}'], $now)['data'];
+        self::assertSame(['unreadable', null, []], [$unread['verdict'], $unread['kind'], $unread['findings']]);
+        self::assertStringContainsString('isn’t valid JSON', $unread['message']);
+
+        $refusedBy = static function (callable $call): array {
+            try {
+                $call();
+            } catch (\Api\V3\Exception\ValidationException $e) {
+                return array_keys($e->getFieldErrors());
+            }
+            self::fail('refused');
+        };
+        self::assertSame(['payload'], $refusedBy(fn () => $api->payloadCheck([], $now)));
+        self::assertSame(['payload'], $refusedBy(fn () => $api->payloadCheck(['payload' => 7], $now)));
+        self::assertSame(['payload'], $refusedBy(fn () => $api->payloadCheck(['payload' => str_repeat(' ', \Prosper202\Destinations\Capi\PayloadCheck::MAX_BYTES + 1)], $now)));
+        self::assertSame(['payloads'], $refusedBy(fn () => $api->payloadCheck(['payload' => '{}', 'payloads' => []], $now)));
+
+        $listed = $api->hashMatch(['value' => ' Jane.Doe+promo@Gmail.com '])['data'];
+        self::assertSame('listed', $listed['verdict']);
+        self::assertSame(['jane.doe+promo@gmail.com', 'janedoe@gmail.com'], array_column($listed['candidates'], 'value'));
+        $google = $api->hashMatch(['value' => 'Jane.Doe+promo@Gmail.com', 'hash' => strtoupper(hash('sha256', 'janedoe@gmail.com'))])['data'];
+        self::assertSame(['match', 'Google email (Gmail clean-up)'], [$google['verdict'], $google['matched']]);
+        $phone = $api->hashMatch(['value' => '(555) 123-4567', 'calling_code' => '+1', 'hash' => hash('sha256', '15551234567')])['data'];
+        self::assertSame(['match', 'Meta and LinkedIn phone (no +)'], [$phone['verdict'], $phone['matched']]);
+        self::assertSame('no_cleanup', $api->hashMatch(['value' => 'Jane@Example.com', 'hash' => hash('sha256', 'Jane@Example.com')])['data']['verdict']);
+        self::assertSame(['value'], $refusedBy(fn () => $api->hashMatch([])));
+        self::assertSame(['value'], $refusedBy(fn () => $api->hashMatch(['value' => ['jane@example.com']])));
+        self::assertSame(['hash'], $refusedBy(fn () => $api->hashMatch(['value' => 'jane@example.com', 'hash' => 12])));
+        self::assertSame(['calling_code'], $refusedBy(fn () => $api->hashMatch(['value' => '5551234567', 'calling_code' => 'US'])));
+        self::assertSame(['email'], $refusedBy(fn () => $api->hashMatch(['value' => 'x', 'email' => 'x'])));
     }
 }

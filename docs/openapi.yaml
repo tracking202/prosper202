@@ -8079,8 +8079,15 @@ paths:
         `status` `needs_authorisation`, and its conversions wait until you
         connect it through `POST /destinations/{id}/oauth/start`), or
         `openai_ads` (ChatGPT Ads through OpenAI's Conversions API, with a
-        pixel id and a Conversions API key). Unknown keys in `settings` and
-        `credentials` are refused. At most 25 per account.
+        pixel id and a Conversions API key), `meta_capi` (Meta's Conversions
+        API, a pixel id and an access token), `tiktok_events` (TikTok's Events
+        API, a pixel code or event set id and an access token) or
+        `linkedin_capi` (LinkedIn's Conversions API, a conversion rule id and
+        an access token). Every event for Meta, TikTok and LinkedIn is read by
+        the payload check (`POST /destinations/payload-check`) before it goes,
+        and one it finds would be rejected is failed unsent with its words.
+        Unknown keys in `settings` and `credentials` are refused. At most 25
+        per account.
       operationId: createDestination
       requestBody:
         required: true
@@ -8090,7 +8097,7 @@ paths:
               type: object
               required: [type, name, settings, credentials]
               properties:
-                type: {type: string, enum: [ga4, google_ads, openai_ads]}
+                type: {type: string, enum: [ga4, google_ads, openai_ads, meta_capi, tiktok_events, linkedin_capi]}
                 name: {type: string, maxLength: 100}
                 settings:
                   $ref: "#/components/schemas/DestinationSettings"
@@ -8106,6 +8113,115 @@ paths:
                 properties:
                   data:
                     $ref: "#/components/schemas/Destination"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /destinations/payload-check:
+    post:
+      tags: [Destinations]
+      summary: Check a conversion payload you send a platform yourself
+      description: |
+        Reads a request body for Meta's Conversions API, TikTok's Events API,
+        Google's Data Manager API, a Google Ads click upload or LinkedIn's
+        Conversions API the way the platform would, and lists what would get
+        it rejected (bad) and what may cost matches (warn): hashes missing or
+        wrong, time units, missing dedupe ids, old events. A field in a list
+        is named by position (data.0.event_id). Nothing is stored or sent. A
+        payload no platform would read answers 200 with verdict unreadable.
+        A read (destinations:read) that arrives as POST.
+      operationId: checkDestinationPayload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payload]
+              properties:
+                payload:
+                  description: >-
+                    The request body, as text (a curl command or a POST line before it is skipped; at most 1 MiB)
+                    or as JSON.
+                  oneOf:
+                    - {type: string}
+                    - {type: object}
+      responses:
+        "200":
+          description: What the platform would make of it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      verdict: {type: string, enum: [ok, warnings, rejected, unreadable]}
+                      message: {type: string}
+                      kind: {type: string, nullable: true, enum: [meta, tiktok, google, ads, linkedin]}
+                      platform: {type: string, nullable: true}
+                      bad: {type: integer}
+                      warn: {type: integer}
+                      findings:
+                        type: array
+                        description: The bad ones first.
+                        items:
+                          type: object
+                          properties:
+                            severity: {type: string, enum: [bad, warn]}
+                            where: {type: string}
+                            message: {type: string}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /destinations/hash-match:
+    post:
+      tags: [Destinations]
+      summary: Find which clean-up made a hash
+      description: |
+        Cleans up an email address or phone number each platform's way,
+        hashes each version with SHA-256 and compares it with the hash given;
+        with no hash, lists each version and its hash. Nothing is stored or
+        sent. A read (destinations:read) that arrives as POST.
+      operationId: matchDestinationHash
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: {type: string, maxLength: 320, description: An email address or a phone number.}
+                hash: {type: string, description: The SHA-256 hash to compare (64 hex characters).}
+                calling_code: {type: string, description: 'For a phone number written without one: "1", "+44".'}
+      responses:
+        "200":
+          description: The verdict and each version
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      verdict: {type: string, enum: [none, unreadable, match, no_cleanup, no_match, not_a_hash, listed]}
+                      message: {type: string}
+                      matched: {type: string, nullable: true, description: The version that matched.}
+                      candidates:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            used_by: {type: string}
+                            value: {type: string}
+                            sha256: {type: string}
+                            match: {type: boolean}
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":
@@ -23218,7 +23334,7 @@ components:
       description: An ad platform the account's conversions are sent to.
       properties:
         destination_id: {type: integer}
-        type: {type: string, enum: [ga4, google_ads, openai_ads]}
+        type: {type: string, enum: [ga4, google_ads, openai_ads, meta_capi, tiktok_events, linkedin_capi]}
         name: {type: string}
         enabled: {type: boolean}
         settings:
@@ -23255,13 +23371,17 @@ components:
     DestinationSettings:
       type: object
       description: |
-        What is sent and when. Every type takes `campaign_ids` and
-        `send_user_data`; GA4 and Google Ads take `consent` (ChatGPT Ads
-        refuses it: OpenAI has no field that states a visitor's consent to
-        measurement, its per-event opt_out being about personalisation only,
-        so a visitor who may be in Europe is withheld from it). GA4 takes `measurement_id` to
-        `params`, Google Ads `customer_id` to `campaign_conversion_actions`,
-        ChatGPT Ads `pixel_id` to `ppc_account_id`.
+        What is sent and when. Every type takes `campaign_ids`,
+        `send_user_data` and `ip_address`; GA4 and Google Ads take `consent`
+        (ChatGPT Ads, Meta, TikTok and LinkedIn refuse it: none of them has a
+        field that states a visitor's consent to measurement, so a visitor who
+        may be in the EEA, the UK or Switzerland is withheld from them, and a
+        visitor who refused consent is withheld from every type). GA4 takes
+        `measurement_id` to `params`, Google Ads `customer_id` to
+        `campaign_conversion_actions`, ChatGPT Ads `pixel_id` to
+        `ppc_account_id`, Meta `pixel_id`, `event_name`, `action_source` and
+        `test_event_code`, TikTok `event_source_id`, `event_name`,
+        `event_source` and `test_event_code`, LinkedIn `conversion_rule_id`.
       properties:
         campaign_ids:
           type: array
@@ -23275,10 +23395,21 @@ components:
             and SHA-256 hashed on this server; the raw values never leave it.
             Phone numbers are sent only in E.164 form (+ and country code).
             Each platform's own normalisation is used: Google's folds Gmail
-            dots and +tags, OpenAI's only trims and lowercases. ChatGPT Ads
-            also sends the visitor's IP address when the campaign captures
-            identity, the visitor did not refuse consent, and the click
-            stored the address unmasked.
+            dots and +tags, OpenAI's only trims and lowercases. ChatGPT Ads,
+            Meta, TikTok and LinkedIn also send the visitor's IP address (as
+            `ip_address` says) when the campaign captures identity, the
+            visitor did not refuse consent, and the click stored the address
+            unmasked; Meta and TikTok send the visitor's browser (user agent)
+            only for a conversion a pixel in that browser reported. GA4 and
+            Google Ads are sent no IP address.
+        ip_address:
+          type: string
+          enum: [full, truncated, none]
+          default: full
+          description: >-
+            The visitor's IP address as it is sent, with send_user_data on: full, as the click stored it;
+            truncated, cut to its network (an IPv4 address's /24, an IPv6 one's /48); none, never sent.
+            Only a value other than full is stored and served.
         consent:
           type: object
           description: |
@@ -23290,7 +23421,36 @@ components:
         measurement_id:
           type: string
           description: GA4 web stream Measurement ID (G-…).
-        event_name: {type: string, default: purchase}
+        event_name:
+          type: string
+          description: >-
+            GA4: the event's name (default purchase). Meta: one of Purchase (default), Lead, CompleteRegistration,
+            StartTrial, Subscribe. TikTok: one of its standard events (default Purchase).
+        action_source:
+          type: string
+          enum: [website, email, app, phone_call, chat, physical_store, system_generated, business_messaging, other]
+          default: website
+          description: >-
+            Meta: where the conversion happened. A website event needs the visitor's browser, which only a conversion
+            a pixel reported carries; set system_generated for conversions reported by postback or API.
+        test_event_code:
+          type: string
+          description: >-
+            Meta and TikTok: the code from the platform's test events tool. With one, every event goes as a test
+            event, and a test fire is sent; without one, a test fire is built and checked and not sent.
+        event_source_id:
+          type: string
+          description: "TikTok: the pixel code (event_source web) or event set id (offline, crm) from Events Manager."
+        event_source:
+          type: string
+          enum: [web, offline, crm]
+          default: web
+          description: TikTok's event source.
+        conversion_rule_id:
+          type: string
+          description: >-
+            LinkedIn: the conversion's id in Campaign Manager › Conversions (digits, or urn:lla:llaPartnerConversion:<id>).
+            LinkedIn has no test mode, so a test fire is built and checked and not sent.
         client_id_source:
           type: string
           enum: [click, c1, c2, c3, c4]
@@ -23339,7 +23499,7 @@ components:
             its id is the setting it names, so changing customer_id or conversion_action drops the old name.
         pixel_id:
           type: string
-          description: ChatGPT Ads (openai_ads) web pixel id, from Ads Manager › Conversions.
+          description: ChatGPT Ads (openai_ads) web pixel id, from Ads Manager › Conversions; Meta's pixel id (5-20 digits), from Events Manager.
         event_type:
           type: string
           enum: [order_created, checkout_started, items_added, contents_viewed, lead_created, registration_completed, appointment_scheduled, page_viewed, subscription_created, trial_started, custom]
@@ -23373,7 +23533,8 @@ components:
         Write-only, encrypted at rest. GA4 takes api_secret; Google Ads takes
         developer_token, oauth_client_id and oauth_client_secret (its refresh
         token is stored by the OAuth connection, never typed); ChatGPT Ads
-        takes conversions_api_key.
+        takes conversions_api_key; Meta, TikTok and LinkedIn take
+        access_token.
       properties:
         api_secret:
           type: string
@@ -23390,6 +23551,11 @@ components:
         conversions_api_key:
           type: string
           description: ChatGPT Ads Conversions API key, from Ads Manager › Conversions › Conversions API keys.
+        access_token:
+          type: string
+          description: >-
+            Meta, TikTok or LinkedIn access token for its conversions API (Meta: a system user token from Events Manager;
+            TikTok: the Events API token; LinkedIn: an OAuth token with the rw_conversions scope).
     DestinationDelivery:
       type: object
       properties:

@@ -211,7 +211,7 @@ final class ConversionsApiDestinationsTest extends TestCase
         // No identifier at all: Meta needs one user_data field.
         $result = $meta->send($settings, ['access_token' => self::TOKEN], self::facts(click: [], ip: null, ua: null, customer: null), false, self::NOW);
         self::assertFalse($result->delivered);
-        self::assertSame('not sent: data[0].user_data: user_data is empty. Meta needs at least one customer field.', $result->reason);
+        self::assertSame('not sent: data.0.user_data: user_data is empty. Meta needs at least one customer field.', $result->reason);
         self::assertSame([], $this->sent);
     }
 

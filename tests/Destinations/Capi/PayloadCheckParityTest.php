@@ -13,7 +13,8 @@ use Prosper202\Destinations\Capi\PayloadCheck;
  * comment), finding for finding and in its order, on payloads for every
  * platform it reads: right ones, each kind of wrong hash and time, and
  * shapes the JavaScript reads loosely (strings where numbers go, arrays
- * where objects go, falsy values).
+ * where objects go, falsy values). A position in a list is compared as
+ * the API writes it (data.0 for the engine's data[0]).
  */
 final class PayloadCheckParityTest extends TestCase
 {
@@ -102,7 +103,7 @@ final class PayloadCheckParityTest extends TestCase
 
         return [
             'kind' => $engine['kind'],
-            'findings' => array_map(static fn (array $f): array => ['severity' => $f['s'], 'where' => $f['where'], 'message' => $f['m']], $engine['findings']),
+            'findings' => array_map(static fn (array $f): array => ['severity' => $f['s'], 'where' => (string) preg_replace('/\[([0-9]+)\]/', '.$1', $f['where']), 'message' => $f['m']], $engine['findings']),
             'bad' => $engine['bad'],
             'warn' => $engine['warn'],
         ];
