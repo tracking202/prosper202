@@ -436,14 +436,20 @@ function p202ClickOwner(int $clickId): ?array
  */
 function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 {
-    return trackingEnabled() && \Prosper202\Identity\RequestSignals::consentGiven($get, $campaignAllows);
+    return trackingEnabled() && \Prosper202\Identity\RequestSignals::consentGiven(
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
+        $campaignAllows
+    );
 }
 
 /**
  * The identity signals a click request carries (ClickIdentity::fromRequest())
  * under the privacy setting in force: a visitor held back has no p202vid
  * read, minted or sent, as they are set no click cookie. It was set under
- * every setting.
+ * every setting. A visitor held back is linked by nothing else either (the
+ * page's p202lpid, a signed customer id) until the request carries their
+ * yes, p202_consent=1. A browser that sends Global Privacy Control refuses,
+ * under every setting (RequestSignals::withGlobalPrivacyControl()).
  *
  * @param array<string, mixed> $get
  */
@@ -452,10 +458,11 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
     $recognised = p202MayRecogniseVisitor($get, $campaignAllows);
 
     return \Prosper202\Identity\ClickIdentity::fromRequest(
-        $get,
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
         $recognised ? $_COOKIE : [],
         $campaignAllows,
-        $mayMint && $recognised
+        $mayMint && $recognised,
+        !trackingEnabled()
     );
 }
 
