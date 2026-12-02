@@ -292,6 +292,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 	"maxx_experiment_get":      {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_changes":  {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_stats":    {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_sources":  {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_insights": {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_live":     {"key": "exp_abcdefgh1234"},
 	"tracker_check_links":      {"link": []string{"https://example.com/lp?utm_source=google"}},

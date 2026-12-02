@@ -49,6 +49,7 @@ function page(split, options = {}) {
     if (options.p202) { window.p202 = options.p202; }
     const context = {
         window, URLSearchParams, Uint8Array, Uint32Array, isFinite, String, Object,
+        navigator: {}, setTimeout: () => 0, setInterval: () => 0,
         Math: options.math || Math,
         CustomEvent: function (type, init) { this.type = type; this.detail = init.detail; },
         document: {
@@ -71,6 +72,9 @@ function page(split, options = {}) {
         '$p202CampaignCaptureJs': 'true',
         '$p202SplitJs': JSON.stringify(split),
         '$lpip_js': JSON.stringify(LPIP),
+        '$p202ConsentRequiredJs': 'false',
+        '$p202ConsentUrlJs': JSON.stringify(''),
+        '$p202ConsentSettingsJs': JSON.stringify({banner: false, tools: false}),
     };
     const code = block.replace(/<\?php echo (\$[A-Za-z0-9_]+); \?>/g, (all, name) => {
         assert.ok(name in values, 'a value for ' + name);
