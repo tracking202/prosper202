@@ -292,6 +292,35 @@ final class PriceTestResultsIntegrationTest extends TestCase
         self::assertSame('pt rotator › pt prices', $data['test']['name']);
     }
 
+    public function testARefundOnADestinationNoLongerInTheRuleChangesNothing(): void
+    {
+        $i = self::$ids;
+        $click = self::FIRST_CLICK + 901;
+        self::row('202_dataengine', [
+            'user_id' => self::USER, 'click_id' => $click, 'click_time' => self::$now, 'ppc_account_id' => 0,
+            'landing_page_id' => 0, 'c4_id' => 0, 'country_id' => $i['countryY8'], 'rotator_id' => $i['rot'],
+            'rule_id' => $i['rule'], 'rule_redirect_id' => $i['dHigh'] + 1000, 'click_lead' => 1, 'click_filtered' => 0,
+            'click_bot' => 0, 'clicks' => 1, 'click_out' => 1, 'leads' => 1, 'payout' => 0, 'income' => 0, 'cost' => 0,
+        ]);
+        $ledger = static fn (string $amount, string $more, int $seq): int => self::insert(
+            "INSERT INTO 202_conversion_logs SET click_id = $click, user_id = " . self::USER . ", campaign_id = 0,"
+            . " click_payout = '$amount', click_time = " . self::$now . ', conv_time = ' . self::$now . ", time_difference = '',"
+            . " pixel_type = 0, user_agent = '', source = 'postback', dedupe_key = 'pt:gone$seq', payable = 1, deleted = 0,"
+            . " currency = 'USD'$more"
+        );
+        $sale = $ledger('19.00000', '', 1);
+        $refund = $ledger('-19.00000', ", reverses_conv_id = $sale", 2);
+        try {
+            $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window())['data'];
+        } finally {
+            self::q("DELETE FROM 202_conversion_logs WHERE conv_id IN ($sale, $refund)");
+            self::q("DELETE FROM 202_dataengine WHERE click_id = $click AND user_id = " . self::USER);
+        }
+        self::assertFalse($data['refunds_tracked']);
+        self::assertSame([0, 0], array_column($data['versions'], 'refunds'));
+        self::assertSame([null, null], array_column($data['analysis']['prices'], 'refunds'));
+    }
+
     public function testATestWithNoSaleAsksForItsPrices(): void
     {
         $data = $this->controller()->landingPage(self::$ids['quiet'], self::window())['data'];

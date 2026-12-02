@@ -126,9 +126,11 @@ final class PriceTestsController
                 . implode(', ', array_column($tested, 'name')) . ' (' . count($tested) . ' prices, comma-separated)']);
         }
         $figures = $this->figures($t, $in, null);
+        // Only the test's own versions count: a rotator's clicks can name a
+        // destination since removed from the rule.
         $refundsTracked = false;
-        foreach ($figures as $f) {
-            if ($f['refunds'] > 0) {
+        foreach ($t['versions'] as $v) {
+            if (($figures[$v['key']]['refunds'] ?? 0) > 0) {
                 $refundsTracked = true;
             }
         }
