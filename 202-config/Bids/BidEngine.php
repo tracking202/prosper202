@@ -26,8 +26,8 @@ namespace Prosper202\Bids;
  *
  * The month counting: the first payment lands at month 0, so revenue over
  * one month is the first payment alone, and a CPA the first sale covers pays
- * back at once. analyze() answers as the advent calendar's door 3 does, to
- * the float (BidEngineTest holds the two to each other).
+ * back at once. analyze() answers as the JavaScript bid calculator it was
+ * ported from does, to the float (BidEngineTest holds the two to each other).
  *
  * @phpstan-type Inputs array{model: string, price: float, churn: float, repeat: float, horizon: int,
  *     margin: float, fees: float, refunds: float, fixed: float, cr: float, close: float, keep: float,

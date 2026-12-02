@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Bids\BidEngine;
 
 /**
- * BidEngine is the advent calendar's door 3 bid calculator, ported. Its
- * answers are held to the calculator's own: fixtures/door3-goldens.json is
+ * BidEngine is a port of a JavaScript bid calculator. Its answers are held
+ * to the calculator's own: fixtures/bid-calculator-goldens.json is
  * the JavaScript engine's output for these inputs (run under node), and
  * every figure here must match it to 1e-9, the drivers in the same order.
  */
@@ -18,7 +18,7 @@ final class BidEngineTest extends TestCase
     /** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> */
     public static function goldens(): array
     {
-        $json = file_get_contents(__DIR__ . '/fixtures/door3-goldens.json');
+        $json = file_get_contents(__DIR__ . '/fixtures/bid-calculator-goldens.json');
         self::assertIsString($json);
         $cases = json_decode($json, true, 64, JSON_THROW_ON_ERROR);
         $out = [];
