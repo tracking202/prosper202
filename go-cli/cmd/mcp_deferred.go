@@ -84,7 +84,7 @@ var testPlanWords = []string{"test plan", "how long should my split test run", "
 // mcpDeferredToolSpecs is the one registration list of deferred tools.
 var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Split tests: a landing page's variants (its C4) and a rotator rule's
-	// destinations, read by SplitTestAnalysis (the advent calendar's door 2).
+	// destinations, read by SplitTestAnalysis (the split test checker's method).
 	{Name: "landing_page_split_test", Command: []string{"landing-page", "split-test"}, Title: "Read a landing page's split test", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: rareFilters, Note: splitTestNote,
 		Words: splitTestWords},

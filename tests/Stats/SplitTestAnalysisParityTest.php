@@ -8,11 +8,11 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Stats\SplitTestAnalysis;
 
 /**
- * The split test checker exists twice: the advent calendar's door 2 runs it in
- * the visitor's browser (door2-split-engine.js, its engine as published), and
+ * The split test checker exists twice: the web checker runs it in the
+ * visitor's browser (split-test-checker-engine.js, its engine as published), and
  * SplitTestAnalysis runs it for Prosper202's own tests. Two implementations of
  * one answer drift unless something compares them (CLAUDE.md #24), so this
- * runs the door's engine under node on the same numbers and requires the same
+ * runs the checker's engine under node on the same numbers and requires the same
  * answer: the seeded Monte Carlo draw for draw, so every chance, loss and
  * interval to the last bit the two runtimes' maths libraries allow.
  */
@@ -50,51 +50,51 @@ final class SplitTestAnalysisParityTest extends TestCase
         ];
     }
 
-    public function testTheAppAnswersWhatDoorTwoAnswers(): void
+    public function testTheAppAnswersWhatTheCheckerAnswers(): void
     {
         $node = trim((string) shell_exec('command -v node 2>/dev/null'));
         if ($node === '') {
-            self::markTestSkipped('node is not installed; the door\'s engine cannot be run here');
+            self::markTestSkipped('node is not installed; the checker\'s engine cannot be run here');
         }
         $cases = self::cases();
-        $doorCases = array_map(static function (array $case): array {
+        $checkerCases = array_map(static function (array $case): array {
             $o = $case['options'];
-            $door = [];
+            $checker = [];
             foreach (['days' => 'days', 'mde' => 'mde', 'draws' => 'draws', 'confidence' => 'conf', 'weights' => 'split'] as $ours => $theirs) {
                 if (array_key_exists($ours, $o)) {
-                    $door[$theirs] = $o[$ours];
+                    $checker[$theirs] = $o[$ours];
                 }
             }
 
-            return ['versions' => $case['versions'], 'options' => (object) $door];
+            return ['versions' => $case['versions'], 'options' => (object) $checker];
         }, $cases);
         $command = escapeshellarg($node) . ' ' . escapeshellarg(__DIR__ . '/split-engine-harness.js') . ' '
-            . escapeshellarg(json_encode($doorCases, JSON_THROW_ON_ERROR)) . ' 2>&1';
+            . escapeshellarg(json_encode($checkerCases, JSON_THROW_ON_ERROR)) . ' 2>&1';
         exec($command, $lines, $status);
         $out = implode("\n", $lines);
-        self::assertSame(0, $status, "door 2's engine ran under node: $out");
-        $door = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($door);
-        self::assertCount(count($cases), $door);
+        self::assertSame(0, $status, "the checker's engine ran under node: $out");
+        $checker = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($checker);
+        self::assertCount(count($cases), $checker);
 
         foreach ($cases as $i => $case) {
             $ours = SplitTestAnalysis::analyze($case['versions'], $case['options']);
-            if (isset($door[$i]['problems'])) {
-                self::assertArrayHasKey('problems', $ours, "case $i: the door refuses these numbers");
-                self::assertCount(count($door[$i]['problems']), $ours['problems'], "case $i");
+            if (isset($checker[$i]['problems'])) {
+                self::assertArrayHasKey('problems', $ours, "case $i: the checker refuses these numbers");
+                self::assertCount(count($checker[$i]['problems']), $ours['problems'], "case $i");
                 continue;
             }
             self::assertArrayNotHasKey('problems', $ours, "case $i");
-            self::assertSame($door[$i]['verdict'], array_intersect_key($ours['verdict'], ['kind' => 1, 'best' => 1]), "case $i: the verdict");
-            self::assertSame($door[$i]['warnings'], $ours['warnings'], "case $i: the warnings");
-            self::assertSame($door[$i]['sample_ratio']['mismatch'], $ours['sample_ratio']['mismatch'], "case $i");
-            self::assertSame($door[$i]['sample_ratio']['furthest_off'], $ours['sample_ratio']['furthest_off'], "case $i");
-            self::assertNear($door[$i]['sample_ratio']['chi_square'], $ours['sample_ratio']['chi_square'], "case $i: chi-square");
-            self::assertNear($door[$i]['sample_ratio']['p_value'], $ours['sample_ratio']['p_value'], "case $i: the mismatch p-value");
-            foreach ($door[$i]['plan'] as $key => $value) {
+            self::assertSame($checker[$i]['verdict'], array_intersect_key($ours['verdict'], ['kind' => 1, 'best' => 1]), "case $i: the verdict");
+            self::assertSame($checker[$i]['warnings'], $ours['warnings'], "case $i: the warnings");
+            self::assertSame($checker[$i]['sample_ratio']['mismatch'], $ours['sample_ratio']['mismatch'], "case $i");
+            self::assertSame($checker[$i]['sample_ratio']['furthest_off'], $ours['sample_ratio']['furthest_off'], "case $i");
+            self::assertNear($checker[$i]['sample_ratio']['chi_square'], $ours['sample_ratio']['chi_square'], "case $i: chi-square");
+            self::assertNear($checker[$i]['sample_ratio']['p_value'], $ours['sample_ratio']['p_value'], "case $i: the mismatch p-value");
+            foreach ($checker[$i]['plan'] as $key => $value) {
                 self::assertNear($value, $ours['plan'][$key], "case $i: plan $key");
             }
-            foreach ($door[$i]['versions'] as $j => $version) {
+            foreach ($checker[$i]['versions'] as $j => $version) {
                 foreach ($version as $key => $value) {
                     self::assertNear($value, $ours['versions'][$j][$key], "case $i, {$version['name']}: $key");
                 }
@@ -102,14 +102,14 @@ final class SplitTestAnalysisParityTest extends TestCase
         }
     }
 
-    private static function assertNear(mixed $door, mixed $ours, string $what): void
+    private static function assertNear(mixed $checker, mixed $ours, string $what): void
     {
-        if (!is_int($door) && !is_float($door)) {
-            self::assertSame($door, $ours, $what);
+        if (!is_int($checker) && !is_float($checker)) {
+            self::assertSame($checker, $ours, $what);
 
             return;
         }
         self::assertTrue(is_int($ours) || is_float($ours), "$what is a number");
-        self::assertEqualsWithDelta((float) $door, (float) $ours, 1e-9 * max(1.0, abs((float) $door)), $what);
+        self::assertEqualsWithDelta((float) $checker, (float) $ours, 1e-9 * max(1.0, abs((float) $checker)), $what);
     }
 }
