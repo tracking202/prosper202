@@ -892,6 +892,128 @@ final class ReportsControllerTest extends TestCase
      * The ledger has no part in these reports: the fakes answer the report's
      * own statements only (LedgerCostIntegrationTest runs the ledger's).
      */
+    /**
+     * @param list<array{0: int, 1: int, 2: int, 3: int, 4: float, 5: float}> $cells day, hour, clicks, leads, cost, income
+     * @return list<array<string, int|float>>
+     */
+    private static function hourByDayRows(array $cells): array
+    {
+        return array_map(static fn (array $c): array => [
+            'day_of_week' => $c[0], 'hour_of_day' => $c[1],
+            'total_clicks' => $c[2], 'total_click_throughs' => $c[2], 'total_leads' => $c[3],
+            'total_income' => $c[5], 'total_cost' => $c[4], 'total_net' => $c[5] - $c[4],
+            'epc' => 0, 'avg_cpc' => 0, 'conv_rate' => 0, 'roi' => 0, 'cpa' => 0,
+        ], $cells);
+    }
+
+    /** @return list<array{0: int, 1: int, 2: int, 3: int, 4: float, 5: float}> */
+    private static function weekWithDeadNights(bool $cost = true): array
+    {
+        $cells = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $leads = $h < 6 ? 0 : ($h >= 18 && $h <= 21 ? 10 : 5);
+                $cells[] = [$d, $h, 200, $leads, $cost ? 100.0 : 0.0, $leads * 30.0];
+            }
+        }
+
+        return $cells;
+    }
+
+    public function testHourByDayJudgesEachHourOfEachDay(): void
+    {
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows(self::weekWithDeadNights()),
+        ]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['period' => 'last30']);
+
+        self::assertTrue($result['fitted']);
+        self::assertNull($result['not_fitted_reason']);
+        self::assertSame(['cpa', false, 'cost', 'America/New_York'], [$result['metric'], $result['metric_set'], $result['exposure'], $result['timezone']]);
+        self::assertCount(168, $result['data']);
+        $night = $result['data'][2];
+        self::assertSame([0, 'Mon', 2], [$night['day_of_week'], $night['day_name'], $night['hour_of_day']]);
+        self::assertSame(['losing', true, null], [$night['verdict'], $night['off'], $night['bid_adjust']]);
+        self::assertSame(99, $night['chance_worse'], 'never shown as certain');
+        self::assertSame(100.0, $night['total_cost'], 'the report figures ride along');
+        $evening = $result['data'][6 * 24 + 19];
+        self::assertSame([6, 'Sun', 19, 50, false], [$evening['day_of_week'], $evening['day_name'], $evening['hour_of_day'], $evening['bid_adjust'], $evening['off']]);
+        self::assertSame(42, $result['summary']['hours_off']);
+        self::assertSame(42, $result['summary']['losing_hours']);
+        self::assertCount(7, $result['schedule']);
+        self::assertSame(['from_hour' => 0, 'to_hour' => 6, 'off' => true, 'bid_adjust' => null], $result['schedule'][0]['blocks'][0]);
+        self::assertStringStartsWith("Day\tFrom\tTo\tBid adjustment\nMonday\t6:00 AM\t", $result['paste']['google_ads']);
+        self::assertStringContainsString("Sunday: 6:00 AM to 12:00 AM", $result['paste']['meta_tiktok']);
+        self::assertSame(50, $result['max_increase']);
+    }
+
+    public function testHourByDayReadsTheEveryDayRowAndClicksWithoutCost(): void
+    {
+        $prepared = [];
+        $binds = [];
+        $hours = array_values(array_filter(self::weekWithDeadNights(false), static fn (array $c): bool => $c[0] === 0));
+        $db = $this->bindRecordingDb(['GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($hours)], $prepared, $binds);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['same_every_day' => '1', 'max_increase' => '20']);
+
+        $sql = implode("\n", $prepared);
+        self::assertStringContainsString('0 as day_of_week', $sql, 'the days read as one row');
+        self::assertStringNotContainsString('WEEKDAY(', $sql);
+        self::assertSame(['conv_rate', 'click_throughs', true], [$result['metric'], $result['exposure'], $result['same_every_day']]);
+        self::assertCount(24, $result['data']);
+        self::assertSame([null, 'Every day'], [$result['data'][0]['day_of_week'], $result['data'][0]['day_name']]);
+        self::assertSame(20, $result['data'][19]['bid_adjust'], 'held to max_increase');
+        self::assertNull($result['data'][19]['lost'], 'no money is lost on clicks');
+        self::assertNull($result['summary']['lost']);
+        self::assertSame('Every day', $result['schedule'][0]['day_name']);
+        // off 0-6, then 6-18 as bid, 18-22 raised, 22-24 as bid
+        self::assertSame(1 + 7 * 3, count(explode("\n", $result['paste']['google_ads'])), 'three running blocks written for each of the seven days');
+    }
+
+    public function testHourByDaySaysWhyItCannotJudge(): void
+    {
+        $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => self::hourByDayRows(self::weekWithDeadNights(false))]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['metric' => 'cpa']);
+        self::assertFalse($result['fitted']);
+        self::assertStringContainsString('conv_rate', (string) $result['not_fitted_reason']);
+        self::assertCount(168, $result['data']);
+        self::assertNull($result['data'][0]['verdict']);
+        self::assertSame(['cpa', true], [$result['metric'], $result['metric_set']]);
+        self::assertNull($result['schedule']);
+        self::assertNull($result['paste']);
+    }
+
+    public function testHourByDayRefusesWhatItCannotRead(): void
+    {
+        $controller = new ReportsController($this->createMysqliMock(), 1, self::noLedger());
+        $refused = [
+            [['metric' => 'cpc'], 'metric'],
+            [['metric' => ['cpa']], 'metric'],
+            [['target' => '25'], 'target'],
+            [['metric' => 'cpa', 'target' => '0'], 'target'],
+            [['metric' => 'cpa', 'target' => '25abc'], 'target'],
+            [['max_increase' => '1000'], 'max_increase'],
+            [['max_increase' => '-5'], 'max_increase'],
+            [['same_every_day' => 'yes please'], 'same_every_day'],
+            [['sort' => 'hour_of_day'], 'sort'],
+        ];
+        foreach ($refused as [$bad, $field]) {
+            try {
+                $controller->hourByDay($bad);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey($field, $e->getFieldErrors(), json_encode($bad));
+            }
+        }
+    }
+
+    public function testHourByDayRefusesACellOutsideTheWeek(): void
+    {
+        $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => self::hourByDayRows([[7, 3, 10, 1, 5.0, 0.0]])]);
+        $this->expectException(DatabaseException::class);
+        (new ReportsController($db, 1, self::noLedger()))->hourByDay([]);
+    }
+
     private static function noLedger(): \Closure
     {
         return static fn (?int $from, ?int $to): ?\Prosper202\Spend\LedgerCost => null;

@@ -8,6 +8,7 @@ use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\HourByDayAnswer;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PreviousWindow;
 use Api\V3\Support\QueryInt;
@@ -305,6 +306,7 @@ class ReportsController
             'breakdown'  => self::BREAKDOWN_PARAMS,
             'timeseries' => ['interval', 'group_by'],
             'daypart', 'weekpart' => ['sort', 'sort_dir'],
+            'hour_by_day' => HourByDayAnswer::PARAMS,
             'groups'     => self::GROUPS_PARAMS,
             default      => throw new \InvalidArgumentException("No report named $report"),
         };
@@ -1135,6 +1137,70 @@ class ReportsController
             'data' => $rows,
             'timezone' => $timezone,
         ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * GET /reports/hour-by-day: each hour of each weekday (the account's,
+     * LocalTime), its sales credited to the hour of the click, judged by
+     * door 12's model (HourByDayAnswer): the odds it misses the target, a
+     * bid adjustment, the hours to switch off, and a schedule to paste into
+     * each ad platform. same_every_day reads the hours across the week as
+     * one row, for an account too thin to read each day.
+     */
+    public function hourByDay(array $params): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('hour_by_day'));
+        $options = HourByDayAnswer::options($params);
+        foreach (HourByDayAnswer::PARAMS as $own) {
+            unset($params[$own]);
+        }
+
+        $timezone = $this->accountTimezone();
+
+        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        $ledger = $this->ledger($params, $timezone);
+        $sum = self::summed($ledger);
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+
+        $local = LocalTime::datetimeSql('de.click_time', $timezone);
+        // WEEKDAY() is 0 for Monday; one row of hours when the days go together.
+        $day = $options['same_every_day'] ? '0' : "WEEKDAY($local)";
+        $sql = "SELECT
+                $day as day_of_week,
+                HOUR($local) as hour_of_day,
+                " . self::metricsSelect($sum) . "
+            FROM 202_dataengine de
+            {$ledger?->join}
+            WHERE " . implode(' AND ', $where) . "
+            GROUP BY day_of_week, hour_of_day";
+
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Hour-by-day query failed');
+        $read = $this->fetchAll($stmt, 'Hour-by-day query failed');
+
+        $days = $options['same_every_day'] ? 1 : 7;
+        $cells = [];
+        for ($d = 0; $d < $days; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $cells[$d][$h] = self::typedMetrics([]);
+            }
+        }
+        foreach ($read as $row) {
+            $d = (int) ($row['day_of_week'] ?? -1);
+            $h = (int) ($row['hour_of_day'] ?? -1);
+            if ($d < 0 || $d >= $days || $h < 0 || $h > 23) {
+                throw new DatabaseException("Hour-by-day query answered day {$d}, hour {$h}");
+            }
+            $cells[$d][$h] = self::typedMetrics($row);
+        }
+
+        return HourByDayAnswer::answer($cells, $options)
+            + ['timezone' => $timezone]
+            + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**

@@ -1,0 +1,236 @@
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// hourByDayServer advertises the hour-by-day report (or not) and answers
+// every other request with respond, recording each request.
+func hourByDayServer(t *testing.T, advertise bool, respond func(path string, q url.Values) (int, string)) func() []recordedRequest {
+	t.Helper()
+	var mu sync.Mutex
+	var got []recordedRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/capabilities"):
+			features := `"staged_writes":true`
+			if advertise {
+				features += `,"report_hour_by_day":true`
+			}
+			_, _ = w.Write([]byte(`{"data":{"features":{` + features + `}}}`))
+			return
+		case strings.HasSuffix(r.URL.Path, "/versions"):
+			_, _ = w.Write([]byte(`{"data":{"current":"v3","supported":["v3"]}}`))
+			return
+		}
+		mu.Lock()
+		got = append(got, recordedRequest{path: strings.TrimPrefix(r.URL.Path, "/api/v3/"), query: r.URL.Query()})
+		mu.Unlock()
+		status, body := respond(r.URL.Path, r.URL.Query())
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	return func() []recordedRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]recordedRequest(nil), got...)
+	}
+}
+
+// hourByDayBody is an every-day answer: nights 0-5 off, 18-21 raised 50%,
+// 9 lowered 20%, the rest unchanged.
+func hourByDayBody() string {
+	var cells []string
+	for h := 0; h < 24; h++ {
+		off, adj, verdict := "false", "0", "unsure"
+		switch {
+		case h < 6:
+			off, adj, verdict = "true", "null", "losing"
+		case h >= 18 && h <= 21:
+			adj, verdict = "50", "winning"
+		case h == 9:
+			adj = "-20"
+		}
+		cells = append(cells, fmt.Sprintf(`{"day_of_week":null,"day_name":"Every day","hour_of_day":%d,"total_cost":100,"total_leads":%d,"chance_worse":50,"verdict":"%s","bid_adjust":%s,"off":%s}`, h, h, verdict, adj, off))
+	}
+	return `{"data":[` + strings.Join(cells, ",") + `],
+ "metric":"cpa","metric_set":false,"exposure":"cost","same_every_day":true,"max_increase":50,"fitted":true,"not_fitted_reason":null,
+ "target":20.5,"target_set":false,"average":20.5,
+ "summary":{"losing_hours":6,"losing_exposure":600,"lost":512.25,"winning_hours":4,"thin_hours":0,"hours_off":6,"exposure_off":600},
+ "prior_strength":{"cells":10,"hours":20,"days":30},
+ "schedule":[],
+ "paste":{"google_ads":"Day\tFrom\tTo\tBid adjustment\nMonday\t6:00 AM\t12:00 AM\t0%\n","microsoft_ads":"Target\tFrom Hour\tFrom Minute\tTo Hour\tTo Minute\tBid Adjustment\nEvery day\t6\t0\t24\t0\t0","meta_tiktok":"Every day: 6:00 AM to 12:00 AM"},
+ "timezone":"America/Chicago","currency":"USD"}`
+}
+
+func hourByDayAnswers(status int, body string) func(string, url.Values) (int, string) {
+	return func(string, url.Values) (int, string) { return status, body }
+}
+
+// Every flag reaches the query as the server names it, and --json passes the
+// answer on as the server sent it.
+func TestReportHourByDaySendsItsFlagsAndPassesTheAnswerOn(t *testing.T) {
+	requests := hourByDayServer(t, true, hourByDayAnswers(200, hourByDayBody()))
+	stdout, stderr, err := executeCommand("report", "hour-by-day", "--metric", "ROAS", "--target", "2.5", "--max-increase", "30",
+		"--same-every-day", "--aff-campaign-id", "7", "--period", "last30", "--json")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	reqs := requests()
+	if len(reqs) != 1 || reqs[0].path != "reports/hour-by-day" {
+		t.Fatalf("want one GET reports/hour-by-day, got %v", reqs)
+	}
+	want := map[string]string{"metric": "roas", "target": "2.5", "max_increase": "30", "same_every_day": "1",
+		"aff_campaign_id": "7", "period": "last30"}
+	for k, v := range want {
+		if reqs[0].query.Get(k) != v {
+			t.Errorf("query %s = %q, want %q (%v)", k, reqs[0].query.Get(k), v, reqs[0].query)
+		}
+	}
+	var answer map[string]interface{}
+	if err := json.Unmarshal([]byte(stdout), &answer); err != nil {
+		t.Fatalf("--json prints the answer: %v\n%s", err, stdout)
+	}
+	if answer["paste"] == nil || answer["summary"] == nil || stderr != "" {
+		t.Errorf("--json keeps the whole answer and stderr empty; stderr %q", stderr)
+	}
+}
+
+// The table is the bid adjustment per day and hour, and one note sums it up.
+func TestReportHourByDayTableIsTheBidGrid(t *testing.T) {
+	requests := hourByDayServer(t, true, hourByDayAnswers(200, hourByDayBody()))
+	stdout, stderr, err := executeCommand("report", "hour-by-day", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	if q := requests()[0].query; q.Has("metric") || q.Has("target") || q.Has("same_every_day") || q.Has("max_increase") {
+		t.Errorf("flags not given are not sent: %v", q)
+	}
+	lines := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("a header, a rule and one row for every day, got:\n%s", stdout)
+	}
+	header := strings.Fields(lines[0])
+	if len(header) != 25 || header[0] != "day" || header[1] != "0" || header[24] != "23" {
+		t.Errorf("columns are the day then the hours 0 to 23: %q", header)
+	}
+	row := strings.Fields(lines[2])
+	// "Every day" is two words; the hours left unchanged are blank, so the
+	// row reads: Every day, six offs, -20, four +50s.
+	wantRow := []string{"Every", "day", "off", "off", "off", "off", "off", "off", "-20", "+50", "+50", "+50", "+50"}
+	if strings.Join(row, " ") != strings.Join(wantRow, " ") {
+		t.Errorf("row = %q, want %q", row, wantRow)
+	}
+	if i, j := strings.Index(lines[2], "-20"), strings.Index(lines[2], "+50"); i < 0 || j < i {
+		t.Errorf("-20 (hour 9) comes before the +50s (18-21): %q", lines[2])
+	}
+	for _, want := range []string{
+		"Judged on cpa against the average, $20.50 (average $20.50), in America/Chicago.",
+		"6 hour(s) 80% sure or more to miss it ($600.00 spent, $512.25 over target); 6 to switch off ($600.00 spent in them); 4 beating it; 0 thin.",
+		"--paste google, microsoft or meta",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr)
+		}
+	}
+}
+
+// --paste prints one platform's schedule and nothing else, even under --json.
+func TestReportHourByDayPastePrintsOneSchedule(t *testing.T) {
+	hourByDayServer(t, true, hourByDayAnswers(200, hourByDayBody()))
+	for flag, want := range map[string]string{
+		"google":    "Day\tFrom\tTo\tBid adjustment\nMonday\t6:00 AM\t12:00 AM\t0%\n",
+		"Microsoft": "Target\tFrom Hour\tFrom Minute\tTo Hour\tTo Minute\tBid Adjustment\nEvery day\t6\t0\t24\t0\t0\n",
+		"meta":      "Every day: 6:00 AM to 12:00 AM\n",
+	} {
+		stdout, stderr, err := executeCommand("report", "hour-by-day", "--paste", flag, "--json")
+		if err != nil {
+			t.Fatalf("--paste %s: %v (stderr %q)", flag, err, stderr)
+		}
+		if stdout != want || stderr != "" {
+			t.Errorf("--paste %s printed %q (stderr %q), want %q", flag, stdout, stderr, want)
+		}
+	}
+}
+
+// A window with nothing to judge says why, on stdout, and is not a failure.
+func TestReportHourByDaySaysWhyItCannotJudge(t *testing.T) {
+	var cells []string
+	for h := 0; h < 24; h++ {
+		cells = append(cells, fmt.Sprintf(`{"day_of_week":null,"day_name":"Every day","hour_of_day":%d,"verdict":null,"bid_adjust":null,"off":null}`, h))
+	}
+	body := `{"data":[` + strings.Join(cells, ",") + `],"metric":"cpa","fitted":false,"not_fitted_reason":"no conversions in this window",` +
+		`"summary":null,"paste":null,"target":null,"average":null}`
+	hourByDayServer(t, true, hourByDayAnswers(200, body))
+	stdout, _, err := executeCommand("report", "hour-by-day", "--table", "--same-every-day")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != "Nothing to judge in this window: no conversions in this window.\n" {
+		t.Errorf("stdout = %q", stdout)
+	}
+}
+
+// What the server would refuse is refused before any request, naming the
+// flag, with what to do instead.
+func TestReportHourByDayRefusesBeforeAsking(t *testing.T) {
+	requests := hourByDayServer(t, true, hourByDayAnswers(200, hourByDayBody()))
+	for _, c := range []struct {
+		args []string
+		msg  string
+		hint string
+	}{
+		{[]string{"--target", "25"}, "--target needs --metric", "--metric cpa, roas, conv_rate or epc"},
+		{[]string{"--metric", "cpa", "--target", "$25"}, `invalid --target "$25"`, "no currency"},
+		{[]string{"--metric", "cpa", "--target", "0"}, `invalid --target "0"`, "--metric cpa --target 25"},
+		{[]string{"--max-increase", "1000"}, `invalid --max-increase "1000"`, "default 50"},
+		{[]string{"--max-increase", "-5"}, `invalid --max-increase "-5"`, "default 50"},
+		{[]string{"--metric", "cpc"}, "cpc", ""},
+		{[]string{"--paste", "bing"}, "bing", ""},
+	} {
+		_, _, err := executeCommand(append([]string{"report", "hour-by-day"}, c.args...)...)
+		if err == nil {
+			t.Errorf("%q: want a refusal", c.args)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.msg) {
+			t.Errorf("%q: error %q lacks %q", c.args, err.Error(), c.msg)
+		}
+		if exitCodeForError(err) != ExitValidation {
+			t.Errorf("%q: exit %d, want %d", c.args, exitCodeForError(err), ExitValidation)
+		}
+		if c.hint != "" && !strings.Contains(hintFor(err), c.hint) {
+			t.Errorf("%q: hint %q lacks %q", c.args, hintFor(err), c.hint)
+		}
+	}
+	if n := len(requests()); n != 0 {
+		t.Errorf("nothing refused reaches the server, got %d requests", n)
+	}
+}
+
+// A server without the report gets a hint naming the upgrade and the reports
+// it does have; one that has it gets its own 404 unhinted.
+func TestReportHourByDayOnAServerWithoutIt(t *testing.T) {
+	hourByDayServer(t, false, hourByDayAnswers(404, `{"error":true,"message":"Not found","status":404}`))
+	_, _, err := executeCommand("report", "hour-by-day")
+	if err == nil || !strings.Contains(hintFor(err), "upgrade Prosper202 to 1.9.81") || !strings.Contains(hintFor(err), "report daypart") {
+		t.Errorf("want the upgrade hint, got %v / %q", err, hintFor(err))
+	}
+
+	hourByDayServer(t, true, hourByDayAnswers(404, `{"error":true,"message":"Campaign not found","status":404}`))
+	_, _, err = executeCommand("report", "hour-by-day", "--aff-campaign-id", "9")
+	if err == nil || strings.Contains(hintFor(err), "upgrade Prosper202") {
+		t.Errorf("a server with the report keeps its own 404: %v / %q", err, hintFor(err))
+	}
+}

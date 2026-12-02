@@ -205,6 +205,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/hour-by-day: each weekday hour's odds
+                    // against a target (door 12's model), bid adjustments,
+                    // hours to switch off, and the schedule as text for
+                    // Google Ads, Microsoft Advertising, Meta and TikTok.
+                    'report_hour_by_day' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

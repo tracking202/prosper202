@@ -1,0 +1,192 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Api\V3\Support;
+
+use Api\V3\Exception\ValidationException;
+use Prosper202\Report\Daypart\HourByDayMetric;
+use Prosper202\Report\Daypart\HourByDayModel;
+use Prosper202\Report\Daypart\HourByDaySchedule;
+
+/**
+ * GET /reports/hour-by-day's own parameters and its answer, around the
+ * cells ReportsController::hourByDay() reads: each cell's figures as every
+ * report serves them, then door 12's verdict on it.
+ */
+final class HourByDayAnswer
+{
+    public const array PARAMS = ['metric', 'target', 'max_increase', 'same_every_day'];
+    private const array SHORT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array{metric: ?HourByDayMetric, target: ?float, cap: float, same_every_day: bool}
+     */
+    public static function options(array $params): array
+    {
+        $metric = null;
+        if (array_key_exists('metric', $params) && $params['metric'] !== '' && $params['metric'] !== null) {
+            $metric = is_string($params['metric']) ? HourByDayMetric::tryFrom($params['metric']) : null;
+            if ($metric === null) {
+                throw new ValidationException('Invalid metric', ['metric' => 'One of ' . implode(', ', HourByDayMetric::names())]);
+            }
+        }
+        $target = null;
+        if (array_key_exists('target', $params) && $params['target'] !== '' && $params['target'] !== null) {
+            $value = $params['target'];
+            $text = is_string($value) ? trim($value) : (is_int($value) || is_float($value) ? (string) $value : '');
+            if (preg_match('/^[0-9]{1,12}(\.[0-9]{1,6})?$/D', $text) !== 1 || (float) $text <= 0.0) {
+                throw new ValidationException('Invalid target', ['target' => 'A number above 0, like 25 or 1.5, in the metric\'s unit']);
+            }
+            if ($metric === null) {
+                // A bare 25 is a cost per conversion, a 25% conversion rate
+                // or a 25x ROAS: the metric says which.
+                throw new ValidationException('target needs a metric', ['target' => 'Name the metric it is in too (metric '
+                    . implode(', ', HourByDayMetric::names()) . '): cpa is money per conversion, conv_rate a percent, roas a multiple, epc money per click']);
+            }
+            $target = (float) $text;
+        }
+        $cap = QueryInt::param($params, 'max_increase', (int) (HourByDayModel::DEFAULT_CAP * 100), 0, 900, 'the largest bid increase, in percent') / 100;
+
+        return [
+            'metric' => $metric,
+            'target' => $target,
+            'cap' => $cap,
+            'same_every_day' => RequestFlag::param($params, 'same_every_day', false),
+        ];
+    }
+
+    /**
+     * @param array<int, array<int, array<string, int|float>>> $cells the
+     *   report's metric columns by day (0 Monday, or 0 alone for every day)
+     *   and hour
+     * @param array{metric: ?HourByDayMetric, target: ?float, cap: float, same_every_day: bool} $options
+     * @return array<string, mixed>
+     */
+    public static function answer(array $cells, array $options): array
+    {
+        $metric = $options['metric'];
+        $metricSet = $metric !== null;
+        if ($metric === null) {
+            $cost = 0.0;
+            foreach ($cells as $row) {
+                foreach ($row as $cell) {
+                    $cost += (float) $cell['total_cost'];
+                }
+            }
+            $metric = $cost > 0 ? HourByDayMetric::Cpa : HourByDayMetric::ConvRate;
+        }
+        $field = $metric->exposureField();
+        $rows = [];
+        foreach ($cells as $d => $row) {
+            foreach ($row as $h => $cell) {
+                $rows[$d][$h] = ['x' => (float) $cell[$field], 'c' => (float) $cell['total_leads'], 'v' => (float) $cell['total_income']];
+            }
+        }
+        $fit = HourByDayModel::fit(array_values(array_map('array_values', $rows)), $metric, $options['target'], $options['cap']);
+        $fitted = $fit['fitted'] === true;
+        $every = count($cells) === 1;
+
+        $data = [];
+        foreach ($cells as $d => $row) {
+            foreach ($row as $h => $cell) {
+                $data[] = [
+                    'day_of_week' => $every ? null : $d,
+                    'day_name' => $every ? 'Every day' : self::SHORT_DAYS[$d],
+                    'hour_of_day' => $h,
+                ] + $cell + ($fitted ? self::verdict($fit['grid'][$d][$h], $metric) : self::noVerdict());
+            }
+        }
+
+        $schedule = null;
+        $paste = null;
+        if ($fitted) {
+            $schedule = [];
+            foreach ($fit['schedule'] as $d => $blocks) {
+                $schedule[] = [
+                    'day_of_week' => $every ? null : $d,
+                    'day_name' => HourByDaySchedule::dayName(count($fit['schedule']), $d),
+                    'blocks' => array_map(static fn (array $b): array => [
+                        'from_hour' => $b['from'],
+                        'to_hour' => $b['to'],
+                        'off' => $b['off'],
+                        'bid_adjust' => $b['off'] ? null : (int) HourByDayModel::jsRound((float) $b['adj'] * 100),
+                    ], $blocks),
+                ];
+            }
+            $paste = [
+                'google_ads' => HourByDaySchedule::googleAds($fit['schedule']),
+                'microsoft_ads' => HourByDaySchedule::microsoftAds($fit['schedule']),
+                'meta_tiktok' => HourByDaySchedule::onHours($fit['schedule']),
+            ];
+        }
+
+        return [
+            'data' => $data,
+            'metric' => $metric->value,
+            'metric_set' => $metricSet,
+            'exposure' => $metric->exposureName(),
+            'same_every_day' => $every,
+            'max_increase' => (int) round($options['cap'] * 100),
+            'fitted' => $fitted,
+            'not_fitted_reason' => $fitted ? null : $fit['reason'],
+            'target' => $fitted ? self::figure($fit['target']) : $options['target'],
+            'target_set' => $options['target'] !== null,
+            'average' => $fitted ? self::figure($fit['average']) : null,
+            'summary' => $fitted ? [
+                'losing_hours' => $fit['losing_cells'],
+                'losing_exposure' => self::figure($fit['losing_exposure']),
+                'lost' => $fit['losing_lost'] === null ? null : self::figure($fit['losing_lost']),
+                'winning_hours' => $fit['winning_cells'],
+                'thin_hours' => $fit['thin_cells'],
+                'hours_off' => $fit['hours_off'],
+                'exposure_off' => self::figure($fit['exposure_off']),
+            ] : null,
+            'prior_strength' => $fitted ? array_map([self::class, 'figure'], $fit['prior_strength']) : null,
+            'schedule' => $schedule,
+            'paste' => $paste,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function verdict(array $g, HourByDayMetric $metric): array
+    {
+        $verdict = match (true) {
+            !($g['x'] > 0) => 'no_traffic',
+            $g['p_lose'] >= 0.8 => 'losing',
+            $g['p_lose'] <= 0.2 => 'winning',
+            default => 'unsure',
+        };
+
+        return [
+            'raw' => $g['raw'] === null ? null : self::figure($g['raw']),
+            'estimate' => self::figure($g['est']),
+            'estimate_low' => self::figure($g['est_lo']),
+            'estimate_high' => self::figure($g['est_hi']),
+            'chance_worse' => self::chance($g['p_lose']),
+            'chance_better' => self::chance($g['p_win']),
+            'verdict' => $verdict,
+            'lost' => $g['lost'] === null ? null : self::figure($g['lost']),
+            'bid_adjust' => $g['off'] ? null : (int) HourByDayModel::jsRound((float) $g['adj'] * 100),
+            'off' => $g['off'],
+        ];
+    }
+
+    /** @return array<string, null> */
+    private static function noVerdict(): array
+    {
+        return array_fill_keys(['raw', 'estimate', 'estimate_low', 'estimate_high', 'chance_worse', 'chance_better', 'verdict', 'lost', 'bid_adjust', 'off'], null);
+    }
+
+    /** A chance in percent, 1 to 99: the model is never certain. */
+    private static function chance(float $p): int
+    {
+        return max(1, min(99, (int) round($p * 100)));
+    }
+
+    private static function figure(float $x): float
+    {
+        return round($x, 4);
+    }
+}

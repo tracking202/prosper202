@@ -4854,6 +4854,293 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/hour-by-day:
+    get:
+      tags: [Reports]
+      summary: Hour by day, judged
+      description: >-
+        Every hour of every weekday (7 x 24 cells, or 24 with
+        `same_every_day`) in the account's timezone, a sale counted in the
+        hour of its click, each judged against a target on the install's
+        own conversions and revenue. A cell carries every report metric and
+        the model's estimate of its figure (an empirical Bayes gamma-Poisson
+        rate: a thin hour leans on its hour and day pattern until its own
+        traffic says otherwise), the likely range, the chance it misses the
+        target (`chance_worse`) or beats it (`chance_better`), a `verdict`,
+        and the bid adjustment to make. Bids go up only where an hour is 8 in
+        10 likely to beat the account's average, by at most `max_increase`
+        percent; an hour is switched off (`off`) at 90% sure and twice as bad
+        as the target; each day keeps at most six running blocks, the most
+        Google Ads takes. `schedule` gives those blocks and `paste` the text
+        for Google Ads, Microsoft Advertising, and the hours to run on Meta
+        and TikTok. Nothing is changed on any platform. A window the model
+        cannot judge (no cost for a cost metric, no conversions, no revenue
+        for a value metric) answers every cell's figures with the verdict
+        fields null, `fitted: false` and `not_fitted_reason`. Needs
+        access_to_campaign_data; servers that serve it say
+        `features.report_hour_by_day` in /capabilities (1.9.81 and later).
+      operationId: reportHourByDay
+      parameters:
+        - name: metric
+          in: query
+          description: >-
+            What each hour is judged on: `cpa` (cost per conversion), `roas`
+            (revenue per unit of cost), `conv_rate` (conversions per
+            click-through, in percent) or `epc` (revenue per click). Default
+            `cpa` when the window has cost, else `conv_rate`.
+          schema:
+            type: string
+            enum: [cpa, roas, conv_rate, epc]
+        - name: target
+          in: query
+          description: >-
+            The target, in the metric's unit (money per conversion, a
+            multiple, a percent, or money per click): a number above 0 with
+            up to 6 decimals. Needs `metric`. Default the account's average.
+          schema:
+            type: string
+            pattern: '^[0-9]{1,12}(\.[0-9]{1,6})?$'
+        - name: max_increase
+          in: query
+          description: The largest bid increase an hour may get, in percent; 0 only lowers bids
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 900
+            default: 50
+        - name: same_every_day
+          in: query
+          description: Read the hours across the week together, one row for every day (for a thin account)
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: Each hour of each day, judged
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, metric, metric_set, exposure, same_every_day, max_increase, fitted, not_fitted_reason, target, target_set, average, summary, prior_strength, schedule, paste, timezone]
+                properties:
+                  data:
+                    type: array
+                    description: Monday 0:00 first, then each hour, then each day (24 cells with same_every_day)
+                    items:
+                      type: object
+                      properties:
+                        day_of_week:
+                          type: integer
+                          nullable: true
+                          minimum: 0
+                          maximum: 6
+                          description: 0 Monday to 6 Sunday; null with same_every_day
+                        day_name:
+                          type: string
+                          description: Mon to Sun, or Every day
+                        hour_of_day:
+                          type: integer
+                          minimum: 0
+                          maximum: 23
+                        total_clicks:
+                          type: integer
+                        total_click_throughs:
+                          type: integer
+                        total_leads:
+                          type: integer
+                        total_income:
+                          type: number
+                        total_cost:
+                          type: number
+                        total_net:
+                          type: number
+                        epc:
+                          type: number
+                        avg_cpc:
+                          type: number
+                        conv_rate:
+                          type: number
+                        roi:
+                          type: number
+                        cpa:
+                          type: number
+                        raw:
+                          type: number
+                          nullable: true
+                          description: The hour's own figure in the metric's unit; null when it has none (no conversions for cpa, no exposure)
+                        estimate:
+                          type: number
+                          nullable: true
+                          description: The model's figure for the hour, its own pulled toward its hour and day pattern
+                        estimate_low:
+                          type: number
+                          nullable: true
+                          description: The low end of the likely range, in the metric's unit (10% and 90% bounds)
+                        estimate_high:
+                          type: number
+                          nullable: true
+                          description: The high end of the likely range
+                        chance_worse:
+                          type: integer
+                          nullable: true
+                          minimum: 1
+                          maximum: 99
+                          description: Percent chance the hour's true figure misses the target
+                        chance_better:
+                          type: integer
+                          nullable: true
+                          minimum: 1
+                          maximum: 99
+                          description: Percent chance it beats the account's average
+                        verdict:
+                          type: string
+                          nullable: true
+                          enum: [losing, winning, unsure, no_traffic, null]
+                          description: losing at chance_worse 80 or more, winning at 20 or less
+                        lost:
+                          type: number
+                          nullable: true
+                          description: For cpa and roas, the cost beyond what the hour's sales were worth at the target (negative when under); null for conv_rate and epc
+                        bid_adjust:
+                          type: integer
+                          nullable: true
+                          description: The bid adjustment in percent, the hour's block's; null when the hour is off
+                        "off":
+                          type: boolean
+                          nullable: true
+                          description: Switch the hour off
+                  metric:
+                    type: string
+                    enum: [cpa, roas, conv_rate, epc]
+                  metric_set:
+                    type: boolean
+                    description: False when the metric is the default
+                  exposure:
+                    type: string
+                    enum: [cost, clicks, click_throughs]
+                  same_every_day:
+                    type: boolean
+                  max_increase:
+                    type: integer
+                  fitted:
+                    type: boolean
+                  not_fitted_reason:
+                    type: string
+                    nullable: true
+                  target:
+                    type: number
+                    nullable: true
+                    description: The target judged against, in the metric's unit (the average when none was given)
+                  target_set:
+                    type: boolean
+                  average:
+                    type: number
+                    nullable: true
+                  summary:
+                    type: object
+                    nullable: true
+                    properties:
+                      losing_hours:
+                        type: integer
+                      losing_exposure:
+                        type: number
+                        description: The cost (or clicks) of the losing hours
+                      lost:
+                        type: number
+                        nullable: true
+                        description: Their cost beyond the target; null for conv_rate and epc
+                      winning_hours:
+                        type: integer
+                      thin_hours:
+                        type: integer
+                        description: Hours with fewer than 3 conversions
+                      hours_off:
+                        type: integer
+                      exposure_off:
+                        type: number
+                  prior_strength:
+                    type: object
+                    nullable: true
+                    description: How many conversions' weight the cell, hour and day patterns carry (2 to 200)
+                    properties:
+                      cells:
+                        type: number
+                      hours:
+                        type: number
+                      days:
+                        type: number
+                  schedule:
+                    type: array
+                    nullable: true
+                    items:
+                      type: object
+                      properties:
+                        day_of_week:
+                          type: integer
+                          nullable: true
+                        day_name:
+                          type: string
+                        blocks:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              from_hour:
+                                type: integer
+                              to_hour:
+                                type: integer
+                                description: Exclusive; 24 is midnight
+                              "off":
+                                type: boolean
+                              bid_adjust:
+                                type: integer
+                                nullable: true
+                  paste:
+                    type: object
+                    nullable: true
+                    properties:
+                      google_ads:
+                        type: string
+                        description: Tab-separated Day, From, To, Bid adjustment rows; hours left out do not run
+                      microsoft_ads:
+                        type: string
+                        description: Tab-separated Target (the day), From Hour, From Minute, To Hour, To Minute, Bid Adjustment rows
+                      meta_tiktok:
+                        type: string
+                        description: The hours to run, a line per day
+                  timezone:
+                    type: string
+                  currency:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]

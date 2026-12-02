@@ -204,6 +204,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Hour by Day: each hour of each weekday judged against a target, with bids and schedules to paste.
+	{Name: "report_hour_by_day", Command: []string{"report", "hour-by-day"}, Title: "Hour-by-day results, bids and ad schedules", Kind: mcpRead, Omit: append([]string{"paste"}, rareFilters...),
+		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off); paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",
+		Words: []string{"hour by day", "dayparting", "ad schedule", "bid adjustments by hour", "best hours to run ads", "hours to switch off", "weekday and hour", "google ads schedule", "microsoft ads schedule", "meta dayparting", "tiktok dayparting"}},
 }
 
 func pixelAccountArg() mcpArg {

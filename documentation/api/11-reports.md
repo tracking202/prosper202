@@ -11,6 +11,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/timeseries` | Performance over time |
 | `GET` | `/reports/daypart` | Performance by hour of day |
 | `GET` | `/reports/weekpart` | Performance by day of week |
+| `GET` | `/reports/hour-by-day` | Every hour of every weekday judged against a target, with bid adjustments, hours to switch off and schedules to paste (see [Hour by day](#hour-by-day)) |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
@@ -148,6 +149,60 @@ Hours and weekdays are the account's (`timezone` in the response). The Day Parti
 | `sort_dir` | string | `ASC` | Sort direction (`ASC` or `DESC`; anything else is a `422`) |
 
 **Sort options:** `hour_of_day` (or `day_of_week`), `total_clicks`, `total_click_throughs`, `total_leads`, `total_income`, `total_cost`, `total_net`, `epc`, `avg_cpc`, `conv_rate`, `roi`, `cpa`.
+
+## Hour by day
+
+`GET /reports/hour-by-day` is Analyze › Hour by Day: the 168 hours of the
+week (or 24 with `same_every_day=1`) in the account's timezone, a sale
+counted in the hour of its click, each judged against a target on the
+install's own conversions and revenue. It takes the window and filters
+above and these:
+
+| Parameter | Type | Default | Description |
+| --------- | ---- | ------- | ----------- |
+| `metric` | string | `cpa` with cost, else `conv_rate` | What an hour is judged on: `cpa` (cost per conversion), `roas` (revenue per unit of cost), `conv_rate` (conversions per click-through, percent) or `epc` (revenue per click) |
+| `target` | number | the account's average | In the metric's unit; needs `metric`, since 25 is a cost, a percent or a multiple depending on it |
+| `max_increase` | integer | `50` | The largest bid increase, in percent, 0 to 900 |
+| `same_every_day` | boolean | `false` | Read the hours across the week together (for a thin account) |
+
+```json
+{
+  "data": [
+    {"day_of_week": 0, "day_name": "Mon", "hour_of_day": 3, "total_cost": 41.2, "total_leads": 0, "...": "...",
+     "raw": null, "estimate": 58.9, "estimate_low": 39.1, "estimate_high": 91.4,
+     "chance_worse": 96, "chance_better": 1, "verdict": "losing", "lost": 33.7, "bid_adjust": null, "off": true}
+  ],
+  "metric": "cpa", "target": 22.4, "target_set": false, "average": 22.4, "fitted": true,
+  "summary": {"losing_hours": 31, "losing_exposure": 912.5, "lost": 402.1, "winning_hours": 18, "thin_hours": 40, "hours_off": 24, "exposure_off": 610.2},
+  "schedule": [{"day_of_week": 0, "day_name": "Monday", "blocks": [{"from_hour": 0, "to_hour": 6, "off": true, "bid_adjust": null}, "..."]}],
+  "paste": {"google_ads": "Day\tFrom\tTo\tBid adjustment\n...", "microsoft_ads": "...", "meta_tiktok": "..."},
+  "timezone": "America/New_York"
+}
+```
+
+Each hour's rate is an empirical Bayes gamma-Poisson estimate: its own
+conversions and exposure (cost, clicks or click-throughs) pulled toward what
+its hour of the day and its day of the week do, as far as its traffic is
+thin. `chance_worse` is the chance, in percent, that its true figure misses
+the target, `chance_better` that it beats the average; `verdict` is `losing`
+at 80 or more, `winning` at 20 or less, `unsure` between, and `no_traffic`
+for an hour with no exposure. `bid_adjust` is in percent, rounded to 5: a
+bid goes up only where the hour is 8 in 10 likely to beat the average, and
+by at most `max_increase`; changes under 10% are left at 0. `off` switches
+an hour off at 90% sure and twice as bad as the target. Each day is then
+merged into at most six running blocks, the most Google Ads takes, so an
+hour carries its block's setting. `lost` is the cost beyond what the hour's
+sales were worth at the target, for `cpa` and `roas` only.
+
+`paste` holds the schedule as text: Google Ads' ad schedule rows (hours
+left out do not run), Microsoft Advertising's bulk rows, and the hours to
+run for Meta and TikTok, which take no bid adjustments. Nothing is changed
+on any platform. A window that cannot be judged (no cost for `cpa` or
+`roas`, no conversions, no revenue for `roas` or `epc`) answers every hour's
+figures with the judging fields null, `fitted: false` and a
+`not_fitted_reason`. The route needs `access_to_campaign_data`; servers that
+serve it list `features.report_hour_by_day` in `/capabilities` (1.9.81 and
+later).
 
 ## Group Overview
 
