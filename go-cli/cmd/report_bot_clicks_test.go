@@ -45,6 +45,9 @@ func botClicksServer(t *testing.T, advertise bool, status int, body string) func
 	}
 }
 
+// botClicksBody is narrowed to a traffic source (all_traffic_sources false); botClicksAllSources is the same answer
+// for every traffic source, as the server sends it with no --ppc-account-id or --ppc-network-id.
+//
 // botClicksBody has two flagged addresses (one masked), one flagged
 // placement, and the 3 most costly of 3 addresses listed.
 const botClicksBody = `{
@@ -61,7 +64,7 @@ const botClicksBody = `{
  "not_checked":["Landing page activity: no clicks in this window went through a landing page."],
  "exclusions":{"platform":"google","ip_list_total":2,"placements_total":1,"wildcards":[],"ips":["203.0.113.7","2001:db8::9"],"ip_max":500,"over_limit":false,
   "ip_note":"","placements":["games.example"],"placement_note":""},
- "request":{"platform":"google","platform_name":"Google Ads","where":"Google Ads support","what":"an invalid click investigation",
+ "request":{"platform":"google","platform_name":"Google Ads","where":"Google Ads support","what":"an invalid click investigation","all_traffic_sources":false,
   "text":"Subject: Invalid click investigation request\n\nHello,\n[your name]"},
  "window":{"first_click_day":"2026-06-01","last_click_day":"2026-06-07"},
  "targets":[],"cpc":null,"place_by":"referer","limit":2,"truncated":true,
@@ -263,5 +266,94 @@ func TestReportBotClicksRefusesAnAnswerItCannotRead(t *testing.T) {
 	_, _, err := executeCommand("report", "bot-clicks", "--table")
 	if err == nil || exitCodeForError(err) != ExitServer || !strings.Contains(err.Error(), "could not be read") {
 		t.Errorf("want a server failure, got %v", err)
+	}
+}
+
+func botClicksAllSources(t *testing.T) string {
+	t.Helper()
+	body := strings.Replace(botClicksBody, `"all_traffic_sources":false`, `"all_traffic_sources":true`, 1)
+	if body == botClicksBody {
+		t.Fatal("the fixture did not change")
+	}
+	return body
+}
+
+const botClicksAllSourcesNotice = "These figures cover every traffic source you track, not only Google Ads. Pick its traffic source account with --ppc-account-id"
+
+// An answer not narrowed to a traffic source says so in the note, as the page and the request text do; one narrowed
+// to a traffic source account does not.
+func TestReportBotClicksSaysWhenTheFiguresCoverEveryTrafficSource(t *testing.T) {
+	botClicksServer(t, true, 200, botClicksAllSources(t))
+	_, stderr, err := executeCommand("report", "bot-clicks", "--table")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr, botClicksAllSourcesNotice) || !strings.Contains(stderr, "To exclude on Google Ads: 2 address entries") {
+		t.Errorf("the note lacks the every-traffic-source notice:\n%s", stderr)
+	}
+
+	requests := botClicksServer(t, true, 200, botClicksBody)
+	_, stderr, err = executeCommand("report", "bot-clicks", "--table", "--ppc-account-id", "12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := requests()[0].query; q.Get("ppc_account_id") != "12" {
+		t.Errorf("--ppc-account-id reaches the server: %v", q)
+	}
+	if strings.Contains(stderr, "every traffic source") || !strings.Contains(stderr, "To exclude on Google Ads") {
+		t.Errorf("a narrowed answer carries no notice:\n%s", stderr)
+	}
+
+	// A server that does not say reads as every traffic source: nothing shows the figures are one platform's.
+	body := strings.Replace(botClicksBody, `"all_traffic_sources":false,`, ``, 1)
+	if body == botClicksBody {
+		t.Fatal("the fixture did not change")
+	}
+	botClicksServer(t, true, 200, body)
+	if _, stderr, err = executeCommand("report", "bot-clicks", "--table"); err != nil || !strings.Contains(stderr, botClicksAllSourcesNotice) {
+		t.Errorf("an answer without all_traffic_sources carries the notice (err %v):\n%s", err, stderr)
+	}
+
+	other := strings.Replace(strings.Replace(botClicksAllSources(t), `"platform":"google","platform_name":"Google Ads"`,
+		`"platform":"other","platform_name":"Another network"`, 1), `"platform":"google"`, `"platform":"other"`, 1)
+	botClicksServer(t, true, 200, other)
+	if _, stderr, err = executeCommand("report", "bot-clicks", "--table"); err != nil || !strings.Contains(stderr, "not only this network.") {
+		t.Errorf("platform other names this network (err %v):\n%s", err, stderr)
+	}
+}
+
+// --print keeps stdout the text alone, to paste, and puts the notice on stderr, under --json too; --json without
+// --print keeps the field in the answer.
+func TestReportBotClicksPrintPutsTheTrafficSourceNoticeOnStderr(t *testing.T) {
+	botClicksServer(t, true, 200, botClicksAllSources(t))
+	for flag, want := range map[string]string{
+		"exclusions":           "203.0.113.7\n2001:db8::9\n",
+		"placement-exclusions": "games.example\n",
+		"request":              "Subject: Invalid click investigation request\n\nHello,\n[your name]\n",
+	} {
+		for _, extra := range [][]string{nil, {"--json"}} {
+			args := append([]string{"report", "bot-clicks", "--print", flag}, extra...)
+			stdout, stderr, err := executeCommand(args...)
+			if err != nil {
+				t.Fatalf("%q: %v (stderr %q)", args, err, stderr)
+			}
+			if stdout != want {
+				t.Errorf("%q: stdout %q, want the bare text %q", args, stdout, want)
+			}
+			if !strings.Contains(stderr, botClicksAllSourcesNotice) {
+				t.Errorf("%q: stderr lacks the notice: %q", args, stderr)
+			}
+		}
+	}
+
+	stdout, _, err := executeCommand("report", "bot-clicks", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Request map[string]interface{} `json:"request"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &answer); err != nil || answer.Request["all_traffic_sources"] != true {
+		t.Errorf("--json keeps request.all_traffic_sources (err %v): %v", err, answer.Request)
 	}
 }

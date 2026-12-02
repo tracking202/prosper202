@@ -87,6 +87,10 @@ var reportBotClicksCmd = &cobra.Command{
 				Hint:    "The server answered something other than a bot click report. Check it with `p202 system health`, or read the answer with --json."}
 		}
 		if print != "" {
+			// stdout stays the text alone, to paste; the notice goes beside it, under --json too.
+			if notice := botClickScopeNotice(answer); notice != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), notice)
+			}
 			return printBotClicks(cmd.OutOrStdout(), answer, print)
 		}
 		rows := answer.Data
@@ -217,9 +221,14 @@ type botClickAnswer struct {
 		Placements  []string `json:"placements"`
 	} `json:"exclusions"`
 	Request *struct {
+		Platform     string `json:"platform"`
 		PlatformName string `json:"platform_name"`
 		Where        string `json:"where"`
 		Text         string `json:"text"`
+		// AllTrafficSources is BotClickAnswer's all_traffic_sources: the clicks were not narrowed to a traffic
+		// source. nil (a server that does not say) reads as true, since the figures cannot be shown to be one
+		// platform's.
+		AllTrafficSources *bool `json:"all_traffic_sources"`
 	} `json:"request"`
 	Currency  string `json:"currency"`
 	Timezone  string `json:"timezone"`
@@ -238,11 +247,28 @@ func botClickMoney(n json.Number, currency string) string {
 	return reasonDollars(f) + " " + currency
 }
 
+// botClickScopeNotice is the page's warning above "On <platform>" when the figures cover every traffic source
+// the account tracks, naming the flag that narrows them; "" when they were narrowed to one.
+func botClickScopeNotice(a botClickAnswer) string {
+	if a.Request.AllTrafficSources != nil && !*a.Request.AllTrafficSources {
+		return ""
+	}
+	name := a.Request.PlatformName
+	if a.Request.Platform == "other" || name == "" {
+		name = "this network"
+	}
+	return fmt.Sprintf("These figures cover every traffic source you track, not only %s. Pick its traffic source account "+
+		"with --ppc-account-id (`p202 ppc-account list`) before you copy the addresses or send the request.", name)
+}
+
 // botClickNote is the line under the table: the likely and suspect clicks and their cost, what was listed, what to
 // exclude, and what was not checked.
 func botClickNote(a botClickAnswer, byPlacement bool) string {
 	s := a.Summary
 	note := fmt.Sprintf("%d of %d clicks are likely bots", s.Likely, s.Clicks)
+	if notice := botClickScopeNotice(a); notice != "" {
+		note = notice + " " + note
+	}
 	if s.CostKnown {
 		note += fmt.Sprintf(" (%s)", botClickMoney(s.LikelyCost, a.Currency))
 	}
