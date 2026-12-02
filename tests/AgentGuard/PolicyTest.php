@@ -1,0 +1,78 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\AgentGuard;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\AgentGuard\Policy;
+use Prosper202\AgentGuard\RouteTool;
+
+/**
+ * The policy an account starts from, how a stored one is filled in, and the
+ * tool each API write is checked as.
+ */
+final class PolicyTest extends TestCase
+{
+    public function testTheStartingPolicyIsAcceptedAndADryRun(): void
+    {
+        $p = Policy::starting('EUR');
+        self::assertSame([], Policy::errors($p));
+        self::assertSame(['dry_run', 'EUR'], [$p['mode'], $p['currency']]);
+        self::assertSame($p, Policy::normalized($p, 'USD'), 'a whole policy is stored as given');
+        foreach (Policy::PAUSE_TOOLS as $tool) {
+            self::assertSame('pause', $p['tools'][$tool]['kind']);
+        }
+        self::assertSame('ask', $p['tools'][Policy::DELETE_TOOL]['action']);
+    }
+
+    public function testAValueIsNeverCoercedAndAnUnknownKeyNeverDropped(): void
+    {
+        $p = Policy::starting('USD');
+        self::assertSame(['policy'], array_keys(Policy::errors([1, 2])));
+        self::assertArrayHasKey('policy.steps.cooldown_hours', Policy::errors(['steps' => ['cooldown_hours' => '24']] + $p));
+        self::assertArrayHasKey('policy.approval.new_spend', Policy::errors(['approval' => ['new_spend' => 1]] + $p));
+        self::assertArrayHasKey('policy.caps.daily_spend', Policy::errors(['caps' => ['daily_spend' => -1]] + $p));
+        self::assertArrayHasKey('policy.audit.0', Policy::errors(['audit' => ['password']] + $p));
+        self::assertArrayHasKey('policy.tools.x.label', Policy::errors(['tools' => ['x' => ['kind' => 'other', 'action' => 'allow', 'label' => 'y']]] + $p));
+        self::assertArrayHasKey('policy.tools.x.scale', Policy::errors(['tools' => ['x' => ['kind' => 'budget', 'action' => 'allow', 'scale' => 0]]] + $p));
+        self::assertArrayHasKey('policy.mode', Policy::errors(array_diff_key($p, ['mode' => true])));
+        self::assertArrayHasKey('policy.limits', Policy::errors(['limits' => []] + $p));
+    }
+
+    public function testAPolicyWithoutAGroupIsStoredWithItsOffValues(): void
+    {
+        $n = Policy::normalized(['mode' => 'enforce', 'tools' => []], 'GBP');
+        self::assertSame(['version' => 1, 'mode' => 'enforce', 'currency' => 'GBP', 'default_action' => 'ask'], array_slice($n, 0, 4));
+        self::assertSame(['budget_increase_over' => 0, 'new_spend' => true], $n['approval']);
+        self::assertSame(['spend_multiple' => 0, 'baseline_hours' => 0], $n['anomaly']);
+        self::assertSame([], Policy::errors($n));
+    }
+
+    public function testEachWriteIsCheckedAsItsTool(): void
+    {
+        $p = Policy::starting('USD');
+        self::assertSame(
+            ['tool' => 'ad_campaign_pause', 'args' => ['connection_id' => 4, 'level' => 'campaigns', 'object_id' => 'cmp 1']],
+            RouteTool::of('POST', '/ad-connections/4/campaigns/cmp%201/pause', 'ad-connections', $p)
+        );
+        self::assertSame('ad_group_activate', RouteTool::of('POST', '/ad-connections/4/ad-groups/g/activate', 'ad-connections', $p)['tool']);
+        self::assertSame('ad_activate', RouteTool::of('POST', '/ad-connections/4/ads/a/activate', 'ad-connections', $p)['tool']);
+        self::assertSame(Policy::TEMPLATE_TOOL, RouteTool::of('POST', '/ad-connections/4/campaigns/c/template', 'ad-connections', $p)['tool']);
+        self::assertSame(Policy::EVENT_SETTINGS_TOOL, RouteTool::of('POST', '/ad-connections/4/ads/a/event-settings', 'ad-connections', $p)['tool']);
+        self::assertSame(Policy::SETUP_TOOL, RouteTool::of('PUT', '/ad-connections/4', 'ad-connections', $p)['tool'], 'a write to the connection itself is setup');
+        self::assertSame(Policy::SETUP_TOOL, RouteTool::of('GET', '/ad-connections/4/campaigns/c/pause', 'ad-connections', $p)['tool']);
+        self::assertSame(Policy::SETUP_TOOL, RouteTool::of('POST', '/ad-connections/0/campaigns/c/pause', 'ad-connections', $p)['tool'], 'no connection 0');
+
+        self::assertSame(['tool' => Policy::DELETE_TOOL, 'args' => ['method' => 'DELETE', 'path' => '/campaigns/9']], RouteTool::of('DELETE', '/campaigns/9', 'campaigns', $p));
+        $p['tools']['campaigns.delete'] = ['kind' => 'delete', 'action' => 'deny'];
+        $p['tools']['rotators.write'] = ['kind' => 'other', 'action' => 'ask'];
+        self::assertSame('campaigns.delete', RouteTool::of('DELETE', '/campaigns/9', 'campaigns', $p)['tool'], 'an area\'s own tool comes first');
+        self::assertSame('rotators.write', RouteTool::of('PATCH', '/rotators/2', 'rotators', $p)['tool']);
+        self::assertSame(Policy::SETUP_TOOL, RouteTool::of('PATCH', '/campaigns/2', 'campaigns', $p)['tool']);
+
+        unset($p['tools'][Policy::SETUP_TOOL], $p['tools'][Policy::DELETE_TOOL], $p['tools']['campaigns.delete']);
+        self::assertSame('campaigns.write', RouteTool::of('POST', '/campaigns', 'campaigns', $p)['tool'], 'unlisted, the area\'s name meets default_action');
+        self::assertSame('campaigns.delete', RouteTool::of('DELETE', '/campaigns/9', 'campaigns', $p)['tool']);
+    }
+}

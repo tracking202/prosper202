@@ -165,6 +165,9 @@ info:
     | `licence` | 402 | The Go CLI needs an active ClickServer licence on this install |
     | `forbidden` | 403 | The user's role does not allow this |
     | `insufficient_scope` | 403 | The key's scope does not allow this (see ScopeRefusal) |
+    | `guard_ask` | 403 | The account's AI agent limits want a person's yes for this write: send it again with `staged=1` to propose it |
+    | `guard_denied` | 403 | The account's AI agent limits refuse this write; `details.reasons` says why |
+    | `guard_dry_run` | 403 | The account's AI agent limits are in their dry run: the write was logged, not run |
     | `not_found` | 404 | No such route, or no such record on this account |
     | `method_not_allowed` | 405 | The route does not take this method |
     | `conflict` | 409 | The record's state refuses the request (`details` says how) |
@@ -270,6 +273,13 @@ tags:
     description: Maxx (the landing page optimizer) sites and experiments, run at Maxx with the install's Prosper202 customer API key (scopes maxx:read / maxx:write; role permission access_to_setup_section). Maxx Starter and up read; Maxx Pro, Scale, Agency and Prosper202 Pro (which includes Maxx Starter) also create, change and publish
   - name: Events
     description: Web events — what a click went on to do, reported by click id and evaluated by its campaign's goals (also `event=` on pixels and postbacks, and `p202.track()` on landing pages)
+  - name: Agent Guard
+    description: >-
+      The account's AI agent limits: spend caps, step limits, approval rules,
+      a kill switch, a spend-spike check and a log of every decision, held to
+      the writes an AI agent sends with a key (read with any key; changed with
+      the role permission access_to_personal_settings, never by a key the
+      limits hold)
 
 paths:
   # ─── System ──────────────────────────────────────────────────────────
@@ -9908,6 +9918,212 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  # ─── AI agent limits ─────────────────────────────────────────────────
+  /agent-guard:
+    get:
+      tags: [Agent Guard]
+      summary: Get the AI agent limits
+      description: >-
+        The account's AI agent limits (Account › AI agent limits): whether
+        they are on, which keys they hold, the policy (spend caps, step
+        limits, approval rules, the kill switch and the spend-spike check),
+        and how the account stands against them now. An account that never
+        saved them answers `saved: false` with the policy it would start
+        from: a dry run with no caps. A request signed in through the app is
+        a person and is never held; a key is held while the limits are on
+        and cover it.
+      operationId: getAgentGuard
+      responses:
+        "200":
+          description: The limits and the account's standing against them
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentGuard"
+    put:
+      tags: [Agent Guard]
+      summary: Save the AI agent limits
+      description: >-
+        Saves the limits whole: `enabled`, `applies_to` and `policy`, each
+        required. Unknown keys are refused, never dropped. Needs the
+        `access_to_personal_settings` permission, as making a key does, and
+        a key the limits hold is refused (403) whatever its scope. A policy
+        without `currency` takes the account's.
+      operationId: updateAgentGuard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentGuardSettings"
+      responses:
+        "200":
+          description: The limits as saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentGuard"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /agent-guard/kill:
+    post:
+      tags: [Agent Guard]
+      summary: Turn the kill switch on
+      description: >-
+        While the kill switch is on, a key the limits hold may only pause;
+        every other guarded write is refused. It stays on until a person
+        resets it. The limits also turn it on themselves, in enforce mode,
+        when the cost per conversion or the return on spend over the last
+        hours passes the policy's line. Body `{}`. Same permission as PUT.
+      operationId: killAgentGuard
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: The limits with the kill switch on
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentGuard"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /agent-guard/reset:
+    post:
+      tags: [Agent Guard]
+      summary: Reset the kill switch
+      description: >-
+        Turns the kill switch off. If the figures still pass the policy's
+        line, the next guarded write in enforce mode turns it on again.
+        Body `{}`. Same permission as PUT.
+      operationId: resetAgentGuard
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: The limits with the kill switch off
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentGuard"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /agent-guard/log:
+    get:
+      tags: [Agent Guard]
+      summary: The limits' decisions, newest first
+      description: >-
+        Every write a held key sent and every check, with what the limits
+        decided, why, and whether it ran. Entries are kept 90 days. Page
+        with `before`: `meta.before` names the id to pass for the next page.
+      operationId: listAgentGuardLog
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+        - name: before
+          in: query
+          description: Entries older than this log entry's id.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Log entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AgentGuardLogEntry"
+                  meta:
+                    type: object
+                    properties:
+                      has_more:
+                        type: boolean
+                      before:
+                        type: integer
+                        nullable: true
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /agent-guard/check:
+    post:
+      tags: [Agent Guard]
+      summary: Ask the limits before a change made elsewhere
+      description: >-
+        What the limits decide for one call an agent is about to make
+        outside Prosper202, such as an ad platform's own budget or bid tool,
+        named as the policy's `tools` list names it. Pass the amounts read
+        from the platform (`budgets`, `bids`, `paused_budgets`, by campaign
+        id, in the policy's currency) so caps and steps are checked against
+        them. Every check is logged; with `will_run`, an allowed call is
+        logged as run and counts toward the change limit and cooldown. A
+        read: a key that may read the limits may ask, a held key included.
+        Prosper202 makes no call to the platform itself.
+      operationId: checkAgentGuard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentGuardCheckInput"
+      responses:
+        "200":
+          description: The decision
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AgentGuardCheck"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
 # ═══════════════════════════════════════════════════════════════════════
 # Components
 # ═══════════════════════════════════════════════════════════════════════
@@ -17420,6 +17636,9 @@ components:
             - sync_pair_busy
             - sync_worker_lost
             - sync_internal
+            - guard_ask
+            - guard_denied
+            - guard_dry_run
 
     ScopeRefusal:
       description: >-
@@ -18518,6 +18737,309 @@ components:
           $ref: "#/components/schemas/Pagination"
 
     # ── Click filter ───────────────────────────────────────────────────
+
+    AgentGuardPolicy:
+      type: object
+      required: [mode, tools]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: Kept with each decision in the log.
+        mode:
+          type: string
+          enum: [dry_run, enforce]
+          description: >-
+            dry_run refuses every guarded write and logs what the limits
+            would decide; enforce runs what they allow.
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          description: The currency of the caps and of the spend held to them.
+        default_action:
+          type: string
+          enum: [allow, ask, deny]
+          description: What a tool the policy does not list gets.
+        caps:
+          type: object
+          additionalProperties: false
+          description: 0 turns a cap off.
+          properties:
+            daily_spend: {type: number, minimum: 0}
+            monthly_spend: {type: number, minimum: 0}
+            campaign_daily_budget: {type: number, minimum: 0}
+        steps:
+          type: object
+          additionalProperties: false
+          properties:
+            max_budget_change_pct: {type: number, minimum: 0}
+            max_bid_change_pct: {type: number, minimum: 0}
+            max_changes_per_24h: {type: number, minimum: 0}
+            cooldown_hours:
+              type: number
+              minimum: 0
+              description: Hours between two changes to one campaign.
+        approval:
+          type: object
+          additionalProperties: false
+          properties:
+            budget_increase_over:
+              type: number
+              minimum: 0
+              description: A budget raise over this amount asks a person first.
+            new_spend:
+              type: boolean
+              description: Turning something on asks a person first.
+        kill_switch:
+          type: object
+          additionalProperties: false
+          properties:
+            target_cpa: {type: number, minimum: 0}
+            cpa_multiple: {type: number, minimum: 0}
+            hours: {type: number, minimum: 0}
+            min_spend: {type: number, minimum: 0}
+            roas_floor: {type: number, minimum: 0}
+        anomaly:
+          type: object
+          additionalProperties: false
+          description: The spend-spike check.
+          properties:
+            spend_multiple: {type: number, minimum: 0}
+            baseline_hours: {type: number, minimum: 0}
+        audit:
+          type: array
+          items:
+            type: string
+          description: The fields each log entry keeps.
+        tools:
+          type: object
+          description: >-
+            Each tool by name. Prosper202's own writes are ad_campaign_pause,
+            ad_group_pause, ad_pause, ad_campaign_activate, ad_group_activate,
+            ad_activate, ad_tracking_template, ad_event_settings, delete and
+            setup_change; an area's own (campaigns.write, rotators.delete)
+            takes the general one's place when listed. Tools run elsewhere
+            are added under their own names and asked with
+            POST /agent-guard/check.
+          additionalProperties:
+            type: object
+            required: [kind, action]
+            additionalProperties: false
+            properties:
+              kind:
+                type: string
+                enum: [read, budget, bid, pause, enable, create, delete, other]
+              action:
+                type: string
+                enum: [allow, check, ask, deny]
+                description: check holds the call to the caps and steps.
+              campaign_arg:
+                type: string
+                description: The argument naming the campaign.
+              value_arg:
+                type: string
+                description: The argument holding the new budget or bid.
+              scale:
+                type: number
+                description: What value_arg is divided by (1000000 for micros).
+
+    AgentGuardSettings:
+      type: object
+      required: [enabled, applies_to, policy]
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        applies_to:
+          type: string
+          enum: [ai_connections, api_keys]
+          description: >-
+            ai_connections holds the keys made by connecting an AI
+            assistant; api_keys holds every API key. A key whose kind cannot
+            be read counts as an AI connection's.
+        policy:
+          $ref: "#/components/schemas/AgentGuardPolicy"
+
+    AgentGuard:
+      allOf:
+        - $ref: "#/components/schemas/AgentGuardSettings"
+        - type: object
+          properties:
+            saved:
+              type: boolean
+              description: false until the limits are first saved.
+            killed:
+              type: boolean
+            killed_at:
+              type: string
+              format: date-time
+              nullable: true
+            killed_by:
+              type: string
+              nullable: true
+            updated_at:
+              type: string
+              format: date-time
+              nullable: true
+            updated_by:
+              type: string
+              nullable: true
+            status:
+              type: object
+              properties:
+                kill_switch:
+                  type: object
+                  properties:
+                    tripped:
+                      type: boolean
+                    code:
+                      type: string
+                    text:
+                      type: string
+                spend_today:
+                  type: number
+                spend_month:
+                  type: number
+                changes_24h:
+                  type: integer
+                unknown:
+                  type: object
+                  description: >-
+                    What could not be read, such as spend in another
+                    currency. A check that rests on it asks a person.
+                  additionalProperties:
+                    type: string
+
+    AgentGuardCheckInput:
+      type: object
+      required: [tool]
+      additionalProperties: false
+      properties:
+        tool:
+          type: string
+          pattern: "^[A-Za-z0-9_.\\-]{1,64}$"
+        args:
+          type: object
+          description: The tool's arguments.
+        budgets:
+          type: object
+          additionalProperties:
+            type: number
+            minimum: 0
+        bids:
+          type: object
+          additionalProperties:
+            type: number
+            minimum: 0
+        paused_budgets:
+          type: object
+          additionalProperties:
+            type: number
+            minimum: 0
+        will_run:
+          type: boolean
+          default: false
+
+    AgentGuardCheck:
+      type: object
+      properties:
+        decision:
+          type: string
+          enum: [allow, ask, deny]
+        may_run:
+          type: boolean
+          description: true when the limits are off, or allow the call in enforce mode.
+        logged_as_run:
+          type: boolean
+        tool:
+          type: string
+        kind:
+          type: string
+        mode:
+          type: string
+        reasons:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentGuardReason"
+        campaign:
+          type: string
+          nullable: true
+        from:
+          type: number
+          nullable: true
+        to:
+          type: number
+          nullable: true
+        change_pct:
+          type: number
+          nullable: true
+        log_id:
+          type: integer
+        enabled:
+          type: boolean
+
+    AgentGuardReason:
+      type: object
+      properties:
+        code:
+          type: string
+        text:
+          type: string
+
+    AgentGuardLogEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        ts:
+          type: string
+          format: date-time
+        agent:
+          type: string
+          description: The key's label, or the person signed in.
+        source:
+          type: string
+          enum: [direct, staged, apply, check]
+        method:
+          type: string
+        path:
+          type: string
+        tool:
+          type: string
+        kind:
+          type: string
+        campaign:
+          type: string
+          nullable: true
+        from:
+          type: number
+          nullable: true
+        to:
+          type: number
+          nullable: true
+        change_pct:
+          type: number
+          nullable: true
+        decision:
+          type: string
+          enum: [allow, ask, deny]
+        executed:
+          type: boolean
+        mode:
+          type: string
+        reasons:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentGuardReason"
+        args:
+          type: object
+          nullable: true
+        policy_version:
+          type: integer
+        note:
+          type: string
+          nullable: true
 
     ClickFilterSettings:
       type: object

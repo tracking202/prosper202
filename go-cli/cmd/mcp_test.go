@@ -294,6 +294,7 @@ var mcpReadToolRequired = map[string]map[string]string{
 	"maxx_experiment_stats":    {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_insights": {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_live":     {"key": "exp_abcdefgh1234"},
+	"agent_guard_check":        {"tool": "ad_campaign_activate"},
 }
 
 // A read tool's POST that changes no setup (api.isReadOnlyPost), with why.
@@ -301,6 +302,8 @@ var mcpReadToolPosts = map[string]string{
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",
+	// A check logs the decision it answers; it asks a read scope and changes no setup.
+	"POST /api/v3/agent-guard/check": "agent_guard_check",
 }
 
 // Every read tool, run with placeholder arguments, asks the install for data

@@ -56,6 +56,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="geoip_action" value="forget"' => 'removes the credentials; posts no values',
             'name="egress_action" value="forget"' => 'removes the saved proxy; posts no values',
         ],
+        '202-account/agent-limits.php' => [
+            'value="kill"' => 'turns the kill switch on or off; rewrites no shown value',
+        ],
         '202-account/api-integrations.php' => [
             'name="postback_auth_action" value="rotate"' => 'names the credential it rotates',
             'name="delete_dni_network"' => 'deletes the network it names',

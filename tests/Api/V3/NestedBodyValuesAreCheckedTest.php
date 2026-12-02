@@ -138,6 +138,20 @@ final class NestedBodyValuesAreCheckedTest extends TestCase
                 'contains' => ['LtvController::createIntegration' => 'array_is_list($payload[\'config\'])'],
             ],
         ],
+        'AgentGuardController::put' => [
+            'policy' => [
+                'why' => 'Checked whole by Policy::errors(), which refuses every unknown key and every value that is '
+                    . 'not its type by its place in the body (policy.caps.daily_spend), before anything reads it.',
+                'contains' => ['AgentGuardController::put' => '$errors += Policy::errors($payload[\'policy\']);'],
+            ],
+        ],
+        'AgentGuardController::check' => [
+            'args' => [
+                'why' => 'Free-form by design: the arguments of a tool an agent runs elsewhere, under the names that '
+                    . 'tool gives them; the policy names the ones the limits read. It must be an object, which this handler checks.',
+                'contains' => ['AgentGuardController::check' => '!is_array($args) || ($args !== [] && array_is_list($args))'],
+            ],
+        ],
         'RotatorsController::ruleParts' => [
             'criteria' => [
                 'why' => 'A rule\'s entries are checked by nestedKeyErrors(), which predates PayloadKeys\' '

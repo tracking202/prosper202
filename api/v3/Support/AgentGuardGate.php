@@ -1,0 +1,283 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Api\V3\Support;
+
+use Api\V3\Auth;
+use Api\V3\ErrorCode;
+use Api\V3\Exception\GuardRefusedException;
+use Api\V3\Exception\UpstreamUnavailableException;
+use Api\V3\Exception\WriteCommittedException;
+use Api\V3\HttpException;
+use Prosper202\AgentGuard\GuardEngine;
+use Prosper202\AgentGuard\GuardState;
+use Prosper202\AgentGuard\GuardStore;
+use Prosper202\AgentGuard\RouteTool;
+use Prosper202\Database\Connection;
+use Prosper202\User\ApiKeyStore;
+
+/**
+ * Holds the writes an agent sends with an API key to the account's spend
+ * guard. A request signed in through the app is a person and is never held;
+ * a key is held when the guard is on and covers it: every API key, or only
+ * the keys made by connecting an AI assistant. A key whose kind cannot be
+ * read counts as an AI connection's (CLAUDE.md #11).
+ *
+ * A direct write runs only when the guard allows it in enforce mode. In the
+ * dry run every write is refused and logged with what the guard would have
+ * decided. A staged write is a proposal, so it is recorded unless the policy
+ * refuses it outright; applying one is held like a direct write when the key
+ * applying it is held, and is a person's approval otherwise.
+ */
+final class AgentGuardGate
+{
+    public const DIRECT = 'direct';
+    public const STAGED = 'staged';
+    public const APPLY = 'apply';
+    /** The reason an allow that rested on something unknown became an ask: a decision's reason, not an error code. */
+    private const UNKNOWN_REASON = 'state_unknown';
+
+    private ?array $caller = null;
+    /** @var array<int, array<string, mixed>|null> */
+    private array $guards = [];
+
+    /**
+     * @param \Closure(int, string, array<string, string|int>): array{0: ?array, 1: ?string} $budgets reads the
+     *     account's daily budgets for a policy currency and the turned-on object (AgentGuardBudgets)
+     * @param \Closure(): int $clock milliseconds
+     */
+    public function __construct(
+        private readonly \mysqli $db,
+        private readonly string $bearerKey,
+        private readonly int $callerUserId,
+        private readonly bool $signedInBySession,
+        private readonly \Closure $budgets,
+        private readonly \Closure $clock,
+    ) {
+    }
+
+    public static function forRequest(\mysqli $db, string $bearerKey, int $callerUserId, bool $signedInBySession): self
+    {
+        return new self(
+            $db,
+            $bearerKey,
+            $callerUserId,
+            $signedInBySession,
+            static fn (int $accountId, string $currency, array $args): array => (new AgentGuardBudgets($db, $accountId))->read($currency, $args),
+            static fn (): int => (int) floor(microtime(true) * 1000),
+        );
+    }
+
+    /**
+     * Whether this request's caller is held to account $accountId's guard.
+     */
+    public function holds(int $accountId): bool
+    {
+        if ($this->signedInBySession) {
+            return false;
+        }
+        $guard = $this->guard($accountId);
+        if ($guard === null || !$guard['enabled']) {
+            return false;
+        }
+
+        return $guard['applies_to'] === 'api_keys' || $this->caller()['source'] !== ScopeRefusal::API_KEY;
+    }
+
+    /**
+     * Checks one write to account $accountId before it runs. Answers the id of
+     * the log entry of a write let through, for notRun() when it then fails;
+     * null when the caller is not held or the write is only proposed.
+     *
+     * @throws GuardRefusedException when the write may not run
+     */
+    public function check(int $accountId, string $method, string $path, string $area, string $source, bool $stageable): ?int
+    {
+        if (!$this->holds($accountId)) {
+            return null;
+        }
+        if ($area === 'agent-guard') {
+            throw (new HttpException('An agent the AI agent limits hold cannot change them: a person changes them on Account › AI agent limits, '
+                . 'or with a key the limits do not hold.', 403))->coded(ErrorCode::FORBIDDEN);
+        }
+        $guard = $this->guard($accountId);
+        $policy = $guard['policy'];
+        $call = RouteTool::of($method, $path, $area, $policy);
+        $nowMs = ($this->clock)();
+        $res = $this->decide($accountId, $guard, $call, $nowMs);
+        $store = new GuardStore(new Connection($this->db));
+        $agent = $this->caller()['label'];
+        $enforce = $res['mode'] === 'enforce';
+
+        if ($source === self::STAGED) {
+            $refused = $enforce && $res['decision'] === 'deny';
+            $logId = $store->recordDecision(
+                $accountId,
+                $nowMs,
+                $agent,
+                $source,
+                $method,
+                $path,
+                $res,
+                $call['args'],
+                false,
+                (int) $policy['version'],
+                $refused ? 'refused, not proposed' : 'proposed for a person to apply'
+            );
+            if ($refused) {
+                throw $this->refusal($res, $logId, $source, $stageable);
+            }
+
+            return null;
+        }
+        $runs = $enforce && $res['decision'] === 'allow';
+        $logId = $store->recordDecision($accountId, $nowMs, $agent, $source, $method, $path, $res, $call['args'], $runs, (int) $policy['version']);
+        if (!$runs) {
+            throw $this->refusal($res, $logId, $source, $stageable);
+        }
+
+        return $logId;
+    }
+
+    /**
+     * Notes that a write check() let through did not run, so it no longer
+     * counts as a change. Kept when the write may have landed: a
+     * WriteCommittedException, or an ad platform whose answer did not show
+     * the change done or undone.
+     */
+    public function notRun(int $accountId, int $logId, \Throwable $why): void
+    {
+        if ($why instanceof WriteCommittedException || $why instanceof UpstreamUnavailableException) {
+            return;
+        }
+        try {
+            (new GuardStore(new Connection($this->db)))->markNotRun($accountId, $logId, 'did not run: ' . $why->getMessage());
+        } catch (\Throwable $e) {
+            error_log('p202: spend guard: log entry ' . $logId . ' could not be marked as not run: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * The engine's decision with the account's live state, an allow that
+     * rested on something unknown turned into an ask, every write but a pause
+     * refused while the kill switch is on, and a kill switch the figures
+     * tripped kept on until a person resets it (enforce only).
+     *
+     * @param array<string, mixed> $guard
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, float>|null $bids current bids, for a bid tool checked from elsewhere
+     * @return array<string, mixed>
+     */
+    public function decide(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?array $bids = null): array
+    {
+        $policy = $guard['policy'];
+        $conn = new Connection($this->db);
+        $rule = $policy['tools'][$call['tool']] ?? null;
+        $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
+        $caps = $policy['caps']['daily_spend'] > 0 || $policy['caps']['monthly_spend'] > 0;
+        if ($budgets === null && $budgetsUnknown === null && RouteTool::isAdActivate($call['tool']) && $kind === 'enable' && $caps) {
+            [$budgets, $budgetsUnknown] = ($this->budgets)($accountId, (string) $policy['currency'], $call['args']);
+        }
+        $read = (new GuardState($conn, new GuardStore($conn)))->read($accountId, $policy, $guard['killed'], $nowMs, $budgets, $budgetsUnknown);
+        if ($bids !== null) {
+            $read['state']['bids'] = $bids;
+        }
+        $res = GuardEngine::evaluate($policy, $call, $read['state']);
+        $unknown = GuardState::relevantUnknowns($policy, $kind, $read['unknown']);
+        if ($res['decision'] === 'allow' && ($rule['action'] ?? null) === 'check' && $unknown !== []) {
+            $res['decision'] = 'ask';
+            foreach ($unknown as $why) {
+                $res['reasons'][] = ['code' => self::UNKNOWN_REASON, 'text' => $why];
+            }
+        }
+        $kill = GuardEngine::killStatus($policy, $read['state']);
+        // The engine checks the kill switch only for tools it holds to the
+        // limits; the switch's promise is that a held key may only pause.
+        if ($kill['tripped'] && !in_array($kind, ['pause', 'read'], true) && !in_array($kill['code'], array_column($res['reasons'], 'code'), true)) {
+            $res['decision'] = 'deny';
+            array_unshift($res['reasons'], ['code' => (string) $kill['code'], 'text' => $kill['text'] . ' Only pausing is allowed until a person resets it.']);
+        }
+        if ($kill['tripped'] && !$guard['killed'] && $res['mode'] === 'enforce') {
+            (new GuardStore($conn))->setKilled($accountId, true, 'guard: ' . (string) $kill['code'], intdiv($nowMs, 1000));
+        }
+
+        return $res;
+    }
+
+    /** The key's label, which the log keeps as the agent: an AI connection's names its assistant. */
+    public function callerLabel(): string
+    {
+        return $this->caller()['label'];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function guard(int $accountId): ?array
+    {
+        if (!array_key_exists($accountId, $this->guards)) {
+            $this->guards[$accountId] = (new GuardStore(new Connection($this->db)))->load($accountId);
+        }
+
+        return $this->guards[$accountId];
+    }
+
+    /** @return array{source: string, label: string} */
+    private function caller(): array
+    {
+        if ($this->caller !== null) {
+            return $this->caller;
+        }
+        $source = ScopeRefusal::UNKNOWN;
+        $label = 'an API key whose label could not be read';
+        try {
+            if (Auth::apiKeyLabelColumnExists($this->db)) {
+                $conn = new Connection($this->db);
+                [$match, $types, $values] = ApiKeyStore::matchKey($this->db, $this->bearerKey);
+                $stmt = $conn->prepareRead('SELECT label FROM 202_api_keys WHERE ' . $match . ' AND user_id = ? LIMIT 1');
+                $conn->bind($stmt, $types . 'i', [...$values, $this->callerUserId]);
+                $row = $conn->fetchOne($stmt);
+                if ($row !== null) {
+                    $stored = is_string($row['label'] ?? null) ? $row['label'] : null;
+                    $source = AiConnect::isConnectionLabel($stored) ? ScopeRefusal::AI_CONNECTION : ScopeRefusal::API_KEY;
+                    $label = $stored !== null && $stored !== '' ? $stored : 'an API key with no label';
+                }
+            } else {
+                $source = ScopeRefusal::API_KEY;
+                $label = 'an API key';
+            }
+        } catch (\Throwable $e) {
+            error_log('p202: spend guard: the key\'s label could not be read: ' . $e->getMessage());
+        }
+
+        return $this->caller = ['source' => $source, 'label' => $label];
+    }
+
+    /** @param array<string, mixed> $res */
+    private function refusal(array $res, int $logId, string $source, bool $stageable): GuardRefusedException
+    {
+        $why = implode(' ', array_map(static fn (array $r): string => $r['text'], $res['reasons']));
+        $details = [
+            'decision' => $res['decision'],
+            'tool' => $res['tool'],
+            'kind' => $res['kind'],
+            'mode' => $res['mode'],
+            'reasons' => $res['reasons'],
+            'log_id' => $logId,
+        ];
+        if ($res['mode'] !== 'enforce') {
+            return new GuardRefusedException('The AI agent limits are in their dry run, so this write was logged and not run. The limits would '
+                . ($res['decision'] === 'allow' ? 'allow it' : ($res['decision'] === 'ask' ? 'ask a person first' : 'refuse it'))
+                . ($why !== '' ? ': ' . $why : '.') . ' A person switches them to enforce on Account › AI agent limits.', ErrorCode::GUARD_DRY_RUN, $details);
+        }
+        if ($res['decision'] === 'deny') {
+            return new GuardRefusedException('The AI agent limits refuse this write: ' . $why, ErrorCode::GUARD_DENIED, $details);
+        }
+        $next = match (true) {
+            $source === self::APPLY => ' A key the limits hold cannot approve it: a person applies this change.',
+            $stageable => ' Send it again with staged=1 to propose it for a person to apply.',
+            default => ' This write cannot be proposed, so a person makes it, signed in or with a key the limits do not hold.',
+        };
+
+        return new GuardRefusedException('The AI agent limits want a person\'s yes for this write: ' . $why . $next, ErrorCode::GUARD_ASK, $details);
+    }
+}

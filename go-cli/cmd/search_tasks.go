@@ -252,6 +252,15 @@ var searchTasks = []searchTask{
 			"what did chatgpt ads cost", "chatgpt ads spend per ad", "openai ads spend by day"}},
 
 	// Account menu
+	{Run: "p202 agent-guard show", Pages: []string{"AI agent limits"},
+		Phrases: []string{"ai agent limits", "agent spend cap", "spend caps for agents", "kill switch", "budget guardrails",
+			"limit what the agent may spend", "agent decision log"}},
+	{Run: "p202 agent-guard set --daily-cap 500",
+		Phrases: []string{"daily spend cap", "cap agent spend", "monthly spend cap", "largest budget raise", "approval rules for agents"}},
+	{Run: "p202 agent-guard kill",
+		Phrases: []string{"stop the agent", "turn the kill switch on", "freeze agent changes"}},
+	{Run: "p202 agent-guard check",
+		Phrases: []string{"may the agent raise the budget", "check a budget change against the limits"}},
 	{Run: "p202 user prefs update", Pages: []string{"Personal Settings"},
 		Phrases: []string{"my preferences", "report defaults", "privacy setting", "same ip fallback"}},
 	{Run: "p202 click-filter get",
@@ -269,7 +278,7 @@ var searchTasks = []searchTask{
 	{Run: "p202 system integrations record-held",
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
 	// The CLI's own setting: the docs call it the install's base URL.
-	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url"}},
+	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api base url"}},
 	{Run: "p202 user list", Pages: []string{"User Management"},
 		Phrases: []string{"team members"}},
 	{Run: "p202 attribution breakdown", Pages: []string{"Attribution"},

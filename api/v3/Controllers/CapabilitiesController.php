@@ -205,6 +205,12 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // The account's AI agent limits: GET and PUT /agent-guard,
+                    // POST /agent-guard/kill and /reset, GET /agent-guard/log,
+                    // and POST /agent-guard/check. A write a key they hold
+                    // sends is refused with 403 guard_ask, guard_denied or
+                    // guard_dry_run when they do not allow it. Not stageable.
+                    'agent_guard' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

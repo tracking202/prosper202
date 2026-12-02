@@ -1,0 +1,204 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Api\V3;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\AgentGuard\Policy;
+use Prosper202\Database\DataSeeder;
+
+/**
+ * The AI agent limits through api/v3/index.php itself, served by `php -S`
+ * over the scratch database: a key made by connecting an AI assistant is
+ * held on a real write, a staged write and the apply of one, and cannot
+ * change the limits; a plain key and the check are not held.
+ *
+ * Skips without a scratch database or a 202-config.php for the served tree.
+ *
+ * @group integration
+ */
+final class AgentGuardServedIntegrationTest extends TestCase
+{
+    use \Tests\Report\ScratchReportDatabase;
+
+    private const USER = 6193;
+
+    /** @var resource|null */
+    private static $server = null;
+    private static string $base = '';
+    private static string $log = '';
+    private static string $state = '';
+    /** @var array<string, string> */
+    private static array $keys = [];
+
+    public static function setUpBeforeClass(): void
+    {
+        if (!self::connectScratch()) {
+            return;
+        }
+        $root = dirname(__DIR__, 3);
+        if (!is_file($root . '/202-config.php')) {
+            self::$db = null;
+
+            return;
+        }
+        self::seed();
+        self::$state = sys_get_temp_dir() . '/p202-guard-served-' . bin2hex(random_bytes(6));
+        mkdir(self::$state, 0700);
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $name = (string) stream_socket_get_name($probe, false);
+        $port = (int) substr($name, strrpos($name, ':') + 1);
+        fclose($probe);
+        self::$log = (string) tempnam(sys_get_temp_dir(), 'p202srv');
+        $env = getenv();
+        $env['P202_SERVER_STATE_DIR'] = self::$state;
+        self::$server = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log, '-S', "127.0.0.1:$port", '-t', $root],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes,
+            null,
+            $env
+        );
+        self::$base = "http://127.0.0.1:$port";
+        for ($i = 0; $i < 50; $i++) {
+            $socket = @fsockopen('127.0.0.1', $port);
+            if ($socket !== false) {
+                fclose($socket);
+                break;
+            }
+            usleep(100000);
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (is_resource(self::$server)) {
+            proc_terminate(self::$server);
+            proc_close(self::$server);
+        }
+        if (self::$log !== '') {
+            @unlink(self::$log);
+        }
+        if (self::$state !== '') {
+            exec('rm -rf ' . escapeshellarg(self::$state));
+        }
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+            self::$db = null;
+        }
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach (['202_agent_guard', '202_agent_guard_log', '202_api_keys', '202_user_role', '202_users_pref', '202_ppc_networks', '202_users'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::USER);
+        }
+    }
+
+    private static function seed(): void
+    {
+        self::cleanUp();
+        $seeder = new DataSeeder(self::requireScratch());
+        $seeder->seedRoles();
+        $seeder->seedPermissions();
+        $seeder->seedRolePermissions();
+        self::user(self::USER);
+        self::q('INSERT INTO 202_users_pref SET user_id = ' . self::USER . ", user_account_currency = 'USD'");
+        self::q('INSERT INTO 202_user_role (user_id, role_id) VALUES (' . self::USER . ', 1)');
+        foreach (['ai' => 'AI: Claude', 'plain' => 'reporting script'] as $name => $label) {
+            $key = bin2hex(random_bytes(32));
+            self::q('INSERT INTO 202_api_keys (user_id, api_key, scope, label, created_at) VALUES (' . self::USER . ', '
+                . self::str($key) . ', NULL, ' . self::str($label) . ', ' . time() . ')');
+            self::$keys[$name] = $key;
+        }
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>, 2: string} */
+    private static function request(string $method, string $path, string $key, ?array $body = null): array
+    {
+        $ch = curl_init(self::$base . '/api/v3' . $path);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*',
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $key]]);
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, (string) json_encode($body));
+        }
+        $raw = (string) curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        $decoded = json_decode($raw, true);
+
+        return [$status, is_array($decoded) ? $decoded : [], $raw];
+    }
+
+    private function serverLog(): string
+    {
+        return "\nserver log:\n" . (string) @file_get_contents(self::$log);
+    }
+
+    private function save(string $mode): void
+    {
+        $policy = Policy::starting('USD');
+        $policy['mode'] = $mode;
+        [$status, , $raw] = self::request('PUT', '/agent-guard', self::$keys['plain'], ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
+        self::assertSame(200, $status, 'a key the limits do not hold may change them: ' . $raw . $this->serverLog());
+    }
+
+    private static function sources(): int
+    {
+        return (int) self::$db->query('SELECT COUNT(*) FROM 202_ppc_networks WHERE user_id = ' . self::USER . ' AND ppc_network_deleted = 0')->fetch_row()[0];
+    }
+
+    public function testAnAiConnectionsWritesMeetTheLimitsAndAPlainKeysDoNot(): void
+    {
+        self::requireScratch();
+        $this->save('dry_run');
+        [$status, $body, $raw] = self::request('POST', '/ppc-networks', self::$keys['ai'], ['ppc_network_name' => 'Held source']);
+        self::assertSame([403, 'guard_dry_run', 'allow'], [$status, $body['code'] ?? null, $body['details']['decision'] ?? null], $raw . $this->serverLog());
+        self::assertSame(0, self::sources(), 'a dry run writes nothing');
+
+        $this->save('enforce');
+        [$status, $body, $raw] = self::request('POST', '/ppc-networks', self::$keys['ai'], ['ppc_network_name' => 'Held source']);
+        self::assertSame(201, $status, $raw . $this->serverLog());
+        $id = (int) $body['data']['ppc_network_id'];
+
+        [$status, $body, $raw] = self::request('DELETE', '/ppc-networks/' . $id, self::$keys['ai']);
+        self::assertSame([403, 'guard_ask'], [$status, $body['code'] ?? null], $raw);
+        self::assertStringContainsString('staged=1', (string) $body['message']);
+        self::assertSame(1, self::sources());
+
+        [$status, $body, $raw] = self::request('DELETE', '/ppc-networks/' . $id . '?staged=1', self::$keys['ai']);
+        self::assertSame(202, $status, $raw . $this->serverLog());
+        $change = (string) ($body['data']['change_id'] ?? '');
+        self::assertNotSame('', $change, $raw);
+
+        [$status, $body, $raw] = self::request('POST', '/staged-changes/' . rawurlencode($change) . '/apply', self::$keys['ai']);
+        self::assertSame([403, 'guard_ask'], [$status, $body['code'] ?? null], 'a held key cannot approve its own proposal: ' . $raw . $this->serverLog());
+        self::assertSame(1, self::sources());
+        [$status, , $raw] = self::request('POST', '/staged-changes/' . rawurlencode($change) . '/apply', self::$keys['plain']);
+        self::assertSame(200, $status, 'a key the limits do not hold applies it: ' . $raw . $this->serverLog());
+        self::assertSame(0, self::sources());
+
+        [$status, $body, $raw] = self::request('PUT', '/agent-guard', self::$keys['ai'], ['enabled' => false, 'applies_to' => 'ai_connections', 'policy' => Policy::starting('USD')]);
+        self::assertSame([403, 'forbidden'], [$status, $body['code'] ?? null], $raw);
+        [$status, , $raw] = self::request('POST', '/agent-guard/kill', self::$keys['ai'], []);
+        self::assertSame(403, $status, $raw);
+
+        [$status, $body, $raw] = self::request('POST', '/agent-guard/check', self::$keys['ai'], ['tool' => 'delete']);
+        self::assertSame([200, 'ask'], [$status, $body['data']['decision'] ?? null], 'a held key may ask a check: ' . $raw . $this->serverLog());
+
+        [$status, $body, $raw] = self::request('GET', '/agent-guard/log?limit=20', self::$keys['ai']);
+        self::assertSame(200, $status, $raw);
+        $sources = array_column($body['data'], 'source');
+        self::assertSame(['check', 'apply', 'staged', 'direct', 'direct', 'direct'], $sources, $raw);
+        self::assertSame('AI: Claude', $body['data'][0]['agent']);
+
+        [$status, $body, $raw] = self::request('POST', '/ppc-networks', self::$keys['plain'], ['ppc_network_name' => 'Unheld source']);
+        self::assertSame(201, $status, $raw);
+        [$status, , $raw] = self::request('DELETE', '/ppc-networks/' . (int) $body['data']['ppc_network_id'], self::$keys['plain']);
+        self::assertContains($status, [200, 204], $raw);
+        self::assertCount(6, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did was logged');
+    }
+}

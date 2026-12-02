@@ -1,0 +1,485 @@
+package cmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"p202/internal/api"
+
+	"github.com/spf13/cobra"
+)
+
+// The account's AI agent limits (/agent-guard): caps on what an agent with an
+// API key may spend or change, the kill switch, the log of every decision, and
+// a check an agent asks before a write it makes elsewhere.
+
+// agentGuardAppliesTo are GuardStore::APPLIES_TO; agentGuardModes the policy's modes.
+var (
+	agentGuardAppliesTo = []string{"ai_connections", "api_keys"}
+	agentGuardModes     = []string{"dry_run", "enforce"}
+)
+
+// agentGuardAmount is a policy limit: a plain number of 0 or more (0 turns it off).
+var agentGuardAmount = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,6})?$`)
+
+// agentGuardToolName is Policy::NAME, the spelling of a tool's name.
+var agentGuardToolName = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,64}$`)
+
+// agentGuardLimitFlags maps each limit flag to its place in the policy.
+var agentGuardLimitFlags = []struct{ flag, group, key, desc string }{
+	{"daily_cap", "caps", "daily_spend", "Most the account may spend in a UTC day, in the policy's currency (0 turns it off)"},
+	{"monthly_cap", "caps", "monthly_spend", "Most the account may spend in a UTC month, as projected from today's budgets (0 turns it off)"},
+	{"campaign_cap", "caps", "campaign_daily_budget", "Largest daily budget one campaign may have (0 turns it off)"},
+	{"max_budget_step", "steps", "max_budget_change_pct", "Largest budget raise in one change, in percent"},
+	{"max_bid_step", "steps", "max_bid_change_pct", "Largest bid raise in one change, in percent"},
+	{"max_changes", "steps", "max_changes_per_24h", "Most changes to what spends in 24 hours"},
+	{"cooldown_hours", "steps", "cooldown_hours", "Hours before the same campaign may be raised again"},
+	{"ask_over", "approval", "budget_increase_over", "A budget raise larger than this a day waits for a person (0 turns it off)"},
+	{"target_cpa", "kill_switch", "target_cpa", "Target cost per conversion the kill switch watches (0 turns it off)"},
+	{"cpa_multiple", "kill_switch", "cpa_multiple", "The kill switch trips when cost per conversion reaches this multiple of the target"},
+	{"kill_hours", "kill_switch", "hours", "Hours of spend and conversions the kill switch reads"},
+	{"min_spend", "kill_switch", "min_spend", "Spend in those hours before the kill switch may trip"},
+	{"roas_floor", "kill_switch", "roas_floor", "The kill switch trips when return on spend falls below this (0 turns it off)"},
+	{"spike_multiple", "anomaly", "spend_multiple", "An hour spending this many times the usual waits for a person (0 turns it off)"},
+}
+
+var agentGuardCmd = &cobra.Command{
+	Use:     "agent-guard",
+	Aliases: []string{"guard"},
+	Short:   "AI agent limits: spend caps, step limits, approvals and a kill switch for what agents change",
+	Long: "Limits on what an agent using a key of this account may change: spend caps (daily, monthly, per campaign),\n" +
+		"the largest step a budget or bid may take, how many changes a day, which writes wait for a person,\n" +
+		"a kill switch that trips on cost per conversion or return on spend, and a spend-spike check. Every\n" +
+		"write a held key sends is checked before it runs and logged. They hold the keys made by connecting an\n" +
+		"AI assistant, or every key (--applies-to). A person signed in is never held.\n\n" +
+		"They start in a dry run: every write a held key sends is refused and logged with what the limits would\n" +
+		"have decided, until you switch them to enforce. An agent that changes budgets or bids on an ad platform\n" +
+		"itself asks `p202 agent-guard check` first.",
+}
+
+var agentGuardShowCmd = &cobra.Command{
+	Use:   "show",
+	Short: "AI agent limits, kill switch and spend against the caps",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Get("agent-guard", nil)
+		if err != nil {
+			return err
+		}
+		return renderAgentGuard(cmd, data)
+	},
+}
+
+var agentGuardSetCmd = &cobra.Command{
+	Use:   "set",
+	Short: "Change the AI agent limits: on or off, mode, caps, steps",
+	Long: "Changes only what is given; the rest keep their values (the starting limits on first use).\n" +
+		"--policy-file replaces the whole policy (JSON, or - for stdin) before the other flags apply.\n" +
+		"The limits are in the policy's currency, the account's unless --currency names another.",
+	Example: "  p202 agent-guard set --enabled 1 --daily-cap 500 --monthly-cap 12000\n" +
+		"  p202 agent-guard set --mode enforce\n" +
+		"  p202 agent-guard set --policy-file policy.json --enabled 1",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		overlay, err := agentGuardOverlay(cmd)
+		if err != nil {
+			return err
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		current, err := c.Get("agent-guard", nil)
+		if err != nil {
+			return err
+		}
+		body, err := agentGuardBody(current, overlay)
+		if err != nil {
+			return err
+		}
+		data, err := c.Put("agent-guard", body)
+		if err != nil {
+			return err
+		}
+		return renderAgentGuard(cmd, data)
+	},
+}
+
+var agentGuardKillCmd = &cobra.Command{
+	Use:   "kill",
+	Short: "Turn the kill switch on: held keys may only pause",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return agentGuardSwitch(cmd, "agent-guard/kill")
+	},
+}
+
+var agentGuardResetCmd = &cobra.Command{
+	Use:   "reset",
+	Short: "Reset the kill switch",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return agentGuardSwitch(cmd, "agent-guard/reset")
+	},
+}
+
+var agentGuardLogCmd = &cobra.Command{
+	Use:   "log",
+	Short: "The AI agent limits' decisions, newest first, with why",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		params := map[string]string{}
+		for _, f := range []string{"limit", "before"} {
+			if cmd.Flags().Changed(f) {
+				v, _ := cmd.Flags().GetString(f)
+				v = strings.TrimSpace(v)
+				n, err := strconv.Atoi(v)
+				if !isAllDigits(v) || err != nil || n < 1 || (f == "limit" && n > 500) {
+					return validationError("invalid --%s %q: a whole number%s", f, v, map[bool]string{true: " from 1 to 500", false: " of 1 or more (a log entry's id)"}[f == "limit"])
+				}
+				params[f] = v
+			}
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Get("agent-guard/log", params)
+		if err != nil {
+			return err
+		}
+		if err := render(data); err != nil {
+			return err
+		}
+		var page struct {
+			Meta struct {
+				HasMore bool         `json:"has_more"`
+				Before  *json.Number `json:"before"`
+			} `json:"meta"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		if dec.Decode(&page) == nil && page.Meta.HasMore && page.Meta.Before != nil {
+			noteForPeople(cmd, fmt.Sprintf("More entries: p202 agent-guard log --before %s", page.Meta.Before.String()))
+		}
+		return nil
+	},
+}
+
+var agentGuardCheckCmd = &cobra.Command{
+	Use:   "check",
+	Short: "Ask the AI agent limits before changing a budget or bid elsewhere",
+	Long: "Checks one call against the limits and the account's spend now, and logs the decision. Name the tool as\n" +
+		"the policy lists it and give its arguments; for a budget or bid change, give the current budgets or bids\n" +
+		"read from the platform, by campaign id, so the size of the step can be checked. With --will-run, a call the\n" +
+		"limits allow is logged as made and counts toward the change limits. may_run in the answer says whether to\n" +
+		"go ahead.",
+	Example: "  p202 agent-guard check --tool google_ads.set_budget --args '{\"campaign_id\":\"123\",\"amount_micros\":60000000}' --budgets '{\"123\":50}' --will-run",
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		body, err := agentGuardCheckBody(cmd)
+		if err != nil {
+			return err
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Post("agent-guard/check", body)
+		if err != nil {
+			return err
+		}
+		return render(data)
+	},
+}
+
+// agentGuardSwitch posts the kill switch's on or reset.
+func agentGuardSwitch(cmd *cobra.Command, path string) error {
+	c, err := api.NewFromConfig()
+	if err != nil {
+		return err
+	}
+	data, err := c.Post(path, map[string]interface{}{})
+	if err != nil {
+		return withHint(err, "Save the limits first with `p202 agent-guard set` when none are saved.")
+	}
+	return renderAgentGuard(cmd, data)
+}
+
+// agentGuardOverlay reads set's flags, refusing before any request what the server would refuse.
+func agentGuardOverlay(cmd *cobra.Command) (map[string]interface{}, error) {
+	overlay := map[string]interface{}{}
+	if cmd.Flags().Changed("policy_file") {
+		file, _ := cmd.Flags().GetString("policy_file")
+		var raw []byte
+		var err error
+		if file == "-" {
+			raw, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		} else {
+			raw, err = os.ReadFile(file)
+		}
+		if err != nil {
+			return nil, validationError("reading --policy-file: %v", err).WithHint("Pass a readable path, or - to read the policy from stdin.")
+		}
+		var policy map[string]interface{}
+		if err := decodeOneJSON(raw, &policy); errors.Is(err, errTrailingJSON) {
+			return nil, validationError("--policy-file holds more than one JSON value: %v", err).WithHint("A policy is one object.")
+		} else if err != nil || policy == nil {
+			return nil, validationError("--policy-file is not a JSON object").
+				WithHint("`p202 agent-guard show --json` prints the policy in the shape to send (data.policy).")
+		}
+		overlay["policy"] = policy
+	}
+	if cmd.Flags().Changed("enabled") {
+		overlay["enabled"] = enumValue(cmd, "enabled") == "1"
+	}
+	if cmd.Flags().Changed("applies_to") {
+		overlay["applies_to"] = enumValue(cmd, "applies_to")
+	}
+	if cmd.Flags().Changed("mode") {
+		overlay["mode"] = enumValue(cmd, "mode")
+	}
+	if cmd.Flags().Changed("currency") {
+		v, _ := cmd.Flags().GetString("currency")
+		v = strings.TrimSpace(v)
+		if !regexp.MustCompile(`^[A-Z]{3}$`).MatchString(v) {
+			return nil, validationError("invalid --currency %q: a three-letter currency code, like USD", v)
+		}
+		overlay["currency"] = v
+	}
+	limits := map[string]map[string]interface{}{}
+	for _, f := range agentGuardLimitFlags {
+		if !cmd.Flags().Changed(f.flag) {
+			continue
+		}
+		v, _ := cmd.Flags().GetString(f.flag)
+		v = strings.TrimSpace(v)
+		if !agentGuardAmount.MatchString(v) {
+			return nil, validationError("invalid --%s %q: a number of 0 or more, with up to 6 decimals", strings.ReplaceAll(f.flag, "_", "-"), v).
+				WithHint("Pass a plain number with no currency or %% sign; 0 turns the limit off.")
+		}
+		if limits[f.group] == nil {
+			limits[f.group] = map[string]interface{}{}
+		}
+		limits[f.group][f.key] = json.Number(v)
+	}
+	if len(limits) > 0 {
+		overlay["limits"] = limits
+	}
+	if cmd.Flags().Changed("ask_new_spend") {
+		overlay["new_spend"] = enumValue(cmd, "ask_new_spend") == "1"
+	}
+	if len(overlay) == 0 {
+		return nil, validationError("nothing to change; pass at least one of --enabled, --applies-to, --mode, --policy-file or a limit such as --daily-cap").
+			WithHint("`p202 agent-guard show` shows the current limits; `p202 agent-guard set --help` lists every flag.")
+	}
+	return overlay, nil
+}
+
+// agentGuardBody is the PUT body: the limits as the server holds them now, with the overlay applied.
+func agentGuardBody(current []byte, overlay map[string]interface{}) (map[string]interface{}, error) {
+	var answer struct {
+		Data struct {
+			Enabled   bool                   `json:"enabled"`
+			AppliesTo string                 `json:"applies_to"`
+			Policy    map[string]interface{} `json:"policy"`
+		} `json:"data"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(current))
+	dec.UseNumber()
+	if err := dec.Decode(&answer); err != nil || answer.Data.Policy == nil {
+		if err == nil {
+			err = errors.New("no policy")
+		}
+		return nil, &CLIError{Category: "server", ExitCode: ExitServer, Cause: err,
+			Message: fmt.Sprintf("the AI agent limits could not be read (%v)", err),
+			Hint:    "The server answered something other than the limits. Check it with `p202 system health`, or read the answer with `p202 agent-guard show --json`."}
+	}
+	policy := answer.Data.Policy
+	if p, ok := overlay["policy"].(map[string]interface{}); ok {
+		policy = p
+	}
+	if v, ok := overlay["mode"]; ok {
+		policy["mode"] = v
+	}
+	if v, ok := overlay["currency"]; ok {
+		policy["currency"] = v
+	}
+	set := func(group, key string, v interface{}) {
+		g, _ := policy[group].(map[string]interface{})
+		if g == nil {
+			g = map[string]interface{}{}
+		}
+		g[key] = v
+		policy[group] = g
+	}
+	if limits, ok := overlay["limits"].(map[string]map[string]interface{}); ok {
+		for group, values := range limits {
+			for key, v := range values {
+				set(group, key, v)
+			}
+		}
+	}
+	if v, ok := overlay["new_spend"]; ok {
+		set("approval", "new_spend", v)
+	}
+	body := map[string]interface{}{"enabled": answer.Data.Enabled, "applies_to": answer.Data.AppliesTo, "policy": policy}
+	if v, ok := overlay["enabled"]; ok {
+		body["enabled"] = v
+	}
+	if v, ok := overlay["applies_to"]; ok {
+		body["applies_to"] = v
+	}
+	return body, nil
+}
+
+// agentGuardCheckBody reads check's flags.
+func agentGuardCheckBody(cmd *cobra.Command) (map[string]interface{}, error) {
+	tool, _ := cmd.Flags().GetString("tool")
+	tool = strings.TrimSpace(tool)
+	if !agentGuardToolName.MatchString(tool) {
+		return nil, validationError("--tool is required: the tool's name as the policy lists it (letters, numbers, dots, underscores, hyphens)").
+			WithHint("`p202 agent-guard show --json` lists the policy's tools under data.policy.tools.")
+	}
+	body := map[string]interface{}{"tool": tool}
+	for _, f := range []struct{ flag, field, what string }{
+		{"args", "args", "the tool's arguments"},
+		{"budgets", "budgets", "campaign id to its current daily budget"},
+		{"bids", "bids", "campaign id to its current bid"},
+		{"paused_budgets", "paused_budgets", "paused campaign id to its daily budget"},
+	} {
+		if !cmd.Flags().Changed(f.flag) {
+			continue
+		}
+		raw, _ := cmd.Flags().GetString(f.flag)
+		var v map[string]interface{}
+		if err := decodeOneJSON([]byte(raw), &v); err != nil || v == nil {
+			return nil, validationError("--%s is not a JSON object of %s", strings.ReplaceAll(f.flag, "_", "-"), f.what).
+				WithHint("e.g. --%s '{\"123\": 50}'.", strings.ReplaceAll(f.flag, "_", "-"))
+		}
+		body[f.field] = v
+	}
+	if run, _ := cmd.Flags().GetBool("will_run"); run {
+		body["will_run"] = true
+	}
+	return body, nil
+}
+
+// renderAgentGuard shows the settings and the live status; --json and the other machine formats get the answer whole.
+func renderAgentGuard(cmd *cobra.Command, data []byte) error {
+	if jsonOutput || ndjsonOutput || quietOutput || csvOutput {
+		return render(data)
+	}
+	var answer struct {
+		Data struct {
+			Saved     bool   `json:"saved"`
+			Enabled   bool   `json:"enabled"`
+			AppliesTo string `json:"applies_to"`
+			Killed    bool   `json:"killed"`
+			KilledBy  string `json:"killed_by"`
+			Policy    struct {
+				Mode     string                 `json:"mode"`
+				Currency string                 `json:"currency"`
+				Caps     map[string]json.Number `json:"caps"`
+				Steps    map[string]json.Number `json:"steps"`
+			} `json:"policy"`
+			Status struct {
+				KillSwitch struct {
+					Tripped bool   `json:"tripped"`
+					Text    string `json:"text"`
+				} `json:"kill_switch"`
+				SpendToday json.Number       `json:"spend_today"`
+				SpendMonth json.Number       `json:"spend_month"`
+				Changes24h int               `json:"changes_24h"`
+				Unknown    map[string]string `json:"unknown"`
+			} `json:"status"`
+		} `json:"data"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&answer); err != nil {
+		return fmt.Errorf("reading the AI agent limits: %w", err)
+	}
+	d := answer.Data
+	state := "off"
+	if d.Enabled {
+		state = "on, " + map[string]string{"dry_run": "dry run (writes are logged, not run)", "enforce": "enforcing"}[d.Policy.Mode]
+	}
+	if !d.Saved {
+		state += " (not saved yet: these are the starting limits)"
+	}
+	kill := "off"
+	if d.Killed {
+		kill = "on (" + d.KilledBy + ")"
+	} else if d.Status.KillSwitch.Tripped {
+		kill = "tripped: " + d.Status.KillSwitch.Text
+	}
+	rows := [][2]string{
+		{"limits", state},
+		{"holds", map[string]string{"ai_connections": "keys made by connecting an AI assistant", "api_keys": "every API key"}[d.AppliesTo]},
+		{"kill switch", kill},
+		{"daily cap", agentGuardCap(d.Policy.Caps["daily_spend"], d.Policy.Currency)},
+		{"monthly cap", agentGuardCap(d.Policy.Caps["monthly_spend"], d.Policy.Currency)},
+		{"campaign budget cap", agentGuardCap(d.Policy.Caps["campaign_daily_budget"], d.Policy.Currency)},
+		{"spend today", d.Status.SpendToday.String() + " " + d.Policy.Currency},
+		{"spend this month", d.Status.SpendMonth.String() + " " + d.Policy.Currency},
+		{"changes in 24h", fmt.Sprintf("%d of %s", d.Status.Changes24h, d.Policy.Steps["max_changes_per_24h"].String())},
+	}
+	out := cmd.OutOrStdout()
+	for _, r := range rows {
+		if _, err := fmt.Fprintf(out, "%-20s %s\n", r[0], r[1]); err != nil {
+			return err
+		}
+	}
+	for what, why := range d.Status.Unknown {
+		noteForPeople(cmd, "Not known ("+what+"): "+why)
+	}
+	return nil
+}
+
+func agentGuardCap(v json.Number, currency string) string {
+	if v == "" || strings.Trim(strings.ReplaceAll(v.String(), ".", ""), "0") == "" {
+		return "none"
+	}
+	return v.String() + " " + currency
+}
+
+func init() {
+	agentGuardSetCmd.Flags().String("enabled", "", "1 turns the limits on, 0 off")
+	enumFlag(agentGuardSetCmd, "enabled", newEnum(binaryValues))
+	agentGuardSetCmd.Flags().String("applies_to", "", "Which keys the limits hold ({values})")
+	enumFlag(agentGuardSetCmd, "applies_to", newEnum(agentGuardAppliesTo))
+	agentGuardSetCmd.Flags().String("mode", "", "dry_run logs every write and runs none; enforce runs what the limits allow ({values})")
+	enumFlag(agentGuardSetCmd, "mode", newEnum(agentGuardModes))
+	agentGuardSetCmd.Flags().String("currency", "", "Currency of the caps, a three-letter code (default: the account's)")
+	agentGuardSetCmd.Flags().String("policy_file", "", "A whole policy as JSON, or - for stdin")
+	for _, f := range agentGuardLimitFlags {
+		agentGuardSetCmd.Flags().String(f.flag, "", f.desc)
+	}
+	agentGuardSetCmd.Flags().String("ask_new_spend", "", "1: turning on or creating something that spends waits for a person; 0: it is checked against the caps")
+	enumFlag(agentGuardSetCmd, "ask_new_spend", newEnum(binaryValues))
+
+	agentGuardLogCmd.Flags().String("limit", "", "Entries to show, 1 to 500 (default 50)")
+	agentGuardLogCmd.Flags().String("before", "", "Show entries older than this log entry id")
+
+	agentGuardCheckCmd.Flags().String("tool", "", "The tool's name, as the policy lists it")
+	agentGuardCheckCmd.Flags().String("args", "", "The tool's arguments, a JSON object")
+	agentGuardCheckCmd.Flags().String("budgets", "", "Current daily budgets by campaign id, a JSON object, in the policy's currency")
+	agentGuardCheckCmd.Flags().String("bids", "", "Current bids by campaign id, a JSON object")
+	agentGuardCheckCmd.Flags().String("paused_budgets", "", "Daily budgets of paused campaigns by id, a JSON object")
+	agentGuardCheckCmd.Flags().Bool("will_run", false, "Log an allowed call as made, so it counts toward the change limits")
+
+	agentGuardCmd.AddCommand(agentGuardShowCmd, agentGuardSetCmd, agentGuardKillCmd, agentGuardResetCmd, agentGuardLogCmd, agentGuardCheckCmd)
+	rootCmd.AddCommand(agentGuardCmd)
+}

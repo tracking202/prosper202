@@ -199,6 +199,9 @@ final class UserDataPurge
         'DELETE FROM 202_alert_settings WHERE user_id = ?',
         'DELETE FROM 202_alert_state WHERE user_id = ?',
         'DELETE FROM 202_alert_log WHERE user_id = ?',
+        // The AI agent limits and the log of what they decided.
+        'DELETE FROM 202_agent_guard WHERE user_id = ?',
+        'DELETE FROM 202_agent_guard_log WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose

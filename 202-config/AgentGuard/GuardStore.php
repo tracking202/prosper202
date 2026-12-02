@@ -1,0 +1,252 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\AgentGuard;
+
+use Prosper202\Database\Connection;
+use Prosper202\Database\Schema\TableRegistry;
+
+/**
+ * An account's spend guard (202_agent_guard) and its decisions
+ * (202_agent_guard_log). A stored policy that does not read as one throws:
+ * a guard that cannot read its policy refuses, never lets a write through
+ * (CLAUDE.md #11).
+ */
+final class GuardStore
+{
+    public const APPLIES_TO = ['ai_connections', 'api_keys'];
+    /** The kinds whose executed writes count as changes to what spends. */
+    public const COUNTED_KINDS = ['budget', 'bid', 'pause', 'enable', 'create'];
+    public const KEEP_DAYS = 90;
+    private const PRUNE_BATCH = 200;
+
+    public function __construct(private readonly Connection $conn)
+    {
+    }
+
+    /**
+     * @return array{enabled: bool, applies_to: string, policy: array<string, mixed>, killed: bool, killed_at: ?int, killed_by: ?string, updated_at: int, updated_by: string}|null
+     */
+    public function load(int $userId): ?array
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT enabled, applies_to, policy, killed, killed_at, killed_by, updated_at, updated_by FROM '
+                . TableRegistry::AGENT_GUARD . ' WHERE user_id = ? LIMIT 1');
+            $this->conn->bind($stmt, 'i', [$userId]);
+            $row = $this->conn->fetchOne($stmt);
+        } catch (\Throwable $e) {
+            // Before 1.9.81's upgrade the table is not there, and no guard can have been set.
+            if (self::tableMissing($e)) {
+                return null;
+            }
+            throw $e;
+        }
+        if ($row === null) {
+            return null;
+        }
+        $policy = json_decode((string) $row['policy'], true);
+        if (!is_array($policy) || Policy::errors($policy) !== []) {
+            throw new \RuntimeException('The spend guard\'s stored policy for account ' . $userId . ' does not read as a policy; save it again on Account › AI agent limits.');
+        }
+        $appliesTo = (string) $row['applies_to'];
+        if (!in_array($appliesTo, self::APPLIES_TO, true)) {
+            throw new \RuntimeException('The spend guard for account ' . $userId . ' holds an unknown set of keys (' . $appliesTo . '); save it again.');
+        }
+
+        return [
+            'enabled' => (int) $row['enabled'] === 1,
+            'applies_to' => $appliesTo,
+            'policy' => $policy,
+            'killed' => (int) $row['killed'] === 1,
+            'killed_at' => $row['killed_at'] === null ? null : (int) $row['killed_at'],
+            'killed_by' => $row['killed_by'] === null ? null : (string) $row['killed_by'],
+            'updated_at' => (int) $row['updated_at'],
+            'updated_by' => (string) $row['updated_by'],
+        ];
+    }
+
+    /** @param array<string, mixed> $policy a normalized policy */
+    public function save(int $userId, bool $enabled, string $appliesTo, array $policy, string $by, int $now): void
+    {
+        if (!in_array($appliesTo, self::APPLIES_TO, true)) {
+            throw new \InvalidArgumentException('applies_to must be one of ' . implode(', ', self::APPLIES_TO));
+        }
+        $json = json_encode($policy, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        if (!is_string($json)) {
+            throw new \RuntimeException('The spend guard\'s policy could not be written as JSON: ' . json_last_error_msg());
+        }
+        $stmt = $this->conn->prepareWrite('INSERT INTO ' . TableRegistry::AGENT_GUARD
+            . ' (user_id, enabled, applies_to, policy, killed, updated_at, updated_by) VALUES (?, ?, ?, ?, 0, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), applies_to = VALUES(applies_to), policy = VALUES(policy),'
+            . ' updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)');
+        $this->conn->bind($stmt, 'iissis', [$userId, $enabled ? 1 : 0, $appliesTo, $json, $now, mb_substr($by, 0, 64)]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** Turns the kill switch on or off; false when the account has no guard to switch. */
+    public function setKilled(int $userId, bool $killed, string $by, int $now): bool
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
+            . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ? WHERE user_id = ?');
+        $by = mb_substr($by, 0, 64);
+        $this->conn->bind($stmt, 'iisisi', [$killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by, $userId]);
+        $this->conn->executeUpdate($stmt);
+
+        return $this->load($userId) !== null;
+    }
+
+    /**
+     * Records one decision and answers its id. Older entries than KEEP_DAYS
+     * are removed a batch at a time as new ones are written.
+     *
+     * @param array<string, mixed> $res GuardEngine::evaluate()'s answer
+     * @param array<string, mixed> $args the arguments the tool was checked with, secrets already left out
+     */
+    public function recordDecision(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $res, array $args, bool $executed, int $policyVersion, ?string $note = null): int
+    {
+        $reasons = json_encode(array_map(static fn (array $r): array => ['code' => $r['code'], 'text' => $r['text']], $res['reasons']), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $argsJson = json_encode($args === [] ? new \stdClass() : $args, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        if (!is_string($reasons) || !is_string($argsJson)) {
+            throw new \RuntimeException('A spend guard decision could not be written as JSON: ' . json_last_error_msg());
+        }
+        if (strlen($argsJson) > 60000) {
+            $argsJson = '{"_left_out":"the arguments were over 60 KB"}';
+        }
+        $campaign = $res['campaign'] ?? null;
+        $stmt = $this->conn->prepareWrite('INSERT INTO ' . TableRegistry::AGENT_GUARD_LOG
+            . ' (user_id, created_ms, agent, source, method, path, tool, kind, campaign, from_value, to_value, change_pct, decision, executed, mode, reasons, args, policy_version, note)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $this->conn->bind($stmt, 'iisssssssdddsisssis', [
+            $userId,
+            $nowMs,
+            mb_substr($agent, 0, 64),
+            $source,
+            $method,
+            mb_substr($path, 0, 255),
+            mb_substr((string) $res['tool'], 0, 64),
+            (string) $res['kind'],
+            $campaign === null ? null : mb_substr((string) $campaign, 0, 128),
+            self::finiteOrNull($res['from'] ?? null),
+            self::finiteOrNull($res['to'] ?? null),
+            self::finiteOrNull($res['change_pct'] ?? null),
+            (string) $res['decision'],
+            $executed ? 1 : 0,
+            (string) $res['mode'],
+            $reasons,
+            $argsJson,
+            $policyVersion,
+            $note === null ? null : mb_substr($note, 0, 255),
+        ]);
+        $id = $this->conn->executeInsert($stmt);
+        $this->prune($userId, $nowMs);
+
+        return $id;
+    }
+
+    /** A write the guard let through did not run: it no longer counts as a change. */
+    public function markNotRun(int $userId, int $logId, string $note): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_LOG . ' SET executed = 0, note = ? WHERE log_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'sii', [mb_substr($note, 0, 255), $logId, $userId]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /**
+     * The changes to what spends that guarded keys made since $sinceMs, as
+     * the engine reads them.
+     *
+     * @return list<array{ts: int, campaign: string|null, tool: string}>
+     */
+    public function changesSince(int $userId, int $sinceMs): array
+    {
+        $kinds = implode(',', array_fill(0, count(self::COUNTED_KINDS), '?'));
+        $stmt = $this->conn->prepareWrite('SELECT created_ms, campaign, tool FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND kind IN (' . $kinds . ') ORDER BY created_ms LIMIT 5000');
+        $this->conn->bind($stmt, 'ii' . str_repeat('s', count(self::COUNTED_KINDS)), [$userId, $sinceMs, ...self::COUNTED_KINDS]);
+        $out = [];
+        foreach ($this->conn->fetchAll($stmt) as $r) {
+            $change = ['ts' => (int) $r['created_ms'], 'tool' => (string) $r['tool']];
+            if ($r['campaign'] !== null) {
+                $change['campaign'] = (string) $r['campaign'];
+            }
+            $out[] = $change;
+        }
+
+        return $out;
+    }
+
+    /**
+     * The newest decisions, before $beforeId when given.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function entries(int $userId, int $limit, ?int $beforeId): array
+    {
+        $sql = 'SELECT log_id, created_ms, agent, source, method, path, tool, kind, campaign, from_value, to_value, change_pct, decision, executed, mode, reasons, args, policy_version, note FROM '
+            . TableRegistry::AGENT_GUARD_LOG . ' WHERE user_id = ?' . ($beforeId !== null ? ' AND log_id < ?' : '') . ' ORDER BY log_id DESC LIMIT ?';
+        $stmt = $this->conn->prepareWrite($sql);
+        $this->conn->bind($stmt, $beforeId !== null ? 'iii' : 'ii', $beforeId !== null ? [$userId, $beforeId, $limit] : [$userId, $limit]);
+        $out = [];
+        foreach ($this->conn->fetchAll($stmt) as $r) {
+            $reasons = json_decode((string) $r['reasons'], true);
+            $args = json_decode((string) $r['args'], true);
+            // One entry that does not read is shown as such, not left out and
+            // not allowed to hide the rest of the log (CLAUDE.md #24).
+            $unread = !is_array($reasons) || !is_array($args);
+            if ($unread) {
+                error_log('p202: spend guard: log entry ' . (int) $r['log_id'] . ' does not read as JSON.');
+                $reasons = [['code' => 'entry_unreadable', 'text' => 'This entry\'s reasons and arguments could not be read.']];
+                $args = null;
+            }
+            $ms = (int) $r['created_ms'];
+            $out[] = [
+                'id' => (int) $r['log_id'],
+                'ts' => gmdate('Y-m-d\TH:i:s', intdiv($ms, 1000)) . '.' . sprintf('%03d', $ms % 1000) . 'Z',
+                'agent' => (string) $r['agent'],
+                'source' => (string) $r['source'],
+                'method' => (string) $r['method'],
+                'path' => (string) $r['path'],
+                'tool' => (string) $r['tool'],
+                'kind' => (string) $r['kind'],
+                'campaign' => $r['campaign'] === null ? null : (string) $r['campaign'],
+                'from' => $r['from_value'] === null ? null : (float) $r['from_value'],
+                'to' => $r['to_value'] === null ? null : (float) $r['to_value'],
+                'change_pct' => $r['change_pct'] === null ? null : (float) $r['change_pct'],
+                'decision' => (string) $r['decision'],
+                'executed' => (int) $r['executed'] === 1,
+                'mode' => (string) $r['mode'],
+                'reasons' => $reasons,
+                'args' => $args,
+                'policy_version' => (int) $r['policy_version'],
+                'note' => $r['note'] === null ? null : (string) $r['note'],
+            ];
+        }
+
+        return $out;
+    }
+
+    private function prune(int $userId, int $nowMs): void
+    {
+        $stmt = $this->conn->prepareWrite('DELETE FROM ' . TableRegistry::AGENT_GUARD_LOG . ' WHERE user_id = ? AND created_ms < ? ORDER BY created_ms LIMIT ' . self::PRUNE_BATCH);
+        $this->conn->bind($stmt, 'ii', [$userId, $nowMs - self::KEEP_DAYS * 86400000]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** Whether $e, or one it wraps, is the server's 1146 for the guard's own table. */
+    public static function tableMissing(\Throwable $e): bool
+    {
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            if (Connection::isMysqlError($current, 1146, '') && preg_match('/\b' . TableRegistry::AGENT_GUARD . '\b/', $current->getMessage()) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function finiteOrNull(mixed $v): ?float
+    {
+        return (is_int($v) || is_float($v)) && is_finite((float) $v) ? (float) $v : null;
+    }
+}

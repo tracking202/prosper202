@@ -5827,6 +5827,9 @@ class UPGRADE
                 // The sealed integration secrets store and its record of changes (0H6C).
                 \Prosper202\Database\Tables\SecretTables::integrationSecrets(),
                 \Prosper202\Database\Tables\SecretTables::integrationSecretEvents(),
+                // The spend guard on AI agents and its decisions (Prosper202\AgentGuard\GuardStore).
+                \Prosper202\Database\Tables\MiscTables::agentGuard(),
+                \Prosper202\Database\Tables\MiscTables::agentGuardLog(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

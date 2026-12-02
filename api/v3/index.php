@@ -21,10 +21,12 @@ use Api\V3\InsufficientScopeException;
 use Api\V3\RequestContext;
 use Api\V3\Router;
 use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\TooManyRequestsException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\AgentGuardGate;
 use Api\V3\Support\PathId;
 use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
@@ -2011,18 +2013,49 @@ try {
 
     $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore, $auth);
 
-    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams) {
+    // The account's AI agent limits (AgentGuardGate): every write a key it
+    // holds sends is checked below, before it runs, and so is the apply of a
+    // staged change by such a key. A signed-in person is never held.
+    $agentGuard = AgentGuardGate::forRequest($db, $signedInBySession ? '' : Auth::bearerKey($headers), $userId, $signedInBySession);
+    // Changing them asks what minting the keys they hold asks (Account ›
+    // API keys); reading them and asking a check need no permission.
+    $router->group('/agent-guard', function (Router $r) use ($db, $auth, $userId, $agentGuard, $signedInBySession, $payload, $queryParams) {
+        $make = fn() => new \Api\V3\Controllers\AgentGuardController(
+            $db,
+            $userId,
+            $agentGuard,
+            $signedInBySession ? 'signed in as user ' . $userId : $agentGuard->callerLabel(),
+            static fn (): int => (int) floor(microtime(true) * 1000),
+        );
+        $r->get('', fn() => $make()->get());
+        $r->put('', function () use ($make, $auth, $db, $payload) {
+            $auth->requirePermission($db, 'access_to_personal_settings');
+            return $make()->put($payload);
+        });
+        $r->post('/kill', function () use ($make, $auth, $db, $payload) {
+            $auth->requirePermission($db, 'access_to_personal_settings');
+            return $make()->kill($payload, true);
+        });
+        $r->post('/reset', function () use ($make, $auth, $db, $payload) {
+            $auth->requirePermission($db, 'access_to_personal_settings');
+            return $make()->kill($payload, false);
+        });
+        $r->get('/log', fn() => $make()->log($queryParams));
+        $r->post('/check', fn() => $make()->check($payload));
+    });
+
+    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams, $agentGuard) {
         $r->get('', fn() => $stagedChanges()->list($queryParams));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters, $agentGuard) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters) {
+                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard) {
                     $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
@@ -2030,7 +2063,18 @@ try {
                     foreach ($target['middleware'] as $mw) {
                         $mw();
                     }
-                    return ($target['handler'])($target['pathParams']);
+                    // A key the proposer's AI agent limits hold is held here
+                    // too: applying is not a way round them.
+                    $guardArea = scopeAreaForPath($p);
+                    $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true);
+                    try {
+                        return ($target['handler'])($target['pathParams']);
+                    } catch (\Throwable $e) {
+                        if ($guardLog !== null) {
+                            $agentGuard->notRun($proposerId, $guardLog, $e);
+                        }
+                        throw $e;
+                    }
                 }
             );
         });
@@ -2111,6 +2155,11 @@ try {
             // override: verify?staged=1 stays a read, so a read-scoped key
             // reaches the staging branch's "staged is not supported here"
             // 422 instead of a baffling 403 about stage scope.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/agent-guard/check') {
+            // Asking what the AI agent limits decide changes no setup: a key
+            // that may read them may ask, the agent they hold included.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate')) {
@@ -2212,6 +2261,10 @@ try {
                 $stagePreview = null;
             }
         }
+        if ($scopeArea !== null) {
+            // A proposal the AI agent limits refuse outright is not recorded.
+            $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true);
+        }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
     } else {
         // Run middleware stack
@@ -2234,8 +2287,21 @@ try {
                 'dry_run' => 'This route has no preview; remove dry_run to perform the write.',
             ]);
         } else {
-            // A previewing write's handler reads dry_run itself.
-            $response = ($match['handler'])($match['pathParams']);
+            // A write a key the AI agent limits hold sends runs only when
+            // they allow it; a preview is not a write and is not held.
+            $guardLog = null;
+            if (!$dryRun && $scopeArea !== null && $scopeAction === 'write') {
+                $guardLog = $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null);
+            }
+            try {
+                // A previewing write's handler reads dry_run itself.
+                $response = ($match['handler'])($match['pathParams']);
+            } catch (\Throwable $e) {
+                if ($guardLog !== null) {
+                    $agentGuard->notRun($userId, $guardLog, $e);
+                }
+                throw $e;
+            }
         }
     }
 
@@ -2329,6 +2395,8 @@ try {
         $extra = ['retry_after_seconds' => $e->retryAfter] + $extra;
     }
     Bootstrap::errorResponse($e->getMessage(), $e->getHttpStatus(), $extra);
+} catch (GuardRefusedException $e) {
+    Bootstrap::errorResponse($e->getMessage(), 403, ['code' => $e->errorCode(), 'details' => $e->getDetails()]);
 } catch (HttpException $e) {
     $code = $e->getHttpStatus();
     $message = $e->getMessage();

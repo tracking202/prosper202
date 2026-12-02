@@ -1,0 +1,522 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\AgentGuard;
+
+/**
+ * The spend guard's decision: one call an agent wants to make, checked
+ * against the account's policy and the live state (spend so far, hourly
+ * results, the changes the agent already made). Pure: it reads nothing and
+ * writes nothing. GuardEngineParityTest holds it to the reference engine
+ * (tests/AgentGuard/guard-engine.js), reasons' words included, so numbers in
+ * the text print as JavaScript prints them.
+ *
+ * A decision is allow, ask (a person says yes first) or deny. Deny wins,
+ * then ask. Pausing stays allowed while the kill switch is on, and the kill
+ * switch trips on results only once the window's spend reaches min_spend.
+ */
+final class GuardEngine
+{
+    public const KINDS = ['read', 'budget', 'bid', 'pause', 'enable', 'create', 'delete', 'other'];
+    public const ACTIONS = ['allow', 'check', 'ask', 'deny'];
+    public const AUDIT_FIELDS = ['ts', 'agent', 'tool', 'kind', 'campaign', 'from', 'to', 'change_pct', 'decision', 'executed', 'mode', 'reasons', 'args', 'policy_version'];
+    public const POLICY_GROUPS = ['caps', 'steps', 'approval', 'kill_switch', 'anomaly'];
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * @param array<string, mixed> $policy
+     * @param array<string, mixed> $state
+     * @return array{tripped: bool, code?: string, text?: string}
+     */
+    public static function killStatus(array $policy, array $state): array
+    {
+        $k = self::group($policy, 'kill_switch');
+        $hours = self::lastN(self::list($state['hours'] ?? null), self::orDefault($k['hours'] ?? null, 6.0));
+        $spend = 0.0;
+        $conv = 0.0;
+        $value = 0.0;
+        foreach ($hours as $h) {
+            $h = is_array($h) ? $h : [];
+            $spend += self::numOr0($h['spend'] ?? null);
+            $conv += self::numOr0($h['conv'] ?? null);
+            $value += self::numOr0($h['value'] ?? null);
+        }
+        if (self::truthy($state['killed'] ?? null)) {
+            return ['tripped' => true, 'code' => 'kill_manual', 'text' => 'The kill switch is on.'];
+        }
+        if ($hours === [] || $spend < self::orDefault($k['min_spend'] ?? null, 0.0)) {
+            return ['tripped' => false];
+        }
+        $n = count($hours);
+        if (self::gt0($k['target_cpa'] ?? null) && self::gt0($k['cpa_multiple'] ?? null)) {
+            $lim = self::num($k['target_cpa']) * self::num($k['cpa_multiple']);
+            if ($conv == 0 ? $spend >= $lim : $spend / $conv > $lim) {
+                return ['tripped' => true, 'code' => 'kill_cpa', 'text' => ($conv != 0
+                    ? 'Cost per conversion over the last ' . $n . ' hours is ' . self::js(self::r1($spend / $conv))
+                    : 'No conversions in the last ' . $n . ' hours on ' . self::js(self::r1($spend)) . ' of spend')
+                    . ', over ' . self::js($k['cpa_multiple']) . 'x the ' . self::js($k['target_cpa']) . ' target.'];
+            }
+        }
+        if (self::gt0($k['roas_floor'] ?? null) && self::div($value, $spend) < self::num($k['roas_floor'])) {
+            return ['tripped' => true, 'code' => 'kill_roas', 'text' => 'Return on spend over the last ' . $n . ' hours is '
+                . self::js(self::r1(self::div($value, $spend))) . 'x, under the ' . self::js($k['roas_floor']) . 'x floor.'];
+        }
+
+        return ['tripped' => false];
+    }
+
+    /**
+     * @param array<string, mixed> $policy
+     * @param array<string, mixed> $state
+     * @return array{code: string, text: string}|null
+     */
+    public static function anomaly(array $policy, array $state): ?array
+    {
+        $a = self::group($policy, 'anomaly');
+        $h = self::list($state['hours'] ?? null);
+        $b = self::orDefault($a['baseline_hours'] ?? null, 24.0);
+        if (!self::gt0($a['spend_multiple'] ?? null) || count($h) < $b + 1) {
+            return null;
+        }
+        $lastRow = $h[count($h) - 1];
+        $last = self::numOr0(is_array($lastRow) ? ($lastRow['spend'] ?? null) : null);
+        $window = array_slice($h, -(int) ($b + 1), -1);
+        $med = self::median(array_map(static fn (mixed $x): float => self::numOr0(is_array($x) ? ($x['spend'] ?? null) : null), $window));
+        $multiple = self::num($a['spend_multiple']);
+
+        return $med > 0 && $last > $multiple * $med
+            ? ['code' => 'anomaly', 'text' => 'Spend in the last hour (' . self::js(self::r1($last)) . ') is over ' . self::js($a['spend_multiple'])
+                . 'x the usual hour (' . self::js(self::r1($med)) . ').']
+            : null;
+    }
+
+    /**
+     * @param array<string, mixed> $policy
+     * @param array{tool?: mixed, args?: mixed} $call
+     * @param array<string, mixed> $state
+     * @return array{decision: string, tool: string, kind: string, mode: string, reasons: list<array{code: string, text: string}>, campaign?: ?string, from?: ?float, to?: ?float, change_pct?: ?float}
+     */
+    public static function evaluate(array $policy, array $call, array $state = []): array
+    {
+        $deny = [];
+        $ask = [];
+        $tool = self::str($call['tool'] ?? '');
+        $args = is_array($call['args'] ?? null) ? $call['args'] : [];
+        $tools = is_array($policy['tools'] ?? null) ? $policy['tools'] : [];
+        $t = array_key_exists($tool, $tools) && is_array($tools[$tool]) ? $tools[$tool] : null;
+        $mode = ($policy['mode'] ?? null) === 'enforce' ? 'enforce' : 'dry_run';
+        $out = static function (string $decision, array $extra = []) use (&$deny, &$ask, $tool, $t, $mode): array {
+            return ['decision' => $decision, 'tool' => $tool, 'kind' => $t !== null && is_string($t['kind'] ?? null) ? $t['kind'] : 'other', 'mode' => $mode,
+                'reasons' => array_merge($deny, $ask)] + $extra;
+        };
+        if ($t === null) {
+            $default = $policy['default_action'] ?? null;
+            $d = in_array($default, self::ACTIONS, true) && $default !== 'check' ? $default : 'ask';
+            $reason = ['code' => 'unknown_tool', 'text' => $tool . ' isn’t in the policy.'];
+            if ($d === 'deny') {
+                $deny[] = $reason;
+            } else {
+                $ask[] = $reason;
+            }
+
+            return $out($d);
+        }
+        $action = $t['action'] ?? null;
+        if ($action === 'deny') {
+            $deny[] = ['code' => 'tool_denied', 'text' => 'The policy never allows ' . $tool . '.'];
+
+            return $out('deny');
+        }
+        if ($action === 'allow') {
+            return $out('allow');
+        }
+        $kind = $t['kind'] ?? null;
+        $now = array_key_exists('now', $state) && $state['now'] !== null ? self::toMs($state['now']) : floor(microtime(true) * 1000);
+        if ($kind === 'read') {
+            return $out($action === 'ask' ? 'ask' : 'allow');
+        }
+        $campaignArg = self::truthy($t['campaign_arg'] ?? null) ? self::str($t['campaign_arg']) : null;
+        $id = $campaignArg !== null && array_key_exists($campaignArg, $args) ? $args[$campaignArg] : null;
+        $key = $id === null ? '' : self::str($id);
+        $scale = self::num($t['scale'] ?? null) > 0 ? self::num($t['scale']) : 1.0;
+        $valueArg = self::truthy($t['value_arg'] ?? null) ? self::str($t['value_arg']) : null;
+        $raw = $valueArg !== null ? self::num($args[$valueArg] ?? null) : NAN;
+        $to = $raw / $scale;
+        $okTo = $to >= 0 && is_finite($to);
+        $from = NAN;
+        $pct = null;
+        $kill = self::killStatus($policy, $state);
+        $grows = $kind === 'enable' || $kind === 'create';
+        if ($kill['tripped'] && $kind !== 'pause') {
+            $deny[] = ['code' => (string) $kill['code'], 'text' => $kill['text'] . ' Only pausing is allowed until a person resets it.'];
+        }
+        $changes = self::list($state['changes'] ?? null);
+        $recent = array_values(array_filter($changes, static fn (mixed $c): bool => $now - self::toMs(is_array($c) ? ($c['ts'] ?? null) : null) < 86400000));
+        $S = self::group($policy, 'steps');
+        $C = self::group($policy, 'caps');
+        $A = self::group($policy, 'approval');
+        if ($kind !== 'pause' && self::gt0($S['max_changes_per_24h'] ?? null) && count($recent) >= self::num($S['max_changes_per_24h'])) {
+            $deny[] = ['code' => 'too_many_changes', 'text' => count($recent) . ' changes in the last 24 hours; the limit is ' . self::js($S['max_changes_per_24h']) . '.'];
+        }
+        $up = false;
+        if ($kind === 'budget' || $kind === 'bid') {
+            $cur = $kind === 'budget' ? ($state['budgets'] ?? null) : ($state['bids'] ?? null);
+            $from = is_array($cur) && array_key_exists($key, $cur) ? self::num($cur[$key]) : NAN;
+            if (!$okTo) {
+                $deny[] = ['code' => 'bad_value', 'text' => 'Can’t read the new value from ' . ($valueArg ?? 'the arguments') . '.'];
+            } elseif (!($from >= 0)) {
+                $ask[] = ['code' => 'unknown_current', 'text' => 'The current ' . $kind . ' for ' . ($key !== '' ? $key : 'this item') . ' isn’t known, so the size of the change can’t be checked.'];
+            } elseif ($to > $from) {
+                $up = true;
+                $pct = $from > 0 ? ($to - $from) / $from * 100 : INF;
+                $maxRaw = $kind === 'budget' ? ($S['max_budget_change_pct'] ?? null) : ($S['max_bid_change_pct'] ?? null);
+                if (self::gt0($maxRaw) && $pct > self::num($maxRaw) + 1e-9) {
+                    $max = self::num($maxRaw);
+                    $deny[] = ['code' => 'step_too_big', 'text' => 'Raises the ' . $kind . ' by ' . (is_finite($pct) ? self::js(self::r1($pct)) . '%' : 'more than 100%')
+                        . '; the most per step is ' . self::js($maxRaw) . '% (up to ' . self::js(self::r1($from * (1 + $max / 100))) . ').'];
+                }
+            }
+            if ($kind === 'budget' && $up) {
+                if (self::gt0($C['campaign_daily_budget'] ?? null) && $to > self::num($C['campaign_daily_budget'])) {
+                    $deny[] = ['code' => 'campaign_cap', 'text' => 'A daily budget of ' . self::js(self::r1($to)) . ' is over the ' . self::js($C['campaign_daily_budget']) . ' cap per campaign.'];
+                }
+                if (self::gt0($A['budget_increase_over'] ?? null) && $to - $from > self::num($A['budget_increase_over'])) {
+                    $ask[] = ['code' => 'big_increase', 'text' => 'Adds ' . self::js(self::r1($to - $from)) . ' a day; increases over ' . self::js($A['budget_increase_over']) . ' need a person’s yes.'];
+                }
+            }
+        }
+        if ($grows) {
+            $up = true;
+            if (($A['new_spend'] ?? null) !== false) {
+                $ask[] = ['code' => 'new_spend', 'text' => ($kind === 'create' ? 'Creating' : 'Turning on') . ' something that spends needs a person’s yes.'];
+            }
+            if ($kind === 'create' && $valueArg !== null && !$okTo) {
+                $ask[] = ['code' => 'bad_value', 'text' => 'No daily budget found in ' . $valueArg . '.'];
+            }
+            if ($kind === 'create' && $okTo && $to > 0 && self::gt0($C['campaign_daily_budget'] ?? null) && $to > self::num($C['campaign_daily_budget'])) {
+                $deny[] = ['code' => 'campaign_cap', 'text' => 'A daily budget of ' . self::js(self::r1($to)) . ' is over the ' . self::js($C['campaign_daily_budget']) . ' cap per campaign.'];
+            }
+        }
+        if ($up) {
+            $budgets = is_array($state['budgets'] ?? null) ? $state['budgets'] : [];
+            $total = 0.0;
+            foreach ($budgets as $b) {
+                $total += self::numOr0($b);
+            }
+            $paused = is_array($state['paused_budgets'] ?? null) ? $state['paused_budgets'] : [];
+            if ($kind === 'budget' && $from >= 0) {
+                $total += $to - $from;
+            } elseif ($kind === 'create' && $okTo && $to > 0) {
+                $total += $to;
+            } elseif ($kind === 'enable' && array_key_exists($key, $paused)) {
+                $total += self::numOr0($paused[$key]);
+            }
+            $today = self::numOr0($state['spend_today'] ?? null);
+            $month = self::numOr0($state['spend_month'] ?? null);
+            $daily = $C['daily_spend'] ?? null;
+            if (self::gt0($daily) && $today >= self::num($daily)) {
+                $deny[] = ['code' => 'daily_cap_spent', 'text' => 'Today’s spend (' . self::js(self::r1($today)) . ') has reached the ' . self::js($daily) . ' daily cap.'];
+            } elseif (self::gt0($daily) && $kind !== 'bid' && $total > self::num($daily)) {
+                $deny[] = ['code' => 'daily_cap', 'text' => 'Daily budgets would add up to ' . self::js(self::r1($total)) . ', over the ' . self::js($daily) . ' daily cap.'];
+            }
+            $monthly = $C['monthly_spend'] ?? null;
+            if (self::gt0($monthly)) {
+                $sec = (int) floor($now / 1000);
+                $left = (int) gmdate('t', $sec) - (int) gmdate('j', $sec);
+                $proj = $month + max(0.0, $total - $today) + $total * $left;
+                if ($kind !== 'bid' && $proj > self::num($monthly)) {
+                    $deny[] = ['code' => 'monthly_cap', 'text' => 'At these budgets the month would end near ' . self::js(self::r1($proj)) . ', over the ' . self::js($monthly) . ' monthly cap.'];
+                }
+            }
+            $an = self::anomaly($policy, $state);
+            if ($an !== null) {
+                $ask[] = $an;
+            }
+            $cooldown = $S['cooldown_hours'] ?? null;
+            if (self::gt0($cooldown) && $key !== '') {
+                $times = [];
+                foreach ($changes as $c) {
+                    $c = is_array($c) ? $c : [];
+                    if ((array_key_exists('campaign', $c) ? self::str($c['campaign']) : 'undefined') === $key) {
+                        $times[] = self::toMs($c['ts'] ?? null);
+                    }
+                }
+                $last = $times === [] ? null : max($times);
+                if ($last !== null && $now - $last < self::num($cooldown) * 3600000) {
+                    $ask[] = ['code' => 'cooldown', 'text' => $key . ' was changed ' . self::js(self::r1(($now - $last) / 3600000)) . ' hours ago; the cooldown is ' . self::js($cooldown) . ' hours.'];
+                }
+            }
+        }
+        if ($kind === 'delete') {
+            $ask[] = ['code' => 'delete', 'text' => 'Deleting can’t be undone.'];
+        }
+        if ($kind === 'other') {
+            $ask[] = ['code' => 'other', 'text' => 'The policy has no rule for what ' . $tool . ' does.'];
+        }
+        if ($action === 'ask') {
+            $ask[] = ['code' => 'tool_ask', 'text' => 'The policy asks a person before ' . $tool . '.'];
+        }
+        $extra = [
+            'campaign' => $key !== '' ? $key : null,
+            'from' => $from >= 0 ? $from : null,
+            'to' => $okTo ? $to : null,
+            'change_pct' => $pct === null ? null : (is_finite($pct) ? self::r1($pct) : null),
+        ];
+
+        return $out($deny !== [] ? 'deny' : ($ask !== [] ? 'ask' : 'allow'), $extra);
+    }
+
+    /**
+     * The audit record of one decision, holding the fields the policy's
+     * `audit` list keeps (every field when the list is absent or empty).
+     *
+     * @param array<string, mixed> $policy
+     * @param array{tool?: mixed, args?: mixed} $call
+     * @param array<string, mixed> $res
+     * @return array<string, mixed>
+     */
+    public static function logEntry(array $policy, array $call, array $res, bool $executed, string $agent, int|float|string $now): array
+    {
+        $ms = self::toMs($now);
+        $sec = (int) floor($ms / 1000);
+        $all = [
+            'ts' => gmdate('Y-m-d\TH:i:s', $sec) . '.' . sprintf('%03d', (int) ($ms - $sec * 1000)) . 'Z',
+            'agent' => $agent,
+            'tool' => $res['tool'],
+            'kind' => $res['kind'],
+            'campaign' => $res['campaign'] ?? null,
+            'from' => $res['from'] ?? null,
+            'to' => $res['to'] ?? null,
+            'change_pct' => $res['change_pct'] ?? null,
+            'decision' => $res['decision'],
+            'executed' => $executed,
+            'mode' => $res['mode'],
+            'reasons' => array_map(static fn (array $r): string => $r['code'] . ': ' . $r['text'], $res['reasons']),
+            'args' => is_array($call['args'] ?? null) ? $call['args'] : [],
+            'policy_version' => self::truthy($policy['version'] ?? null) ? $policy['version'] : 1,
+        ];
+        $keep = is_array($policy['audit'] ?? null) && $policy['audit'] !== [] ? $policy['audit'] : self::AUDIT_FIELDS;
+        $e = [];
+        foreach (self::AUDIT_FIELDS as $f) {
+            if (in_array($f, $keep, true)) {
+                $e[$f] = $all[$f];
+            }
+        }
+
+        return $e;
+    }
+
+    /**
+     * The reference engine's own checks of a policy's values. The API's
+     * shape checks (unknown keys, types of the text fields) are Policy's.
+     *
+     * @return list<string>
+     */
+    public static function validatePolicy(mixed $p): array
+    {
+        if (!is_array($p)) {
+            return ['The policy must be a JSON object.'];
+        }
+        $e = [];
+        if (!in_array($p['mode'] ?? null, ['enforce', 'dry_run'], true)) {
+            $e[] = 'mode must be enforce or dry_run.';
+        }
+        foreach (self::POLICY_GROUPS as $g) {
+            $group = is_array($p[$g] ?? null) ? $p[$g] : [];
+            foreach ($group as $k => $v) {
+                if ($k === 'new_spend') {
+                    continue;
+                }
+                if ($v !== null && !((is_int($v) || is_float($v)) && $v >= 0 && is_finite((float) $v))) {
+                    $e[] = $g . '.' . $k . ' must be a number of 0 or more.';
+                }
+            }
+        }
+        $tools = is_array($p['tools'] ?? null) ? $p['tools'] : [];
+        foreach ($tools as $n => $t) {
+            $t = is_array($t) ? $t : [];
+            $kind = $t['kind'] ?? null;
+            $action = $t['action'] ?? null;
+            if (!in_array($kind, self::KINDS, true)) {
+                $e[] = $n . ': kind must be one of ' . implode(', ', self::KINDS) . '.';
+            }
+            if (!in_array($action, self::ACTIONS, true)) {
+                $e[] = $n . ': action must be allow, check, ask or deny.';
+            }
+            if (($kind === 'budget' || $kind === 'bid') && $action === 'check' && !self::truthy($t['value_arg'] ?? null)) {
+                $e[] = $n . ': a ' . $kind . ' tool needs value_arg, the argument that holds the new value.';
+            }
+            if (($kind === 'budget' || $kind === 'bid') && $action === 'check' && !self::truthy($t['campaign_arg'] ?? null)) {
+                $e[] = $n . ': a ' . $kind . ' tool needs campaign_arg, the argument that names what changes.';
+            }
+        }
+
+        return $e;
+    }
+
+    /** A number as JavaScript writes it into text. */
+    public static function js(mixed $n): string
+    {
+        if (is_int($n)) {
+            return (string) $n;
+        }
+        if (!is_float($n)) {
+            return self::str($n);
+        }
+        if (is_nan($n)) {
+            return 'NaN';
+        }
+        if (is_infinite($n)) {
+            return $n > 0 ? 'Infinity' : '-Infinity';
+        }
+        if ($n == 0.0) {
+            return '0';
+        }
+        if ($n == floor($n) && abs($n) < 1e21) {
+            return number_format($n, 0, '.', '');
+        }
+        $s = json_encode($n);
+        if (!is_string($s)) {
+            throw new \RuntimeException('A finite number could not be written as text.');
+        }
+
+        return str_replace('.0e', 'e', $s);
+    }
+
+    /** JavaScript's Number() of a value read from JSON; NaN where it reads none. */
+    public static function num(mixed $v): float
+    {
+        if (is_int($v) || is_float($v)) {
+            return (float) $v;
+        }
+        if (is_string($v) && trim($v) !== '') {
+            $t = trim($v);
+
+            return is_numeric($t) ? (float) $t : NAN;
+        }
+
+        return NAN;
+    }
+
+    private static function numOr0(mixed $v): float
+    {
+        $n = self::num($v);
+
+        return is_nan($n) ? 0.0 : $n;
+    }
+
+    /** `v || d` for a policy number: absent, 0 or unreadable takes the default. */
+    private static function orDefault(mixed $v, float $d): float
+    {
+        $n = self::num($v);
+
+        return is_nan($n) || $n == 0 ? $d : $n;
+    }
+
+    /** `v > 0` as JavaScript compares a value read from JSON. */
+    private static function gt0(mixed $v): bool
+    {
+        if (is_bool($v)) {
+            return $v;
+        }
+        $n = self::num($v);
+
+        return !is_nan($n) && $n > 0;
+    }
+
+    private static function truthy(mixed $v): bool
+    {
+        if (is_float($v) && is_nan($v)) {
+            return false;
+        }
+
+        return $v !== null && $v !== false && $v !== '' && $v !== 0 && $v !== 0.0;
+    }
+
+    /** JavaScript's String() of an id or a name. */
+    private static function str(mixed $v): string
+    {
+        return match (true) {
+            is_string($v) => $v,
+            is_bool($v) => $v ? 'true' : 'false',
+            is_int($v), is_float($v) => self::js($v),
+            $v === null => 'null',
+            default => '[object Object]',
+        };
+    }
+
+    public static function r1(float $x): float
+    {
+        return floor($x * 10 + 0.5) / 10;
+    }
+
+    private static function div(float $a, float $b): float
+    {
+        if ($b == 0.0) {
+            return $a == 0.0 ? NAN : ($a > 0 ? INF : -INF);
+        }
+
+        return $a / $b;
+    }
+
+    /** @param list<float> $a */
+    private static function median(array $a): float
+    {
+        sort($a, SORT_NUMERIC);
+        $n = count($a);
+        if ($n === 0) {
+            return 0.0;
+        }
+
+        return $n % 2 === 1 ? $a[intdiv($n - 1, 2)] : ($a[intdiv($n, 2) - 1] + $a[intdiv($n, 2)]) / 2;
+    }
+
+    public static function toMs(mixed $v): float
+    {
+        if (is_int($v) || is_float($v)) {
+            return (float) $v;
+        }
+        if (!is_string($v) || trim($v) === '') {
+            return NAN;
+        }
+        try {
+            $d = new \DateTimeImmutable($v, new \DateTimeZone('UTC'));
+        } catch (\Exception) {
+            return NAN;
+        }
+
+        return (float) $d->format('U') * 1000 + (float) $d->format('v');
+    }
+
+    /**
+     * @param array<string, mixed> $policy
+     * @return array<string, mixed>
+     */
+    private static function group(array $policy, string $name): array
+    {
+        return is_array($policy[$name] ?? null) ? $policy[$name] : [];
+    }
+
+    /** @return list<mixed> */
+    private static function list(mixed $v): array
+    {
+        return is_array($v) ? array_values($v) : [];
+    }
+
+    /**
+     * `list.slice(-n)`: the last n, all of them when n is the length or more.
+     *
+     * @param list<mixed> $list
+     * @return list<mixed>
+     */
+    private static function lastN(array $list, float $n): array
+    {
+        $k = (int) $n;
+
+        return $k <= 0 ? $list : array_slice($list, -$k);
+    }
+}

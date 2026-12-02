@@ -65,6 +65,9 @@ final class MiscTables
             self::bot202FacebookPixelClickEvents(),
             // ChatGPT Ads pixel on a landing page
             self::landingPageOpenAiPixel(),
+            // The spend guard on AI agents and its decisions
+            self::agentGuard(),
+            self::agentGuardLog(),
         ];
     }
 
@@ -769,6 +772,71 @@ final class MiscTables
                 PRIMARY KEY (`event_type_id`),
                 KEY `event_type_id` (`event_type_id`,`event_type_description`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
+        );
+    }
+    /**
+     * Each account's spend guard on AI agents (Prosper202\AgentGuard\GuardStore),
+     * from 1.9.81 on: whether it is on, which keys it holds (`ai_connections`
+     * or every `api_keys`), the policy as JSON, and the kill switch, which
+     * only a person resets. No row is off.
+     */
+    public static function agentGuard(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::AGENT_GUARD,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AGENT_GUARD . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `enabled` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `applies_to` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'ai_connections',
+                `policy` mediumtext NOT NULL,
+                `killed` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `killed_at` int(10) unsigned DEFAULT NULL,
+                `killed_by` varchar(64) DEFAULT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                `updated_by` varchar(64) NOT NULL DEFAULT '',
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='What an AI agent acting through the API may change or spend'"
+        );
+    }
+
+    /**
+     * The spend guard's decisions (Prosper202\AgentGuard\GuardStore), from
+     * 1.9.81 on: one row per write a guarded key asked for, checked or
+     * proposed, with what the guard decided, why, and whether the write ran
+     * (`executed`). The executed rows of the kinds that change spend are the
+     * changes the guard counts. Kept 90 days.
+     */
+    public static function agentGuardLog(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::AGENT_GUARD_LOG,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AGENT_GUARD_LOG . "` (
+                `log_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `created_ms` bigint(20) unsigned NOT NULL,
+                `agent` varchar(64) NOT NULL DEFAULT '',
+                `source` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `method` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `path` varchar(255) NOT NULL DEFAULT '',
+                `tool` varchar(64) NOT NULL,
+                `kind` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `campaign` varchar(128) DEFAULT NULL,
+                `from_value` double DEFAULT NULL,
+                `to_value` double DEFAULT NULL,
+                `change_pct` double DEFAULT NULL,
+                `decision` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `executed` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `mode` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `reasons` text NOT NULL,
+                `args` text NOT NULL,
+                `policy_version` int(10) unsigned NOT NULL DEFAULT '1',
+                `note` varchar(255) DEFAULT NULL,
+                PRIMARY KEY (`log_id`),
+                KEY `user_time` (`user_id`,`created_ms`),
+                KEY `user_executed` (`user_id`,`executed`,`created_ms`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='The spend guard''s decisions on what AI agents asked to do'"
         );
     }
 }

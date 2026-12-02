@@ -269,6 +269,10 @@ final class TableRegistry
     // ChatGPT Ads pixel on a landing page
     public const string LANDING_PAGE_OPENAI_PIXEL = '202_landing_page_openai_pixel';
 
+    // What an AI agent acting through the API may change or spend, and its decisions
+    public const string AGENT_GUARD = '202_agent_guard';
+    public const string AGENT_GUARD_LOG = '202_agent_guard_log';
+
     /**
      * Get all table names as an array.
      *

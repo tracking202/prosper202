@@ -67,6 +67,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Attribution/AttributionWorker.php' => [self::TOTALS, 'splits one conversion\'s amount into credits, which the attribution reports add'],
         '202-config/Ltv/MysqlRecommendationRepository.php' => [self::TOTALS, 'reads whether a customer bought (an amount of 0 or more), not how much'],
         '202-config/Conversion/Ledger/Amount.php' => [self::NETS, 'reads the column\'s width from its definition, no row'],
+        '202-config/AgentGuard/GuardState.php' => [self::TOTALS, 'the AI agent limits\' kill switch adds sales per hour by the rows\' own currency and counts only the policy\'s; sales in another currency are named as not known, never added'],
     ];
 
     public function testALedgerRowIsInsertedOnlyByTheWritersThatStampIt(): void
