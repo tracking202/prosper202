@@ -117,6 +117,16 @@ func TestReportClaimsNoteOnClaimsAgainstNoSalesFromTheirSources(t *testing.T) {
 	}
 }
 
+// Each claim flag's help reads as a sentence.
+func TestReportClaimsFlagHelpReads(t *testing.T) {
+	for _, f := range claimFlags {
+		usage := reportClaimsCmd.Flags().Lookup(f.flag).Usage
+		if strings.Contains(strings.ToLower(usage), "the the") {
+			t.Errorf("--%s help: %q", f.flag, usage)
+		}
+	}
+}
+
 // What the server would refuse is refused before any request, as a validation error with a next step.
 func TestReportClaimsRefusesBadClaimsBeforeAnyRequest(t *testing.T) {
 	cases := []struct {
