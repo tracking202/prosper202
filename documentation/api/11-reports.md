@@ -327,7 +327,8 @@ How it is worked out:
   month on the target), `on_target` (the budget's pace meets it),
   `not_limiting` (three times the recent pace still meets it),
   `out_of_reach` (even 30% of the recent pace misses it; `best_month_cpa` is
-  the nearest the month gets), `no_conversions` or `no_recent_spend`.
+  the nearest the month gets), `budget_spent` (no budget is left for the
+  target to limit), `no_conversions` or `no_recent_spend`.
   `next_sale_cost` is what one more sale costs at the margin; `rough` is
   `true` when the daily spend is far from any spend seen.
 

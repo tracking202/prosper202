@@ -216,3 +216,15 @@ func TestPacingWithNothingTrackedSaysSo(t *testing.T) {
 		t.Errorf("stderr: %s", stderr)
 	}
 }
+
+// A spent budget leaves the target nothing to limit, and the words say so.
+func TestPacingSaysASpentBudgetLeavesTheTargetNothingToLimit(t *testing.T) {
+	a, err := parsePacing([]byte(`{"data":{"currency":"USD","target_cpa":24.5,"target":{"state":"budget_spent","rough":true}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(a.targetLines(), "\n")
+	if !strings.Contains(got, "The 24.50 USD target has nothing left to limit: the month's budget is already spent.") {
+		t.Errorf("targetLines: %q", got)
+	}
+}

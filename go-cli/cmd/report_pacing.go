@@ -349,6 +349,8 @@ func (a pacingAnswer) targetLines() []string {
 		out = append(out, "Nothing was spent in the last 7 days, so there is no pace to judge the "+target+" target by.")
 	case "out_of_reach":
 		out = append(out, fmt.Sprintf("The month can't get back to the %s target: even at 30%% of the recent pace it lands near %s per sale.", target, a.money("target", "best_month_cpa")))
+	case "budget_spent":
+		out = append(out, "The "+target+" target has nothing left to limit: the month's budget is already spent.")
 	case "not_limiting":
 		out = append(out, fmt.Sprintf("The %s target is not what limits spend: even three times the recent pace keeps the month under it.", target))
 	case "on_target":

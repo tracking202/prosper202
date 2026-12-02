@@ -5052,7 +5052,7 @@ paths:
                         nullable: true
                         description: Null with no target_cpa
                         properties:
-                          state: {type: string, enum: [binds, on_target, not_limiting, out_of_reach, no_conversions, no_recent_spend]}
+                          state: {type: string, enum: [binds, on_target, not_limiting, out_of_reach, budget_spent, no_conversions, no_recent_spend]}
                           daily_spend: {type: number, nullable: true}
                           daily_spend_low: {type: number, nullable: true}
                           daily_spend_high: {type: number, nullable: true}

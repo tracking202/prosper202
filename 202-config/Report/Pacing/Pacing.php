@@ -264,10 +264,11 @@ final class Pacing
 
     /**
      * How the target cost per sale reads: null with no target. `state` is
-     * no_conversions or no_recent_spend (nothing to judge it by), out_of_reach
-     * (even 30% of the recent pace misses it), not_limiting (three times the
-     * pace still meets it), on_target (the budget's pace meets it) or binds
-     * (hold `daily_spend` to meet it).
+     * no_conversions or no_recent_spend (nothing to judge it by), budget_spent
+     * (no budget is left for it to limit), out_of_reach (even 30% of the
+     * recent pace misses it), not_limiting (three times the pace still meets
+     * it), on_target (the budget's pace meets it) or binds (hold
+     * `daily_spend` to meet it).
      *
      * @param array<string, mixed> $r
      * @return ?array<string, mixed>
@@ -283,6 +284,7 @@ final class Pacing
         }
         $perDay = $r['plan']['perDay'] ?? null;
         $state = match (true) {
+            $perDay !== null && $perDay <= 0 => 'budget_spent',
             $tgt['s'] === null => 'out_of_reach',
             $tgt['capHit'] => 'not_limiting',
             $perDay !== null && $tgt['s'] >= $perDay => 'on_target',

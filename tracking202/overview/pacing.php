@@ -330,6 +330,9 @@ template_top('Pacing');
                         Even cutting to 30% of your recent pace, the month would land near
                         <?php echo $money($target['best_month_cpa']); ?>.
                         Cut the costliest campaigns now and judge next month on the target.
+                    <?php } elseif ($target['state'] === 'budget_spent') { ?>
+                        <strong>The target has nothing left to limit.</strong>
+                        The month's budget is used up, so the plan above decides what to do next.
                     <?php } elseif ($target['state'] === 'not_limiting') { ?>
                         <strong>The target isn't what limits you.</strong>
                         Even at three times your recent pace the month stays under <?php echo $targetCpa; ?> per sale.

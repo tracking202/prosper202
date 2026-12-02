@@ -146,6 +146,16 @@ final class PacingTest extends TestCase
         self::assertNull($a['plan']['day_cap']);
     }
 
+    public function testASpentBudgetLeavesTheTargetNothingToLimit(): void
+    {
+        $days = self::days('2026-10-20', '2026-12-10', 100.0, 25.0);
+        foreach ([24.5, 30.0] as $cpa) {
+            $a = Pacing::answer($days, '2026-12-10', ['budget' => 500.0, 'target_cpa' => $cpa]);
+            self::assertLessThan(0.0, $a['plan']['even_pace']);
+            self::assertSame('budget_spent', $a['target']['state'], "target {$cpa}");
+        }
+    }
+
     public function testNoConversionsMeansNothingToJudgeTheTargetBy(): void
     {
         $days = array_map(
