@@ -403,7 +403,7 @@ var attrQueueCmd = &cobra.Command{
 
 var attrRetryCmd = &cobra.Command{
 	Use:   "retry",
-	Short: "Try failed attribution work again now: failed conversions, visitor merges and model changes are made due and the worker run once",
+	Short: "Try failed attribution work again now: conversions, visitor merges and model changes",
 	Long: `Try the account's failed attribution work again now.
 
 Every conversion, visitor merge and model change that failed is made due at
