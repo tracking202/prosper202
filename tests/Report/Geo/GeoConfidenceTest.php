@@ -248,6 +248,7 @@ final class GeoConfidenceTest extends TestCase
         ]), 'roas', null, 0.5);
         self::assertSame('early', $got['rows']['Town']['class'], 'one sale is not a winner');
         self::assertSame(0.0, $got['rows']['Town']['bid_adjustment']);
+        self::assertHeldBack($got['rows']['Town'], 'Town');
         self::assertSame('keep', $got['rows']['US']['class']);
         self::assertSame('keep', $got['rows']['CA']['class']);
         self::assertSame(0, $got['totals']['classes']['scale']['locations']);
@@ -258,6 +259,21 @@ final class GeoConfidenceTest extends TestCase
         $what = 'the mature location at its own return is not pulled back';
         self::assertSame('keep', $got['rows']['US']['class'], $what);
         self::assertSame('early', $got['rows']['X']['class']);
+        self::assertHeldBack($got['rows']['X'], 'X');
+    }
+
+    /**
+     * A winner held back on a sale value too few sales show gives no odds,
+     * estimate or range, which would rest on that value.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function assertHeldBack(array $row, string $what): void
+    {
+        foreach (['chance_beats_target', 'estimate', 'estimate_low', 'estimate_high', 'performance'] as $field) {
+            self::assertNull($row[$field], "$what $field");
+        }
+        self::assertSame(0.0, $row['spend_not_earning'], $what);
     }
 
     /**

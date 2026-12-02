@@ -268,11 +268,14 @@ Three floors keep a small or lucky figure from being called. Below 10 sales
 in the account (`model.min_account_sales`) every location is `early`: the
 account's own rate, which each location is shrunk toward, is itself unsure
 by more than ±30%. The prior is worth at least 5 sales (`model.prior_sales`),
-so a location with no sale is not pulled back until it has spent about 1.7
-times the account's cost per sale, nor excluded before 5 times. Under `roas`
+so, judged against the account's own cost per sale, a location with no sale
+is not pulled back until it has spent about 1.7 times that cost, nor
+excluded before 5 times (a lower target set by hand calls it sooner). Under `roas`
 a location's sale value is only its income over its sales, with nothing to
 say how far one sale can stray, so a location with fewer than 10 sales is
-never `scale`: it is judged at the higher of its own sale value and the
+never `scale` (where it would be, it is `early` with its chance, estimate
+and range null, since they rest on that value): it is judged at the higher
+of its own sale value and the
 account's (a `pull` or `exclude` holds even if its sales are worth what they
 seemed), and it counts in the account's default target at the others'
 average sale value, so one large sale moves neither.

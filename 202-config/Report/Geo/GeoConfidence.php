@@ -44,10 +44,13 @@ use Prosper202\Statistics\GammaPoisson;
  *    diverse account does not leave a gamma with its mass piled at 0;
  *  - under roas a location's sale value is a point (the inputs are sums, so
  *    nothing says how its sales vary), so one with fewer than VALUE_SALES
- *    sales is never scaled, is judged at the higher of its own sale value
- *    and the account's (a pull back or exclusion then holds even if its few
- *    sales are worth what they seemed), and counts in the account's default
- *    target and average sale value at that average, not at its own.
+ *    sales is never scaled (where it would be, it is early with no chance,
+ *    estimate or range, as they rest on that value), is judged at the
+ *    higher of its own sale value and the account's (a pull back or
+ *    exclusion then holds even if its few sales are worth what they
+ *    seemed), and counts in the account's default target and average sale
+ *    value at that average, not at its own. A location past VALUE_SALES
+ *    with one large sale among them still counts at its own value.
  *
  * Pure arithmetic with no I/O.
  */
@@ -361,7 +364,13 @@ final class GeoConfidence
             }
 
             $adjustment = 0.0;
-            if ($young || ($fewSales && $beat >= self::SURE)) {
+            // A winner on a sale value too few sales show: the figures rest on that value, so none is given.
+            $heldBack = $fewSales && $beat >= self::SURE;
+            if ($heldBack) {
+                $beat = $estimate = $estimateLow = $estimateHigh = $performance = $locAov = null;
+                $lost = 0.0;
+            }
+            if ($young || $heldBack) {
                 $class = 'early';
             } elseif ($beat >= self::SURE) {
                 $class = 'scale';

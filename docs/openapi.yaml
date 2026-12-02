@@ -4872,7 +4872,8 @@ paths:
         account (`model.min_account_sales`) every location is `early`, and
         the prior is worth at least 5 sales. Under `roas` a location with
         fewer than 10 sales is never `scale` (its sale value rests on too few
-        sales to carry into the chance): it is judged at the higher of its own
+        sales to carry into the chance; where it would be, it is `early` with
+        its chance, estimate and range null): it is judged at the higher of its own
         sale value and the account's, so a `pull` or `exclude` still holds,
         and it counts in the account's default target at the others' average
         sale value.
@@ -5110,6 +5111,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /reports/skills:
     get:
