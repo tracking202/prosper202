@@ -321,9 +321,9 @@ template_top('Bot Clicks');
                 ? 'The ' . count($report['data']) . ' costliest of '
                     . number_format((int) $s['flagged_addresses']) . ' flagged addresses are listed. '
                 : '';
-        ?>An address is excluded when 3 or more of its clicks are likely bots, at least half of them are, and none
-            converted, or when Prosper202's bot check, your always-filtered list or the crawler ranges flagged one of
-            them. Your own clicks (from where a user of this install signed in) are not scored. A masked
+        ?>An address is excluded when at least half its clicks are likely bots, none converted, and 3 or more
+            are likely bots or Prosper202's bot check, your always-filtered list or the crawler ranges flagged one.
+            Your own clicks (from where a user of this install signed in) are not scored. A masked
             address stands for its range and is never excluded. Three or more excluded addresses in one /24 go
             as one wildcard only when every address seen in it is excluded.</p>
     <?php } ?>
