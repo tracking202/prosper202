@@ -317,18 +317,26 @@ How it is worked out:
   itself leaning on the account's by 20 sales' worth) by 3 sales' worth. One
   sale on clicks too young for any to be in is then not read as a rate of
   thousands, and a source with no sale yet in the days is projected at about
-  that rate, so a slow source's first days do not read as final.
+  that rate, so a slow source's first days do not read as final. A history
+  is a rate only on at least 3 sales within the horizon and at least a tenth
+  as many clicks as the recent days hold (the account's for its rate, the
+  source's for its own), so the 3 sales' worth it is given is never more
+  than it was measured on: a test click and its test sale are not a rate of
+  one in two. A thinner history has no rate (`history_sales_per_click`
+  null).
 - **At most one sale a click.** No row expects more sales than it has
   clicks, its range included.
-- **Not known yet.** With no history rate (a new account, or one whose older
-  clicks are all outside the window), a source's own rate is used only once a
-  tenth of its clicks' sales can be in. Before that its estimate is not known:
+- **Not known yet.** With no history rate (a new account, one whose older
+  clicks are all outside the window, or a history too thin to be a rate), a
+  source's own rate is used only once a tenth of its clicks' sales can be in. Before that its estimate is not known:
   each row it adds to has `estimate_known: false`, its sales so far, and null
   for `sales_to_come`, `sales_expected`, `sales_low`, `sales_high`,
   `share_arrived`, `income_expected`, `cpa_expected` and `roi_expected`. It is
   never a 0 that reads as final. Once enough is in, a run with no sale reads
   its rate as half a sale over the clicks that are in, not as 0, so some
   sales are still expected.
+- **Cost per sale.** `cpa_expected` is null under one sale expected, where it
+  would be more than the whole spend.
 - **After the horizon.** A sale later than `horizon` days is not expected by
   any day. The measured ones are counted in the curve's
   `sales_after_horizon`; if that is large, ask with a longer `horizon`.

@@ -19,7 +19,9 @@ namespace Prosper202\Report\LateSales;
  * Where the caller knows a rate for these clicks (the source's sales per
  * click over the history window), the pooled rate leans on it by
  * PRIOR_STRENGTH sales' worth, sales or none: one sale on clicks whose
- * curve says almost nothing can be in yet is not a rate of thousands. With
+ * curve says almost nothing can be in yet is not a rate of thousands. The
+ * caller passes only a rate measured on at least that many sales
+ * (LateSalesEstimate::isARate()), or the weight outruns the evidence. With
  * no such rate the run's own is used only once a tenth of its clicks'
  * sales can be in (MIN_OWN_ARRIVED) and it is at most one sale per click;
  * otherwise the projection is not known, which is not 0 to come. A run of

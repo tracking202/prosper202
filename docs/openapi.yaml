@@ -17856,7 +17856,8 @@ components:
         estimate_known:
           type: boolean
           description: >-
-            false when a source in the row has no history rate and clicks too
+            false when a source in the row has no history rate (none, or one
+            on fewer than 3 sales or a tenth of the days' clicks) and clicks too
             young to measure its own; the expected figures are then null, not 0
         sales_to_come:
           type: number
@@ -17886,6 +17887,7 @@ components:
         cpa_expected:
           type: number
           nullable: true
+          description: Null under one sale expected
         roi_seen:
           type: number
           nullable: true
@@ -17930,7 +17932,8 @@ components:
           description: >-
             Sales within the horizon per history click, leaning on the
             account's by 20 sales' worth; the rate a source with no sale yet
-            in the days is projected at. Null when no history click is known
+            in the days is projected at. Null when the history is no rate: no
+            click, fewer than 3 sales, or fewer than a tenth of the days' clicks
         arrived_by:
           type: array
           items:

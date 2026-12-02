@@ -22,7 +22,8 @@ namespace Prosper202\Report\LateSales;
  * per click over the history window (its sales within the horizon over its
  * clicks), leaning on the account's the same SHRINK sales' worth, so a slow
  * source's first days do not read as final; its sales still to come are
- * then worth its income per sale over that window. With no history rate
+ * then worth its income per sale over that window. A history too thin to
+ * be a rate (isARate()) is no history rate. With no history rate
  * and too little of its own clicks' sales in to measure one, a source's
  * projection is not known: its rows, and every row it adds to, serve the
  * figures seen and null for the expected ones (`estimate_known` false),
@@ -72,7 +73,15 @@ final class LateSalesEstimate
         }
         $accountMeasured = array_sum($allLags);
         $accountClicks = array_sum(array_column($sources, 'history_clicks'));
-        $accountRate = $accountClicks > 0 ? $accountMeasured / $accountClicks : null;
+        $accountRunClicks = 0;
+        foreach ($sources as $source) {
+            foreach ($dates as $date) {
+                $accountRunClicks += $source['days'][$date]['clicks'] ?? 0;
+            }
+        }
+        $accountRate = self::isARate($accountMeasured, $accountClicks, $accountRunClicks)
+            ? $accountMeasured / $accountClicks
+            : null;
         [$account, $accountBasis, $accountWeight] = self::shrunk(
             LagCurve::measured($allLags, $horizonDays),
             $accountMeasured,
@@ -100,7 +109,8 @@ final class LateSalesEstimate
                 $figures = $source['days'][$date] ?? ['clicks' => 0, 'cost' => 0.0, 'income' => 0.0, 'sales' => 0];
                 $days[] = $figures + ['arrived' => self::arrived($curve, $source['hours'][$date] ?? [], $now)];
             }
-            $rate = self::historyRate($measured, $source['history_clicks'], $accountRate);
+            $runClicks = array_sum(array_column($days, 'clicks'));
+            $rate = self::historyRate($measured, $source['history_clicks'], $accountRate, $runClicks);
             $projection = Projector::project(
                 array_map(static fn (array $d): array => ['units' => $d['clicks'], 'arrived' => $d['arrived'], 'seen' => $d['sales']], $days),
                 self::LOW,
@@ -164,19 +174,37 @@ final class LateSalesEstimate
 
     /**
      * A source's sales per click over the history window, leaning on the
-     * account's by SHRINK sales' worth; null when no click of the window is
-     * known, and the account's alone for a source with no clicks there.
+     * account's (a rate by isARate()) by SHRINK sales' worth, and the
+     * account's alone for a source with no clicks there. With no account
+     * rate, the source's own if it is a rate by isARate(), else null.
      */
-    public static function historyRate(int $sales, int $clicks, ?float $accountRate): ?float
+    public static function historyRate(int $sales, int $clicks, ?float $accountRate, int $runClicks): ?float
     {
-        if ($sales < 0 || $clicks < 0) {
-            throw new \InvalidArgumentException("A history of $clicks clicks and $sales sales");
+        if ($sales < 0 || $clicks < 0 || $runClicks < 0) {
+            throw new \InvalidArgumentException("A history of $clicks clicks and $sales sales for $runClicks clicks");
         }
         if ($accountRate === null || $accountRate <= 0.0) {
-            return $clicks > 0 ? $sales / $clicks : null;
+            return self::isARate($sales, $clicks, $runClicks) ? $sales / $clicks : null;
         }
 
         return ($sales + self::SHRINK) / ($clicks + self::SHRINK / $accountRate);
+    }
+
+    /**
+     * Whether $sales on $clicks of the history are a rate to project
+     * $runClicks recent clicks at. Projector gives a history rate
+     * PRIOR_STRENGTH sales' worth of weight, which is PRIOR_STRENGTH / rate
+     * clicks: at PRIOR_STRENGTH sales or more that is never more sales or
+     * clicks than the history holds, where a test click and its test sale
+     * (1 on 2) would count as 3 sales on 6 and put hundreds to come on 1000
+     * young clicks. And it stands in for the run's own rate only on as many
+     * clicks as that rate needs before it is read (MIN_OWN_ARRIVED of the
+     * run's), so 3 sales on 3 clicks is no rate for 1000. Fewer, and a run
+     * too young to measure its own is not known.
+     */
+    public static function isARate(int $sales, int $clicks, int $runClicks): bool
+    {
+        return $clicks > 0 && $sales >= Projector::PRIOR_STRENGTH && $clicks >= Projector::MIN_OWN_ARRIVED * $runClicks;
     }
 
     /**
@@ -281,7 +309,8 @@ final class LateSalesEstimate
             'share_arrived' => $expected > 0 ? round($f['sales'] / $expected, 4) : 1.0,
             'income_expected' => round($incomeExpected, 2),
             'cpa_seen' => $f['sales'] > 0 ? round($cost / $f['sales'], 2) : null,
-            'cpa_expected' => $expected > 0 ? round($cost / $expected, 2) : null,
+            // Under one expected sale a cost per sale is more than the spend.
+            'cpa_expected' => round($expected, 2) >= 1.0 ? round($cost / $expected, 2) : null,
             'roi_seen' => $cost > 0 ? round(($f['income'] - $cost) / $cost * 100, 2) : null,
             'roi_expected' => $cost > 0 ? round(($incomeExpected - $cost) / $cost * 100, 2) : null,
         ];

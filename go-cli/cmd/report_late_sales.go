@@ -187,7 +187,7 @@ func (a lateSalesAnswer) sourceRows() []map[string]interface{} {
 func (a lateSalesAnswer) notes() []string {
 	var notes []string
 	if known, ok := a.Data.Totals["estimate_known"].(bool); ok && !known {
-		notes = append(notes, "some sales still to come are not known yet (their expected figures are empty): no older clicks measured a rate of sales per click and these clicks are too young to measure one; read them as seen, or widen --history if older clicks exist.")
+		notes = append(notes, "some sales still to come are not known yet (their expected figures are empty): the older clicks are too few to measure a rate of sales per click (at least 3 sales, and a tenth as many clicks as these) and these clicks are too young to measure one; read them as seen, or widen --history if older clicks exist.")
 	}
 	if a.Data.Curve.Basis == "preset" {
 		notes = append(notes, "no sale was measured in the history window, so the delay is the fallback curve's alone; pick the one that fits with --fallback-curve, or widen --history.")

@@ -138,6 +138,76 @@ final class LateSalesEstimateTest extends TestCase
         }
     }
 
+    public function testAHistoryTooThinToBeARateLeavesAYoungRunNotKnown(): void
+    {
+        // A test click and its test sale a month ago, then 1000 real clicks
+        // an hour old: one sale on two clicks is not a rate of one in two.
+        $cases = [
+            '1 sale on 2 clicks, none seen' => [2, 1, 0, ['days', 'long']],
+            '1 sale on 3 clicks, 1 seen' => [3, 1, 1, ['long']],
+            '1 sale on 10 clicks, none seen' => [10, 1, 0, ['days']],
+            // Enough clicks for the run, too few sales to be a rate.
+            '2 sales on 1000 clicks' => [1000, 2, 0, ['days']],
+            // Enough sales, far too few clicks for the run.
+            '3 sales on 3 clicks' => [3, 3, 0, ['days']],
+            '3 sales on 99 clicks' => [99, 3, 0, ['days']],
+        ];
+        foreach ($cases as $name => [$historyClicks, $historySales, $seen, $presets]) {
+            foreach ($presets as $preset) {
+                $source = self::today([[3600, 1000]], $seen, $historyClicks, $historySales);
+                $answer = LateSalesEstimate::build([self::TODAY], ['1' => $source], self::NOW, 30, $preset);
+                $totals = $answer['totals'];
+                self::assertFalse($totals['estimate_known'], "$name, $preset: " . json_encode($totals));
+                self::assertNull($totals['sales_expected'], "$name, $preset");
+                self::assertNull($totals['roi_expected'], "$name, $preset");
+                self::assertNull($answer['sources'][0]['curve']['history_sales_per_click'], "$name, $preset");
+                self::assertNull($answer['curve']['history_sales_per_click'], "$name, $preset");
+            }
+        }
+
+        // At the floors the history is a rate: 3 sales, and a tenth of the
+        // run's clicks.
+        $at = self::today([[3600, 1000]], 0, 100, 3);
+        $answer = LateSalesEstimate::build([self::TODAY], ['1' => $at], self::NOW, 30, 'days');
+        self::assertTrue($answer['totals']['estimate_known']);
+        self::assertSame(0.03, $answer['sources'][0]['curve']['history_sales_per_click']);
+        self::assertLessThan(60, $answer['totals']['sales_high']);
+
+        // A thin history on one source lends nothing to another with none.
+        $thin = self::today([[3600, 20]], 0, 2, 1);
+        $new = self::today([[3600, 1000]], 0);
+        $new['id'] = 2;
+        $answer = LateSalesEstimate::build([self::TODAY], ['1' => $thin, '2' => $new], self::NOW, 30, 'days');
+        foreach ($answer['sources'] as $source) {
+            self::assertFalse($source['totals']['estimate_known'], (string) $source['ppc_network_id']);
+        }
+        self::assertNull($answer['curve']['history_sales_per_click']);
+    }
+
+    public function testAHistoryOfEnoughSalesAndClicksStillStandsIn(): void
+    {
+        // 11 sales on 12 clicks for a run of 50: a high rate, but measured
+        // on more clicks than the run's own would need.
+        $at = self::today([[3600, 50]], 0, 12, 11);
+        $answer = LateSalesEstimate::build([self::TODAY], ['1' => $at], self::NOW, 30, 'days');
+        self::assertTrue($answer['totals']['estimate_known']);
+        self::assertSame(round(11 / 12, 6), $answer['sources'][0]['curve']['history_sales_per_click']);
+        self::assertGreaterThan(10.0, $answer['totals']['sales_to_come']);
+    }
+
+    public function testACostPerSaleIsNotShownOnLessThanOneExpectedSale(): void
+    {
+        // 50 clicks an hour old at 1%: about half a sale expected, which
+        // would read as a cost per sale of twice the spend.
+        $at = self::today([[3600, 50]], 0, 4000, 40);
+        $answer = LateSalesEstimate::build([self::TODAY], ['1' => $at], self::NOW, 30, 'days');
+        $totals = $answer['totals'];
+        self::assertTrue($totals['estimate_known']);
+        self::assertLessThan(1.0, $totals['sales_expected']);
+        self::assertNull($totals['cpa_expected']);
+        self::assertNotNull($totals['roi_expected']);
+    }
+
     public function testWithNoHistoryAndTooLittleTimeTheEstimateIsNotKnown(): void
     {
         // A new account's first hour: no older clicks to measure a rate on,
@@ -265,7 +335,9 @@ final class LateSalesEstimateTest extends TestCase
         self::assertTrue($answer['days'][1]['estimate_known']);
         self::assertGreaterThan(0.0, $answer['days'][1]['sales_to_come']);
         self::assertSame(0.0, $answer['days'][1]['share_arrived']);
-        self::assertNotNull($answer['days'][1]['cpa_expected']);
+        // Under one sale expected: no cost per sale either way.
+        self::assertLessThan(1.0, $answer['days'][1]['sales_expected']);
+        self::assertNull($answer['days'][1]['cpa_expected']);
     }
 
     public function testASourceWithNoRecentSaleIsProjectedAtItsHistoryRate(): void
@@ -301,17 +373,21 @@ final class LateSalesEstimateTest extends TestCase
     public function testAHistoryRateLeansOnTheAccountsByFewSales(): void
     {
         // No clicks of its own in the window: the account's rate.
-        self::assertSame(0.02, LateSalesEstimate::historyRate(0, 0, 0.02));
+        self::assertSame(0.02, LateSalesEstimate::historyRate(0, 0, 0.02, 1000));
         // 2 sales from 100 clicks (2%) against an account at 1%: SHRINK
         // sales' worth of the account's, (2 + 20) / (100 + 2000).
-        self::assertEqualsWithDelta(22 / 2100, LateSalesEstimate::historyRate(2, 100, 0.01), 1e-12);
+        self::assertEqualsWithDelta(22 / 2100, LateSalesEstimate::historyRate(2, 100, 0.01, 1000), 1e-12);
         // Many sales: its own.
-        self::assertEqualsWithDelta(0.05, LateSalesEstimate::historyRate(50000, 1000000, 0.01), 0.0003);
-        // No account rate: its own, or none.
-        self::assertSame(0.5, LateSalesEstimate::historyRate(1, 2, null));
-        self::assertNull(LateSalesEstimate::historyRate(0, 0, null));
+        self::assertEqualsWithDelta(0.05, LateSalesEstimate::historyRate(50000, 1000000, 0.01, 1000), 0.0003);
+        // No account rate: its own where it is a rate, or none. One sale on
+        // two clicks is not one.
+        self::assertSame(0.03, LateSalesEstimate::historyRate(3, 100, null, 1000));
+        self::assertNull(LateSalesEstimate::historyRate(1, 2, null, 1000));
+        self::assertNull(LateSalesEstimate::historyRate(2, 1000, null, 1000));
+        self::assertNull(LateSalesEstimate::historyRate(3, 99, null, 1000));
+        self::assertNull(LateSalesEstimate::historyRate(0, 0, null, 1000));
         $this->expectException(\InvalidArgumentException::class);
-        LateSalesEstimate::historyRate(-1, 10, 0.01);
+        LateSalesEstimate::historyRate(-1, 10, 0.01, 1000);
     }
 
     public function testASourceMeasuredOnlyInTheHistoryShapesTheCurveButIsNotListed(): void

@@ -215,7 +215,7 @@ template_top('Late Sales');
         echo p202_spend_ledger_note($report['spend_ledger'] + ['currency' => $currency], false);
     } ?>
     <?php if ($data['totals']['estimate_known'] === false) {
-        echo p202_flash('info', 'Some sales still to come are not known yet: there are no older clicks to measure how often they convert, and too little time has passed for these clicks to say. Those rows show the sales so far only.');
+        echo p202_flash('info', 'Some sales still to come are not known yet: there are too few older clicks and sales to measure how often they convert, and too little time has passed for these clicks to say. Those rows show the sales so far only.');
     } ?>
     <?php if ($data['curve']['basis'] === 'preset') {
         echo p202_flash('info', 'No sale was measured on the older clicks, so the delay is the one assumed under Advanced. Choose the one closest to how your customers buy.');
