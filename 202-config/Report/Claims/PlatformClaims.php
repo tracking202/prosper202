@@ -122,7 +122,7 @@ final class PlatformClaims
                 'claimed' => self::count($claimed),
                 'extra_conversions' => self::count($claimed - $trackedConv),
                 'over_claim' => $overClaim === null ? null : self::ratio($overClaim),
-                'verdict' => self::verdict($claimed, $trackedConv),
+                'verdict' => self::verdict($claimed, $trackedConv, $total['conversions']),
                 'likely_unclaimed' => $conv === null ? null : self::count($conv['unclaimed']),
                 'revenue' => self::money($total['revenue']),
                 'claimed_sources_revenue' => self::money($trackedRev),
@@ -135,13 +135,17 @@ final class PlatformClaims
 
     /**
      * `over` when the claims add up to more than the sales of the sources
-     * that claim them, `under` when to fewer, `matches` within BAND; null
-     * with no sales to compare with.
+     * that claim them (a claim against none of their sales included), `under`
+     * when to fewer, `matches` within BAND; null only when Prosper202 counted
+     * no sales at all, from any source.
      */
-    public static function verdict(float $claimed, int $sales): ?string
+    public static function verdict(float $claimed, int $sales, int $allSales): ?string
     {
-        if ($sales <= 0) {
+        if ($allSales <= 0) {
             return null;
+        }
+        if ($sales <= 0) {
+            return $claimed > 0 ? 'over' : 'matches';
         }
         if ($claimed > $sales * (1 + self::BAND)) {
             return 'over';

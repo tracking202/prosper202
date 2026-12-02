@@ -105,6 +105,18 @@ func TestReportClaimsTableSaysHowFarTheClaimsRunOver(t *testing.T) {
 	}
 }
 
+// Claims against sources that counted nothing, while others sold, are an over-claim, never "nothing to compare".
+func TestReportClaimsNoteOnClaimsAgainstNoSalesFromTheirSources(t *testing.T) {
+	over := "over"
+	note := claimsSummaryNote(claimsTotals{
+		Conversions: "40", ClaimedSources: "0", OtherConversions: "40", Claimed: "50", Verdict: &over,
+	}, false)
+	want := "The platforms claim 50; Prosper202 counted 0 from those sources (40 from sources not claimed, 40 in all): none from the claimed sources, so check that their conversions reach Prosper202."
+	if note != want {
+		t.Errorf("note = %q, want %q", note, want)
+	}
+}
+
 // What the server would refuse is refused before any request, as a validation error with a next step.
 func TestReportClaimsRefusesBadClaimsBeforeAnyRequest(t *testing.T) {
 	cases := []struct {

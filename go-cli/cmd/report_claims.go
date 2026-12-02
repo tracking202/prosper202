@@ -17,7 +17,7 @@ import (
 var claimFlags = []struct{ flag, param, what string }{
 	{"claimed-conversions", "claimed_conversions", "conversions each platform claims"},
 	{"claimed-revenue", "claimed_revenue", "revenue each platform claims"},
-	{"claimed-view-through", "claimed_view_through", "the part of each claim the platform credits to ad views"},
+	{"claimed-view-through", "claimed_view_through", "part of each claim the platform credits to ad views"},
 }
 
 // claimEntryPattern is one ID:NUMBER entry as PlatformClaimsController::claimList() reads it.
@@ -224,6 +224,9 @@ func claimsSummaryNote(t claimsTotals, clickOnly bool) string {
 	}
 	switch verdict {
 	case "over":
+		if t.ClaimedSources.String() == "0" {
+			return claimed + "; " + counted + ": none from the claimed sources, so check that their conversions reach Prosper202."
+		}
 		return fmt.Sprintf("%s; %s: %sx, %s more than happened.", claimed, counted, t.OverClaim, t.Extra)
 	case "under":
 		return fmt.Sprintf("%s; %s: fewer than counted, so a platform may not see every sale.", claimed, counted)

@@ -4877,6 +4877,8 @@ paths:
         `totals.verdict` is `over` when the claims add up to more than 3%
         past the claimed sources' conversions, `under` when more than 3%
         below, `matches` within it, and null with no conversions at all.
+        A claim against claimed sources with no conversions, while other
+        sources have some, is `over` (`over_claim` stays null).
 
 
         Every id must be one of the account's traffic sources (a deleted one

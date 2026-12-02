@@ -116,12 +116,28 @@ final class PlatformClaimsTest extends TestCase
         PlatformClaims::compare([['id' => 9, 'conversions' => 1.0, 'revenue' => null, 'view_through' => null]], self::tracked(), ['conversions' => 1, 'revenue' => 0.0], false);
     }
 
+    public function testAClaimAgainstNoneOfItsSourcesSalesIsAnOverClaim(): void
+    {
+        // The claimed sources counted nothing while other sources sold: a
+        // platform claiming sales Prosper202 never saw from it.
+        $tracked = [3 => ['name' => 'Facebook', 'conversions' => 0, 'revenue' => 0.0, 'cost' => 100.0]];
+        $claims = [['id' => 3, 'conversions' => 50.0, 'revenue' => null, 'view_through' => null]];
+        $out = PlatformClaims::compare($claims, $tracked, ['conversions' => 40, 'revenue' => 2000.0], false);
+        self::assertSame('over', $out['totals']['verdict']);
+        self::assertSame(0, $out['totals']['claimed_sources_conversions']);
+        self::assertSame(40, $out['totals']['other_conversions']);
+        self::assertNull($out['totals']['over_claim']);
+        self::assertTrue($out['data'][0]['claim_above_sales']);
+    }
+
     public function testVerdictBand(): void
     {
-        self::assertSame('matches', PlatformClaims::verdict(103.0, 100));
-        self::assertSame('over', PlatformClaims::verdict(103.01, 100));
-        self::assertSame('matches', PlatformClaims::verdict(97.0, 100));
-        self::assertSame('under', PlatformClaims::verdict(96.99, 100));
-        self::assertNull(PlatformClaims::verdict(5.0, 0));
+        self::assertSame('matches', PlatformClaims::verdict(103.0, 100, 100));
+        self::assertSame('over', PlatformClaims::verdict(103.01, 100, 100));
+        self::assertSame('matches', PlatformClaims::verdict(97.0, 100, 100));
+        self::assertSame('under', PlatformClaims::verdict(96.99, 100, 100));
+        self::assertSame('over', PlatformClaims::verdict(5.0, 0, 40));
+        self::assertSame('matches', PlatformClaims::verdict(0.0, 0, 40));
+        self::assertNull(PlatformClaims::verdict(5.0, 0, 0));
     }
 }

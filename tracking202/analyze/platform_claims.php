@@ -246,7 +246,10 @@ template_top('Platform Claims');
 <?php if (is_array($report)) {
     $t = $report['totals'];
     $headline = match ($t['verdict']) {
-        'over' => 'The platforms claim ' . $count($t['claimed']) . ' sales. Prosper202 counted ' . $count($t['claimed_sources_conversions'])
+        'over' => $t['claimed_sources_conversions'] === 0
+            ? 'The platforms claim ' . $count($t['claimed']) . ' sales. Prosper202 counted none from those sources, and '
+                . $count($t['other_conversions']) . ' from others: check that their conversions reach Prosper202.'
+            : 'The platforms claim ' . $count($t['claimed']) . ' sales. Prosper202 counted ' . $count($t['claimed_sources_conversions'])
             . ' from those sources: ' . $times($t['over_claim']) . ', ' . $count($t['extra_conversions']) . ' more than happened.',
         'under' => 'The platforms claim ' . $count($t['claimed']) . ' sales, fewer than the ' . $count($t['claimed_sources_conversions'])
             . ' Prosper202 counted from those sources. A platform that cannot see every sale under-reports.',
@@ -255,6 +258,12 @@ template_top('Platform Claims');
         default => 'Prosper202 counted no sales in this range, so there is nothing to compare the claims with.',
     }; ?>
     <p class="lead"><?php echo $headline; ?></p>
+    <?php $otherCurrencies = \Prosper202\Conversion\Ledger\RevenueCurrencies::sentence($report['other_currencies'], $currency);
+    if ($t['claimed_revenue'] !== null) { ?>
+        <p class="form-text">Claimed revenue is compared as it was typed, in <?php echo $e($currency); ?>, the account's currency.<?php echo $otherCurrencies === '' ? '' : ' ' . $e($otherCurrencies); ?></p>
+    <?php } elseif ($otherCurrencies !== '') { ?>
+        <p class="form-text"><?php echo $e($otherCurrencies); ?></p>
+    <?php } ?>
     <div class="p202-tiles mb-3">
         <div class="p202-tile<?php echo $t['verdict'] === 'over' ? ' is-bad' : ''; ?>">
             <div class="p202-tile__label">Claimed</div>

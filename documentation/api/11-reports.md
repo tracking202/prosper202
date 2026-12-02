@@ -279,7 +279,9 @@ overlapping fully nested, or spread out). A source whose own count is far
 below its likely share may be missing conversions in Prosper202.
 `totals.verdict` is `over` when the claims run more than 3% past the claimed
 sources' conversions, `under` when more than 3% below, `matches` within it,
-and null when there were no conversions. The rows also carry the claimed,
+and null when there were no conversions at all. A claim against claimed
+sources that counted none, while other sources did, is `over` (with
+`over_claim` null: there is nothing to divide by). The rows also carry the claimed,
 counted and tracked revenue, `revenue_over_claim`, `cost`, ROAS on the claims
 and on Prosper202's revenue, and `view_share`. Servers that serve it list
 `features.report_claims` in `/capabilities` (1.9.81 and later).
