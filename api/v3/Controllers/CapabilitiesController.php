@@ -215,6 +215,9 @@ class CapabilitiesController
                     // for one ad platform and the addresses and placements
                     // to exclude there.
                     'report_bot_clicks' => true,
+                    // /reports/review-plans: saved checks with action points,
+                    // run hourly when due and on POST /{id}/run.
+                    'review_plans' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

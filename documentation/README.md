@@ -46,6 +46,7 @@
 - [Spend ledger: what each ad platform billed, per ad per hour](api/29-spend-ledger.md)
 - [Maxx: the landing page optimizer's sites and experiments](api/31-maxx.md)
 - [Reports](api/11-reports.md)
+- [Review plans: scheduled report checks with action points](api/32-review-plans.md)
 - [Rotators](api/12-rotators.md)
 - [Attribution](api/13-attribution.md)
 - [LTV: customers, revenue, subscriptions, products, custom fields, companies, webhooks](api/20-ltv.md)

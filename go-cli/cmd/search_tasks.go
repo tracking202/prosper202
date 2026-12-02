@@ -241,6 +241,13 @@ var searchTasks = []searchTask{
 		Phrases: []string{"rotate webhook secret", "new webhook signing secret", "webhook secret leaked", "change webhook secret"}},
 	{Run: "p202 app report", Pages: []string{"Analyze › Mobile Apps"},
 		Phrases: []string{"app installs report", "skadnetwork postbacks"}},
+	{Run: "p202 review-plan list", Pages: []string{"Analyze › Review Plans"},
+		Phrases: []string{"review plan", "saved review plans", "scheduled report checks", "action points",
+			"weekly account review", "alert when a keyword goes over target cpa"}},
+	{Run: "p202 review-plan suggest --from-data",
+		Phrases: []string{"suggest a review plan", "what should I check every week", "reporting cadence", "review schedule"}},
+	{Run: "p202 review-plan run",
+		Phrases: []string{"run review plan now", "which rows to cut or scale", "check my plan now"}},
 
 	// Update
 	{Run: "p202 conversion mark-subids", Pages: []string{"Update › Update Subids"}},
