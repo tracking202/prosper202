@@ -106,6 +106,58 @@ visitors, conversions and revenue.
 The numbers are the same, to 1e-9, as the split test checker's
 (`tests/Stats/SplitTestAnalysisParityTest.php` runs both).
 
+## Which price wins
+
+When the versions of a test sell at different prices, the question is not
+which one converts best but which one earns the most per visitor: a dearer
+price that loses a few buyers can still win. The same test, a landing page's
+variants or a rotator rule's destinations, is read as a price test at
+`GET /landing-pages/{id}/price-test` and
+`GET /rotators/{id}/rules/{ruleId}/price-test` (`reports:read`),
+`p202 landing-page price-test <id>` and
+`p202 rotator price-test <rotator_id> <rule_id>`, and the MCP tools
+`landing_page_price_test` and `rotator_price_test`. Once every variant has
+sold and the variants sell at different prices, **Setup › Landing Pages**
+shows it under **Split test** as **Which price wins**.
+
+What it counts, for each version the test sends visitors to:
+
+- Visitors are counted as for the split test.
+- A buyer is a click with a counted sale (a refunded one included), and
+  revenue what those clicks earned, net of refunds.
+- Refunds are the buyers with a counted refund in the conversion ledger, and
+  what each refund gave back is the ledger's own amount, so a partial refund
+  costs what it cost. With no refund anywhere in the test, the refund share is
+  taken as 0 and `refunds_tracked` is false.
+- A version's price is what its buyers paid on average before refunds
+  (`price_from: average_sale`), unless `prices` states one per tested
+  version, comma-separated in the test's order (`price_from: stated`).
+- `cost_per_sale` (0 unless set) comes off every sale.
+
+What it says, in `analysis`:
+
+| Field | What it means |
+|---|---|
+| `prices[].chance_best` | The chance this price really earns the most per visitor, from 40,000 draws of each price's buyer rate and refund share (beta distributions, drawn the same way each time) |
+| `prices[].revenue_per_visitor` | What a visitor is worth at this price once refunds and the cost per sale come off, with its 90% range (`_low`, `_high`) |
+| `prices[].expected_loss` | The revenue per visitor you would give up, on average, by keeping this price if it is not really the best; `loss_per_month` the same at the last 7 days' traffic |
+| `verdict.kind` | `clear` (the pick is best with the confidence asked, 95% unless `confidence` says otherwise), `safe` (not certain, but what keeping it risks is under 1% of what it earns per visitor) or `open`, with a one-sentence `summary` |
+| `more` | For an open test, about how many times the visitors so far (`factor`), how many more visitors, and at the recent traffic how many more days should settle it if the rates hold; `factor: null` when even 32 times may not |
+| `few_sales`, `warnings` | The prices with fewer than 10 sales; `few_sales` when there are any, and `uneven_traffic` when one price had more than 1.5 times the visitors of another |
+
+A version with no sale yet has no price, so the answer is its `problems`
+until it sells or `prices` states one. With `segment` (`country`, `region`,
+`device_type`, `platform`, `browser`, `ppc_network` or `ppc_account`) the
+answer adds `segments`: the same verdict for each of the biggest groups of
+the test's clicks (10 unless `segment_limit` says up to 25), at each
+version's overall price, with `differs` where a settled pick is not the
+test's. A role without access to campaign data sees the verdict, prices,
+chances and revenue per visitor without the visitors, buyers, revenue and
+refunds.
+
+The numbers are the same, to 1e-9, as the price test checker's
+(`tests/Stats/PriceTestAnalysisParityTest.php` runs both).
+
 ## What it does not do
 
 - With parallel tracking, the C4 the ad platform's tracking template sends

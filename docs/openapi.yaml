@@ -5721,6 +5721,71 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /rotators/{id}/rules/{ruleId}/price-test:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      tags: [Rotators, Reports]
+      summary: A redirector rule's split test read as a price test
+      description: >-
+        A rule with two destinations or more whose destinations sell at
+        different prices, read as `GET /landing-pages/{id}/price-test`
+        reads a page's variants, by the destination each click was sent to
+        (its rule_redirect_id). Destinations with weight 0 are listed and
+        not compared. Needs read scope on `rotators` and on `reports`; a
+        role without campaign data gets the counts as null and `masked:
+        true`.
+      operationId: rotatorRulePriceTest
+      parameters:
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+        - $ref: "#/components/parameters/splitTestConfidence"
+        - $ref: "#/components/parameters/priceTestCostPerSale"
+        - $ref: "#/components/parameters/priceTestPrices"
+        - $ref: "#/components/parameters/priceTestSegment"
+        - $ref: "#/components/parameters/priceTestSegmentLimit"
+      responses:
+        "200":
+          description: The test's versions and which price wins on revenue per visitor
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PriceTestResult"
+        "403":
+          description: The key lacks `rotators:read` or `reports:read`.
+        "404":
+          description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /rotators/{id}/rules/{ruleId}:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -15600,6 +15665,72 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /landing-pages/{id}/price-test:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Landing Pages, Reports]
+      summary: A landing page's split test read as a price test
+      description: >-
+        The page's split test (Setup › Landing Pages) read by price: for
+        each variant the test sends visitors to, its clicks in the window,
+        its buyers (clicks with a counted sale) and net revenue, and its
+        counted refunds and what they gave back, from the conversion
+        ledger; and which price earns the most per visitor once refunds and
+        `cost_per_sale` come off, how sure that is, and how much more
+        traffic should settle an open test (PriceTestResult). A variant's
+        price is what its buyers paid on average before refunds unless
+        `prices` states them. Until every tested variant has a price the
+        answer's `analysis` is null and `problems` says which have none.
+        `show` is `real` unless sent. Needs read scope on `landing_pages`
+        and on `reports`; a role without campaign data gets the counts as
+        null and `masked: true`.
+      operationId: landingPagePriceTest
+      parameters:
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+        - $ref: "#/components/parameters/splitTestConfidence"
+        - $ref: "#/components/parameters/priceTestCostPerSale"
+        - $ref: "#/components/parameters/priceTestPrices"
+        - $ref: "#/components/parameters/priceTestSegment"
+        - $ref: "#/components/parameters/priceTestSegmentLimit"
+      responses:
+        "200":
+          description: The test's versions and which price wins on revenue per visitor
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PriceTestResult"
+        "403":
+          description: The key lacks `landing_pages:read` or `reports:read`.
+        "404":
+          description: The account has no live landing page with this id, or the page has no split test.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /landing-pages/{id}/code:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -16392,6 +16523,44 @@ components:
   # ─── Shared parameters ──────────────────────────────────────────────
 
   parameters:
+    priceTestCostPerSale:
+      name: cost_per_sale
+      in: query
+      description: >-
+        What each sale costs to make or fulfil, in the account's currency,
+        taken off every sale (0 when absent): digits with at most four
+        decimals.
+      schema:
+        type: string
+        pattern: '^[0-9]{1,9}(\.[0-9]{1,4})?$'
+    priceTestPrices:
+      name: prices
+      in: query
+      description: >-
+        One price above 0 per version the test sends visitors to,
+        comma-separated in the test's order, such as `29,39,49`; each
+        version's average sale before refunds when absent.
+      schema:
+        type: string
+    priceTestSegment:
+      name: segment
+      in: query
+      description: >-
+        Also judge the test within each of the biggest groups of its clicks
+        by this breakdown, at each version's overall price.
+      schema:
+        type: string
+        enum: [country, region, device_type, platform, browser, ppc_network, ppc_account]
+    priceTestSegmentLimit:
+      name: segment_limit
+      in: query
+      description: >-
+        How many groups `segment` judges, biggest first, from 1 to 25 (10
+        when absent). Refused without `segment`.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 25
     splitTestConfidence:
       name: confidence
       in: query
@@ -20662,6 +20831,123 @@ components:
             warnings:
               type: array
               items: {type: string, enum: [short_run, few_conversions]}
+    PriceTestResult:
+      type: object
+      description: >-
+        A price test's versions and the analysis of the ones it sends
+        visitors to: each price's buyer rate and counted refund share drawn
+        from beta posteriors by a seeded Monte Carlo (40,000 draws, so one
+        set of numbers always gives one answer), revenue per visitor as
+        rate x (price - refund share x what a refund gave back - cost per
+        sale). Rates and chances are fractions (0.05 is 5%); money is in
+        `currency`.
+      properties:
+        test:
+          type: object
+          properties:
+            kind: {type: string, enum: [landing_page, rotator_rule]}
+            landing_page_id: {type: integer}
+            rotator_id: {type: integer}
+            rule_id: {type: integer}
+            name: {type: string}
+            running: {type: boolean, description: "A landing page's test: whether it is on"}
+        versions:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: integer, description: "A rule's destination: its id"}
+              name: {type: string}
+              weight: {type: integer}
+              tested: {type: boolean, description: "Whether the test sends it visitors (weight above 0)"}
+              visitors: {type: integer, nullable: true}
+              buyers: {type: integer, nullable: true}
+              revenue: {type: number, nullable: true, description: "What its buyers' clicks earned, net of refunds"}
+              refunds: {type: integer, nullable: true}
+              refunded: {type: number, nullable: true, description: "What its counted refunds gave back"}
+              price: {type: number, nullable: true}
+              price_from: {type: string, nullable: true, enum: [stated, average_sale]}
+        first_click_at: {type: integer, nullable: true}
+        currency:
+          type: string
+          description: The account's currency, which prices and revenue are in unless `other_currencies` lists more.
+        other_currencies:
+          type: array
+          description: >-
+            The window's revenue the ledger recorded in another currency
+            than `currency`, the account's whatever else the filters select:
+            revenue and refunds add those amounts as recorded.
+          items:
+            $ref: "#/components/schemas/OtherCurrencyRevenue"
+        refunds_tracked:
+          type: boolean
+          description: >-
+            Whether any version has a counted refund; with none, the refund
+            share is taken as 0.
+        analysis:
+          type: object
+          nullable: true
+          properties:
+            prices:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  name: {type: string}
+                  price: {type: number}
+                  buyer_rate: {type: number}
+                  per_sale: {type: number, description: "What a sale is worth once refunds and the cost per sale come off"}
+                  revenue_per_visitor: {type: number}
+                  revenue_per_visitor_low: {type: number}
+                  revenue_per_visitor_high: {type: number}
+                  chance_best: {type: number}
+                  expected_loss: {type: number, description: "Revenue per visitor given up, on average, by keeping this price if it is not the best"}
+                  loss_per_month: {type: number, nullable: true}
+            verdict:
+              type: object
+              properties:
+                kind: {type: string, enum: [clear, safe, open]}
+                pick: {type: string}
+                price: {type: number}
+                summary: {type: string}
+            more:
+              type: object
+              nullable: true
+              additionalProperties: true
+              description: >-
+                For an open test: `factor` (times the visitors so far that
+                should settle it if the rates hold, null when even 32 may
+                not), `more_visitors`, `more_visitors_per_price` and
+                `more_days`.
+            few_sales: {type: array, items: {type: string}}
+            warnings: {type: array, items: {type: string, enum: [few_sales, uneven_traffic]}}
+            settings: {type: object, additionalProperties: true}
+        problems:
+          type: array
+          items: {type: string}
+          description: Why there is no analysis yet, such as a version with no sale and no stated price.
+        segments:
+          type: object
+          description: With `segment`, the verdict within each of the biggest groups.
+          properties:
+            by: {type: string}
+            limit: {type: integer}
+            draws: {type: integer}
+            more: {type: integer, description: "How many groups were left out"}
+            rows:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  id: {}
+                  name: {type: string}
+                  visitors: {type: integer, nullable: true}
+                  verdict: {type: object, nullable: true, additionalProperties: true}
+                  differs: {type: boolean, description: "Whether a settled pick here is not the test's"}
+                  problems: {type: array, items: {type: string}}
+        masked: {type: boolean}
     ReportMetrics:
       type: object
       properties:

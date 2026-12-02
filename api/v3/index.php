@@ -633,6 +633,7 @@ try {
         $otherCurrencies = \Api\V3\Support\CampaignFigures::OTHER_CURRENCIES;
         $reportFigures = [...\Api\V3\Support\CampaignFigures::REPORT, ...$otherCurrencies];
         $splitTestFigures = \Api\V3\Support\CampaignFigures::SPLIT_TEST;
+        $priceTestFigures = [...\Api\V3\Support\CampaignFigures::PRICE_TEST, ...$otherCurrencies];
         $matchFigures = [...\Api\V3\Support\CampaignFigures::MATCH_METHODS, ...$otherCurrencies];
         // The summary's own counts (people, refunds, unmatched conversions) are campaign figures too.
         $summaryFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::SUMMARY];
@@ -1191,6 +1192,17 @@ try {
             $auth->requireScope('reports:read');
             return $campaignFigures($crud(\Api\V3\Controllers\SplitTestsController::class)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $splitTestFigures);
         });
+        // The same test read as a price test (PriceTestsController): which
+        // price earns the most per visitor once refunds and the cost of a
+        // sale are taken off, how sure that is, and by segment.
+        $router->get('/landing-pages/{id}/price-test', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $priceTestFigures) {
+            $auth->requireScope('reports:read');
+            return $campaignFigures($crud(\Api\V3\Controllers\PriceTestsController::class)->landingPage(PathId::of($ctx), $queryParams), $priceTestFigures);
+        });
+        $router->get('/rotators/{id}/rules/{ruleId}/price-test', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $priceTestFigures) {
+            $auth->requireScope('reports:read');
+            return $campaignFigures($crud(\Api\V3\Controllers\PriceTestsController::class)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $priceTestFigures);
+        });
 
         // ── Multi-touch attribution ──────────────────────────────────────
         // Gated by the same role permissions as the session pages (plan
@@ -1722,6 +1734,7 @@ try {
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
                 'split_tests'   => '/landing-pages/{id}/split-test, /rotators/{id}/rules/{ruleId}/split-test',
+                'price_tests'   => '/landing-pages/{id}/price-test, /rotators/{id}/rules/{ruleId}/price-test',
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',

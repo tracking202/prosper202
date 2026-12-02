@@ -492,6 +492,30 @@ if ($editing && !$posted && isset($splitLoaded) && $splitLoaded !== null && $spl
 	}
 }
 $splitFigures = $userObj->hasPermission('access_to_campaign_data');
+// The same test read as a price test (GET /landing-pages/{id}/price-test),
+// shown once every variant has sold and the variants sell at different
+// prices: what each one's buyers paid, net of refunds, per visitor.
+$priceResults = null;
+$priceResultsError = false;
+if ($splitResults !== null) {
+	try {
+		$priceAnswer = (new \Api\V3\Controllers\PriceTestsController($db, (int) $_SESSION['user_id']))
+			->landingPage((int) ($row['landing_page_id'] ?? 0), [])['data'];
+		$pricesSeen = [];
+		foreach ($priceAnswer['versions'] as $priceVersion) {
+			if ($priceVersion['tested'] && $priceVersion['price'] !== null) {
+				$pricesSeen[number_format((float) $priceVersion['price'], 2, '.', '')] = true;
+			}
+		}
+		if ($priceAnswer['analysis'] !== null && count($pricesSeen) > 1) {
+			$priceResults = $priceAnswer;
+		}
+	} catch (\Throwable $priceResultsFailure) {
+		error_log('landing_pages.php: the price test of landing page ' . (int) ($row['landing_page_id'] ?? 0)
+			. ' could not be read: ' . $priceResultsFailure->getMessage());
+		$priceResultsError = true;
+	}
+}
 $fbpaOptions = static function (array $lookup): array {
 	$options = [];
 	foreach ($lookup as $id => [, $description]) {
@@ -731,6 +755,37 @@ if ($error) {
 									</table>
 								</div>
 								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best. A variant with weight 0 is listed but not compared.</div>
+							<?php } ?>
+							<?php if ($priceResultsError) { ?>
+								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>
+							<?php } elseif ($priceResults !== null) {
+								$priceAnalysis = $priceResults['analysis'];
+								$priceMoney = static fn (float $x): string => p202_setup_e(dollar_format($x, $priceResults['currency'], $x > 0 && $x < 0.01));
+							?>
+								<h3 class="h6 mt-4 mb-2" id="price-results">Which price wins</h3>
+								<p class="mb-2"><?php echo p202_setup_e($priceAnalysis['verdict']['summary']); ?></p>
+								<div class="p202-table-wrap">
+									<table class="table p202-table" aria-describedby="price-results">
+										<thead><tr><th>Variant</th><th class="num">Price</th><th class="num">Buyers</th><?php if ($priceResults['refunds_tracked']) { ?><th class="num">Refunds</th><?php } ?><th class="num">Per visitor</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
+										<tbody>
+											<?php foreach ($priceAnalysis['prices'] as $priceRow) { ?>
+												<tr>
+													<td><?php echo p202_setup_e($priceRow['name']); ?></td>
+													<td class="num"><?php echo $priceMoney((float) $priceRow['price']); ?></td>
+													<td class="num"><?php echo $splitCount((int) $priceRow['buyers']); ?></td>
+													<?php if ($priceResults['refunds_tracked']) { ?><td class="num"><?php echo $splitCount((int) $priceRow['refunds']); ?></td><?php } ?>
+													<td class="num"><?php echo $priceMoney((float) $priceRow['revenue_per_visitor']); ?></td>
+													<td class="num"><?php echo $priceRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($priceRow['chance_best']); ?></td>
+													<td class="num"><?php echo $priceMoney((float) $priceRow['expected_loss']); ?></td>
+												</tr>
+											<?php } ?>
+										</tbody>
+									</table>
+								</div>
+								<?php if ($splitFigures && $priceResults['other_currencies'] !== []) { ?>
+									<p class="form-text mb-1"><?php echo p202_setup_e(\Prosper202\Conversion\Ledger\RevenueCurrencies::sentence(array_map(static fn (array $o): array => ['amount' => (string) $o['amount']] + $o, $priceResults['other_currencies']), $priceResults['currency'])); ?></p>
+								<?php } ?>
+								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best. To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.</div>
 							<?php } ?>
 						</div>
 					</details>
