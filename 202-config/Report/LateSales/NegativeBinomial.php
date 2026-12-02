@@ -11,7 +11,11 @@ namespace Prosper202\Report\LateSales;
  */
 final class NegativeBinomial
 {
-    /** Terms summed before the walk gives up and answers where it got to. */
+    /**
+     * Terms summed before the walk stops. A quantile the walk has not
+     * reached by then is the approximation's, never less than where the walk
+     * got to: the count it stopped at is known to be below that quantile.
+     */
     private const int MAX_STEPS = 200000;
 
     private function __construct()
@@ -20,8 +24,10 @@ final class NegativeBinomial
 
     /**
      * The smallest u whose cumulative probability reaches each of $quantiles,
-     * in the order given. Where p^r underflows (a large count) the normal
-     * with the same mean and variance answers instead.
+     * in the order given. Where p^r underflows, or the walk stops before a
+     * quantile (a large count), the gamma with the same mean and variance
+     * answers instead, by the Wilson–Hilferty cube root, which keeps the
+     * right skew of a small r that the normal would cut short.
      *
      * @param list<float> $quantiles each in (0, 1)
      * @return list<int>
@@ -43,15 +49,16 @@ final class NegativeBinomial
         sort($want);
         $found = [];
         $u = 0;
+        $mean = $r * (1 - $p) / $p;
+        $shape = $r * (1 - $p);
+        $approx = static function (float $q) use ($mean, $shape): int {
+            $cube = 1 - 1 / (9 * $shape) + self::normalQuantile($q) / (3 * sqrt($shape));
+
+            return $cube > 0 ? (int) round($mean * $cube ** 3) : 0;
+        };
         $prob = exp($r * log($p));
         if (!($prob > 0.0)) {
-            $mean = $r * (1 - $p) / $p;
-            $sd = sqrt($r * (1 - $p)) / $p;
-
-            return array_map(
-                static fn (float $q): int => max(0, (int) round($mean + $sd * self::normalQuantile($q))),
-                $quantiles
-            );
+            return array_map($approx, $quantiles);
         }
         $cdf = $prob;
         $k = 0;
@@ -66,7 +73,7 @@ final class NegativeBinomial
             $cdf += $prob;
         }
         for (; $k < $n; $k++) {
-            $found[(string) $want[$k]] = $u;
+            $found[(string) $want[$k]] = max($u, $approx($want[$k]));
         }
 
         return array_map(static fn (float $q): int => $found[(string) $q], $quantiles);

@@ -18,13 +18,49 @@ final class NegativeBinomialTest extends TestCase
         self::assertSame([3, 0], NegativeBinomial::quantiles(1.0, 0.5, [0.9, 0.1]));
     }
 
-    public function testACountTooLargeToWalkUsesTheNormalWithItsMoments(): void
+    public function testACountTooLargeToWalkUsesTheGammaWithItsMoments(): void
     {
-        // p^r underflows: mean 30000, sd ~212.
+        // p^r underflows: mean 30000, sd ~245. A shape this large (15000)
+        // leaves the gamma the normal.
         [$lo, $hi] = NegativeBinomial::quantiles(30000.0, 0.5, [0.1, 0.9]);
         $sd = sqrt(30000 * 0.5) / 0.5;
         self::assertEqualsWithDelta(30000 - 1.2816 * $sd, $lo, 1.0);
         self::assertEqualsWithDelta(30000 + 1.2816 * $sd, $hi, 1.0);
+    }
+
+    public function testAQuantileBeyondTheWalkIsNotWhereTheWalkStopped(): void
+    {
+        // r = 3, p = 1e-5: p^r does not underflow, but by 200000 terms the
+        // CDF is only ~0.32, so the 90th percentile lies past the walk.
+        [$lo, $hi] = NegativeBinomial::quantiles(3.0, 1e-5, [0.1, 0.9]);
+        [$exactLo, $exactHi] = self::walked(3.0, 1e-5, [0.1, 0.9]);
+        self::assertSame($exactLo, $lo, 'the 10th percentile is within the walk');
+        self::assertGreaterThan(200000, $hi);
+        self::assertEqualsWithDelta($exactHi, $hi, 0.01 * $exactHi);
+    }
+
+    /**
+     * The quantiles by an unbounded walk.
+     *
+     * @param list<float> $quantiles ascending
+     * @return list<int>
+     */
+    private static function walked(float $r, float $p, array $quantiles): array
+    {
+        $prob = $p ** $r;
+        $cdf = $prob;
+        $u = 0;
+        $found = [];
+        foreach ($quantiles as $q) {
+            while ($cdf < $q) {
+                $prob *= ($u + $r) / ($u + 1) * (1 - $p);
+                $u++;
+                $cdf += $prob;
+            }
+            $found[] = $u;
+        }
+
+        return $found;
     }
 
     public function testRangeWithNoSpreadBeyondAPoissonIsTheNormal(): void

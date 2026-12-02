@@ -27,12 +27,12 @@ final class CampaignFigures
     /**
      * GET /reports/late-sales's counts and money beside the report's: the
      * sales seen, to come and expected, the range, the income expected, and
-     * the sales its delay curves were measured on. The ratios (cost per
-     * sale, ROI, share arrived) stay.
+     * the sales and clicks its delay curves and rates were measured on. The
+     * ratios (cost per sale, ROI, share arrived, sales per click) stay.
      */
     public const array LATE_SALES = [
         'sales_seen', 'sales_to_come', 'sales_expected', 'sales_low', 'sales_high', 'income_expected',
-        'sales_measured', 'sales_after_horizon',
+        'sales_measured', 'sales_after_horizon', 'history_clicks',
     ];
 
     /** GET /reports/payout's money: the campaign's default payout. */
