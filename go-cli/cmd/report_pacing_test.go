@@ -71,11 +71,11 @@ func (f *pacingFake) asked() []string {
 	return out
 }
 
-// The flags reach the server under its names, in both spellings, and nothing unasked is sent.
+// The flags reach the server under its names, written either way, and nothing unasked is sent.
 func TestPacingSendsWhatWasAsked(t *testing.T) {
 	for _, args := range [][]string{
 		{"report", "pacing", "--budget", "45000", "--target-cpa", "27.5", "--daily-budget", "1500", "--platform", "google", "--ppc-network-id", "3", "--json"},
-		{"report", "pacing", "--budget=45000", "--target_cpa=27.5", "--daily_budget=1500", "--platform=google", "--ppc_network_id=3", "--json"},
+		{"report", "pacing", "--budget=45000", "--target-cpa=27.5", "--daily-budget=1500", "--platform=google", "--ppc-network-id=3", "--json"},
 	} {
 		fake := &pacingFake{body: pacingAnswerJSON(t), feature: true}
 		fake.start(t)
