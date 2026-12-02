@@ -150,6 +150,19 @@ func TestSkillShowMarkdownPrintsOnlyTheSkill(t *testing.T) {
 	}
 }
 
+// The enum flags take any case, and the server's lists are lower-case, so
+// the value sent is the list's own spelling.
+func TestSkillSettingsSendTheCanonicalEnumValues(t *testing.T) {
+	_, seen := skillServer(t, "ad-account-audit")
+	if _, _, err := executeCommand("skill", "show", "ad-account-audit", "--business", "STORE", "--week-start", "Sun"); err != nil {
+		t.Fatal(err)
+	}
+	last := (*seen)[len(*seen)-1]
+	if !strings.Contains(last, "business=store") || !strings.Contains(last, "week_start=sun") {
+		t.Errorf("sent %q, want business=store and week_start=sun", last)
+	}
+}
+
 func TestSkillCheckSendsTheTextAndItsFolder(t *testing.T) {
 	_, seen := skillServer(t)
 	dir := filepath.Join(t.TempDir(), "my-skill")

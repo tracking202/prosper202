@@ -4980,6 +4980,7 @@ paths:
                 folder:
                   type: string
                   nullable: true
+                  minLength: 1
                   maxLength: 255
                   description: The name of the folder the SKILL.md is in, which the skill's name must match
       responses:
@@ -16413,7 +16414,7 @@ components:
         the assistant to ask for it
       schema:
         type: string
-        pattern: '^(0|[1-9][0-9]{0,8})(\.[0-9]{1,4})?$'
+        pattern: '^([1-9][0-9]{0,8}(\.[0-9]{1,4})?|0\.([1-9][0-9]{0,3}|0[1-9][0-9]{0,2}|00[1-9][0-9]?|000[1-9]))$'
     skillCurrency:
       name: currency
       in: query

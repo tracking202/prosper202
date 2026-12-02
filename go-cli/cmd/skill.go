@@ -54,12 +54,17 @@ func registerSkillSettingFlags(cmd *cobra.Command) {
 }
 
 // skillSettingParams sends only the settings given: the server's defaults
-// (and the account's currency) fill the rest.
+// (and the account's currency) fill the rest. Enum flags fold case here, and
+// the server's lists do not, so their canonical value is what is sent.
 func skillSettingParams(cmd *cobra.Command) map[string]string {
 	params := map[string]string{}
 	for _, name := range skillSettingFlags {
 		if f := cmd.Flags().Lookup(name); f != nil && f.Changed {
-			params[strings.ReplaceAll(name, "-", "_")] = f.Value.String()
+			v := f.Value.String()
+			if enumSpecs[f] != nil {
+				v = enumValue(cmd, name)
+			}
+			params[strings.ReplaceAll(name, "-", "_")] = v
 		}
 	}
 	return params
