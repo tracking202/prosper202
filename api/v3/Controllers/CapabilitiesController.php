@@ -214,6 +214,9 @@ class CapabilitiesController
                     // window against the one before, as fields, text and an
                     // HTML document.
                     'report_client' => true,
+                    // /reports/review-plans: saved checks with action points,
+                    // run hourly when due and on POST /{id}/run.
+                    'review_plans' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the
