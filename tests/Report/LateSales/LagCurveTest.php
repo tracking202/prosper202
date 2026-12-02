@@ -65,10 +65,10 @@ final class LagCurveTest extends TestCase
         LagCurve::measured([51 => 1], 5);
     }
 
-    public function testAPresetIsDoorFoursLogNormalCutAtTheHorizon(): void
+    public function testAPresetIsItsLogNormalCutAtTheHorizon(): void
     {
         $curve = LagCurve::preset('trial', 30);
-        // Door 4's F for trial (median 13, sigma 0.55) at 13 days is 0.5;
+        // The log-normal F for trial (median 13, sigma 0.55) at 13 days is 0.5;
         // cut at 30 days it is 0.5 / F(30).
         $atHorizon = LagCurve::normCdf((log(30) - log(13)) / 0.55);
         self::assertEqualsWithDelta(LagCurve::normCdf(0.0) / $atHorizon, $curve->at(13.0), 1e-12);

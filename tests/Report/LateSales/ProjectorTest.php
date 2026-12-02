@@ -9,16 +9,15 @@ use Prosper202\Report\LateSales\NegativeBinomial;
 use Prosper202\Report\LateSales\Projector;
 
 /**
- * The projection is door 4's (the advent calendar's late sales estimator,
- * 04a-late-engine.js): these answers are that engine's own, run on the same
- * days with clicks as its spend column. Its one difference is a total too
- * large for the negative binomial walk (p^r underflows), where door 4 widens
+ * These answers are the reference implementation's own, run on the same
+ * days with clicks as the exposure. Its one difference is a total too large
+ * for the negative binomial walk (p^r underflows), where the reference widens
  * the normal by a rough quantile and this takes the normal's own.
  */
 final class ProjectorTest extends TestCase
 {
     /** @return iterable<string, array{list<array{units: int, arrived: float, seen: int}>, float, float, array{0: int, 1: int}, list<array{0: int, 1: int}>}> */
-    public static function doorFour(): iterable
+    public static function referenceAnswers(): iterable
     {
         yield 'a finished day beside young ones' => [
             [
@@ -58,12 +57,12 @@ final class ProjectorTest extends TestCase
     }
 
     /**
-     * @dataProvider doorFour
+     * @dataProvider referenceAnswers
      * @param list<array{units: int, arrived: float, seen: int}> $days
      * @param array{0: int, 1: int} $range
      * @param list<array{0: int, 1: int}> $dayRanges
      */
-    public function testItAnswersAsDoorFourDoes(array $days, float $toCome, float $variance, array $range, array $dayRanges): void
+    public function testItAnswersAsTheReferenceDoes(array $days, float $toCome, float $variance, array $range, array $dayRanges): void
     {
         $p = Projector::project($days, 0.1, 0.9);
 

@@ -19,8 +19,8 @@ final class LagCurve
     public const int HOURLY_DAYS = 2;
 
     /**
-     * Shapes for a business whose own sales are too few to measure: the
-     * advent calendar's door 4, a log-normal by its median days and spread.
+     * Shapes for a business whose own sales are too few to measure: a
+     * log-normal by its median days and spread.
      */
     public const array PRESETS = [
         'fast'  => ['label' => 'Mostly the same day', 'median' => 0.15, 'sigma' => 1.7],
@@ -199,7 +199,7 @@ final class LagCurve
 
     /**
      * Standard normal CDF, Abramowitz and Stegun 26.2.17 (error under
-     * 7.5e-8), as door 4 computes it.
+     * 7.5e-8), as the reference implementation computes it.
      */
     public static function normCdf(float $z): float
     {

@@ -6,7 +6,7 @@ namespace Prosper202\Report\LateSales;
 
 /**
  * The sales still to come for a run of recent days of one traffic source,
- * the advent calendar's door 4 with clicks as the exposure.
+ * a gamma-Poisson projection with clicks as the exposure.
  *
  * A day's seen sales are Poisson(clicks × rate × arrived), arrived being
  * the share of its clicks' sales the lag curve says are in by now. The rate
@@ -16,8 +16,8 @@ namespace Prosper202\Report\LateSales;
  * its clicks × arrived, and its unseen sales, Poisson(clicks × (1 − arrived)
  * × rate), are then negative binomial.
  *
- * A run with no sale yet has no pooled rate of its own, and door 4 then
- * projects nothing: a slow source's first days would read as final. Where
+ * A run with no sale yet has no pooled rate of its own, and the projection
+ * then gives nothing: a slow source's first days would read as final. Where
  * the caller knows a rate for these clicks (the source's sales per click
  * over the history window), that rate stands in for the pooled one.
  */

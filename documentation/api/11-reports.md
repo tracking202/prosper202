@@ -322,9 +322,8 @@ How it is worked out:
   income per sale over the days, or over the history window when the days
   have no sale.
 
-The method is the advent calendar's late sales estimator (door 4) with the
-account's own clicks as the exposure and a curve measured per source; for
-the same inputs it gives the same sales to come. Prosper202 computes it
+The method is a gamma-Poisson projection with the account's own clicks as
+the exposure and a curve measured per source. Prosper202 computes it
 itself and sends nothing anywhere. For a role without
 `access_to_campaign_data` the counts and money are null and the ratios
 (cost per sale, ROI, share arrived) stay, with `masked: true`, as in the
