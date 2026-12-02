@@ -140,7 +140,36 @@ final class TrackerLinkCheck
             'traffic_source_account' => $account,
         ];
 
-        if ($campaign === null) {
+        // Get Links stores campaign 0 for a redirector tracker and for an
+        // advanced landing page's (TrackersController::requiredLinkMayBeNone):
+        // the click goes to the redirector or the page, so that is what must
+        // still be the account's.
+        $landingPageId = (int) $tracker['landing_page_id'];
+        if ((int) $tracker['rotator_id'] > 0) {
+            if ($tracker['rotator_row'] === null) {
+                $issues[] = self::issue(
+                    'break',
+                    'trackerredirector',
+                    'Its tracker’s redirector is gone from your account, so these clicks have nowhere to go. Make a '
+                    . 'new link in Setup › Get Links.'
+                );
+            }
+        } elseif ((int) $tracker['tracker_campaign_id'] === 0 && $landingPageId > 0) {
+            if ($tracker['landing_page_deleted'] === null) {
+                $issues[] = self::issue(
+                    'break',
+                    'trackerlanding',
+                    'Its tracker’s landing page is gone from your account, so these clicks have no page to go to. '
+                    . 'Make a new link in Setup › Get Links.'
+                );
+            } elseif ((int) $tracker['landing_page_deleted'] === 1) {
+                $issues[] = self::issue('break', 'trackerlanding', sprintf(
+                    'Its tracker’s landing page, “%s”, is deleted, so these clicks have no live page to go to. Make a '
+                    . 'new link in Setup › Get Links.',
+                    (string) $tracker['landing_page_nickname']
+                ));
+            }
+        } elseif ($campaign === null) {
             $issues[] = self::issue(
                 'break',
                 'trackercampaign',
@@ -224,7 +253,9 @@ final class TrackerLinkCheck
         $ids = array_values($ids);
         $stmt = $this->conn->prepareRead(
             'SELECT tr.tracker_id_public, tr.tracker_id, ac.aff_campaign_name, ac.aff_campaign_deleted,
-                    ppc.ppc_account_name, pn.ppc_network_id, pn.ppc_network_name
+                    ppc.ppc_account_name, pn.ppc_network_id, pn.ppc_network_name,
+                    tr.aff_campaign_id AS tracker_campaign_id, tr.rotator_id, rot.id AS rotator_row,
+                    tr.landing_page_id, lp.landing_page_nickname, lp.landing_page_deleted
                FROM 202_trackers AS tr
                LEFT JOIN 202_aff_campaigns AS ac
                       ON ac.aff_campaign_id = tr.aff_campaign_id AND ac.user_id = tr.user_id
@@ -232,6 +263,10 @@ final class TrackerLinkCheck
                       ON ppc.ppc_account_id = tr.ppc_account_id AND ppc.user_id = tr.user_id
                LEFT JOIN 202_ppc_networks AS pn
                       ON pn.ppc_network_id = ppc.ppc_network_id AND pn.user_id = tr.user_id
+               LEFT JOIN 202_rotators AS rot
+                      ON rot.id = tr.rotator_id AND rot.user_id = tr.user_id
+               LEFT JOIN 202_landing_pages AS lp
+                      ON lp.landing_page_id = tr.landing_page_id AND lp.user_id = tr.user_id
               WHERE tr.user_id = ? AND tr.tracker_id_public IN ('
                 . implode(', ', array_fill(0, count($ids), '?')) . ')
               ORDER BY tr.tracker_id'
@@ -255,7 +290,9 @@ final class TrackerLinkCheck
         if (!array_key_exists($publicId, $this->trackers)) {
             $stmt = $this->conn->prepareRead(
                 'SELECT tr.tracker_id, ac.aff_campaign_name, ac.aff_campaign_deleted,
-                        ppc.ppc_account_name, pn.ppc_network_id, pn.ppc_network_name
+                        ppc.ppc_account_name, pn.ppc_network_id, pn.ppc_network_name,
+                        tr.aff_campaign_id AS tracker_campaign_id, tr.rotator_id, rot.id AS rotator_row,
+                        tr.landing_page_id, lp.landing_page_nickname, lp.landing_page_deleted
                    FROM 202_trackers AS tr
                    LEFT JOIN 202_aff_campaigns AS ac
                           ON ac.aff_campaign_id = tr.aff_campaign_id AND ac.user_id = tr.user_id
@@ -263,6 +300,10 @@ final class TrackerLinkCheck
                           ON ppc.ppc_account_id = tr.ppc_account_id AND ppc.user_id = tr.user_id
                    LEFT JOIN 202_ppc_networks AS pn
                           ON pn.ppc_network_id = ppc.ppc_network_id AND pn.user_id = tr.user_id
+                   LEFT JOIN 202_rotators AS rot
+                          ON rot.id = tr.rotator_id AND rot.user_id = tr.user_id
+                   LEFT JOIN 202_landing_pages AS lp
+                          ON lp.landing_page_id = tr.landing_page_id AND lp.user_id = tr.user_id
                   WHERE tr.tracker_id_public = ? AND tr.user_id = ?
                   ORDER BY tr.tracker_id
                   LIMIT 1'

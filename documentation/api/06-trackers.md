@@ -195,7 +195,8 @@ What it checks, by `code`:
 - **Against your trackers**: `notrackerid` (a link to the redirect with no
   `t202id`), `trackerid` (not a whole number), `trackercase` (`T202ID`),
   `notracker` (none of your trackers), `trackercampaign` (its campaign is
-  deleted), `trackervar` (a variable the traffic source passes is missing),
+  deleted), `trackerredirector` (its redirector is gone), `trackerlanding`
+  (its advanced landing page is gone or deleted), `trackervar` (a variable the traffic source passes is missing),
   `nokeyword` (no `t202kw`), `trackerdomain` (another host than your
   tracking domain).
 

@@ -28,6 +28,10 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
     private const DELETED = 99060102;   // the owner's, its campaign deleted
     private const ELSEWHERE = 99060103; // the owner's, on an account whose source id is the other account's
     private const THEIRS = 99060104;    // the other account's
+    private const ROTATOR = 99060105;    // the owner's redirector tracker (campaign 0)
+    private const ROTATOR_GONE = 99060106; // a redirector tracker naming the other account's redirector
+    private const LANDING = 99060107;    // the owner's advanced landing page tracker (campaign 0)
+    private const LANDING_DELETED = 99060108; // the same on a deleted advanced landing page
     private const REDIRECT = 'https://t.example/tracking202/redirect/dl.php?';
 
     public static function setUpBeforeClass(): void
@@ -60,6 +64,20 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
             ($id + 1, " . self::OWNER . ', ' . self::DELETED . ", $id + 1, 0, $id, 0, 0, $now),
             ($id + 2, " . self::OWNER . ', ' . self::ELSEWHERE . ", $id, 0, $id + 1, 0, 0, $now),
             ($id + 3, " . self::OTHER . ', ' . self::THEIRS . ", $id + 2, 0, $id + 2, 0, 0, $now)");
+        self::q("INSERT INTO 202_rotators (id, public_id, user_id, name) VALUES
+            ($id, $id, " . self::OWNER . ", 'Main redirector'), ($id + 1, $id + 1, " . self::OTHER . ", 'Theirs')");
+        self::q("INSERT INTO 202_landing_pages
+                (landing_page_id, user_id, aff_campaign_id, landing_page_nickname, landing_page_url,
+                landing_page_deleted, landing_page_time, landing_page_type) VALUES
+            ($id, " . self::OWNER . ", 0, 'Advanced page', 'https://lp.example/', 0, $now, 1),
+            ($id + 1, " . self::OWNER . ", 0, 'Retired page', 'https://lp.example/old', 1, $now, 1)");
+        self::q("INSERT INTO 202_trackers
+                (tracker_id, user_id, tracker_id_public, aff_campaign_id, text_ad_id, ppc_account_id,
+                landing_page_id, rotator_id, click_cloaking, tracker_time) VALUES
+            ($id + 4, " . self::OWNER . ', ' . self::ROTATOR . ", 0, 0, $id, 0, $id, 0, $now),
+            ($id + 5, " . self::OWNER . ', ' . self::ROTATOR_GONE . ", 0, 0, $id, 0, $id + 1, 0, $now),
+            ($id + 6, " . self::OWNER . ', ' . self::LANDING . ", 0, 0, $id, $id, 0, 0, $now),
+            ($id + 7, " . self::OWNER . ', ' . self::LANDING_DELETED . ", 0, 0, $id, $id + 1, 0, 0, $now)");
     }
 
     public static function tearDownAfterClass(): void
@@ -73,6 +91,8 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
     {
         $users = self::OWNER . ', ' . self::OTHER;
         self::q("DELETE FROM 202_trackers WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_rotators WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_landing_pages WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_aff_campaigns WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_ppc_accounts WHERE user_id IN ($users)");
         self::q(
@@ -132,6 +152,34 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         self::assertSame(['trackercampaign'], self::codes($result));
         self::assertSame('break', $result['status']);
         self::assertStringContainsString('Old offer', $result['issues'][0]['text']);
+    }
+
+    public function testARedirectorTrackerIsHeldToItsRedirectorNotACampaign(): void
+    {
+        $rtr = 'https://t.example/tracking202/redirect/rtr.php?';
+        [$live, $gone] = self::check([
+            $rtr . 't202id=' . self::ROTATOR . '&t202kw={keyword}&c1={adgroupid}',
+            $rtr . 't202id=' . self::ROTATOR_GONE . '&t202kw={keyword}&c1={adgroupid}',
+        ]);
+
+        self::assertSame([], self::codes($live), 'campaign 0 is how Get Links stores a redirector tracker');
+        self::assertSame('ok', $live['status']);
+        self::assertSame(['trackerredirector'], self::codes($gone), 'another account\'s redirector names nothing');
+        self::assertSame('break', $gone['status']);
+    }
+
+    public function testAnAdvancedLandingPageTrackerIsHeldToItsPage(): void
+    {
+        [$live, $deleted] = self::check([
+            self::REDIRECT . 't202id=' . self::LANDING . '&t202kw={keyword}&c1={adgroupid}',
+            self::REDIRECT . 't202id=' . self::LANDING_DELETED . '&t202kw={keyword}&c1={adgroupid}',
+        ]);
+
+        self::assertSame([], self::codes($live), 'campaign 0 is how Get Links stores an advanced landing page tracker');
+        self::assertSame('ok', $live['status']);
+        self::assertSame(['trackerlanding'], self::codes($deleted));
+        self::assertSame('break', $deleted['status']);
+        self::assertStringContainsString('Retired page', $deleted['issues'][0]['text']);
     }
 
     public function testOnePasteNamingSeveralTrackersAnswersEachLinkForItsOwn(): void
