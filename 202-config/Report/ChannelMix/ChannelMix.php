@@ -32,8 +32,13 @@ final class ChannelMix
     private const float MOVE_SHARE = 0.15;
     /** A source's week now is the median of its last this many weeks. */
     public const int RECENT_WEEKS = 4;
-    /** Money is moved to a source only when it spent in at least this many weeks. */
+    /**
+     * A source is measured only when it spent in at least this many weeks and
+     * at least MIN_SPEND_SHARE of all spend: below either, a few weeks of
+     * noise can read as a return of hundreds per $1.
+     */
     private const int MIN_SPEND_WEEKS = 8;
+    private const float MIN_SPEND_SHARE = 0.02;
 
     private function __construct()
     {
@@ -187,8 +192,8 @@ final class ChannelMix
             $answer['reason'] = 'The model credits paid traffic with more sales than there were ('
                 . self::money($model['media']) . ' of ' . self::money($totalSales) . '), so it has not split them'
                 . ' between spend and base demand. Weeks of refunds, few sales, spend that barely changes, or sales'
-                . ' that rise and fall with spend and nothing else do this; read more weeks, or count sales as'
-                . ' conversions.';
+                . ' that rise and fall with spend and nothing else do this; read more weeks'
+                . ($measure === 'revenue' ? ', or count sales as conversions.' : '.');
             $answer['notes'] = $notes;
 
             return $answer;
@@ -197,7 +202,8 @@ final class ChannelMix
             . ' tracked are counted.';
 
         $now = array_map(static fn (array $c): float => self::weekNow($c['spend']), $channels);
-        [$give, $take] = self::movable($model, $channels, $now);
+        $measured = self::measured($model, $channels);
+        [$give, $take] = self::movable($model, $now, $measured);
         $ranking = MixModel::ranking($model, $give, $take);
         $plan = self::plan($model, $now, $give, $take, $ranking, $breakEven);
         $out = [];
@@ -243,8 +249,8 @@ final class ChannelMix
                 'effect_found' => !$m['dropped'] && $range['hi'] !== null && $range['hi'] > 1e-9,
                 'clear' => $m['clear'],
                 'chance_of_no_effect' => self::ratio($m['p_zero']),
-                'verdict' => self::verdict($m, $breakEven),
-                'can_take_more' => $take[$j],
+                'verdict' => self::verdict($m, $breakEven, $measured[$j]),
+                'may_receive_budget' => $take[$j],
                 'suggested_weekly_spend' => self::money(max(0.0, $suggested)),
             ];
             if ($measure === 'conversions') {
@@ -285,7 +291,7 @@ final class ChannelMix
             'seasonal' => $model['seasonal'],
             'reruns' => $model['reruns'],
         ];
-        $answer['warnings'] = self::warnings($model, $channels, $n);
+        $answer['warnings'] = self::warnings($model, $channels, $n, $measured);
         $answer['notes'] = $notes;
         foreach ($weeks as $i => $week) {
             $answer['weekly'][] = [
@@ -366,24 +372,41 @@ final class ChannelMix
     }
 
     /**
-     * Which channels money may leave (any spending a week now) and which it
-     * may go to: spending a week now, in at least MIN_SPEND_WEEKS weeks, and
-     * with a return clearly above zero. A source tried for a few weeks can
-     * read as the best next dollar by chance.
+     * Whether each channel spent enough to be measured: in at least
+     * MIN_SPEND_WEEKS weeks and at least MIN_SPEND_SHARE of all spend.
      *
      * @param array<string, mixed> $model
      * @param list<array<string, mixed>> $channels
+     * @return list<bool>
+     */
+    private static function measured(array $model, array $channels): array
+    {
+        $out = [];
+        foreach ($model['channels'] as $j => $c) {
+            $spent = count(array_filter($channels[$j]['spend'], static fn (float $v): bool => $v > 0));
+            $out[] = $spent >= self::MIN_SPEND_WEEKS && $c['share'] >= self::MIN_SPEND_SHARE;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Which channels money may leave (any spending a week now) and which it
+     * may go to: spending a week now, measured(), and with a return clearly
+     * above zero. A source tried briefly can read as the best next dollar by chance.
+     *
+     * @param array<string, mixed> $model
      * @param list<float> $now
+     * @param list<bool> $measured
      * @return array{list<bool>, list<bool>}
      */
-    private static function movable(array $model, array $channels, array $now): array
+    private static function movable(array $model, array $now, array $measured): array
     {
         $give = [];
         $take = [];
         foreach ($model['channels'] as $j => $c) {
-            $spent = count(array_filter($channels[$j]['spend'], static fn (float $v): bool => $v > 0));
             $give[] = $now[$j] > 0;
-            $take[] = $now[$j] > 0 && $spent >= self::MIN_SPEND_WEEKS && $c['clear'];
+            $take[] = $now[$j] > 0 && $measured[$j] && $c['clear'];
         }
 
         return [$give, $take];
@@ -462,13 +485,13 @@ final class ChannelMix
     }
 
     /** @param array<string, mixed> $c a channel of MixModel's answer */
-    private static function verdict(array $c, ?float $breakEven): string
+    private static function verdict(array $c, ?float $breakEven, bool $measured): string
     {
         $range = $c['roi_range'];
         if ($c['dropped'] || ($range['hi'] !== null && $range['hi'] <= 1e-9)) {
             return 'no_effect';
         }
-        if (!$c['clear']) {
+        if (!$c['clear'] || !$measured) {
             return 'unclear';
         }
         if ($breakEven === null) {
@@ -487,9 +510,10 @@ final class ChannelMix
      *
      * @param array<string, mixed> $model
      * @param list<array<string, mixed>> $channels
+     * @param list<bool> $measured
      * @return list<array{level: string, code: string, title: string, detail: string}>
      */
-    private static function warnings(array $model, array $channels, int $n): array
+    private static function warnings(array $model, array $channels, int $n, array $measured): array
     {
         $C = count($channels);
         $out = [];
@@ -514,6 +538,13 @@ final class ChannelMix
                 . ' one the credit for both. Their combined effect is more reliable than the split.');
         }
         foreach ($model['channels'] as $j => $c) {
+            if (!$measured[$j]) {
+                $add('caution', 'little_spend', $channels[$j]['name'] . ' spent too little to measure', 'It spent in '
+                    . self::plural($c['weeks_with_spend'], 'week') . ', ' . number_format($c['share'] * 100, 1)
+                    . '% of all spend: under ' . self::MIN_SPEND_WEEKS . ' weeks or '
+                    . (int) round(self::MIN_SPEND_SHARE * 100) . '%, a few weeks of chance can read as a large return.'
+                    . ' Its figures are not a verdict, and no budget is moved to it.');
+            }
             if ($c['cv'] < 0.15) {
                 $add('caution', 'steady_spend', $channels[$j]['name'] . ' spend barely changes', 'Its weekly spend'
                     . ' varies by only ' . (int) round($c['cv'] * 100) . '%, so there is little to learn from. Vary'

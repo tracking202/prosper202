@@ -5462,7 +5462,8 @@ paths:
                               lowest, and the share of reruns that agree. Money
                               leaves only a source spending a week now, and goes
                               only to one spending a week now, with spend in at
-                              least 8 weeks and a return clearly above zero.
+                              least 8 weeks and at least 2% of all spend, and a
+                              return clearly above zero.
                             properties:
                               from: {$ref: "#/components/schemas/ChannelMixRef"}
                               to: {$ref: "#/components/schemas/ChannelMixRef"}
@@ -19519,12 +19520,16 @@ components:
         verdict:
           type: string
           enum: [no_effect, unclear, clear, pays_back, below_break_even, near_break_even]
-          description: The last three only with a margin
-        can_take_more:
+          description: >-
+            The last three only with a margin. unclear also when the source
+            spent in under 8 weeks or under 2% of all spend: too little to
+            measure, whatever its return reads as (a little_spend warning says so)
+        may_receive_budget:
           type: boolean
           description: >-
             Whether a move may put money into it: it spends a week now, spent
-            in at least 8 weeks, and its return is clearly above zero
+            in at least 8 weeks and at least 2% of all spend, and its return is
+            clearly above zero. It is eligibility, not advice: plan says what to do
         suggested_weekly_spend: {type: number}
     OtherCurrencyRevenue:
       type: object

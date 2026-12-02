@@ -373,7 +373,7 @@ if ($otherCurrencies !== '') { ?>
         <?php } ?>
         <?php foreach ($channels as $channel) {
             if (
-                $be !== null && $channel['can_take_more'] && $channel['next_return']['low'] !== null
+                $be !== null && $channel['may_receive_budget'] && $channel['next_return']['low'] !== null
                 && $channel['next_return']['low'] > $be && $channel['name'] !== ($to['name'] ?? null)
             ) { ?>
                 <li><strong>Room to grow on <?php echo $e($channel['name']); ?>.</strong> Its next dollar returns
@@ -382,7 +382,7 @@ if ($otherCurrencies !== '') { ?>
             <?php }
         } ?>
         <?php foreach ($channels as $channel) {
-            if (!$channel['clear'] || !$channel['effect_found']) { ?>
+            if (in_array($channel['verdict'], ['unclear', 'no_effect'], true)) { ?>
                 <li><strong>Test <?php echo $e($channel['name']); ?> directly.</strong> The model can't tell its
                     effect apart from none. Pause it in a few regions (or all of it for two weeks) and compare
                     sales with the regions where it kept running.</li>

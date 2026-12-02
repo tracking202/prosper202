@@ -271,7 +271,8 @@ whichever clicks: the gap between the two is what last-click credit misses.
   `cost_per_extra_sale` and `next_sale_cost` say the same as spend per
   conversion.
 - `verdict`: `no_effect` when the model finds none, `unclear` when the range
-  reaches zero, `clear` when it does not. With a `margin` and revenue,
+  reaches zero or the source spent in under 8 weeks or under 2% of all spend
+  (a `little_spend` warning names it), `clear` otherwise. With a `margin` and revenue,
   `break_even` is 1 / margin, and a clear source is `pays_back`,
   `below_break_even` or `near_break_even` by where its `next_return` range
   sits against it.
@@ -283,13 +284,15 @@ whichever clicks: the gap between the two is what last-click credit misses.
   only one side holds. Without a margin, `move` only when 8 of 10 reruns rank
   two sources' next $1 the same way and the better is at least 1.25 times the
   other. Otherwise `none`. Money leaves only a source that spends a week now,
-  and goes only to one that spends a week now, spent in at least 8 weeks and
-  has a return clearly above zero (`can_take_more`); `plan.ranking` compares those sources. A cut
+  and goes only to one that spends a week now, spent in at least 8 weeks and at
+  least 2% of all spend, and has a return clearly above zero
+  (`may_receive_budget`, which is eligibility, not advice); `plan.ranking` compares those sources. A cut
   or a growth is 15% of the source's `weekly_spend`, and a move 15% of the
   smaller of the two. `suggested_weekly_spend` is each source's `weekly_spend`
   after the move.
 - `warnings` say what limits trust: few weeks, under a year (season and spend
-  can't be told apart), many sources for the weeks, two sources whose spend
+  can't be told apart), many sources for the weeks, a source that spent too
+  little to measure, two sources whose spend
   moves together, spend that barely changes, a low fit, or spend that tracks
   sales closely with no season to tell them apart.
 - `other_currencies` (beside `data`) lists the weeks' revenue recorded in

@@ -236,6 +236,7 @@ final class MixModel
                 'linear' => $km > 1e3,
                 'cv' => $cv,
                 'zero_weeks' => count(array_filter($x, static fn (float $v): bool => $v == 0.0)),
+                'weeks_with_spend' => count(array_filter($x, static fn (float $v): bool => $v > 0.0)),
                 'contrib' => $point[$j]['contrib'],
                 'roi' => $point[$j]['roi'],
                 'mroi' => $point[$j]['mroi'],

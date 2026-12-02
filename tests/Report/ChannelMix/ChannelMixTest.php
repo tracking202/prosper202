@@ -329,7 +329,7 @@ final class ChannelMixTest extends TestCase
         self::assertNotSame('Meta', $a['plan']['from']['name'] ?? null);
         self::assertNotSame('Meta', $a['plan']['to']['name'] ?? null);
         self::assertNotSame('Meta', $a['plan']['ranking']['from']['name'] ?? null);
-        self::assertFalse($meta['can_take_more']);
+        self::assertFalse($meta['may_receive_budget']);
     }
 
     /** One week's spike, long ago or last week, is not a source's week now. */
@@ -367,7 +367,7 @@ final class ChannelMixTest extends TestCase
             $a = ChannelMix::answer($made['weeks'], $made['sources'], ['sales' => null, 'margin' => $margin], 120);
             self::assertNotSame('Tiny test', $a['plan']['to']['name'] ?? null);
             self::assertNotSame('Tiny test', $a['plan']['ranking']['to']['name'] ?? null);
-            self::assertFalse(self::named($a, 'Tiny test')['can_take_more']);
+            self::assertFalse(self::named($a, 'Tiny test')['may_receive_budget']);
             if ($a['plan']['kind'] === 'move') {
                 $to = self::named($a, $a['plan']['to']['name']);
                 $from = self::named($a, $a['plan']['from']['name']);
@@ -376,6 +376,51 @@ final class ChannelMixTest extends TestCase
                     $a['plan']['weekly_amount']
                 );
             }
+        }
+    }
+
+    /**
+     * Spend in enough weeks is not enough: a source with under 2% of all
+     * spend is not measured, whatever its return reads as.
+     */
+    public function testASourceWithLittleOfTheSpendIsNotMeasured(): void
+    {
+        $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 104);
+        $made['sources'][] = ['id' => 9, 'name' => 'Tiny test', 'spend' => array_fill(0, 104, 0.0),
+            'revenue' => array_fill(0, 104, 0.0), 'conversions' => array_fill(0, 104, 0.0)];
+        // $1 in 10 weeks, the last 4 among them: enough weeks, almost none of the spend.
+        foreach ([100, 101, 102, 103, 8, 17, 26, 35, 44, 53] as $week) {
+            $made['sources'][3]['spend'][$week] = 1.0;
+        }
+        foreach ([null, 0.4] as $margin) {
+            $a = ChannelMix::answer($made['weeks'], $made['sources'], ['sales' => null, 'margin' => $margin], 120);
+            $tiny = self::named($a, 'Tiny test');
+            self::assertNotSame('Tiny test', $a['plan']['to']['name'] ?? null);
+            self::assertNotSame('Tiny test', $a['plan']['ranking']['to']['name'] ?? null);
+            self::assertFalse($tiny['may_receive_budget']);
+            self::assertSame('unclear', $tiny['verdict'], 'a return read from almost no spend is not a verdict');
+            self::assertContains('Tiny test spent too little to measure', array_column($a['warnings'], 'title'));
+        }
+    }
+
+    /** Over 2% of the spend in under 8 weeks is a burst, not a measure: no budget goes to it. */
+    public function testASourceRunInAFewWeeksIsNotMeasured(): void
+    {
+        $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 104);
+        $made['sources'][] = ['id' => 9, 'name' => 'Burst', 'spend' => array_fill(0, 104, 0.0),
+            'revenue' => array_fill(0, 104, 0.0), 'conversions' => array_fill(0, 104, 0.0)];
+        foreach ([40 => 3000, 60 => 2500, 80 => 3500, 100 => 3000, 101 => 2000, 102 => 3500, 103 => 2500] as $w => $x) {
+            $made['sources'][3]['spend'][$w] = (float) $x;
+            $made['weeks'][$w]['revenue'] += 5 * $x;
+            $made['weeks'][$w]['conversions'] += round(5 * $x / 50);
+        }
+        foreach ([null, 0.4] as $margin) {
+            $a = ChannelMix::answer($made['weeks'], $made['sources'], ['sales' => null, 'margin' => $margin], 120);
+            $burst = self::named($a, 'Burst');
+            self::assertGreaterThan(0.02, $burst['share_of_spend'], 'the case is over the share floor');
+            self::assertNotSame('Burst', $a['plan']['to']['name'] ?? null);
+            self::assertFalse($burst['may_receive_budget']);
+            self::assertSame('unclear', $burst['verdict']);
         }
     }
 
