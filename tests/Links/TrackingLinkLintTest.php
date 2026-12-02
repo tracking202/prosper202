@@ -157,6 +157,19 @@ final class TrackingLinkLintTest extends TestCase
         }
     }
 
+    public function testAFixOfALinkWithOnlyWarningsIsKeptWhenItsPlatformWasInferred(): void
+    {
+        $result = TrackingLinkLint::check('http://shop.example/?utm_source=google&utm_medium=email');
+
+        self::assertSame('source', $result['platform_from']);
+        self::assertSame('warn', $result['status']);
+        self::assertSame(
+            'https://shop.example/?utm_source=google&utm_medium=email',
+            $result['fixed'],
+            'the re-check asks as this check was asked, so an inferred platform\'s channel warning stays a warning'
+        );
+    }
+
     public function testTheSameUtmValueSpelledTwoWaysAcrossTheLinksIsFlaggedOnBoth(): void
     {
         $all = TrackingLinkLint::checkAll([

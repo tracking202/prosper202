@@ -32,6 +32,9 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
     private const ROTATOR_GONE = 99060106; // a redirector tracker naming the other account's redirector
     private const LANDING = 99060107;    // the owner's advanced landing page tracker (campaign 0)
     private const LANDING_DELETED = 99060108; // the same on a deleted advanced landing page
+    private const SIMPLE = 99060109;     // the owner's simple landing page tracker, on a live campaign
+    private const SIMPLE_DELETED = 99060110; // the same on a deleted simple landing page
+    private const SIMPLE_GONE = 99060111; // the same naming a landing page that is not the account's
     private const REDIRECT = 'https://t.example/tracking202/redirect/dl.php?';
 
     public static function setUpBeforeClass(): void
@@ -70,14 +73,20 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
                 (landing_page_id, user_id, aff_campaign_id, landing_page_nickname, landing_page_url,
                 landing_page_deleted, landing_page_time, landing_page_type) VALUES
             ($id, " . self::OWNER . ", 0, 'Advanced page', 'https://lp.example/', 0, $now, 1),
-            ($id + 1, " . self::OWNER . ", 0, 'Retired page', 'https://lp.example/old', 1, $now, 1)");
+            ($id + 1, " . self::OWNER . ", 0, 'Retired page', 'https://lp.example/old', 1, $now, 1),
+            ($id + 2, " . self::OWNER . ", $id, 'Simple page', 'https://lp.example/simple', 0, $now, 0),
+            ($id + 3, " . self::OWNER . ", $id, 'Old simple page', 'https://lp.example/s-old', 1, $now, 0),
+            ($id + 4, " . self::OTHER . ", $id + 2, 'Their page', 'https://lp.example/theirs', 0, $now, 0)");
         self::q("INSERT INTO 202_trackers
                 (tracker_id, user_id, tracker_id_public, aff_campaign_id, text_ad_id, ppc_account_id,
                 landing_page_id, rotator_id, click_cloaking, tracker_time) VALUES
             ($id + 4, " . self::OWNER . ', ' . self::ROTATOR . ", 0, 0, $id, 0, $id, 0, $now),
             ($id + 5, " . self::OWNER . ', ' . self::ROTATOR_GONE . ", 0, 0, $id, 0, $id + 1, 0, $now),
             ($id + 6, " . self::OWNER . ', ' . self::LANDING . ", 0, 0, $id, $id, 0, 0, $now),
-            ($id + 7, " . self::OWNER . ', ' . self::LANDING_DELETED . ", 0, 0, $id, $id + 1, 0, 0, $now)");
+            ($id + 7, " . self::OWNER . ', ' . self::LANDING_DELETED . ", 0, 0, $id, $id + 1, 0, 0, $now),
+            ($id + 8, " . self::OWNER . ', ' . self::SIMPLE . ", $id, 0, $id, $id + 2, 0, 0, $now),
+            ($id + 9, " . self::OWNER . ', ' . self::SIMPLE_DELETED . ", $id, 0, $id, $id + 3, 0, 0, $now),
+            ($id + 10, " . self::OWNER . ', ' . self::SIMPLE_GONE . ", $id, 0, $id, $id + 4, 0, 0, $now)");
     }
 
     public static function tearDownAfterClass(): void
@@ -199,6 +208,96 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         self::assertSame(['trackerlanding'], self::codes($deleted));
         self::assertSame('break', $deleted['status']);
         self::assertStringContainsString('Retired page', $deleted['issues'][0]['text']);
+    }
+
+    /**
+     * Every tracker kind through every place a link can send it. Each
+     * tracker here is otherwise right (live campaign, page or redirector),
+     * so a break is the script's alone.
+     *
+     * @return array<string, array{int, string, list<string>}>
+     */
+    public static function kindsAndScripts(): array
+    {
+        $t = 'https://t.example/tracking202/redirect/';
+        $kinds = [
+            'direct' => [self::LIVE, 'https://lp.example/own?'],
+            'simple landing page' => [self::SIMPLE, 'https://lp.example/simple?'],
+            'advanced landing page' => [self::LANDING, 'https://lp.example/?'],
+            'redirector' => [self::ROTATOR, 'https://lp.example/own?'],
+        ];
+        // What each kind answers through each script: [] is ok.
+        $answers = [
+            'direct' => ['dl.php' => [], 'pt.php' => [], 'rtr.php' => ['trackerpath'], 'page' => []],
+            'simple landing page' => ['dl.php' => [], 'pt.php' => [], 'rtr.php' => ['trackerpath'], 'page' => []],
+            'advanced landing page' => [
+                'dl.php' => ['trackerpath'], 'pt.php' => [], 'rtr.php' => ['trackerpath'], 'page' => [],
+            ],
+            'redirector' => [
+                'dl.php' => ['trackerpath'], 'pt.php' => ['trackerpath'], 'rtr.php' => [], 'page' => [],
+            ],
+        ];
+        $cases = [];
+        foreach ($kinds as $kind => [$tracker, $page]) {
+            $query = 't202id=' . $tracker . '&t202kw={keyword}&c1={adgroupid}';
+            foreach ($answers[$kind] as $where => $codes) {
+                $link = $where === 'page' ? $page . $query : $t . $where . '?' . $query;
+                $cases["$kind via $where"] = [$tracker, $link, $codes];
+            }
+            // Scripts that never read t202id, a path after the script, and a
+            // script name in the wrong case, which Linux does not serve.
+            foreach (['go.php', 'off.php', 'cl.php', 'lp.php', '', 'RTR.PHP', 'DL.php'] as $other) {
+                $cases["$kind via '$other'"] = [$tracker, $t . $other . '?' . $query, ['trackerpath']];
+            }
+            $good = $kind === 'redirector' ? 'rtr.php' : ($kind === 'advanced landing page' ? 'pt.php' : 'dl.php');
+            $cases["$kind via $good/extra"] = [$tracker, $t . $good . '/extra?' . $query, []];
+        }
+
+        return $cases;
+    }
+
+    /**
+     * @dataProvider kindsAndScripts
+     * @param list<string> $codes
+     */
+    public function testEachTrackerKindRunsOnlyThroughTheScriptsThatRunIt(int $tracker, string $link, array $codes): void
+    {
+        [$result] = self::check([$link]);
+
+        self::assertSame($codes, self::codes($result), $link);
+        self::assertSame($codes === [] ? 'ok' : 'break', $result['status'], $link);
+        self::assertSame($tracker, $result['tracker']['tracker_id_public'] ?? null);
+    }
+
+    public function testALinkToAScriptThatTakesNoTrackerIsNotAskedForOne(): void
+    {
+        $t = 'https://t.example/tracking202/redirect/';
+        [$offer, $go, $bare, $direct] = self::check([
+            $t . 'off.php?acip=12', $t . 'go.php?lpip=3', $t . '?c1=x', $t . 'dl.php?c1=x',
+        ]);
+
+        self::assertNotContains('notrackerid', self::codes($offer), 'off.php never reads t202id');
+        self::assertNotContains('notrackerid', self::codes($go), 'go.php never reads t202id');
+        self::assertContains('notrackerid', self::codes($bare));
+        self::assertContains('notrackerid', self::codes($direct));
+    }
+
+    public function testASimpleLandingPageTrackersPageIsHeldToItsAccount(): void
+    {
+        [$deleted, $gone, $goneViaPt] = self::check([
+            'https://lp.example/s-old?t202id=' . self::SIMPLE_DELETED . '&t202kw={keyword}&c1={adgroupid}',
+            self::REDIRECT . 't202id=' . self::SIMPLE_GONE . '&t202kw={keyword}&c1={adgroupid}',
+            'https://t.example/tracking202/redirect/pt.php?t202id=' . self::SIMPLE_GONE
+                . '&t202kw={keyword}&c1={adgroupid}',
+        ]);
+
+        self::assertSame(['trackerlanding'], self::codes($deleted));
+        self::assertSame('warn', $deleted['status'], 'dl.php still reaches the campaign');
+        self::assertStringContainsString('Old simple page', $deleted['issues'][0]['text']);
+        self::assertSame(['trackerlanding'], self::codes($gone), 'another account\'s page names nothing');
+        self::assertSame('warn', $gone['status']);
+        self::assertSame(['trackerlanding'], self::codes($goneViaPt));
+        self::assertSame('break', $goneViaPt['status'], 'pt.php answers 404 to a tracker whose page is not the account\'s');
     }
 
     public function testOnePasteNamingSeveralTrackersAnswersEachLinkForItsOwn(): void

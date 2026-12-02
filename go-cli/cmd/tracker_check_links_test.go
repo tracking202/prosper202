@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -223,5 +225,23 @@ func TestTrackerCheckLinksAcceptsALinkEchoedAsJSONCarriedIt(t *testing.T) {
 
 	if _, _, err := executeCommand("tracker", "check-links", "a=\xff\xfe"); err != nil {
 		t.Fatalf("tracker check-links: %v", err)
+	}
+}
+
+// A --file that cannot be read is a validation error that keeps its cause,
+// so errors.Is still finds it, and names what to give instead.
+func TestTrackerCheckLinksUnreadableFileKeepsItsCause(t *testing.T) {
+	_, _, err := executeCommand("tracker", "check-links", "--file", filepath.Join(t.TempDir(), "missing.txt"))
+	if err == nil {
+		t.Fatal("tracker check-links read a missing file")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the cause is lost: %v", err)
+	}
+	if code := exitCodeForError(err); code != ExitValidation {
+		t.Errorf("exit code = %d, want %d", code, ExitValidation)
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "one link a line") {
+		t.Errorf("hint = %q", hint)
 	}
 }

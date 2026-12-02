@@ -21,6 +21,9 @@ final class TrackerLinkCheck
 {
     private const REDIRECT_PATH = '/tracking202/redirect/';
 
+    /** The redirect scripts that read a link's t202id; the others never look at it. */
+    private const TRACKER_SCRIPTS = ['dl.php', 'pt.php', 'rtr.php'];
+
     /** @var array<int, ?array<string, mixed>> */
     private array $trackers = [];
 
@@ -87,8 +90,14 @@ final class TrackerLinkCheck
             $parsed = parse_url((string) ($result['fixed'] ?? $result['link']));
             $path = is_array($parsed) ? (string) ($parsed['path'] ?? '') : '';
         }
-        $toRedirect = str_contains(strtolower($path), self::REDIRECT_PATH);
-        $script = $toRedirect ? strtolower(basename($path)) : '';
+        $at = strpos(strtolower($path), self::REDIRECT_PATH);
+        $toRedirect = $at !== false;
+        // The segment after the directory, as served: a path after the script
+        // (rtr.php/x) still runs rtr.php, and RTR.PHP is no script on Linux.
+        $script = $at !== false
+            ? explode('/', substr($path, $at + strlen(self::REDIRECT_PATH)), 2)[0]
+            : '';
+        $readsTracker = $toRedirect && in_array($script, self::TRACKER_SCRIPTS, true);
 
         if ($t202id === null) {
             if ($caseOnly !== null) {
@@ -96,7 +105,7 @@ final class TrackerLinkCheck
                     '“%s” isn’t read: Prosper202 reads t202id in lowercase, so this link names no tracker.',
                     $caseOnly
                 ));
-            } elseif ($toRedirect) {
+            } elseif ($readsTracker || ($toRedirect && $script === '')) {
                 $issues[] = self::issue(
                     'break',
                     'notrackerid',
@@ -144,9 +153,20 @@ final class TrackerLinkCheck
         // Get Links stores campaign 0 for a redirector tracker and for an
         // advanced landing page's (TrackersController::requiredLinkMayBeNone):
         // the click goes to the redirector or the page, so that is what must
-        // still be the account's.
+        // still be the account's. Each kind runs only through some scripts:
+        // rtr.php answers 404 to a tracker with no redirector, dl.php sends
+        // one with no campaign nowhere, and pt.php hands one with no landing
+        // page to dl.php.
         $landingPageId = (int) $tracker['landing_page_id'];
-        if ((int) $tracker['rotator_id'] > 0) {
+        $isRedirector = (int) $tracker['rotator_id'] > 0;
+        $isAdvanced = !$isRedirector && (int) $tracker['tracker_campaign_id'] === 0 && $landingPageId > 0;
+        if ($toRedirect && !$readsTracker) {
+            $issues[] = self::issue('break', 'trackerpath', sprintf(
+                'Goes to %s, which never reads t202id (only dl.php, pt.php and rtr.php do, in lowercase), so these '
+                . 'clicks are not recorded for the tracker. Copy the link again from Setup › Get Links.',
+                $script !== '' ? $script : self::REDIRECT_PATH
+            ));
+        } elseif ($isRedirector) {
             if ($toRedirect && $script !== 'rtr.php') {
                 $issues[] = self::issue('break', 'trackerpath', sprintf(
                     'Its tracker is a redirector’s, which only rtr.php runs: through %s it has no campaign, so these '
@@ -161,8 +181,8 @@ final class TrackerLinkCheck
                     . 'new link in Setup › Get Links.'
                 );
             }
-        } elseif ((int) $tracker['tracker_campaign_id'] === 0 && $landingPageId > 0) {
-            if ($script === 'dl.php' || $script === 'rtr.php') {
+        } elseif ($isAdvanced) {
+            if ($toRedirect && $script !== 'pt.php') {
                 $issues[] = self::issue('break', 'trackerpath', sprintf(
                     'Its tracker is an advanced landing page’s, whose link is the page’s own address: through %s it '
                     . 'has no campaign, so these clicks go nowhere. Copy the link again from Setup › Get Links.',
@@ -182,19 +202,45 @@ final class TrackerLinkCheck
                     (string) $tracker['landing_page_nickname']
                 ));
             }
-        } elseif ($campaign === null) {
+        } elseif ($toRedirect && $script === 'rtr.php') {
             $issues[] = self::issue(
                 'break',
-                'trackercampaign',
-                'Its tracker’s campaign is gone from your account, so these clicks have no campaign to go to. Make a '
-                . 'new link in Setup › Get Links.'
+                'trackerpath',
+                'Goes to rtr.php, which runs only a redirector’s tracker, and this one names no redirector, so these '
+                . 'clicks are refused. Copy the link again from Setup › Get Links.'
             );
-        } elseif ((int) $tracker['aff_campaign_deleted'] === 1) {
-            $issues[] = self::issue('break', 'trackercampaign', sprintf(
-                'Its tracker’s campaign, “%s”, is deleted, so these clicks have no live campaign to go to. Make a new '
-                . 'link in Setup › Get Links.',
-                $campaign
-            ));
+        } else {
+            if ($campaign === null) {
+                $issues[] = self::issue(
+                    'break',
+                    'trackercampaign',
+                    'Its tracker’s campaign is gone from your account, so these clicks have no campaign to go to. '
+                    . 'Make a new link in Setup › Get Links.'
+                );
+            } elseif ((int) $tracker['aff_campaign_deleted'] === 1) {
+                $issues[] = self::issue('break', 'trackercampaign', sprintf(
+                    'Its tracker’s campaign, “%s”, is deleted, so these clicks have no live campaign to go to. Make '
+                    . 'a new link in Setup › Get Links.',
+                    $campaign
+                ));
+            }
+            // A simple landing page's tracker: pt.php refuses one whose page
+            // is not the account's; elsewhere the click still reaches the
+            // campaign, but not through the page it was made for.
+            if ($landingPageId > 0) {
+                if ($tracker['landing_page_deleted'] === null) {
+                    $issues[] = self::issue(
+                        $toRedirect && $script === 'pt.php' ? 'break' : 'warn',
+                        'trackerlanding',
+                        'Its tracker’s landing page is gone from your account. Make a new link in Setup › Get Links.'
+                    );
+                } elseif ((int) $tracker['landing_page_deleted'] === 1) {
+                    $issues[] = self::issue('warn', 'trackerlanding', sprintf(
+                        'Its tracker’s landing page, “%s”, is deleted. Make a new link in Setup › Get Links.',
+                        (string) $tracker['landing_page_nickname']
+                    ));
+                }
+            }
         }
 
         $networkId = $tracker['ppc_network_id'] !== null ? (int) $tracker['ppc_network_id'] : 0;

@@ -140,8 +140,10 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 				} else {
 					f, openErr := os.Open(file)
 					if openErr != nil {
-						return validationError("cannot read --file: %v", openErr).
+						e := validationError("cannot read --file: %v", openErr).
 							WithHint("Give the path of a text file with one link a line, or - for stdin.")
+						e.Cause = openErr
+						return e
 					}
 					read, err = trackingLinkLines(f)
 					if cerr := f.Close(); err == nil {
@@ -149,8 +151,10 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 					}
 				}
 				if err != nil {
-					return validationError("cannot read --file: %v", err).
+					e := validationError("cannot read --file: %v", err).
 						WithHint("Put one link a line; a line longer than 1 MB is not a link.")
+					e.Cause = err
+					return e
 				}
 				links = append(links, read...)
 			}

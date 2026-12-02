@@ -886,7 +886,9 @@ final class TrackingLinkLint
         if ($fixedLink !== null && !self::$rechecking) {
             self::$rechecking = true;
             try {
-                $again = self::check($fixedLink, $chosen);
+                // As this check was asked: an inferred platform passed as the
+                // caller's choice turns its warnings into breaks.
+                $again = self::check($fixedLink, $platform);
             } finally {
                 self::$rechecking = false;
             }

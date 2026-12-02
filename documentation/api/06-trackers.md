@@ -196,9 +196,13 @@ What it checks, by `code`:
   `t202id`), `trackerid` (not a whole number), `trackercase` (`T202ID`),
   `notracker` (none of your trackers), `trackercampaign` (its campaign is
   deleted), `trackerredirector` (its redirector is gone), `trackerlanding`
-  (its advanced landing page is gone or deleted), `trackerpath` (a redirector
-  tracker on a script other than `rtr.php`, or an advanced landing page
-  tracker on `dl.php` or `rtr.php`), `trackervar` (a variable the traffic source passes is missing),
+  (its landing page is gone or deleted: a break for an advanced landing
+  page, and for a simple one through `pt.php`; a warning otherwise),
+  `trackerpath` (the link sends its tracker through a script that cannot run
+  it: only `dl.php`, `pt.php` and `rtr.php` read `t202id`; `rtr.php` runs
+  only a redirector's tracker, a redirector's runs only through `rtr.php`,
+  and an advanced landing page's only through its page or `pt.php`),
+  `trackervar` (a variable the traffic source passes is missing),
   `nokeyword` (no `t202kw`), `trackerdomain` (another host than your
   tracking domain).
 

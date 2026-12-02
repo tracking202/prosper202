@@ -181,20 +181,19 @@ final class ClickIdsMissingDetector implements AlertDetector
         foreach (self::FAMILIES as $family => $spec) {
             $has = array_map(
                 static fn (string $id): string
-                    => "COALESCE(" . AdClickIdColumns::sql($id, 'c.click_id') . ", '') <> ''",
+                    => "COALESCE(" . AdClickIdColumns::sql($id, 's.click_id') . ", '') <> ''",
                 $spec['ids']
             );
-            $flags[] = '(' . implode(' OR ', $has) . ') AS ' . $family;
+            $flags[] = 'SUM(' . implode(' OR ', $has) . ') AS ' . $family;
         }
-        $sums = implode(', ', array_map(
-            static fn (string $family): string => "SUM(s.$family) AS $family",
-            array_keys(self::FAMILIES)
-        ));
 
         $stmt = $conn->prepareRead(
             'SELECT /*+ MAX_EXECUTION_TIME(' . AccountActivity::READ_MS . ') */'
-            . ' s.ppc_network_id, COUNT(*) AS clicks, ' . $sums
-            . ' FROM (SELECT a.ppc_network_id, ' . implode(', ', $flags)
+            . ' s.ppc_network_id, COUNT(*) AS clicks, ' . implode(', ', $flags)
+            // The ids are read for the sampled clicks only: in the derived
+            // table's select list they were read for every click before the
+            // LIMIT.
+            . ' FROM (SELECT c.click_id, a.ppc_network_id'
             . ' FROM 202_clicks AS c'
             . ' INNER JOIN 202_ppc_accounts AS a ON a.ppc_account_id = c.ppc_account_id AND a.user_id = c.user_id'
             . ' WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time < ? AND c.click_filtered = 0'
