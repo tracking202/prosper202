@@ -211,6 +211,56 @@ final class BotClickModelTest extends TestCase
         $m->result();
     }
 
+    /**
+     * Three excluded addresses make a /24 wildcard only when every address
+     * seen in that /24 is excluded: a neighbour that converted, a masked row
+     * (which stands for the whole /24) and an address that was not flagged
+     * each keep the block out of the wildcard, alone.
+     */
+    public function testAWildcardCoversOnlyABlockWhoseEveryAddressIsExcluded(): void
+    {
+        $m = new BotClickModel();
+        $bot = ['bot' => true];
+        foreach (['203.0.113', '198.51.100', '192.0.2', '10.9.8'] as $block) {
+            for ($i = 1; $i <= 3; $i++) {
+                $m->add("$block.$i", true, [self::click(self::NOON + $i, $bot)]);
+            }
+        }
+        $m->add('203.0.113.50', true, [self::click(self::NOON + 60, ['conv' => true])]);
+        $m->add('198.51.100.0', false, [self::click(self::NOON + 70)]);
+        $m->add('192.0.2.77', true, [self::click(self::NOON + 80)]);
+        $r = $m->result();
+
+        self::assertCount(12, $r['exclude_ips'], 'each bot address is still excluded on its own');
+        self::assertSame(['10.9.8.*'], array_column($r['wildcards'], 'block'), 'only the block with nothing else');
+        self::assertContains('10.9.8.*', $r['ip_list']);
+        foreach (['203.0.113', '198.51.100', '192.0.2'] as $block) {
+            self::assertNotContains("$block.*", $r['ip_list'], "$block.* would cover what was kept");
+            for ($i = 1; $i <= 3; $i++) {
+                self::assertContains("$block.$i", $r['ip_list']);
+            }
+        }
+        self::assertNotContains('203.0.113.50', $r['ip_list']);
+    }
+
+    public function testConversionsOnLikelyClicksAreCountedApart(): void
+    {
+        $m = new BotClickModel();
+        // one likely click (the bot check), two that are not, one of them a sale
+        $m->add('203.0.113.9', true, [
+            self::click(self::NOON, ['bot' => true]),
+            self::click(self::NOON + 3600),
+            self::click(self::NOON + 7200, ['conv' => true]),
+        ]);
+        // a likely click that converted: the bot check keeps it likely
+        $m->add('198.51.100.4', true, [self::click(self::NOON, ['bot' => true, 'conv' => true])]);
+        $r = $m->result();
+
+        self::assertSame(2, $r['likely']);
+        self::assertSame(1, $r['likely_conversions']);
+        self::assertSame(2, $r['likely_address_conversions']);
+    }
+
     public function testTheCostliestFlaggedAddressesAreKeptAndEveryExcludedOneIsListed(): void
     {
         $m = new BotClickModel();

@@ -322,7 +322,8 @@ template_top('Bot Clicks');
                     . number_format((int) $s['flagged_addresses']) . ' flagged addresses are listed. '
                 : '';
         ?>An address is excluded when at least half its clicks are likely bots and none converted. A masked
-            address stands for its range and is never excluded.</p>
+            address stands for its range and is never excluded. Three or more excluded addresses in one /24 go
+            as one wildcard only when every address seen in it is excluded.</p>
     <?php } ?>
 
     <?php if ($report['placements'] !== []) { ?>
@@ -366,6 +367,13 @@ template_top('Bot Clicks');
     <?php } ?>
 
     <h2 class="h5 mt-4">On <?php echo $e($request['platform_name']); ?></h2>
+    <?php if ($request['all_traffic_sources']) {
+        echo p202_flash('warn', sprintf(
+            'These figures cover every traffic source you track, not only %s. Pick its traffic source account'
+                . ' above before you copy the addresses or send the request.',
+            $request['platform'] === 'other' ? 'this network' : $request['platform_name']
+        ));
+    } ?>
     <div class="row g-3">
         <?php
         $ipText = implode("\n", $ex['ips']);

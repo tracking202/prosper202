@@ -135,11 +135,39 @@ final class BotClickAnswer
     }
 
     /**
+     * Whether the report's filters narrow the clicks to a traffic source:
+     * a traffic source account, or a traffic source other than "none". The
+     * review request calls the clicks the platform's, which only such a
+     * filter can make true.
+     *
+     * @param array<string, mixed> $params the report's parameters
+     */
+    public static function trafficSourceScoped(array $params): bool
+    {
+        foreach (['ppc_account_id', 'ppc_network_id'] as $name) {
+            $value = $params[$name] ?? null;
+            if (!is_string($value) && !is_int($value)) {
+                continue;
+            }
+            foreach (explode(',', (string) $value) as $item) {
+                $item = trim($item);
+                $none = $name === 'ppc_network_id' && ($item === 'none' || $item === ReportFilter::NO_TRAFFIC_SOURCE);
+                if ($item !== '' && $item !== '0' && !$none) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param array<string, mixed> $result BotClickModel::result()
      * @param BotClickOptions $options
+     * @param bool $scoped trafficSourceScoped() of the report's parameters
      * @return array<string, mixed>
      */
-    public static function answer(array $result, array $options, string $currency): array
+    public static function answer(array $result, array $options, string $currency, bool $scoped = false): array
     {
         $limit = $options['limit'];
         $platform = $options['platform'];
@@ -177,7 +205,7 @@ final class BotClickAnswer
                 'exclude' => $p['exclude'],
             ];
         }
-        $exclusions = BotClickRequest::exclusions($result, $platform);
+        $exclusions = BotClickRequest::exclusions($result, $platform, $scoped);
         $ipTotal = count($exclusions['ips']);
         $placeTotal = count($exclusions['placements']);
         $exclusions['ips'] = array_map(
@@ -212,6 +240,7 @@ final class BotClickAnswer
                 'total_cost' => self::money($result['total_cost']),
                 'cost_known' => $result['cost_known'],
                 'conversions' => $result['conversions'],
+                'likely_conversions' => $result['likely_conversions'],
                 'likely_already_filtered' => $result['likely_filtered'],
                 'likely_with_click_id' => $result['likely_with_click_id'],
                 'addresses' => $result['addresses'],
@@ -235,7 +264,8 @@ final class BotClickAnswer
                 'platform_name' => $p['name'],
                 'where' => $p['where'],
                 'what' => $p['what'],
-                'text' => BotClickRequest::draft($draftResult, $platform, $currency, $options['account']),
+                'all_traffic_sources' => !$scoped,
+                'text' => BotClickRequest::draft($draftResult, $platform, $currency, $options['account'], $scoped),
             ],
             'window' => ['first_click_day' => $result['from'], 'last_click_day' => $result['to']],
             'targets' => $result['targets'],

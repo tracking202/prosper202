@@ -23,7 +23,7 @@ process.stdin.on('end', () => {
     return {
       n: A.n, likely: A.likely, suspect: A.suspect, likelyCost: A.likelyCost, suspectCost: A.suspectCost, totalCost: A.totalCost,
       costKnown: A.costKnown, conv: A.conv, ips: A.ips.filter(x => x.likely + x.suspect > 0).map(g), places: A.places.filter(x => x.likely + x.suspect > 0).map(g),
-      ipList: A.ipList, wild: A.wild.map(w => ({ block: w.block, addresses: w.ips })), excludeIps: A.excludeIps, excludePlaces: A.excludePlaces,
+      ipList: A.ipList, wild: A.wild.map(w => ({ block: w.block, addresses: w.ips })), allIps: A.ips.map(x => x.k), excludeIps: A.excludeIps, excludePlaces: A.excludePlaces,
       sigCount: A.sigCount, likelySig: A.likelySig, from: A.from, to: A.to, campaigns: A.campaigns, keywords: A.keywords,
     };
   });

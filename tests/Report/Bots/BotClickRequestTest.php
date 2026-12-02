@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Report\Bots;
 
+use Api\V3\Support\BotClickAnswer;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Report\Bots\BotClickModel;
 use Prosper202\Report\Bots\BotClickRequest;
@@ -50,7 +51,7 @@ final class BotClickRequestTest extends TestCase
 
     public function testTheRequestStatesWhatTheTrackingShowsAndLeavesTheRestToTheOwner(): void
     {
-        $text = BotClickRequest::draft(self::scored(), 'google', 'USD');
+        $text = BotClickRequest::draft(self::scored(), 'google', 'USD', null, true);
 
         self::assertStringStartsWith("Subject: Invalid click investigation request\n", $text);
         self::assertStringContainsString('shows 8 clicks on 2026-06-01 with strong signs', $text);
@@ -61,13 +62,70 @@ final class BotClickRequestTest extends TestCase
         self::assertStringContainsString('- Data-centre or hosting network: 6 of the 8 clicks', $text);
         self::assertStringContainsString('- Conversions from these clicks: 0', $text);
         self::assertStringContainsString('- 3 addresses in 203.0.113.*', $text);
-        self::assertStringContainsString('- 2001:db8:5::9: 1 click, Comcast Cable, DE', $text);
-        self::assertStringContainsString('- 198.51.100.0 (masked, stands for its range): 1 click', $text);
+        self::assertStringContainsString('- 2001:db8:5::9: 1 of 1 click scored likely, Comcast Cable, DE', $text);
+        self::assertStringContainsString('- 198.51.100.0 (masked, stands for its range): 1 of 1 click scored likely', $text);
         self::assertStringContainsString('My tracking recorded an ad click ID on 1 of these clicks.', $text);
         self::assertStringNotContainsString('attached', $text, 'nothing is attached to the request');
         self::assertStringContainsString('IP addresses with the most likely bot clicks:', $text);
         self::assertStringNotContainsString('192.0.2.9', $text, 'a buyer is not listed');
         self::assertStringEndsWith("[your name]", $text);
+    }
+
+    public function testTheRequestCountsOnlyTheLikelyClicksOwnFigures(): void
+    {
+        $m = new BotClickModel();
+        // three clicks, one of them likely; the sale is on a click that is not
+        $m->add('198.51.100.7', true, [
+            self::click(self::NOON, ['bot' => true]),
+            self::click(self::NOON + 3600),
+            self::click(self::NOON + 7200, ['conv' => true]),
+        ]);
+        $m->add('203.0.113.4', true, [self::click(self::NOON, ['bot' => true]), self::click(self::NOON + 30, ['bot' => true])]);
+        $text = BotClickRequest::draft($m->result(), 'google', 'USD');
+
+        self::assertStringContainsString('- Conversions from these clicks: 0', $text);
+        self::assertStringContainsString('- 198.51.100.7: 1 of 3 clicks scored likely, Comcast Cable, US', $text);
+        self::assertStringContainsString('- 203.0.113.4: 2 of 2 clicks scored likely', $text);
+    }
+
+    public function testARequestOverEveryTrafficSourceSaysSoForTheOwnerToFix(): void
+    {
+        $result = self::scored();
+        $scoped = BotClickRequest::draft($result, 'google', 'USD', null, true);
+        self::assertStringNotContainsString('every traffic source', $scoped);
+        self::assertStringContainsString('on my Google Ads account', $scoped);
+
+        $text = BotClickRequest::draft($result, 'google', 'USD');
+        self::assertStringContainsString(
+            "Subject: Invalid click investigation request\n\n[These figures cover every traffic source you track,"
+            . ' not only Google Ads. Pick its traffic source account in the report and copy this request again'
+            . ' before you send it.]',
+            $text
+        );
+        self::assertStringContainsString(
+            'not only this network.',
+            BotClickRequest::draft($result, 'other', 'USD')
+        );
+        self::assertStringContainsString(
+            'every traffic source',
+            BotClickRequest::exclusions($result, 'google')['ip_note']
+        );
+        self::assertStringNotContainsString(
+            'every traffic source',
+            BotClickRequest::exclusions($result, 'google', true)['ip_note']
+        );
+    }
+
+    public function testOnlyATrafficSourceFilterScopesTheRequest(): void
+    {
+        foreach ([[], ['ppc_network_id' => 'none'], ['ppc_network_id' => '16777215'], ['ppc_account_id' => '0'],
+            ['ppc_account_id' => ''], ['aff_campaign_id' => '4']] as $params) {
+            self::assertFalse(BotClickAnswer::trafficSourceScoped($params), json_encode($params));
+        }
+        foreach ([['ppc_account_id' => '7'], ['ppc_network_id' => '3'], ['ppc_network_id' => 'none,3'],
+            ['ppc_account_id' => 7]] as $params) {
+            self::assertTrue(BotClickAnswer::trafficSourceScoped($params), json_encode($params));
+        }
     }
 
     public function testEachPlatformHasItsOwnWording(): void

@@ -1161,6 +1161,7 @@ class ReportsController
     {
         ReportFilter::rejectUnknown($params, self::reportParams('bot_clicks'));
         $options = BotClickAnswer::options($params);
+        $scoped = BotClickAnswer::trafficSourceScoped($params);
         foreach (BotClickAnswer::PARAMS as $name) {
             unset($params[$name]);
         }
@@ -1337,7 +1338,7 @@ class ReportsController
             $model->endAddress();
         }
 
-        return BotClickAnswer::answer($model->result(), $options, $currency) + [
+        return BotClickAnswer::answer($model->result(), $options, $currency, $scoped) + [
             'timezone' => $timezone,
             'period_defaulted' => $windowParam === null,
         ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);

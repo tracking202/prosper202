@@ -16,8 +16,9 @@ namespace Prosper202\Report\Bots;
  * holds at most three clicks at once: a click waits only for the next click
  * from its address (the minute check) and for its day's third click (the
  * repeat check). It keeps the costliest flagged addresses (KEEP_FLAGGED), the
- * excluded addresses and the placements (up to MAX_PLACES), so its memory is
- * bounded by the addresses it excludes, not by the clicks it reads.
+ * excluded addresses, the placements (up to MAX_PLACES) and the /24 of every
+ * IPv4 address it keeps out of the exclusions (one integer each), so its
+ * memory is bounded by the addresses it reads, not by the clicks.
  * result() ranks them by the money likely-bot clicks cost.
  *
  * Prosper202 keeps no user agent text, time on site or page activity per
@@ -67,6 +68,7 @@ final class BotClickModel
     private float $suspectCost = 0.0;
     private float $totalCost = 0.0;
     private int $conversions = 0;
+    private int $likelyConversions = 0;
     private int $likelyFiltered = 0;
     private int $likelyWithClickId = 0;
     private int $maskedClicks = 0;
@@ -107,6 +109,12 @@ final class BotClickModel
     private array $exClicks = [];
     /** @var array<string, int> excluded IPv4 addresses per /24 */
     private array $exBlocks = [];
+    /**
+     * @var array<int, true> the /24 (the address's top 24 bits) of every IPv4
+     *   address read and not excluded: converting, unflagged, flagged too
+     *   lightly, or masked (which stands for the whole /24)
+     */
+    private array $keptBlocks = [];
 
     /** The address being read, or null between addresses. */
     private ?string $address = null;
@@ -261,6 +269,11 @@ final class BotClickModel
             return;
         }
         $this->addresses++;
+        $group['exclude'] = !$group['masked'] && $group['likely'] > 0 && $group['conv'] === 0
+            && $group['likely'] >= $group['n'] / 2;
+        if (!$group['exclude'] && self::isV4($address)) {
+            $this->keptBlocks[self::blockKey($address)] = true;
+        }
         if ($group['likely'] + $group['suspect'] === 0) {
             return;
         }
@@ -268,8 +281,6 @@ final class BotClickModel
         if ($group['likely'] > 0) {
             $this->flaggedConversions += $group['conv'];
         }
-        $group['exclude'] = !$group['masked'] && $group['likely'] > 0 && $group['conv'] === 0
-            && $group['likely'] >= $group['n'] / 2;
         if ($group['exclude']) {
             $this->exAddress[] = $address;
             $this->exBad[] = $group['bad'];
@@ -373,6 +384,7 @@ final class BotClickModel
                 $this->keywords[$c['keyword']] = true;
             }
             $this->likelyWithClickId += $c['click_id'] ? 1 : 0;
+            $this->likelyConversions += $c['conv'] ? 1 : 0;
             $this->likelyFiltered += $c['filtered'] ? 1 : 0;
         } elseif ($verdict === 'suspect') {
             $this->suspect++;
@@ -464,7 +476,8 @@ final class BotClickModel
         }
         $places = self::ranked($places);
 
-        // Every excluded address, ranked; three or more IPv4 addresses in one /24 go as one wildcard.
+        // Every excluded address, ranked; three or more IPv4 addresses in one /24 go as one wildcard, when
+        // every address read in that /24 is excluded (a wildcard must not cover one that was kept).
         $order = array_keys($this->exAddress);
         usort($order, fn (int $a, int $b): int => ($this->exBad[$b] <=> $this->exBad[$a])
             ?: ($this->exLikely[$b] <=> $this->exLikely[$a])
@@ -481,9 +494,8 @@ final class BotClickModel
             if (!self::isV4($ip)) {
                 continue;
             }
-            $block = implode('.', array_slice(explode('.', $ip), 0, 3));
-            if ($this->exBlocks[$block] >= 3) {
-                $inWildcard[$block][] = $ip;
+            if ($this->widens($ip)) {
+                $inWildcard[implode('.', array_slice(explode('.', $ip), 0, 3))][] = $ip;
             }
         }
         foreach ($inWildcard as $block => $ips) {
@@ -491,7 +503,7 @@ final class BotClickModel
         }
         $ipList = array_column($wildcards, 'block');
         foreach ($exclude as $ip) {
-            if (!self::isV4($ip) || $this->exBlocks[implode('.', array_slice(explode('.', $ip), 0, 3))] < 3) {
+            if (!self::isV4($ip) || !$this->widens($ip)) {
                 $ipList[] = $ip;
             }
         }
@@ -517,6 +529,7 @@ final class BotClickModel
             'total_cost' => $this->totalCost,
             'cost_known' => $this->anyCost || $this->cpc !== null,
             'conversions' => $this->conversions,
+            'likely_conversions' => $this->likelyConversions,
             'likely_address_conversions' => $this->flaggedConversions,
             'likely_filtered' => $this->likelyFiltered,
             'likely_with_click_id' => $this->likelyWithClickId,
@@ -579,6 +592,22 @@ final class BotClickModel
         }
 
         return $out;
+    }
+
+    /** Whether an excluded IPv4 address goes into its /24's wildcard. */
+    private function widens(string $ip): bool
+    {
+        $block = implode('.', array_slice(explode('.', $ip), 0, 3));
+
+        return ($this->exBlocks[$block] ?? 0) >= 3 && !isset($this->keptBlocks[self::blockKey($ip)]);
+    }
+
+    /** An IPv4 address's /24 as one integer (isV4() first). */
+    private static function blockKey(string $ip): int
+    {
+        $parts = array_map('intval', explode('.', $ip));
+
+        return ($parts[0] << 16) | ($parts[1] << 8) | $parts[2];
     }
 
     public static function isV4(string $ip): bool

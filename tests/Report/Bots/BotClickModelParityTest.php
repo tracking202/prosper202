@@ -16,6 +16,13 @@ use Prosper202\Report\Bots\BotClickModel;
  * every click's cost known or with a cost per click. The engine's guess at a
  * missing cost (the median) is not ported, so every case gives one or the
  * other.
+ *
+ * One rule departs from the engine on purpose: the engine widens three
+ * excluded addresses in a /24 to a wildcard whatever else the /24 holds,
+ * and the port widens only a /24 whose every address read is excluded, so
+ * a wildcard never covers an address that converted or was kept. The
+ * expected wildcards and IP list are the engine's excluded addresses put
+ * through that rule (portWildcards()).
  */
 final class BotClickModelParityTest extends TestCase
 {
@@ -107,6 +114,54 @@ final class BotClickModelParityTest extends TestCase
         ];
     }
 
+    /**
+     * The engine's excluded addresses, widened as the port widens them.
+     *
+     * @param list<string> $exclude
+     * @param list<string> $all every address the engine read
+     * @return array{0: list<string>, 1: list<array{block: string, addresses: list<string>}>, 2: int}
+     *   the IP list, the wildcards, and how many blocks the engine widened that the port does not
+     */
+    private static function portWildcards(array $exclude, array $all): array
+    {
+        $isV4 = static fn (string $ip): bool => BotClickModel::isV4($ip);
+        $blockOf = static fn (string $ip): string => implode('.', array_slice(explode('.', $ip), 0, 3));
+        $excluded = array_flip($exclude);
+        $kept = [];
+        foreach ($all as $ip) {
+            if ($isV4($ip) && !isset($excluded[$ip])) {
+                $kept[$blockOf($ip)] = true;
+            }
+        }
+        $blocks = [];
+        foreach ($exclude as $ip) {
+            if ($isV4($ip)) {
+                $blocks[$blockOf($ip)][] = $ip;
+            }
+        }
+        $wild = [];
+        $suppressed = 0;
+        foreach ($blocks as $block => $ips) {
+            if (count($ips) < 3) {
+                continue;
+            }
+            if (isset($kept[$block])) {
+                $suppressed++;
+                continue;
+            }
+            $wild[] = ['block' => $block . '.*', 'addresses' => $ips];
+        }
+        $inWild = array_flip(array_merge([], ...array_column($wild, 'addresses')));
+        $list = array_column($wild, 'block');
+        foreach ($exclude as $ip) {
+            if (!isset($inWild[$ip])) {
+                $list[] = $ip;
+            }
+        }
+
+        return [$list, $wild, $suppressed];
+    }
+
     private static function close(float $want, float $got, string $what): void
     {
         self::assertEqualsWithDelta($want, $got, 1e-6 * max(1.0, abs($want)), $what);
@@ -139,7 +194,7 @@ final class BotClickModelParityTest extends TestCase
 
         $seen = [
             'dc' => false, 'fast' => false, 'repeat' => false, 'hour' => false, 'geo' => false,
-            'wildcard' => false, 'place' => false, 'converted' => false,
+            'wildcard' => false, 'suppressed wildcard' => false, 'place' => false, 'converted' => false,
         ];
         foreach ($cases as $i => [$name, $rows, $targets, $cpc]) {
             $want = $engine[$i];
@@ -206,9 +261,11 @@ final class BotClickModelParityTest extends TestCase
                 $seen['converted'] = $seen['converted'] || ($g['conv'] > 0 && $g['likely'] + $g['suspect'] > 0);
             }
             self::assertSame($want['excludeIps'], $got['exclude_ips'], "$name: excluded addresses");
-            self::assertSame($want['ipList'], $got['ip_list'], "$name: the IP list");
-            self::assertSame($want['wild'], $got['wildcards'], "$name: wildcards");
+            [$wantList, $wantWild, $suppressed] = self::portWildcards($want['excludeIps'], $want['allIps']);
+            self::assertSame($wantList, $got['ip_list'], "$name: the IP list");
+            self::assertSame($wantWild, $got['wildcards'], "$name: wildcards");
             $seen['wildcard'] = $seen['wildcard'] || $got['wildcards'] !== [];
+            $seen['suppressed wildcard'] = $seen['suppressed wildcard'] || $suppressed > 0;
 
             // Placements gather clicks from many addresses, so ties fall in a different order: compare by name.
             $wantPlaces = [];

@@ -196,13 +196,13 @@ amount.
   ],
   "placements": [{"placement": "games.example", "clicks": 6, "likely": 6, "suspect": 0, "cost": 12.0, "likely_cost": 12.0, "conversions": 0, "exclude": true}],
   "summary": {"clicks": 40, "likely": 6, "suspect": 2, "likely_cost": 12.0, "suspect_cost": 2.0, "total_cost": 60.0, "cost_known": true,
-              "conversions": 3, "likely_already_filtered": 1, "likely_with_click_id": 1, "addresses": 20, "flagged_addresses": 3,
+              "conversions": 3, "likely_conversions": 0, "likely_already_filtered": 1, "likely_with_click_id": 1, "addresses": 20, "flagged_addresses": 3,
               "flagged_placements": 1, "masked_clicks": 2},
   "signals": [{"signal": "dc", "clicks": 8}],
   "not_checked": ["..."],
   "exclusions": {"platform": "google", "ip_list_total": 2, "placements_total": 1, "wildcards": [], "ips": ["203.0.113.7", "2001:db8::9"],
                  "ip_max": 500, "over_limit": false, "ip_note": "...", "placements": ["games.example"], "placement_note": "..."},
-  "request": {"platform": "google", "platform_name": "Google Ads", "where": "...", "what": "...", "text": "Subject: ..."},
+  "request": {"platform": "google", "platform_name": "Google Ads", "where": "...", "what": "...", "all_traffic_sources": false, "text": "Subject: ..."},
   "window": {"first_click_day": "2026-06-01", "last_click_day": "2026-06-07"},
   "limit": 50, "truncated": false, "timezone": "America/New_York", "period_defaulted": false, "currency": "USD"
 }
@@ -213,12 +213,20 @@ placements, the costliest likely ones first; `truncated` is true when more
 were flagged than `limit`. `not_checked` says in words what the data could
 not show (no landing page clicks, masked addresses, no `targets`).
 `exclusions` lists every address to exclude, three or more IPv4 addresses in
-one /24 as one wildcard first, IPv4 only for Microsoft Advertising; `ip_max`
+one /24 as one wildcard first (only when every address read in that /24 is
+excluded, so a wildcard never covers one that converted, was not flagged or
+is masked), IPv4 only for Microsoft Advertising; `ip_max`
 is what the platform takes (0 where it takes no address list, with
 `ip_note` saying so) and `over_limit` whether the list is longer. Addresses
 and placements that converted are not excluded. `request.text` is a review
 request for the owner to send the platform, stating what the tracking shows
-and leaving the account and name to fill in. Nothing is sent and nothing is
+and leaving the account and name to fill in; its conversions are those on
+the likely clicks themselves (`summary.likely_conversions`), and each address
+it lists says how many of its clicks scored likely. The request calls the
+clicks the platform's, so unless `ppc_account_id` or `ppc_network_id` (other
+than `none`) narrows them to a traffic source, `request.all_traffic_sources`
+is true and the text opens with a bracketed note, and `ip_note` says, that
+the figures cover every traffic source. Nothing is sent and nothing is
 changed on any platform. The route needs `access_to_campaign_data`; servers
 that serve it list `features.report_bot_clicks` in `/capabilities` (1.9.81
 and later).

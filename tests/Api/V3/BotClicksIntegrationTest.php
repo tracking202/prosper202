@@ -306,6 +306,72 @@ final class BotClicksIntegrationTest extends TestCase
         self::assertSame('2026-06-01', $answer['window']['first_click_day']);
     }
 
+    /**
+     * A /24 goes as one wildcard only when every address read in it is
+     * excluded: a converting neighbour or a masked row (which stands for the
+     * whole /24) keeps its three bot addresses listed one by one. The review
+     * request counts the likely clicks' own conversions and says how many of
+     * each address's clicks scored likely, and says the figures cover every
+     * traffic source until one is picked.
+     */
+    public function testAWildcardNeverCoversAnAddressThatWasKept(): void
+    {
+        $bot = ['bot' => true];
+        foreach (['203.0.113', '198.51.100', '192.0.2'] as $b => $block) {
+            foreach ([11, 12, 13] as $k => $last) {
+                self::click(self::ACCOUNT, self::ip("$block.$last"), self::NOON + $b * 1000 + $k * 100, $bot);
+            }
+        }
+        // a buyer next to the first block's bots, with three sales and no flag
+        $buyer = self::ip('203.0.113.50');
+        foreach ([0, 3600, 7200] as $s) {
+            self::click(self::ACCOUNT, $buyer, self::NOON + 3000 + $s, ['leads' => 1]);
+        }
+        // a masked row in the second block, a sale among its visitors
+        self::click(self::ACCOUNT, self::ip('198.51.100.0'), self::NOON + 4000, ['leads' => 1]);
+        // one address with three clicks, one of them likely; its sale is on a click that is not
+        $mixed = self::ip('2001:db8:5::9');
+        self::click(self::ACCOUNT, $mixed, self::NOON - 20000, $bot);
+        self::click(self::ACCOUNT, $mixed, self::NOON - 16000);
+        self::click(self::ACCOUNT, $mixed, self::NOON - 12000, ['leads' => 1]);
+
+        $reports = new ReportsController(self::$db, self::ACCOUNT);
+        $window = ['time_from' => '2026-06-01', 'time_to' => '2026-06-01'];
+        $answer = $reports->botClicks($window);
+        $ex = $answer['exclusions'];
+        $rows = self::byAddress($answer);
+
+        self::assertFalse($rows['2001:db8:5::9']['exclude'], 'a third of its clicks likely is not half');
+        self::assertSame([['block' => '192.0.2.*', 'addresses' => 3]], $ex['wildcards'], 'only the block with nothing kept');
+        self::assertNotContains('192.0.2.11', $ex['ips']);
+        foreach (['203.0.113', '198.51.100'] as $block) {
+            self::assertNotContains("$block.*", $ex['ips'], "$block.* would cover what was kept");
+            foreach ([11, 12, 13] as $last) {
+                self::assertContains("$block.$last", $ex['ips']);
+            }
+        }
+        self::assertNotContains('203.0.113.50', $ex['ips']);
+        self::assertNotContains('198.51.100.0', $ex['ips']);
+
+        $s = $answer['summary'];
+        self::assertSame(10, $s['likely']);
+        self::assertSame(0, $s['likely_conversions'], 'no likely click converted');
+        $text = $answer['request']['text'];
+        self::assertStringContainsString('- Conversions from these clicks: 0', $text);
+        self::assertStringContainsString('- 2001:db8:5::9: 1 of 3 clicks scored likely', $text);
+        self::assertStringContainsString('- 203.0.113.11: 1 of 1 click scored likely', $text);
+
+        self::assertTrue($answer['request']['all_traffic_sources']);
+        self::assertStringContainsString('cover every traffic source you track, not only Google Ads', $text);
+        self::assertStringContainsString('every traffic source', $ex['ip_note']);
+        $none = $reports->botClicks($window + ['ppc_network_id' => 'none']);
+        self::assertTrue($none['request']['all_traffic_sources'], 'the clicks with no traffic source are no platform\'s');
+        $scoped = $reports->botClicks($window + ['ppc_account_id' => '99999999']);
+        self::assertFalse($scoped['request']['all_traffic_sources']);
+        self::assertStringNotContainsString('every traffic source', $scoped['request']['text']);
+        self::assertStringNotContainsString('every traffic source', $scoped['exclusions']['ip_note']);
+    }
+
     public function testPlacementsCanBeReadFromATrackingVariable(): void
     {
         $ip = self::ip('203.0.113.9');

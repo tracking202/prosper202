@@ -79,6 +79,10 @@ final class BotClickRequest
         ],
     ];
 
+    /** What the exclusions add when the clicks were not narrowed to a traffic source. */
+    public const string UNSCOPED_IPS = 'These addresses come from every traffic source you track: pick the traffic'
+        . ' source account in the report to list only this platform\'s.';
+
     /** Addresses the request lists, at most. */
     public const int REQUEST_ADDRESSES = 15;
 
@@ -97,6 +101,8 @@ final class BotClickRequest
      * takes, and the placements.
      *
      * @param array<string, mixed> $result BotClickModel::result()
+     * @param bool $scoped whether the clicks were narrowed to a traffic source
+     *   (the platform's); unscoped, the note says the list covers every one
      * @return array{
      *     ips: list<string>,
      *     ip_max: int,
@@ -106,7 +112,7 @@ final class BotClickRequest
      *     placement_note: string
      * }
      */
-    public static function exclusions(array $result, string $platform): array
+    public static function exclusions(array $result, string $platform, bool $scoped = false): array
     {
         $p = self::PLATFORMS[$platform] ?? throw new \InvalidArgumentException("No platform named $platform");
         $ips = $result['ip_list'];
@@ -121,7 +127,7 @@ final class BotClickRequest
             'ips' => $ips,
             'ip_max' => $p['ip_max'],
             'over_limit' => $p['ip_max'] > 0 && count($ips) > $p['ip_max'],
-            'ip_note' => $p['ip_note'],
+            'ip_note' => $p['ip_note'] . ($scoped ? '' : ' ' . self::UNSCOPED_IPS),
             'placements' => $result['exclude_places'],
             'placement_note' => $p['place_note'],
         ];
@@ -130,12 +136,20 @@ final class BotClickRequest
     /**
      * The review request to send $platform, from BotClickModel::result():
      * the clicks, what they show, and the addresses with the most of them.
-     * Bracketed parts are for the owner to fill in.
+     * Bracketed parts are for the owner to fill in. Unless $scoped (the
+     * clicks narrowed to a traffic source), the request opens with a
+     * bracketed note that its figures cover every traffic source, since it
+     * calls them clicks on the platform's account.
      *
      * @param array<string, mixed> $result
      */
-    public static function draft(array $result, string $platform, string $currency, ?string $account = null): string
-    {
+    public static function draft(
+        array $result,
+        string $platform,
+        string $currency,
+        ?string $account = null,
+        bool $scoped = false
+    ): string {
         $p = self::PLATFORMS[$platform] ?? throw new \InvalidArgumentException("No platform named $platform");
         $acct = $account ?? ($platform === 'google' ? '[your 10-digit Customer ID]' : '[your account ID]');
         $from = $result['from'];
@@ -150,6 +164,14 @@ final class BotClickRequest
             ? 'Subject: Invalid click investigation request'
             : 'Subject: Request to review suspected invalid clicks';
         $l[] = '';
+        if (!$scoped) {
+            $l[] = sprintf(
+                '[These figures cover every traffic source you track, not only %s. Pick its traffic source account'
+                . ' in the report and copy this request again before you send it.]',
+                $platform === 'other' ? 'this network' : $p['name']
+            );
+            $l[] = '';
+        }
         $l[] = 'Hello,';
         $l[] = '';
         $l[] = sprintf(
@@ -175,7 +197,7 @@ final class BotClickRequest
         foreach ($shown as $s) {
             $l[] = sprintf('- %s: %d of the %d clicks', $s['label'], $s['likely_clicks'], $likely);
         }
-        $l[] = sprintf('- Conversions from these clicks: %d', $result['likely_address_conversions']);
+        $l[] = sprintf('- Conversions from these clicks: %d', $result['likely_conversions']);
         if ($result['wildcards'] !== []) {
             $l[] = '- ' . implode('; ', array_map(
                 static fn (array $w): string => count($w['addresses']) . ' addresses in ' . $w['block'],
@@ -195,8 +217,9 @@ final class BotClickRequest
             $isp = array_keys($g['isp']);
             $countries = array_keys($g['country']);
             $l[] = sprintf(
-                '- %s: %d %s%s%s',
+                '- %s: %d of %d %s scored likely%s%s',
                 $g['address'] . ($g['masked'] ? ' (masked, stands for its range)' : ''),
+                $g['likely'],
                 $g['n'],
                 $g['n'] === 1 ? 'click' : 'clicks',
                 $isp === [] ? '' : ', ' . $isp[0],

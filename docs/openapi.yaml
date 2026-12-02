@@ -4878,10 +4878,13 @@ paths:
         `placements` the placements, the costliest likely ones first, up to
         `limit` each (`truncated` when more were flagged). `exclusions` holds
         every address (three or more IPv4 addresses in one /24 as one
-        wildcard; IPv4 only for Microsoft Advertising; `ip_max` is 0 where
+        wildcard, when every address read in that /24 is excluded; IPv4 only for Microsoft Advertising; `ip_max` is 0 where
         the platform takes no address list and `ip_note` says what it takes
         instead) and placement to exclude on `platform`, and `request` a review request as text for the
-        owner to send. Nothing is sent and nothing is changed on any
+        owner to send. Unless `ppc_account_id` or `ppc_network_id` (other
+        than `none`) narrows the clicks to a traffic source,
+        `request.all_traffic_sources` is true and the request text and
+        `ip_note` say the figures cover every traffic source. Nothing is sent and nothing is changed on any
         platform. Needs `access_to_campaign_data`; servers that serve it say
         `features.report_bot_clicks` in /capabilities (1.9.81 and later).
       operationId: reportBotClicks
@@ -4997,6 +5000,7 @@ paths:
                       total_cost: {type: number}
                       cost_known: {type: boolean, description: "False when no click scored has a cost and no cpc was given"}
                       conversions: {type: integer}
+                      likely_conversions: {type: integer, description: "Conversions on the likely clicks themselves"}
                       likely_already_filtered: {type: integer}
                       likely_with_click_id: {type: integer}
                       addresses: {type: integer}
@@ -5034,6 +5038,7 @@ paths:
                       platform_name: {type: string}
                       where: {type: string}
                       what: {type: string}
+                      all_traffic_sources: {type: boolean, description: "True when no traffic source filter narrowed the clicks to the platform's"}
                       text: {type: string}
                   window:
                     type: object
