@@ -75,6 +75,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         $p202StripItems[] = ['Customer LTV', 'tracking202/analyze/ltv.php', ['ltv.php']];
         $p202StripItems[] = ['Publishers', 'tracking202/analyze/publishers.php', ['publishers.php']];
         $p202StripItems[] = ['Wasted Spend', 'tracking202/analyze/wasted_spend.php', ['wasted_spend.php']];
+        $p202StripItems[] = ['Bot Clicks', 'tracking202/analyze/bot_clicks.php', ['bot_clicks.php']];
         $p202StripItems[] = ['Review Plans', 'tracking202/analyze/review_plans.php', ['review_plans.php']];
     }
     // Gated like every other attribution link (202-config/template.php) and

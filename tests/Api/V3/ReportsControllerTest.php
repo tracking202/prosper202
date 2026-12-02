@@ -1089,6 +1089,84 @@ final class ReportsControllerTest extends TestCase
         return $rows;
     }
 
+    public function testBotClicksRefusesWhatItCannotReadBeforeAnyQuery(): void
+    {
+        $prepared = [];
+        $binds = [];
+        $controller = new ReportsController($this->bindRecordingDb([], $prepared, $binds), 1, self::noLedger());
+        $refused = [
+            [['targets' => 'USA'], 'targets'],
+            [['targets' => 'US,c4'], 'targets'],
+            [['targets' => 'US,,CA'], 'targets'],
+            [['targets' => 'US,CA,'], 'targets'],
+            [['targets' => 'US CA'], 'targets'],
+            [['targets' => ['US']], 'targets'],
+            [['targets' => implode(',', array_map(
+                static fn (int $i): string => chr(65 + intdiv($i, 26)) . chr(65 + $i % 26),
+                range(0, 100)
+            ))], 'targets'],
+            [['cpc' => '0'], 'cpc'],
+            [['cpc' => '1.2abc'], 'cpc'],
+            [['cpc' => '-1'], 'cpc'],
+            [['place_by' => 'referer_url'], 'place_by'],
+            [['platform' => 'myspace'], 'platform'],
+            [['account' => "a\nb"], 'account'],
+            [['account' => str_repeat('x', 65)], 'account'],
+            [['limit' => '0'], 'limit'],
+            [['limit' => '501'], 'limit'],
+            [['limit' => '10x'], 'limit'],
+            [['sort' => 'clicks'], 'sort'],
+        ];
+        foreach ($refused as [$bad, $field]) {
+            try {
+                $controller->botClicks($bad);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey($field, $e->getFieldErrors(), json_encode($bad));
+            }
+        }
+        self::assertSame([], $prepared, 'refused before any statement');
+    }
+
+    public function testBotClicksRefusesMoreClicksThanItScoresAtOnce(): void
+    {
+        $prepared = [];
+        $binds = [];
+        $tooMany = [
+            'SELECT COUNT(*) AS clicks FROM 202_dataengine' => [['clicks' => ReportsController::BOT_CLICKS_MAX + 1]],
+        ];
+        $db = $this->bindRecordingDb($tooMany, $prepared, $binds);
+        try {
+            (new ReportsController($db, 1, self::noLedger()))
+                ->botClicks(['time_from' => '2026-01-01', 'time_to' => '2026-06-30']);
+            self::fail('scored more clicks than the cap');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString(
+                'at most 200000 are scored at once',
+                $e->getFieldErrors()['time_from'] ?? ''
+            );
+        }
+        $engineReads = array_filter(
+            $prepared,
+            static fn (string $sql): bool => str_contains($sql, 'FROM 202_dataengine')
+        );
+        self::assertCount(1, $engineReads, 'only the count ran');
+
+        try {
+            (new ReportsController($this->createMysqliMock($tooMany), 1, self::noLedger()))->botClicks([]);
+            self::fail('scored more clicks than the cap');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('period', $e->getFieldErrors(), 'with no window, the default period is named');
+        }
+    }
+
+    public function testBotClicksAnswersAnUnreadableCountAsAFailure(): void
+    {
+        $db = $this->createMysqliMock(['SELECT COUNT(*) AS clicks FROM 202_dataengine' => [['clicks' => 'many']]]);
+        $this->expectException(DatabaseException::class);
+        (new ReportsController($db, 1, self::noLedger()))->botClicks(['period' => 'last7']);
+    }
+
     /**
      * The ledger has no part in these reports: the fakes answer the report's
      * own statements only (LedgerCostIntegrationTest runs the ledger's).

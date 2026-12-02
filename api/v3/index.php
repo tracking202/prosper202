@@ -823,6 +823,14 @@ try {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->waste($queryParams);
             });
+            // Each flagged address with its clicks and what they cost, the
+            // review request and the exclusion lists: the visitors' addresses
+            // and the money would still say what masked figures hide, so it
+            // is asked for, as Analyze › Bot Clicks is.
+            $r->get('/bot-clicks', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->botClicks($queryParams);
+            });
         });
 
         // The media buyer skills: instructions for an AI assistant, written
@@ -1742,7 +1750,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|waste|skills[/{id}|/check]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|waste|bot-clicks|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
