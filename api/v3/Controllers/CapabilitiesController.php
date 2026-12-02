@@ -205,6 +205,12 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // POST /text-ads/check-copy: pasted ad copy, or the
+                    // account's saved text ads, checked against each ad
+                    // platform's limits and its style and policy rules.
+                    // Stores nothing (text-ads:read), behind
+                    // access_to_setup_section. Not stageable.
+                    'ad_copy_check' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

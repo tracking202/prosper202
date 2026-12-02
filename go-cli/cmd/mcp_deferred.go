@@ -204,6 +204,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Setup › Check Ad Copy: rules only, nothing stored. --file is the CLI's: a tool call passes the copy itself.
+	{Name: "text_ad_check_copy", Command: []string{"text-ad", "check-copy"}, Title: "Check ad copy against the platforms' limits and rules", Kind: mcpRead,
+		Omit:  []string{"file"},
+		Note:  "Pass copy (labelled lines or an export), text_ad_id, or all. Each line answers status fix, check or fits, with issues and a suggested rewrite.",
+		Words: []string{"check ad copy", "character limits", "headline too long", "ad policy", "editorial policy", "responsive search ad", "text ads", "pins", "ad copy"}},
 }
 
 func pixelAccountArg() mcpArg {

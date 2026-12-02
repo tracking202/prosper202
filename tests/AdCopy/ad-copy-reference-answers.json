@@ -1,0 +1,3606 @@
+[
+ {
+  "name": "search ad with pins, caps, repeats and a generic call to action",
+  "input": {
+   "copy": "H: Project Software for Teams [pin 1]\nH: Plan Every Project in One Place\nH: Try It FREE for 14 Days\nH: Simple Project Tracking\nH: Simple project tracking.\nH: The Best Project Tool for Agencies\nH: Gantt Charts, Boards and Timelines\nH: Set Up in Minutes!!\nD: See every deadline, owner and budget on one screen, and stop chasing status updates in chat threads.\nD: Start free. No card needed. Import from spreadsheets or other tools in one click.\nD: Click here to see plans\nP: projects\nP: free trial",
+   "platforms": [
+    "google",
+    "microsoft",
+    "meta",
+    "tiktok",
+    "linkedin"
+   ],
+   "keywords": [
+    "project software"
+   ],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 13,
+    "lines_to_fix": 8,
+    "lines_to_check": 1,
+    "over_hard_limit": 4,
+    "cut_off": 0,
+    "style_or_policy": 4,
+    "style_or_policy_to_fix": 2,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 8,
+     "over": 3,
+     "longest": 34
+    },
+    {
+     "field": "google.description",
+     "lines": 3,
+     "over": 1,
+     "longest": 100
+    },
+    {
+     "field": "google.path",
+     "lines": 2,
+     "over": 0,
+     "longest": 10
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 8,
+     "over": 3,
+     "longest": 34
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 3,
+     "over": 1,
+     "longest": 100
+    },
+    {
+     "field": "microsoft.path",
+     "lines": 2,
+     "over": 0,
+     "longest": 10
+    },
+    {
+     "field": "meta.primary_text",
+     "lines": 3,
+     "over": 0,
+     "longest": 100
+    },
+    {
+     "field": "meta.headline",
+     "lines": 8,
+     "over": 0,
+     "longest": 34
+    },
+    {
+     "field": "tiktok.ad_text",
+     "lines": 3,
+     "over": 0,
+     "longest": 100
+    },
+    {
+     "field": "linkedin.intro_text",
+     "lines": 3,
+     "over": 0,
+     "longest": 100
+    },
+    {
+     "field": "linkedin.headline",
+     "lines": 8,
+     "over": 0,
+     "longest": 34
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "pinone:warn",
+      "kw1:warn"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": 1,
+       "text": "Project Software for Teams",
+       "guessed": false,
+       "counts": {
+        "google.headline": 26,
+        "microsoft.headline": 26,
+        "meta.headline": 26,
+        "linkedin.headline": 26
+       },
+       "issues": [],
+       "fixed": "Project Software for Teams",
+       "fixed_over": -4
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "Plan Every Project in One Place",
+       "guessed": false,
+       "counts": {
+        "google.headline": 31,
+        "microsoft.headline": 31,
+        "meta.headline": 31,
+        "linkedin.headline": 31
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "Plan Every Project in One Place",
+       "fixed_over": 1
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Try It FREE for 14 Days",
+       "guessed": false,
+       "counts": {
+        "google.headline": 23,
+        "microsoft.headline": 23,
+        "meta.headline": 23,
+        "linkedin.headline": 23
+       },
+       "issues": [
+        "caps:bad"
+       ],
+       "fixed": "Try It Free for 14 Days",
+       "fixed_over": -7
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": null,
+       "text": "Simple Project Tracking",
+       "guessed": false,
+       "counts": {
+        "google.headline": 23,
+        "microsoft.headline": 23,
+        "meta.headline": 23,
+        "linkedin.headline": 23
+       },
+       "issues": [],
+       "fixed": "Simple Project Tracking",
+       "fixed_over": -7
+      },
+      {
+       "role": "headline",
+       "index": 5,
+       "pin": null,
+       "text": "Simple project tracking.",
+       "guessed": false,
+       "counts": {
+        "google.headline": 24,
+        "microsoft.headline": 24,
+        "meta.headline": 24,
+        "linkedin.headline": 24
+       },
+       "issues": [
+        "dup:bad"
+       ],
+       "fixed": "Simple project tracking.",
+       "fixed_over": -6
+      },
+      {
+       "role": "headline",
+       "index": 6,
+       "pin": null,
+       "text": "The Best Project Tool for Agencies",
+       "guessed": false,
+       "counts": {
+        "google.headline": 34,
+        "microsoft.headline": 34,
+        "meta.headline": 34,
+        "linkedin.headline": 34
+       },
+       "issues": [
+        "len:bad",
+        "risk-super:warn"
+       ],
+       "fixed": "The Best Project Tool for Agencies",
+       "fixed_over": 4
+      },
+      {
+       "role": "headline",
+       "index": 7,
+       "pin": null,
+       "text": "Gantt Charts, Boards and Timelines",
+       "guessed": false,
+       "counts": {
+        "google.headline": 34,
+        "microsoft.headline": 34,
+        "meta.headline": 34,
+        "linkedin.headline": 34
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "Gantt Charts, Boards & Timelines",
+       "fixed_over": 2
+      },
+      {
+       "role": "headline",
+       "index": 8,
+       "pin": null,
+       "text": "Set Up in Minutes!!",
+       "guessed": false,
+       "counts": {
+        "google.headline": 19,
+        "microsoft.headline": 19,
+        "meta.headline": 19,
+        "linkedin.headline": 19
+       },
+       "issues": [
+        "rep:bad"
+       ],
+       "fixed": "Set Up in Minutes!",
+       "fixed_over": -12
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "See every deadline, owner and budget on one screen, and stop chasing status updates in chat threads.",
+       "guessed": false,
+       "counts": {
+        "google.description": 100,
+        "microsoft.description": 100,
+        "meta.primary_text": 100,
+        "tiktok.ad_text": 100,
+        "linkedin.intro_text": 100
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "See every deadline, owner and budget on one screen, and stop chasing status updates in chat threads.",
+       "fixed_over": 10
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Start free. No card needed. Import from spreadsheets or other tools in one click.",
+       "guessed": false,
+       "counts": {
+        "google.description": 81,
+        "microsoft.description": 81,
+        "meta.primary_text": 81,
+        "tiktok.ad_text": 81,
+        "linkedin.intro_text": 81
+       },
+       "issues": [],
+       "fixed": "Start free. No card needed. Import from spreadsheets or other tools in one click.",
+       "fixed_over": -9
+      },
+      {
+       "role": "description",
+       "index": 3,
+       "pin": null,
+       "text": "Click here to see plans",
+       "guessed": false,
+       "counts": {
+        "google.description": 23,
+        "microsoft.description": 23,
+        "meta.primary_text": 23,
+        "tiktok.ad_text": 23,
+        "linkedin.intro_text": 23
+       },
+       "issues": [
+        "risk-click:warn"
+       ],
+       "fixed": "Click here to see plans",
+       "fixed_over": -67
+      },
+      {
+       "role": "path",
+       "index": 1,
+       "pin": null,
+       "text": "projects",
+       "guessed": false,
+       "counts": {
+        "google.path": 8,
+        "microsoft.path": 8
+       },
+       "issues": [],
+       "fixed": "projects",
+       "fixed_over": -7
+      },
+      {
+       "role": "path",
+       "index": 2,
+       "pin": null,
+       "text": "free trial",
+       "guessed": false,
+       "counts": {
+        "google.path": 10,
+        "microsoft.path": 10
+       },
+       "issues": [
+        "pathch:bad"
+       ],
+       "fixed": "free trial",
+       "fixed_over": -5
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "double-width characters count as 2",
+  "input": {
+   "copy": "H: ランニングシューズ公式通販 [pin 1]\nH: 送料無料で翌日にお届け\nH: 人気のランニングシューズ特集を今すぐ見る\nH: 30日間返品無料\nH: 初心者向けランニングシューズ\nD: 全商品送料無料。30日以内なら返品も無料です。サイズ交換も簡単。ご注文から最短翌日にお届けします。\nD: 軽くて走りやすい新作モデルが入荷しました。\nP: shoes\nP: running",
+   "platforms": [
+    "google",
+    "microsoft"
+   ],
+   "keywords": [
+    "ランニングシューズ"
+   ],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 9,
+    "lines_to_fix": 2,
+    "lines_to_check": 0,
+    "over_hard_limit": 2,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 5,
+     "over": 1,
+     "longest": 40
+    },
+    {
+     "field": "google.description",
+     "lines": 2,
+     "over": 1,
+     "longest": 96
+    },
+    {
+     "field": "google.path",
+     "lines": 2,
+     "over": 0,
+     "longest": 7
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 5,
+     "over": 1,
+     "longest": 40
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 2,
+     "over": 1,
+     "longest": 96
+    },
+    {
+     "field": "microsoft.path",
+     "lines": 2,
+     "over": 0,
+     "longest": 7
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "someh:warn",
+      "pinone:warn",
+      "kwok:ok"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": 1,
+       "text": "ランニングシューズ公式通販",
+       "guessed": false,
+       "counts": {
+        "google.headline": 26,
+        "microsoft.headline": 26
+       },
+       "issues": [],
+       "fixed": "ランニングシューズ公式通販",
+       "fixed_over": -4
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "送料無料で翌日にお届け",
+       "guessed": false,
+       "counts": {
+        "google.headline": 22,
+        "microsoft.headline": 22
+       },
+       "issues": [],
+       "fixed": "送料無料で翌日にお届け",
+       "fixed_over": -8
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "人気のランニングシューズ特集を今すぐ見る",
+       "guessed": false,
+       "counts": {
+        "google.headline": 40,
+        "microsoft.headline": 40
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "人気のランニングシューズ特集を今すぐ見る",
+       "fixed_over": 10
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": null,
+       "text": "30日間返品無料",
+       "guessed": false,
+       "counts": {
+        "google.headline": 14,
+        "microsoft.headline": 14
+       },
+       "issues": [],
+       "fixed": "30日間返品無料",
+       "fixed_over": -16
+      },
+      {
+       "role": "headline",
+       "index": 5,
+       "pin": null,
+       "text": "初心者向けランニングシューズ",
+       "guessed": false,
+       "counts": {
+        "google.headline": 28,
+        "microsoft.headline": 28
+       },
+       "issues": [],
+       "fixed": "初心者向けランニングシューズ",
+       "fixed_over": -2
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "全商品送料無料。30日以内なら返品も無料です。サイズ交換も簡単。ご注文から最短翌日にお届けします。",
+       "guessed": false,
+       "counts": {
+        "google.description": 96,
+        "microsoft.description": 96
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "全商品送料無料。30日以内なら返品も無料です。サイズ交換も簡単。ご注文から最短翌日にお届けします。",
+       "fixed_over": 6
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "軽くて走りやすい新作モデルが入荷しました。",
+       "guessed": false,
+       "counts": {
+        "google.description": 42,
+        "microsoft.description": 42
+       },
+       "issues": [],
+       "fixed": "軽くて走りやすい新作モデルが入荷しました。",
+       "fixed_over": -48
+      },
+      {
+       "role": "path",
+       "index": 1,
+       "pin": null,
+       "text": "shoes",
+       "guessed": false,
+       "counts": {
+        "google.path": 5,
+        "microsoft.path": 5
+       },
+       "issues": [],
+       "fixed": "shoes",
+       "fixed_over": -10
+      },
+      {
+       "role": "path",
+       "index": 2,
+       "pin": null,
+       "text": "running",
+       "guessed": false,
+       "counts": {
+        "google.path": 7,
+        "microsoft.path": 7
+       },
+       "issues": [],
+       "fixed": "running",
+       "fixed_over": -8
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "social copy cut off on feeds, with risky claims",
+  "input": {
+   "copy": "Primary: Are you diabetic? Our dietitians plan every meal so you never have to count carbs again. Fresh ingredients, delivered weekly, ready in 20 minutes.\nPrimary: Lose 10 lbs in 2 weeks with meals that taste like takeout.\nPrimary: Dinner, sorted. Five fresh meals a week, ready in 20 minutes.\nH: Meals Planned by Dietitians, Delivered to Your Door Every Week\nH: Dinner, Sorted in 20 Minutes\nLink description: Free delivery on your first box of the season\nAd text: Fresh meals planned by dietitians. Ready in 20 minutes, delivered every week, with free delivery on your first box.\nIntro: Our team of registered dietitians builds every weekly menu around fresh, seasonal ingredients, so dinner takes 20 minutes and nobody has to think about it. See this week’s menu.",
+   "platforms": [
+    "meta",
+    "tiktok",
+    "linkedin"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 8,
+    "lines_to_fix": 2,
+    "lines_to_check": 4,
+    "over_hard_limit": 0,
+    "cut_off": 5,
+    "style_or_policy": 2,
+    "style_or_policy_to_fix": 2,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "meta.primary_text",
+     "lines": 3,
+     "over": 1,
+     "longest": 146
+    },
+    {
+     "field": "meta.headline",
+     "lines": 2,
+     "over": 1,
+     "longest": 62
+    },
+    {
+     "field": "meta.description",
+     "lines": 1,
+     "over": 1,
+     "longest": 45
+    },
+    {
+     "field": "tiktok.ad_text",
+     "lines": 4,
+     "over": 2,
+     "longest": 146
+    },
+    {
+     "field": "linkedin.intro_text",
+     "lines": 4,
+     "over": 1,
+     "longest": 177
+    },
+    {
+     "field": "linkedin.headline",
+     "lines": 2,
+     "over": 0,
+     "longest": 62
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [],
+     "lines": [
+      {
+       "role": "primary_text",
+       "index": 1,
+       "pin": null,
+       "text": "Are you diabetic? Our dietitians plan every meal so you never have to count carbs again. Fresh ingredients, delivered weekly, ready in 20 minutes.",
+       "guessed": false,
+       "counts": {
+        "meta.primary_text": 146,
+        "tiktok.ad_text": 146,
+        "linkedin.intro_text": 146
+       },
+       "issues": [
+        "risk-attr:bad",
+        "cut:warn"
+       ],
+       "fixed": "Are you diabetic? Our dietitians plan every meal so you never have to count carbs again. Fresh ingredients, delivered weekly, ready in 20 minutes.",
+       "fixed_over": 0
+      },
+      {
+       "role": "primary_text",
+       "index": 2,
+       "pin": null,
+       "text": "Lose 10 lbs in 2 weeks with meals that taste like takeout.",
+       "guessed": false,
+       "counts": {
+        "meta.primary_text": 58,
+        "tiktok.ad_text": 58,
+        "linkedin.intro_text": 58
+       },
+       "issues": [
+        "risk-weight:bad"
+       ],
+       "fixed": "Lose 10 lbs in 2 weeks with meals that taste like takeout.",
+       "fixed_over": 0
+      },
+      {
+       "role": "primary_text",
+       "index": 3,
+       "pin": null,
+       "text": "Dinner, sorted. Five fresh meals a week, ready in 20 minutes.",
+       "guessed": false,
+       "counts": {
+        "meta.primary_text": 61,
+        "tiktok.ad_text": 61,
+        "linkedin.intro_text": 61
+       },
+       "issues": [],
+       "fixed": "Dinner, sorted. Five fresh meals a week, ready in 20 minutes.",
+       "fixed_over": 0
+      },
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Meals Planned by Dietitians, Delivered to Your Door Every Week",
+       "guessed": false,
+       "counts": {
+        "meta.headline": 62,
+        "linkedin.headline": 62
+       },
+       "issues": [
+        "cut:warn"
+       ],
+       "fixed": "Meals Planned by Dietitians, Delivered to Your Door Every Week",
+       "fixed_over": 0
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "Dinner, Sorted in 20 Minutes",
+       "guessed": false,
+       "counts": {
+        "meta.headline": 28,
+        "linkedin.headline": 28
+       },
+       "issues": [],
+       "fixed": "Dinner, Sorted in 20 Minutes",
+       "fixed_over": 0
+      },
+      {
+       "role": "link_description",
+       "index": 1,
+       "pin": null,
+       "text": "Free delivery on your first box of the season",
+       "guessed": false,
+       "counts": {
+        "meta.description": 45
+       },
+       "issues": [
+        "cut:warn"
+       ],
+       "fixed": "Free delivery on your first box of the season",
+       "fixed_over": 0
+      },
+      {
+       "role": "ad_text",
+       "index": 1,
+       "pin": null,
+       "text": "Fresh meals planned by dietitians. Ready in 20 minutes, delivered every week, with free delivery on your first box.",
+       "guessed": false,
+       "counts": {
+        "tiktok.ad_text": 115
+       },
+       "issues": [
+        "cut:warn"
+       ],
+       "fixed": "Fresh meals planned by dietitians. Ready in 20 minutes, delivered every week, with free delivery on your first box.",
+       "fixed_over": 0
+      },
+      {
+       "role": "intro_text",
+       "index": 1,
+       "pin": null,
+       "text": "Our team of registered dietitians builds every weekly menu around fresh, seasonal ingredients, so dinner takes 20 minutes and nobody has to think about it. See this week’s menu.",
+       "guessed": false,
+       "counts": {
+        "linkedin.intro_text": 177
+       },
+       "issues": [
+        "cut:warn"
+       ],
+       "fixed": "Our team of registered dietitians builds every weekly menu around fresh, seasonal ingredients, so dinner takes 20 minutes and nobody has to think about it. See this week’s menu.",
+       "fixed_over": 0
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "editor export with two ad groups and a totals row",
+  "input": {
+   "copy": "Campaign\tAd group\tHeadline 1\tHeadline 1 position\tHeadline 2\tHeadline 2 position\tHeadline 3\tHeadline 3 position\tHeadline 4\tHeadline 5\tHeadline 6\tDescription 1\tDescription 2\tPath 1\tPath 2\tFinal URL\nShoes - Search\tRunning shoes\tRunning Shoes Sale\t1\tFree Returns for 30 Days\t1\t{KeyWord:Running Shoes} Online\t1\t\t\t\tShop light, cushioned running shoes for road and trail. Free returns for 30 days.\tFind your size with our fit guide, or swap it free if it doesn’t fit.\tshoes\trunning\thttps://www.example-shoes.com/running\nShoes - Search\tTrail shoes\tTrail Running Shoes\t1\tGrip on Mud, Rock & Roots\t\tWaterproof Trail Shoes\t\tShop Our NEW Trail Range\tFree Returns, Every Order\tF.R.E.E Shipping Today\tTrail shoes built for grip and comfort on every surface, tested on real mountain routes.\tFree returns for 30 days.\ttrail/shoes\t\thttps://www.example-shoes.com/trail\nTotal\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t",
+   "platforms": [
+    "google",
+    "microsoft"
+   ],
+   "keywords": [
+    "running shoes"
+   ],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "table",
+   "skipped": [
+    "totals row"
+   ],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 2,
+    "lines": 16,
+    "lines_to_fix": 3,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 2,
+    "style_or_policy_to_fix": 2,
+    "ad_problems": 1
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 9,
+     "over": 0,
+     "longest": 25
+    },
+    {
+     "field": "google.description",
+     "lines": 4,
+     "over": 0,
+     "longest": 88
+    },
+    {
+     "field": "google.path",
+     "lines": 3,
+     "over": 0,
+     "longest": 11
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 9,
+     "over": 0,
+     "longest": 25
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 4,
+     "over": 0,
+     "longest": 88
+    },
+    {
+     "field": "microsoft.path",
+     "lines": 3,
+     "over": 0,
+     "longest": 11
+    }
+   ],
+   "ads": [
+    {
+     "label": "Shoes - Search, Running shoes",
+     "issues": [
+      "someh:warn",
+      "pinfill:bad",
+      "kwok:ok"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": 1,
+       "text": "Running Shoes Sale",
+       "guessed": false,
+       "counts": {
+        "google.headline": 18,
+        "microsoft.headline": 18
+       },
+       "issues": [],
+       "fixed": "Running Shoes Sale",
+       "fixed_over": -12
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": 1,
+       "text": "Free Returns for 30 Days",
+       "guessed": false,
+       "counts": {
+        "google.headline": 24,
+        "microsoft.headline": 24
+       },
+       "issues": [],
+       "fixed": "Free Returns for 30 Days",
+       "fixed_over": -6
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": 1,
+       "text": "{KeyWord:Running Shoes} Online",
+       "guessed": false,
+       "counts": {
+        "google.headline": 20,
+        "microsoft.headline": 20
+       },
+       "issues": [],
+       "fixed": "{KeyWord:Running Shoes} Online",
+       "fixed_over": -10
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Shop light, cushioned running shoes for road and trail. Free returns for 30 days.",
+       "guessed": false,
+       "counts": {
+        "google.description": 81,
+        "microsoft.description": 81
+       },
+       "issues": [],
+       "fixed": "Shop light, cushioned running shoes for road and trail. Free returns for 30 days.",
+       "fixed_over": -9
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Find your size with our fit guide, or swap it free if it doesn’t fit.",
+       "guessed": false,
+       "counts": {
+        "google.description": 69,
+        "microsoft.description": 69
+       },
+       "issues": [],
+       "fixed": "Find your size with our fit guide, or swap it free if it doesn’t fit.",
+       "fixed_over": -21
+      },
+      {
+       "role": "path",
+       "index": 1,
+       "pin": null,
+       "text": "shoes",
+       "guessed": false,
+       "counts": {
+        "google.path": 5,
+        "microsoft.path": 5
+       },
+       "issues": [],
+       "fixed": "shoes",
+       "fixed_over": -10
+      },
+      {
+       "role": "path",
+       "index": 2,
+       "pin": null,
+       "text": "running",
+       "guessed": false,
+       "counts": {
+        "google.path": 7,
+        "microsoft.path": 7
+       },
+       "issues": [],
+       "fixed": "running",
+       "fixed_over": -8
+      }
+     ]
+    },
+    {
+     "label": "Shoes - Search, Trail shoes",
+     "issues": [
+      "someh:warn",
+      "pinone:warn",
+      "kw1:warn"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": 1,
+       "text": "Trail Running Shoes",
+       "guessed": false,
+       "counts": {
+        "google.headline": 19,
+        "microsoft.headline": 19
+       },
+       "issues": [],
+       "fixed": "Trail Running Shoes",
+       "fixed_over": -11
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "Grip on Mud, Rock & Roots",
+       "guessed": false,
+       "counts": {
+        "google.headline": 25,
+        "microsoft.headline": 25
+       },
+       "issues": [],
+       "fixed": "Grip on Mud, Rock & Roots",
+       "fixed_over": -5
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Waterproof Trail Shoes",
+       "guessed": false,
+       "counts": {
+        "google.headline": 22,
+        "microsoft.headline": 22
+       },
+       "issues": [],
+       "fixed": "Waterproof Trail Shoes",
+       "fixed_over": -8
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": null,
+       "text": "Shop Our NEW Trail Range",
+       "guessed": false,
+       "counts": {
+        "google.headline": 24,
+        "microsoft.headline": 24
+       },
+       "issues": [
+        "caps:bad"
+       ],
+       "fixed": "Shop Our New Trail Range",
+       "fixed_over": -6
+      },
+      {
+       "role": "headline",
+       "index": 5,
+       "pin": null,
+       "text": "Free Returns, Every Order",
+       "guessed": false,
+       "counts": {
+        "google.headline": 25,
+        "microsoft.headline": 25
+       },
+       "issues": [],
+       "fixed": "Free Returns, Every Order",
+       "fixed_over": -5
+      },
+      {
+       "role": "headline",
+       "index": 6,
+       "pin": null,
+       "text": "F.R.E.E Shipping Today",
+       "guessed": false,
+       "counts": {
+        "google.headline": 22,
+        "microsoft.headline": 22
+       },
+       "issues": [
+        "gimmick:bad"
+       ],
+       "fixed": "F.R.E.E Shipping Today",
+       "fixed_over": -8
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Trail shoes built for grip and comfort on every surface, tested on real mountain routes.",
+       "guessed": false,
+       "counts": {
+        "google.description": 88,
+        "microsoft.description": 88
+       },
+       "issues": [],
+       "fixed": "Trail shoes built for grip and comfort on every surface, tested on real mountain routes.",
+       "fixed_over": -2
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Free returns for 30 days.",
+       "guessed": false,
+       "counts": {
+        "google.description": 25,
+        "microsoft.description": 25
+       },
+       "issues": [],
+       "fixed": "Free returns for 30 days.",
+       "fixed_over": -65
+      },
+      {
+       "role": "path",
+       "index": 1,
+       "pin": null,
+       "text": "trail/shoes",
+       "guessed": false,
+       "counts": {
+        "google.path": 11,
+        "microsoft.path": 11
+       },
+       "issues": [
+        "pathch:bad"
+       ],
+       "fixed": "trail/shoes",
+       "fixed_over": -4
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "microsoft bulk cell of JSON headlines and a long domain",
+  "input": {
+   "copy": "Type,Ad Group,Headline,Description,Path 1,Path 2,Final Url\nResponsive Search Ad,Winter,\"[{\"\"text\"\":\"\"Winter Coats on Sale\"\",\"\"pinnedField\"\":\"\"Headline1\"\"},{\"\"text\"\":\"\"Warm Coats <50% Off\"\",\"\"pinnedField\"\":\"\"Headline1\"\"},{\"\"text\"\":\"\"Free Shipping Over $50\"\"}]\",\"[{\"\"text\"\":\"\"Shop warm winter coats for every budget.\"\"},{\"\"text\"\":\"\"Order by Friday for delivery before the holidays.\"\"}]\",winter-coats-collection,women outerwear,https://www.a-very-long-example-domain-name-for-outerwear.com/coats\n",
+   "platforms": [
+    "microsoft"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "table",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 7,
+    "lines_to_fix": 3,
+    "lines_to_check": 0,
+    "over_hard_limit": 1,
+    "cut_off": 0,
+    "style_or_policy": 1,
+    "style_or_policy_to_fix": 1,
+    "ad_problems": 2
+   },
+   "fields": [
+    {
+     "field": "microsoft.headline",
+     "lines": 3,
+     "over": 0,
+     "longest": 22
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 49
+    },
+    {
+     "field": "microsoft.path",
+     "lines": 2,
+     "over": 1,
+     "longest": 23
+    }
+   ],
+   "ads": [
+    {
+     "label": "Winter",
+     "issues": [
+      "someh:warn",
+      "pinfill:bad",
+      "mslen:bad"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": 1,
+       "text": "Winter Coats on Sale",
+       "guessed": false,
+       "counts": {
+        "microsoft.headline": 20
+       },
+       "issues": [],
+       "fixed": "Winter Coats on Sale",
+       "fixed_over": -10
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": 1,
+       "text": "Warm Coats <50% Off",
+       "guessed": false,
+       "counts": {
+        "microsoft.headline": 19
+       },
+       "issues": [
+        "math:bad"
+       ],
+       "fixed": "Warm Coats <50% Off",
+       "fixed_over": -11
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Free Shipping Over $50",
+       "guessed": false,
+       "counts": {
+        "microsoft.headline": 22
+       },
+       "issues": [],
+       "fixed": "Free Shipping Over $50",
+       "fixed_over": -8
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Shop warm winter coats for every budget.",
+       "guessed": false,
+       "counts": {
+        "microsoft.description": 40
+       },
+       "issues": [],
+       "fixed": "Shop warm winter coats for every budget.",
+       "fixed_over": -50
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Order by Friday for delivery before the holidays.",
+       "guessed": false,
+       "counts": {
+        "microsoft.description": 49
+       },
+       "issues": [],
+       "fixed": "Order by Friday for delivery before the holidays.",
+       "fixed_over": -41
+      },
+      {
+       "role": "path",
+       "index": 1,
+       "pin": null,
+       "text": "winter-coats-collection",
+       "guessed": false,
+       "counts": {
+        "microsoft.path": 23
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "winter-coats-collection",
+       "fixed_over": 8
+      },
+      {
+       "role": "path",
+       "index": 2,
+       "pin": null,
+       "text": "women outerwear",
+       "guessed": false,
+       "counts": {
+        "microsoft.path": 15
+       },
+       "issues": [
+        "pathch:bad"
+       ],
+       "fixed": "women outerwear",
+       "fixed_over": 0
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "emoji, symbols, gimmicks and repeated words on search",
+  "input": {
+   "copy": "H: Big Sale 🎉 Today\nH: ★ Top Rated Plumbers\nH: Fl@wers Delivered Fast\nH: F.R.E.E. Delivery\nH: Cheap cheap cheap tyres\nH: Prices >= Rivals\nH: We ❤️ Dogs\nH: We ❤ Cats\nD: AmAzinG DeAlS on every order, money-back guarantee included.\nD: Fast *free* shipping and the #1 rated support team.",
+   "platforms": [
+    "google",
+    "microsoft"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 10,
+    "lines_to_fix": 10,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 10,
+    "style_or_policy_to_fix": 10,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 8,
+     "over": 0,
+     "longest": 23
+    },
+    {
+     "field": "google.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 60
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 8,
+     "over": 0,
+     "longest": 23
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 60
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Big Sale 🎉 Today",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17,
+        "microsoft.headline": 17
+       },
+       "issues": [
+        "emoji:bad"
+       ],
+       "fixed": "Big Sale Today",
+       "fixed_over": -16
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "★ Top Rated Plumbers",
+       "guessed": false,
+       "counts": {
+        "google.headline": 20,
+        "microsoft.headline": 20
+       },
+       "issues": [
+        "decor:bad",
+        "risk-super:warn"
+       ],
+       "fixed": "Top Rated Plumbers",
+       "fixed_over": -12
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Fl@wers Delivered Fast",
+       "guessed": false,
+       "counts": {
+        "google.headline": 22,
+        "microsoft.headline": 22
+       },
+       "issues": [
+        "gimmick:bad"
+       ],
+       "fixed": "Fl@wers Delivered Fast",
+       "fixed_over": -8
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": null,
+       "text": "F.R.E.E. Delivery",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17,
+        "microsoft.headline": 17
+       },
+       "issues": [
+        "gimmick:bad"
+       ],
+       "fixed": "F.R.E.E. Delivery",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 5,
+       "pin": null,
+       "text": "Cheap cheap cheap tyres",
+       "guessed": false,
+       "counts": {
+        "google.headline": 23,
+        "microsoft.headline": 23
+       },
+       "issues": [
+        "repword:bad"
+       ],
+       "fixed": "Cheap cheap cheap tyres",
+       "fixed_over": -7
+      },
+      {
+       "role": "headline",
+       "index": 6,
+       "pin": null,
+       "text": "Prices >= Rivals",
+       "guessed": false,
+       "counts": {
+        "google.headline": 16,
+        "microsoft.headline": 16
+       },
+       "issues": [
+        "math:bad"
+       ],
+       "fixed": "Prices >= Rivals",
+       "fixed_over": -14
+      },
+      {
+       "role": "headline",
+       "index": 7,
+       "pin": null,
+       "text": "We ❤️ Dogs",
+       "guessed": false,
+       "counts": {
+        "google.headline": 10,
+        "microsoft.headline": 10
+       },
+       "issues": [
+        "decor:bad"
+       ],
+       "fixed": "We Dogs",
+       "fixed_over": -23
+      },
+      {
+       "role": "headline",
+       "index": 8,
+       "pin": null,
+       "text": "We ❤ Cats",
+       "guessed": false,
+       "counts": {
+        "google.headline": 9,
+        "microsoft.headline": 9
+       },
+       "issues": [
+        "decor:bad"
+       ],
+       "fixed": "We Cats",
+       "fixed_over": -23
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "AmAzinG DeAlS on every order, money-back guarantee included.",
+       "guessed": false,
+       "counts": {
+        "google.description": 60,
+        "microsoft.description": 60
+       },
+       "issues": [
+        "oddcaps:bad",
+        "risk-guarantee:warn"
+       ],
+       "fixed": "AmAzinG DeAlS on every order, money-back guarantee included.",
+       "fixed_over": -30
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Fast *free* shipping and the #1 rated support team.",
+       "guessed": false,
+       "counts": {
+        "google.description": 51,
+        "microsoft.description": 51
+       },
+       "issues": [
+        "decor:bad",
+        "risk-super:warn"
+       ],
+       "fixed": "Fast free shipping and the #1 rated support team.",
+       "fixed_over": -41
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "pins that cannot fill every position",
+  "input": {
+   "copy": "H: One [pin 1]\nH: Two [pin 1]\nH: Three [pin 1]\nH: Four [pin 4]\nD: First description that is long enough [pin 2]\nD: Second description here [pin 2]\nP2: deals",
+   "platforms": [
+    "google"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 7,
+    "lines_to_fix": 0,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 4
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 4,
+     "over": 0,
+     "longest": 5
+    },
+    {
+     "field": "google.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 37
+    },
+    {
+     "field": "google.path",
+     "lines": 1,
+     "over": 0,
+     "longest": 5
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "someh:warn",
+      "pinpos:bad",
+      "pinfill:bad",
+      "pinfill:bad",
+      "path2:bad"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": 1,
+       "text": "One",
+       "guessed": false,
+       "counts": {
+        "google.headline": 3
+       },
+       "issues": [],
+       "fixed": "One",
+       "fixed_over": -27
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": 1,
+       "text": "Two",
+       "guessed": false,
+       "counts": {
+        "google.headline": 3
+       },
+       "issues": [],
+       "fixed": "Two",
+       "fixed_over": -27
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": 1,
+       "text": "Three",
+       "guessed": false,
+       "counts": {
+        "google.headline": 5
+       },
+       "issues": [],
+       "fixed": "Three",
+       "fixed_over": -25
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": 4,
+       "text": "Four",
+       "guessed": false,
+       "counts": {
+        "google.headline": 4
+       },
+       "issues": [],
+       "fixed": "Four",
+       "fixed_over": -26
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": 2,
+       "text": "First description that is long enough",
+       "guessed": false,
+       "counts": {
+        "google.description": 37
+       },
+       "issues": [],
+       "fixed": "First description that is long enough",
+       "fixed_over": -53
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": 2,
+       "text": "Second description here",
+       "guessed": false,
+       "counts": {
+        "google.description": 23
+       },
+       "issues": [],
+       "fixed": "Second description here",
+       "fixed_over": -67
+      },
+      {
+       "role": "path",
+       "index": 2,
+       "pin": null,
+       "text": "deals",
+       "guessed": false,
+       "counts": {
+        "google.path": 5
+       },
+       "issues": [],
+       "fixed": "deals",
+       "fixed_over": -10
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "every position pinned with spares, and weak positions",
+  "input": {
+   "copy": "H: Garden Tools Online [pin 1]\nH: Tools for Every Garden [pin 2]\nH: Free Delivery Today [pin 3]\nH: Spades, Forks and Rakes\nH: Garden tool sets\nD: Hand tools for beds and borders. [pin 1]\nD: Order by noon for next-day delivery. [pin 2]\nD: Tools that last, with a 10 year warranty.",
+   "platforms": [
+    "google",
+    "microsoft"
+   ],
+   "keywords": [
+    "garden tools"
+   ],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 8,
+    "lines_to_fix": 0,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 5,
+     "over": 0,
+     "longest": 23
+    },
+    {
+     "field": "google.description",
+     "lines": 3,
+     "over": 0,
+     "longest": 41
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 5,
+     "over": 0,
+     "longest": 23
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 3,
+     "over": 0,
+     "longest": 41
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "someh:warn",
+      "pinall:warn",
+      "pinone:warn",
+      "pinone:warn",
+      "pinone:warn",
+      "pinweak:warn",
+      "pinall:warn",
+      "pinone:warn",
+      "pinone:warn",
+      "pinweak:warn",
+      "kwok:ok"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": 1,
+       "text": "Garden Tools Online",
+       "guessed": false,
+       "counts": {
+        "google.headline": 19,
+        "microsoft.headline": 19
+       },
+       "issues": [],
+       "fixed": "Garden Tools Online",
+       "fixed_over": -11
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": 2,
+       "text": "Tools for Every Garden",
+       "guessed": false,
+       "counts": {
+        "google.headline": 22,
+        "microsoft.headline": 22
+       },
+       "issues": [],
+       "fixed": "Tools for Every Garden",
+       "fixed_over": -8
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": 3,
+       "text": "Free Delivery Today",
+       "guessed": false,
+       "counts": {
+        "google.headline": 19,
+        "microsoft.headline": 19
+       },
+       "issues": [],
+       "fixed": "Free Delivery Today",
+       "fixed_over": -11
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": null,
+       "text": "Spades, Forks and Rakes",
+       "guessed": false,
+       "counts": {
+        "google.headline": 23,
+        "microsoft.headline": 23
+       },
+       "issues": [],
+       "fixed": "Spades, Forks and Rakes",
+       "fixed_over": -7
+      },
+      {
+       "role": "headline",
+       "index": 5,
+       "pin": null,
+       "text": "Garden tool sets",
+       "guessed": false,
+       "counts": {
+        "google.headline": 16,
+        "microsoft.headline": 16
+       },
+       "issues": [],
+       "fixed": "Garden tool sets",
+       "fixed_over": -14
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": 1,
+       "text": "Hand tools for beds and borders.",
+       "guessed": false,
+       "counts": {
+        "google.description": 32,
+        "microsoft.description": 32
+       },
+       "issues": [],
+       "fixed": "Hand tools for beds and borders.",
+       "fixed_over": -58
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": 2,
+       "text": "Order by noon for next-day delivery.",
+       "guessed": false,
+       "counts": {
+        "google.description": 36,
+        "microsoft.description": 36
+       },
+       "issues": [],
+       "fixed": "Order by noon for next-day delivery.",
+       "fixed_over": -54
+      },
+      {
+       "role": "description",
+       "index": 3,
+       "pin": null,
+       "text": "Tools that last, with a 10 year warranty.",
+       "guessed": false,
+       "counts": {
+        "google.description": 41,
+        "microsoft.description": 41
+       },
+       "issues": [],
+       "fixed": "Tools that last, with a 10 year warranty.",
+       "fixed_over": -49
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "duplicates and near duplicates",
+  "input": {
+   "copy": "H: Fresh Coffee Delivered\nH: fresh coffee, delivered!\nH: Fresh Coffee Beans Delivered Weekly\nH: Fresh Coffee Beans Delivered Daily\nD: Roasted this week and sent to your door.\nD: Roasted this week and sent to your door.",
+   "platforms": [
+    "google",
+    "microsoft",
+    "meta",
+    "tiktok",
+    "linkedin"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 6,
+    "lines_to_fix": 4,
+    "lines_to_check": 0,
+    "over_hard_limit": 2,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 4,
+     "over": 2,
+     "longest": 35
+    },
+    {
+     "field": "google.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 40
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 4,
+     "over": 2,
+     "longest": 35
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 40
+    },
+    {
+     "field": "meta.primary_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 40
+    },
+    {
+     "field": "meta.headline",
+     "lines": 4,
+     "over": 0,
+     "longest": 35
+    },
+    {
+     "field": "tiktok.ad_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 40
+    },
+    {
+     "field": "linkedin.intro_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 40
+    },
+    {
+     "field": "linkedin.headline",
+     "lines": 4,
+     "over": 0,
+     "longest": 35
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "someh:warn"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Fresh Coffee Delivered",
+       "guessed": false,
+       "counts": {
+        "google.headline": 22,
+        "microsoft.headline": 22,
+        "meta.headline": 22,
+        "linkedin.headline": 22
+       },
+       "issues": [],
+       "fixed": "Fresh Coffee Delivered",
+       "fixed_over": -8
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "fresh coffee, delivered!",
+       "guessed": false,
+       "counts": {
+        "google.headline": 24,
+        "microsoft.headline": 24,
+        "meta.headline": 24,
+        "linkedin.headline": 24
+       },
+       "issues": [
+        "dup:bad"
+       ],
+       "fixed": "fresh coffee, delivered!",
+       "fixed_over": -6
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Fresh Coffee Beans Delivered Weekly",
+       "guessed": false,
+       "counts": {
+        "google.headline": 35,
+        "microsoft.headline": 35,
+        "meta.headline": 35,
+        "linkedin.headline": 35
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "Fresh Coffee Beans Delivered Weekly",
+       "fixed_over": 5
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": null,
+       "text": "Fresh Coffee Beans Delivered Daily",
+       "guessed": false,
+       "counts": {
+        "google.headline": 34,
+        "microsoft.headline": 34,
+        "meta.headline": 34,
+        "linkedin.headline": 34
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "Fresh Coffee Beans Delivered Daily",
+       "fixed_over": 4
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Roasted this week and sent to your door.",
+       "guessed": false,
+       "counts": {
+        "google.description": 40,
+        "microsoft.description": 40,
+        "meta.primary_text": 40,
+        "tiktok.ad_text": 40,
+        "linkedin.intro_text": 40
+       },
+       "issues": [],
+       "fixed": "Roasted this week and sent to your door.",
+       "fixed_over": -50
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Roasted this week and sent to your door.",
+       "guessed": false,
+       "counts": {
+        "google.description": 40,
+        "microsoft.description": 40,
+        "meta.primary_text": 40,
+        "tiktok.ad_text": 40,
+        "linkedin.intro_text": 40
+       },
+       "issues": [
+        "dup:bad"
+       ],
+       "fixed": "Roasted this week and sent to your door.",
+       "fixed_over": -50
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "dynamic text with and without defaults on tiktok",
+  "input": {
+   "copy": "H: {KeyWord:Cheap Flights} Now\nH: Flights to {LOCATION(City)}\nH: Sale ends {COUNTDOWN(2026/12/31 23:59:00,5)}\nD: Book {KeyWord:flights} today and pay later.\nAd text: Fly to {LOCATION(City)} for less this winter.",
+   "platforms": [
+    "google",
+    "tiktok"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 5,
+    "lines_to_fix": 0,
+    "lines_to_check": 4,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 1
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 3,
+     "over": 0,
+     "longest": 17
+    },
+    {
+     "field": "google.description",
+     "lines": 1,
+     "over": 0,
+     "longest": 33
+    },
+    {
+     "field": "tiktok.ad_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 33
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "someh:warn",
+      "fewd:bad"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "{KeyWord:Cheap Flights} Now",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "{KeyWord:Cheap Flights} Now",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "Flights to {LOCATION(City)}",
+       "guessed": false,
+       "counts": {
+        "google.headline": 11
+       },
+       "issues": [
+        "dyn:warn"
+       ],
+       "fixed": "Flights to {LOCATION(City)}",
+       "fixed_over": -19
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Sale ends {COUNTDOWN(2026/12/31 23:59:00,5)}",
+       "guessed": false,
+       "counts": {
+        "google.headline": 10
+       },
+       "issues": [
+        "dyn:warn"
+       ],
+       "fixed": "Sale ends {COUNTDOWN(2026/12/31 23:59:00,5)}",
+       "fixed_over": -20
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Book {KeyWord:flights} today and pay later.",
+       "guessed": false,
+       "counts": {
+        "google.description": 33,
+        "tiktok.ad_text": 33
+       },
+       "issues": [
+        "brace:warn"
+       ],
+       "fixed": "Book {KeyWord:flights} today and pay later.",
+       "fixed_over": -57
+      },
+      {
+       "role": "ad_text",
+       "index": 1,
+       "pin": null,
+       "text": "Fly to {LOCATION(City)} for less this winter.",
+       "guessed": false,
+       "counts": {
+        "tiktok.ad_text": 29
+       },
+       "issues": [
+        "brace:warn",
+        "dyn:warn"
+       ],
+       "fixed": "Fly to {LOCATION(City)} for less this winter.",
+       "fixed_over": 0
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "unlabelled lines guessed by length, several ads",
+  "input": {
+   "copy": "Ad 1\nBook a Table Tonight\nFresh pasta made every morning in our kitchen, served until late.\n---\nAd 2: brunch\nWeekend Brunch from 9\n  Bottomless coffee  \nOur brunch menu changes every week with what the market brings in.",
+   "platforms": [
+    "google",
+    "microsoft",
+    "meta",
+    "tiktok",
+    "linkedin"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 2,
+    "lines": 5,
+    "lines_to_fix": 0,
+    "lines_to_check": 1,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 4
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 3,
+     "over": 0,
+     "longest": 21
+    },
+    {
+     "field": "google.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 66
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 3,
+     "over": 0,
+     "longest": 21
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 66
+    },
+    {
+     "field": "meta.primary_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 66
+    },
+    {
+     "field": "meta.headline",
+     "lines": 3,
+     "over": 0,
+     "longest": 21
+    },
+    {
+     "field": "tiktok.ad_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 66
+    },
+    {
+     "field": "linkedin.intro_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 66
+    },
+    {
+     "field": "linkedin.headline",
+     "lines": 3,
+     "over": 0,
+     "longest": 21
+    }
+   ],
+   "ads": [
+    {
+     "label": "Ad 1",
+     "issues": [
+      "fewh:bad",
+      "fewd:bad"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Book a Table Tonight",
+       "guessed": true,
+       "counts": {
+        "google.headline": 20,
+        "microsoft.headline": 20,
+        "meta.headline": 20,
+        "linkedin.headline": 20
+       },
+       "issues": [],
+       "fixed": "Book a Table Tonight",
+       "fixed_over": -10
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Fresh pasta made every morning in our kitchen, served until late.",
+       "guessed": true,
+       "counts": {
+        "google.description": 65,
+        "microsoft.description": 65,
+        "meta.primary_text": 65,
+        "tiktok.ad_text": 65,
+        "linkedin.intro_text": 65
+       },
+       "issues": [],
+       "fixed": "Fresh pasta made every morning in our kitchen, served until late.",
+       "fixed_over": -25
+      }
+     ]
+    },
+    {
+     "label": "Ad 2: brunch",
+     "issues": [
+      "fewh:bad",
+      "fewd:bad"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Weekend Brunch from 9",
+       "guessed": true,
+       "counts": {
+        "google.headline": 21,
+        "microsoft.headline": 21,
+        "meta.headline": 21,
+        "linkedin.headline": 21
+       },
+       "issues": [],
+       "fixed": "Weekend Brunch from 9",
+       "fixed_over": -9
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "Bottomless coffee",
+       "guessed": true,
+       "counts": {
+        "google.headline": 17,
+        "microsoft.headline": 17,
+        "meta.headline": 17,
+        "linkedin.headline": 17
+       },
+       "issues": [
+        "space:warn"
+       ],
+       "fixed": "Bottomless coffee",
+       "fixed_over": -13
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Our brunch menu changes every week with what the market brings in.",
+       "guessed": true,
+       "counts": {
+        "google.description": 66,
+        "microsoft.description": 66,
+        "meta.primary_text": 66,
+        "tiktok.ad_text": 66,
+        "linkedin.intro_text": 66
+       },
+       "issues": [],
+       "fixed": "Our brunch menu changes every week with what the market brings in.",
+       "fixed_over": -24
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "unlabelled lines read as social text",
+  "input": {
+   "copy": "Short line\nA much longer line that carries on and on past what a feed shows before it folds the rest of the text behind see more for most readers here.",
+   "platforms": [
+    "meta",
+    "linkedin"
+   ],
+   "keywords": [],
+   "unlabeled_as": "primary_text"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 2,
+    "lines_to_fix": 0,
+    "lines_to_check": 1,
+    "over_hard_limit": 0,
+    "cut_off": 1,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "meta.primary_text",
+     "lines": 2,
+     "over": 1,
+     "longest": 140
+    },
+    {
+     "field": "linkedin.intro_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 140
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [],
+     "lines": [
+      {
+       "role": "primary_text",
+       "index": 1,
+       "pin": null,
+       "text": "Short line",
+       "guessed": true,
+       "counts": {
+        "meta.primary_text": 10,
+        "linkedin.intro_text": 10
+       },
+       "issues": [],
+       "fixed": "Short line",
+       "fixed_over": 0
+      },
+      {
+       "role": "primary_text",
+       "index": 2,
+       "pin": null,
+       "text": "A much longer line that carries on and on past what a feed shows before it folds the rest of the text behind see more for most readers here.",
+       "guessed": true,
+       "counts": {
+        "meta.primary_text": 140,
+        "linkedin.intro_text": 140
+       },
+       "issues": [
+        "cut:warn"
+       ],
+       "fixed": "A much longer line that carries on and on past what a feed shows before it folds the rest of the text behind see more for most readers here.",
+       "fixed_over": 0
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "unlabelled lines read as descriptions",
+  "input": {
+   "copy": "Short line\nAnother one",
+   "platforms": [
+    "google"
+   ],
+   "keywords": [],
+   "unlabeled_as": "description"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 2,
+    "lines_to_fix": 0,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "google.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 11
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [],
+     "lines": [
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Short line",
+       "guessed": true,
+       "counts": {
+        "google.description": 10
+       },
+       "issues": [],
+       "fixed": "Short line",
+       "fixed_over": -80
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Another one",
+       "guessed": true,
+       "counts": {
+        "google.description": 11
+       },
+       "issues": [],
+       "fixed": "Another one",
+       "fixed_over": -79
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "over hard limits, tightened where wording allows",
+  "input": {
+   "copy": "H: Really Simple Tools for Your Own Team\nH: Planning and Tracking and Reports\nH: Ship faster in order to win more deals now\nD: We do not charge you anything at all for the first month, and it is very easy to cancel at any time you are ready to stop using it.\nD: Short and fine.\nP: a-path-that-is-far-too-long",
+   "platforms": [
+    "google",
+    "microsoft"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 6,
+    "lines_to_fix": 5,
+    "lines_to_check": 0,
+    "over_hard_limit": 5,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 3,
+     "over": 3,
+     "longest": 42
+    },
+    {
+     "field": "google.description",
+     "lines": 2,
+     "over": 1,
+     "longest": 131
+    },
+    {
+     "field": "google.path",
+     "lines": 1,
+     "over": 1,
+     "longest": 27
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 3,
+     "over": 3,
+     "longest": 42
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 2,
+     "over": 1,
+     "longest": 131
+    },
+    {
+     "field": "microsoft.path",
+     "lines": 1,
+     "over": 1,
+     "longest": 27
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "someh:warn"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Really Simple Tools for Your Own Team",
+       "guessed": false,
+       "counts": {
+        "google.headline": 37,
+        "microsoft.headline": 37
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "Simple Tools for Your Own Team",
+       "fixed_over": 0
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "Planning and Tracking and Reports",
+       "guessed": false,
+       "counts": {
+        "google.headline": 33,
+        "microsoft.headline": 33
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "Planning & Tracking & Reports",
+       "fixed_over": -1
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Ship faster in order to win more deals now",
+       "guessed": false,
+       "counts": {
+        "google.headline": 42,
+        "microsoft.headline": 42
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "Ship faster to win more deals now",
+       "fixed_over": 3
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "We do not charge you anything at all for the first month, and it is very easy to cancel at any time you are ready to stop using it.",
+       "guessed": false,
+       "counts": {
+        "google.description": 131,
+        "microsoft.description": 131
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "We don’t charge you anything at all for the first month, and it’s easy to cancel at any time you’re ready to stop using it.",
+       "fixed_over": 33
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Short and fine.",
+       "guessed": false,
+       "counts": {
+        "google.description": 15,
+        "microsoft.description": 15
+       },
+       "issues": [],
+       "fixed": "Short and fine.",
+       "fixed_over": -75
+      },
+      {
+       "role": "path",
+       "index": 1,
+       "pin": null,
+       "text": "a-path-that-is-far-too-long",
+       "guessed": false,
+       "counts": {
+        "google.path": 27,
+        "microsoft.path": 27
+       },
+       "issues": [
+        "len:bad"
+       ],
+       "fixed": "a-path-that-is-far-too-long",
+       "fixed_over": 12
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "semicolon export with quoted cells and a social layout",
+  "input": {
+   "copy": "Ad name;Primary text;Headline;Link description;Website URL\nSpring;\"Bright, fresh flowers; picked this morning and sent the same day across the whole city, with a note.\";\"Flowers, Same Day\";\"Order by 2pm\";https://example.org/spring\nSummer;\"\"\"Best\"\" bouquets for summer\";Summer Bouquets;\"\";https://example.org/summer",
+   "platforms": [
+    "meta"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "table",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 2,
+    "lines": 5,
+    "lines_to_fix": 0,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "meta.primary_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 100
+    },
+    {
+     "field": "meta.headline",
+     "lines": 2,
+     "over": 0,
+     "longest": 17
+    },
+    {
+     "field": "meta.description",
+     "lines": 1,
+     "over": 0,
+     "longest": 12
+    }
+   ],
+   "ads": [
+    {
+     "label": "Spring",
+     "issues": [],
+     "lines": [
+      {
+       "role": "primary_text",
+       "index": 1,
+       "pin": null,
+       "text": "Bright, fresh flowers; picked this morning and sent the same day across the whole city, with a note.",
+       "guessed": false,
+       "counts": {
+        "meta.primary_text": 100
+       },
+       "issues": [],
+       "fixed": "Bright, fresh flowers; picked this morning and sent the same day across the whole city, with a note.",
+       "fixed_over": 0
+      },
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Flowers, Same Day",
+       "guessed": false,
+       "counts": {
+        "meta.headline": 17
+       },
+       "issues": [],
+       "fixed": "Flowers, Same Day",
+       "fixed_over": 0
+      },
+      {
+       "role": "link_description",
+       "index": 1,
+       "pin": null,
+       "text": "Order by 2pm",
+       "guessed": false,
+       "counts": {
+        "meta.description": 12
+       },
+       "issues": [],
+       "fixed": "Order by 2pm",
+       "fixed_over": 0
+      }
+     ]
+    },
+    {
+     "label": "Summer",
+     "issues": [],
+     "lines": [
+      {
+       "role": "primary_text",
+       "index": 1,
+       "pin": null,
+       "text": "\"Best\" bouquets for summer",
+       "guessed": false,
+       "counts": {
+        "meta.primary_text": 26
+       },
+       "issues": [],
+       "fixed": "\"Best\" bouquets for summer",
+       "fixed_over": 0
+      },
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Summer Bouquets",
+       "guessed": false,
+       "counts": {
+        "meta.headline": 15
+       },
+       "issues": [],
+       "fixed": "Summer Bouquets",
+       "fixed_over": 0
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "linkedin and meta headlines over the shown length",
+  "input": {
+   "copy": "Headline: Practical Training for Finance Teams Who Want to Close the Books Faster Each Month\nIntro: A short intro.\nBody: Combining accents count once: café, naïve, jalapeño. Flags count once too 🇯🇵 and so do skin tones 👍🏽 and families 👨‍👩‍👧.",
+   "platforms": [
+    "meta",
+    "linkedin"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 3,
+    "lines_to_fix": 0,
+    "lines_to_check": 1,
+    "over_hard_limit": 0,
+    "cut_off": 1,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "meta.primary_text",
+     "lines": 1,
+     "over": 0,
+     "longest": 114
+    },
+    {
+     "field": "meta.headline",
+     "lines": 1,
+     "over": 1,
+     "longest": 82
+    },
+    {
+     "field": "linkedin.intro_text",
+     "lines": 2,
+     "over": 0,
+     "longest": 114
+    },
+    {
+     "field": "linkedin.headline",
+     "lines": 1,
+     "over": 1,
+     "longest": 82
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Practical Training for Finance Teams Who Want to Close the Books Faster Each Month",
+       "guessed": false,
+       "counts": {
+        "meta.headline": 82,
+        "linkedin.headline": 82
+       },
+       "issues": [
+        "cut:warn"
+       ],
+       "fixed": "Practical Training for Finance Teams Who Want to Close the Books Faster Each Month",
+       "fixed_over": 0
+      },
+      {
+       "role": "intro_text",
+       "index": 1,
+       "pin": null,
+       "text": "A short intro.",
+       "guessed": false,
+       "counts": {
+        "linkedin.intro_text": 14
+       },
+       "issues": [],
+       "fixed": "A short intro.",
+       "fixed_over": 0
+      },
+      {
+       "role": "primary_text",
+       "index": 1,
+       "pin": null,
+       "text": "Combining accents count once: café, naïve, jalapeño. Flags count once too 🇯🇵 and so do skin tones 👍🏽 and families 👨‍👩‍👧.",
+       "guessed": false,
+       "counts": {
+        "meta.primary_text": 114,
+        "linkedin.intro_text": 114
+       },
+       "issues": [],
+       "fixed": "Combining accents count once: café, naïve, jalapeño. Flags count once too 🇯🇵 and so do skin tones 👍🏽 and families 👨‍👩‍👧.",
+       "fixed_over": 0
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "keywords matched as words, inserted, or missing",
+  "input": {
+   "copy": "H: Beds for Big Dogs\nH: {KeyWord:Dog Beds} on Sale\nH: Washable Pet Bed\nH: Cat Trees and Towers\nH: Free UK Delivery\nD: Orthopaedic dog beds in every size.\nD: Covers that wash at 40.",
+   "platforms": [
+    "google"
+   ],
+   "keywords": [
+    "dog bed",
+    "cat tree",
+    "bird cage"
+   ],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 7,
+    "lines_to_fix": 0,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 0
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 5,
+     "over": 0,
+     "longest": 20
+    },
+    {
+     "field": "google.description",
+     "lines": 2,
+     "over": 0,
+     "longest": 35
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "someh:warn",
+      "kwok:ok",
+      "kw1:warn",
+      "kw1:warn"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Beds for Big Dogs",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Beds for Big Dogs",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "{KeyWord:Dog Beds} on Sale",
+       "guessed": false,
+       "counts": {
+        "google.headline": 16
+       },
+       "issues": [],
+       "fixed": "{KeyWord:Dog Beds} on Sale",
+       "fixed_over": -14
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Washable Pet Bed",
+       "guessed": false,
+       "counts": {
+        "google.headline": 16
+       },
+       "issues": [],
+       "fixed": "Washable Pet Bed",
+       "fixed_over": -14
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": null,
+       "text": "Cat Trees and Towers",
+       "guessed": false,
+       "counts": {
+        "google.headline": 20
+       },
+       "issues": [],
+       "fixed": "Cat Trees and Towers",
+       "fixed_over": -10
+      },
+      {
+       "role": "headline",
+       "index": 5,
+       "pin": null,
+       "text": "Free UK Delivery",
+       "guessed": false,
+       "counts": {
+        "google.headline": 16
+       },
+       "issues": [],
+       "fixed": "Free UK Delivery",
+       "fixed_over": -14
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Orthopaedic dog beds in every size.",
+       "guessed": false,
+       "counts": {
+        "google.description": 35
+       },
+       "issues": [],
+       "fixed": "Orthopaedic dog beds in every size.",
+       "fixed_over": -55
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Covers that wash at 40.",
+       "guessed": false,
+       "counts": {
+        "google.description": 23
+       },
+       "issues": [],
+       "fixed": "Covers that wash at 40.",
+       "fixed_over": -67
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "personal attributes on meta and a cure claim",
+  "input": {
+   "copy": "Primary: Meet other singles in your area this weekend.\nPrimary: Your arthritis pain, eased with gentle daily stretches.\nH: The Miracle Cure for Back Pain\nD: Get rich with passive income from home.",
+   "platforms": [
+    "meta",
+    "google"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 4,
+    "lines_to_fix": 4,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 4,
+    "style_or_policy_to_fix": 4,
+    "ad_problems": 2
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 1,
+     "over": 0,
+     "longest": 30
+    },
+    {
+     "field": "google.description",
+     "lines": 1,
+     "over": 0,
+     "longest": 39
+    },
+    {
+     "field": "meta.primary_text",
+     "lines": 3,
+     "over": 0,
+     "longest": 55
+    },
+    {
+     "field": "meta.headline",
+     "lines": 1,
+     "over": 0,
+     "longest": 30
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "fewh:bad",
+      "fewd:bad"
+     ],
+     "lines": [
+      {
+       "role": "primary_text",
+       "index": 1,
+       "pin": null,
+       "text": "Meet other singles in your area this weekend.",
+       "guessed": false,
+       "counts": {
+        "meta.primary_text": 45
+       },
+       "issues": [
+        "risk-attr:bad"
+       ],
+       "fixed": "Meet other singles in your area this weekend.",
+       "fixed_over": 0
+      },
+      {
+       "role": "primary_text",
+       "index": 2,
+       "pin": null,
+       "text": "Your arthritis pain, eased with gentle daily stretches.",
+       "guessed": false,
+       "counts": {
+        "meta.primary_text": 55
+       },
+       "issues": [
+        "risk-attr:bad"
+       ],
+       "fixed": "Your arthritis pain, eased with gentle daily stretches.",
+       "fixed_over": 0
+      },
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "The Miracle Cure for Back Pain",
+       "guessed": false,
+       "counts": {
+        "google.headline": 30,
+        "meta.headline": 30
+       },
+       "issues": [
+        "risk-cure:bad"
+       ],
+       "fixed": "The Miracle Cure for Back Pain",
+       "fixed_over": 0
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Get rich with passive income from home.",
+       "guessed": false,
+       "counts": {
+        "google.description": 39,
+        "meta.primary_text": 39
+       },
+       "issues": [
+        "risk-money:bad"
+       ],
+       "fixed": "Get rich with passive income from home.",
+       "fixed_over": -51
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "one headline and one description",
+  "input": {
+   "copy": "H: Only One Headline\nD: And only one description here.",
+   "platforms": [
+    "google",
+    "microsoft",
+    "meta",
+    "tiktok",
+    "linkedin"
+   ],
+   "keywords": [],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 2,
+    "lines_to_fix": 0,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 2
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 1,
+     "over": 0,
+     "longest": 17
+    },
+    {
+     "field": "google.description",
+     "lines": 1,
+     "over": 0,
+     "longest": 30
+    },
+    {
+     "field": "microsoft.headline",
+     "lines": 1,
+     "over": 0,
+     "longest": 17
+    },
+    {
+     "field": "microsoft.description",
+     "lines": 1,
+     "over": 0,
+     "longest": 30
+    },
+    {
+     "field": "meta.primary_text",
+     "lines": 1,
+     "over": 0,
+     "longest": 30
+    },
+    {
+     "field": "meta.headline",
+     "lines": 1,
+     "over": 0,
+     "longest": 17
+    },
+    {
+     "field": "tiktok.ad_text",
+     "lines": 1,
+     "over": 0,
+     "longest": 30
+    },
+    {
+     "field": "linkedin.intro_text",
+     "lines": 1,
+     "over": 0,
+     "longest": 30
+    },
+    {
+     "field": "linkedin.headline",
+     "lines": 1,
+     "over": 0,
+     "longest": 17
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "fewh:bad",
+      "fewd:bad"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Only One Headline",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17,
+        "microsoft.headline": 17,
+        "meta.headline": 17,
+        "linkedin.headline": 17
+       },
+       "issues": [],
+       "fixed": "Only One Headline",
+       "fixed_over": -13
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "And only one description here.",
+       "guessed": false,
+       "counts": {
+        "google.description": 30,
+        "microsoft.description": 30,
+        "meta.primary_text": 30,
+        "tiktok.ad_text": 30,
+        "linkedin.intro_text": 30
+       },
+       "issues": [],
+       "fixed": "And only one description here.",
+       "fixed_over": -60
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "too many descriptions and headlines",
+  "input": {
+   "copy": "H: Headline number 1\nH: Headline number 2\nH: Headline number 3\nH: Headline number 4\nH: Headline number 5\nH: Headline number 6\nH: Headline number 7\nH: Headline number 8\nH: Headline number 9\nH: Headline number 10\nH: Headline number 11\nH: Headline number 12\nH: Headline number 13\nH: Headline number 14\nH: Headline number 15\nH: Headline number 16\nD: Description number 1 for the ad.\nD: Description number 2 for the ad.\nD: Description number 3 for the ad.\nD: Description number 4 for the ad.\nD: Description number 5 for the ad.",
+   "platforms": [
+    "google"
+   ],
+   "keywords": [
+    "gift cards"
+   ],
+   "unlabeled_as": "auto"
+  },
+  "answer": {
+   "format": "lines",
+   "skipped": [],
+   "ads_not_checked": 0,
+   "summary": {
+    "ads": 1,
+    "lines": 21,
+    "lines_to_fix": 0,
+    "lines_to_check": 0,
+    "over_hard_limit": 0,
+    "cut_off": 0,
+    "style_or_policy": 0,
+    "style_or_policy_to_fix": 0,
+    "ad_problems": 3
+   },
+   "fields": [
+    {
+     "field": "google.headline",
+     "lines": 16,
+     "over": 0,
+     "longest": 18
+    },
+    {
+     "field": "google.description",
+     "lines": 5,
+     "over": 0,
+     "longest": 32
+    }
+   ],
+   "ads": [
+    {
+     "label": "Your ad",
+     "issues": [
+      "manyh:bad",
+      "manyd:bad",
+      "kw:bad"
+     ],
+     "lines": [
+      {
+       "role": "headline",
+       "index": 1,
+       "pin": null,
+       "text": "Headline number 1",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 1",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 2,
+       "pin": null,
+       "text": "Headline number 2",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 2",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 3,
+       "pin": null,
+       "text": "Headline number 3",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 3",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 4,
+       "pin": null,
+       "text": "Headline number 4",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 4",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 5,
+       "pin": null,
+       "text": "Headline number 5",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 5",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 6,
+       "pin": null,
+       "text": "Headline number 6",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 6",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 7,
+       "pin": null,
+       "text": "Headline number 7",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 7",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 8,
+       "pin": null,
+       "text": "Headline number 8",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 8",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 9,
+       "pin": null,
+       "text": "Headline number 9",
+       "guessed": false,
+       "counts": {
+        "google.headline": 17
+       },
+       "issues": [],
+       "fixed": "Headline number 9",
+       "fixed_over": -13
+      },
+      {
+       "role": "headline",
+       "index": 10,
+       "pin": null,
+       "text": "Headline number 10",
+       "guessed": false,
+       "counts": {
+        "google.headline": 18
+       },
+       "issues": [],
+       "fixed": "Headline number 10",
+       "fixed_over": -12
+      },
+      {
+       "role": "headline",
+       "index": 11,
+       "pin": null,
+       "text": "Headline number 11",
+       "guessed": false,
+       "counts": {
+        "google.headline": 18
+       },
+       "issues": [],
+       "fixed": "Headline number 11",
+       "fixed_over": -12
+      },
+      {
+       "role": "headline",
+       "index": 12,
+       "pin": null,
+       "text": "Headline number 12",
+       "guessed": false,
+       "counts": {
+        "google.headline": 18
+       },
+       "issues": [],
+       "fixed": "Headline number 12",
+       "fixed_over": -12
+      },
+      {
+       "role": "headline",
+       "index": 13,
+       "pin": null,
+       "text": "Headline number 13",
+       "guessed": false,
+       "counts": {
+        "google.headline": 18
+       },
+       "issues": [],
+       "fixed": "Headline number 13",
+       "fixed_over": -12
+      },
+      {
+       "role": "headline",
+       "index": 14,
+       "pin": null,
+       "text": "Headline number 14",
+       "guessed": false,
+       "counts": {
+        "google.headline": 18
+       },
+       "issues": [],
+       "fixed": "Headline number 14",
+       "fixed_over": -12
+      },
+      {
+       "role": "headline",
+       "index": 15,
+       "pin": null,
+       "text": "Headline number 15",
+       "guessed": false,
+       "counts": {
+        "google.headline": 18
+       },
+       "issues": [],
+       "fixed": "Headline number 15",
+       "fixed_over": -12
+      },
+      {
+       "role": "headline",
+       "index": 16,
+       "pin": null,
+       "text": "Headline number 16",
+       "guessed": false,
+       "counts": {
+        "google.headline": 18
+       },
+       "issues": [],
+       "fixed": "Headline number 16",
+       "fixed_over": -12
+      },
+      {
+       "role": "description",
+       "index": 1,
+       "pin": null,
+       "text": "Description number 1 for the ad.",
+       "guessed": false,
+       "counts": {
+        "google.description": 32
+       },
+       "issues": [],
+       "fixed": "Description number 1 for the ad.",
+       "fixed_over": -58
+      },
+      {
+       "role": "description",
+       "index": 2,
+       "pin": null,
+       "text": "Description number 2 for the ad.",
+       "guessed": false,
+       "counts": {
+        "google.description": 32
+       },
+       "issues": [],
+       "fixed": "Description number 2 for the ad.",
+       "fixed_over": -58
+      },
+      {
+       "role": "description",
+       "index": 3,
+       "pin": null,
+       "text": "Description number 3 for the ad.",
+       "guessed": false,
+       "counts": {
+        "google.description": 32
+       },
+       "issues": [],
+       "fixed": "Description number 3 for the ad.",
+       "fixed_over": -58
+      },
+      {
+       "role": "description",
+       "index": 4,
+       "pin": null,
+       "text": "Description number 4 for the ad.",
+       "guessed": false,
+       "counts": {
+        "google.description": 32
+       },
+       "issues": [],
+       "fixed": "Description number 4 for the ad.",
+       "fixed_over": -58
+      },
+      {
+       "role": "description",
+       "index": 5,
+       "pin": null,
+       "text": "Description number 5 for the ad.",
+       "guessed": false,
+       "counts": {
+        "google.description": 32
+       },
+       "issues": [],
+       "fixed": "Description number 5 for the ad.",
+       "fixed_over": -58
+      }
+     ]
+    }
+   ]
+  }
+ }
+]

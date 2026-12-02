@@ -25,6 +25,7 @@ final class TsvCellTest extends TestCase
         '202-config/functions-standalone-ui.php' => 'indents the page head\'s asset tags',
         '202-config/connect2.php' => 'the access log line, whose fields it cleans of tabs and line breaks itself',
         '202-config/Http/ForwardedHeader.php' => 'reads a Forwarded header: skips the tabs RFC 7230 allows as whitespace, writes none',
+        '202-config/AdCopy/AdCopyReader.php' => 'reads pasted ad copy: a tab is one of the delimiters an export may use, writes none',
     ];
 
     public function testATabOrALineBreakBecomesOneSpace(): void
