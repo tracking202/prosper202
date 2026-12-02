@@ -216,6 +216,9 @@ class CapabilitiesController
                     // sends is refused with 403 guard_ask, guard_denied or
                     // guard_dry_run when they do not allow it. Not stageable.
                     'agent_guard' => true,
+                    // /reports/review-plans: saved checks with action points,
+                    // run hourly when due and on POST /{id}/run.
+                    'review_plans' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

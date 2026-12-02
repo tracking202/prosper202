@@ -202,6 +202,11 @@ final class UserDataPurge
         // The AI agent limits and the log of what they decided.
         'DELETE FROM 202_agent_guard WHERE user_id = ?',
         'DELETE FROM 202_agent_guard_log WHERE user_id = ?',
+        // Review plans: the checks that would otherwise run on the account's
+        // behalf every hour, and what they found.
+        'DELETE FROM 202_review_plan_runs WHERE user_id = ?',
+        'DELETE FROM 202_review_plan_checks WHERE user_id = ?',
+        'DELETE FROM 202_review_plans WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose

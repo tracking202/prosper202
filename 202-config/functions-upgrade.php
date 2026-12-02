@@ -5902,6 +5902,10 @@ class UPGRADE
                 // The spend guard on AI agents and its decisions (Prosper202\AgentGuard\GuardStore).
                 \Prosper202\Database\Tables\MiscTables::agentGuard(),
                 \Prosper202\Database\Tables\MiscTables::agentGuardLog(),
+                // Review plans: saved checks of chosen reports, run on a schedule.
+                \Prosper202\Database\Tables\MiscTables::reviewPlans(),
+                \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),
+                \Prosper202\Database\Tables\MiscTables::reviewPlanRuns(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before
