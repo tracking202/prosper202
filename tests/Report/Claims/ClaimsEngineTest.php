@@ -54,7 +54,7 @@ final class ClaimsEngineTest extends TestCase
 
     public function testOtherRevenueOfZeroIsZero(): void
     {
-        // The door read 0 as "not given" and guessed 40% of 1,000 from the
+        // The calculator reads 0 as "not given" and guessed 40% of 1,000 from the
         // other sources' share of sales; Prosper202 knows it is 0.
         $rows = [['conv' => 60.0, 'rev' => 600.0, 'spend' => null, 'view' => null]];
         $known = ClaimsEngine::check($rows, ['orders' => 100.0, 'revenue' => 1000.0, 'other' => 40.0, 'otherRev' => 0.0]);

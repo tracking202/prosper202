@@ -45,7 +45,7 @@ final class PlatformClaimsTest extends TestCase
         self::assertSame(4.0, $meta['roas_claimed']);
         self::assertSame(2.5, $meta['roas_tracked']);
         self::assertSame(0.25, $meta['view_share']);
-        // The door's modeled share over the 550 sales the two sources had:
+        // The calculator's modeled share over the 550 sales the two sources had:
         // 480 * (1 - (260 / 550) / 2).
         self::assertEqualsWithDelta(366.55, $meta['likely_share'], 0.005);
         self::assertFalse($meta['claim_above_sales']);

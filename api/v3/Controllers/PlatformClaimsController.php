@@ -15,7 +15,7 @@ use Prosper202\Report\Claims\PlatformClaims;
 /**
  * GET /reports/claims: what each ad platform claims it drove, beside what
  * Prosper202 counted for that traffic source over the same window and
- * filters (the platform over-claim check, advent door 8).
+ * filters (the platform over-claim check).
  *
  * The caller types each platform's claim, as its ads manager reports it,
  * against the traffic source it sends: `claimed_conversions=3:480,5:260`,

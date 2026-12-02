@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace Prosper202\Report\Claims;
 
 /**
- * Advent door 8's arithmetic (the over-claim check), ported line for line
- * from its engine so the page, the API and the CLI answer what the door
- * answers: ClaimsEngineParityTest runs both on the same inputs.
+ * The over-claim check's arithmetic, ported line for line from the
+ * standalone JavaScript calculator (tests/Report/Claims/claims-calculator.js)
+ * so the page, the API and the CLI answer what it answers:
+ * ClaimsEngineParityTest runs both on the same inputs.
  *
  * Each ad platform claims a number of conversions against a pool of N real
  * sales. A platform's likely share is what it would keep if every sale two
@@ -16,7 +17,7 @@ namespace Prosper202\Report\Claims;
  * visitor-level data is used, so the share is a model, not a count:
  * PlatformClaims puts it beside Prosper202's own count per source.
  *
- * One difference from the door: `otherRev` of 0 is used as 0. The door read
+ * One difference from the calculator: `otherRev` of 0 is used as 0. It reads
  * a 0 as "not given" and guessed the other sources' revenue from their share
  * of sales; Prosper202 knows it, and 0 is an answer.
  */
@@ -24,8 +25,8 @@ final class ClaimsEngine
 {
     /**
      * What each platform counts by default, checked against each platform's
-     * own docs (Dec 2026); null where the door could not confirm a default.
-     * The patterns are the door's, matched against a traffic source's name.
+     * own docs (Dec 2026); null where no default could be confirmed.
+     * The patterns are the calculator's, matched against a traffic source's name.
      */
     public const array PLATFORMS = [
         ['id' => 'meta', 're' => '/meta|facebook|instagram|\bfb\b|\big\b/i', 'name' => 'Meta', 'window' => '7-day click, 1-day engage-through, 1-day view', 'view' => true],
@@ -41,7 +42,7 @@ final class ClaimsEngine
 
     /**
      * The ad platform a traffic source's name names, or null for one the
-     * door does not know.
+     * calculator does not know.
      *
      * @return array{id: string, name: string, window: ?string, view: bool}|null
      */
@@ -154,12 +155,12 @@ final class ClaimsEngine
     }
 
     /**
-     * The door's check(): each row's counted claim (less view-through when
+     * The calculator's check(): each row's counted claim (less view-through when
      * $clickOnly), its likely share of the real sales and revenue, and the
      * claimed and likely cost per conversion and ROAS.
      *
      * A row is ['conv' => ?float, 'rev' => ?float, 'spend' => ?float,
-     * 'view' => ?float]; null is the door's "not given".
+     * 'view' => ?float]; null is the calculator's "not given".
      *
      * @param list<array{conv: ?float, rev: ?float, spend: ?float, view: ?float}> $rows
      * @param array{orders?: ?float, revenue?: ?float, other?: ?float, otherRev?: ?float, clickOnly?: bool} $opts

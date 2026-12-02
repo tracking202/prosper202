@@ -6,14 +6,14 @@ namespace Prosper202\Report\Claims;
 
 /**
  * What each ad platform claims, beside what Prosper202 counted for that
- * traffic source over the same window: the platform over-claim check (advent
- * door 8) on the install's own data.
+ * traffic source over the same window: the platform over-claim check on the
+ * install's own data.
  *
- * The door could only guess each platform's share from the claims and one
+ * The standalone calculator could only guess each platform's share from the claims and one
  * total. Prosper202 knows each source's own conversions, each credited to
  * the one click it came from, its revenue and its cost, and how many sales
  * came from sources nobody claimed. So
- * `over_claim` is measured: counted claim / Prosper202's count. The door's
+ * `over_claim` is measured: counted claim / Prosper202's count. The calculator's
  * modeled share (`likely_share` and its range, ClaimsEngine) stays beside it
  * as the cross-check: a source whose own count is far below its likely
  * share is worth checking for missing conversions.
@@ -22,7 +22,7 @@ namespace Prosper202\Report\Claims;
  */
 final class PlatformClaims
 {
-    /** Claims within 3% of the sales they cover read as matching them (the door's band). */
+    /** Claims within 3% of the sales they cover read as matching them (the calculator's band). */
     public const float BAND = 0.03;
 
     private function __construct()

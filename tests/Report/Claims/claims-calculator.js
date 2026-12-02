@@ -1,4 +1,4 @@
-/* Door 8 engine: add up what each ad platform claims, compare it to your own sales, and estimate each platform's de-duplicated share. Pure math, no DOM. */
+/* Claims calculator: add up what each ad platform claims, compare it to your own sales, and estimate each platform's de-duplicated share. Pure math, no DOM. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.ClaimsEngine = factory();

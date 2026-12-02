@@ -1,8 +1,8 @@
-// Runs door 8's engine on the cases in argv[2] (JSON: [{rows, opts}], a row
+// Runs the claims calculator on the cases in argv[2] (JSON: [{rows, opts}], a row
 // {name, conv, rev, spend, view} with null for "not given") and prints what
-// check(), shares() and platformOf() answer, nulls where the door has NaN.
+// check(), shares() and platformOf() answer, nulls where the calculator has NaN.
 'use strict';
-const engine = require('./door8-claims-engine.js');
+const engine = require('./claims-calculator.js');
 const fin = v => (typeof v === 'number' && isFinite(v) ? v : null);
 const cases = JSON.parse(process.argv[2]);
 const platformId = name => { const p = engine.platformOf(name); return p && p.id !== 'other' ? p.id : null; };

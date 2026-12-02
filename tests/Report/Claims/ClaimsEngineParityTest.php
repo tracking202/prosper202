@@ -8,14 +8,14 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Report\Claims\ClaimsEngine;
 
 /**
- * The over-claim check exists twice: the advent calendar's door 8 runs it in
- * the visitor's browser (door8-claims-engine.js, its engine as published),
+ * The over-claim check exists twice: the standalone calculator runs it in
+ * the visitor's browser (claims-calculator.js, as published),
  * and ClaimsEngine runs it for Prosper202. Two implementations of one answer
  * drift unless something compares them (CLAUDE.md #24), so this runs the
- * door's engine under node on the same numbers and requires the same answer,
+ * calculator under node on the same numbers and requires the same answer,
  * to the last bit the two runtimes' arithmetic allows.
  *
- * The one known difference, an `otherRev` of 0 (the door guesses, Prosper202
+ * The one known difference, an `otherRev` of 0 (the calculator guesses, Prosper202
  * takes it as 0), is kept out of these cases and pinned in ClaimsEngineTest.
  */
 final class ClaimsEngineParityTest extends TestCase
@@ -27,7 +27,7 @@ final class ClaimsEngineParityTest extends TestCase
             => ['name' => $name, 'conv' => $conv, 'rev' => $rev, 'spend' => $spend, 'view' => $view];
 
         $cases = [
-            // The door's own example shape: three platforms over-claiming 1,000 sales.
+            // The calculator's own example shape: three platforms over-claiming 1,000 sales.
             ['rows' => [$row('Meta', 620, 41000, 12000, 140), $row('Google Ads', 540, 36000, 15000, 60), $row('TikTok', 210, 9000, 4000, 90)],
                 'opts' => ['orders' => 1000, 'revenue' => 70000, 'other' => 150, 'otherRev' => 8000, 'clickOnly' => false]],
             ['rows' => [$row('Meta', 620, 41000, 12000, 140), $row('Google Ads', 540, 36000, 15000, 60), $row('TikTok', 210, 9000, 4000, 90)],
@@ -38,7 +38,7 @@ final class ClaimsEngineParityTest extends TestCase
             // A claim above every sale is capped; equal claims tie in the nested order.
             ['rows' => [$row('LinkedIn', 500, 2000, 100), $row('Linked In 2', 500, 2000, 100), $row('Native', 10)],
                 'opts' => ['orders' => 300, 'revenue' => 9000]],
-            // Revenue on some rows only; other revenue guessed by the door (otherRev not given).
+            // Revenue on some rows only; other revenue guessed by the calculator (otherRev not given).
             ['rows' => [$row('Google', 80, 5000, 1000), $row('tik tok', 40, null, 700, 10), $row('IG', 30, 1500, 0)],
                 'opts' => ['orders' => 200, 'revenue' => 12000, 'other' => 30, 'clickOnly' => true]],
             // Nothing to compare with: no orders.
@@ -76,11 +76,11 @@ final class ClaimsEngineParityTest extends TestCase
         return $cases;
     }
 
-    public function testTheAppAnswersWhatDoorEightAnswers(): void
+    public function testTheAppAnswersWhatTheCalculatorAnswers(): void
     {
         $node = trim((string) shell_exec('command -v node 2>/dev/null'));
         if ($node === '') {
-            self::markTestSkipped('node is not installed; the door\'s engine cannot be run here');
+            self::markTestSkipped('node is not installed; the calculator cannot be run here');
         }
         $cases = self::cases();
         $command = escapeshellarg($node) . ' ' . escapeshellarg(__DIR__ . '/claims-engine-harness.js') . ' '
@@ -90,10 +90,10 @@ final class ClaimsEngineParityTest extends TestCase
             ), JSON_THROW_ON_ERROR)) . ' 2>&1';
         exec($command, $lines, $status);
         $out = implode("\n", $lines);
-        self::assertSame(0, $status, "door 8's engine ran under node: $out");
-        $door = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($door);
-        self::assertCount(count($cases), $door);
+        self::assertSame(0, $status, "the calculator ran under node: $out");
+        $calculator = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($calculator);
+        self::assertCount(count($cases), $calculator);
 
         $compared = 0;
         foreach ($cases as $i => $case) {
@@ -106,11 +106,11 @@ final class ClaimsEngineParityTest extends TestCase
             $opts = array_map(static fn (mixed $v): mixed => is_int($v) ? (float) $v : $v, $case['opts']);
             $ours = ClaimsEngine::check($rows, $opts);
 
-            self::assertSame($door[$i]['clickOnly'], $ours['clickOnly'], "case $i: click only");
-            self::assertClose($door[$i]['conv'], $ours['conv'], "case $i: conversions");
-            self::assertClose($door[$i]['rev'], $ours['rev'], "case $i: revenue");
-            self::assertClose($door[$i]['spend'], $ours['spend'], "case $i: spend");
-            foreach ($door[$i]['rows'] as $n => $theirs) {
+            self::assertSame($calculator[$i]['clickOnly'], $ours['clickOnly'], "case $i: click only");
+            self::assertClose($calculator[$i]['conv'], $ours['conv'], "case $i: conversions");
+            self::assertClose($calculator[$i]['rev'], $ours['rev'], "case $i: revenue");
+            self::assertClose($calculator[$i]['spend'], $ours['spend'], "case $i: spend");
+            foreach ($calculator[$i]['rows'] as $n => $theirs) {
                 $mine = $ours['rows'][$n];
                 foreach (['c', 'revC', 'sc', 'sr', 'cpaClaim', 'cpaReal', 'cpaRealLo', 'cpaRealHi', 'roasClaim', 'roasReal', 'roasRealLo', 'roasRealHi', 'viewShare'] as $key) {
                     self::assertClose($theirs[$key], $mine[$key] ?? null, "case $i row $n: $key");
