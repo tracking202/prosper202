@@ -5190,7 +5190,11 @@ paths:
 
 
         The costliest 5000 rows are judged (`truncated` says more exist);
-        `data` lists the first `limit`, waste first. Requires
+        `data` lists the first `limit`, waste first. An exact negative is
+        left out when it would also block a row that is not cut, judged or
+        not: when the answer is truncated, the rows past the cut are read
+        for their names, and past 100000 rows in all no exact negatives are
+        listed. Requires
         access_to_campaign_data. Servers that serve it say
         `features.report_waste` in /capabilities (1.9.81 and later).
       operationId: reportWaste
@@ -5402,7 +5406,12 @@ paths:
                             type: string
                   fixes:
                     type: object
-                    description: Keyed by platform (google, meta, tiktok, microsoft).
+                    description: >-
+                      Keyed by platform (google, meta, tiktok, microsoft). The
+                      exact negative keyword list leaves out a negative that
+                      would also block a row that is not cut, including a row
+                      past the cut of a truncated answer; a truncated search
+                      breakdown of more than 100000 rows has no exact list.
                     additionalProperties:
                       type: object
                       properties:

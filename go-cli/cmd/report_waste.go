@@ -47,7 +47,8 @@ var reportWasteCmd = &cobra.Command{
 		"--fixes prints the lists to paste into Google Ads, Meta, TikTok and Microsoft Advertising (exclusions,\n" +
 		"negative keywords, pauses and bid changes), one platform per --platform. Nothing is changed on any platform.\n\n" +
 		"It judges the 5000 costliest rows; truncated: true says there were more. The totals and lists cover every row\n" +
-		"judged, whatever --limit, --offset and --verdict list.",
+		"judged, whatever --limit, --offset and --verdict list. No negative keyword is offered that would also block a\n" +
+		"row past that cut, and past 100000 rows no exact negatives are.",
 	Example: "  p202 report waste --period last30\n" +
 		"  p202 report waste --breakdown c1 --target-roas 2 --verdict waste,watch\n" +
 		"  p202 report waste --fixes --platform google",

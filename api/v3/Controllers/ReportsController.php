@@ -214,6 +214,13 @@ class ReportsController
      */
     public const int WASTE_MAX_ROWS = 5000;
 
+    /**
+     * The most rows of a cut search breakdown read for the names an exact
+     * negative would also block (wasteVetoes()); past this no exact
+     * negative is listed.
+     */
+    public const int WASTE_VETO_MAX_ROWS = 100000;
+
     /** What a group report takes besides the window and the filters. */
     private const array GROUPS_PARAMS = ['by', 'sort', 'sort_dir'];
 
@@ -637,7 +644,11 @@ class ReportsController
      * account's own totals over the same window and filters. The costliest
      * WASTE_MAX_ROWS rows are judged; `data` is `limit` of them from
      * `offset`, waste first, or only the verdicts `verdict` names. The totals and the
-     * lists cover every row judged.
+     * lists cover every row judged. Past the cut, the rows nobody judged are
+     * still read for their names (wasteVetoes()): an exact negative that
+     * would block one is not listed, and a cut search breakdown of more than
+     * WASTE_VETO_MAX_ROWS rows lists no exact negatives and, as ever when
+     * cut, no phrase negatives.
      *
      * @param array<string, mixed> $params
      * @return array<string, mixed>
@@ -691,6 +702,8 @@ class ReportsController
         $truncated = false;
         $scored = [];
         $drains = [];
+        $pastTheCut = [];
+        $unchecked = false;
         // No spend in the window: nothing can be wasted, and there is no
         // model to settle, so the answer lists nothing.
         if ((float) $account['total_cost'] > 0.0) {
@@ -734,6 +747,10 @@ class ReportsController
             $scorer = new WasteScorer($model);
             $scored = $scorer->score($rows);
             $drains = WasteFixes::kindOf($breakdownType) === 'search' ? $scorer->wordDrains($rows, $truncated) : [];
+            if ($truncated && WasteFixes::kindOf($breakdownType) === 'search') {
+                $keys = WasteFixes::exactKeys($scored);
+                [$pastTheCut, $unchecked] = $this->wasteVetoes($breakdownType, $where, $binds, $types, $rows, $keys);
+            }
         }
         $listed = $verdicts === null
             ? $scored
@@ -755,7 +772,8 @@ class ReportsController
                 $scored,
                 $drains,
                 $platforms,
-                WasteScorer::unjudged($rows)
+                [...WasteScorer::unjudged($rows), ...$pastTheCut],
+                $unchecked
             ),
             'listed' => max(0, min($limit, count($listed) - $offset)),
             'matching' => count($listed),
@@ -764,6 +782,74 @@ class ReportsController
             'truncated' => $truncated,
             'rows_judged' => count($scored),
         ] + $money + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * The rows of a cut search breakdown that the cut left out and that a
+     * negative on the exact list would also block: they were never judged,
+     * and a cheap converting twin of a costly waste row is what sorts last
+     * by cost. Read by id and name over the same window, filters and
+     * account as the breakdown, and folded as the breakdown's names are
+     * (ResponseSanitizer, then WasteFixes::exactKeyOf()), since the folding
+     * has no SQL spelling. The second element is true when the window holds
+     * more than WASTE_VETO_MAX_ROWS rows, which are not read: no exact
+     * negative is then listed.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @param list<array<string, mixed>> $read the rows the breakdown read
+     * @param array<string, true> $keys WasteFixes::exactKeys() of the rows judged
+     * @return array{0: list<array{name: string}>, 1: bool}
+     */
+    private function wasteVetoes(
+        string $breakdownType,
+        array $where,
+        array $binds,
+        string $types,
+        array $read,
+        array $keys
+    ): array {
+        if ($keys === []) {
+            return [[], false];
+        }
+        $bd = self::BREAKDOWNS[$breakdownType];
+        $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
+        $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
+        $sql = "SELECT ref.{$bd['id']} AS id, $nameSql AS veto_name
+            FROM 202_dataengine de
+            " . self::dimensionJoin($breakdownType) . '
+            WHERE ' . implode(' AND ', $where) . "
+            GROUP BY $group
+            LIMIT ?";
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types . 'i', ...[...$binds, self::WASTE_VETO_MAX_ROWS + 1]);
+        $this->execute($stmt, 'Waste exact negative check failed');
+        $result = $this->resultOf($stmt, 'Waste exact negative check failed');
+
+        $readIds = [];
+        foreach ($read as $r) {
+            $readIds[(string) $r['id']] = true;
+        }
+        $sanitize = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
+        $vetoes = [];
+        $seen = 0;
+        while ($row = $result->fetch_assoc()) {
+            if (++$seen > self::WASTE_VETO_MAX_ROWS) {
+                $stmt->close();
+
+                return [[], true];
+            }
+            if (isset($readIds[(string) $row['id']]) || !is_string($row['veto_name'])) {
+                continue;
+            }
+            $name = $sanitize ? (string) ResponseSanitizer::cleanVisitorString($row['veto_name']) : $row['veto_name'];
+            if (isset($keys[WasteFixes::exactKeyOf($name)])) {
+                $vetoes[] = ['name' => $name];
+            }
+        }
+        $stmt->close();
+
+        return [$vetoes, false];
     }
 
     /**

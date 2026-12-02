@@ -420,10 +420,15 @@ final class ReportsControllerTest extends TestCase
         self::assertNull($byName['running shoes']['bid_adjust']);
     }
 
-    /** @param list<array<string, mixed>> $rows */
-    private function wasteRowsDb(array $rows): \mysqli
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @param list<array<string, mixed>> $window every row of the breakdown, id and veto_name, as the exact
+     *     list's check reads them
+     */
+    private function wasteRowsDb(array $rows, array $window = []): \mysqli
     {
         return $this->createMysqliMock([
+            'veto_name' => $window,
             '202_conversion_logs' => [],
             'user_account_currency' => [],
             'GROUP BY' => $rows,
@@ -463,6 +468,50 @@ final class ReportsControllerTest extends TestCase
         self::assertTrue($cut['truncated']);
         self::assertSame([], $cut['word_drains']);
         self::assertStringContainsString('[free shoes]', $cut['fixes']['google']['lists'][0]['text']);
+    }
+
+    /**
+     * The breakdown is cut at its costliest rows, and a converting twin of
+     * a costly waste row ("free shoes", $1, one sale, beside "[free shoes]")
+     * sorts last by cost. The exact negative would block it, so it is not
+     * offered; with no twin past the cut it still is, and when the rows
+     * past the cut are too many to check, no exact negative is.
+     */
+    public function testAnExactNegativeNeverBlocksAConvertingRowPastTheCut(): void
+    {
+        $row = static fn (int $id, string $name, float $cost, int $leads = 0): array => [
+            'id' => $id, 'name' => $name, 'total_clicks' => 5, 'total_leads' => $leads,
+            'total_income' => $leads * 300, 'total_cost' => $cost,
+        ];
+        $rows = [$row(1, '[free shoes]', 30000.0), $row(2, '[free boots]', 20000.0)];
+        for ($i = 0; $i < ReportsController::WASTE_MAX_ROWS; $i++) {
+            $rows[] = $row(100 + $i, "filler $i", 10.0);
+        }
+        $rows[] = $row(9, 'boots sale', 5.0, 1);
+        $rows[] = $row(10, 'free shoes', 1.0, 1);
+        $window = array_map(static fn (array $r): array => ['id' => $r['id'], 'veto_name' => $r['name']], $rows);
+        // What the costliest-first read answers: one row past the cut.
+        $rows = array_slice($rows, 0, ReportsController::WASTE_MAX_ROWS + 1);
+        $params = ['target_cpa' => '20', 'platform' => 'google'];
+
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $window), 1, self::noLedger()))->waste($params);
+        self::assertTrue($answer['truncated']);
+        $lists = array_column($answer['fixes']['google']['lists'], null, 'title');
+        $exact = $lists['Negative keywords, exact match']['text'] ?? null;
+        self::assertSame('[free boots]', $exact, 'the converting "free shoes" past the cut is spared');
+
+        $noTwin = array_values(array_filter($window, static fn (array $r): bool => $r['id'] !== 10));
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $noTwin), 1, self::noLedger()))->waste($params);
+        $lists = array_column($answer['fixes']['google']['lists'], null, 'title');
+        self::assertSame("[free shoes]\n[free boots]", $lists['Negative keywords, exact match']['text'] ?? null);
+
+        $tooMany = $noTwin;
+        for ($i = count($tooMany); $i <= ReportsController::WASTE_VETO_MAX_ROWS; $i++) {
+            $tooMany[] = ['id' => 100000 + $i, 'veto_name' => "unread $i"];
+        }
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $tooMany), 1, self::noLedger()))->waste($params);
+        $titles = array_column($answer['fixes']['google']['lists'], 'title');
+        self::assertNotContains('Negative keywords, exact match', $titles);
     }
 
     /**

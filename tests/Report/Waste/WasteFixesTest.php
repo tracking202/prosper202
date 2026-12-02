@@ -100,6 +100,27 @@ final class WasteFixesTest extends TestCase
         self::assertSame('[free stuff]', $exact['text']);
     }
 
+    /**
+     * A breakdown cut at its costliest rows has rows nobody judged: a
+     * negative that might block one of them is not offered. The keys the
+     * caller checks the unread rows against are the exact list's own.
+     */
+    public function testNoExactNegativesWhenTheRowsPastTheCutWereNotChecked(): void
+    {
+        $rows = [self::cut('[free shoes]', 200.0), self::cut('free stuff', 300.0)];
+        $google = WasteFixes::forPlatforms('keyword', $rows, [], ['google'], [], true)['google']['lists'];
+        self::assertNotContains('Negative keywords, exact match', array_column($google, 'title'));
+        self::assertContains('Keywords to pause or bid down', array_column($google, 'title'), 'rows still listed');
+
+        $bid = ['name' => 'cheap', 'verdict' => 'waste', 'action' => 'bid_down', 'bid_adjust' => -40,
+            'overspend' => 1.0];
+        self::assertSame(
+            ['free shoes' => true, 'free stuff' => true],
+            WasteFixes::exactKeys([...$rows, self::cut('"Free  Shoes"', 1.0), $bid])
+        );
+        self::assertSame('free shoes', WasteFixes::exactKeyOf("[Free\tShoes]"));
+    }
+
     public function testExactNegativesAreListedOnceWithEveryRowTheyCover(): void
     {
         $rows = [
