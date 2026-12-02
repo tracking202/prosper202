@@ -20682,6 +20682,20 @@ components:
               properties:
                 kind: {type: string, enum: [srm, winner, control, flat, beats_control, running]}
                 best: {type: string}
+                held:
+                  type: string
+                  nullable: true
+                  enum: [winner, control, beats_control, null]
+                  description: >-
+                    The call the numbers lean to while kind is running because
+                    the test does not have the numbers for it yet; null otherwise
+                held_by:
+                  type: array
+                  description: >-
+                    What holds the call: a version with under 30 conversions,
+                    a run of under 7 days, or fewer visitors than the plan
+                    needs to confirm the difference shown
+                  items: {type: string, enum: [short_run, few_conversions, sample_size]}
                 summary: {type: string, description: One plain sentence that says what the numbers say and what to do}
             revenue_per_visitor:
               type: object
