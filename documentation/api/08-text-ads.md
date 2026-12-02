@@ -67,8 +67,11 @@ And optionally:
 
 A saved text ad is read as one ad: its headline as headline 1 and its
 description as description 1 (its display URL is not checked). An ad with
-neither, or with text that is not valid UTF-8, is listed in `skipped`. Unknown keys and malformed values are refused with 422, naming the
-field.
+neither, or with text that is not valid UTF-8, is listed in `skipped`, and so
+is a pasted ad of more than 100 lines. At most 300 ads and 10,000 lines are
+checked in one request; `ads_not_checked` counts the ads past either limit.
+Unknown keys and malformed values, `null` included, are refused with 422,
+naming the field.
 
 The answer's `data` holds:
 

@@ -67,6 +67,10 @@ final class AdCopyCheck
     public const array UNLABELED_AS = ['auto', 'headline', 'description', 'primary_text'];
 
     public const int MAX_ADS = 300;
+    /** An ad's lines are compared pairwise for repeats; a responsive search ad has at most 21. */
+    public const int MAX_LINES_PER_AD = 100;
+    /** Lines checked in one request; ads past it are counted in ads_not_checked. Bounds the answer's memory. */
+    public const int MAX_LINES = 10_000;
     public const int MAX_KEYWORDS = 5;
     public const int MAX_KEYWORD_LENGTH = 80;
     public const int MAX_COPY_BYTES = 1_000_000;
@@ -277,6 +281,22 @@ final class AdCopyCheck
         $keywords = array_map(AdCopyText::trim(...), $keywords);
         $cut = (count($ads) > self::MAX_ADS ? count($ads) - self::MAX_ADS : 0) + $notRead;
         $ads = array_slice($ads, 0, self::MAX_ADS);
+        $kept = [];
+        $lineCount = 0;
+        foreach ($ads as $ad) {
+            $n = count($ad['assets']);
+            if ($n > self::MAX_LINES_PER_AD) {
+                $skipped[] = ($ad['label'] ?? 'Ad') . ' (' . $n . ' lines; one ad takes at most ' . self::MAX_LINES_PER_AD . ', so put a line of --- between ads)';
+                continue;
+            }
+            if ($lineCount + $n > self::MAX_LINES) {
+                $cut++;
+                continue;
+            }
+            $lineCount += $n;
+            $kept[] = $ad;
+        }
+        $ads = $kept;
         $fields = array_values(array_filter(self::FIELDS, static fn (array $f): bool => in_array($f['platform'], $plats, true)));
         $search = in_array('google', $plats, true) || in_array('microsoft', $plats, true);
 

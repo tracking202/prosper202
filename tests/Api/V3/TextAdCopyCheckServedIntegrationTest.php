@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * POST /text-ads/check-copy through api/v3/index.php itself, served by
- * `php -S` over the scratch database: a key scoped to text-ads:read runs it
+ * `php -S` (at the usual 128M memory limit) over the scratch database: a key scoped to text-ads:read runs it
  * (it changes nothing), the role needs Setup, and a key for another area is
  * refused before the check runs.
  *
@@ -77,7 +77,7 @@ final class TextAdCopyCheckServedIntegrationTest extends TestCase
         $env = getenv();
         $env['P202_SERVER_STATE_DIR'] = self::$state;
         self::$server = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
+            [PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
                 '-S', "127.0.0.1:$port", '-t', $root],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
@@ -164,6 +164,22 @@ final class TextAdCopyCheckServedIntegrationTest extends TestCase
 
         self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_text_ads WHERE user_id = '
             . self::SETUP_USER . ' AND text_ad_id <> ' . self::$savedAd)->fetch_row()[0], 'nothing was written');
+    }
+
+    public function testTheLargestPasteIsAnsweredUnderTheUsualMemoryLimit(): void
+    {
+        self::requireScratch();
+        $copy = '';
+        while (strlen($copy) < \Prosper202\AdCopy\AdCopyCheck::MAX_COPY_BYTES - 3000) {
+            $copy .= "---\n";
+            for ($i = 0; $i < \Prosper202\AdCopy\AdCopyCheck::MAX_LINES_PER_AD; $i++) {
+                $copy .= "H: Boot sale $i now ok\n";
+            }
+        }
+        [$status, $body, $raw] = self::post(self::$keys['read'], ['copy' => $copy]);
+        self::assertSame(200, $status, substr($raw, 0, 2000));
+        self::assertSame(\Prosper202\AdCopy\AdCopyCheck::MAX_LINES, $body['data']['summary']['lines'] ?? null);
+        self::assertGreaterThan(0, $body['data']['ads_not_checked'] ?? 0);
     }
 
     public function testRefusalsAreAnsweredBeforeTheCheck(): void

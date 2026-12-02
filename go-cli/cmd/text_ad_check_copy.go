@@ -23,6 +23,7 @@ var adCopyUnlabeledAs = []string{"auto", "headline", "description", "primary_tex
 const (
 	adCopyMaxKeywords = 5
 	adCopyMaxAds      = 300
+	adCopyMaxLines    = 10_000
 	adCopyMaxBytes    = 1_000_000
 	// text_ad_id is a MEDIUMINT UNSIGNED column.
 	adCopyMaxTextAdID = 16_777_215
@@ -269,7 +270,7 @@ func printAdCopyCheck(data []byte) error {
 		fmt.Printf("Not read: %s\n", s)
 	}
 	if d.AdsNotChecked > 0 {
-		fmt.Printf("%d more ads were not checked (%d at a time)\n", d.AdsNotChecked, adCopyMaxAds)
+		fmt.Printf("%d more ads were not checked (at most %d ads and %d lines at a time)\n", d.AdsNotChecked, adCopyMaxAds, adCopyMaxLines)
 	}
 	printIssues := func(indent string, issues []adCopyIssue) {
 		for _, i := range issues {

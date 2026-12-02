@@ -41,6 +41,9 @@ final class TextAdCopyCheckBodyTest extends TestCase
         yield 'blank keyword' => [['copy' => 'H1: Shoes', 'keywords' => ['shoes', ' ']], ['keywords.1']];
         yield 'long keyword' => [['copy' => 'H1: Shoes', 'keywords' => [str_repeat('k', 81)]], ['keywords.0']];
         yield 'unknown unlabeled_as' => [['copy' => 'Shoes', 'unlabeled_as' => 'path'], ['unlabeled_as']];
+        yield 'platforms null' => [['copy' => 'H1: Shoes', 'platforms' => null], ['platforms']];
+        yield 'keywords null' => [['copy' => 'H1: Shoes', 'keywords' => null], ['keywords']];
+        yield 'unlabeled_as null' => [['copy' => 'Shoes', 'unlabeled_as' => null], ['unlabeled_as']];
         yield 'unlabeled_as on saved ads' => [['all_text_ads' => true, 'unlabeled_as' => 'headline'], ['unlabeled_as']];
     }
 

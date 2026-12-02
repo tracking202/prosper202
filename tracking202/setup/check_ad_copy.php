@@ -195,7 +195,7 @@ if ($refusal !== null) {
 		echo p202_flash('warn', 'Not read: ' . $skipped . '.');
 	}
 	if ($answer['ads_not_checked'] > 0) {
-		echo p202_flash('warn', $answer['ads_not_checked'] . ' more ads were not checked: ' . AdCopyCheck::MAX_ADS . ' are checked at a time.');
+		echo p202_flash('warn', $answer['ads_not_checked'] . ' more ads were not checked: at most ' . AdCopyCheck::MAX_ADS . ' ads and ' . number_format(AdCopyCheck::MAX_LINES) . ' lines are checked at a time.');
 	}
 	if ($answer['ads'] === []) {
 		echo p202_flash('info', $source === 'saved' ? 'You have no saved text ads to check.' : 'No ads were found in that copy.');

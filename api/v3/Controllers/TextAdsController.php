@@ -147,9 +147,18 @@ class TextAdsController extends Controller
                 ? 'give the copy to check, text_ad_ids, or all_text_ads: true'
                 : 'give one of copy, text_ad_ids or all_text_ads, not ' . implode(' and ', $sources);
         }
-        $platforms = $payload['platforms'] ?? [];
-        $keywords = $payload['keywords'] ?? [];
-        $unlabeledAs = $payload['unlabeled_as'] ?? 'auto';
+        // A key sent as null is malformed, not absent (CLAUDE.md #4).
+        $platforms = array_key_exists('platforms', $payload) ? $payload['platforms'] : [];
+        $keywords = array_key_exists('keywords', $payload) ? $payload['keywords'] : [];
+        $unlabeledAs = array_key_exists('unlabeled_as', $payload) ? $payload['unlabeled_as'] : 'auto';
+        if (!is_array($platforms)) {
+            $errors['platforms'] = 'must be a list of ' . implode(', ', array_keys(AdCopyCheck::PLATFORMS));
+            $platforms = [];
+        }
+        if (!is_array($keywords)) {
+            $errors['keywords'] = 'must be a list of at most ' . AdCopyCheck::MAX_KEYWORDS . ' keywords';
+            $keywords = [];
+        }
         if (!is_string($unlabeledAs)) {
             $errors['unlabeled_as'] = 'must be one of ' . implode(', ', AdCopyCheck::UNLABELED_AS);
             $unlabeledAs = 'auto';
