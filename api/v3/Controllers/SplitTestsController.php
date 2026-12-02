@@ -74,15 +74,15 @@ final class SplitTestsController
         return ['data' => [
             'test' => $read['test'],
             'clicks_outside_test' => $read['outside'],
-        ] + $this->analysis($read['versions'], $params, $settings, ...$read['scope'])];
+        ] + $this->analysis($read['versions'], $params, $settings, ...$read['tested_scope'])];
     }
 
     /**
      * A landing page's test and each variant's clicks in the window, with
-     * the WHERE that selects the page's clicks (for span()).
+     * the scope of its tested variants' clicks (for span()).
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, scope: array{0: list<string>, 1: list<int|string>, 2: string}, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}}
      */
     public function landingPageVersions(int $landingPageId, array $params, string $metric): array
     {
@@ -138,7 +138,6 @@ final class SplitTestsController
             ],
             'versions' => $versions,
             'outside' => $outside,
-            'scope' => [$where, $binds, $types],
             'tested_scope' => self::testedScope(
                 '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
                 'LOWER(c4.c4)',
@@ -164,15 +163,15 @@ final class SplitTestsController
         $settings = self::settings($params);
         $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params);
 
-        return ['data' => ['test' => $read['test']] + $this->analysis($read['versions'], $params, $settings, ...$read['scope'])];
+        return ['data' => ['test' => $read['test']] + $this->analysis($read['versions'], $params, $settings, ...$read['tested_scope'])];
     }
 
     /**
      * A redirector rule's destinations and each one's clicks in the window,
-     * with the WHERE that selects the rule's clicks (for span()).
+     * with the scope of its tested destinations' clicks (for span()).
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, scope: array{0: list<string>, 1: list<int|string>, 2: string}, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}}
      */
     public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params): array
     {
@@ -257,7 +256,6 @@ final class SplitTestsController
                 'metric' => 'conversions',
             ],
             'versions' => $versions,
-            'scope' => [$where, $binds, $types],
             'tested_scope' => self::testedScope(
                 '202_dataengine de',
                 'de.rule_redirect_id',
@@ -335,9 +333,10 @@ final class SplitTestsController
      * @param array{confidence: float, mde: float} $settings
      * @param list<string> $where
      * @param list<int|string> $binds
+     * @param string $from the tables span() reads, joined for the WHERE
      * @return array<string, mixed>
      */
-    private function analysis(array $versions, array $params, array $settings, array $where, array $binds, string $types): array
+    private function analysis(array $versions, array $params, array $settings, array $where, array $binds, string $types, string $from): array
     {
         $tested = array_values(array_filter($versions, static fn (array $v): bool => $v['weight'] > 0));
         $control = $params['control'] ?? '';
@@ -360,7 +359,7 @@ final class SplitTestsController
             array_unshift($tested, ...array_splice($tested, $at, 1));
         }
 
-        [$first, $end, $recent] = $this->span($where, $binds, $types, $params);
+        [$first, $end, $recent] = $this->span($where, $binds, $types, $params, $from);
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days === null ? null : ($days >= 7 ? $recent / 7 : null);
 

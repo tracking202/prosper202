@@ -173,6 +173,9 @@ final class SplitTestResultsIntegrationTest extends TestCase
         $click($lp, $i['c4old'], null);
         $click($lp, $i['c4none'], null);
         $click($lp, null, null);
+        // Ten days earlier, a click outside the test: the test has not run
+        // ten days, so it moves neither its first click nor its days.
+        $click($lp + ['click_time' => self::$now - 86400 * 10], $i['c4none'], null);
         // Outside the window; another account's click on its page with the
         // same C4, and one naming this account's page id.
         $click($lp + ['click_time' => self::$now - 86400 * 400], $i['c4short'], null);
@@ -188,6 +191,7 @@ final class SplitTestResultsIntegrationTest extends TestCase
         $click($r + $lead(7), null, $through($i['dB']));
         $click($r + $lead(7), null, $through($i['dB']));
         $click($r, null, $through($i['dC']));
+        $click($r + ['click_time' => self::$now - 86400 * 10], null, $through($i['dC']));
         $click($r + ['click_bot' => 1, 'click_filtered' => 1], null, $through($i['dB']));
         $click(['user_id' => self::OTHER, 'rotator_id' => $i['rot']] + $lead(50), null, $through($i['dA']));
 
@@ -275,6 +279,21 @@ final class SplitTestResultsIntegrationTest extends TestCase
 
         $byId = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window(['control' => (string) $i['dB']]))['data'];
         self::assertSame('sti offer', $byId['analysis']['versions'][0]['name']);
+    }
+
+    public function testATestHasRunSinceItsFirstTestedClick(): void
+    {
+        $i = self::$ids;
+        $wide = ['time_from' => (string) (self::$now - 86400 * 20), 'time_to' => (string) (self::$now + 3600)];
+        $answers = [
+            'landing page' => $this->controller()->landingPage($i['lp'], $wide)['data'],
+            'rotator rule' => $this->controller()->rotatorRule($i['rot'], $i['rule'], $wide)['data'],
+        ];
+        foreach ($answers as $what => $data) {
+            self::assertSame(self::$now, $data['first_click_at'], "$what: an untested version's earlier click is not the test's first");
+            self::assertSame(1.0, $data['analysis']['plan']['days_run'], "$what: nor does it add to the days run");
+        }
+        self::assertSame(3, $answers['landing page']['clicks_outside_test'], 'the earlier click is still counted outside the test');
     }
 
     public function testAnotherAccountsRecordsAreNotFound(): void
