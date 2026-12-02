@@ -205,6 +205,10 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/late-sales: the recent days' sales still
+                    // to come by traffic source, from each source's measured
+                    // click-to-sale delay (`p202 report late-sales`).
+                    'report_late_sales' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

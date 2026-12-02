@@ -19,6 +19,8 @@ use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Report\LateSales\LagCurve;
+use Prosper202\Report\LateSales\LateSalesEstimate;
 use Prosper202\Report\LocalTime;
 use Prosper202\Spend\LedgerCost;
 use Prosper202\Rotator\RuleOrder;
@@ -248,6 +250,12 @@ class ReportsController
         'campaign', 'aff_network', 'ppc_network', 'ppc_account', 'landing_page', 'country',
     ];
 
+    /** What GET /reports/late-sales takes besides the filters. */
+    private const array LATE_SALES_PARAMS = ['days', 'horizon', 'history', 'fallback_curve'];
+
+    /** The recent days late-sales projects, at most; days × traffic sources stay under TIMESERIES_MAX_ROWS. */
+    public const int LATE_SALES_MAX_DAYS = 60;
+
     private const array DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     private const array METRIC_FIELDS = [
         'total_clicks',
@@ -306,8 +314,13 @@ class ReportsController
             'timeseries' => ['interval', 'group_by'],
             'daypart', 'weekpart' => ['sort', 'sort_dir'],
             'groups'     => self::GROUPS_PARAMS,
+            // Its window is its own (days, history): the filters only.
+            'late-sales' => [...ReportFilter::filterNames(), ...self::LATE_SALES_PARAMS],
             default      => throw new \InvalidArgumentException("No report named $report"),
         };
+        if ($report === 'late-sales') {
+            return $own;
+        }
 
         return [...ReportFilter::params(), ...$own];
     }
@@ -1014,6 +1027,189 @@ class ReportsController
             'truncated' => $truncated,
             'limit' => self::TIMESERIES_MAX_ROWS,
         ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * GET /reports/late-sales: the sales still to come for the last `days`
+     * days, by traffic source, so a recent day's cost per sale and ROI read
+     * as seen so far and as expected once its clicks have had `horizon`
+     * days to convert (Prosper202\Report\LateSales\LateSalesEstimate).
+     *
+     * The delay curve is measured on the clicks of the `history` days
+     * before the last `horizon` days (each old enough to have had the
+     * horizon): the time from the click to its first counted sale. A day's
+     * figures are timeseries()'s, so clicks, sales, income and cost are the
+     * reports' own, the spend ledger's cost included.
+     *
+     * @param array<string, mixed> $params
+     * @param ?int $now the moment the estimate is for; now by default
+     * @return array<string, mixed>
+     */
+    public function lateSales(array $params, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('late-sales'));
+        $days = QueryInt::param($params, 'days', 14, 1, self::LATE_SALES_MAX_DAYS, 'how many recent days, today included');
+        $horizon = QueryInt::param($params, 'horizon', 30, LagCurve::HOURLY_DAYS + 1, 120, 'the days a click has to convert to count as final');
+        $history = QueryInt::param($params, 'history', 90, 7, 365, 'the days of older clicks the delay curve is measured on');
+        $fallback = $params['fallback_curve'] ?? '';
+        if ($fallback === '') {
+            $fallback = 'days';
+        }
+        if (!is_string($fallback) || !isset(LagCurve::PRESETS[$fallback])) {
+            throw new ValidationException('Invalid fallback_curve', ['fallback_curve' => 'Valid values: '
+                . implode(', ', array_keys(LagCurve::PRESETS)) . ' (the delay assumed where too few sales were measured)']);
+        }
+        $filters = array_diff_key($params, array_flip(self::LATE_SALES_PARAMS));
+        $now ??= time();
+        $timezone = $this->accountTimezone();
+
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($timezone))->setTime(0, 0, 0);
+        $dates = [];
+        for ($i = $days - 1; $i >= 0; $i--) {
+            $dates[] = $today->modify("-$i days")->format('Y-m-d');
+        }
+        $from = $today->modify('-' . ($days - 1) . ' days')->getTimestamp();
+
+        $series = $this->timeseries([
+            'interval' => 'day',
+            'group_by' => 'ppc_network',
+            'time_from' => (string) $from,
+            'time_to' => (string) $now,
+        ] + $filters);
+        if ($series['truncated']) {
+            throw new ValidationException('Too many traffic sources', ['days' => 'Days × traffic sources is more than '
+                . self::TIMESERIES_MAX_ROWS . ': ask for fewer days, or filter by ppc_network_id']);
+        }
+
+        $sources = [];
+        $source = static function (?int $id, ?string $name) use (&$sources): string {
+            $key = $id === null ? 'none' : (string) $id;
+            $sources[$key] ??= ['id' => $id, 'name' => $name, 'days' => [], 'hours' => [], 'lags' => [], 'after_horizon' => 0];
+
+            return $key;
+        };
+        foreach ($series['data'] as $row) {
+            $key = $source($row['group_id'], $row['group_id'] === null ? null : (string) $row['group_name']);
+            $sources[$key]['days'][(string) $row['period']] = [
+                'clicks' => $row['total_clicks'],
+                'cost' => $row['total_cost'],
+                'income' => $row['total_income'],
+                'sales' => $row['total_leads'],
+            ];
+        }
+        foreach ($this->lateSalesHours($filters, $from, $now, $timezone) as $row) {
+            $sources[$source($row['id'], $row['name'])]['hours'][$row['day']][] = [$row['hour'] * 3600, $row['clicks']];
+        }
+        $cohortTo = $now - $horizon * 86400;
+        $cohortFrom = $cohortTo - $history * 86400;
+        foreach ($this->lateSalesLags($filters, $cohortFrom, $cohortTo, $horizon) as $row) {
+            $key = $source($row['id'], $row['name']);
+            if ($row['bucket'] < 0) {
+                $sources[$key]['after_horizon'] += $row['sales'];
+            } else {
+                $sources[$key]['lags'][$row['bucket']] = $row['sales'];
+            }
+        }
+
+        return [
+            'data' => LateSalesEstimate::build($dates, $sources, $now, $horizon, $fallback),
+            'as_of' => $now,
+            'window_days' => $days,
+            'horizon_days' => $horizon,
+            'history_days' => $history,
+            'history_window' => ['from' => $cohortFrom, 'to' => $cohortTo],
+            'fallback_curve' => $fallback,
+            'range' => ['low' => LateSalesEstimate::LOW, 'high' => LateSalesEstimate::HIGH],
+            'timezone' => $timezone,
+            'currency' => $series['currency'],
+            'other_currencies' => $series['other_currencies'],
+        ] + (isset($series['spend_ledger']) ? ['spend_ledger' => $series['spend_ledger']] : []);
+    }
+
+    /**
+     * The clicks of [$from, $to] by traffic source, account day and UTC
+     * hour: when in each day they came, which is how much of their sales
+     * can be in.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, day: string, hour: int, clicks: int}>
+     */
+    private function lateSalesHours(array $filters, int $from, int $to, string $timezone): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters, $timezone);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time <= ?';
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+        $local = LocalTime::datetimeSql('de.click_time', $timezone, $to);
+        $join = str_replace('INNER JOIN', 'LEFT JOIN', self::dimensionJoin('ppc_network'));
+
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                DATE_FORMAT($local, '%Y-%m-%d') AS day, FLOOR(de.click_time / 3600) AS hour, SUM(de.clicks) AS clicks
+            FROM 202_dataengine de
+            $join
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY source_id, source_name, day, hour');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales clicks query failed');
+
+        return array_map(static fn (array $r): array => [
+            'id' => $r['source_id'] === null ? null : (int) $r['source_id'],
+            'name' => $r['source_id'] === null ? null : (string) $r['source_name'],
+            'day' => (string) $r['day'],
+            'hour' => (int) $r['hour'],
+            'clicks' => (int) $r['clicks'],
+        ], $this->fetchAll($stmt, 'Late sales clicks query failed'));
+    }
+
+    /**
+     * The delay from click to first counted sale of the clicks of
+     * [$from, $to) that converted, by traffic source and LagCurve bucket;
+     * bucket -1 holds the sales later than the horizon. A click is one sale
+     * here as in every report (de.leads), and its delay is from its visit
+     * the reports count it at, never below 0.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, bucket: int, sales: int}>
+     */
+    private function lateSalesLags(array $filters, int $from, int $to, int $horizon): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time < ?';
+        $where[] = 'de.leads > 0';
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+        $join = str_replace('INNER JOIN', 'LEFT JOIN', self::dimensionJoin('ppc_network'));
+        $hourly = LagCurve::HOURLY_DAYS * 86400;
+        $dayBucket = LagCurve::HOURLY_DAYS * 24 - LagCurve::HOURLY_DAYS;
+        $final = $horizon * 86400;
+
+        $stmt = $this->prepare("SELECT t.source_id, t.source_name,
+                CASE WHEN t.lag >= $final THEN -1
+                    WHEN t.lag < $hourly THEN FLOOR(t.lag / 3600)
+                    ELSE $dayBucket + FLOOR(t.lag / 86400) END AS bucket,
+                COUNT(*) AS sales
+            FROM (
+                SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                    GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag
+                FROM 202_dataengine de
+                INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
+                    AND cl.reverses_conv_id IS NULL AND " . LedgerReportSql::countedPredicate('cl') . "
+                $join
+                WHERE " . implode(' AND ', $where) . '
+                GROUP BY de.click_id, de.click_time, ref.ppc_network_id, ref.ppc_network_name
+            ) t
+            GROUP BY t.source_id, t.source_name, bucket');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales delay query failed');
+
+        return array_map(static fn (array $r): array => [
+            'id' => $r['source_id'] === null ? null : (int) $r['source_id'],
+            'name' => $r['source_id'] === null ? null : (string) $r['source_name'],
+            'bucket' => (int) $r['bucket'],
+            'sales' => (int) $r['sales'],
+        ], $this->fetchAll($stmt, 'Late sales delay query failed'));
     }
 
     public function daypart(array $params): array

@@ -1,0 +1,112 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report\LateSales;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Report\LateSales\NegativeBinomial;
+use Prosper202\Report\LateSales\Projector;
+
+/**
+ * The projection is door 4's (the advent calendar's late sales estimator,
+ * 04a-late-engine.js): these answers are that engine's own, run on the same
+ * days with clicks as its spend column. Its one difference is a total too
+ * large for the negative binomial walk (p^r underflows), where door 4 widens
+ * the normal by a rough quantile and this takes the normal's own.
+ */
+final class ProjectorTest extends TestCase
+{
+    /** @return iterable<string, array{list<array{units: int, arrived: float, seen: int}>, float, float, array{0: int, 1: int}, list<array{0: int, 1: int}>}> */
+    public static function doorFour(): iterable
+    {
+        yield 'a finished day beside young ones' => [
+            [
+                ['units' => 40736, 'arrived' => 0.955, 'seen' => 1148],
+                ['units' => 0, 'arrived' => 0.6060000000000001, 'seen' => 0],
+                ['units' => 340, 'arrived' => 0.903, 'seen' => 4],
+                ['units' => 5, 'arrived' => 0.09, 'seen' => 0],
+            ],
+            54.79098251397393, 57.60670581449431, [45, 65], [[45, 64], [0, 0], [0, 2], [0, 1]],
+        ];
+        yield 'a week winding down' => [
+            [
+                ['units' => 1332, 'arrived' => 0.693, 'seen' => 2],
+                ['units' => 38383, 'arrived' => 0.872, 'seen' => 489],
+                ['units' => 46882, 'arrived' => 0.6120000000000001, 'seen' => 106],
+                ['units' => 18588, 'arrived' => 0.444, 'seen' => 20],
+                ['units' => 2, 'arrived' => 0.017, 'seen' => 0],
+            ],
+            169.0257014087701, 432.0206093149536, [143, 196], [[0, 4], [60, 83], [55, 82], [18, 38], [0, 0]],
+        ];
+        yield 'today barely started' => [
+            [
+                ['units' => 2, 'arrived' => 0.765, 'seen' => 0],
+                ['units' => 15800, 'arrived' => 0.7016666666666667, 'seen' => 208],
+                ['units' => 18206, 'arrived' => 0.078, 'seen' => 25],
+            ],
+            385.6992688391277, 3578.652580612317, [311, 464], [[0, 0], [74, 103], [225, 375]],
+        ];
+        yield 'a complete day in the middle' => [
+            [
+                ['units' => 27740, 'arrived' => 0.463, 'seen' => 40],
+                ['units' => 17487, 'arrived' => 1.0, 'seen' => 493],
+                ['units' => 42984, 'arrived' => 0.286, 'seen' => 30],
+            ],
+            129.8960848884996, 1247.2340441535596, [87, 177], [[36, 62], [0, 0], [60, 103]],
+        ];
+    }
+
+    /**
+     * @dataProvider doorFour
+     * @param list<array{units: int, arrived: float, seen: int}> $days
+     * @param array{0: int, 1: int} $range
+     * @param list<array{0: int, 1: int}> $dayRanges
+     */
+    public function testItAnswersAsDoorFourDoes(array $days, float $toCome, float $variance, array $range, array $dayRanges): void
+    {
+        $p = Projector::project($days, 0.1, 0.9);
+
+        self::assertEqualsWithDelta($toCome, $p['to_come'], 1e-9 * $toCome);
+        self::assertEqualsWithDelta($variance, $p['variance'], 1e-9 * $variance);
+        self::assertSame($range, NegativeBinomial::range($p['to_come'], $p['variance'], 0.1, 0.9));
+        self::assertSame($dayRanges, array_map(static fn (array $d): array => [$d['low'], $d['high']], $p['days']));
+    }
+
+    public function testNoSalesAtAllProjectsNothing(): void
+    {
+        $p = Projector::project([
+            ['units' => 500, 'arrived' => 0.9, 'seen' => 0],
+            ['units' => 800, 'arrived' => 0.1, 'seen' => 0],
+        ], 0.1, 0.9);
+
+        self::assertNull($p['rate']);
+        self::assertSame(0.0, $p['to_come']);
+        self::assertSame([0, 0], [$p['days'][1]['low'], $p['days'][1]['high']]);
+    }
+
+    public function testAYoungDayLeansOnThePooledRate(): void
+    {
+        // 2% of the clicks converted on the old days; today a tenth is in
+        // and nothing arrived yet. Its own count says 0 to come; the pooled
+        // rate, PRIOR_STRENGTH sales strong against today's 100 clicks'
+        // worth of nothing, says 3 / (3 / rate + 100) per click.
+        $p = Projector::project([
+            ['units' => 1000, 'arrived' => 1.0, 'seen' => 20],
+            ['units' => 1000, 'arrived' => 1.0, 'seen' => 20],
+            ['units' => 1000, 'arrived' => 0.1, 'seen' => 0],
+        ], 0.1, 0.9);
+        $rate = 40 / 2100;
+
+        self::assertEqualsWithDelta($rate, $p['rate'], 1e-12);
+        self::assertEqualsWithDelta(3 / (3 / $rate + 100) * 900, $p['days'][2]['to_come'], 1e-9);
+        self::assertSame(0.0, $p['days'][0]['to_come']);
+        self::assertSame([0, 0], [$p['days'][0]['low'], $p['days'][0]['high']]);
+    }
+
+    public function testNegativeCountsAreRefused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        Projector::project([['units' => -1, 'arrived' => 0.5, 'seen' => 0]], 0.1, 0.9);
+    }
+}
