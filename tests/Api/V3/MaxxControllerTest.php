@@ -111,6 +111,9 @@ final class MaxxControllerTest extends TestCase
         yield 'an update with nothing in it' => [fn (MaxxController $c) => $c->updateExperiment(self::EXP, ['expected_version' => 1], false), 'body'];
         yield 'a connect to an address that is not' => [fn (MaxxController $c) => $c->siteAction(self::SITE, 'connect', ['install_url' => 'javascript:alert(1)'], false), 'install_url'];
         yield 'a stats window Maxx does not keep' => [fn (MaxxController $c) => $c->stats(self::EXP, ['days' => '365']), 'days'];
+        yield 'a sources window Maxx does not keep' => [fn (MaxxController $c) => $c->sources(self::EXP, ['days' => '181']), 'days'];
+        yield 'a sources window that is not a number' => [fn (MaxxController $c) => $c->sources(self::EXP, ['days' => '7abc']), 'days'];
+        yield 'a sources filter Maxx has not' => [fn (MaxxController $c) => $c->sources(self::EXP, ['account' => '12']), 'account'];
     }
 
     /** @dataProvider refusedHere */
@@ -204,6 +207,17 @@ final class MaxxControllerTest extends TestCase
         } catch (UpstreamUnavailableException $e) {
             self::assertSame($reason, $e->getDetails()['reason']);
         }
+    }
+
+    public function testResultsBySourceAskMaxxForTheWindowAndAnswerItsData(): void
+    {
+        $data = ['days_requested' => 7, 'sources' => [['key' => '12', 'account' => 'FB - Acct A']]];
+        self::assertSame(['data' => $data], $this->controller(self::ok($data))->sources(self::EXP, ['days' => '7']));
+        self::assertSame(['data' => $data], $this->controller(self::ok($data))->sources(self::EXP, []));
+        self::assertSame([
+            ['GET', MaxxClient::PATH . '/experiments/' . self::EXP . '/sources?days=7', null],
+            ['GET', MaxxClient::PATH . '/experiments/' . self::EXP . '/sources?days=30', null],
+        ], $this->sent);
     }
 
     public function testAListMaxxLeftOutIsItsFaultNotAnEmptyList(): void

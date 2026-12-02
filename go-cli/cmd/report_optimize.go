@@ -268,6 +268,10 @@ func breakevenVerdict(leads, cost, margin float64) string {
 		}
 		return "NO-DATA"
 	}
+	if cost <= 0 {
+		// Sales on clicks with no recorded cost say nothing about the margin.
+		return "NO-COST"
+	}
 	if margin >= 0 {
 		return "PROFITABLE"
 	}
