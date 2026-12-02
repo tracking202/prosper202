@@ -340,6 +340,48 @@ Pacing is). Servers that serve it list `features.report_pacing` in
 `/capabilities` (1.9.81 and later). In the CLI: `p202 report pacing`; in the
 Claude connector: `report_pacing`; in the app: Overview › Pacing.
 
+## Media buyer skills
+
+`GET /reports/skills` lists the media buyer skills and `GET
+/reports/skills/{id}` answers one, written for the settings sent. A skill is
+a `SKILL.md` in the Agent Skills format that Claude Code and claude.ai read:
+instructions for an AI assistant to do one job with this install's report
+tools. The four are `ad-account-audit`, `weekly-performance-review`,
+`search-terms-cleanup` and `creative-fatigue-check`.
+
+| Parameter | Meaning |
+| --------- | ------- |
+| `business` | `leads` (default), `store`, `saas` or `app`. A store is judged by return on ad spend, the others by cost per conversion |
+| `target` | The cost per conversion to stay under, or a store's return on ad spend as a multiple (`2.5`). Above 0, at most 4 decimals; unset, the skill has the assistant ask |
+| `currency` | Three letters; default the account's currency |
+| `conversion` | What the account calls the conversion that counts (`booked call`); default lead, purchase, trial or install |
+| `late_days` | 0 to 90 (default 3): how long after the click a sale can arrive; the latest days are read as incomplete |
+| `week_start` | `mon` (default) or `sun` |
+
+```json
+{"data": {"id": "search-terms-cleanup", "folder": "search-terms-cleanup", "file": "search-terms-cleanup/SKILL.md",
+  "title": "Search terms cleanup", "summary": "…", "description": "…", "tools": ["report_breakdown", "report_losers"],
+  "asks": ["…"], "settings": {"business": "leads", "target": 40, "currency": "USD", "conversion": "lead", "late_days": 3, "week_start": "mon"},
+  "skill_md": "---\nname: search-terms-cleanup\ndescription: …\n---\n\n…"}}
+```
+
+Save `skill_md` as `<id>/SKILL.md` in a skills folder (`p202 skill install`
+does this), or zip that folder for claude.ai (My Account › AI Skills offers
+the ZIPs). A skill holds the settings and the currency, never a figure from
+the account's data: the assistant reads the figures itself through its own
+connection's access. So the routes ask only for the `reports` read scope,
+mask nothing, and no customer record reaches an assistant through them. A
+bad setting, or a key that is not one, is a `422` naming it; an id that
+names no skill is a `404` listing the skills.
+
+`POST /reports/skills/check` with `{"skill_md": "…", "folder": "my-skill"}`
+checks a `SKILL.md` someone wrote or changed and answers `{"data": {"ok":
+false, "problems": ["…"]}}`: the front matter's fields, the name's form and
+whether it matches `folder`, the description's length and the body's length.
+It stores nothing, so it is a read although it is a `POST`. Servers that
+serve these routes list `features.report_skills` in `/capabilities` (1.9.81
+and later).
+
 ## Metrics Returned
 
 All report endpoints return these aggregate metrics, as JSON numbers: the
