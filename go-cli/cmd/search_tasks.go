@@ -194,7 +194,7 @@ var searchTasks = []searchTask{
 		Phrases: []string{"weekparting", "weekday performance"}},
 	{Run: "p202 report groups", Pages: []string{"Overview › Group Overview"},
 		Phrases: []string{"nested report", "group by several dimensions"}},
-	{Run: "p202 report channel-mix --margin 40", Pages: []string{"Overview › Channel Mix"},
+	{Run: "p202 report channel-mix", Pages: []string{"Overview › Channel Mix"},
 		Phrases: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales",
 			"beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns"}},
 	{Run: "p202 dashboard",
@@ -277,8 +277,14 @@ var searchTasks = []searchTask{
 		Phrases: []string{"clickbank url", "jvzoo url", "instant notification url", "shopify webhook url"}},
 	{Run: "p202 system integrations record-held",
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
-	// The CLI's own setting: the docs call it the install's base URL.
-	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url"}},
+	// The CLI's own setting: the docs call it the install's base URL, and
+	// its summary the URL the API is reached at.
+	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url"}},
+	{Run: "p202 skill install", Pages: []string{"AI Skills"},
+		Phrases: []string{"media buyer skills", "install skills for claude", "claude code skills", "ad account audit skill",
+			"weekly performance review", "search terms cleanup", "creative fatigue check"}},
+	{Run: "p202 skill check",
+		Phrases: []string{"check a skill file", "validate skill.md"}},
 	{Run: "p202 user list", Pages: []string{"User Management"},
 		Phrases: []string{"team members"}},
 	{Run: "p202 attribution breakdown", Pages: []string{"Attribution"},

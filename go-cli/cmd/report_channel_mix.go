@@ -28,7 +28,7 @@ const channelMixMinWeeks, channelMixMaxWeeks = 20, 156
 
 var reportChannelMixCmd = &cobra.Command{
 	Use:   "channel-mix",
-	Short: "What each traffic source's spend adds to total sales beyond its own clicks' credit, and the budget move that pays",
+	Short: "What each traffic source's spend adds to sales, and the budget move that pays",
 	Long: "Fits a weekly channel-mix model to the account's own weeks: total sales each week against\n" +
 		"each traffic source's spend, with spend carrying over into later weeks and levelling off as it\n" +
 		"grows, plus a trend and (from a year of weeks) a yearly season. For each traffic source it gives\n" +
