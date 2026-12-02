@@ -197,7 +197,7 @@ template_top('AI agent limits');
 
 <div class="row g-4">
     <div class="col-lg-7">
-        <form class="p202-panel" method="post" action="">
+        <form class="p202-panel" method="post" action="<?php echo $e(get_absolute_url() . $self); ?>">
             <?php echo p202_account_token_field(); ?>
             <input type="hidden" name="action" value="save">
             <?php echo p202_account_shown_field('agent_limits', $shownOf($view)); ?>
@@ -278,7 +278,7 @@ template_top('AI agent limits');
             <div class="p202-panel__head"><h2 class="p202-panel__title">Kill switch</h2></div>
             <div class="p202-panel__body">
                 <p class="text-secondary">While it is on, keys the limits hold may only pause. It turns on by itself when the figures trip it, in enforce mode, and stays on until you reset it.</p>
-                <form method="post" action="">
+                <form method="post" action="<?php echo $e(get_absolute_url() . $self); ?>">
                     <?php echo p202_account_token_field(); ?>
                     <?php if ($view['killed']) { ?>
                     <input type="hidden" name="action" value="reset">
