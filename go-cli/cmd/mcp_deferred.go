@@ -212,6 +212,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_geo", Command: []string{"report", "geo"}, Title: "How sure each location's results are", Kind: mcpRead, Omit: append([]string{"export"}, rareFilters...),
 		Note:  "Each location's class (scale, keep, early, pull, exclude), bid_adjustment (0.25 = +25%), chance_beats_target and estimate range. exports holds the lists to paste, for the person to paste: nothing is changed on any platform. unplaced is the spend GeoIP could not place.",
 		Words: []string{"geo bid adjustments", "location bid adjustments", "which countries to scale", "country performance", "region performance", "city performance", "exclude countries", "geo targeting", "how sure", "location exclusions"}},
+	// Analyze › Bot Clicks: each click scored for bot likelihood, with exclusions and a review request to send.
+	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
+		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
+		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
 	// account's settings, holding none of its figures (reports/skills).
