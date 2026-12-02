@@ -4873,7 +4873,9 @@ paths:
         conversion at that amount instead of the recorded revenue.
         `target_cpa` judges by cost per conversion alone and takes neither.
         With no recorded revenue and neither `payout` nor `target_cpa`, the
-        answer is a 422 naming `target_cpa`.
+        answer is a 422 naming `target_cpa`. When the period's revenue was
+        recorded in more than one currency (`other_currencies`), it is a 422
+        naming `payout`: the recorded revenue cannot value a conversion.
 
 
         Each row carries `sure_over_target` (the chance, in whole percent up

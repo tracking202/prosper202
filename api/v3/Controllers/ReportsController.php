@@ -685,6 +685,7 @@ class ReportsController
         $this->execute($stmt, 'Waste totals query failed');
         $account = self::typedMetrics($this->fetchAll($stmt, 'Waste totals query failed')[0] ?? []);
 
+        $money = $this->money($params);
         $model = null;
         $rows = [];
         $truncated = false;
@@ -693,6 +694,16 @@ class ReportsController
         // No spend in the window: nothing can be wasted, and there is no
         // model to settle, so the answer lists nothing.
         if ((float) $account['total_cost'] > 0.0) {
+            // Revenue sets each row's target only when neither target_cpa
+            // nor payout is given, and recorded revenue in several
+            // currencies adds up to no amount in any of them.
+            if ($targetCpa === null && $payout === null && $money['other_currencies'] !== []) {
+                throw new ValidationException('The rows cannot be judged as asked', [
+                    'payout' => 'is needed: some of this period\'s revenue was recorded in another currency than '
+                        . $money['currency'] . ' (other_currencies), so the recorded revenue cannot value a conversion. '
+                        . 'Give payout (what a conversion is worth) or target_cpa (the most a conversion may cost)',
+                ]);
+            }
             try {
                 $model = WasteModel::settle(
                     $targetCpa,
@@ -700,7 +711,9 @@ class ReportsController
                     $payout,
                     (float) $account['total_cost'],
                     (float) $account['total_leads'],
-                    (float) $account['total_income']
+                    // Refunds can take the net below 0, as they can a row's
+                    // (WasteScorer::figure()): the clicks earned nothing.
+                    max(0.0, (float) $account['total_income'])
                 );
             } catch (WasteModelException $e) {
                 throw new ValidationException('The rows cannot be judged as asked', [$e->field => $e->reason]);
@@ -744,7 +757,7 @@ class ReportsController
             'offset' => $offset,
             'truncated' => $truncated,
             'rows_judged' => count($scored),
-        ] + $this->money($params) + $this->ledgerMeta($ledger);
+        ] + $money + $this->ledgerMeta($ledger);
     }
 
     /**

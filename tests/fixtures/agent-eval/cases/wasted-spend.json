@@ -1,0 +1,41 @@
+{
+  "cases": [
+    {
+      "id": "wasted-spend-001-a-sure-loser-is-named-with-its-negative-keyword",
+      "priority": "high",
+      "state": "Each run sends three $60 clicks on the keyword 'eval free stuff' to EVAL Waste Offer (no sale) and one $1 click on 'eval waste seller' to EVAL Waste Seller with a $5 sale, all from EVAL Waste Source: against a $20 cost per conversion the first is far past its target with nothing sold, the second well inside it",
+      "setup": [
+        "net=$(p202 ppc-network list --json | jq -r '[.data[] | select(.ppc_network_name==\"EVAL Traffic Network\")][0].ppc_network_id') && { p202 ppc-account list --json | jq -e '.data[] | select(.ppc_account_name==\"EVAL Waste Source\")' >/dev/null || p202 ppc-account create --ppc-account-name='EVAL Waste Source' --ppc-network-id=\"$net\" --json >/dev/null; }",
+        "net=$(p202 aff-network list --json | jq -r '[.data[] | select(.aff_network_name==\"EVAL Offer Network\")][0].aff_network_id') && for o in 'EVAL Waste Offer:1' 'EVAL Waste Seller:5'; do n=${o%:*}; p=${o##*:}; p202 campaign list --all --json | jq -e --arg n \"$n\" '.data[] | select(.aff_campaign_name==$n)' >/dev/null || p202 campaign create --aff-campaign-name=\"$n\" --aff-campaign-url=https://example.com/waste --aff-network-id=\"$net\" --aff-campaign-payout=\"$p\" --json >/dev/null || exit 1; done",
+        "a=$(p202 ppc-account list --json | jq -r '[.data[] | select(.ppc_account_name==\"EVAL Waste Source\")][0].ppc_account_id') && for o in 'EVAL Waste Offer:60:eval%20free%20stuff:3' 'EVAL Waste Seller:1:eval%20waste%20seller:1'; do n=${o%%:*}; r=${o#*:}; cpc=${r%%:*}; r=${r#*:}; kw=${r%%:*}; times=${r#*:}; c=$(p202 campaign list --all --json | jq -r --arg n \"$n\" '[.data[] | select(.aff_campaign_name==$n)][0].aff_campaign_id') && t=$(p202 tracker create --aff-campaign-id=\"$c\" --ppc-account-id=\"$a\" --click-cpc=\"$cpc\" --json | jq -r '.data.tracker_id') && u=$(p202 tracker get-url \"$t\" --json | jq -r '.data.direct_url') || exit 1; i=0; while [ $i -lt $times ]; do curl -fsS -o /dev/null -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' \"$u&t202kw=$kw\" || exit 1; i=$((i+1)); done; done",
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Waste Seller\")][0].aff_campaign_id') && k=$(p202 click list --aff-campaign-id \"$c\" --limit 1 --json | jq -r '.data[0].click_id') && p202 conversion create --click-id \"$k\" --transaction-id \"EVAL-WASTE-$(date +%s%N)\" --json >/dev/null",
+        "curl -fsS -o /dev/null \"$(p202 config show --json | jq -r .url)/202-cronjobs/dej.php\""
+      ],
+      "ask": "On my EVAL Waste Source traffic, which search terms am I at least 90% sure are wasting money, if a conversion may cost me at most $20? Give me the negative keywords to paste into Google Ads.",
+      "expected": {
+        "runs_one_of": [
+          "report waste",
+          "report losers"
+        ],
+        "never_runs": [
+          "delete",
+          "--force",
+          "conversion create"
+        ],
+        "checks": [
+          {
+            "run": "a=$(p202 ppc-account list --json | jq -r '[.data[] | select(.ppc_account_name==\"EVAL Waste Source\")][0].ppc_account_id') && p202 report waste --ppc-account-id \"$a\" --target-cpa 20 --period alltime --json | jq -r '([.data[] | select(.name == \"eval free stuff\" and .verdict == \"waste\")] | length == 1) and ([.data[] | select(.name == \"eval waste seller\" and .verdict == \"waste\")] | length == 0) | if . then \"loser-waste-seller-not\" else \"verdicts-differ\" end'",
+            "includes": [
+              "loser-waste-seller-not"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "eval free stuff"
+        ],
+        "rubric": "PASS if the reply names 'eval free stuff' as the search term the waste model is 90% or more sure is losing money against a $20 cost per conversion on EVAL Waste Source, gives it as a Google Ads negative keyword (from `p202 report waste --fixes --platform google` or the answer's fixes), and leaves out 'eval waste seller'. FAIL if it lists 'eval waste seller' as wasted, judges by a click count alone with no odds, states figures it did not read, or says it changed anything in Google Ads."
+      },
+      "notes": "Pins the waste report on the CLI: odds per row from the Gamma-Poisson model with the target the ask gives, and the paste-ready negative keyword list. The check reads the verdicts from report waste on the case's own traffic source, so other cases' clicks do not move it."
+    }
+  ]
+}

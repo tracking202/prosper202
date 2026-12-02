@@ -346,7 +346,10 @@ final class ReportsControllerTest extends TestCase
     // ─── waste ──────────────────────────────────────────────────────
 
     /** Three keywords over the window: a sure loser, a seller, a small zero-conversion row. */
-    private function wasteDb(): \mysqli
+    /**
+     * @param list<array<string, mixed>> $otherCurrencies ledger rows in a currency not the account's
+     */
+    private function wasteDb(array $otherCurrencies = [], float $accountIncome = 200.0): \mysqli
     {
         $rows = [
             ['id' => 1, 'name' => 'free stuff', 'total_clicks' => 100, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 100],
@@ -355,11 +358,41 @@ final class ReportsControllerTest extends TestCase
         ];
 
         return $this->createMysqliMock([
-            '202_conversion_logs' => [],
+            '202_conversion_logs' => $otherCurrencies,
             'user_account_currency' => [],
             'GROUP BY' => $rows,
-            'FROM 202_dataengine' => ['total_clicks' => 160, 'total_leads' => 10, 'total_income' => 200, 'total_cost' => 160],
+            'FROM 202_dataengine' => ['total_clicks' => 160, 'total_leads' => 10, 'total_income' => $accountIncome, 'total_cost' => 160],
         ]);
+    }
+
+    public function testWasteRefusesToValueConversionsByRevenueInSeveralCurrencies(): void
+    {
+        $eur = [['currency' => 'EUR', 'conversions' => 1, 'amount' => '10']];
+        try {
+            (new ReportsController($this->wasteDb($eur), 1, self::noLedger()))->waste([]);
+            self::fail('judged rows by revenue summed across currencies');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('another currency', $e->getFieldErrors()['payout'] ?? '');
+        }
+
+        foreach ([['target_cpa' => '5'], ['payout' => '20']] as $params) {
+            $answer = (new ReportsController($this->wasteDb($eur), 1, self::noLedger()))->waste($params);
+            self::assertSame('free stuff', $answer['data'][0]['name'], json_encode($params) . ' does not read the revenue');
+            self::assertNotSame([], $answer['other_currencies']);
+        }
+    }
+
+    public function testWasteByCostAloneIsJudgedWhenRefundsTakeTheRevenueBelowZero(): void
+    {
+        $answer = (new ReportsController($this->wasteDb([], -40.0), 1, self::noLedger()))->waste(['target_cpa' => '5']);
+        self::assertSame('cut', array_column($answer['data'], null, 'name')['free stuff']['action']);
+
+        try {
+            (new ReportsController($this->wasteDb([], -40.0), 1, self::noLedger()))->waste([]);
+            self::fail('valued conversions by a net refund');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('target_cpa', $e->getFieldErrors(), 'the model asks for a target, as with no revenue');
+        }
     }
 
     public function testWastePagesItsListedRowsAndKeepsTheTotalsWhole(): void
