@@ -4871,9 +4871,14 @@ paths:
         10 likely to beat the account's average, by at most `max_increase`
         percent; an hour is switched off (`off`) at 90% sure and twice as bad
         as the target; each day keeps at most six running blocks, the most
-        Google Ads takes. `schedule` gives those blocks and `paste` the text
-        for Google Ads, Microsoft Advertising, and the hours to run on Meta
-        and TikTok. Nothing is changed on any platform. A window the model
+        Google Ads takes. An hour with no exposure in the window (no cost
+        for cpa and roas, no click-throughs for conv_rate, no clicks for
+        epc) is not judged: verdict `no_traffic` or, with clicks,
+        `not_judged`, no chances and no bid; its conversions feed no other
+        hour's estimate, and the schedule marks it `not_judged` and leaves it
+        out of every paste. `schedule` gives those blocks and `paste` the
+        text for Google Ads, Microsoft Advertising, and the hours to run on
+        Meta and TikTok. Nothing is changed on any platform. A window the model
         cannot judge (no cost for a cost metric, no conversions, no revenue
         for a value metric) answers every cell's figures with the verdict
         fields null, `fitted: false` and `not_fitted_reason`. Needs
@@ -5007,18 +5012,21 @@ paths:
                           nullable: true
                           minimum: 1
                           maximum: 99
-                          description: Percent chance the hour's true figure misses the target
+                          description: Percent chance the hour's true figure misses the target; null for an hour not judged
                         chance_better:
                           type: integer
                           nullable: true
                           minimum: 1
                           maximum: 99
-                          description: Percent chance it beats the account's average
+                          description: Percent chance it beats the account's average; null for an hour not judged
                         verdict:
                           type: string
                           nullable: true
-                          enum: [losing, winning, unsure, no_traffic, null]
-                          description: losing at chance_worse 80 or more, winning at 20 or less
+                          enum: [losing, winning, unsure, no_traffic, not_judged, null]
+                          description: >-
+                            losing at chance_worse 80 or more, winning at 20 or less; no_traffic
+                            for an hour with no clicks, not_judged for one with clicks but no
+                            exposure (no cost for cpa and roas)
                         lost:
                           type: number
                           nullable: true
@@ -5026,7 +5034,7 @@ paths:
                         bid_adjust:
                           type: integer
                           nullable: true
-                          description: The bid adjustment in percent, the hour's block's; null when the hour is off
+                          description: The bid adjustment in percent, the hour's block's; null when the hour is off or not judged
                         "off":
                           type: boolean
                           nullable: true
@@ -5078,6 +5086,9 @@ paths:
                         description: Hours with fewer than 3 conversions
                       hours_off:
                         type: integer
+                      hours_not_judged:
+                        type: integer
+                        description: Hours with no exposure, left out of the schedule and every paste
                       exposure_off:
                         type: number
                   prior_strength:
@@ -5114,6 +5125,9 @@ paths:
                                 description: Exclusive; 24 is midnight
                               "off":
                                 type: boolean
+                              not_judged:
+                                type: boolean
+                                description: Hours with no exposure in the window; not run in any paste
                               bid_adjust:
                                 type: integer
                                 nullable: true

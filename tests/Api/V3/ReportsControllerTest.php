@@ -942,7 +942,7 @@ final class ReportsControllerTest extends TestCase
         self::assertSame(42, $result['summary']['hours_off']);
         self::assertSame(42, $result['summary']['losing_hours']);
         self::assertCount(7, $result['schedule']);
-        self::assertSame(['from_hour' => 0, 'to_hour' => 6, 'off' => true, 'bid_adjust' => null], $result['schedule'][0]['blocks'][0]);
+        self::assertSame(['from_hour' => 0, 'to_hour' => 6, 'off' => true, 'not_judged' => false, 'bid_adjust' => null], $result['schedule'][0]['blocks'][0]);
         self::assertStringStartsWith("Day\tFrom\tTo\tBid adjustment\nMonday\t6:00 AM\t", $result['paste']['google_ads']);
         self::assertStringContainsString("Sunday: 6:00 AM to 12:00 AM", $result['paste']['meta_tiktok']);
         self::assertSame(50, $result['max_increase']);
@@ -968,6 +968,39 @@ final class ReportsControllerTest extends TestCase
         self::assertSame('Every day', $result['schedule'][0]['day_name']);
         // off 0-6, then 6-18 as bid, 18-22 raised, 22-24 as bid
         self::assertSame(1 + 7 * 3, count(explode("\n", $result['paste']['google_ads'])), 'three running blocks written for each of the seven days');
+    }
+
+    /**
+     * Nights with free clicks and sales but no cost, and hours with no
+     * clicks at all: neither is judged, neither gets a bid, and the schedule
+     * and every paste leave them out.
+     */
+    public function testHourByDayLeavesHoursWithNoCostUnjudged(): void
+    {
+        $cells = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                if ($h < 3) {
+                    $cells[] = [$d, $h, 50, 3, 0.0, 90.0];
+                } elseif ($h >= 6) {
+                    $cells[] = [$d, $h, 200, $h >= 18 && $h <= 21 ? 10 : 5, 100.0, 150.0];
+                }
+            }
+        }
+        $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells)]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['metric' => 'cpa']);
+        self::assertTrue($result['fitted']);
+        $free = $result['data'][1];
+        self::assertSame(['not_judged', null, null, null, false, 3], [$free['verdict'], $free['chance_worse'], $free['chance_better'], $free['bid_adjust'], $free['off'], $free['total_leads']]);
+        $empty = $result['data'][4];
+        self::assertSame(['no_traffic', null, null, false], [$empty['verdict'], $empty['chance_worse'], $empty['bid_adjust'], $empty['off']]);
+        self::assertSame(['from_hour' => 0, 'to_hour' => 6, 'off' => false, 'not_judged' => true, 'bid_adjust' => null], $result['schedule'][0]['blocks'][0]);
+        self::assertSame(42, $result['summary']['hours_not_judged']);
+        self::assertSame(0, $result['summary']['hours_off']);
+        self::assertStringStartsWith("Day\tFrom\tTo\tBid adjustment\nMonday\t6:00 AM\t", $result['paste']['google_ads']);
+        self::assertDoesNotMatchRegularExpression('/^\w+\t12:00 AM\t/m', $result['paste']['google_ads'], 'no block starts at midnight');
+        self::assertStringContainsString("Monday: 6:00 AM to 12:00 AM", $result['paste']['meta_tiktok']);
+        self::assertStringNotContainsString('all day', $result['paste']['meta_tiktok']);
     }
 
     public function testHourByDaySaysWhyItCannotJudge(): void

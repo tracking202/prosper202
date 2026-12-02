@@ -31,19 +31,24 @@ const hourByDayMaxIncrease = 900
 
 var reportHourByDayCmd = &cobra.Command{
 	Use:   "hour-by-day",
-	Short: "Each hour of each weekday judged against a target: the odds, a bid adjustment, hours to switch off, schedules to paste",
+	Short: "Bids and ad schedules for each hour of each weekday, judged against a target",
 	Long: "Judges every hour of every weekday (7 x 24, in the account's timezone, a sale counted in the hour of its click)\n" +
 		"on this install's own conversions and revenue: its estimated figure, how likely it is to miss the target\n" +
-		"(chance_worse) or beat it (chance_better), a verdict (losing at 80% or more, winning, unsure, no_traffic), a bid\n" +
+		"(chance_worse) or beat it (chance_better), a verdict (losing at 80% or more, winning, unsure), a bid\n" +
 		"adjustment in percent, and whether to switch the hour off. A thin hour leans on its hour and day pattern until\n" +
 		"its own traffic says otherwise, so a quiet hour is not cut on noise. Bids go up only where an hour is 8 in 10\n" +
 		"likely to beat the average, by at most --max-increase percent; an hour is switched off at 90% sure and twice as\n" +
-		"bad as the target; each day keeps at most six running blocks, the most Google Ads takes.\n\n" +
+		"bad as the target; each day keeps at most six running blocks, the most Google Ads takes, and an hour takes its\n" +
+		"block's adjustment.\n\n" +
+		"An hour with no exposure (no cost for cpa and roas, no click-throughs for conv_rate) is not judged: verdict\n" +
+		"no_traffic, or not_judged when it had clicks, no bid, and its sales count toward no other hour. The schedule\n" +
+		"leaves it out of every paste, so pasting never turns on an hour nothing was spent in.\n\n" +
 		"--metric picks what is judged: cpa (cost per conversion; the default when there is cost), roas, conv_rate\n" +
 		"(conversions per click-through, in percent; the default without cost) or epc. The target is the account's\n" +
 		"average unless --target is given, in the metric's unit, so --target needs --metric. --same-every-day reads the\n" +
 		"hours across the week together, for a thin account.\n\n" +
-		"The table is the bid adjustment per day and hour (off for an hour to switch off, blank for no change), and a note\n" +
+		"The table is the bid adjustment per day and hour (off for an hour to switch off, blank for no change, - for an\n" +
+		"hour not judged), and a note\n" +
 		"sums it up; --wide or --fields lists the 168 hours with every figure. --paste prints the schedule to paste into\n" +
 		"Google Ads, Microsoft Advertising, or Meta and TikTok (the hours to run). Nothing is changed on any platform.",
 	Example: "  p202 report hour-by-day --period last30\n" +
@@ -85,6 +90,11 @@ var reportHourByDayCmd = &cobra.Command{
 			reason := "nothing to judge"
 			if answer.NotFittedReason != nil {
 				reason = *answer.NotFittedReason
+			}
+			if paste != "" {
+				// A script writing --paste to a file must not get a sentence as its schedule.
+				return validationError("no schedule to paste for this window: %s", strings.TrimRight(reason, ".")).
+					WithHint("Widen the window (--period last90) or change --metric; run without --paste to see the report.")
 			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Nothing to judge in this window: %s.\n", strings.TrimRight(reason, "."))
 			return err
@@ -167,6 +177,7 @@ type hourByDayAnswer struct {
 		TotalLeads json.Number  `json:"total_leads"`
 	} `json:"data"`
 	Metric          string       `json:"metric"`
+	Currency        string       `json:"currency"`
 	Exposure        string       `json:"exposure"`
 	SameEveryDay    bool         `json:"same_every_day"`
 	MaxIncrease     int          `json:"max_increase"`
@@ -182,6 +193,7 @@ type hourByDayAnswer struct {
 		WinningHours   int          `json:"winning_hours"`
 		ThinHours      int          `json:"thin_hours"`
 		HoursOff       int          `json:"hours_off"`
+		HoursNotJudged int          `json:"hours_not_judged"`
 		ExposureOff    json.Number  `json:"exposure_off"`
 	} `json:"summary"`
 	Paste    map[string]string `json:"paste"`
@@ -227,7 +239,10 @@ func hourByDayCell(off *bool, adj *json.Number) string {
 	if off != nil && *off {
 		return "off"
 	}
-	if adj == nil || adj.String() == "0" {
+	if adj == nil {
+		return "-"
+	}
+	if adj.String() == "0" {
 		return ""
 	}
 	if strings.HasPrefix(adj.String(), "-") {
@@ -236,8 +251,16 @@ func hourByDayCell(off *bool, adj *json.Number) string {
 	return "+" + adj.String()
 }
 
+// hourByDayMoney is an amount in the account's currency: $12.50 for USD, 12.50 EUR for another.
+func hourByDayMoney(currency string, f float64) string {
+	if currency == "" || currency == "USD" {
+		return "$" + reasonDollars(f)
+	}
+	return reasonDollars(f) + " " + currency
+}
+
 // hourByDayFigure is a figure in the metric's unit, as the note shows it.
-func hourByDayFigure(n *json.Number, metric string) string {
+func hourByDayFigure(n *json.Number, metric, currency string) string {
 	if n == nil {
 		return "?"
 	}
@@ -247,7 +270,7 @@ func hourByDayFigure(n *json.Number, metric string) string {
 	}
 	switch metric {
 	case "cpa", "epc":
-		return "$" + reasonDollars(f)
+		return hourByDayMoney(currency, f)
 	case "roas":
 		return strconv.FormatFloat(f, 'f', 2, 64) + "x"
 	default:
@@ -266,30 +289,34 @@ func hourByDayNote(a hourByDayAnswer) string {
 		target = "the target"
 	}
 	note := fmt.Sprintf("Judged on %s against %s, %s (average %s), in %s.", a.Metric, target,
-		hourByDayFigure(a.Target, a.Metric), hourByDayFigure(a.Average, a.Metric), a.Timezone)
+		hourByDayFigure(a.Target, a.Metric, a.Currency), hourByDayFigure(a.Average, a.Metric, a.Currency), a.Timezone)
 	note += fmt.Sprintf(" %d hour(s) 80%% sure or more to miss it", s.LosingHours)
 	if a.Exposure == "cost" {
-		note += fmt.Sprintf(" ($%s spent", reasonDollarsOf(s.LosingExposure))
+		note += fmt.Sprintf(" (%s spent", a.moneyOf(s.LosingExposure))
 		if s.Lost != nil {
-			note += fmt.Sprintf(", $%s over target", reasonDollarsOf(*s.Lost))
+			note += fmt.Sprintf(", %s over target", a.moneyOf(*s.Lost))
 		}
 		note += ")"
 	}
 	note += fmt.Sprintf("; %d to switch off", s.HoursOff)
 	if a.Exposure == "cost" {
-		note += fmt.Sprintf(" ($%s spent in them)", reasonDollarsOf(s.ExposureOff))
+		note += fmt.Sprintf(" (%s spent in them)", a.moneyOf(s.ExposureOff))
 	}
 	note += fmt.Sprintf("; %d beating it; %d thin.", s.WinningHours, s.ThinHours)
+	if s.HoursNotJudged > 0 {
+		note += fmt.Sprintf(" %d hour(s) with no %s are not judged and are left out of the schedule.", s.HoursNotJudged,
+			strings.ReplaceAll(a.Exposure, "_", "-"))
+	}
 	note += " Schedules to paste: add --paste google, microsoft or meta."
 	return note
 }
 
-func reasonDollarsOf(n json.Number) string {
+func (a hourByDayAnswer) moneyOf(n json.Number) string {
 	f, err := n.Float64()
 	if err != nil {
 		return n.String()
 	}
-	return reasonDollars(f)
+	return hourByDayMoney(a.Currency, f)
 }
 
 // printHourByDayPaste prints one platform's schedule as the text to paste.

@@ -15,7 +15,9 @@ use Prosper202\Report\Daypart\HourByDaySchedule;
  * into each platform, on grids with a real hour and day pattern, thin ones,
  * a grid with no revenue in places, and one row for every day. conv_rate
  * and epc are the engine's cpa and roas with clicks as the exposure, so
- * they are held to it too.
+ * they are held to it too. Every case has exposure in every hour: an hour
+ * with none is the port's own rule (not judged; HourByDayModelTest), which
+ * the engine, written for ad platform exports, never meets.
  */
 final class HourByDayModelParityTest extends TestCase
 {
@@ -115,6 +117,7 @@ final class HourByDayModelParityTest extends TestCase
             self::assertArrayNotHasKey('error', $want, $name);
             $fit = HourByDayModel::fit($rows, $metric, $target, $cap);
             self::assertTrue($fit['fitted'], $name);
+            self::assertSame(0, $fit['hours_not_judged'], "$name: every hour has exposure, as the engine's cells do");
 
             self::close($want['aC'], $fit['prior_strength']['cells'], "$name: cell prior");
             self::close($want['aH'], $fit['prior_strength']['hours'], "$name: hour prior");

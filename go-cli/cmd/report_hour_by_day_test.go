@@ -234,3 +234,55 @@ func TestReportHourByDayOnAServerWithoutIt(t *testing.T) {
 		t.Errorf("a server with the report keeps its own 404: %v / %q", err, hintFor(err))
 	}
 }
+
+// --paste on a window with nothing to judge fails, with stdout empty, so a
+// script writing the schedule to a file never gets a sentence instead.
+func TestReportHourByDayPasteFailsWhenItCannotJudge(t *testing.T) {
+	var cells []string
+	for h := 0; h < 24; h++ {
+		cells = append(cells, fmt.Sprintf(`{"day_of_week":null,"day_name":"Every day","hour_of_day":%d,"verdict":null,"bid_adjust":null,"off":null}`, h))
+	}
+	body := `{"data":[` + strings.Join(cells, ",") + `],"metric":"cpa","fitted":false,"not_fitted_reason":"no conversions in this window",` +
+		`"summary":null,"paste":null,"target":null,"average":null}`
+	hourByDayServer(t, true, hourByDayAnswers(200, body))
+	stdout, _, err := executeCommand("report", "hour-by-day", "--paste", "google")
+	if err == nil || stdout != "" {
+		t.Fatalf("--paste on an unjudged window: err %v, stdout %q", err, stdout)
+	}
+	if code := exitCodeForError(err); code != ExitValidation {
+		t.Errorf("exit code %d, want %d", code, ExitValidation)
+	}
+	if !strings.Contains(err.Error(), "no conversions in this window") || !strings.Contains(hintFor(err), "--period") {
+		t.Errorf("error %q, hint %q", err, hintFor(err))
+	}
+}
+
+// An hour not judged (no cost) reads "-" in the grid, the note counts it,
+// and money is in the account's currency.
+func TestReportHourByDayMarksHoursNotJudged(t *testing.T) {
+	body := strings.Replace(hourByDayBody(), `"hour_of_day":2,"total_cost":100,"total_leads":2,"chance_worse":50,"verdict":"losing","bid_adjust":null,"off":true`,
+		`"hour_of_day":2,"total_cost":0,"total_leads":2,"chance_worse":null,"verdict":"not_judged","bid_adjust":null,"off":false`, 1)
+	body = strings.Replace(body, `"hours_off":6,`, `"hours_off":5,"hours_not_judged":1,`, 1)
+	body = strings.Replace(body, `"currency":"USD"`, `"currency":"EUR"`, 1)
+	if !strings.Contains(body, `"verdict":"not_judged"`) || !strings.Contains(body, `"hours_not_judged":1`) || !strings.Contains(body, `"EUR"`) {
+		t.Fatal("the planted body did not change")
+	}
+	hourByDayServer(t, true, hourByDayAnswers(200, body))
+	stdout, stderr, err := executeCommand("report", "hour-by-day", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	lines := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
+	row := strings.Fields(lines[len(lines)-1])
+	if len(row) < 6 || row[2] != "off" || row[3] != "off" || row[4] != "-" || row[5] != "off" {
+		t.Errorf("hour 2 reads -, the hours around it off: %q", row)
+	}
+	for _, want := range []string{"20.50 EUR (average 20.50 EUR)", "600.00 EUR spent", "1 hour(s) with no cost are not judged and are left out of the schedule."} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr)
+		}
+	}
+	if strings.Contains(stderr, "$") {
+		t.Errorf("a EUR account's note shows $:\n%s", stderr)
+	}
+}

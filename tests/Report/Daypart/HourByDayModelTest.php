@@ -66,7 +66,7 @@ final class HourByDayModelTest extends TestCase
         self::assertEqualsWithDelta(20.0, $fit['average'], 1e-9);
         self::assertSame(0, $fit['hours_off']);
         foreach ($fit['schedule'] as $blocks) {
-            self::assertSame([['from' => 0, 'to' => 24, 'off' => false, 'adj' => 0.0, 'x' => 2400.0]], $blocks);
+            self::assertSame([['from' => 0, 'to' => 24, 'off' => false, 'idle' => false, 'adj' => 0.0, 'x' => 2400.0]], $blocks);
         }
         self::assertSame(0, $fit['losing_cells']);
     }
@@ -130,6 +130,86 @@ final class HourByDayModelTest extends TestCase
                 }
             }
         }
+    }
+
+    /**
+     * A campaign paid for 7am to 11pm beside free traffic around the clock:
+     * the nights had sales and no spend. They are not judged, get no bid,
+     * stay out of the schedule and every paste, and their free sales move
+     * no paid hour's figure.
+     */
+    public function testHoursWithNoSpendAreNotJudgedNorScheduled(): void
+    {
+        $paid = static fn (int $d, int $h): array => $h >= 7 && $h < 23
+            ? [30, ($h * 7 + $d * 3) % 5 === 0 ? 2 : 1]
+            : [0, 0];
+        $withFree = static fn (int $d, int $h): array => $h >= 7 && $h < 23 ? $paid($d, $h) : [0, $h % 3 === 0 ? 2 : 1];
+        $fit = HourByDayModel::fit(self::grid($withFree), HourByDayMetric::Cpa, null);
+        self::assertTrue($fit['fitted']);
+        foreach ($fit['grid'] as $d => $row) {
+            foreach ($row as $h => $cell) {
+                if ($h >= 7 && $h < 23) {
+                    self::assertFalse($cell['idle'], "day $d hour $h is judged");
+                    continue;
+                }
+                self::assertTrue($cell['idle'], "day $d hour $h had no spend");
+                self::assertNull($cell['adj'], "day $d hour $h gets no bid");
+                self::assertFalse($cell['off'], "day $d hour $h is not switched off on no evidence");
+                self::assertNull($cell['lost']);
+            }
+        }
+        foreach ($fit['schedule'] as $d => $blocks) {
+            $idle = array_values(array_filter($blocks, static fn (array $b): bool => $b['idle']));
+            self::assertSame([[0, 7], [23, 24]], array_map(static fn (array $b): array => [$b['from'], $b['to']], $idle), "day $d leaves its nights out");
+        }
+        self::assertSame(56, $fit['hours_not_judged']);
+        self::assertSame(0, $fit['hours_off']);
+        $google = HourByDaySchedule::googleAds($fit['schedule']);
+                self::assertDoesNotMatchRegularExpression('/\t(12|[1-6]):00 AM\t/', $google, 'no night hour is pasted');
+        self::assertDoesNotMatchRegularExpression('/^\w+\t[0-6]\t/m', HourByDaySchedule::microsoftAds($fit['schedule']), 'no block starts in the night');
+        foreach (explode("\n", HourByDaySchedule::onHours($fit['schedule'])) as $line) {
+            self::assertStringEndsWith(': 7:00 AM to 11:00 PM', $line);
+        }
+
+        // The free sales feed nothing: the paid hours read as without them.
+        $paidOnly = HourByDayModel::fit(self::grid($paid), HourByDayMetric::Cpa, null);
+        self::assertSame($paidOnly['average'], $fit['average']);
+        self::assertSame($paidOnly['prior_strength'], $fit['prior_strength']);
+        foreach ($fit['grid'] as $d => $row) {
+            for ($h = 7; $h < 23; $h++) {
+                self::assertSame($paidOnly['grid'][$d][$h]['est'], $row[$h]['est'], "day $d hour $h");
+                self::assertSame($paidOnly['grid'][$d][$h]['adj'], $row[$h]['adj'], "day $d hour $h");
+            }
+        }
+    }
+
+    public function testSalesOnlyInHoursWithNoSpendCannotBeJudged(): void
+    {
+        $fit = HourByDayModel::fit(self::grid(fn (int $d, int $h) => $h < 12 ? [10, 0] : [0, 3]), HourByDayMetric::Cpa, null);
+        self::assertFalse($fit['fitted']);
+        self::assertStringContainsString('hour with no cost', $fit['reason']);
+    }
+
+    /**
+     * Spend every other hour and its bids alternating would be more than
+     * six running blocks a day with no two of them side by side: the
+     * shortest stretch with no spend is run with the blocks either side,
+     * and no more of them than it takes.
+     */
+    public function testHoursNotJudgedJoinABlockOnlyToKeepSixBlocks(): void
+    {
+        $row = [];
+        for ($h = 0; $h < 24; $h++) {
+            $idle = $h % 2 === 1 || $h >= 20;
+            $row[] = ['h' => $h, 'x' => $idle ? 0.0 : 100.0, 'idle' => $idle, 'off' => false, 'adj' => $idle ? null : ($h % 4 === 0 ? 0.2 : -0.2)];
+        }
+        $blocks = HourByDayModel::blocks($row, HourByDayModel::MAX_BLOCKS);
+        $running = array_values(array_filter($blocks, static fn (array $b): bool => !$b['off'] && !$b['idle']));
+        self::assertCount(6, $running);
+        $idleHours = array_sum(array_map(static fn (array $b): int => $b['idle'] ? $b['to'] - $b['from'] : 0, $blocks));
+        self::assertSame(5 + 5, $idleHours, 'four of the nine one-hour gaps are run, five are left out, and so is 19-24');
+        self::assertSame(['from' => 19, 'to' => 24], ['from' => $blocks[count($blocks) - 1]['from'], 'to' => $blocks[count($blocks) - 1]['to']]);
+        self::assertTrue($blocks[count($blocks) - 1]['idle']);
     }
 
     public function testConversionRateIsReadOnClicksInPercent(): void

@@ -95,7 +95,7 @@ final class HourByDayAnswer
                     'day_of_week' => $every ? null : $d,
                     'day_name' => $every ? 'Every day' : self::SHORT_DAYS[$d],
                     'hour_of_day' => $h,
-                ] + $cell + ($fitted ? self::verdict($fit['grid'][$d][$h], $metric) : self::noVerdict());
+                ] + $cell + ($fitted ? self::verdict($fit['grid'][$d][$h], (float) $cell['total_clicks']) : self::noVerdict());
             }
         }
 
@@ -111,7 +111,8 @@ final class HourByDayAnswer
                         'from_hour' => $b['from'],
                         'to_hour' => $b['to'],
                         'off' => $b['off'],
-                        'bid_adjust' => $b['off'] ? null : (int) HourByDayModel::jsRound((float) $b['adj'] * 100),
+                        'not_judged' => $b['idle'],
+                        'bid_adjust' => self::bid($b['adj']),
                     ], $blocks),
                 ];
             }
@@ -141,6 +142,7 @@ final class HourByDayAnswer
                 'winning_hours' => $fit['winning_cells'],
                 'thin_hours' => $fit['thin_cells'],
                 'hours_off' => $fit['hours_off'],
+                'hours_not_judged' => $fit['hours_not_judged'],
                 'exposure_off' => self::figure($fit['exposure_off']),
             ] : null,
             'prior_strength' => $fitted ? array_map([self::class, 'figure'], $fit['prior_strength']) : null,
@@ -149,11 +151,18 @@ final class HourByDayAnswer
         ];
     }
 
-    /** @return array<string, mixed> */
-    private static function verdict(array $g, HourByDayMetric $metric): array
+    /**
+     * An hour with no exposure is not judged: no_traffic when it had no
+     * clicks either, not_judged when it had clicks but no cost (or no click
+     * throughs), and no odds either way.
+     *
+     * @param array<string, mixed> $g
+     * @return array<string, mixed>
+     */
+    private static function verdict(array $g, float $clicks): array
     {
         $verdict = match (true) {
-            !($g['x'] > 0) => 'no_traffic',
+            $g['idle'] => $clicks > 0 ? 'not_judged' : 'no_traffic',
             $g['p_lose'] >= 0.8 => 'losing',
             $g['p_lose'] <= 0.2 => 'winning',
             default => 'unsure',
@@ -164,13 +173,19 @@ final class HourByDayAnswer
             'estimate' => self::figure($g['est']),
             'estimate_low' => self::figure($g['est_lo']),
             'estimate_high' => self::figure($g['est_hi']),
-            'chance_worse' => self::chance($g['p_lose']),
-            'chance_better' => self::chance($g['p_win']),
+            'chance_worse' => $g['idle'] ? null : self::chance($g['p_lose']),
+            'chance_better' => $g['idle'] ? null : self::chance($g['p_win']),
             'verdict' => $verdict,
             'lost' => $g['lost'] === null ? null : self::figure($g['lost']),
-            'bid_adjust' => $g['off'] ? null : (int) HourByDayModel::jsRound((float) $g['adj'] * 100),
+            'bid_adjust' => $g['off'] ? null : self::bid($g['adj']),
             'off' => $g['off'],
         ];
+    }
+
+    /** A bid adjustment in whole percent; null where the hour has none. */
+    private static function bid(?float $adj): ?int
+    {
+        return $adj === null ? null : (int) HourByDayModel::jsRound($adj * 100);
     }
 
     /** @return array<string, null> */

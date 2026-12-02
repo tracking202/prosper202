@@ -16,6 +16,13 @@ namespace Prosper202\Report\Daypart;
  * The arithmetic is the engine's (tests/Report/Daypart/hour-by-day-engine.js),
  * which HourByDayModelParityTest holds it to; rounding is JavaScript's
  * Math.round() so both draw the same schedule.
+ *
+ * One rule is this port's own, because Prosper202's cells, unlike an ad
+ * platform's export, include hours with no exposure: free traffic, or a
+ * campaign that did not run then. Such an hour is not judged. Its sales do
+ * not feed the hour and day effects (a free sale would make an hour look
+ * cheap), it gets no bid and is not switched off, and the schedule leaves it
+ * out, so a pasted schedule never turns on an hour nothing was spent in.
  */
 final class HourByDayModel
 {
@@ -43,6 +50,7 @@ final class HourByDayModel
         $S = 0.0;
         $C = 0.0;
         $V = 0.0;
+        $unjudgedSales = 0.0;
         foreach ($rows as $d => $row) {
             if (count($row) !== 24) {
                 throw new \InvalidArgumentException("Row $d has " . count($row) . ' cells, not 24');
@@ -53,6 +61,13 @@ final class HourByDayModel
                         . ($cell['x'] < 0 ? $metric->exposureName() : 'conversion count')
                         . ', which the model cannot read');
                 }
+                if (!($cell['x'] > 0)) {
+                    // Not judged: its sales stay out of every effect.
+                    $unjudgedSales += $cell['c'];
+                    $rows[$d][$h] = ['x' => 0.0, 'c' => 0.0, 'v' => 0.0, 'idle' => true];
+                    continue;
+                }
+                $rows[$d][$h]['idle'] = false;
                 $S += $cell['x'];
                 $C += $cell['c'];
                 $V += $cell['v'];
@@ -64,7 +79,9 @@ final class HourByDayModel
                 : 'No ' . str_replace('_', ' ', $metric->exposureName()) . ' in this window');
         }
         if (!($C > 0)) {
-            return self::notFitted('There are no conversions in this window, so every hour looks the same; pick a longer window');
+            return self::notFitted($unjudgedSales > 0
+                ? 'Every conversion in this window is in an hour with no ' . str_replace('_', ' ', $metric->exposureName()) . ', and those hours are not judged; pick a longer window'
+                : 'There are no conversions in this window, so every hour looks the same; pick a longer window');
         }
         if ($metric->onValue() && !($V > 0)) {
             return self::notFitted('No revenue is recorded in this window, so there is nothing to judge ' . $metric->value . ' on; metric '
@@ -81,7 +98,7 @@ final class HourByDayModel
     }
 
     /**
-     * @param list<list<array{x: float, c: float, v: float}>> $rows
+     * @param list<list<array{x: float, c: float, v: float, idle: bool}>> $rows
      * @return array<string, mixed>
      */
     private static function fitted(array $rows, HourByDayMetric $metric, ?float $target, float $cap, float $S, float $C, float $V): array
@@ -192,11 +209,12 @@ final class HourByDayModel
                     $adj = 0.0;
                 }
                 $off = $pLose >= 0.9 && $deep;
+                $idle = $c['idle'];
                 $grid[$d][$h] = [
                     'd' => $d, 'h' => $h, 'x' => $c['x'], 'c' => $c['c'], 'v' => $c['v'],
                     'rate' => $rate, 'est' => $est, 'est_lo' => $estLo, 'est_hi' => $estHi, 'raw' => $raw,
-                    'rel' => $rel, 'p_lose' => $pLose, 'p_win' => $pWin, 'lost' => $lost,
-                    'off' => $off, 'adj' => $off ? null : $adj,
+                    'rel' => $rel, 'p_lose' => $pLose, 'p_win' => $pWin, 'lost' => $idle ? null : $lost,
+                    'idle' => $idle, 'off' => !$idle && $off, 'adj' => $idle || $off ? null : $adj,
                 ];
             }
         }
@@ -209,7 +227,7 @@ final class HourByDayModel
             foreach ($schedule[$d] as $block) {
                 for ($h = $block['from']; $h < $block['to']; $h++) {
                     $grid[$d][$h]['off'] = $block['off'];
-                    $grid[$d][$h]['adj'] = $block['off'] ? null : $block['adj'];
+                    $grid[$d][$h]['adj'] = $block['off'] || $block['idle'] ? null : $block['adj'];
                 }
             }
         }
@@ -218,10 +236,13 @@ final class HourByDayModel
         $losing = array_values(array_filter($flat, static fn (array $c): bool => $c['p_lose'] >= 0.8 && $c['x'] > 0));
         $winning = array_values(array_filter($flat, static fn (array $c): bool => $c['p_lose'] <= 0.2 && $c['x'] > 0));
         $offHours = 0;
+        $idleHours = 0;
         foreach ($schedule as $blocks) {
             foreach ($blocks as $block) {
                 if ($block['off']) {
                     $offHours += $block['to'] - $block['from'];
+                } elseif ($block['idle']) {
+                    $idleHours += $block['to'] - $block['from'];
                 }
             }
         }
@@ -242,8 +263,9 @@ final class HourByDayModel
                 ? array_sum(array_map(static fn (array $c): float => max(0.0, (float) $c['lost']), $losing))
                 : null,
             'winning_cells' => count($winning),
-            'thin_cells' => count(array_filter($flat, static fn (array $c): bool => $c['c'] < 3)),
+            'thin_cells' => count(array_filter($flat, static fn (array $c): bool => !$c['idle'] && $c['c'] < 3)),
             'hours_off' => $offHours,
+            'hours_not_judged' => $idleHours,
             'exposure_off' => array_sum(array_map(static fn (array $c): float => $c['off'] ? $c['x'] : 0.0, $flat)),
             'prior_strength' => ['cells' => $aC, 'hours' => $aH, 'days' => $aD],
         ];
@@ -252,49 +274,83 @@ final class HourByDayModel
     /**
      * Runs of hours with the same setting, merged (the cheapest neighbours
      * first, by the gap in setting times the smaller spend) until a day has
-     * at most $max running blocks.
+     * at most $max running blocks. A run of hours not judged (`idle`) is
+     * neither running nor off and is never merged into a neighbour, unless
+     * the day cannot be brought down to $max otherwise: then the shortest
+     * such gap between two blocks is run with them.
      *
      * @param list<array<string, mixed>> $row a day's 24 cells
-     * @return list<array{from: int, to: int, off: bool, adj: ?float, x: float}>
+     * @return list<array{from: int, to: int, off: bool, idle: bool, adj: ?float, x: float}>
      */
     public static function blocks(array $row, int $max): array
     {
         $runs = [];
         foreach ($row as $c) {
-            $key = $c['off'] ? 'off' : $c['adj'];
+            $idle = (bool) ($c['idle'] ?? false);
+            $key = $idle ? 'idle' : ($c['off'] ? 'off' : $c['adj']);
             $last = $runs === [] ? null : count($runs) - 1;
             if ($last !== null && $runs[$last]['key'] === $key) {
                 $runs[$last]['to'] = $c['h'] + 1;
                 $runs[$last]['x'] += $c['x'];
                 $runs[$last]['w'][] = $c;
             } else {
-                $runs[] = ['key' => $key, 'from' => $c['h'], 'to' => $c['h'] + 1, 'x' => $c['x'], 'off' => $c['off'], 'adj' => $c['adj'], 'w' => [$c]];
+                $runs[] = ['key' => $key, 'from' => $c['h'], 'to' => $c['h'] + 1, 'x' => $c['x'], 'off' => !$idle && $c['off'], 'idle' => $idle, 'adj' => $idle ? null : $c['adj'], 'w' => [$c]];
             }
         }
-        $running = static fn (array $runs): int => count(array_filter($runs, static fn (array $r): bool => !$r['off']));
+        $running = static fn (array $runs): int => count(array_filter($runs, static fn (array $r): bool => !$r['off'] && !$r['idle']));
         $val = static fn (array $r): float => $r['off'] ? -1.0 : (float) $r['adj'];
         $guard = 0;
         while ($running($runs) > $max && count($runs) > 1 && $guard++ < 200) {
             $best = -1;
+            $span = 2;
             $bestCost = INF;
             for ($i = 0; $i < count($runs) - 1; $i++) {
                 $a = $runs[$i];
                 $b = $runs[$i + 1];
+                if ($a['idle'] || $b['idle']) {
+                    continue;
+                }
                 $cost = abs($val($a) - $val($b)) * min($a['x'] + 1e-9, $b['x'] + 1e-9);
                 if ($cost < $bestCost) {
                     $bestCost = $cost;
                     $best = $i;
                 }
             }
-            $a = $runs[$best];
-            $b = $runs[$best + 1];
-            $w = array_merge($a['w'], $b['w']);
+            if ($best < 0) {
+                // Only hours not judged separate the blocks left: run the
+                // shortest such gap with the blocks either side of it.
+                $span = 3;
+                // Two running blocks first, as only that join removes one;
+                // then a running block and an off one, which opens the way.
+                $shortest = PHP_INT_MAX;
+                for ($i = 0; $i < count($runs) - 2; $i++) {
+                    [$l, $gap, $r] = [$runs[$i], $runs[$i + 1], $runs[$i + 2]];
+                    if (!$gap['idle'] || $l['idle'] || $r['idle'] || ($l['off'] && $r['off'])) {
+                        continue;
+                    }
+                    $rank = ($l['off'] || $r['off'] ? 100 : 0) + $gap['to'] - $gap['from'];
+                    if ($rank < $shortest) {
+                        $shortest = $rank;
+                        $best = $i;
+                    }
+                }
+                if ($best < 0) {
+                    break;
+                }
+            }
+            $merged = array_slice($runs, $best, $span);
+            $a = $merged[0];
+            $b = $merged[$span - 1];
+            $w = array_merge(...array_column($merged, 'w'));
             $off = $a['off'] && $b['off'];
             $adj = null;
             if (!$off) {
                 $num = 0.0;
                 $den = 0.0;
                 foreach ($w as $c) {
+                    if ($c['idle'] ?? false) {
+                        continue;
+                    }
                     $num += ($c['off'] ? -0.9 : $c['adj']) * ($c['x'] + 1e-6);
                     $den += $c['x'] + 1e-6;
                 }
@@ -303,7 +359,7 @@ final class HourByDayModel
                     $adj = 0.0;
                 }
             }
-            array_splice($runs, $best, 2, [['key' => $off ? 'off' : $adj, 'from' => $a['from'], 'to' => $b['to'], 'x' => $a['x'] + $b['x'], 'off' => $off, 'adj' => $adj, 'w' => $w]]);
+            array_splice($runs, $best, $span, [['key' => $off ? 'off' : $adj, 'from' => $a['from'], 'to' => $b['to'], 'x' => array_sum(array_column($merged, 'x')), 'off' => $off, 'idle' => false, 'adj' => $adj, 'w' => $w]]);
             $joined = [];
             foreach ($runs as $r) {
                 $l = count($joined) - 1;
@@ -319,7 +375,7 @@ final class HourByDayModel
         }
 
         return array_map(
-            static fn (array $r): array => ['from' => $r['from'], 'to' => $r['to'], 'off' => $r['off'], 'adj' => $r['adj'], 'x' => $r['x']],
+            static fn (array $r): array => ['from' => $r['from'], 'to' => $r['to'], 'off' => $r['off'], 'idle' => $r['idle'], 'adj' => $r['adj'], 'x' => $r['x']],
             $runs
         );
     }

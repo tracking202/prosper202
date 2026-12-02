@@ -7,8 +7,8 @@
  * schedule to paste into Google Ads, Microsoft Advertising, Meta and TikTok.
  *
  * The figures are GET /reports/hour-by-day's, from the same controller, over
- * the window the other Analyze reports share (read and stored as
- * wasted_spend.php does it). Its own fields are read by the controller,
+ * the window the other Analyze reports share (read and stored through
+ * ReportPrefsStore, as publishers.php does it). Its own fields are read by the controller,
  * which refuses a malformed one with a sentence naming it.
  */
 
@@ -46,8 +46,15 @@ if (isset($errors['range'])) {
 
 $text = static fn (string $name): string => isset($_GET[$name]) && is_string($_GET[$name]) ? trim($_GET[$name]) : '';
 $fields = [];
-foreach (['aff_campaign_id', 'ppc_account_id', 'metric', 'target', 'max_increase', 'same_every_day'] as $name) {
+foreach (['aff_campaign_id', 'ppc_account_id', 'show', 'metric', 'target', 'max_increase', 'same_every_day'] as $name) {
     $fields[$name] = $text($name);
+}
+// Which clicks count, as the other Analyze pages' Clicks menu stored it
+// until this page's own says otherwise.
+$shows = ['all' => 'All clicks', 'real' => 'Real clicks'];
+if ($fields['show'] === '') {
+    $stored = (string) ($store->load($userId)['user_pref_show'] ?? '');
+    $fields['show'] = isset($shows[$stored]) ? $stored : 'all';
 }
 
 $base = rtrim(get_absolute_url(), '/');
@@ -112,6 +119,15 @@ $filters = [
         'error' => $fieldErrors['ppc_account_id'] ?? '',
     ],
     [
+        'name' => 'show',
+        'label' => 'Clicks',
+        'type' => 'select',
+        'value' => $fields['show'],
+        'options' => $shows,
+        'hint' => 'Real clicks leaves out filtered and bot clicks, and their cost.',
+        'error' => $fieldErrors['show'] ?? '',
+    ],
+    [
         'name' => 'metric',
         'label' => 'Judge on',
         'type' => 'select',
@@ -153,11 +169,24 @@ $filters = [
 ];
 $fieldLabels = array_column($filters, 'label', 'name');
 
-$verdictLabels = ['losing' => 'Missing the target', 'winning' => 'Beating the target', 'unsure' => 'Not sure yet', 'no_traffic' => 'No traffic'];
+$verdictLabels = ['losing' => 'Missing the target', 'winning' => 'Beating the target', 'unsure' => 'Not sure yet', 'no_traffic' => 'No traffic', 'not_judged' => 'Not judged'];
 // Cell shading by verdict; an hour switched off is marked whatever its verdict.
-$verdictTone = ['losing' => 'bg-danger-subtle', 'winning' => 'bg-success-subtle', 'unsure' => '', 'no_traffic' => 'text-body-tertiary'];
+$verdictTone = ['losing' => 'bg-danger-subtle', 'winning' => 'bg-success-subtle', 'unsure' => '', 'no_traffic' => 'text-body-tertiary', 'not_judged' => 'text-body-tertiary'];
 $hourLabel = static fn (int $h): string => $h === 0 ? '12a' : ($h < 12 ? $h . 'a' : ($h === 12 ? '12p' : ($h - 12) . 'p'));
-$bidText = static fn (array $cell): string => $cell['off'] ? 'Off' : ($cell['bid_adjust'] === 0 ? '' : sprintf('%+d', $cell['bid_adjust']));
+$bidText = static fn (array $cell): string => match (true) {
+    $cell['off'] => 'Off',
+    $cell['bid_adjust'] === null => "\u{2013}",
+    $cell['bid_adjust'] === 0 => '',
+    default => sprintf('%+d', $cell['bid_adjust']),
+};
+// The model's reasons name the API's parameters; the page names its own menu.
+$reasonText = static fn (string $reason): string => strtr($reason, [
+    'metric cpa' => 'Judge on: Cost per conversion',
+    'metric conv_rate' => 'Judge on: Conversion rate',
+    'metric roas' => 'Judge on: Return on ad spend',
+    'metric epc' => 'Judge on: Earnings per click',
+    'click throughs' => 'click-throughs',
+]);
 
 template_top('Hour by Day');
 ?>
@@ -198,12 +227,13 @@ template_top('Hour by Day');
     <div class="p202-empty">
         <i class="bi bi-inbox p202-empty__icon"></i>
         <strong class="p202-empty__title">Nothing to judge yet</strong>
-        <div><?php echo $e((string) $report['not_fitted_reason']); ?>.</div>
+        <div><?php echo $e($reasonText((string) $report['not_fitted_reason'])); ?>.</div>
     </div>
 <?php } else {
     $metric = (string) $report['metric'];
     $s = $report['summary'];
     $onCost = $report['exposure'] === 'cost';
+    $exposureWord = str_replace('_', '-', (string) $report['exposure']);
     $rows = [];
     foreach ($report['data'] as $cell) {
         $rows[(string) $cell['day_name']][(int) $cell['hour_of_day']] = $cell;
@@ -240,6 +270,13 @@ template_top('Hour by Day');
             <div class="p202-tile__value"><?php echo number_format((int) $s['thin_hours']); ?></div>
             <div class="p202-tile__sub">fewer than 3 conversions, leaning on the pattern</div>
         </div>
+        <?php if ((int) $s['hours_not_judged'] > 0) { ?>
+            <div class="p202-tile is-muted">
+                <div class="p202-tile__label">Hours not judged</div>
+                <div class="p202-tile__value"><?php echo number_format((int) $s['hours_not_judged']); ?></div>
+                <div class="p202-tile__sub">no <?php echo $e($exposureWord); ?> in this window, so left out of the schedule</div>
+            </div>
+        <?php } ?>
     </div>
 
     <h2 class="h5">Bid adjustment by hour</h2>
@@ -259,16 +296,24 @@ template_top('Hour by Day');
                     <tr>
                         <th scope="row" class="text-start text-nowrap"><?php echo $e($day); ?></th>
                         <?php foreach ($hours as $h => $cell) {
-                            $tip = sprintf(
-                                '%s %s: %s (likely %s to %s), %d%% chance of missing the target, %s',
-                                $day,
-                                $hourLabel($h),
-                                html_entity_decode(strip_tags($figure((float) $cell['estimate'], $metric))),
-                                html_entity_decode(strip_tags($figure((float) $cell['estimate_low'], $metric))),
-                                html_entity_decode(strip_tags($figure((float) $cell['estimate_high'], $metric))),
-                                (int) $cell['chance_worse'],
-                                $verdictLabels[$cell['verdict']]
-                            ); ?>
+                            $tip = $cell['chance_worse'] === null
+                                ? sprintf(
+                                    '%s %s: %s, no %s in this window, so not judged and left out of the schedule',
+                                    $day,
+                                    $hourLabel($h),
+                                    $verdictLabels[$cell['verdict']],
+                                    $exposureWord
+                                )
+                                : sprintf(
+                                    '%s %s: %s (likely %s to %s), %d%% chance of missing the target, %s',
+                                    $day,
+                                    $hourLabel($h),
+                                    html_entity_decode(strip_tags($figure((float) $cell['estimate'], $metric))),
+                                    html_entity_decode(strip_tags($figure((float) $cell['estimate_low'], $metric))),
+                                    html_entity_decode(strip_tags($figure((float) $cell['estimate_high'], $metric))),
+                                    (int) $cell['chance_worse'],
+                                    $verdictLabels[$cell['verdict']]
+                                ); ?>
                             <td class="<?php echo $verdictTone[$cell['verdict']] . ($cell['off'] ? ' fw-semibold text-danger-emphasis' : ''); ?>" title="<?php echo $e($tip); ?>"><?php echo $e($bidText($cell)); ?><span class="visually-hidden"> (<?php echo $e($tip); ?>)</span></td>
                         <?php } ?>
                     </tr>
@@ -276,7 +321,7 @@ template_top('Hour by Day');
             </tbody>
         </table>
     </div>
-    <p class="form-text">Each figure is the bid adjustment for that hour, in percent; blank is no change. Hover an hour for its <?php echo $e(strtolower($metrics[$metric])); ?>, the likely range, and the odds it misses the target; screen readers read them with each hour. Bids go up only where an hour is 8 in 10 likely to beat your average, by at most <?php echo (int) $report['max_increase']; ?>%, and each day has at most six blocks, the most Google Ads takes.</p>
+    <p class="form-text">Each figure is the bid adjustment for that hour, in percent; blank is no change, and a dash is an hour with no <?php echo $e($exposureWord); ?> in this window: it is not judged, its sales do not count toward any other hour, and the schedule leaves it out. Hover an hour for its <?php echo $e(strtolower($metrics[$metric])); ?>, the likely range, and the odds it misses the target; screen readers read them with each hour. An hour's own bid goes up only where it is 8 in 10 likely to beat your average, by at most <?php echo (int) $report['max_increase']; ?>%; each day then has at most six blocks, the most Google Ads takes, and an hour takes its block's adjustment, so a less certain hour can share a neighbour's raise.</p>
 
     <?php
     $losing = array_values(array_filter($report['data'], static fn (array $c): bool => $c['verdict'] === 'losing'));

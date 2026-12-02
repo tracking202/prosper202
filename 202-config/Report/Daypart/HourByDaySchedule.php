@@ -11,20 +11,21 @@ use Prosper202\Report\TsvCell;
  * ad schedule (day, from, to, bid adjustment), Microsoft Advertising's
  * (hours and minutes, the adjustment as a whole percent), and the on-hours
  * Meta and TikTok take, which have no bid adjustments. One row for every
- * day is written out for each of the seven. Nothing here reaches a
- * platform; the person pastes it.
+ * day is written out for each of the seven. Hours the model did not judge
+ * (no exposure in the window) are left out like hours switched off. Nothing
+ * here reaches a platform; the person pastes it.
  */
 final class HourByDaySchedule
 {
     public const array DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-    /** @param list<list<array{from: int, to: int, off: bool, adj: ?float}>> $schedule */
+    /** @param list<list<array{from: int, to: int, off: bool, idle?: bool, adj: ?float}>> $schedule */
     public static function googleAds(array $schedule): string
     {
         $lines = [];
         foreach (self::byDay($schedule) as [$day, $blocks]) {
             foreach ($blocks as $b) {
-                if (!$b['off']) {
+                if (self::runs($b)) {
                     $lines[] = TsvCell::line([$day, self::clock($b['from']), self::clock($b['to']), self::percent((float) $b['adj'])]);
                 }
             }
@@ -33,13 +34,13 @@ final class HourByDaySchedule
         return TsvCell::line(['Day', 'From', 'To', 'Bid adjustment']) . "\n" . implode("\n", $lines);
     }
 
-    /** @param list<list<array{from: int, to: int, off: bool, adj: ?float}>> $schedule */
+    /** @param list<list<array{from: int, to: int, off: bool, idle?: bool, adj: ?float}>> $schedule */
     public static function microsoftAds(array $schedule): string
     {
         $lines = [TsvCell::line(['Target', 'From Hour', 'From Minute', 'To Hour', 'To Minute', 'Bid Adjustment'])];
         foreach (self::byDay($schedule) as [$day, $blocks]) {
             foreach ($blocks as $b) {
-                if (!$b['off']) {
+                if (self::runs($b)) {
                     $lines[] = TsvCell::line([$day, $b['from'], 0, $b['to'], 0, (int) HourByDayModel::jsRound((float) $b['adj'] * 100)]);
                 }
             }
@@ -52,7 +53,7 @@ final class HourByDaySchedule
      * The hours to run each day, neighbouring running blocks joined, for
      * platforms that take on and off hours only (Meta, TikTok).
      *
-     * @param list<list<array{from: int, to: int, off: bool, adj: ?float}>> $schedule
+     * @param list<list<array{from: int, to: int, off: bool, idle?: bool, adj: ?float}>> $schedule
      */
     public static function onHours(array $schedule): string
     {
@@ -60,7 +61,7 @@ final class HourByDaySchedule
         foreach ($schedule as $d => $blocks) {
             $on = [];
             foreach ($blocks as $b) {
-                if ($b['off']) {
+                if (!self::runs($b)) {
                     continue;
                 }
                 $l = count($on) - 1;
@@ -79,6 +80,17 @@ final class HourByDaySchedule
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * Whether a block is pasted as running: not switched off, and not hours
+     * the model did not judge (no exposure), which a schedule never turns on.
+     *
+     * @param array{off: bool, idle?: bool} $b
+     */
+    public static function runs(array $b): bool
+    {
+        return !$b['off'] && !($b['idle'] ?? false);
     }
 
     public static function dayName(int $rows, int $d): string
@@ -105,8 +117,8 @@ final class HourByDaySchedule
     }
 
     /**
-     * @param list<list<array{from: int, to: int, off: bool, adj: ?float}>> $schedule
-     * @return list<array{0: string, 1: list<array{from: int, to: int, off: bool, adj: ?float}>}>
+     * @param list<list<array{from: int, to: int, off: bool, idle?: bool, adj: ?float}>> $schedule
+     * @return list<array{0: string, 1: list<array{from: int, to: int, off: bool, idle?: bool, adj: ?float}>}>
      */
     private static function byDay(array $schedule): array
     {

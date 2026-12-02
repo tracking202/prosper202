@@ -173,8 +173,8 @@ above and these:
      "chance_worse": 96, "chance_better": 1, "verdict": "losing", "lost": 33.7, "bid_adjust": null, "off": true}
   ],
   "metric": "cpa", "target": 22.4, "target_set": false, "average": 22.4, "fitted": true,
-  "summary": {"losing_hours": 31, "losing_exposure": 912.5, "lost": 402.1, "winning_hours": 18, "thin_hours": 40, "hours_off": 24, "exposure_off": 610.2},
-  "schedule": [{"day_of_week": 0, "day_name": "Monday", "blocks": [{"from_hour": 0, "to_hour": 6, "off": true, "bid_adjust": null}, "..."]}],
+  "summary": {"losing_hours": 31, "losing_exposure": 912.5, "lost": 402.1, "winning_hours": 18, "thin_hours": 40, "hours_off": 24, "hours_not_judged": 8, "exposure_off": 610.2},
+  "schedule": [{"day_of_week": 0, "day_name": "Monday", "blocks": [{"from_hour": 0, "to_hour": 6, "off": true, "not_judged": false, "bid_adjust": null}, "..."]}],
   "paste": {"google_ads": "Day\tFrom\tTo\tBid adjustment\n...", "microsoft_ads": "...", "meta_tiktok": "..."},
   "timezone": "America/New_York"
 }
@@ -185,13 +185,27 @@ conversions and exposure (cost, clicks or click-throughs) pulled toward what
 its hour of the day and its day of the week do, as far as its traffic is
 thin. `chance_worse` is the chance, in percent, that its true figure misses
 the target, `chance_better` that it beats the average; `verdict` is `losing`
-at 80 or more, `winning` at 20 or less, `unsure` between, and `no_traffic`
-for an hour with no exposure. `bid_adjust` is in percent, rounded to 5: a
-bid goes up only where the hour is 8 in 10 likely to beat the average, and
-by at most `max_increase`; changes under 10% are left at 0. `off` switches
-an hour off at 90% sure and twice as bad as the target. Each day is then
-merged into at most six running blocks, the most Google Ads takes, so an
-hour carries its block's setting. `lost` is the cost beyond what the hour's
+at 80 or more, `winning` at 20 or less and `unsure` between.
+
+An hour with no exposure in the window (no cost for `cpa` and `roas`, no
+click-throughs for `conv_rate`, no clicks for `epc`) is not judged: its
+`verdict` is `no_traffic` when it had no clicks and `not_judged` when it
+had clicks (free traffic, say), `chance_worse`, `chance_better` and
+`bid_adjust` are null, and its conversions do not count toward any other
+hour's estimate, since a sale that cost nothing would make its hour and day
+look cheap. The schedule marks such hours `not_judged` and leaves them out of
+every paste, so pasting it never turns on an hour nothing was spent in;
+`summary.hours_not_judged` counts them.
+
+`bid_adjust` is in percent, rounded to 5: a bid goes up only where the hour
+is 8 in 10 likely to beat the average, and by at most `max_increase`;
+changes under 10% are left at 0. `off` switches an hour off at 90% sure and
+twice as bad as the target. Each day is then merged into at most six
+running blocks, the most Google Ads takes, so an hour carries its block's
+setting: an hour less than 8 in 10 likely to beat the average can take a
+raised bid from its block. Only when a day cannot be brought to six
+otherwise is a stretch of hours not judged run with the blocks either side
+of it, at their setting. `lost` is the cost beyond what the hour's
 sales were worth at the target, for `cpa` and `roas` only.
 
 `paste` holds the schedule as text: Google Ads' ad schedule rows (hours
