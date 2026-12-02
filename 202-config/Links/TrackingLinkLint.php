@@ -15,8 +15,7 @@ namespace Prosper202\Links;
  * Pure string work: nothing is fetched and nothing is stored. Whether the
  * link names a tracker of the account is TrackerLinkCheck's.
  *
- * The rules are the advent calendar's door 5 (tracking link linter), kept
- * in step with it: an issue's `code` is the same in both.
+ * An issue's `code` is part of the answer's contract: clients key on it.
  */
 final class TrackingLinkLint
 {
