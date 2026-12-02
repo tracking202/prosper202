@@ -55,6 +55,8 @@ final class RolePermissionTest extends TestCase
         'GET /rotators/{id}/stats' => '$reportFigures',
         'GET /rotators/{id}/rules/{ruleId}/split-test' => '$splitTestFigures',
         'GET /landing-pages/{id}/split-test' => '$splitTestFigures',
+        'GET /rotators/{id}/rules/{ruleId}/test-plan' => '$testPlanFigures',
+        'GET /landing-pages/{id}/test-plan' => '$testPlanFigures',
         'GET /spend-ledger' => '$spendFigures',
         'GET /spend-ledger/conversions' => '$platformConversionFigures',
     ];
@@ -87,6 +89,7 @@ final class RolePermissionTest extends TestCase
         ['#^/capabilities$#', 'what the server offers; no account data'],
         ['#^/me$#', 'who the caller is and what it may do; every role may read its own'],
         ['#^/$#', 'the API root'],
+        ['#^/reports/test-plan$#', 'a calculator over the figures the request gives; reads no account data but its zone'],
         ['#^/users/roles$#', 'the role catalogue (names), not an account\'s data'],
         ['#^/apps/\{id\}/install-token$#', 'tracking plumbing a landing page\'s server fetches (AppsRoutePermissionTest)'],
     ];

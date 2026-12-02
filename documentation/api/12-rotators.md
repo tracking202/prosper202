@@ -18,6 +18,7 @@ Manage traffic rotators with rules, criteria, and weighted redirects for split t
 | `PUT` | `/rotators/{id}/rules/{ruleId}` | Update a rule |
 | `DELETE` | `/rotators/{id}/rules/{ruleId}` | Delete a rule |
 | `GET` | `/rotators/{id}/rules/{ruleId}/split-test` | How the rule's destinations compare: each one's chance of converting best, its expected loss, whether visitors split as the weights say, and how many more days the test needs (needs `reports:read`; see [Split tests › Reading the results](../features/split-tests.md#reading-the-results)). Takes the report window and filters, `confidence`, `mde` and `control` (a destination's id). A rule with one destination is a `404` that says so |
+| `GET` | `/rotators/{id}/rules/{ruleId}/test-plan` | How big the rule's split test has to be, read like the landing page's (`GET /landing-pages/{id}/test-plan`; see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)): the destinations and weights are the rule's, the rate and traffic its clicks'. Takes the report window and filters and the plan's figures. A rule with fewer than two destinations sending visitors is a `409` |
 
 ## Rotator Fields
 

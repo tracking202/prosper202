@@ -12,6 +12,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
+use Api\V3\Support\TestPlanParams;
 use Prosper202\Lpo\MaxxClient;
 use Prosper202\Lpo\PairingRequestException;
 
@@ -294,6 +295,144 @@ final class MaxxController
         self::refuseParams($params, ['days'], 'experiment stats');
 
         return ['data' => $this->read('/experiments/' . $key . '/stats', ['days' => (string) QueryInt::param($params, 'days', 30, 1, 180)])];
+    }
+
+    /**
+     * A test plan for one section of an experiment (TestSizing, as
+     * TestPlansController plans a split test): its variants and their
+     * visitors and conversions read from Maxx's daily stats over `days`
+     * (180 unless asked, the most Maxx answers), the baseline the rate of all of them, the traffic the
+     * section's visitors of the last 7 days (of every day, before a week).
+     * Maxx shifts traffic toward the variants that convert, so the plan's
+     * even split is the slowest case for the leaders and the fastest for the
+     * variants it starves: `allocation` says so. A draft with no stats yet is
+     * planned from the baseline and visitors_per_day given.
+     *
+     * @param array<string, mixed> $params
+     * @return array{data: array<string, mixed>}
+     */
+    public function testPlan(string $key, array $params, ?string $today = null): array
+    {
+        $key = self::experimentKey($key);
+        self::refuseParams($params, [...TestPlanParams::PARAMS, 'section', 'days'], 'a test plan');
+        $in = TestPlanParams::read($params);
+        $days = QueryInt::param($params, 'days', 180, 1, 180, 'days of stats to read');
+        $experiment = $this->experiment($key);
+
+        $sections = [];
+        foreach (['sections', 'sections_draft'] as $field) {
+            if (self::isList($experiment[$field] ?? null) && $experiment[$field] !== []) {
+                $sections = $experiment[$field];
+                break;
+            }
+        }
+        $keys = [];
+        foreach ($sections as $section) {
+            if (!is_array($section) || !is_string($section['key'] ?? null) || !self::isList($section['variants'] ?? null)) {
+                throw new UpstreamUnavailableException('Maxx answered the experiment with a section it does not describe.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+            }
+            $keys[$section['key']] = $section;
+        }
+        if ($keys === []) {
+            throw new ConflictException('Maxx experiment ' . $key . ' has no sections yet: add them (p202 maxx experiment set-sections) to plan its test.');
+        }
+        $wanted = $params['section'] ?? '';
+        if ($wanted === '' || $wanted === null) {
+            if (count($keys) > 1) {
+                throw new ValidationException('Which section?', ['section' => 'Required: the experiment tests ' . count($keys) . ' sections; name one: ' . implode(', ', array_keys($keys))]);
+            }
+            $wanted = (string) array_key_first($keys);
+        }
+        if (!is_string($wanted) || !isset($keys[$wanted])) {
+            throw new ValidationException('Unknown section', ['section' => 'Not a section of this experiment. Valid: ' . implode(', ', array_keys($keys))]);
+        }
+        $variants = [];
+        foreach ($keys[$wanted]['variants'] as $variant) {
+            if (!is_array($variant) || !is_string($variant['key'] ?? null)) {
+                throw new UpstreamUnavailableException('Maxx answered the experiment with a variant it does not describe.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+            }
+            $variants[$variant['key']] = ['key' => $variant['key'], 'control' => ($variant['control'] ?? false) === true, 'visitors' => 0, 'conversions' => 0];
+        }
+        if (count($variants) < 2 || count($variants) > 10) {
+            throw new ConflictException('Section ' . $wanted . ' has ' . count($variants) . ' variant' . (count($variants) === 1 ? '' : 's') . ': a plan covers 2 to 10.');
+        }
+
+        $today ??= gmdate('Y-m-d');
+        $recentFrom = gmdate('Y-m-d', (int) strtotime($today . ' UTC') - 6 * 86400);
+        $first = null;
+        $recent = 0;
+        foreach (self::listIn($this->read('/experiments/' . $key . '/stats', ['days' => (string) $days]), 'rows') as $row) {
+            if (!is_array($row) || ($row['section_key'] ?? null) !== $wanted) {
+                continue;
+            }
+            $date = $row['date'] ?? null;
+            $variant = $row['variant_key'] ?? null;
+            if (!is_string($date) || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) !== 1 || !is_string($variant)
+                || !is_int($row['assignments'] ?? null) || !is_int($row['conversions'] ?? null)) {
+                throw new UpstreamUnavailableException('Maxx answered a stats row it does not describe.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+            }
+            if (!isset($variants[$variant]) || $row['assignments'] <= 0) {
+                continue; // a variant since removed from the section
+            }
+            $variants[$variant]['visitors'] += $row['assignments'];
+            $variants[$variant]['conversions'] += $row['conversions'];
+            $first = $first === null || $date < $first ? $date : $first;
+            if ($date >= $recentFrom) {
+                $recent += $row['assignments'];
+            }
+        }
+        $visitors = array_sum(array_column($variants, 'visitors'));
+        $conversions = array_sum(array_column($variants, 'conversions'));
+        $ran = $first === null ? null : max(1, (int) ((strtotime($today . ' UTC') - strtotime($first . ' UTC')) / 86400) + 1);
+        $measuredDaily = $ran === null ? null : ($ran >= 7 ? $recent / 7 : $visitors / $ran);
+        $measuredRate = $visitors > 0 && $conversions > 0 ? $conversions / $visitors : null;
+
+        $source = ['baseline' => isset($in['base']) ? 'given' : 'measured', 'visitors_per_day' => isset($in['daily']) ? 'given' : 'measured'];
+        $missing = [];
+        if (!isset($in['base'])) {
+            if ($measuredRate === null) {
+                $missing['baseline'] = 'Maxx has ' . ($visitors === 0 ? 'no visitors' : 'no conversions') . " for section $wanted in the last $days days to read a baseline from: give the conversion rate it starts from, a percent such as 3.2";
+            } else {
+                $in['base'] = $measuredRate;
+            }
+        }
+        if (!isset($in['daily'])) {
+            if ($measuredDaily === null || $measuredDaily <= 0) {
+                $missing['visitors_per_day'] = "Maxx has no visitors for section $wanted " . ($first === null ? "in the last $days days" : 'in the last 7 days') . ' to measure its traffic: give the visitors a day it will get';
+            } else {
+                $in['daily'] = $measuredDaily;
+            }
+        }
+        if ($missing !== []) {
+            throw new ValidationException('Missing figures', $missing);
+        }
+        $in['today'] = $today;
+        $in['start'] ??= $first ?? $today;
+        $in['variants'] = count($variants);
+        if ($visitors > 0) {
+            $in['visitors_so_far'] = array_values(array_column($variants, 'visitors'));
+        }
+
+        return ['data' => [
+            'test' => [
+                'kind' => 'maxx_section',
+                'experiment_key' => $key,
+                'name' => is_string($experiment['name'] ?? null) ? $experiment['name'] : $key,
+                'section' => $wanted,
+                'status' => $experiment['status'] ?? null,
+                'allocation' => 'adaptive',
+            ],
+            'versions' => array_values($variants),
+            'measured' => [
+                'first_day' => $first,
+                'days' => $ran,
+                'baseline_rate' => $measuredRate,
+                'visitors_per_day' => $measuredDaily,
+            ],
+            'source' => $source,
+            'plan' => TestPlanParams::plan($in),
+            'notes' => ['Maxx moves traffic toward the variants that convert, so they reach their visitors sooner than planned and the others later; the plan assumes an even split. Its dates are Maxx\'s days (UTC).'],
+        ]];
     }
 
     /** insights (segment discovery) and live (today's edge counters). */

@@ -35,6 +35,17 @@ final class CampaignFigures
         'more_visitors', 'more_visitors_for_mde', 'visitors_per_day',
     ];
 
+    /**
+     * A test plan's figures read from the test's own traffic
+     * (TestPlansController), beside SPLIT_TEST's: the visitors a day and
+     * every count and cost made from them. The rates, lifts, power, the
+     * visitors a version needs (made from the rate alone) and the days stay.
+     */
+    public const array TEST_PLAN = [
+        'visitors_per_variant_per_day', 'visitors_planned', 'cost_needed', 'cost_planned',
+        'visitors_per_variant', 'more_visitors_per_variant', 'share_of_needed',
+    ];
+
     /** GET /reports/payout's money: the campaign's default payout. */
     public const array PAYOUT = ['aff_campaign_payout'];
 

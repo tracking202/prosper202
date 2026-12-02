@@ -14,6 +14,7 @@ Manage landing pages used between the traffic source and the destination.
 | `GET` | `/landing-pages/{id}/code` | The page's tracking code, as Setup › Get LP Code hands it out ([Setup API](27-setup.md)) |
 | `POST` | `/landing-pages/{id}/check` | Fetch the page's saved URL and say whether it carries that code ([Setup API](27-setup.md)) |
 | `GET` | `/landing-pages/{id}/split-test` | The page's split test results: each variant's chance of converting best, its expected loss, whether visitors split as the weights say, and how many more days the test needs (needs `reports:read`; see [Split tests › Reading the results](../features/split-tests.md#reading-the-results)). Takes the report window and filters, `metric` (`conversions` or `click_throughs`), `confidence`, `mde` and `control`. A page with no test is a `404` |
+| `GET` | `/landing-pages/{id}/test-plan` | How big the page's split test has to be: the visitors each variant needs, the days that takes in whole weeks, the day it can stop, and its progress, from its own clicks (needs `reports:read`; see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)). Takes the report window and filters, `metric`, and the plan's `baseline`, `mde`, `confidence`, `power`, `one_sided`, `correction`, `visitors_per_day`, `cost_per_visitor`, `upstream`, `start` and `end`, any of which replaces what the clicks say. A page with no test is a `404`; a test sending visitors to fewer than two variants is a `409` |
 
 ## Fields
 

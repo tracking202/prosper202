@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/test-plan` | How big a split test that does not exist yet has to be, from the figures given: `baseline` (the rate now, a percent) and `visitors_per_day` are required; `variants` (2–10), `weights` (`70,30`), `per_variant`, `mde`, `confidence`, `power`, `one_sided`, `correction`, `cost_per_visitor`, `upstream`, `start` and `end` are optional (see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 
 ## Common Query Parameters

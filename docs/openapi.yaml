@@ -4798,6 +4798,61 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/test-plan:
+    get:
+      tags: [Reports]
+      summary: How big a split test has to be, from the figures given
+      description: >-
+        A calculator: the visitors each version needs to catch the smallest
+        lift worth finding, the days that takes at the traffic given (whole
+        weeks), the day it can stop, what it can catch if it stops sooner,
+        and other ways to an answer sooner (TestPlan). Reads no account data
+        but the account's zone, for today's date. Needs read scope on
+        `reports`.
+      operationId: testPlanCalculator
+      parameters:
+        - $ref: "#/components/parameters/testPlanBaseline"
+        - $ref: "#/components/parameters/testPlanMde"
+        - $ref: "#/components/parameters/testPlanConfidence"
+        - $ref: "#/components/parameters/testPlanPower"
+        - $ref: "#/components/parameters/testPlanOneSided"
+        - $ref: "#/components/parameters/testPlanCorrection"
+        - $ref: "#/components/parameters/testPlanVisitorsPerDay"
+        - $ref: "#/components/parameters/testPlanCost"
+        - $ref: "#/components/parameters/testPlanUpstream"
+        - $ref: "#/components/parameters/testPlanStart"
+        - $ref: "#/components/parameters/testPlanEnd"
+        - name: variants
+          in: query
+          description: Versions, counting the control, 2 to 10 (2 when absent, else the number of weights).
+          schema: {type: integer, minimum: 2, maximum: 10}
+        - name: weights
+          in: query
+          description: >-
+            One whole-number weight per version, control first,
+            comma-separated (70,30); even when absent.
+          schema: {type: string}
+        - name: per_variant
+          in: query
+          description: visitors_per_day counts each version's visitors, not the whole test's (false when absent).
+          schema: {type: boolean}
+      responses:
+        "200":
+          description: The plan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      plan: {$ref: "#/components/schemas/TestPlan"}
+        "403":
+          description: The key lacks `reports:read`.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/payout:
     get:
       tags: [Reports]
@@ -5718,6 +5773,79 @@ paths:
           description: The key lacks `rotators:read` or `reports:read`.
         "404":
           description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /rotators/{id}/rules/{ruleId}/test-plan:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      tags: [Rotators, Reports]
+      summary: How big a redirector rule's split test has to be, sized from its clicks
+      description: >-
+        The rule's split between its destinations planned from its own
+        clicks in the window, as GET /rotators/{id}/rules/{ruleId}/split-test
+        reads them: its destinations and weights (the one with the least
+        weight sets the pace), its baseline and traffic, its start, and how
+        far it has come (TestPlanForTest). Any figure can be sent instead.
+        `show` is `real` unless sent. Needs read scope on `rotators` and on
+        `reports`; a role without campaign data gets the counts as null and
+        `masked: true`.
+      operationId: rotatorRuleTestPlan
+      parameters:
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+        - $ref: "#/components/parameters/testPlanBaseline"
+        - $ref: "#/components/parameters/testPlanMde"
+        - $ref: "#/components/parameters/testPlanConfidence"
+        - $ref: "#/components/parameters/testPlanPower"
+        - $ref: "#/components/parameters/testPlanOneSided"
+        - $ref: "#/components/parameters/testPlanCorrection"
+        - $ref: "#/components/parameters/testPlanVisitorsPerDay"
+        - $ref: "#/components/parameters/testPlanCost"
+        - $ref: "#/components/parameters/testPlanUpstream"
+        - $ref: "#/components/parameters/testPlanStart"
+        - $ref: "#/components/parameters/testPlanEnd"
+      responses:
+        "200":
+          description: The test's plan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: "#/components/schemas/TestPlanForTest"}
+        "403":
+          description: The key lacks `rotators:read` or `reports:read`.
+        "404":
+          description: The account has no such rule on this rotator, or the rule has fewer than two destinations.
+        "409":
+          description: The rule sends visitors to fewer than 2 destinations, or more than 10.
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -7999,6 +8127,60 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
+  /maxx/experiments/{key}/test-plan:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    get:
+      tags: [Maxx]
+      summary: How big a Maxx experiment's test has to be, for one section
+      description: >-
+        One section of the experiment planned from Maxx's daily stats: its
+        variants, the rate of all their visitors (the baseline), their
+        visitors of the last 7 days (the traffic), the first day with
+        visitors (the start), and how far it has come (TestPlanForTest).
+        Maxx moves traffic toward the variants that convert, so the plan's
+        even split is an approximation (test.allocation adaptive). A draft
+        with no stats is planned from the baseline and visitors_per_day
+        sent.
+      operationId: getMaxxExperimentTestPlan
+      parameters:
+        - {name: section, in: query, required: false, schema: {type: string}, description: "The section to plan; required when the experiment has more than one"}
+        - {name: days, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 180, default: 180}, description: "Days of stats to read"}
+        - $ref: "#/components/parameters/testPlanBaseline"
+        - $ref: "#/components/parameters/testPlanMde"
+        - $ref: "#/components/parameters/testPlanConfidence"
+        - $ref: "#/components/parameters/testPlanPower"
+        - $ref: "#/components/parameters/testPlanOneSided"
+        - $ref: "#/components/parameters/testPlanCorrection"
+        - $ref: "#/components/parameters/testPlanVisitorsPerDay"
+        - $ref: "#/components/parameters/testPlanCost"
+        - $ref: "#/components/parameters/testPlanUpstream"
+        - $ref: "#/components/parameters/testPlanStart"
+        - $ref: "#/components/parameters/testPlanEnd"
+      responses:
+        "200":
+          description: The section's plan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: "#/components/schemas/TestPlanForTest"}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The experiment has no sections, the section has fewer than 2 variants or more than 10, or no customer API key is saved on this install, or Maxx refused it"
         "422":
           $ref: "#/components/responses/ValidationError"
         "429":
@@ -15600,6 +15782,79 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /landing-pages/{id}/test-plan:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Landing Pages, Reports]
+      summary: How big a landing page's split test has to be, sized from its clicks
+      description: >-
+        The page's split test (Setup › Landing Pages) planned from its own
+        clicks in the window, as GET /landing-pages/{id}/split-test reads
+        them: its versions and weights, its baseline and traffic, its start,
+        and how far it has come (TestPlanForTest). Any figure can be sent
+        instead. `show` is `real` unless sent. Needs read scope on
+        `landing_pages` and on `reports`; a role without campaign data gets
+        the counts as null and `masked: true`.
+      operationId: landingPageTestPlan
+      parameters:
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+        - $ref: "#/components/parameters/testPlanBaseline"
+        - $ref: "#/components/parameters/testPlanMde"
+        - $ref: "#/components/parameters/testPlanConfidence"
+        - $ref: "#/components/parameters/testPlanPower"
+        - $ref: "#/components/parameters/testPlanOneSided"
+        - $ref: "#/components/parameters/testPlanCorrection"
+        - $ref: "#/components/parameters/testPlanVisitorsPerDay"
+        - $ref: "#/components/parameters/testPlanCost"
+        - $ref: "#/components/parameters/testPlanUpstream"
+        - $ref: "#/components/parameters/testPlanStart"
+        - $ref: "#/components/parameters/testPlanEnd"
+        - name: metric
+          in: query
+          description: What counts as converting, as in the split test.
+          schema:
+            type: string
+            enum: [conversions, click_throughs]
+      responses:
+        "200":
+          description: The test's plan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: "#/components/schemas/TestPlanForTest"}
+        "403":
+          description: The key lacks `landing_pages:read` or `reports:read`.
+        "404":
+          description: The account has no live landing page with this id, or the page has no split test.
+        "409":
+          description: The test sends visitors to fewer than 2 versions, or more than 10.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /landing-pages/{id}/code:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -16409,6 +16664,105 @@ components:
         would find it.
       schema:
         type: number
+    testPlanBaseline:
+      name: baseline
+      in: query
+      description: >-
+        The conversion rate the test starts from, as a percent above 0 and
+        below 100 with at most 4 decimals (3.2 for 3.2%). Required by the
+        calculator; a test's plan measures it from the test's clicks unless
+        sent.
+      schema:
+        type: number
+    testPlanMde:
+      name: mde
+      in: query
+      description: >-
+        The smallest lift worth finding, as a percent of the baseline above 0
+        and up to 1000 (10 when absent).
+      schema:
+        type: number
+    testPlanConfidence:
+      name: confidence
+      in: query
+      description: >-
+        How sure a winner must be, as a percent above 50 and below 100 (95
+        when absent), shared across the challengers' comparisons with the
+        control (see correction).
+      schema:
+        type: number
+    testPlanPower:
+      name: power
+      in: query
+      description: >-
+        The chance of catching the lift if it is real, as a percent from 50
+        to 99.9 (80 when absent).
+      schema:
+        type: number
+    testPlanOneSided:
+      name: one_sided
+      in: query
+      description: >-
+        Test for an improvement only, not for a drop as well (false when
+        absent): needs fewer visitors, and a worse challenger reads as no
+        better.
+      schema:
+        type: boolean
+    testPlanCorrection:
+      name: correction
+      in: query
+      description: >-
+        How confidence is shared between the challengers: `bonferroni` (the
+        default) splits it evenly, `none` tests each at the full level.
+      schema:
+        type: string
+        enum: [bonferroni, none]
+    testPlanVisitorsPerDay:
+      name: visitors_per_day
+      in: query
+      description: >-
+        The visitors a day the test gets, all versions together (each, with
+        the calculator's per_variant). Required by the calculator; a test's
+        plan measures it from the test's clicks unless sent.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100000000
+    testPlanCost:
+      name: cost_per_visitor
+      in: query
+      description: >-
+        What a visitor costs, in the account's currency (at most 4 decimals),
+        for the plan's cost_needed and cost_planned.
+      schema:
+        type: number
+    testPlanUpstream:
+      name: upstream
+      in: query
+      description: >-
+        The rate of an earlier step on the same visitors (a click to the
+        offer, an add to cart), as a percent: the plan says how much sooner a
+        test on that step would answer.
+      schema:
+        type: number
+    testPlanStart:
+      name: start
+      in: query
+      description: >-
+        The day the test starts, YYYY-MM-DD in the account's zone; today for
+        the calculator, the test's first click for a test, when absent.
+      schema:
+        type: string
+        format: date
+    testPlanEnd:
+      name: end
+      in: query
+      description: >-
+        A day the test should stop by, YYYY-MM-DD, after start: the plan's
+        power_check says what the test can catch by then.
+      schema:
+        type: string
+        format: date
     changeId:
       name: changeId
       in: path
@@ -20536,6 +20890,137 @@ components:
         limit:
           type: integer
 
+    TestPlan:
+      type: object
+      description: >-
+        How big a split test has to be: a two-proportion z-test, pooled
+        under the null and unpooled under the alternative (no continuity
+        correction), corrected across the challengers' comparisons with the
+        control, and days rounded up to whole weeks. The same method as the
+        advent calendar's test duration planner. Rates, lifts and power are
+        fractions (0.032 is 3.2%). With uneven weights the version with the
+        fewest visitors sets the pace.
+      properties:
+        variants: {type: integer, description: "Versions, counting the control"}
+        baseline_rate: {type: number}
+        mde: {type: number, description: "The relative lift sized for"}
+        absolute_lift: {type: number}
+        visitors_per_day: {type: number, nullable: true}
+        visitors_per_variant_per_day: {type: number, nullable: true, description: "The slowest version's"}
+        visitors_needed_per_variant: {type: integer}
+        exact_days: {type: number, description: "Days to the visitors needed, before rounding up to whole weeks"}
+        weeks: {type: integer}
+        days: {type: integer, description: "weeks times 7: how long to run it"}
+        visitors_needed: {type: integer}
+        visitors_planned: {type: integer, nullable: true, description: "Visitors over the planned days"}
+        cost_per_visitor: {type: number}
+        cost_needed: {type: number, nullable: true}
+        cost_planned: {type: number, nullable: true}
+        at_planned_end:
+          type: object
+          properties:
+            detectable_lift: {type: number, nullable: true}
+            power: {type: number}
+        status: {type: string, enum: [ok, warn, bad], description: "ok up to 4 weeks, warn up to 8, bad past 8"}
+        shorter_than_a_week: {type: boolean}
+        curve:
+          type: array
+          description: The smallest lift the test can catch if it stops after each day
+          items:
+            type: object
+            properties:
+              day: {type: integer}
+              detectable_lift: {type: number, nullable: true, description: "null when no lift is detectable yet"}
+        faster:
+          type: object
+          description: Other ways to get an answer sooner
+          properties:
+            detectable_lift_in_2_weeks: {type: number, nullable: true}
+            detectable_lift_in_4_weeks: {type: number, nullable: true}
+            visitors_per_day_for_4_weeks: {type: integer}
+            two_variants: {$ref: "#/components/schemas/TestPlanOption"}
+            upstream:
+              allOf:
+                - $ref: "#/components/schemas/TestPlanOption"
+                - type: object
+                  properties:
+                    rate: {type: number}
+            looser:
+              allOf:
+                - $ref: "#/components/schemas/TestPlanOption"
+                - type: object
+                  properties:
+                    one_sided: {type: boolean, description: "true when looser means testing one way only, false when a 10% false-positive rate"}
+        settings:
+          type: object
+          properties:
+            alpha: {type: number}
+            alpha_each: {type: number}
+            comparisons: {type: integer}
+            sides: {type: integer, enum: [1, 2]}
+            power: {type: number}
+            correction: {type: string, enum: [bonferroni, none]}
+            z_alpha: {type: number}
+            z_beta: {type: number}
+        start: {type: string, format: date}
+        planned_end: {type: string, format: date, description: "start plus days"}
+        power_check:
+          type: object
+          description: What the test can catch if it stops on `end`
+          properties:
+            end: {type: string, format: date}
+            days: {type: integer}
+            visitors_per_variant: {type: integer, nullable: true}
+            power: {type: number}
+            detectable_lift: {type: number, nullable: true}
+            enough: {type: boolean, description: "power at least the power asked for"}
+            whole_weeks: {type: boolean}
+        progress:
+          type: object
+          description: A running test's, from the version furthest behind
+          properties:
+            visitors_per_variant: {type: integer, nullable: true}
+            share_of_needed: {type: number, nullable: true}
+            power_now: {type: number}
+            detectable_lift_now: {type: number, nullable: true}
+            more_visitors_per_variant: {type: integer, nullable: true}
+            more_days: {type: integer}
+            enough_visitors_on: {type: string, format: date}
+    TestPlanOption:
+      type: object
+      properties:
+        visitors_needed_per_variant: {type: integer}
+        exact_days: {type: number}
+        weeks: {type: integer}
+    TestPlanForTest:
+      type: object
+      description: >-
+        A running or planned test's plan, with what it was sized from. The
+        baseline is the rate of all its tested versions' clicks in the
+        window, the traffic its clicks of the window's last 7 days (of every
+        day before a week), the start its first click; `source` says which
+        figures were measured and which sent.
+      properties:
+        test: {type: object, additionalProperties: true}
+        versions:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        measured:
+          type: object
+          properties:
+            days: {type: number, nullable: true}
+            baseline_rate: {type: number, nullable: true}
+            visitors_per_day: {type: number, nullable: true}
+          additionalProperties: true
+        source:
+          type: object
+          properties:
+            baseline: {type: string, enum: [measured, given]}
+            visitors_per_day: {type: string, enum: [measured, given]}
+        plan: {$ref: "#/components/schemas/TestPlan"}
+        notes: {type: array, items: {type: string}}
     SplitTestResult:
       type: object
       description: >-

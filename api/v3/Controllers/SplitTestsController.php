@@ -10,6 +10,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Api\V3\Support\TestPlanParams;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\LandingPageSplitTest;
 use Prosper202\Stats\SplitTestAnalysis;
@@ -66,9 +67,25 @@ final class SplitTestsController
     public function landingPage(int $landingPageId, array $params): array
     {
         ReportFilter::rejectUnknown($params, self::params(true));
-        $metric = self::choice($params, 'metric', self::METRICS, 'conversions');
+        $metric = self::metric($params);
         $settings = self::settings($params);
+        $read = $this->landingPageVersions($landingPageId, $params, $metric);
 
+        return ['data' => [
+            'test' => $read['test'],
+            'clicks_outside_test' => $read['outside'],
+        ] + $this->analysis($read['versions'], $params, $settings, ...$read['scope'])];
+    }
+
+    /**
+     * A landing page's test and each variant's clicks in the window, with
+     * the WHERE that selects the page's clicks (for span()).
+     *
+     * @param array<string, mixed> $params
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, scope: array{0: list<string>, 1: list<int|string>, 2: string}}
+     */
+    public function landingPageVersions(int $landingPageId, array $params, string $metric): array
+    {
         $stmt = $this->prepare(
             'SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages
               WHERE landing_page_id = ? AND user_id = ? AND landing_page_deleted = 0 LIMIT 1'
@@ -111,7 +128,7 @@ final class SplitTestsController
                 + ($rows[strtolower($variant['name'])] ?? self::noClicks());
         }
 
-        return ['data' => [
+        return [
             'test' => [
                 'kind' => 'landing_page',
                 'landing_page_id' => $landingPageId,
@@ -119,8 +136,10 @@ final class SplitTestsController
                 'running' => $test['status'] === 1,
                 'metric' => $metric,
             ],
-            'clicks_outside_test' => $outside,
-        ] + $this->analysis($versions, $params, $settings, $where, $binds, $types)];
+            'versions' => $versions,
+            'outside' => $outside,
+            'scope' => [$where, $binds, $types],
+        ];
     }
 
     /**
@@ -134,7 +153,20 @@ final class SplitTestsController
     {
         ReportFilter::rejectUnknown($params, self::params(false));
         $settings = self::settings($params);
+        $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params);
 
+        return ['data' => ['test' => $read['test']] + $this->analysis($read['versions'], $params, $settings, ...$read['scope'])];
+    }
+
+    /**
+     * A redirector rule's destinations and each one's clicks in the window,
+     * with the WHERE that selects the rule's clicks (for span()).
+     *
+     * @param array<string, mixed> $params
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, scope: array{0: list<string>, 1: list<int|string>, 2: string}}
+     */
+    public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params): array
+    {
         $stmt = $this->prepare(
             'SELECT ro.id, ro.name, ru.rule_name FROM 202_rotators AS ro
                JOIN 202_rotator_rules AS ru ON ru.rotator_id = ro.id
@@ -207,7 +239,7 @@ final class SplitTestsController
             $versions[] = ['id' => $id, 'name' => $name, 'weight' => max(0, $weight)] + ($rows[(string) $id] ?? self::noClicks());
         }
 
-        return ['data' => [
+        return [
             'test' => [
                 'kind' => 'rotator_rule',
                 'rotator_id' => $rotatorId,
@@ -215,7 +247,9 @@ final class SplitTestsController
                 'name' => (string) $rule['name'] . ' › ' . (string) $rule['rule_name'],
                 'metric' => 'conversions',
             ],
-        ] + $this->analysis($versions, $params, $settings, $where, $binds, $types)];
+            'versions' => $versions,
+            'scope' => [$where, $binds, $types],
+        ];
     }
 
     /**
@@ -361,7 +395,7 @@ final class SplitTestsController
      * @param array<string, mixed> $params
      * @return array{0: ?int, 1: int, 2: int}
      */
-    private function span(array $where, array $binds, string $types, array $params): array
+    public function span(array $where, array $binds, string $types, array $params): array
     {
         [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
         $end = min(time(), $to ?? PHP_INT_MAX);
@@ -389,7 +423,7 @@ final class SplitTestsController
      */
     private function filtered(array $params): array
     {
-        $params = array_diff_key($params, array_flip([...self::OWN_PARAMS, 'metric']));
+        $params = array_diff_key($params, array_flip([...self::OWN_PARAMS, 'metric', ...TestPlanParams::PARAMS]));
         if (!array_key_exists('show', $params)) {
             $params['show'] = 'real';
         }
@@ -442,6 +476,16 @@ final class SplitTestsController
         }
 
         return (float) $text;
+    }
+
+    /**
+     * What counts as a landing page's conversion: `conversions` unless asked.
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function metric(array $params): string
+    {
+        return self::choice($params, 'metric', self::METRICS, 'conversions');
     }
 
     /**

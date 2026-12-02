@@ -106,6 +106,51 @@ visitors, conversions and revenue.
 The numbers are the same, to 1e-9, as the split test checker's
 (`tests/Stats/SplitTestAnalysisParityTest.php` runs both).
 
+## Planning a test
+
+**Analyze › Test Planner** says how big a test has to be before it starts:
+the visitors each version needs to catch the smallest lift worth finding,
+the days that takes, rounded up to whole weeks so every weekday counts the
+same, and the day it can stop. Pick one of your landing page split tests or
+rotator rules and its own clicks fill in the figures; or enter the rate a
+new test starts from and its traffic. The same answer is `GET
+/reports/test-plan` (figures given), `GET /landing-pages/{id}/test-plan`,
+`GET /rotators/{id}/rules/{ruleId}/test-plan` and `GET
+/maxx/experiments/{key}/test-plan`; `p202 report test-plan`,
+`p202 landing-page test-plan`, `p202 rotator test-plan` and
+`p202 maxx experiment test-plan`; and the MCP tools `report_test_plan`,
+`landing_page_test_plan`, `rotator_test_plan` and `maxx_experiment_test_plan`.
+
+From a test's own clicks, over the report window and filters (real clicks
+unless `show` says otherwise):
+
+- the rate is that of all its versions' clicks together, and the traffic its
+  clicks of the last 7 days of the window (the average since its first click
+  when it has run less than a week);
+- the versions and weights are its own: a version with weight 0 is not
+  tested, and the version with the smallest share sets the pace;
+- it started on its first click, and its progress is the version furthest
+  behind.
+
+Any of these can be given instead (`baseline`, `visitors_per_day`, `start`).
+
+What it says:
+
+| Field | What it means |
+|---|---|
+| `visitors_needed_per_variant` | What each version needs to catch a lift of `mde` (10% of the rate unless set) at the chosen confidence (95%) and power (80%): a two-proportion z-test, each challenger held to the confidence divided by the number of challengers (Bonferroni; `correction=none` turns it off), `one_sided` to look only for a lift |
+| `weeks`, `planned_end` | The days that takes, in whole weeks, and the day it can stop. `status` is `ok` up to 4 weeks, `warn` up to 8 and `bad` beyond |
+| `curve` | The smallest lift it can catch if it stops after each day |
+| `faster` | What it can catch in 2 or 4 weeks, the traffic that finishes it in 4, and how long it takes with only two versions, from a rate further up the funnel (`upstream`), or looking only for a lift |
+| `power_check` | Given an `end`: its chance of catching the lift by then, the smallest lift it can catch by then, and whether that is enough |
+| `progress` | For a test that has run: the visitors the version furthest behind has, its chance of catching the lift now, and how many more days it needs |
+
+Stopping early, on the first day a version looks ahead, gives false winners:
+run it the weeks it says. A Maxx experiment shifts its traffic toward the
+version that is winning, so its plan, which assumes the split stays as it is,
+is a guide. The numbers are the same, to 1e-9, as the test duration
+planner's (`tests/Stats/TestSizingParityTest.php` runs both).
+
 ## What it does not do
 
 - With parallel tracking, the C4 the ad platform's tracking template sends
