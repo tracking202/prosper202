@@ -212,6 +212,27 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_hour_by_day", Command: []string{"report", "hour-by-day"}, Title: "Hour-by-day results, bids and ad schedules", Kind: mcpRead, Omit: append([]string{"paste"}, rareFilters...),
 		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off); paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",
 		Words: []string{"hour by day", "dayparting", "ad schedule", "bid adjustments by hour", "best hours to run ads", "hours to switch off", "weekday and hour", "google ads schedule", "microsoft ads schedule", "meta dayparting", "tiktok dayparting"}},
+
+	// Media buyer skills (My Account › AI Skills): instructions written for the
+	// account's settings, holding none of its figures (reports/skills).
+	{Name: "skill_list", Command: []string{"skill", "list"}, Title: "Media buyer skills", Kind: mcpRead,
+		Note:  "Audit, weekly review, search terms, creative fatigue: what each does and the report tools it uses.",
+		Words: skillWords("media buyer skills", "what skills can i install", "skills for claude")},
+	{Name: "skill_show", Command: []string{"skill", "show"}, Title: "A media buyer skill's SKILL.md", Kind: mcpRead,
+		Args:  []mcpArg{skillArg()},
+		Omit:  []string{"markdown"},
+		Note:  "Written for the settings given; save skill_md as <skill>/SKILL.md, or follow it now.",
+		Words: skillWords("skill text", "ad account audit", "weekly performance review", "search terms cleanup", "creative fatigue check")},
+}
+
+func skillArg() mcpArg {
+	return mcpArg{Name: "skill", Description: "The skill's name (from skill_list), such as ad-account-audit.", Required: true,
+		Pattern: skillIDPattern, Form: "a skill name such as ad-account-audit"}
+}
+
+// skillWords adds the words every skill task is also asked in.
+func skillWords(words ...string) []string {
+	return append(words, "skill.md", "agent skills", "media buying playbook")
 }
 
 func pixelAccountArg() mcpArg {
