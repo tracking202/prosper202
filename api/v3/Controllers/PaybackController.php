@@ -139,6 +139,7 @@ class PaybackController
             'annual_discount' => $discount / 100,
             'horizon_months' => $horizon,
             'other_spend' => $otherSpend,
+            'currency' => $currency,
         ]);
         // The rows are worked out whole (each needs every source's spend); the
         // page is the slice, read one past its end so `truncated` is a fact.

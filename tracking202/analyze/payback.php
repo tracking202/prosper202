@@ -194,8 +194,25 @@ template_top('Payback');
         . $pct($measured['logo_churn']) . ', revenue churn ' . $pct($measured['revenue_churn'])
         . ' and expansion ' . $pct($measured['expansion']) . ' a month, ' . $pct($measured['annual_share'])
         . ' billed yearly. Good: payback in 12 months or less and LTV:CAC of 3 or more.';
+    $caveats = [];
+    if ($measured['basis_reason'] !== null) {
+        $caveats[] = $measured['basis_reason'];
+    }
+    if ($measured['expansion_capped'] === true) {
+        $caveats[] = 'Expansion measured ' . $pct($measured['expansion_measured']) . ' a month; the model uses '
+            . $pct($measured['expansion']) . ', the most that keeps a year\'s revenue retention at '
+            . round(PaybackReport::MAX_NET_RETENTION_12M * 100) . '%, since a few large upgrades in a short'
+            . ' history would otherwise compound into a lifetime value no business reaches.';
+    }
+    if ($measured['other_currency_active'] > 0 && !isset($total['problems']['arpa'])) {
+        $caveats[] = number_format((int) $measured['other_currency_active']) . ' active subscriptions bill in'
+            . ' another currency than ' . $currency . ' and are not counted.';
+    }
     ?>
     <div class="form-text mb-3"><?php echo $e($ratesLine); ?></div>
+    <?php if ($caveats !== []) { ?>
+        <div class="form-text mb-3" id="payback-caveats"><?php echo $e(implode(' ', $caveats)); ?></div>
+    <?php } ?>
 
     <div class="p202-panel mb-4">
         <div class="p202-panel__head">

@@ -102,9 +102,11 @@ final class PaybackMeasures
 
     /**
      * Subscriptions by their customer's source: paying customers and their
-     * MRR in $currency (a subscription in another currency is counted, not
-     * added), active subscriptions, those billed yearly, and cancellations
-     * in the last 90 days, which GET /ltv/mrr turns into its churn.
+     * MRR in $currency, active subscriptions, those billed yearly, and
+     * cancellations in the last 90 days, which GET /ltv/mrr turns into its
+     * churn, every one of them in $currency, so each rate is over the same
+     * subscriptions; those active in another currency are counted apart
+     * (`other_currency_active`), for the report to say they were left out.
      *
      * @return list<array{id: ?int, name: ?string, paying_customers: int, mrr: float, active: int,
      *     active_annual: int, canceled_in_window: int, other_currency_active: int}>
@@ -117,9 +119,11 @@ final class PaybackMeasures
                     COUNT(DISTINCT CASE WHEN s.status = 'active' AND s.currency = ? THEN s.customer_id END)
                         AS paying_customers,
                     COALESCE(SUM(CASE WHEN s.status = 'active' AND s.currency = ? THEN s.mrr END), 0) AS mrr,
-                    COALESCE(SUM(s.status = 'active'), 0) AS active,
-                    COALESCE(SUM(s.status = 'active' AND s.billing_interval = 'year'), 0) AS active_annual,
-                    COALESCE(SUM(s.status = 'canceled' AND s.canceled_at >= ?), 0) AS canceled_in_window,
+                    COALESCE(SUM(s.status = 'active' AND s.currency = ?), 0) AS active,
+                    COALESCE(SUM(s.status = 'active' AND s.currency = ? AND s.billing_interval = 'year'), 0)
+                        AS active_annual,
+                    COALESCE(SUM(s.status = 'canceled' AND s.currency = ? AND s.canceled_at >= ?), 0)
+                        AS canceled_in_window,
                     COALESCE(SUM(s.status = 'active' AND s.currency <> ?), 0) AS other_currency_active
              FROM 202_subscriptions s
              LEFT JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
@@ -128,7 +132,9 @@ final class PaybackMeasures
              GROUP BY $id, $name"
         );
         $windowStart = $now - self::CHURN_WINDOW_DAYS * 86400;
-        $this->conn->bind($stmt, 'ssisi', [$currency, $currency, $windowStart, $currency, $userId]);
+        $this->conn->bind($stmt, 'sssssisi', [
+            $currency, $currency, $currency, $currency, $currency, $windowStart, $currency, $userId,
+        ]);
 
         return array_map(static fn (array $row): array => [
             'id' => self::idOf($row['id']),
@@ -149,8 +155,12 @@ final class PaybackMeasures
      * in the next: `starting` is the revenue of customers who paid in the
      * first month of a pair, `lost` what those who paid nothing in the next
      * month had paid, `contraction` what those who paid less gave up and
-     * `expansion` what those who paid more added. A customer's first month
-     * adds to none of them. Only subscriptions billed every month count,
+     * `expansion` what those who paid more added. A customer's first paid
+     * month (the first in all their history, not only in these months) counts
+     * in `starting` and in `lost` (a customer who paid once and left has
+     * churned) but never in `contraction` or `expansion`: what a first month
+     * charges is an introductory price, a prorated part or a setup fee, so
+     * its step to the regular price is neither. Only subscriptions billed every month count,
      * since a yearly renewal reads as eleven months of churn and a weekly one
      * moves with the number of weeks in a month.
      *
@@ -167,32 +177,38 @@ final class PaybackMeasures
         $lastMonth = $thisMonth->modify('-1 month');
         $local = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
         $stmt = $this->conn->prepareRead(
-            "WITH cm AS (
+            "WITH everything AS (
                  SELECT re.customer_id, EXTRACT(YEAR_MONTH FROM $local) AS ym, SUM(re.amount) AS rev
                  FROM 202_revenue_events re
                  INNER JOIN 202_subscriptions s ON s.subscription_id = re.subscription_id AND s.user_id = re.user_id
-                 WHERE re.user_id = ? AND re.occurred_at >= ? AND re.occurred_at < ? AND re.currency = ?
+                 WHERE re.user_id = ? AND re.occurred_at < ? AND re.currency = ?
                    AND s.billing_interval = 'month' AND s.billing_interval_count = 1
                  GROUP BY re.customer_id, ym
-             )
+             ),
+             first_paid AS (
+                 SELECT customer_id, MIN(ym) AS ym FROM everything WHERE rev > 0 GROUP BY customer_id
+             ),
+             cm AS (SELECT customer_id, ym, rev FROM everything WHERE ym >= ?)
              SELECT $id AS id, $name AS name,
                     COALESCE(SUM(p.rev), 0) AS opening_revenue,
                     COALESCE(SUM(CASE WHEN n.rev IS NULL OR n.rev <= 0 THEN p.rev ELSE 0 END), 0) AS lost,
-                    COALESCE(SUM(CASE WHEN n.rev > 0 AND n.rev < p.rev THEN p.rev - n.rev ELSE 0 END), 0)
-                        AS contraction,
-                    COALESCE(SUM(CASE WHEN n.rev > p.rev THEN n.rev - p.rev ELSE 0 END), 0) AS expansion
+                    COALESCE(SUM(CASE WHEN p.ym > fp.ym AND n.rev > 0 AND n.rev < p.rev
+                        THEN p.rev - n.rev ELSE 0 END), 0) AS contraction,
+                    COALESCE(SUM(CASE WHEN p.ym > fp.ym AND n.rev > p.rev THEN n.rev - p.rev ELSE 0 END), 0)
+                        AS expansion
              FROM cm p
+             INNER JOIN first_paid fp ON fp.customer_id = p.customer_id
              LEFT JOIN cm n ON n.customer_id = p.customer_id AND n.ym = PERIOD_ADD(p.ym, 1)
              LEFT JOIN 202_customers c ON c.customer_id = p.customer_id AND c.user_id = ?
              $sourceJoin
              WHERE p.rev > 0 AND p.ym < ?
              GROUP BY $id, $name"
         );
-        $this->conn->bind($stmt, 'iiisii', [
+        $this->conn->bind($stmt, 'iisiii', [
             $userId,
-            $first->getTimestamp(),
             $thisMonth->getTimestamp(),
             $currency,
+            (int) $first->format('Ym'),
             $userId,
             (int) $lastMonth->format('Ym'),
         ]);

@@ -14,12 +14,19 @@ final class PaybackReportTest extends TestCase
         'other_spend' => 0.0];
 
     /** @return array<string, mixed> */
-    private static function subs(?int $id, int $paying, float $mrr, int $active, int $annual, int $canceled): array
-    {
+    private static function subs(
+        ?int $id,
+        int $paying,
+        float $mrr,
+        int $active,
+        int $annual,
+        int $canceled,
+        int $otherCurrency = 0
+    ): array {
         return [
             'id' => $id, 'name' => $id === null ? null : "Source $id", 'paying_customers' => $paying, 'mrr' => $mrr,
             'active' => $active, 'active_annual' => $annual, 'canceled_in_window' => $canceled,
-            'other_currency_active' => 0,
+            'other_currency_active' => $otherCurrency,
         ];
     }
 
@@ -151,5 +158,105 @@ final class PaybackReportTest extends TestCase
         self::assertArrayHasKey('logo_churn', $report['total']['problems']);
         self::assertNull($report['total']['paid']);
         self::assertArrayHasKey('arpa', $report['rows'][0]['problems']);
+    }
+
+    /**
+     * One $10 plan moved to $5,000 among forty customers measured expansion
+     * at 25 times the starting revenue a month, and compounded over 60 months
+     * that was a lifetime value of 1e43. It is cut back to what retains 120%
+     * of a year's revenue, and said so.
+     */
+    public function testExpansionIsCutBackToWhatAYearCanPlausiblyRetain(): void
+    {
+        foreach ([4990.0, 40.0] as $added) {
+            $report = PaybackReport::build(
+                [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
+                6000.0,
+                [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+                [self::subs(1, 40, 2000.0, 40, 0, 0)],
+                [self::move(1, 200.0, 0.0, 0.0, $added)],
+                self::SETTINGS
+            );
+            $row = $report['rows'][0];
+            $measured = $row['measured'];
+            self::assertTrue($measured['expansion_capped'], "expansion of $added on 200");
+            self::assertEqualsWithDelta($added / 200, $measured['expansion_measured'], 1e-12);
+            self::assertEqualsWithDelta(1.2, $row['net_revenue_retention_12m'], 1e-9);
+            // 40 customers at $50, 80% margin, no churn, at most 120% a year
+            // for 60 months: about 19 times a $200 cost, not billions.
+            self::assertLessThan(20.0, $row['ltv_cac'], "expansion of $added on 200");
+            self::assertSame($report['total']['measured']['expansion'], $measured['expansion']);
+        }
+
+        // An ordinary 1% a month is left as measured.
+        $report = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
+            6000.0,
+            [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+            [self::subs(1, 40, 2000.0, 40, 0, 3)],
+            [self::move(1, 10000.0, 200.0, 0.0, 100.0)],
+            self::SETTINGS
+        );
+        self::assertFalse($report['rows'][0]['measured']['expansion_capped']);
+        self::assertEqualsWithDelta(0.01, $report['rows'][0]['measured']['expansion'], 1e-12);
+    }
+
+    public function testAnAccountWithFewPayingCustomersSaysItsRatesAreEstimates(): void
+    {
+        $report = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 200.0]],
+            200.0,
+            [['id' => 1, 'name' => 'Search', 'new_customers' => 1]],
+            [self::subs(1, 1, 50.0, 1, 0, 0)],
+            [self::move(1, 50.0, 0.0, 0.0, 0.0)],
+            self::SETTINGS
+        );
+        $reason = $report['total']['measured']['basis_reason'];
+        self::assertIsString($reason);
+        self::assertStringContainsString('1 paying customer (fewer than 20)', $reason);
+        self::assertStringContainsString('no cancellation yet', $reason);
+        self::assertStringContainsString($reason, $report['rows'][0]['measured']['basis_reason']);
+
+        $many = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
+            6000.0,
+            [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+            [self::subs(1, 40, 2000.0, 40, 0, 3)],
+            [self::move(1, 10000.0, 200.0, 0.0, 100.0)],
+            self::SETTINGS
+        );
+        self::assertNull($many['total']['measured']['basis_reason']);
+    }
+
+    public function testSubscriptionsInAnotherCurrencyAreNamedNotSilentlyDropped(): void
+    {
+        $report = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 600.0]],
+            600.0,
+            [['id' => 1, 'name' => 'Search', 'new_customers' => 3]],
+            [self::subs(1, 0, 0.0, 0, 0, 0, 3)],
+            [],
+            self::SETTINGS + ['currency' => 'USD']
+        );
+        self::assertSame(3, $report['total']['measured']['other_currency_active']);
+        $problem = $report['total']['problems']['arpa'];
+        self::assertStringContainsString('No active subscription bills in USD', $problem);
+        self::assertStringContainsString('3 bill in another currency', $problem);
+        self::assertSame($problem, $report['rows'][0]['problems']['arpa']);
+    }
+
+    public function testEveryCustomerLeavingIsSaidAsDataNotAsAFormField(): void
+    {
+        $report = PaybackReport::build(
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
+            6000.0,
+            [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+            [self::subs(1, 40, 2000.0, 40, 0, 3)],
+            [self::move(1, 500.0, 500.0, 0.0, 0.0)],
+            self::SETTINGS
+        );
+        $problem = $report['total']['problems']['revenue_churn'];
+        self::assertStringContainsString('paid nothing the next', $problem);
+        self::assertStringNotContainsString('has to be', $problem);
     }
 }

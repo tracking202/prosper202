@@ -212,7 +212,8 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         self::assertSame([
             '10' => ['name' => 'Search', 'paying_customers' => 1, 'mrr' => 70.0, 'active' => 2, 'active_annual' => 1,
                 'canceled_in_window' => 0, 'other_currency_active' => 0],
-            '20' => ['name' => 'Social', 'paying_customers' => 0, 'mrr' => 0.0, 'active' => 1, 'active_annual' => 0,
+            // The euro subscription is in no rate, only counted apart.
+            '20' => ['name' => 'Social', 'paying_customers' => 0, 'mrr' => 0.0, 'active' => 0, 'active_annual' => 0,
                 'canceled_in_window' => 1, 'other_currency_active' => 1],
             'none' => ['name' => null, 'paying_customers' => 1, 'mrr' => 40.0, 'active' => 1, 'active_annual' => 0,
                 'canceled_in_window' => 0, 'other_currency_active' => 0],
@@ -233,6 +234,52 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 40.0, 'contraction' => 20.0,
                 'expansion' => 10.0],
             'none' => ['name' => null, 'starting' => 40.0, 'lost' => 0.0, 'contraction' => 0.0, 'expansion' => 0.0],
+        ], self::byId($move['rows']));
+    }
+
+    public function testAFirstPaidMonthIsNeverExpansionButLeavingAfterItIsChurn(): void
+    {
+        $t = self::utc('2026-03-01 12:00');
+        $this->exec("INSERT INTO 202_customers (customer_id, user_id, merged_into_customer_id, primary_ref,
+                first_seen_time, last_activity_time, first_click_id, created_at, updated_at) VALUES
+            (8, 1, NULL, 'c8', $t, $t, NULL, $t, $t),
+            (9, 1, NULL, 'c9', $t, $t, NULL, $t, $t),
+            (10, 1, NULL, 'c10', $t, $t, NULL, $t, $t)");
+        $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
+                billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
+                current_period_end, canceled_at, created_at, updated_at) VALUES
+            (8, 1, 8, 's8', 'USD', 'month', 1, 'active', 49, $t, $t, $t, NULL, $t, $t),
+            (9, 1, 9, 's9', 'USD', 'month', 1, 'canceled', 20, $t, $t, $t, $t, $t, $t),
+            (10, 1, 10, 's10', 'USD', 'month', 1, 'active', 30, $t, $t, $t, NULL, $t, $t)");
+        // 8: a $1 first month, then the $49 plan. 9: paid once and left.
+        // 10: first paid in April, before the months compared, so its May
+        // is not its first month and May -> June is expansion.
+        $events = [
+            [20, 8, 8, 1, '2026-09-15 12:00'],
+            [21, 8, 8, 49, '2026-10-15 12:00'],
+            [22, 8, 8, 49, '2026-11-15 12:00'],
+            [23, 9, 9, 20, '2026-10-15 12:00'],
+            [24, 10, 10, 10, '2026-04-15 12:00'],
+            [25, 10, 10, 10, '2026-05-15 12:00'],
+            [26, 10, 10, 30, '2026-06-15 12:00'],
+        ];
+        $rows = [];
+        foreach ($events as [$id, $customer, $sub, $amount, $when]) {
+            $at = self::utc($when);
+            $rows[] = "($id, 1, $customer, 'renewal', $amount, 'USD', $at, 'subscription', $sub, $at)";
+        }
+        $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, subscription_id, created_at) VALUES ' . implode(', ', $rows));
+
+        $measures = new PaybackMeasures(new Connection(self::$db));
+        $move = $measures->revenueMovement(1, 'ppc_network', 'USD', 'Asia/Kolkata', self::utc('2026-12-15 12:00'));
+        self::assertSame([
+            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 40.0, 'contraction' => 20.0,
+                'expansion' => 10.0],
+            // 40 (customer 3) + 1 and 49 (8) + 20 (9) + 10 and 30 (10);
+            // lost: 9's 20 and 10's June 30; expansion: 10's May -> June only.
+            'none' => ['name' => null, 'starting' => 150.0, 'lost' => 50.0, 'contraction' => 0.0,
+                'expansion' => 20.0],
         ], self::byId($move['rows']));
     }
 }

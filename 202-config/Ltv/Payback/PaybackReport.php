@@ -26,12 +26,22 @@ final class PaybackReport
     public const int MIN_PAYING_CUSTOMERS = 20;
 
     /**
+     * The most a year of revenue retention the model is given: 120%, what
+     * the best subscription businesses keep up year after year. A month-on-month figure is
+     * compounded over the whole horizon, so one large upgrade in a short
+     * history (a $10 plan moved to $5,000) would otherwise make a lifetime
+     * value of billions; expansion past it is cut back, and said so.
+     */
+    public const float MAX_NET_RETENTION_12M = 1.2;
+
+    /**
      * @param list<array{id: int, name: string, cost: float}> $spend the reports' cost per source in the window
      * @param float $totalSpend the reports' cost in the window, sources or none
      * @param list<array{id: ?int, name: ?string, new_customers: int}> $newCustomers
      * @param list<array<string, mixed>> $subscriptions PaybackMeasures::subscriptions()
      * @param list<array<string, mixed>> $movement PaybackMeasures::revenueMovement()['rows']
-     * @param array{gross_margin: float, annual_discount: float, horizon_months: int, other_spend: float} $settings
+     * @param array{gross_margin: float, annual_discount: float, horizon_months: int, other_spend: float,
+     *     currency?: string} $settings
      * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>}
      */
     public static function build(
@@ -69,6 +79,13 @@ final class PaybackReport
         $subsById = self::byId($subscriptions);
         $moveById = self::byId($movement);
         $account = ['basis' => 'account'] + self::measured(self::summed($subscriptions), self::summed($movement));
+        if ($account['paying_customers'] < self::MIN_PAYING_CUSTOMERS) {
+            $account['basis_reason'] = 'The account has ' . self::customers($account['paying_customers'])
+                . ' (fewer than ' . self::MIN_PAYING_CUSTOMERS . '), so its churn and expansion are measured on'
+                . ' too few to rely on' . ($account['canceled_in_window'] === 0 ? ', and no cancellation yet' : '')
+                . ': lifetime value and LTV:CAC are estimates until more customers have paid for longer.';
+        }
+        $currency = $settings['currency'] ?? null;
 
         $rows = [];
         $paidCustomers = 0;
@@ -81,15 +98,19 @@ final class PaybackReport
             $own = self::measured($subsById[$id] ?? null, $moveById[$id] ?? null);
             $measured = $own;
             if ($own['paying_customers'] < self::MIN_PAYING_CUSTOMERS) {
-                $measured = ['paying_customers' => $own['paying_customers']] + $account;
+                $measured = [
+                    'paying_customers' => $own['paying_customers'],
+                    'other_currency_active' => $own['other_currency_active'],
+                ] + $account;
                 $measured['basis'] = 'account';
-                $measured['basis_reason'] = $own['paying_customers'] . ' paying customers (fewer than '
-                    . self::MIN_PAYING_CUSTOMERS . '), so the account\'s rates stand in for the source\'s';
+                $measured['basis_reason'] = self::customers($own['paying_customers']) . ' (fewer than '
+                    . self::MIN_PAYING_CUSTOMERS . '), so the account\'s rates stand in for the source\'s'
+                    . ($account['basis_reason'] === null ? '' : '. ' . $account['basis_reason']);
             }
-            $model = PaybackEngine::calc(self::inputs($measured, $settings) + [
+            $model = self::explained(PaybackEngine::calc(self::inputs($measured, $settings) + [
                 'paid_spend' => $source['spend'],
                 'paid_customers' => (float) $source['new_customers'],
-            ]);
+            ]), $measured, $currency);
             $rows[] = [
                 'id' => $source['id'],
                 'name' => $source['name'],
@@ -100,12 +121,12 @@ final class PaybackReport
         usort($rows, static fn (array $a, array $b): int => [$b['spend'], $b['new_customers'], $a['id']]
             <=> [$a['spend'], $a['new_customers'], $b['id']]);
 
-        $model = PaybackEngine::calc(self::inputs($account, $settings) + [
+        $model = self::explained(PaybackEngine::calc(self::inputs($account, $settings) + [
             'paid_spend' => $totalSpend,
             'paid_customers' => (float) $paidCustomers,
             'all_customers' => (float) $allNew,
             'other_spend' => $settings['other_spend'],
-        ]);
+        ]), $account, $currency);
         $total = [
             'spend' => $totalSpend,
             'other_spend' => $settings['other_spend'],
@@ -134,8 +155,13 @@ final class PaybackReport
      *
      * @param ?array<string, mixed> $subs
      * @param ?array<string, mixed> $move
+     * `expansion` is what the model is given: the measured figure
+     * (`expansion_measured`), cut back where it would retain more than
+     * MAX_NET_RETENTION_12M of a year's revenue (`expansion_capped`).
+     *
      * @return array{paying_customers: int, arpa: ?float, logo_churn: ?float, revenue_churn: ?float,
-     *     expansion: ?float, annual_share: ?float, basis: string, basis_reason: ?string}
+     *     expansion: ?float, expansion_measured: ?float, expansion_capped: bool, annual_share: ?float,
+     *     canceled_in_window: int, other_currency_active: int, basis: string, basis_reason: ?string}
      */
     public static function measured(?array $subs, ?array $move): array
     {
@@ -145,20 +171,71 @@ final class PaybackReport
         $atRisk = $active + $canceled;
         $starting = (float) ($move['starting'] ?? 0.0);
         $months = PaybackMeasures::CHURN_WINDOW_DAYS / 30;
+        // GET /ltv/mrr's churn: cancellations in the window, a month's
+        // worth, over those who were subscribed at some point in it.
+        $logo = $atRisk > 0 ? ($canceled / $months) / $atRisk : null;
+        $revenueChurn = $starting > 0 ? ((float) $move['lost'] + (float) $move['contraction']) / $starting : null;
+        $expansion = $starting > 0 ? (float) $move['expansion'] / $starting : null;
+        $used = $expansion;
+        $gross = $revenueChurn ?? $logo;
+        if ($expansion !== null && $gross !== null) {
+            $most = max(0.0, self::MAX_NET_RETENTION_12M ** (1 / 12) - 1 + $gross);
+            $used = min($expansion, $most);
+        }
 
         return [
             'paying_customers' => $paying,
             'arpa' => $paying > 0 ? (float) $subs['mrr'] / $paying : null,
-            // GET /ltv/mrr's churn: cancellations in the window, a month's
-            // worth, over those who were subscribed at some point in it.
-            'logo_churn' => $atRisk > 0 ? ($canceled / $months) / $atRisk : null,
-            'revenue_churn' => $starting > 0
-                ? ((float) $move['lost'] + (float) $move['contraction']) / $starting : null,
-            'expansion' => $starting > 0 ? (float) $move['expansion'] / $starting : null,
+            'logo_churn' => $logo,
+            'revenue_churn' => $revenueChurn,
+            'expansion' => $used,
+            'expansion_measured' => $expansion,
+            'expansion_capped' => $used !== $expansion,
             'annual_share' => $active > 0 ? (int) $subs['active_annual'] / $active : null,
+            'canceled_in_window' => $canceled,
+            'other_currency_active' => (int) ($subs['other_currency_active'] ?? 0),
             'basis' => 'source',
             'basis_reason' => null,
         ];
+    }
+
+    private static function customers(int $n): string
+    {
+        return $n . ($n === 1 ? ' paying customer' : ' paying customers');
+    }
+
+    /**
+     * The engine's problems are worded for a form someone fills in; where a
+     * measured figure caused one, say what in the data did.
+     *
+     * @param array<string, mixed> $model
+     * @param array<string, mixed> $measured
+     * @return array<string, mixed>
+     */
+    private static function explained(array $model, array $measured, ?string $currency): array
+    {
+        if (!isset($model['problems'])) {
+            return $model;
+        }
+        $other = (int) $measured['other_currency_active'];
+        if (isset($model['problems']['arpa']) && $measured['paying_customers'] === 0) {
+            $in = $currency === null ? 'the account\'s currency' : $currency;
+            $model['problems']['arpa'] = $other > 0
+                ? "No active subscription bills in $in, the account's currency; $other bill in another currency"
+                    . ' and are not counted, since their revenue cannot be added to it.'
+                : "No subscription in $in is active, so there is no revenue per account to measure.";
+        }
+        if (isset($model['problems']['revenue_churn']) && $measured['revenue_churn'] !== null) {
+            $model['problems']['revenue_churn'] = 'In the last ' . PaybackMeasures::REVENUE_MONTHS
+                . ' complete months every customer who paid in one month paid nothing the next, so there'
+                . ' is no lifetime to measure.';
+        }
+        if (isset($model['problems']['logo_churn']) && $measured['logo_churn'] === null) {
+            $model['problems']['logo_churn'] = 'No subscription was active or canceled in the last '
+                . PaybackMeasures::CHURN_WINDOW_DAYS . ' days, so there is no churn to measure.';
+        }
+
+        return $model;
     }
 
     /**

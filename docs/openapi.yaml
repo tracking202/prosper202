@@ -13694,8 +13694,11 @@ paths:
         paying customers), customer churn (cancellations in the last 90 days,
         as GET /ltv/mrr counts them), revenue churn and expansion (month on
         month over the last six complete months, monthly-billed subscriptions
-        only) and the share billed yearly are the source's own customers' as
-        they stand. A source with fewer than 20 paying customers is judged on
+        only; a customer's first paid month counts toward revenue churn when
+        they leave after it, never toward expansion or contraction) and the
+        share billed yearly are the source's own customers' as they stand,
+        in the account's currency. Expansion is cut back where it would
+        retain more than 120% of a year's revenue (`expansion_capped`). A source with fewer than 20 paying customers is judged on
         the account's rates with its own cost (`measured.basis` is `account`
         and `basis_reason` says why). Lifetime value is gross profit summed
         over `horizon_months`; payback is the month the running gross profit
@@ -20282,10 +20285,28 @@ components:
         arpa: {type: number, nullable: true, description: "Active MRR per paying customer, in the account's currency"}
         logo_churn: {type: number, nullable: true, description: Customers lost a month, as a fraction}
         revenue_churn: {type: number, nullable: true, description: Revenue lost or contracted a month, as a fraction}
-        expansion: {type: number, nullable: true, description: Revenue added by existing customers a month, as a fraction}
+        expansion:
+          type: number
+          nullable: true
+          description: >-
+            Revenue added by existing customers a month, as a fraction, as the model uses it: the measured
+            figure, cut back where it would retain more than 120% of a year's revenue
+        expansion_measured: {type: number, nullable: true, description: "Expansion as measured, before any cut"}
+        expansion_capped: {type: boolean, description: "True when expansion was cut back from expansion_measured"}
         annual_share: {type: number, nullable: true, description: Active subscriptions billed yearly, as a fraction}
+        canceled_in_window: {type: integer, description: "Subscriptions in the account's currency canceled in the last 90 days"}
+        other_currency_active:
+          type: integer
+          description: >-
+            Active subscriptions billed in another currency than the account's: left out of every figure, as
+            their revenue cannot be added to it
         basis: {type: string, enum: [source, account]}
-        basis_reason: {type: string, nullable: true}
+        basis_reason:
+          type: string
+          nullable: true
+          description: >-
+            Why the rates are not the source's own, or (for the account) that fewer than 20 paying customers
+            make them estimates
 
     LtvPaybackLever:
       type: object

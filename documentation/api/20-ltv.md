@@ -172,8 +172,17 @@ Payback in the app and `p202 ltv payback` answer the same.
   cancellations in the last 90 days, a month's worth, over the subscriptions
   active at some point in them. **Revenue churn and expansion**: each
   customer's monthly-billed revenue month on month over the last six complete
-  months in the account's timezone. These are the source's customers' as they
-  stand, whenever they were acquired.
+  months in the account's timezone. A customer's first paid month is often an
+  introductory price, a prorated part or a setup fee, so its step to the next
+  month is not counted as expansion or contraction (leaving after it is still
+  churn). Expansion is cut back where it would retain more than 120% of a
+  year's revenue, since a month-on-month figure compounds over the whole
+  horizon; `measured.expansion_measured` and `expansion_capped` say when.
+  Every figure counts subscriptions in the account's currency only;
+  `other_currency_active` is how many active ones were left out. These are the
+  source's customers' as they stand, whenever they were acquired.
+- An account with fewer than 20 paying customers is judged all the same, and
+  `total.measured.basis_reason` says its rates are estimates.
 - A source with fewer than 20 paying customers is judged on the account's
   rates with its own cost: its `measured.basis` is `account`, with the reason.
 - **Gross margin** is yours: `gross_margin_pct` is required (above 0, up to
