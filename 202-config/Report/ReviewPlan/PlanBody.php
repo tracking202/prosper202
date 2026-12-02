@@ -55,10 +55,14 @@ final class PlanBody
             $errors['target'] = 'is required: a number above 0';
         } elseif ($mode === 'roas' && $target > 100) {
             $errors['target'] = 'is a ROAS as a multiple, 100 at most: 3 for 300%';
+        } elseif (self::finerThan($target, 5)) {
+            $errors['target'] = self::placesMessage(5);
         }
         $budget = $body['monthly_budget'] ?? null;
         if ($budget !== null && (!self::isNumber($budget) || !($budget > 0) || $budget > self::MAX_AMOUNT)) {
             $errors['monthly_budget'] = 'must be a number above 0, or null for none';
+        } elseif ($budget !== null && self::finerThan($budget, 2)) {
+            $errors['monthly_budget'] = self::placesMessage(2);
         }
         $checks = $body['checks'] ?? null;
         if (!is_array($checks) || !array_is_list($checks) || $checks === []) {
@@ -181,12 +185,12 @@ final class PlanBody
             $errors += self::intField($check, $at, 'lookback_days', 1, 400, 'days to look back');
             $errors += self::intField($check, $at, 'skip_recent_days', 0, 60, 'most recent days to leave out, for sales still to come');
             $errors += self::intField($check, $at, 'min_conversions', 1, 10000, 'conversions a row needs before it is scaled');
-            $errors += self::numberField($check, $at, 'cut_multiple', static fn (float $v): bool => $v > 1 && $v <= 10, 'a multiple of the target above 1 and at most 10');
-            $errors += self::numberField($check, $at, 'scale_multiple', static fn (float $v): bool => $v > 0 && $v < 1, 'a multiple of the target between 0 and 1');
-            $errors += self::numberField($check, $at, 'min_cost', static fn (float $v): bool => $v >= 0 && $v <= self::MAX_AMOUNT, 'the spend a row needs before it is judged, 0 or more');
+            $errors += self::numberField($check, $at, 'cut_multiple', static fn (float $v): bool => $v > 1 && $v <= 10, 'a multiple of the target above 1 and at most 10', 3);
+            $errors += self::numberField($check, $at, 'scale_multiple', static fn (float $v): bool => $v > 0 && $v < 1, 'a multiple of the target between 0 and 1', 3);
+            $errors += self::numberField($check, $at, 'min_cost', static fn (float $v): bool => $v >= 0 && $v <= self::MAX_AMOUNT, 'the spend a row needs before it is judged, 0 or more', 2);
         }
         if ($kind === PlanCatalog::KIND_PACING) {
-            $errors += self::numberField($check, $at, 'pace_tolerance_pct', static fn (float $v): bool => $v > 0 && $v <= 100, 'a percentage above 0 and at most 100');
+            $errors += self::numberField($check, $at, 'pace_tolerance_pct', static fn (float $v): bool => $v > 0 && $v <= 100, 'a percentage above 0 and at most 100', 2);
         }
 
         return $errors;
@@ -211,14 +215,41 @@ final class PlanBody
      * @param callable(float): bool $ok
      * @return array<string, string>
      */
-    private static function numberField(array $check, string $at, string $field, callable $ok, string $what): array
-    {
+    private static function numberField(
+        array $check,
+        string $at,
+        string $field,
+        callable $ok,
+        string $what,
+        int $places,
+    ): array {
         $value = $check[$field] ?? null;
-        if ($value === null || (self::isNumber($value) && $ok((float) $value))) {
+        if ($value === null) {
             return [];
         }
+        if (!self::isNumber($value) || !$ok((float) $value)) {
+            return ["$at.$field" => "must be $what, or null for the default"];
+        }
+        if (self::finerThan((float) $value, $places)) {
+            return ["$at.$field" => self::placesMessage($places)];
+        }
 
-        return ["$at.$field" => "must be $what, or null for the default"];
+        return [];
+    }
+
+    /**
+     * Whether the column, which keeps $places decimals, would store another
+     * number: 1.0004 as a cut stored as 1.000 makes every run fail, and a
+     * target of 0.000001 is stored as 0.
+     */
+    private static function finerThan(float $value, int $places): bool
+    {
+        return round($value, $places) != $value;
+    }
+
+    private static function placesMessage(int $places): string
+    {
+        return "keeps $places decimal places at most: round it to $places";
     }
 
     private static function isNumber(mixed $value): bool

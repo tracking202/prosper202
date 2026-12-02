@@ -38,9 +38,11 @@ final class PlanSuggestion
         if ($mode !== 'cpa' && $mode !== 'roas') {
             $errors['mode'] = 'must be cpa or roas';
         }
-        $target = self::number($query, 'target', $errors, 'a number above 0', true);
-        $budget = self::number($query, 'budget', $errors, 'a monthly ad budget above 0', true);
-        $aov = self::number($query, 'aov', $errors, 'an average order value above 0', true);
+        // A target and a budget take the decimals their columns keep, so the
+        // draft saves as it stands (PlanBody refuses finer).
+        $target = self::number($query, 'target', $errors, 'a number above 0', true, 5);
+        $budget = self::number($query, 'budget', $errors, 'a monthly ad budget above 0', true, 2);
+        $aov = self::number($query, 'aov', $errors, 'an average order value above 0', true, 6);
         $channels = self::list($query, 'channels', array_keys(PlanBuilder::CHANNELS), $errors);
         $problems = self::list($query, 'problems', array_keys(PlanBuilder::PROBLEMS), $errors);
         $other = self::whole($query, 'other_channels', 0, 50, $errors) ?? 0;
@@ -101,10 +103,11 @@ final class PlanSuggestion
             $answers['budget'] = round($cost, 2);
             $filled['budget'] = $answers['budget'];
         }
-        if ($leads > 0) {
-            $answers['sales'] = (float) $leads;
-            $filled['sales_per_month'] = $leads;
-        }
+        // The summary was read, so its leads are the count, 0 included: left
+        // null, the plan would estimate sales from budget / target and say
+        // "about 120 sales a month" of an account that has none.
+        $answers['sales'] = (float) $leads;
+        $filled['sales_per_month'] = $leads;
         if ($answers['mode'] === 'roas' && $answers['aov'] === null && $leads > 0 && $income > 0) {
             $answers['aov'] = round($income / $leads, 2);
             $filled['aov'] = $answers['aov'];
@@ -146,7 +149,8 @@ final class PlanSuggestion
         $plan['draft'] = $plan['target'] === null ? null : [
             'name' => 'Review plan',
             'target_mode' => $plan['mode'],
-            'target' => $plan['target'],
+            // A ROAS over 100 read as a percentage gains two decimals.
+            'target' => round($plan['target'], 5),
             'monthly_budget' => $budget,
             'checks' => $draft,
         ];
@@ -171,14 +175,22 @@ final class PlanSuggestion
      * @param array<string, mixed> $query
      * @param array<string, string> $errors
      */
-    private static function number(array $query, string $field, array &$errors, string $what, bool $positive): ?float
-    {
+    private static function number(
+        array $query,
+        string $field,
+        array &$errors,
+        string $what,
+        bool $positive,
+        int $places,
+    ): ?float {
         $value = self::text($query, $field);
         if ($value === null) {
             return null;
         }
-        if (preg_match('/^\d{1,12}(\.\d{1,6})?$/', $value) !== 1 || ($positive && !((float) $value > 0))) {
-            $errors[$field] = 'must be ' . $what . ', written as digits with an optional decimal point (got ' . substr($value, 0, 40) . ')';
+        $digits = preg_match('/^\d{1,12}(\.\d{1,' . $places . '})?$/', $value) === 1;
+        if (!$digits || ($positive && !((float) $value > 0))) {
+            $errors[$field] = 'must be ' . $what . ', written as digits with at most ' . $places
+                . ' decimal places (got ' . substr($value, 0, 40) . ')';
 
             return null;
         }

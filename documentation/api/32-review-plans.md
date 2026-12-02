@@ -83,7 +83,11 @@ Fields only a `rows` check reads, each `null` for its default:
 | `min_cost` | 1.5 × the target in `cpa` mode; in `roas` mode 1% of the monthly budget where one is set, else 0 | Spend a row needs before it is judged |
 | `min_conversions` | 3 | Conversions a row needs before it is scaled |
 
-A field the check does not read is refused rather than ignored. A check sent
+A field the check does not read is refused rather than ignored. A number
+with more decimals than its column keeps is refused naming it, never rounded:
+`target` keeps 5, `monthly_budget`, `min_cost` and `pace_tolerance_pct` 2,
+`cut_multiple` and `scale_multiple` 3. In `/suggest`, `target` takes 5 and
+`budget` 2. A check sent
 to `PUT` with its `id` keeps its runs and schedule; a check left out is
 deleted with its runs; a check without an `id` is new. `POST` refuses ids.
 
@@ -93,7 +97,7 @@ deleted with its runs; a check without an `id` is new. `POST` refuses ids.
 `type` (`ecom`, `saas`, `lead`, `app`, `agent`), `mode`, `target`, `budget`
 (monthly), `aov`, `channels` and `other_channels`, `problems` (comma
 separated: what worries you most), `currency` and `year`. `from_data=1`
-reads the budget, sales and order value you leave out from the account's
+reads the budget, sales (0 when it sold nothing) and order value you leave out from the account's
 last 30 days of real (bot-filtered) traffic, and `filled_from_data` says
 which it read. Without a budget and without data to read one from, it is a
 `422` on `budget`.

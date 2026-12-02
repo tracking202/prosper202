@@ -78,6 +78,17 @@ final class PlanBodyTest extends TestCase
         yield 'one check twice' => [self::body(['checks' => [
             ['check' => 'pacing', 'cadence' => 'weekly'], ['check' => 'pacing', 'cadence' => 'monthly'],
         ]]), 'checks.1.check'];
+        // Finer than the column keeps: stored as another number with no error.
+        yield 'target finer than 5 places' => [self::body(['target' => 0.000001]), 'target'];
+        yield 'budget finer than cents' => [self::body(['monthly_budget' => 12000.004]), 'monthly_budget'];
+        yield 'cut finer than 3 places' => [self::body([], ['cut_multiple' => 1.0004]), 'checks.0.cut_multiple'];
+        yield 'min cost finer than cents' => [self::body([], ['min_cost' => 0.004]), 'checks.0.min_cost'];
+        yield 'scale finer than 3 places' => [self::body(['checks' => [
+            ['check' => 'countries', 'cadence' => 'quarterly', 'scale_multiple' => 0.8005],
+        ]]), 'checks.0.scale_multiple'];
+        yield 'pace tolerance finer than 2 places' => [self::body(['checks' => [
+            ['check' => 'pacing', 'cadence' => 'weekly', 'pace_tolerance_pct' => 0.004],
+        ]]), 'checks.0.pace_tolerance_pct'];
         yield 'a rows field on a page check' => [self::body(['checks' => [
             ['check' => 'split_tests', 'cadence' => 'launch', 'lookback_days' => 7],
         ]]), 'checks.0.lookback_days'];
@@ -90,6 +101,16 @@ final class PlanBodyTest extends TestCase
     public function testAMalformedValueIsRefusedByName(array $body, string $field): void
     {
         self::assertArrayHasKey($field, PlanBody::errors($body, self::available(), true));
+    }
+
+    public function testValuesAtTheirColumnsScaleAreTaken(): void
+    {
+        $body = self::body(['target' => 12.34567, 'monthly_budget' => 12000.05, 'checks' => [
+            ['check' => 'countries', 'cadence' => 'quarterly',
+                'cut_multiple' => 1.125, 'scale_multiple' => 0.875, 'min_cost' => 9.99],
+            ['check' => 'pacing', 'cadence' => 'weekly', 'pace_tolerance_pct' => 7.25],
+        ]]);
+        self::assertSame([], PlanBody::errors($body, self::available(), true));
     }
 
     public function testACheckThisInstallLacksIsRefused(): void
