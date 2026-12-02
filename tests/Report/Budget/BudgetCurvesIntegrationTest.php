@@ -205,8 +205,10 @@ final class BudgetCurvesIntegrationTest extends TestCase
                 0.01,
                 'spend as stored, another account\'s left out'
             );
-            self::assertEqualsWithDelta($c['base'], $row['today'], 1e-6);
-            self::assertEqualsWithDelta($c['next'], $row['new'], 1e-6);
+            self::assertEqualsWithDelta($c['cur'], $row['today'], 1e-6);
+            self::assertEqualsWithDelta($c['base'], $row['at_budget'], 1e-6);
+            // only a move changes a source's budget
+            self::assertEqualsWithDelta(BudgetPlanner::worthMoving($plan) ? $c['next'] : $c['base'], $row['new'], 1e-6);
         }
         self::assertEqualsWithDelta($plan['gain'], $answer['gain'], 1e-6);
         self::assertSame(BudgetPlanner::worthMoving($plan) ? 'move' : 'keep', $answer['verdict']);
