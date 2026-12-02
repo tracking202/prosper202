@@ -199,6 +199,11 @@ class CapabilitiesController
                     // together. A sync writes a redirector this way when
                     // the target advertises it.
                     'rotator_with_rules' => true,
+                    // GET /reports/channel-mix: what each traffic source's
+                    // spend adds to total sales, from the account's weeks
+                    // (`p202 report channel-mix`, the connector's
+                    // report_channel_mix).
+                    'report_channel_mix' => true,
                     // GET /reports/payout?aff_campaign_id=: a campaign's
                     // default payout under the reports' rules (reports:read,
                     // masked for a role without access_to_campaign_data), so

@@ -1,0 +1,522 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Report\ChannelMix;
+
+/**
+ * The channel mix answer from an account's own weeks: what each traffic
+ * source's spend adds to total sales, beside the sales its clicks are
+ * credited with, what its next dollar returns, and the one budget move the
+ * model can stand behind.
+ *
+ * MixModel does the arithmetic. What follows from it (which sources are
+ * modelled, the verdicts, the move, the cautions and how they read) is
+ * decided here, so the page, the API and the CLI say the same thing.
+ */
+final class ChannelMix
+{
+    public const array MEASURES = ['revenue', 'conversions'];
+
+    /** Weeks read when the caller names none: two years. */
+    public const int DEFAULT_WEEKS = 104;
+
+    /** Below this many weeks the ranges are very wide. */
+    private const int FEW_WEEKS = 26;
+
+    /** A move by the ranking alone needs this many reruns in 10 to agree... */
+    private const float MOVE_AGREEMENT = 0.8;
+    /** ...and the better next dollar to return this much more. */
+    private const float MOVE_GAP = 1.25;
+    /** A move or a cut shifts this share of the source's weekly spend; growth raises it by as much. */
+    private const float MOVE_SHARE = 0.15;
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * @param list<array{week: string, start: string, revenue: float, conversions: float}> $weeks the
+     *        complete weeks asked for, oldest first: the account's total sales in each
+     * @param list<array{id: ?int, name: string, spend: list<float>, revenue: list<float>,
+     *     conversions: list<float>}> $sources
+     *        each traffic source's spend and last-click sales in each of $weeks; id null for clicks with no source
+     * @param array{sales?: ?string, margin?: ?float} $asked the measure (null: revenue when there is any)
+     *        and the gross margin as a share (0.6 for 60%)
+     * @param ?int $reruns the model's reruns, for tests; null sizes them from the data
+     * @return array<string, mixed>
+     */
+    public static function answer(array $weeks, array $sources, array $asked, ?int $reruns = null): array
+    {
+        $count = count($weeks);
+        foreach ($sources as $source) {
+            foreach (['spend', 'revenue', 'conversions'] as $field) {
+                if (count($source[$field]) !== $count) {
+                    throw new \InvalidArgumentException("{$source['name']} has " . count($source[$field])
+                        . " weeks of $field, not $count");
+                }
+            }
+        }
+        $notes = [];
+        $margin = $asked['margin'] ?? null;
+        if ($margin !== null && !($margin > 0 && $margin <= 1)) {
+            throw new \InvalidArgumentException("A margin is a share above 0 and at most 1, not $margin");
+        }
+
+        $measure = $asked['sales'] ?? null;
+        if ($measure === null) {
+            $revenue = array_sum(array_column($weeks, 'revenue'));
+            $measure = $revenue > 0 ? 'revenue' : 'conversions';
+            if ($measure === 'conversions' && $count > 0) {
+                $notes[] = 'No revenue was tracked in these weeks, so sales are counted as conversions.';
+            }
+        } elseif (!in_array($measure, self::MEASURES, true)) {
+            throw new \InvalidArgumentException("No sales measure named $measure");
+        }
+        $breakEven = null;
+        if ($margin !== null) {
+            if ($measure === 'revenue') {
+                $breakEven = 1 / $margin;
+            } else {
+                $notes[] = 'The margin is not used: sales are counted as conversions, so there is no revenue'
+                    . ' to set against spend.';
+            }
+        }
+
+        // The account's weeks start at its first week with any clicks: the weeks before are not weeks of no sales.
+        $first = 0;
+        while ($first < $count && !self::active($weeks, $sources, $first)) {
+            $first++;
+        }
+        if ($first > 0 && $first < $count) {
+            $notes[] = 'Started at the week of ' . $weeks[$first]['start'] . ', the first with any clicks; the '
+                . self::plural($first, 'week') . ' before it had none.';
+        }
+        $weeks = array_slice($weeks, $first);
+        $n = count($weeks);
+        foreach ($sources as $i => $source) {
+            foreach (['spend', 'revenue', 'conversions'] as $field) {
+                $sources[$i][$field] = array_slice($source[$field], $first);
+            }
+        }
+        $sales = array_map(static fn (array $w): float => (float) $w[$measure], $weeks);
+        $totalSales = array_sum($sales);
+
+        $answer = [
+            'state' => 'modelled',
+            'reason' => null,
+            'sales' => [
+                'measure' => $measure,
+                'total' => self::money($totalSales),
+                'from_media' => null,
+                'base' => null,
+                'media_share' => null,
+            ],
+            'weeks' => [
+                'asked' => $count,
+                'used' => $n,
+                'from' => $n > 0 ? $weeks[0]['start'] : null,
+                'to' => $n > 0 ? self::lastDay($weeks[$n - 1]['start']) : null,
+            ],
+            'margin' => $margin,
+            'break_even' => $breakEven === null ? null : self::ratio($breakEven),
+            'channels' => [],
+            'plan' => null,
+            'fit' => null,
+            'warnings' => [],
+            'notes' => [],
+            'weekly' => [],
+        ];
+
+        // The channels are the sources with spend; the others' sales are part of the base.
+        $spending = [];
+        $unspent = 0;
+        foreach ($sources as $source) {
+            $spend = array_sum($source['spend']);
+            if ($spend > 0) {
+                $spending[] = $source + ['total' => $spend];
+            } elseif (array_sum($source[$measure]) > 0) {
+                $unspent++;
+            }
+        }
+        if ($unspent > 0) {
+            $notes[] = self::plural($unspent, 'traffic source') . ' had sales but no spend in these weeks;'
+                . ' those sales count toward the base.';
+        }
+        $short = match (true) {
+            $n === 0 => ['no_clicks', 'No clicks in these weeks.'],
+            $spending === [] => ['no_spend', 'No spend was tracked in these weeks, so there is nothing to split'
+                . ' sales across. Add costs to your traffic sources to model them.'],
+            $totalSales <= 0 => ['no_sales', 'No ' . ($measure === 'revenue' ? 'revenue' : 'conversions')
+                . ' were tracked in these weeks.'],
+            $n < MixModel::MIN_WEEKS => ['too_few_weeks', 'The model needs at least ' . MixModel::MIN_WEEKS
+                . ' weeks with clicks, and ' . self::FEW_WEEKS . ' or more to say much; there are ' . $n . '.'],
+            default => null,
+        };
+        if ($short !== null) {
+            [$answer['state'], $answer['reason']] = $short;
+            $answer['notes'] = $notes;
+
+            return $answer;
+        }
+
+        $channels = self::channelsOf($spending, $notes);
+        $model = MixModel::analyse(array_map(static fn (int $i): array => [
+            'd' => self::dayOf($weeks[$i]['start']),
+            'y' => $sales[$i],
+            'x' => array_map(static fn (array $c): float => $c['spend'][$i], $channels),
+        ], array_keys($weeks)), count($channels), $reruns);
+        if ($model === null) {
+            $answer['state'] = 'unfitted';
+            $answer['reason'] = 'The model could not be fitted to these weeks.';
+            $answer['notes'] = $notes;
+
+            return $answer;
+        }
+        $notes[] = 'Sales are counted in the week of the click that led to them, and only the sales Prosper202'
+            . ' tracked are counted.';
+
+        $plan = self::plan($model, $channels, $breakEven, $n);
+        $out = [];
+        foreach ($model['channels'] as $j => $m) {
+            $c = $channels[$j];
+            $tracked = array_sum($c[$measure]);
+            $weekly = $c['total'] / $n;
+            $suggested = $weekly;
+            if ($plan['from'] === $j) {
+                $suggested -= $plan['amount'];
+            }
+            if ($plan['to'] === $j) {
+                $suggested += $plan['kind'] === 'grow' ? self::MOVE_SHARE * $weekly : $plan['amount'];
+            }
+            $range = $m['roi_range'];
+            $row = [
+                'ppc_network_id' => $c['id'],
+                'name' => $c['name'],
+                'kind' => $c['kind'],
+                'spend' => self::money($m['spend']),
+                'weekly_spend' => self::money($weekly),
+                'share_of_spend' => self::ratio($m['share']),
+                'tracked_sales' => self::money($tracked),
+                'tracked_share' => self::ratio($tracked / $totalSales),
+                'contribution' => self::range($m['contrib_range'], $m['contrib'], 2),
+                'estimated_share' => self::ratio($m['contrib'] / $totalSales),
+                'return' => self::range($range, $m['roi'], 4),
+                'next_return' => self::range($m['mroi_range'], $m['mroi'], 4),
+                'cost_per_extra_sale' => null,
+                'next_sale_cost' => null,
+                'carryover' => $m['theta'],
+                'half_life_weeks' => round($m['half_life'], 1),
+                'saturation' => match (true) {
+                    $m['linear'] => 'none',
+                    $m['sat_level'] > 0.55 => 'near_top',
+                    $m['sat_level'] > 0.3 => 'some',
+                    default => 'little',
+                },
+                'saturation_level' => self::ratio($m['sat_level']),
+                'spend_variation' => self::ratio($m['cv']),
+                'weeks_without_spend' => $m['zero_weeks'],
+                'effect_found' => !$m['dropped'] && $range['hi'] !== null && $range['hi'] > 1e-9,
+                'clear' => $m['clear'],
+                'chance_of_no_effect' => self::ratio($m['p_zero']),
+                'verdict' => self::verdict($m, $breakEven),
+                'suggested_weekly_spend' => self::money(max(0.0, $suggested)),
+            ];
+            if ($measure === 'conversions') {
+                $row['cost_per_extra_sale'] = [
+                    'low' => self::inverseOf($range['hi']),
+                    'mid' => self::inverseOf($m['roi']),
+                    'high' => self::inverseOf($range['lo']),
+                ];
+                $row['next_sale_cost'] = self::inverseOf($m['mroi']);
+            }
+            $out[] = $row;
+        }
+
+        $ref = static fn (?int $j): ?array => $j === null ? null : [
+            'name' => $channels[$j]['name'],
+            'ppc_network_id' => $channels[$j]['id'],
+            'kind' => $channels[$j]['kind'],
+        ];
+        $ranking = $model['ranking'];
+        $answer['sales']['from_media'] = self::money($model['media']);
+        $answer['sales']['base'] = self::money($model['base']);
+        $answer['sales']['media_share'] = self::ratio($model['media'] / $totalSales);
+        $answer['channels'] = $out;
+        $answer['plan'] = [
+            'kind' => $plan['kind'],
+            'from' => $ref($plan['from']),
+            'to' => $ref($plan['to']),
+            'weekly_amount' => $plan['amount'] === null ? null : self::money($plan['amount']),
+            'ranking' => $ranking === null ? null : [
+                'from' => $ref($ranking['from']),
+                'to' => $ref($ranking['to']),
+                'agreement' => self::ratio($ranking['p']),
+            ],
+        ];
+        $answer['fit'] = [
+            'r2' => self::ratio($model['r2']),
+            'holdout_error' => $model['mape'] === null ? null : self::ratio($model['mape']),
+            'holdout_weeks' => $model['mape'] === null ? null : MixModel::HOLDOUT_WEEKS,
+            'seasonal' => $model['seasonal'],
+            'reruns' => $model['reruns'],
+        ];
+        $answer['warnings'] = self::warnings($model, $channels, $n);
+        $answer['notes'] = $notes;
+        foreach ($weeks as $i => $week) {
+            $answer['weekly'][] = [
+                'week' => $week['week'],
+                'start' => $week['start'],
+                'sales' => self::money($sales[$i]),
+                'fitted' => self::money($model['pred'][$i]),
+                'base' => self::money($model['base_series'][$i]),
+                'media' => self::money($model['pred'][$i] - $model['base_series'][$i]),
+            ];
+        }
+
+        return $answer;
+    }
+
+    /**
+     * The channels the model fits: every source with spend, the largest first
+     * when there are more than it can tell apart, the rest as one.
+     *
+     * @param list<array{id: ?int, name: string, spend: list<float>, revenue: list<float>,
+     *     conversions: list<float>, total: float}> $spending
+     * @param list<string> $notes
+     * @return list<array{id: ?int, name: string, kind: string, spend: list<float>, revenue: list<float>,
+     *     conversions: list<float>, total: float}>
+     */
+    private static function channelsOf(array $spending, array &$notes): array
+    {
+        $channels = array_map(
+            static fn (array $s): array => $s + ['kind' => $s['id'] === null ? 'none' : 'source'],
+            $spending
+        );
+        if (count($channels) > MixModel::MAX_CHANNELS) {
+            usort($channels, static fn (array $a, array $b): int => [$b['total'], $a['id'] ?? PHP_INT_MAX]
+                <=> [$a['total'], $b['id'] ?? PHP_INT_MAX]);
+            $kept = array_slice($channels, 0, MixModel::MAX_CHANNELS - 1);
+            $rest = array_slice($channels, MixModel::MAX_CHANNELS - 1);
+            $other = ['id' => null, 'name' => 'Other traffic sources', 'kind' => 'other', 'total' => 0.0];
+            foreach (['spend', 'revenue', 'conversions'] as $field) {
+                $other[$field] = array_fill(0, count($rest[0][$field]), 0.0);
+                foreach ($rest as $source) {
+                    foreach ($source[$field] as $i => $v) {
+                        $other[$field][$i] += $v;
+                    }
+                }
+            }
+            $other['total'] = array_sum($other['spend']);
+            $notes[] = 'The ' . count($rest) . ' smallest of ' . count($channels) . ' traffic sources by spend are'
+                . ' modelled together as Other traffic sources: the model can tell at most '
+                . MixModel::MAX_CHANNELS . ' channels apart.';
+            $channels = [...$kept, $other];
+        }
+        // Two sources with one name would read as one: the id tells them apart.
+        $names = array_count_values(array_map(static fn (array $c): string => $c['name'], $channels));
+        foreach ($channels as $i => $c) {
+            if ($names[$c['name']] > 1 && $c['id'] !== null) {
+                $channels[$i]['name'] = $c['name'] . ' (#' . $c['id'] . ')';
+            }
+        }
+
+        return array_values($channels);
+    }
+
+    /**
+     * The one move to make. With a break-even return, by it: cut a source whose
+     * next dollar is clearly below it, grow one clearly above. Without, by the
+     * reruns' ranking of next-dollar returns, when they mostly agree and the gap is wide.
+     *
+     * @param array<string, mixed> $model
+     * @param list<array<string, mixed>> $channels
+     * @return array{kind: string, from: ?int, to: ?int, amount: ?float}
+     */
+    private static function plan(array $model, array $channels, ?float $breakEven, int $n): array
+    {
+        $ch = $model['channels'];
+        $weekly = static fn (int $j): float => $channels[$j]['total'] / $n;
+        if ($breakEven !== null) {
+            $cut = [];
+            $grow = [];
+            foreach ($ch as $j => $c) {
+                if ($c['clear'] && $c['mroi_range']['hi'] !== null && $c['mroi_range']['hi'] < $breakEven) {
+                    $cut[] = $j;
+                }
+                if ($c['clear'] && $c['mroi_range']['lo'] !== null && $c['mroi_range']['lo'] > $breakEven) {
+                    $grow[] = $j;
+                }
+            }
+            usort($cut, static fn (int $a, int $b): int => $ch[$a]['mroi'] <=> $ch[$b]['mroi']);
+            usort($grow, static fn (int $a, int $b): int => $ch[$b]['mroi'] <=> $ch[$a]['mroi']);
+            if ($cut !== [] && $grow !== []) {
+                return [
+                    'kind' => 'move', 'from' => $cut[0], 'to' => $grow[0],
+                    'amount' => self::MOVE_SHARE * $weekly($cut[0]),
+                ];
+            }
+            if ($cut !== []) {
+                return [
+                    'kind' => 'cut', 'from' => $cut[0], 'to' => null,
+                    'amount' => self::MOVE_SHARE * $weekly($cut[0]),
+                ];
+            }
+            if ($grow !== []) {
+                return [
+                    'kind' => 'grow', 'from' => null, 'to' => $grow[0],
+                    'amount' => self::MOVE_SHARE * $weekly($grow[0]),
+                ];
+            }
+
+            return ['kind' => 'none', 'from' => null, 'to' => null, 'amount' => null];
+        }
+        $r = $model['ranking'];
+        if (
+            $r !== null && $r['p'] >= self::MOVE_AGREEMENT
+            && $ch[$r['to']]['mroi'] > $ch[$r['from']]['mroi'] * self::MOVE_GAP
+        ) {
+            return ['kind' => 'move', 'from' => $r['from'], 'to' => $r['to'], 'amount' => $r['amount']];
+        }
+
+        return ['kind' => 'none', 'from' => null, 'to' => null, 'amount' => null];
+    }
+
+    /** @param array<string, mixed> $c a channel of MixModel's answer */
+    private static function verdict(array $c, ?float $breakEven): string
+    {
+        $range = $c['roi_range'];
+        if ($c['dropped'] || ($range['hi'] !== null && $range['hi'] <= 1e-9)) {
+            return 'no_effect';
+        }
+        if (!$c['clear']) {
+            return 'unclear';
+        }
+        if ($breakEven === null) {
+            return 'clear';
+        }
+
+        return match (true) {
+            $range['lo'] >= $breakEven => 'pays_back',
+            $range['hi'] < $breakEven => 'below_break_even',
+            default => 'near_break_even',
+        };
+    }
+
+    /**
+     * What to read before trusting the figures.
+     *
+     * @param array<string, mixed> $model
+     * @param list<array<string, mixed>> $channels
+     * @return list<array{level: string, code: string, title: string, detail: string}>
+     */
+    private static function warnings(array $model, array $channels, int $n): array
+    {
+        $C = count($channels);
+        $out = [];
+        $add = static function (string $level, string $code, string $title, string $detail) use (&$out): void {
+            $out[] = ['level' => $level, 'code' => $code, 'title' => $title, 'detail' => $detail];
+        };
+        if ($n < self::FEW_WEEKS) {
+            $add('serious', 'few_weeks', "Only $n weeks", 'Below ' . self::FEW_WEEKS . ' weeks the ranges are very'
+                . ' wide and one odd week can swing the answer. Treat this as a first look.');
+        } elseif ($n < 52) {
+            $add('caution', 'under_a_year', "Under a year of weeks ($n)", 'Seasonality cannot be told apart from'
+                . ' channel effects. A source that spends more in your busy season will look stronger than it is.');
+        }
+        if ($C > $n / 10) {
+            $add('caution', 'many_channels', "$C channels for $n weeks", 'Aim for at least 10 weeks per channel.'
+                . ' Read more weeks, or narrow the report with a filter, for steadier answers.');
+        }
+        foreach ($model['together'] as $t) {
+            $add($t['r'] > 0.85 ? 'serious' : 'caution', 'move_together', $channels[$t['a']]['name'] . ' and '
+                . $channels[$t['b']]['name'] . ' move together (r = ' . number_format($t['r'], 2) . ')', 'When two'
+                . ' sources rise and fall in the same weeks, the model cannot tell which did the work and may give'
+                . ' one the credit for both. Their combined effect is more reliable than the split.');
+        }
+        foreach ($model['channels'] as $j => $c) {
+            if ($c['cv'] < 0.15) {
+                $add('caution', 'steady_spend', $channels[$j]['name'] . ' spend barely changes', 'Its weekly spend'
+                    . ' varies by only ' . (int) round($c['cv'] * 100) . '%, so there is little to learn from. Vary'
+                    . ' it on purpose (cut it for two weeks, then raise it) to measure it.');
+            }
+        }
+        if ($model['r2'] < 0.3) {
+            $add('caution', 'low_fit', 'The model explains little of your sales (R² ' . number_format($model['r2'], 2)
+                . ')', 'Something else drives most week-to-week changes, such as promotions, pricing, stock or'
+                . ' press, and the model cannot see those.');
+        }
+        foreach ($model['tracks_sales'] as $t) {
+            $add('caution', 'tracks_sales', $channels[$t['channel']]['name'] . ' spend tracks sales very closely'
+                . ' (r = ' . number_format($t['r'], 2) . ')', 'If this budget goes up when demand is high, the'
+                . ' model credits the source with demand it did not create.');
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param list<array{revenue: float, conversions: float}> $weeks
+     * @param list<array{spend: list<float>}> $sources
+     */
+    private static function active(array $weeks, array $sources, int $i): bool
+    {
+        if ($weeks[$i]['revenue'] != 0.0 || $weeks[$i]['conversions'] != 0.0) {
+            return true;
+        }
+        foreach ($sources as $source) {
+            if ($source['spend'][$i] != 0.0 || $source['revenue'][$i] != 0.0 || $source['conversions'][$i] != 0.0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array{lo: ?float, mid: ?float, hi: ?float} $range
+     * @return array{low: ?float, mid: ?float, high: ?float}
+     */
+    private static function range(array $range, ?float $mid, int $places): array
+    {
+        $r = static fn (?float $v): ?float => $v === null || !is_finite($v) ? null : round($v, $places);
+
+        return ['low' => $r($range['lo']), 'mid' => $r($mid), 'high' => $r($range['hi'])];
+    }
+
+    private static function inverseOf(?float $v): ?float
+    {
+        return $v === null || !($v > 1e-9) ? null : round(1 / $v, 2);
+    }
+
+    private static function money(float $v): float
+    {
+        return is_finite($v) ? round($v, 2) : 0.0;
+    }
+
+    private static function ratio(float $v): float
+    {
+        return is_finite($v) ? round($v, 4) : 0.0;
+    }
+
+    private static function plural(int $n, string $word): string
+    {
+        return $n . ' ' . $word . ($n === 1 ? '' : 's');
+    }
+
+    /** Days since 1970-01-01 of a Y-m-d date. */
+    public static function dayOf(string $ymd): int
+    {
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $ymd, new \DateTimeZone('UTC'));
+        if ($date === false || $date->format('Y-m-d') !== $ymd) {
+            throw new \InvalidArgumentException("Not a date: $ymd");
+        }
+
+        return intdiv($date->getTimestamp(), 86400);
+    }
+
+    private static function lastDay(string $monday): string
+    {
+        return gmdate('Y-m-d', (self::dayOf($monday) + 6) * 86400);
+    }
+}

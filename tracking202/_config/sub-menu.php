@@ -53,6 +53,10 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Week Parting', 'tracking202/overview/week-parting.php', ['week-parting.php']],
         ['Group Overview', 'tracking202/overview/group-overview.php', ['group-overview.php']],
     ];
+    // Channel mix is spend and sales throughout, so it needs campaign data.
+    if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
+        $p202StripItems[] = ['Channel Mix', 'tracking202/overview/channel-mix.php', ['channel-mix.php']];
+    }
 } elseif ($p202Nav2 === 'analyze') {
     $p202StripLabel = 'Analyze reports';
     $p202StripItems = [

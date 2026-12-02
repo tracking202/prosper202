@@ -14,6 +14,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
+| `GET` | `/reports/channel-mix` | What each traffic source's spend adds to total sales beyond its own clicks' credit, what its next dollar returns, and the budget move the model can stand behind (see [Channel mix](#channel-mix)) |
 
 ## Common Query Parameters
 
@@ -216,6 +217,88 @@ by `202_clicks.rule_id`, which the rotator redirect fills with the chosen
 it missed the clicks a landing page's offer rotator routes. A rotator the
 account does not own is a `404`. The key needs read scope on `rotators` and
 on `reports`.
+
+## Channel mix
+
+`GET /reports/channel-mix?margin=40` fits a weekly channel-mix model to the
+account's own complete weeks (Monday to Sunday, in its timezone) before this
+one, the last 104 unless `weeks` (20 to 156) says otherwise. Each week's total
+sales are modelled as base demand, a trend, a yearly season (from 52 weeks)
+and each traffic source's spend, carried over into later weeks and levelling
+off as it grows, with a return that is never below zero; the fit is ridge
+regression. The ranges come from reruns on resampled 4-week blocks, and each
+`low` to `high` holds in 8 of 10 of them.
+
+A week's spend is its clicks' cost by traffic source, and its sales the
+revenue (or, with `sales=conversions` or no revenue in the weeks, the
+conversions) on that week's clicks, as `GET /reports/timeseries` with
+`interval=week` and `group_by=ppc_network` answers them under the same
+filters. So a source's `tracked_sales` is what its own clicks are credited
+with, and its `contribution` is what its spend adds to the total through
+whichever clicks: the gap between the two is what last-click credit misses.
+
+```json
+{
+  "data": {
+    "state": "modelled", "reason": null,
+    "sales": {"measure": "revenue", "total": 1775305.28, "from_media": 1147178.66, "base": 628126.62, "media_share": 0.6462},
+    "weeks": {"asked": 104, "used": 104, "from": "2024-12-02", "to": "2026-11-29"},
+    "margin": 0.5, "break_even": 2,
+    "channels": [
+      {"ppc_network_id": 3, "name": "Google Ads", "kind": "source", "spend": 315366.69, "weekly_spend": 3032.37,
+       "tracked_sales": 543028.98, "tracked_share": 0.3059,
+       "contribution": {"low": 794248.81, "mid": 954291.9, "high": 1068901.54}, "estimated_share": 0.5375,
+       "return": {"low": 2.5185, "mid": 3.026, "high": 3.3894}, "next_return": {"low": 2.0105, "mid": 2.1942, "high": 2.3418},
+       "half_life_weeks": 0.6, "saturation": "some", "clear": true, "verdict": "pays_back",
+       "suggested_weekly_spend": 3340.05, "...": "..."},
+      {"ppc_network_id": 5, "name": "Meta", "verdict": "below_break_even", "suggested_weekly_spend": 1743.49, "...": "..."}
+    ],
+    "plan": {"kind": "move", "from": {"name": "Meta", "ppc_network_id": 5, "kind": "source"},
+             "to": {"name": "Google Ads", "ppc_network_id": 3, "kind": "source"}, "weekly_amount": 307.67, "ranking": {"...": "..."}},
+    "fit": {"r2": 0.8967, "holdout_error": 0.0341, "holdout_weeks": 8, "seasonal": true, "reruns": 300},
+    "warnings": [],
+    "notes": ["Sales are counted in the week of the click that led to them, and only the sales Prosper202 tracked are counted."],
+    "weekly": [{"week": "2024-W49", "start": "2024-12-02", "sales": 10769.93, "fitted": 13250.46, "base": 4424.35, "media": 8826.11}, "..."],
+    "timezone": "America/New_York", "currency": "USD"
+  },
+  "other_currencies": []
+}
+```
+
+- `return` is sales per $1 of spend on average, and `next_return` what the
+  next 10% of spend returns at today's level. With `sales=conversions`,
+  `cost_per_extra_sale` and `next_sale_cost` say the same as spend per
+  conversion.
+- `verdict`: `no_effect` when the model finds none, `unclear` when the range
+  reaches zero, `clear` when it does not. With a `margin` and revenue,
+  `break_even` is 1 / margin, and a clear source is `pays_back`,
+  `below_break_even` or `near_break_even` by where its `next_return` range
+  sits against it.
+- `plan`: with a margin, `move` 15% of a source's weekly spend from one whose
+  next $1 clearly falls short of break-even to one whose next $1 clearly
+  clears it, or `cut` or `grow` when only one side holds. Without a margin,
+  `move` only when 8 of 10 reruns rank two sources' next $1 the same way and
+  the better is at least 1.25 times the other. Otherwise `none`.
+  `suggested_weekly_spend` is each source's weekly spend after the move.
+- `warnings` say what limits trust: few weeks, under a year (season and spend
+  can't be told apart), many sources for the weeks, two sources whose spend
+  moves together, spend that barely changes, a low fit, or spend that tracks
+  sales closely with no season to tell them apart.
+- At most 12 sources are told apart: past that the largest 11 by spend are
+  kept and the rest modelled as one (`kind: "other"`, `ppc_network_id: null`).
+  Clicks with no traffic source are a source of their own (`kind: "none"`)
+  when they have spend; sources with sales but no spend count toward the base.
+- `state` other than `modelled` (`no_clicks`, `no_spend`, `no_sales`,
+  `too_few_weeks` under 20 weeks from the first with clicks, `unfitted`) comes
+  with a `reason`, and the model's fields empty or null.
+
+It takes the report filters but no window and no `ppc_network_id` (each is a
+`422` naming it): it reads every traffic source. Nothing is read from an ad
+platform, and the answer holds totals only, no customer records. It asks for
+`access_to_campaign_data` (a `403` without it) and reports scope. Servers that
+serve it list `features.report_channel_mix` in `/capabilities` (1.9.81 and
+later). A mix model shows what moved with sales over time; pausing a source in
+some places and comparing is how to prove it caused them.
 
 ## A campaign's payout
 

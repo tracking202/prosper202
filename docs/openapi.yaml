@@ -5145,6 +5145,218 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/channel-mix:
+    get:
+      tags: [Reports]
+      summary: Channel mix
+      description: >-
+        A weekly channel-mix model fitted to the account's own complete weeks
+        (Monday to Sunday in its timezone) before this one: each week's total
+        sales against each traffic source's spend, with spend carrying over
+        into later weeks and levelling off as it grows, plus a trend and,
+        from 52 weeks, a yearly season, fitted by ridge regression with
+        returns never below zero. For each traffic source, the sales its
+        spend adds through whichever clicks, beside the sales its own clicks
+        are credited with; what $1 returns on average and what the next 10%
+        of spend returns, each with the range in 8 of 10 reruns on resampled
+        weeks; and the one budget move the model can stand behind, if any.
+        A week's spend is its clicks' cost by traffic source and its sales
+        the revenue or conversions on that week's clicks (GET
+        /reports/timeseries with interval=week, grouped by ppc_network, under
+        the same filters). At most 12 traffic sources are told apart; past
+        that the largest 11 by spend are kept and the rest modelled as one.
+        Takes the report filters but no window and no ppc_network_id (a 422
+        naming each): it splits sales across every traffic source. Nothing
+        is read from an ad platform. Asks for access_to_campaign_data (403
+        without it). Servers that serve it say `features.report_channel_mix`
+        in /capabilities (1.9.81 and later).
+      operationId: reportChannelMix
+      parameters:
+        - name: weeks
+          in: query
+          description: Complete weeks to read, back from this one
+          schema:
+            type: integer
+            minimum: 20
+            maximum: 156
+            default: 104
+        - name: sales
+          in: query
+          description: >-
+            What counts as a sale. Unset, revenue when the weeks have any,
+            conversions otherwise (and a note says so).
+          schema:
+            type: string
+            enum: [revenue, conversions]
+        - name: margin
+          in: query
+          description: >-
+            Gross margin as a percentage above 0 and at most 100, up to 2
+            decimals, no % sign. With revenue as the measure it sets
+            break_even (1 / margin, in sales per $1 of spend), each traffic
+            source's verdict against it, and which move the plan makes; with
+            conversions it is not used, and a note says so.
+          schema:
+            type: string
+            pattern: '^[0-9]{1,3}(\.[0-9]{1,2})?$'
+            example: "40"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: >-
+            The model, or (state other than modelled) the reason there is
+            none, with the weeks read and notes. Money is in `currency`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, other_currencies]
+                properties:
+                  data:
+                    type: object
+                    required: [state, reason, sales, weeks, margin, break_even, channels, plan, fit, warnings, notes, weekly, timezone, currency]
+                    properties:
+                      state:
+                        type: string
+                        enum: [modelled, no_clicks, no_spend, no_sales, too_few_weeks, unfitted]
+                        description: >-
+                          modelled, or why not; too_few_weeks under 20 weeks
+                          from the first week with clicks. Every field below
+                          but sales.measure, sales.total, weeks, margin,
+                          break_even and notes is empty or null unless modelled.
+                      reason:
+                        type: string
+                        nullable: true
+                        description: Why there is no model, in words; null when modelled
+                      sales:
+                        type: object
+                        required: [measure, total, from_media, base, media_share]
+                        properties:
+                          measure: {type: string, enum: [revenue, conversions]}
+                          total: {type: number}
+                          from_media: {type: number, nullable: true, description: What the traffic sources' spend added}
+                          base: {type: number, nullable: true, description: What the model puts down to base demand, trend and season}
+                          media_share: {type: number, nullable: true, description: from_media over total}
+                      weeks:
+                        type: object
+                        required: [asked, used, from, to]
+                        properties:
+                          asked: {type: integer}
+                          used:
+                            type: integer
+                            description: From the first week with any clicks; the weeks before it are left out, and a note says so
+                          from: {type: string, format: date, nullable: true}
+                          to: {type: string, format: date, nullable: true}
+                      margin: {type: number, nullable: true, description: The margin asked, as a share (0.4 for 40)}
+                      break_even:
+                        type: number
+                        nullable: true
+                        description: Sales per $1 of spend that pay back at the margin; null without a margin or with conversions
+                      channels:
+                        type: array
+                        description: Each traffic source with spend in the weeks, as the model fits it
+                        items:
+                          $ref: "#/components/schemas/ChannelMixChannel"
+                      plan:
+                        type: object
+                        nullable: true
+                        properties:
+                          kind:
+                            type: string
+                            enum: [move, cut, grow, none]
+                            description: >-
+                              With a margin, move when one source's next $1
+                              clearly falls short of break_even and another's
+                              clearly clears it, cut or grow when only one
+                              side holds. Without one, move when 8 of 10
+                              reruns rank two sources' next $1 the same way
+                              and the better is 1.25 times the other.
+                          from: {$ref: "#/components/schemas/ChannelMixRef"}
+                          to: {$ref: "#/components/schemas/ChannelMixRef"}
+                          weekly_amount:
+                            type: number
+                            nullable: true
+                            description: 15% of the weekly spend of `from` (of `to` for grow)
+                          ranking:
+                            type: object
+                            nullable: true
+                            description: The sources whose next $1 is highest and lowest, and the share of reruns that agree
+                            properties:
+                              from: {$ref: "#/components/schemas/ChannelMixRef"}
+                              to: {$ref: "#/components/schemas/ChannelMixRef"}
+                              agreement: {type: number}
+                      fit:
+                        type: object
+                        nullable: true
+                        properties:
+                          r2: {type: number}
+                          holdout_error:
+                            type: number
+                            nullable: true
+                            description: Mean absolute percentage error on the last holdout_weeks, refitted without them; from 40 weeks
+                          holdout_weeks: {type: integer, nullable: true}
+                          seasonal: {type: boolean}
+                          reruns: {type: integer}
+                      warnings:
+                        type: array
+                        description: What limits how far the figures can be trusted
+                        items:
+                          type: object
+                          required: [level, code, title, detail]
+                          properties:
+                            level: {type: string, enum: [serious, caution]}
+                            code:
+                              type: string
+                              enum: [few_weeks, under_a_year, many_channels, move_together, steady_spend, low_fit, tracks_sales]
+                            title: {type: string}
+                            detail: {type: string}
+                      notes:
+                        type: array
+                        items: {type: string}
+                      weekly:
+                        type: array
+                        description: Each week used, oldest first
+                        items:
+                          type: object
+                          properties:
+                            week: {type: string, example: "2026-W47"}
+                            start: {type: string, format: date}
+                            sales: {type: number}
+                            fitted: {type: number}
+                            base: {type: number}
+                            media: {type: number}
+                      timezone: {type: string}
+                      currency: {type: string}
+                  other_currencies:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/daypart:
     get:
       tags: [Reports]
@@ -18931,6 +19143,64 @@ components:
           nullable: true
           description: The currency stated_amount is in; null when stated_amount is.
 
+    ChannelMixRef:
+      type: object
+      nullable: true
+      description: A traffic source the channel mix names
+      properties:
+        name: {type: string}
+        ppc_network_id: {type: integer, nullable: true, description: Null for clicks with no traffic source, and for the merged rest}
+        kind: {type: string, enum: [source, none, other]}
+    ChannelMixRange:
+      type: object
+      description: The model's figure (mid), and the 10th and 90th percentiles over its reruns; null where there were none
+      properties:
+        low: {type: number, nullable: true}
+        mid: {type: number, nullable: true}
+        high: {type: number, nullable: true}
+    ChannelMixChannel:
+      type: object
+      properties:
+        ppc_network_id: {type: integer, nullable: true}
+        name: {type: string}
+        kind:
+          type: string
+          enum: [source, none, other]
+          description: none is the clicks with no traffic source; other the sources past the 11 largest, merged
+        spend: {type: number}
+        weekly_spend: {type: number}
+        share_of_spend: {type: number}
+        tracked_sales: {type: number, description: The sales its own clicks are credited with}
+        tracked_share: {type: number}
+        contribution:
+          allOf: [{$ref: "#/components/schemas/ChannelMixRange"}]
+          description: The sales its spend adds, through whichever clicks
+        estimated_share: {type: number, description: contribution's mid over all sales}
+        return:
+          allOf: [{$ref: "#/components/schemas/ChannelMixRange"}]
+          description: Sales per $1 of spend, on average
+        next_return:
+          allOf: [{$ref: "#/components/schemas/ChannelMixRange"}]
+          description: Sales per $1 of the next 10% of spend
+        cost_per_extra_sale:
+          allOf: [{$ref: "#/components/schemas/ChannelMixRange"}]
+          nullable: true
+          description: With conversions, spend per conversion its spend adds; null with revenue
+        next_sale_cost: {type: number, nullable: true, description: With conversions, what the next one costs}
+        carryover: {type: number, description: The share of a week's effect carried into the next}
+        half_life_weeks: {type: number}
+        saturation: {type: string, enum: [none, little, some, near_top]}
+        saturation_level: {type: number}
+        spend_variation: {type: number, description: Coefficient of variation of weekly spend}
+        weeks_without_spend: {type: integer}
+        effect_found: {type: boolean}
+        clear: {type: boolean, description: True when the return's low end is above zero}
+        chance_of_no_effect: {type: number}
+        verdict:
+          type: string
+          enum: [no_effect, unclear, clear, pays_back, below_break_even, near_break_even]
+          description: The last three only with a margin
+        suggested_weekly_spend: {type: number}
     OtherCurrencyRevenue:
       type: object
       description: >-

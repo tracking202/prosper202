@@ -1,0 +1,274 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Api\V3\Controllers;
+
+use Api\V3\Exception\DatabaseException;
+use Api\V3\Exception\ValidationException;
+use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\QueryInt;
+use Api\V3\Support\ReportFilter;
+use Api\V3\Support\StatementHelpers;
+use Prosper202\Report\ChannelMix\ChannelMix;
+use Prosper202\Report\ChannelMix\MixModel;
+
+/**
+ * GET /reports/channel-mix: what each traffic source's spend adds to total
+ * sales, whichever clicks the sales are credited to, beside the sales its
+ * own clicks are credited with; what its next dollar returns; and the one
+ * budget move the model can stand behind.
+ *
+ * The weeks are the account's complete weeks (Monday to Sunday, in its
+ * timezone) before this one: the last 104 unless `weeks` says otherwise,
+ * under the report filters given. A week's spend is its clicks' cost by
+ * traffic source, and its sales the account's total revenue or conversions
+ * on that week's clicks. Nothing is read from any ad platform.
+ */
+final class ChannelMixController
+{
+    use StatementHelpers;
+    use AccountTimezone;
+
+    /** A percentage: up to 100, up to 2 decimals, no sign. */
+    private const string PERCENT = '[0-9]{1,3}(?:\.[0-9]{1,2})?';
+
+    private const array OWN_PARAMS = ['weeks', 'sales', 'margin'];
+
+    /** Weeks one grouped read asks for; halved while a read comes back cut short. */
+    private const int CHUNK_WEEKS = 26;
+
+    /**
+     * @param ?int $now the clock, for tests; time() when null
+     * @param ?int $reruns the model's reruns, for tests; null sizes them from the data
+     */
+    public function __construct(
+        private readonly \mysqli $db,
+        private readonly int $userId,
+        private readonly ?ReportsController $reports = null,
+        private readonly ?int $now = null,
+        private readonly ?int $reruns = null
+    ) {
+    }
+
+    /**
+     * The parameters /reports/channel-mix takes: every report filter but the
+     * traffic source, which is what it splits by, and its own. No window: it
+     * reads whole weeks back from this one.
+     *
+     * @return list<string>
+     */
+    public static function params(): array
+    {
+        return [
+            ...array_values(array_diff(ReportFilter::filterNames(), ['ppc_network_id'])),
+            ...self::OWN_PARAMS,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $params the query string
+     * @return array<string, mixed>
+     */
+    public function channelMix(array $params): array
+    {
+        foreach (ReportFilter::WINDOW as $name) {
+            if (array_key_exists($name, $params)) {
+                throw new ValidationException('Invalid ' . $name, [
+                    $name => 'Not a parameter of this report: it reads whole weeks back from this one; set how many'
+                        . ' with weeks (' . MixModel::MIN_WEEKS . ' to ' . MixModel::MAX_WEEKS . ')',
+                ]);
+            }
+        }
+        if (array_key_exists('ppc_network_id', $params)) {
+            throw new ValidationException('Invalid ppc_network_id', [
+                'ppc_network_id' => 'Not a parameter of this report: it splits sales across every traffic source,'
+                    . ' so it reads them all',
+            ]);
+        }
+        ReportFilter::rejectUnknown($params, self::params());
+
+        $weeks = QueryInt::param(
+            $params,
+            'weeks',
+            ChannelMix::DEFAULT_WEEKS,
+            MixModel::MIN_WEEKS,
+            MixModel::MAX_WEEKS,
+            'complete weeks to read, back from this one'
+        );
+        $asked = [
+            'sales' => self::measure($params),
+            'margin' => self::margin($params),
+        ];
+
+        $zone = new \DateTimeZone($this->accountTimezone());
+        $today = (new \DateTimeImmutable('@' . ($this->now ?? time())))->setTimezone($zone)->setTime(0, 0, 0);
+        $thisMonday = $today->modify('-' . ((int) $today->format('N') - 1) . ' days');
+        $mondays = [];
+        for ($i = $weeks; $i >= 1; $i--) {
+            $mondays[] = $thisMonday->modify("-$i weeks");
+        }
+        $keys = array_map(static fn (\DateTimeImmutable $d): string => $d->format('o-\WW'), $mondays);
+        $position = array_flip($keys);
+
+        $filters = array_diff_key($params, array_flip(self::OWN_PARAMS));
+        $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
+
+        $totals = $reports->timeseries($filters + [
+            'interval' => 'week',
+            'time_from' => (string) $mondays[0]->getTimestamp(),
+            'time_to' => (string) ($thisMonday->getTimestamp() - 1),
+        ]);
+        if ($totals['truncated'] ?? true) {
+            throw new DatabaseException('The weekly timeseries was cut short');
+        }
+        $rows = array_map(static fn (\DateTimeImmutable $d): array => [
+            'week' => $d->format('o-\WW'),
+            'start' => $d->format('Y-m-d'),
+            'revenue' => 0.0,
+            'conversions' => 0.0,
+        ], $mondays);
+        $seen = [];
+        foreach ($totals['data'] as $row) {
+            $i = self::weekOf($row, $position);
+            if (isset($seen[$i])) {
+                throw new DatabaseException('The weekly timeseries answered a week twice');
+            }
+            $seen[$i] = true;
+            $rows[$i]['revenue'] = (float) $row['total_income'];
+            $rows[$i]['conversions'] = (float) $row['total_leads'];
+        }
+
+        $sources = [];
+        $empty = array_fill(0, $weeks, 0.0);
+        foreach ($this->groupedRows($reports, $filters, $mondays, $thisMonday) as $row) {
+            $i = self::weekOf($row, $position);
+            $id = $row['group_id'];
+            if ($id !== null && !is_int($id)) {
+                throw new DatabaseException('The weekly timeseries answered a traffic source that is not an id');
+            }
+            $key = $id === null ? 'none' : (string) $id;
+            if (!isset($sources[$key])) {
+                $name = $id === null ? 'No traffic source' : trim((string) ($row['group_name'] ?? ''));
+                $sources[$key] = [
+                    'id' => $id,
+                    'name' => $name === '' ? 'Traffic source #' . $id : $name,
+                    'spend' => $empty,
+                    'revenue' => $empty,
+                    'conversions' => $empty,
+                ];
+            }
+            $sources[$key]['spend'][$i] += (float) $row['total_cost'];
+            $sources[$key]['revenue'][$i] += (float) $row['total_income'];
+            $sources[$key]['conversions'][$i] += (float) $row['total_leads'];
+        }
+
+        return [
+            'data' => ChannelMix::answer($rows, array_values($sources), $asked, $this->reruns) + [
+                'timezone' => $totals['timezone'],
+                'currency' => $totals['currency'],
+            ],
+            'other_currencies' => $totals['other_currencies'],
+        ] + array_intersect_key($totals, ['spend_ledger' => true]);
+    }
+
+    /**
+     * Every week's rows by traffic source. A grouped read carries at most
+     * ReportsController::TIMESERIES_MAX_ROWS rows, so the weeks are read in
+     * runs, and a run that comes back cut short is read again in halves.
+     *
+     * @param array<string, mixed> $filters
+     * @param list<\DateTimeImmutable> $mondays
+     * @return list<array<string, mixed>>
+     */
+    private function groupedRows(
+        ReportsController $reports,
+        array $filters,
+        array $mondays,
+        \DateTimeImmutable $end
+    ): array {
+        $out = [];
+        $runs = array_chunk($mondays, self::CHUNK_WEEKS);
+        while ($runs !== []) {
+            $run = array_shift($runs);
+            $next = $mondays[array_search($run[count($run) - 1], $mondays, true) + 1] ?? $end;
+            $series = $reports->timeseries($filters + [
+                'interval' => 'week',
+                'group_by' => 'ppc_network',
+                'time_from' => (string) $run[0]->getTimestamp(),
+                'time_to' => (string) ($next->getTimestamp() - 1),
+            ]);
+            if ($series['truncated'] ?? true) {
+                if (count($run) === 1) {
+                    throw new DatabaseException('The weekly timeseries by traffic source was cut short in one week');
+                }
+                array_unshift($runs, ...array_chunk($run, intdiv(count($run) + 1, 2)));
+                continue;
+            }
+            array_push($out, ...$series['data']);
+        }
+
+        return $out;
+    }
+
+    /**
+     * The position of a timeseries row's week among the weeks asked for.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, int> $position
+     */
+    private static function weekOf(array $row, array $position): int
+    {
+        $week = $row['period'] ?? null;
+        if (!is_string($week) || !isset($position[$week])) {
+            throw new DatabaseException('The weekly timeseries answered a week outside the window');
+        }
+
+        return $position[$week];
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     */
+    private static function measure(array $params): ?string
+    {
+        $value = $params['sales'] ?? '';
+        if ($value === '') {
+            return null;
+        }
+        if (!is_string($value) || !in_array($value, ChannelMix::MEASURES, true)) {
+            throw new ValidationException('Invalid sales', [
+                'sales' => 'Valid: ' . implode(', ', ChannelMix::MEASURES)
+                    . ' (what counts as a sale; revenue when there is any, when not given)',
+            ]);
+        }
+
+        return $value;
+    }
+
+    /**
+     * The gross margin as a share, refused by name when it is not a plain
+     * percentage above 0 and at most 100 (CLAUDE.md #4).
+     *
+     * @param array<string, mixed> $params
+     */
+    private static function margin(array $params): ?float
+    {
+        if (!array_key_exists('margin', $params) || $params['margin'] === '') {
+            return null;
+        }
+        $raw = $params['margin'];
+        $text = is_string($raw) ? trim($raw) : null;
+        if (
+            $text === null || preg_match('/^' . self::PERCENT . '$/D', $text) !== 1
+            || (float) $text <= 0 || (float) $text > 100
+        ) {
+            throw new ValidationException('Invalid margin', [
+                'margin' => 'Gross margin as a percentage above 0 and at most 100, with up to 2 decimals and no'
+                    . ' % sign (60 or 42.5)',
+            ]);
+        }
+
+        return (float) $text / 100;
+    }
+}

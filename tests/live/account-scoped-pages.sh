@@ -135,6 +135,7 @@ get "Analyze: landing pages download" "tracking202/analyze/landing_pages_downloa
 get "Analyze: variables download" "tracking202/analyze/variables_download.php"
 get "Visitors page (filter menus)" "tracking202/visitors/" "A Account"
 get "Group Overview page (filter menus)" "tracking202/overview/group-overview.php" "A Account"
+get "Channel Mix page (sources, whole weeks)" "tracking202/overview/channel-mix.php" "Channel Mix"
 
 say "Setup and Get Links (A's links, category, account and pages name B's records)"
 get "Get Links: the links list" "tracking202/setup/get_trackers.php" "970039"

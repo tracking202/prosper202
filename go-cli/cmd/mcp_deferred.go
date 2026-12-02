@@ -204,6 +204,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Overview › Channel Mix: what each traffic source's spend adds to total sales, and the budget move that pays.
+	{Name: "report_channel_mix", Command: []string{"report", "channel-mix"}, Title: "Channel mix: what each traffic source adds", Kind: mcpRead, Omit: append([]string{"weekly"}, rareFilters...),
+		Note:  "A weekly model of total sales against each traffic source's spend over the account's whole weeks before this one (weeks, default 104). Each of channels gives the sales its clicks are credited with (tracked_sales), what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return; low to high holds in 8 of 10 reruns), a verdict, and suggested_weekly_spend. plan names the one budget move the model can stand behind, if any; with margin (a gross margin percentage) it is judged against break_even. Read warnings before acting on it: a mix model shows what moved with sales, and a holdout test proves it. Totals only, no customer records; nothing is read from an ad platform.",
+		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
 }
 
 func pixelAccountArg() mcpArg {
