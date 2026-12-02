@@ -152,7 +152,11 @@ type Move struct {
 	Guardrail    string   `json:"guardrail,omitempty"`
 	// PairedWith names the sources whose raise a cut or pause pays for: the
 	// cut loses money on its own and is to be made only together with them.
-	PairedWith []string `json:"paired_with,omitempty"`
+	// ChanceOfGain and ExpectedGain stay this move's own, as on every move;
+	// the Pair figures are this cut with its share of those raises.
+	PairedWith       []string `json:"paired_with,omitempty"`
+	PairChanceOfGain *float64 `json:"pair_chance_of_gain,omitempty"`
+	PairExpectedGain *float64 `json:"pair_expected_weekly_gain,omitempty"`
 }
 
 // Evidence is what a move rests on, in the window.
@@ -973,22 +977,32 @@ func Suggest(in Input, C Config) (Output, error) {
 			used += minLive - f
 		}
 	}
+	// Each round funds the move that earns most per dollar. A source with
+	// nothing goes straight to the minimum, weighed as one move: grown a step
+	// at a time it could stop under the minimum and be paused, leaving its
+	// money idle while another source could have used it.
 	for {
-		best, bestGain := -1, 0.0
+		best, bestRate, bestTo := -1, 0.0, 0.0
 		for si := range in.Sources {
-			if post[si] == nil || alloc[si]+step > capOf[si] || (floor[si] > 0 && alloc[si] < minLive) {
+			if post[si] == nil || (floor[si] > 0 && alloc[si] < minLive) {
 				continue
 			}
-			g := expProfit(post[si], alloc[si]+step) - expProfit(post[si], alloc[si])
-			if g > bestGain {
-				best, bestGain = si, g
+			to := alloc[si] + step
+			if alloc[si] == 0 {
+				to = math.Max(step, minLive)
+			}
+			if to > capOf[si]+1e-9 || used+to-alloc[si] > pool+1e-6 {
+				continue
+			}
+			if rate := (expProfit(post[si], to) - expProfit(post[si], alloc[si])) / (to - alloc[si]); rate > bestRate {
+				best, bestRate, bestTo = si, rate, to
 			}
 		}
-		if best < 0 || used+step > pool+1e-6 {
+		if best < 0 {
 			break
 		}
-		alloc[best] += step
-		used += step
+		used += bestTo - alloc[best]
+		alloc[best] = bestTo
 	}
 	for si, b := range alloc {
 		if b > 0 && b < C.MinLive && b != floor[si] {
@@ -1093,7 +1107,7 @@ func Suggest(in Input, C Config) (Output, error) {
 			ChanceOfGain: round3(pg), ExpectedGain: round2(mean(gains)), ROI: round3(roi), Evidence: ev(all[si])}
 		ownLoss := mean(gains)
 		switch {
-		case b1 == 0 && b0 < C.MinLive && ownLoss <= 0:
+		case b1 == 0 && b0 < C.MinLive && ownLoss <= 0 && chanceProfitable(P, C.MinLive) < C.ChangeConf:
 			mv.Kind = "pause"
 			mv.Reason = "pause it: it ran at " + money(b0) + " a week, under the " + money(C.MinLive) +
 				" a source needs to run, and the model is not sure enough of it to raise it there: about " + pctSigned(roi) +
@@ -1112,17 +1126,8 @@ func Suggest(in Input, C Config) (Output, error) {
 				names = append(names, in.Sources[r].Name)
 			}
 			cost := "it makes about " + pctSigned(roi) + " ROI, so on its own this costs about " + money(-ownLoss) + " a week"
-			switch {
-			case spent > pool+1e-6 && len(receivers) == 0:
-				mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
-					" spend: " + cost + "; the plan cuts where cutting costs least"
-			case spent > pool+1e-6:
-				mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
-					" spend, and to pay for raising " + joinNames(names) + ", where the money earns more: " + cost +
-					"; make it together with that raise"
-			default:
-				// A pure reallocation: its chance and gain are the pair's,
-				// this cut with its share of the raises it pays for.
+			together := ""
+			if len(receivers) > 0 {
 				share := math.Min(1, (b0-b1)/raised)
 				pairPos, pairSum := 0.0, 0.0
 				for j := 0; j < N; j++ {
@@ -1135,9 +1140,21 @@ func Suggest(in Input, C Config) (Output, error) {
 						pairPos++
 					}
 				}
-				mv.ChanceOfGain, mv.ExpectedGain = round3(pairPos/float64(N)), round2(pairSum/float64(N))
+				pc, pe := round3(pairPos/float64(N)), round2(pairSum/float64(N))
+				mv.PairChanceOfGain, mv.PairExpectedGain = &pc, &pe
+				together = "; make it only together with that raise: the two together are about " + moneySigned(pe) +
+					" a week, " + pct(pc) + " chance of gain"
+			}
+			switch {
+			case spent > pool+1e-6 && len(receivers) == 0:
+				mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
+					" spend: " + cost + "; the plan cuts where cutting costs least"
+			case spent > pool+1e-6:
+				mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
+					" spend, and to pay for raising " + joinNames(names) + ", where the money earns more: " + cost + together
+			default:
 				mv.Reason = what + " to move " + money(b0-b1) + " of the " + money(pool) + " weekly budget to " + joinNames(names) +
-					", where it earns more: " + cost + ". Make it only together with that raise; its chance of gain and expected gain count both moves"
+					", where it earns more: " + cost + together
 			}
 		case b1 == 0:
 			mv.Kind = "pause"

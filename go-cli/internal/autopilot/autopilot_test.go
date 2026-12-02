@@ -573,7 +573,13 @@ func TestACutSaysWhatItIs(t *testing.T) {
 						if pool == 0 && crB == 0.03 && bC >= 140 {
 							where("on the default pool, A, B and C all make money with high probability")
 						}
-						if out.Pool >= spend(in) && (len(m.PairedWith) == 0 || m.ExpectedGain <= 0 || m.ChanceOfGain < 0.5) {
+						if (len(m.PairedWith) > 0) != (m.PairChanceOfGain != nil && m.PairExpectedGain != nil) {
+							where("the pair's figures come with paired_with and only with it")
+						}
+						if m.ExpectedGain > 0 {
+							where("chance_of_gain and expected_weekly_gain are the cut's own, and it loses on its own")
+						}
+						if out.Pool >= spend(in) && (len(m.PairedWith) == 0 || *m.PairExpectedGain <= 0 || *m.PairChanceOfGain < 0.5) {
 							where("a reallocation within the pool must gain with its raise")
 						}
 						if strings.Contains(m.Reason, "chance it loses money") {
@@ -653,4 +659,23 @@ func sparse(b0 float64, perWeek int) []Day {
 		}
 	}
 	return out
+}
+
+// TestASmallWinnerIsRaisedOutOfAPoolAboveLastWeek: a pool above last week's
+// spend has room for a small profitable source's $100 minimum, so it is raised
+// there rather than paused for the minimum with the pool left idle.
+func TestASmallWinnerIsRaisedOutOfAPoolAboveLastWeek(t *testing.T) {
+	for _, pool := range []float64{600, 700, 900} {
+		in := Input{Days: 28, Step: 25, Seed: "a", Payout: 30, Pool: pool, Sources: []Source{
+			{ID: "1", Name: "A", Days: weekly([]float64{500, 500, 500, 500}, 0.5, 0.06)},
+			{ID: "2", Name: "B", Days: weekly([]float64{60, 60, 60, 60}, 0.5, 0.03)},
+		}}
+		out := mustSuggest(t, in)
+		if m := moveOf(out, "2", "raise"); m == nil || m.To != 100 {
+			t.Errorf("pool %v: B %+v, want raised to the $100 minimum (moves %+v)", pool, m, out.Moves)
+		}
+		if out.Pool-out.Planned >= 25 && moveOf(out, "1", "raise") != nil && moveOf(out, "1", "raise").Guardrail == "" {
+			t.Errorf("pool %v: planned %v, leaving a step or more idle while A could take it", pool, out.Planned)
+		}
+	}
 }

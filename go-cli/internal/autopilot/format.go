@@ -34,6 +34,13 @@ func pct(x float64) string { return fmt.Sprintf("%d%%", int(math.Round(x*100))) 
 
 func num(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
 
+func moneySigned(x float64) string {
+	if x < 0 {
+		return money(x)
+	}
+	return "+" + money(x)
+}
+
 // joinNames is "A", "A and B", "A, B and C".
 func joinNames(names []string) string {
 	switch len(names) {

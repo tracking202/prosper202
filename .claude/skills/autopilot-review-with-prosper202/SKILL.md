@@ -118,13 +118,16 @@ the same window (`time_from` and `time_to` from the answer's `window`):
     variant, not by source) and `maxx_experiment_insights`, whose suggestions
     can name a split by traffic source.
 - **A cut or pause with `paired_with`** loses money on its own: it pays for
-  the raise of the sources it names, and its `chance_of_gain` and
-  `expected_weekly_gain` count both moves. Put the two to the user as one
-  change, made together; a cut made without its raise only loses. With no
-  weekly budget given, the plan never pauses or cuts a source that is
-  profitable with high probability to feed another (its reason says when a
-  larger weekly budget would let it raise one). A cut whose reason names the
-  weekly budget is there because the budget is under last week's spend.
+  the raise of the sources it names. Its `chance_of_gain` and
+  `expected_weekly_gain` are its own, as on every move (so they read as a
+  loss), and `pair_chance_of_gain` and `pair_expected_weekly_gain` are the
+  cut with its share of those raises. Put the two to the user as one change,
+  made together; a cut made without its raise only loses. With no weekly
+  budget given, the plan never pauses or cuts a source that is profitable
+  with high probability to feed another (its reason says when a larger
+  weekly budget would let it raise one). A cut with no `paired_with` whose
+  reason says "to keep within the ... weekly budget" is there because the
+  budget given is under last week's spend.
 - **Sales still to come:** the model counts late sales (`learned`); a source
   whose sales arrive days after the click looks worse in the last week than it
   is. Do not override a move only because the last few days look thin.

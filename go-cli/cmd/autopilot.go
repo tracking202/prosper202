@@ -271,7 +271,9 @@ func (r *autopilotReader) days(id string, start time.Time, n int, show string) (
 	}
 	if resp.Truncated {
 		// Buckets run oldest first, so a cut series is missing its latest
-		// days, which would read as a source that stopped spending.
+		// days, which would read as a source that stopped spending. At most
+		// 84 daily buckets against the server's 2,000 today: a guard for a
+		// smaller limit, tested with a fake server.
 		return nil, &CLIError{Category: "server", ExitCode: ExitServer,
 			Message: fmt.Sprintf("the server cut the daily timeseries of traffic source account %s short, so the window's last days are missing", id),
 			Hint:    "Ask for fewer weeks with --weeks; `p202 report timeseries --json` shows the server's limit."}
@@ -758,6 +760,9 @@ func printAutopilot(cmd *cobra.Command, out autopilot.Output, doc map[string]int
 		if m.Kind == "split_test" {
 			// Nothing changes, so there is no gain to give: the reason says how sure the lead is.
 			fmt.Fprintf(w, "%s [%s]\n   %s.\n", head, where, upperFirst(m.Reason))
+		} else if m.PairChanceOfGain != nil && m.PairExpectedGain != nil {
+			fmt.Fprintf(w, "%s [%s]\n   %s. On its own: chance of gain %.0f%%, expected %s a week; with its raise: %.0f%%, %s a week.\n", head, where, upperFirst(m.Reason),
+				m.ChanceOfGain*100, signedDollars(m.ExpectedGain), *m.PairChanceOfGain*100, signedDollars(*m.PairExpectedGain))
 		} else {
 			fmt.Fprintf(w, "%s [%s]\n   %s. Chance of gain %.0f%%, expected %s a week.\n", head, where, upperFirst(m.Reason), m.ChanceOfGain*100, signedDollars(m.ExpectedGain))
 		}

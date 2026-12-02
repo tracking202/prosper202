@@ -426,9 +426,10 @@ sales, cost, revenue, bot share), with `where` it is made:
   suggested), and its reason says when a larger weekly budget would let the
   plan raise it. A cut or pause that loses money on its own says why in its
   reason: it fits a `--weekly-budget` under last week's spend, or it pays for
-  a raise, and then `paired_with` lists the sources raised and its
-  `chance_of_gain` and `expected_weekly_gain` count both moves; make the two
-  together.
+  a raise, and then `paired_with` lists the sources raised. Its
+  `chance_of_gain` and `expected_weekly_gain` stay its own, as on every move,
+  and `pair_chance_of_gain` and `pair_expected_weekly_gain` are the cut with
+  its share of those raises; make the two together.
 - **block, bid_up**: a segment of one of the `--dims` (country, device_type,
   browser, hour and weekday by default; at most 6). Prosper202 does not see
   the platform's targeting or bids, so these assume nothing is excluded or bid
