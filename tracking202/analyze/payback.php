@@ -3,7 +3,7 @@
 /**
  * Analyze › Payback: how many months each traffic source takes to pay back
  * what a new customer cost, and lifetime value against that cost, as GET
- * /ltv/payback and `p202 ltv payback` answer it (PaybackController).
+ * /reports/payback and `p202 ltv payback` answer it (PaybackController).
  *
  * The window is the reports' shared range. The gross margin is the owner's
  * to give and travels in the URL with the other figures, so a link is the

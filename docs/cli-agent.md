@@ -1555,7 +1555,9 @@ claude mcp add prosper202 -- p202 mcp                # reads and writes
 - For claude.ai and other hosted apps there is Tracking202's hosted MCP server
   (`https://mcp.tracking202.com/mcp`): the person approves the connection on
   their own install, signed in as their own user, and chooses read only,
-  propose changes, or read and change. It needs Prosper202 1.9.78 on https.
+  propose changes, or read and change; Customer LTV's customer records only
+  when they also tick that under Advanced (1.9.81). It needs Prosper202
+  1.9.78 on https.
   One call there reads at most 1 MB of the install's answers, so its list
   tools take no `all`: page with `limit` and `offset`. It decodes at most
   80,000 JSON values from them and takes at most 1,000 in a call's

@@ -215,7 +215,13 @@ final class AiConnectTest extends TestCase
     {
         foreach (AiConnect::ACCESSES as $access) {
             self::assertSame($access, AiConnect::accessFor((string) AiConnect::scopeFor($access)), $access);
+            // The customer records add Customer LTV's reads and change nothing else.
+            $ticked = (string) AiConnect::scopeFor($access, true);
+            self::assertSame(AiConnect::scopeFor($access) . ',ltv:read', $ticked, $access);
+            self::assertSame($access, AiConnect::accessFor($ticked), $access);
+            self::assertStringNotContainsString('ltv:', (string) AiConnect::scopeFor($access), $access);
         }
+        self::assertNull(AiConnect::accessFor(AiConnect::scopeFor('read') . ',ltv:write'));
         foreach (['', '*', 'full', 'READ', 'read,stage', 'write '] as $other) {
             self::assertNull(AiConnect::scopeFor($other), $other);
         }
@@ -226,6 +232,51 @@ final class AiConnectTest extends TestCase
         self::assertSame('read', AiConnect::DEFAULT_ACCESS);
         $page = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/connect-ai.php');
         self::assertStringContainsString("\$access === AiConnect::DEFAULT_ACCESS ? ' checked'", $page);
+    }
+
+    /**
+     * The customer records are off unless the person approving ticks them:
+     * the box posts '1', its absence is no, and any other value is refused
+     * rather than read as either.
+     */
+    public function testTheCustomerRecordsAreGivenOnlyWhenTicked(): void
+    {
+        self::assertFalse(AiConnect::customerRecordsChoice([]));
+        self::assertFalse(AiConnect::customerRecordsChoice(['access' => 'read']));
+        self::assertTrue(AiConnect::customerRecordsChoice(['customer_records' => '1']));
+        foreach (['0', '', 'on', 'true', 'yes', ' 1', '1 ', 1, true, null, ['1']] as $other) {
+            self::assertNull(
+                AiConnect::customerRecordsChoice(['customer_records' => $other]),
+                var_export($other, true)
+            );
+        }
+    }
+
+    public function testTheApprovalPageOffersTheCustomerRecordsUntickedAndSaysWhatTheyExpose(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/connect-ai.php');
+        // The choice goes into the scope the approval stores, read strictly.
+        self::assertStringContainsString('$customerRecords = AiConnect::customerRecordsChoice($_POST);', $source);
+        self::assertStringContainsString(
+            "AiConnect::scopeFor((string) (\$_POST['access'] ?? ''), \$customerRecords)",
+            $source
+        );
+        self::assertSame(1, preg_match_all('/AiConnect::scopeFor\(/', $source));
+        // One box, inside the form, under a closed Advanced, never checked.
+        self::assertSame(1, preg_match_all('/name="customer_records"/', $source));
+        self::assertSame(1, preg_match('/<input[^>]*name="customer_records"[^>]*>/s', $source, $box));
+        self::assertStringContainsString('type="checkbox"', $box[0]);
+        self::assertStringContainsString('value="1"', $box[0]);
+        self::assertStringNotContainsString('checked', $box[0]);
+        $start = (int) strpos($source, '<form');
+        $form = substr($source, $start, (int) strpos($source, '</form>') - $start);
+        self::assertStringContainsString('name="customer_records"', $form);
+        self::assertSame(1, preg_match('/<details class="p202-disclosure[^"]*">\s*<summary>Advanced/', $form));
+        self::assertStringNotContainsString('<details open', $form);
+        self::assertStringContainsString('AiConnect::CUSTOMER_RECORDS_LABEL', $form);
+        $markup = (string) preg_replace('/\s+/', ' ', (string) preg_replace('/<\?php.*?\?>/s', ' ', $form));
+        self::assertStringContainsString("each customer's name, email, phone and address", $markup);
+        self::assertStringContainsString('payback and lifetime value per traffic source', $markup);
     }
 
     public function testTheKeyIsLabelledWithTheApp(): void

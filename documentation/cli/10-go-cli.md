@@ -751,7 +751,11 @@ Claude Desktop and Cursor take the same command in their MCP settings:
 For claude.ai and other hosted AI apps, Tracking202 runs an MCP server at
 `https://mcp.tracking202.com/mcp`. You add that address as a connector, then
 sign in and approve the connection on your own install (Prosper202 1.9.78 or
-later, on https), choosing read only, propose changes, or read and change. The
+later, on https), choosing read only, propose changes, or read and change. Under Advanced,
+"Also read my customers' records" (off unless ticked, from 1.9.81) lets it read
+Customer LTV too, which carries each customer's name, email, phone and
+address; without it, it still reads payback and LTV:CAC per traffic source
+(`ltv_payback`). The
 connection is an API key labelled `AI: <app> via mcp.tracking202.com` in
 My Account › Personal Settings › API keys; remove it there to disconnect. Your install approves it with
 an active free ClickServer licence (your my.tracking202.com key, confirmed by Tracking202; no paid subscription), as the CLI needs; the hosted connector needs the same active free licence, and no paid subscription. The key keeps the access it was approved with: when a later version lets a connection do

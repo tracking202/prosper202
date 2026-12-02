@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/payback` | Payback months and LTV:CAC per traffic source, from the reports' spend and Customer LTV's customers (see [Payback and LTV:CAC](20-ltv.md#payback-and-ltvcac-get-reportspayback)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 
 ## Common Query Parameters

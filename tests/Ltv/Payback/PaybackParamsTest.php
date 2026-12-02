@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\FakeMysqliConnection;
 
 /**
- * GET /ltv/payback reads its parameters strictly and refuses before anything
+ * GET /reports/payback reads its parameters strictly and refuses before anything
  * is read: an unknown key, a dimension it does not group by, a gross margin
  * that is missing, out of range or not a plain number (CLAUDE.md #4: `80abc`
  * is not 80), and a window named twice.

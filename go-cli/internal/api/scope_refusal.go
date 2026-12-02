@@ -32,7 +32,14 @@ type ScopeRefusal struct {
 	// the install did not say either.
 	ConnectAccess     string
 	ConnectAccessSaid bool
+	// ConnectCustomerRecords: the approval page's Advanced "Also read my
+	// customers' records" must be ticked too (connect_customer_records, 1.9.81).
+	ConnectCustomerRecords bool
 }
+
+// customerRecordsLabel is the approval page's name for the customer records
+// choice (AiConnect::CUSTOMER_RECORDS_LABEL).
+const customerRecordsLabel = "Also read my customers' records"
 
 var (
 	scopeRequiresWords = regexp.MustCompile(`requires '([^']+)'`)
@@ -81,6 +88,7 @@ func ScopeRefusalOf(err error) (ScopeRefusal, bool) {
 			r.ConnectAccessSaid = true
 		}
 	}
+	r.ConnectCustomerRecords, _ = apiErr.Raw["connect_customer_records"].(bool)
 	return r, true
 }
 
@@ -103,7 +111,11 @@ func (r ScopeRefusal) ConnectionHint() string {
 		return fmt.Sprintf("No AI connection's key can hold '%s', so connecting the AI app again would not add it: do this on your install's pages, or with the p202 CLI and an API key that has that scope.", r.RequiredScope)
 	}
 	if label := connectAccessLabels[r.ConnectAccess]; label != "" {
-		return fmt.Sprintf("Connect the AI app to Prosper202 again and choose \"%s\" on your install's approval page: a connection keeps the access it was approved with, and this one's does not include '%s'.", label, r.RequiredScope)
+		tick := ""
+		if r.ConnectCustomerRecords {
+			tick = fmt.Sprintf(", and under Advanced tick \"%s\"", customerRecordsLabel)
+		}
+		return fmt.Sprintf("Connect the AI app to Prosper202 again and choose \"%s\" on your install's approval page%s: a connection keeps the access it was approved with, and this one's does not include '%s'.", label, tick, r.RequiredScope)
 	}
 	return fmt.Sprintf("Connect the AI app to Prosper202 again and approve it with the access that includes '%s' (\"Read and change\" makes changes, \"Read, and propose changes\" proposes them): a connection keeps the access it was approved with. If the approval page offers no access that does, this install's version does not let an AI connection do this.", r.RequiredScope)
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // ltvPaybackSources are PaybackMeasures::SOURCES, the dimensions GET
-// /ltv/payback groups by; the server refuses any other naming `by`.
+// /reports/payback groups by; the server refuses any other naming `by`.
 var ltvPaybackSources = []string{"ppc_network", "ppc_account", "campaign"}
 
 // ltvPaybackDecimal is the server's reading of a decimal parameter
@@ -53,11 +53,11 @@ var ltvPaybackCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		data, err := c.Get("ltv/payback", params)
+		data, err := c.Get("reports/payback", params)
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "GET /ltv/payback is served from Prosper202 1.9.81; upgrade the server. "+
+				return withHint(err, "GET /reports/payback is served from Prosper202 1.9.81; upgrade the server. "+
 					"`p202 ltv breakdown --by ppc_account` and `p202 ltv mrr` give its inputs on older ones.")
 			}
 			return err

@@ -78,7 +78,7 @@ A write that needs a customer and names none is a `422`
 | `GET` | `/ltv/cohorts` | Revenue by acquisition month and months since first seen (`months`, 1–24, default 6), in the account's timezone |
 | `GET` | `/ltv/mrr` | Active MRR/ARR, status counts, monthly churn with its inputs |
 | `GET` | `/ltv/predict` | A deterministic LTV projection with its guards and inputs (`by` as for breakdown) |
-| `GET` | `/ltv/payback` | Payback months and LTV:CAC per traffic source (below) |
+| `GET` | `/reports/payback` | Payback months and LTV:CAC per traffic source (below; a reports read) |
 | `GET` | `/ltv/products` | The product catalog, newest first |
 | `GET` | `/ltv/subscriptions` | Subscriptions joined to customers (`status`: `trialing`, `active`, `past_due`, `paused`, `canceled`) |
 | `GET` | `/ltv/companies` | Companies (ABM accounts) with live rollups |
@@ -152,12 +152,14 @@ p202 ltv predict --by ppc_account
 p202 ltv subscriptions --status past_due
 ```
 
-### Payback and LTV:CAC: `GET /ltv/payback`
+### Payback and LTV:CAC: `GET /reports/payback`
 
 How many months each traffic source takes to earn back what a new customer
-cost, and what a customer is worth against that cost. It needs `reports:read`
-as well as `ltv:read`, since the cost is the reports' spend. Analyze › Payback
-in the app and `p202 ltv payback` answer the same.
+cost, and what a customer is worth against that cost. It is served under
+`/reports`, so it needs `reports:read` and the access_to_campaign_data
+permission, not `ltv:read`: it answers per source and names no customer, so
+an AI connection reads it without being given customers' records. Analyze ›
+Payback in the app and `p202 ltv payback` answer the same.
 
 - **Cost per new customer** (`cac`): the source's `total_cost` in the window,
   as `GET /reports/breakdown` states it, over the customers first seen in the

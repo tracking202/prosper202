@@ -129,4 +129,14 @@ func TestConnectAccessLabelsAreTheApprovalPages(t *testing.T) {
 			t.Errorf("access %s: hint %q does not name %q", l[1], hint, l[2])
 		}
 	}
+	// The customer records choice, by the name the page shows.
+	label := regexp.MustCompile(`public const CUSTOMER_RECORDS_LABEL = '((?:[^'\\]|\\.)+)';`).FindSubmatch(src)
+	if label == nil {
+		t.Fatal("AiConnect.php has no CUSTOMER_RECORDS_LABEL")
+	}
+	page := strings.ReplaceAll(string(label[1]), `\'`, `'`)
+	r := api.ScopeRefusal{RequiredScope: "ltv:read", KeySource: api.KeySourceAIConnection, ConnectAccess: "read", ConnectAccessSaid: true, ConnectCustomerRecords: true}
+	if hint := r.ConnectionHint(); !strings.Contains(hint, `under Advanced tick "`+page+`"`) {
+		t.Errorf("hint %q does not name %q", hint, page)
+	}
 }

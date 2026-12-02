@@ -13483,10 +13483,10 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationError'
 
-  /ltv/payback:
+  /reports/payback:
     get:
       tags:
-      - LTV
+      - Reports
       summary: Payback months and LTV:CAC per traffic source
       description: >-
         How many months each traffic source takes to pay back what a new
@@ -13504,9 +13504,10 @@ paths:
         over `horizon_months`; payback is the month the running gross profit
         reaches the cost, fractional, or null when it never does within 600
         months. Prosper202 does not know a business's gross margin, so
-        `gross_margin_pct` is required. Needs the `ltv:read` and
-        `reports:read` scopes.
-      operationId: ltvPayback
+        `gross_margin_pct` is required. Needs the `reports:read` scope and
+        the access_to_campaign_data permission; it names no customer, so an
+        AI connection reads it without Customer LTV's customer records.
+      operationId: reportsPayback
       parameters:
       - name: by
         in: query
@@ -17602,6 +17603,13 @@ components:
             Present unless `key_source` is `api_key`: the approval page's access
             to choose when connecting the AI app again (never less than the key
             holds now), or null when no connection's key can hold the scope
+        connect_customer_records:
+          type: boolean
+          description: >-
+            Present beside connect_access: true when the approval page's
+            Advanced customer records choice must be ticked too, because the
+            scope is ltv:read (which a connection holds only when the person
+            approving ticks it) or because the connection holds it now
         remedy:
           type: string
           description: What grants the scope, as the message ends with it

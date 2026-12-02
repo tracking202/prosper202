@@ -18,7 +18,7 @@ use Prosper202\Ltv\Payback\PaybackMeasures;
 use Prosper202\Ltv\Payback\PaybackReport;
 
 /**
- * GET /ltv/payback: how many months each traffic source takes to pay back
+ * GET /reports/payback: how many months each traffic source takes to pay back
  * what a customer cost, and its lifetime value against that cost
  * (PaybackReport). The cost is the reports' (GET /reports/breakdown, the
  * spend ledger's where it has the hour) over the window; the revenue per

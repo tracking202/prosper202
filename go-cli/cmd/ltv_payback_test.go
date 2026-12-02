@@ -22,7 +22,7 @@ func TestLtvPaybackSendsWhatTheServerReads(t *testing.T) {
 		t.Fatalf("ltv payback: %v", err)
 	}
 	req := srv.only(t)
-	if req.Method != "GET" || req.Path != "/ltv/payback" {
+	if req.Method != "GET" || req.Path != "/reports/payback" {
 		t.Fatalf("request = %s %s", req.Method, req.Path)
 	}
 	q := queryOf(t, req.RawQuery)

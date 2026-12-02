@@ -815,9 +815,18 @@ try {
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
         });
+        // Payback months and LTV:CAC per traffic source: the reports' cost
+        // beside per-source revenue, churn and expansion, and no customer's
+        // details, so it is the reports' (an AI connection reads it without
+        // Customer LTV's customer records). Money that a role without
+        // access_to_campaign_data would see masked is refused, not masked.
+        $router->get('/reports/payback', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PaybackController::class)->payback($queryParams);
+        });
 
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
-        $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $auth) {
+        $router->group('/ltv', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\LtvController::class;
             $r->get('/summary',        fn() => $crud($cls)->summary($queryParams));
             $r->get('/customers',      fn() => $crud($cls)->customers($queryParams));
@@ -834,13 +843,6 @@ try {
             $r->get('/companies',      fn() => $crud($cls)->listCompanies($queryParams));
             $r->get('/subscriptions',  fn() => $crud($cls)->listSubscriptions($queryParams));
             $r->get('/fields',         fn() => $crud($cls)->fieldsList($queryParams));
-            // Payback months and LTV:CAC per traffic source: the customers'
-            // figures beside the reports' cost, so a key needs read scope on
-            // both, as /rotators/{id}/stats needs reports:read.
-            $r->get('/payback', function () use ($crud, $queryParams, $auth) {
-                $auth->requireScope('reports:read');
-                return $crud(\Api\V3\Controllers\PaybackController::class)->payback($queryParams);
-            });
         }, [
             static function () use ($auth): void {
                 $auth->requireScope('ltv:read');

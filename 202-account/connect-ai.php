@@ -56,8 +56,13 @@ if (is_string($request)) {
         $decision = (string) ($_POST['decision'] ?? '');
         $query = ['state' => $request['state'], 'iss' => $self];
         if ($decision === 'allow') {
-            $scope = AiConnect::scopeFor((string) ($_POST['access'] ?? ''));
-            if ($scope === null) {
+            $customerRecords = AiConnect::customerRecordsChoice($_POST);
+            $scope = $customerRecords === null
+                ? null
+                : AiConnect::scopeFor((string) ($_POST['access'] ?? ''), $customerRecords);
+            if ($customerRecords === null) {
+                $error = 'The customer records choice was not one this page offers; tick it or leave it clear.';
+            } elseif ($scope === null) {
                 $error = 'Choose what the assistant may do.';
             } else {
                 $userId = (int) $_SESSION['user_own_id'];
@@ -155,6 +160,24 @@ if ($userObj->hasPermission('access_to_personal_settings')) { ?>
             </div>
             <?php } ?>
         </fieldset>
+        <?php // Off unless ticked: Customer LTV's reads carry each customer's personal details. ?>
+        <details class="p202-disclosure mb-3">
+            <summary>Advanced <span class="p202-disclosure__hint">customer records</span></summary>
+            <div class="p202-disclosure__body">
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="customer_records" id="customer-records"
+                        value="1">
+                    <label class="form-check-label" for="customer-records">
+                        <?php echo $e(AiConnect::CUSTOMER_RECORDS_LABEL); ?>
+                    </label>
+                    <div class="form-text">
+                        It can then read your Customer LTV data as well: each customer's name, email, phone and
+                        address, their revenue, subscriptions and companies, and your webhooks. Leave it clear and
+                        it still reads payback and lifetime value per traffic source, with no customer's details.
+                    </div>
+                </div>
+            </div>
+        </details>
         <p class="small text-secondary">
             This creates an API key for you, shown in
             My Account › Personal Settings › API keys. Remove it there to disconnect;

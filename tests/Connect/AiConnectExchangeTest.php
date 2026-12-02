@@ -70,8 +70,9 @@ final class AiConnectExchangeTest extends TestCase
 
     public function testAGoodExchangeWritesTheStoredScopeAndAnswersItsAccess(): void
     {
-        foreach (AiConnect::ACCESSES as $access) {
-            $scope = (string) AiConnect::scopeFor($access);
+        foreach (array_merge(AiConnect::ACCESSES, AiConnect::ACCESSES) as $i => $access) {
+            // Each access twice: without, then with, the customer records.
+            $scope = (string) AiConnect::scopeFor($access, $i >= count(AiConnect::ACCESSES));
             [$status, $body, $db] = $this->exchange($scope, true);
             self::assertSame(200, $status, $access . ': ' . json_encode($body));
             self::assertSame([$scope, $access], [$body['data']['scope'], $body['data']['access']]);
