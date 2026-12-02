@@ -31,7 +31,7 @@ var reportFatigueColumns = []string{"name", "status", "change_per_week", "chance
 
 var reportFatigueCmd = &cobra.Command{
 	Use:   "fatigue",
-	Short: "Which ads are wearing out, how sure that is, and when to have a new one live (Ad Fatigue)",
+	Short: "Ads wearing out, and when to have a new one live",
 	Long: "Analyze › Ad Fatigue: each ad's rate (clicks per impression from the spend ledger, or\n" +
 		"sales per click when an ad is named by utm_content, c1-c4 or a text ad) over its last 14\n" +
 		"days, against its launch and against every other ad. Each ad gets a status (worn, wearing,\n" +
