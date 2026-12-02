@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -314,7 +315,10 @@ func wasteOdds(c *api.Client, params map[string]string, payout float64, want map
 			if errors.As(err, &apiErr) && apiErr.Status == 403 {
 				return nil, "this key's role may not read the waste report (it needs access_to_campaign_data), so the rows are listed without their odds and --min-sure holds none back", nil
 			}
-			return nil, "", withHint(err, "The odds come from the waste report (`p202 report waste` with the same flags); --min-sure 0 still reads them.")
+			if apiErr != nil && apiErr.Status == 422 {
+				return nil, wasteUnjudgedNote(apiErr, payout), nil
+			}
+			return nil, "", withHint(err, "The odds come from the waste report: run `p202 report waste` with the same flags to see the failure, and check the server with `p202 system health`.")
 		}
 		var page struct {
 			Data []struct {
@@ -348,6 +352,36 @@ func wasteOdds(c *api.Client, params map[string]string, payout float64, want map
 			return odds, "", nil
 		}
 	}
+}
+
+// wasteUnjudgedNote says why the waste model could not judge the period (a 422 from the odds' request), so the rows
+// are listed without odds, and what supplies the value it lacked.
+func wasteUnjudgedNote(apiErr *api.APIError, payout float64) string {
+	var why []string
+	fields := make([]string, 0, len(apiErr.FieldErrors))
+	for f := range apiErr.FieldErrors {
+		fields = append(fields, f)
+	}
+	sort.Strings(fields)
+	for _, f := range fields {
+		// Both refusals below are of a request sent without a payout; one sent with it is the server's words.
+		switch {
+		case payout <= 0 && f == "target_cpa":
+			why = append(why, "the period's clicks have no recorded revenue to value a conversion by")
+		case payout <= 0 && f == "payout":
+			why = append(why, "some of the period's revenue was recorded in another currency, so the recorded revenue can't value a conversion")
+		default:
+			why = append(why, f+" "+apiErr.FieldErrors[f])
+		}
+	}
+	if len(why) == 0 {
+		why = append(why, apiErr.Message)
+	}
+	note := "the waste model can't judge these rows (" + strings.Join(why, "; ") + "), so the rows are listed without their odds and --min-sure holds none back"
+	if payout <= 0 {
+		note += "; pass --payout (your revenue per conversion) to get them"
+	}
+	return note
 }
 
 // wasteRowKey is a row id as one string whichever way it was decoded: fmt.Sprint(1e6) is "1e+06", which no

@@ -319,9 +319,87 @@ func TestLosersOddsRequestFailing(t *testing.T) {
 	if err == nil {
 		t.Fatalf("want an error, got %s", stdout)
 	}
-	if !strings.Contains(hintFor(err), "--min-sure 0") || stdout != "" {
-		t.Errorf("hint = %q, stdout %q", hintFor(err), stdout)
+	if hint := hintFor(err); !strings.Contains(hint, "p202 report waste") || strings.Contains(hint, "--min-sure") || stdout != "" {
+		t.Errorf("hint = %q, stdout %q", hint, stdout)
 	}
+	if code := exitCodeForError(err); code != ExitServer {
+		t.Errorf("exit code = %d, want %d", code, ExitServer)
+	}
+}
+
+// A period the waste model can't judge (a 422 naming target_cpa: no recorded revenue; or payout: revenue in several
+// currencies) still lists the losers, without odds, at any --min-sure, with a note saying why and that --payout
+// supplies the missing value. With --payout given, the note doesn't ask for it again.
+func TestLosersWhenTheWasteModelCannotJudge(t *testing.T) {
+	refusals := map[string]struct{ body, why string }{
+		"target_cpa": {
+			`{"error":true,"message":"The rows cannot be judged as asked","status":422,"code":"validation_failed","field_errors":{"target_cpa":"is needed: these clicks have no recorded revenue to judge them by. Give target_cpa (the most a conversion may cost), or payout (what a conversion is worth)"}}`,
+			"no recorded revenue to value a conversion by",
+		},
+		"payout": {
+			`{"error":true,"message":"The rows cannot be judged as asked","status":422,"code":"validation_failed","field_errors":{"payout":"is needed: some of this period's revenue was recorded in another currency than USD (other_currencies), so the recorded revenue cannot value a conversion. Give payout (what a conversion is worth) or target_cpa (the most a conversion may cost)"}}`,
+			"recorded in another currency",
+		},
+	}
+	for field, refusal := range refusals {
+		for _, minSure := range []string{"90", "0"} {
+			t.Run(field+"/min-sure "+minSure, func(t *testing.T) {
+				base := losersBreakdown(1, 3, func(int) int { return 99 })
+				requests := wasteServer(t, true, func(path string, q url.Values) (int, string) {
+					if strings.HasSuffix(path, "/reports/waste") {
+						return 422, refusal.body
+					}
+					return base(path, q)
+				})
+				stdout, stderr, err := executeCommand("report", "losers", "--breakdown", "keyword", "--no-attribution-check", "--min-sure", minSure, "--json")
+				if err != nil {
+					t.Fatalf("%v (stderr %q)", err, stderr)
+				}
+				var answer struct {
+					Data []map[string]interface{} `json:"data"`
+				}
+				if err := json.Unmarshal([]byte(stdout), &answer); err != nil {
+					t.Fatal(err)
+				}
+				if len(answer.Data) != 3 {
+					t.Errorf("want the 3 rows listed, got %d", len(answer.Data))
+				}
+				for _, r := range answer.Data {
+					if _, ok := r["sure_over_target"]; ok {
+						t.Errorf("a row without odds carries none: %v", r)
+					}
+				}
+				if !strings.Contains(stderr, refusal.why) || !strings.Contains(stderr, "listed without their odds") ||
+					!strings.Contains(stderr, "pass --payout") {
+					t.Errorf("stderr = %q", stderr)
+				}
+				asked := false
+				for _, r := range requests() {
+					asked = asked || r.path == "reports/waste"
+				}
+				if !asked {
+					t.Error("the odds were never asked for")
+				}
+			})
+		}
+	}
+
+	t.Run("with --payout", func(t *testing.T) {
+		base := losersBreakdown(1, 3, func(int) int { return 99 })
+		wasteServer(t, true, func(path string, q url.Values) (int, string) {
+			if strings.HasSuffix(path, "/reports/waste") {
+				return 422, `{"error":true,"message":"The rows cannot be judged as asked","status":422,"field_errors":{"target_roas":"must be more than 0"}}`
+			}
+			return base(path, q)
+		})
+		stdout, stderr, err := executeCommand("report", "losers", "--breakdown", "keyword", "--no-attribution-check", "--payout", "20", "--json")
+		if err != nil {
+			t.Fatalf("%v (stderr %q)", err, stderr)
+		}
+		if !strings.Contains(stdout, `"kw1"`) || !strings.Contains(stderr, "target_roas must be more than 0") || strings.Contains(stderr, "pass --payout") {
+			t.Errorf("stdout %q, stderr %q", stdout, stderr)
+		}
+	})
 }
 
 func TestLosersMinSureRefusals(t *testing.T) {
