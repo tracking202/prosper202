@@ -495,7 +495,7 @@ final class ClientReport
                     array_slice($fresh, 0, 3)
                 )) . '.';
             }
-            $gone = array_values(array_filter($camps, static fn (array $cp): bool => $cp['p'] !== null && $cp['c']['cost'] <= 0 && $p['cost'] > 0 && $cp['p']['cost'] >= $p['cost'] * 0.03));
+            $gone = array_values(array_filter($camps, static fn (array $cp): bool => $cp['p'] !== null && $cp['c']['cost'] <= 0 && $cp['c']['clicks'] <= 0 && $cp['c']['conv'] <= 0 && $p['cost'] > 0 && $cp['p']['cost'] >= $p['cost'] * 0.03));
             if ($gone !== []) {
                 $why[] = 'No longer running: ' . implode(', ', array_column(array_slice($gone, 0, 3), 'name')) . '.';
             }

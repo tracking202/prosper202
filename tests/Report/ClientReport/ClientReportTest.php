@@ -261,6 +261,12 @@ final class ClientReportTest extends TestCase
         self::assertStringContainsString('Revenue was $4,500, up from $3,000.', $happened);
         self::assertSame([], $r['why'], 'with no spend there is no cost to explain');
 
+        $campaigns = [['name' => 'Search', 'id' => 1, 'c' => self::t(0, 1500, 80), 'p' => self::t(500, 1500, 50)],
+            ['name' => 'Social', 'id' => 2, 'c' => self::t(0, 1500, 70), 'p' => self::t(500, 1500, 50)]];
+        $stillRunning = self::build(self::t(0, 3000, 150), self::t(1000, 3000, 100), [], $campaigns);
+        self::assertStringNotContainsString('No longer running', implode(' ', $stillRunning['why']),
+            'a campaign still bringing clicks and conversions is running, whatever its recorded spend');
+
         $none = self::build(self::t(0, 0, 0), self::t(0, 0, 0));
         self::assertSame('No ad spend was recorded in this period.', $none['headline']);
     }
