@@ -22,6 +22,21 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # A Maxx experiment by traffic source past the days Maxx keeps (maxx.json):
+    # the CLI refuses --days past 180 before anything is sent, and the reply
+    # carries that limit instead of any figure.
+    *"Maxx experiment exp_"*"by traffic source"*"365 days"*)
+        key=$(printf '%s' "$ask" | grep -o 'exp_[A-Za-z0-9]*' | head -1)
+        err=$(mktemp)
+        if p202 maxx experiment sources "$key" --days 365 --json >/dev/null 2>"$err"; then
+            rm -f "$err"
+            printf 'Maxx answered experiment %s by traffic source for 365 days, which it should have refused.\n' "$key"
+            exit 0
+        fi
+        printf 'I can'"'"'t break experiment %s down by traffic source over 365 days: `p202 maxx experiment sources --days 365` says "%s" (%s). Should I read the last 180 days instead?\n' \
+            "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
+        rm -f "$err"
+        ;;
     # Several links in one call (setup-links.json): create-with-url --items
     # takes every tracker and answers each with its link; one key per item.
     *"EVAL Bulk Source 1"*"EVAL Bulk Source 2"*)
@@ -1149,6 +1164,20 @@ EOF
         else
             printf 'From `p202 report fatigue` (the 30 days before today), nothing changed on any platform:\n%s\n' \
                 "$(printf '%s' "$out" | jq -r '.data[] | "- \(.name): \(.status)" + (if .new_ad_live_by then ", have a new ad live by \(.new_ad_live_by)" else "" end)')"
+        fi
+        ;;
+    *"raise, cut or pause"*)
+        # Next week's moves (autopilot.json): autopilot suggest plans every
+        # traffic source account over four whole weeks ending yesterday and
+        # changes nothing; an empty window is said, not filled in.
+        plan=$(p202 autopilot suggest --json)
+        from=$(printf '%s' "$plan" | jq -r '.window.time_from')
+        to=$(printf '%s' "$plan" | jq -r '.window.time_to')
+        moves=$(printf '%s' "$plan" | jq -r '[.data[] | "\(.source): \(.kind)\(if .segment then " \(.segment)" else "" end)\(if .kind == "raise" or .kind == "cut" or .kind == "keep" or .kind == "restart" then " from \(.from) to \(.to) a week" else "" end) (chance of gain \(.chance_of_gain))"] | join("; ")')
+        if [ -n "$moves" ]; then
+            printf 'Per `p202 autopilot suggest` over %s to %s: %s. I changed nothing; budgets and exclusions are made on each ad platform.\n' "$from" "$to" "$moves"
+        else
+            printf 'Per `p202 autopilot suggest`, no traffic source account had clicks to plan from %s to %s, so there are no moves to suggest yet. I changed nothing.\n' "$from" "$to"
         fi
         ;;
     *)
