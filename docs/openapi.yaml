@@ -4854,6 +4854,250 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/geo:
+    get:
+      tags: [Reports]
+      summary: How sure each location's results are
+      description: >-
+        Each country, region or city with cost or a sale in the window, its
+        cost per sale (or return on spend) judged against a target: the
+        figure shrunk toward the account's by how much the location has
+        seen (empirical-Bayes gamma-Poisson), a 10th-90th percentile range,
+        the chance it beats the target, a class and a bid change. `scale`:
+        at least 80% sure it beats the target, with a bid increase up to
+        `max_increase`; `pull`: at least 80% sure it misses, with a bid cut;
+        `exclude`: at least 90% sure it misses with enough seen to say so;
+        `early`: too little seen to judge; `keep`: the rest. Rows come in
+        that order, costliest first within a class.
+
+
+        Cost, sales and income are the breakdown's for the same window and
+        filters, spend-ledger cost included. A location with neither cost,
+        a sale nor income is left out. Locations GeoIP could not place
+        (Unknown country, region or city) are judged nowhere and summed under
+        `unplaced`. A region or city's `location` names its country
+        ("Ontario, Canada"), the way ad platforms list it, and `exports` holds
+        the classes as text to paste: Google Ads and Microsoft Advertising
+        location bid adjustments, the locations to exclude, and budget moves
+        for platforms without location bids. An account with no sales or no
+        cost in the window is listed with `judged: false` and
+        `not_judged_because`; `metric=roas` with no income is a 422 on
+        `metric`. More than 5000 locations is a 422 on `level`, never a cut
+        list.
+
+
+        Needs access_to_campaign_data (403 otherwise): the answer names every
+        location's results, so it is not masked. Servers that serve it say
+        `features.report_geo` in /capabilities (1.9.81 and later).
+      operationId: reportGeo
+      parameters:
+        - name: level
+          in: query
+          description: Which locations to judge
+          schema:
+            type: string
+            default: country
+            enum: [country, region, city]
+        - name: metric
+          in: query
+          description: >-
+            cpa judges cost per sale (lower is better); roas judges income per
+            unit of cost (higher is better)
+          schema:
+            type: string
+            default: cpa
+            enum: [cpa, roas]
+        - name: target
+          in: query
+          description: >-
+            The cost per sale or return to beat (a number above 0, up to 6
+            decimal places); the account's own over the window when absent
+          schema:
+            type: string
+            pattern: '^[0-9]{1,12}(\.[0-9]{1,6})?$'
+        - name: max_increase
+          in: query
+          description: The largest bid increase, in percent
+          schema:
+            type: integer
+            default: 50
+            minimum: 10
+            maximum: 300
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: The locations, judged
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, level, available_levels, judged, not_judged_because, model, totals, unplaced, exports]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        country_code:
+                          type: string
+                          nullable: true
+                        country_name:
+                          type: string
+                          nullable: true
+                          description: The region's or city's country; null at country level
+                        location:
+                          type: string
+                          description: The name to paste into an ad platform
+                        total_clicks:
+                          type: integer
+                        total_click_throughs:
+                          type: integer
+                        total_leads:
+                          type: integer
+                        total_income:
+                          type: number
+                        total_cost:
+                          type: number
+                        total_net:
+                          type: number
+                        epc:
+                          type: number
+                        avg_cpc:
+                          type: number
+                        conv_rate:
+                          type: number
+                        roi:
+                          type: number
+                        cpa:
+                          type: number
+                        class:
+                          type: string
+                          nullable: true
+                          enum: [scale, keep, early, pull, exclude, null]
+                        bid_adjustment:
+                          type: number
+                          nullable: true
+                          description: 0.25 = +25%, -0.3 = -30%; 0 for keep, early and exclude
+                        chance_beats_target:
+                          type: number
+                          nullable: true
+                        estimate:
+                          type: number
+                          nullable: true
+                          description: Cost per sale (cpa) or return (roas), shrunk toward the account's
+                        estimate_low:
+                          type: number
+                          nullable: true
+                        estimate_high:
+                          type: number
+                          nullable: true
+                        seen:
+                          type: number
+                          nullable: true
+                          description: The location's own figure; null when it has no sale (cpa) or no cost
+                        performance:
+                          type: number
+                          nullable: true
+                          description: The estimate against the target, above 1 better
+                        spend_not_earning:
+                          type: number
+                          nullable: true
+                          description: Cost above what the target would pay for its expected sales
+                        share_of_spend:
+                          type: number
+                          nullable: true
+                        sale_value:
+                          type: number
+                          nullable: true
+                  level:
+                    type: string
+                  available_levels:
+                    type: array
+                    items:
+                      type: string
+                  judged:
+                    type: boolean
+                  not_judged_because:
+                    type: string
+                    nullable: true
+                  model:
+                    type: object
+                    nullable: true
+                    description: >-
+                      The metric, the target (and whether it was set or is the
+                      account's), the account's cost per sale and return, the
+                      prior's strength in sales, the bid cap
+                      (`max_increase`, in percent as asked) and the range's
+                      percentiles
+                  totals:
+                    type: object
+                    nullable: true
+                    description: Locations, cost and sales per class, and the cost in pull and exclude
+                  unplaced:
+                    type: object
+                    properties:
+                      locations:
+                        type: integer
+                      total_clicks:
+                        type: integer
+                      total_cost:
+                        type: number
+                      total_leads:
+                        type: integer
+                      total_income:
+                        type: number
+                  exports:
+                    type: object
+                    description: Tab-separated text to paste; each null when it would be empty
+                    properties:
+                      google_ads:
+                        type: string
+                        nullable: true
+                      microsoft_ads:
+                        type: string
+                        nullable: true
+                      exclusions:
+                        type: string
+                        nullable: true
+                      budget_moves:
+                        type: string
+                        nullable: true
+                  currency:
+                    type: string
+                  spend_ledger:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]

@@ -89,6 +89,11 @@ final class AccountScopedJoinTest extends TestCase
     private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table: its WHERE is'
         . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its joins are dimensionJoin()\'s,'
         . ' which testRuntimeBuiltSqlIsTied() runs';
+    private const GEO_LOCATIONS = 'geoRows(): the table is one of GEO_LEVELS\' 202_locations_country,'
+        . ' 202_locations_region and 202_locations_city, which have no user_id column (every account\'s clicks'
+        . ' share their rows, testTheAccountTablesComeFromTheSchema() holds 202_locations_country to that),'
+        . ' joined to the account\'s own clicks (filtered() begins `de.user_id = ?`); GeoConfidenceIntegrationTest'
+        . ' runs it beside another account\'s sales in the same country';
     private const PUBLISHER_CREDIT = 'the publisher a click was credited to, named in the click\'s own account\'s'
         . ' report: 202_clicks_publisher is written only by MysqlClickRepository (ClickRowsWrittenOnlyByTheWriterTest),'
         . ' with the user PublisherCredit::forClick() answered for the click\'s account, a Publisher of its install'
@@ -382,6 +387,8 @@ final class AccountScopedJoinTest extends TestCase
             'no table after JOIN | ? | LEFT JOIN #2' => self::JOIN_REWRITE,
             'table built at runtime | {$bd[\'table\']} | INNER JOIN {{$bd[\'table\']}} ref ON {$on}' => self::RUNTIME_CHECKED,
             'no user_id tie | 202_users | ref.user_id = cp.publisher_user_id' => self::PUBLISHER_CREDIT,
+            'table built at runtime | {$lv[\'table\']} | {{$ledger?->join}} INNER JOIN {{$lv[\'table\']}} ref'
+                . ' ON de.{{$lv[\'id\']}} = ref.{{$lv[\'id\']}} {$countryJoin}' => self::GEO_LOCATIONS,
         ],
         'tracking202/Report/ReportPrefsStore.php' => [
             'condition built at runtime | 202_dataengine | {$scope} AND `2st`.click_time >= ? '

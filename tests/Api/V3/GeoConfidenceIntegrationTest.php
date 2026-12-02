@@ -1,0 +1,278 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Api\V3;
+
+use Api\V3\Controllers\ReportsController;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\SchemaInstaller;
+use Prosper202\Report\Geo\GeoConfidence;
+
+/**
+ * GET /reports/geo run as SQL on a real server (CLAUDE.md #9): each
+ * location's sums are the account's alone, the judgement is GeoConfidence's
+ * on those sums, an unplaced location is summed apart and judged nowhere, a
+ * location with neither cost nor a sale is left out, and regions and cities
+ * are named with their country.
+ *
+ * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
+ * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
+ * it installs the schema there and writes users 6131 to 6134's rows.
+ *
+ * @group integration
+ */
+final class GeoConfidenceIntegrationTest extends TestCase
+{
+    private const USER = 6131;
+    private const OTHER = 6132;
+    private const NO_SALES = 6133;
+    private const NO_INCOME = 6134;
+    private const USERS = [self::USER, self::OTHER, self::NO_SALES, self::NO_INCOME];
+
+    private const STRICT = "SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,"
+        . "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'";
+
+    private static ?\mysqli $db = null;
+
+    /** @var array<string, int> country code => id */
+    private static array $countries = [];
+    /** @var array<string, int> */
+    private static array $regions = [];
+    /** @var array<string, int> */
+    private static array $cities = [];
+
+    public static function setUpBeforeClass(): void
+    {
+        $host = getenv('P202_TEST_DB_HOST');
+        if ($host === false || $host === '') {
+            return;
+        }
+        if (!function_exists('_mysqli_query')) {
+            eval('function _mysqli_query($dbOrSql, $sql = null) {'
+                . ' return $sql === null ? null : $dbOrSql->query($sql); }');
+        }
+        mysqli_report(MYSQLI_REPORT_STRICT);
+        try {
+            $db = @mysqli_connect(
+                $host,
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+        } catch (\Throwable) {
+            return;
+        }
+        if (!$db) {
+            return;
+        }
+        $db->query("SET SESSION sql_mode=''");
+        (new SchemaInstaller($db))->install();
+        $db->query(self::STRICT);
+        self::$db = $db;
+        self::seed();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+        }
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        if (self::$db === null) {
+            self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
+        }
+    }
+
+    private static function q(string $sql): void
+    {
+        if (self::$db->query($sql) === false) {
+            throw new \RuntimeException(self::$db->error . ' in ' . $sql);
+        }
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach (self::$countries as $id) {
+            self::$db->query("DELETE FROM 202_locations_country WHERE country_id = $id");
+        }
+        foreach (self::$regions as $id) {
+            self::$db->query("DELETE FROM 202_locations_region WHERE region_id = $id");
+        }
+        foreach (self::$cities as $id) {
+            self::$db->query("DELETE FROM 202_locations_city WHERE city_id = $id");
+        }
+        foreach (self::USERS as $u) {
+            self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
+        }
+        self::$countries = self::$regions = self::$cities = [];
+    }
+
+    private static function seed(): void
+    {
+        self::cleanUp();
+        foreach (self::USERS as $u) {
+            self::q("INSERT INTO 202_users SET user_id = $u, user_name = 'geo$u',"
+                . " user_email = 'geo$u@example.com', user_dash_email = '', user_pass = 'x',"
+                . " user_timezone = 'UTC', user_time_register = 0, install_hash = '', user_hash = ''");
+        }
+        foreach ([
+            'G1' => 'Geoland', 'L1' => 'Lossland', 'M1' => 'Midland', 'T1' => 'Tinyland',
+            'Z1' => 'Zeroland', 'non' => 'Unknown country',
+        ] as $code => $name) {
+            self::q("INSERT INTO 202_locations_country SET country_code = '$code', country_name = '$name'");
+            self::$countries[$code] = (int) self::$db->insert_id;
+        }
+        foreach (['North' => 'G1', 'South' => 'G1', 'Unknown region' => 'G1'] as $name => $code) {
+            self::q("INSERT INTO 202_locations_region SET main_country_id = " . self::$countries[$code] . ", region_name = '$name'");
+            self::$regions[$name] = (int) self::$db->insert_id;
+        }
+        self::q("INSERT INTO 202_locations_city SET main_country_id = " . self::$countries['G1'] . ", city_name = 'Capital'");
+        self::$cities['Capital'] = (int) self::$db->insert_id;
+
+        $now = time() - 3600;
+        $click = 0;
+        $row = static function (int $user, string $code, string $region, float $cost, int $leads, float $income)
+            use (&$click, $now): void {
+            $click++;
+            $regionId = self::$regions[$region] ?? 0;
+            $cityId = $region === 'North' ? self::$cities['Capital'] : 0;
+            self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = " . (613100 + $click)
+                . ", click_time = $now, ppc_account_id = 1, keyword_id = 0, clicks = 10,"
+                . ' country_id = ' . self::$countries[$code] . ", region_id = $regionId, city_id = $cityId,"
+                . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0,'
+                . ' utm_source_id = 0, rotator_id = 0, rule_id = 0,'
+                . " click_out = 1, leads = $leads, click_lead = 0, click_filtered = 0, click_bot = 0,"
+                . " payout = 0, income = $income, cost = $cost");
+        };
+        // Geoland's two rows split over two regions; Lossland's sales are few.
+        $row(self::USER, 'G1', 'North', 600.0, 40, 2000.0);
+        $row(self::USER, 'G1', 'South', 400.0, 20, 1000.0);
+        $row(self::USER, 'L1', '', 1000.0, 2, 100.0);
+        $row(self::USER, 'M1', '', 1000.0, 30, 1500.0);
+        $row(self::USER, 'T1', '', 5.0, 0, 0.0);
+        $row(self::USER, 'Z1', '', 0.0, 0, 0.0);
+        $row(self::USER, 'non', 'Unknown region', 50.0, 1, 50.0);
+        // Another account's sales in Lossland: never in USER's answer.
+        $row(self::OTHER, 'L1', '', 10.0, 500, 9000.0);
+        $row(self::NO_SALES, 'G1', 'North', 100.0, 0, 0.0);
+        $row(self::NO_INCOME, 'G1', 'North', 100.0, 3, 0.0);
+    }
+
+    /** @return array<string, mixed> */
+    private function geo(array $params, int $user = self::USER): array
+    {
+        return (new ReportsController(self::$db, $user))->geo($params);
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private static function byLocation(array $answer): array
+    {
+        return array_column($answer['data'], null, 'location');
+    }
+
+    public function testCountriesAreTheAccountsSumsJudgedAsTheModelJudgesThem(): void
+    {
+        $answer = $this->geo([]);
+        $rows = self::byLocation($answer);
+
+        self::assertSame('country', $answer['level']);
+        self::assertTrue($answer['judged']);
+        self::assertNull($answer['not_judged_because']);
+        self::assertSame(['Geoland', 'Lossland', 'Midland', 'Tinyland'], array_keys($rows) === [] ? [] : self::sorted(array_keys($rows)));
+        self::assertSame(1000.0, $rows['Geoland']['total_cost']);
+        self::assertSame(60, $rows['Geoland']['total_leads']);
+        self::assertSame(2, $rows['Lossland']['total_leads'], "the other account's sales are not counted");
+        self::assertSame('L1', $rows['Lossland']['country_code']);
+        self::assertNull($rows['Lossland']['country_name']);
+
+        $want = GeoConfidence::judge([
+            ['key' => 'Geoland', 'cost' => 1000.0, 'sales' => 60.0, 'income' => 3000.0],
+            ['key' => 'Lossland', 'cost' => 1000.0, 'sales' => 2.0, 'income' => 100.0],
+            ['key' => 'Midland', 'cost' => 1000.0, 'sales' => 30.0, 'income' => 1500.0],
+            ['key' => 'Tinyland', 'cost' => 5.0, 'sales' => 0.0, 'income' => 0.0],
+        ], 'cpa', null, 0.5);
+        self::assertSame(array_keys($want['rows']), array_column($answer['data'], 'location'), 'served in the model\'s order');
+        foreach ($want['rows'] as $location => $j) {
+            self::assertSame($j['class'], $rows[$location]['class'], $location);
+            self::assertEqualsWithDelta($j['bid_adjustment'], $rows[$location]['bid_adjustment'], 1e-4, $location);
+            self::assertEqualsWithDelta($j['chance_beats_target'], $rows[$location]['chance_beats_target'], 1e-4, $location);
+        }
+        self::assertSame('scale', $rows['Geoland']['class']);
+        self::assertSame('early', $rows['Tinyland']['class']);
+        self::assertContains($rows['Lossland']['class'], ['pull', 'exclude']);
+        self::assertEqualsWithDelta($want['model']['target'], $answer['model']['target'], 1e-6);
+        self::assertSame(['locations' => 1, 'total_clicks' => 10, 'total_cost' => 50.0, 'total_leads' => 1, 'total_income' => 50.0], $answer['unplaced']);
+        self::assertStringContainsString("Geoland\t+", (string) $answer['exports']['google_ads']);
+    }
+
+    public function testRegionsAndCitiesAreNamedWithTheirCountry(): void
+    {
+        $regions = self::byLocation($this->geo(['level' => 'region']));
+        self::assertSame(['North, Geoland', 'South, Geoland'], self::sorted(array_keys($regions)));
+        self::assertSame('G1', $regions['North, Geoland']['country_code']);
+        self::assertSame('Geoland', $regions['North, Geoland']['country_name']);
+        self::assertSame(600.0, $regions['North, Geoland']['total_cost']);
+
+        $cities = $this->geo(['level' => 'city']);
+        self::assertSame(['Capital, Geoland'], array_column($cities['data'], 'location'));
+        self::assertSame(40, $cities['data'][0]['total_leads']);
+    }
+
+    public function testRoasJudgesIncomeAgainstCost(): void
+    {
+        $answer = $this->geo(['metric' => 'roas', 'target' => '2.5', 'max_increase' => '100']);
+        self::assertTrue($answer['judged']);
+        self::assertSame('roas', $answer['model']['metric']);
+        self::assertSame(2.5, $answer['model']['target']);
+        self::assertSame(100, $answer['model']['max_increase'], 'the cap as asked, in percent');
+    }
+
+    public function testAnAccountWithoutSalesIsListedNotJudged(): void
+    {
+        $answer = $this->geo([], self::NO_SALES);
+        self::assertFalse($answer['judged']);
+        self::assertIsString($answer['not_judged_because']);
+        self::assertSame(['Geoland'], array_column($answer['data'], 'location'));
+        self::assertNull($answer['data'][0]['class']);
+        self::assertNull($answer['model']);
+        self::assertSame(['google_ads' => null, 'microsoft_ads' => null, 'exclusions' => null, 'budget_moves' => null], $answer['exports']);
+    }
+
+    public function testMalformedAsksNameTheirField(): void
+    {
+        foreach ([
+            [['level' => 'zip'], self::USER, 'level'],
+            [['metric' => 'cpc'], self::USER, 'metric'],
+            [['target' => '12abc'], self::USER, 'target'],
+            [['target' => '0'], self::USER, 'target'],
+            [['max_increase' => '5'], self::USER, 'max_increase'],
+            [['max_increase' => '50.5'], self::USER, 'max_increase'],
+            [['metric' => 'roas'], self::NO_INCOME, 'metric'],
+            [['country' => 'G1'], self::USER, 'country'],
+        ] as [$params, $user, $field]) {
+            try {
+                $this->geo($params, $user);
+                self::fail('accepted ' . json_encode($params));
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey($field, $e->getFieldErrors(), json_encode($params));
+            }
+        }
+    }
+
+    /** @param list<string> $names */
+    private static function sorted(array $names): array
+    {
+        sort($names);
+
+        return $names;
+    }
+}

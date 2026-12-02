@@ -19,6 +19,9 @@ use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Report\Geo\GeoConfidence;
+use Prosper202\Report\Geo\GeoConfidenceException;
+use Prosper202\Report\Geo\GeoExports;
 use Prosper202\Report\LocalTime;
 use Prosper202\Spend\LedgerCost;
 use Prosper202\Rotator\RuleOrder;
@@ -212,6 +215,22 @@ class ReportsController
     /** The aliases the BREAKDOWNS join snippets use, renamed per level. */
     private const array JOIN_ALIASES = ['ref', 'su', 'dm', 'i6', 'cp'];
 
+    /** What GET /reports/geo takes besides the window and the filters. */
+    private const array GEO_PARAMS = ['level', 'metric', 'target', 'max_increase'];
+
+    /** The location levels GET /reports/geo judges, each with its table and click column. */
+    public const array GEO_LEVELS = [
+        'country' => ['table' => '202_locations_country', 'id' => 'country_id', 'name' => 'country_name'],
+        'region'  => ['table' => '202_locations_region',  'id' => 'region_id',  'name' => 'region_name'],
+        'city'    => ['table' => '202_locations_city',    'id' => 'city_id',    'name' => 'city_name'],
+    ];
+
+    /** Locations with cost or sales one geo answer judges; more is refused, never cut. */
+    public const int GEO_MAX_LOCATIONS = 5000;
+
+    /** The names the click writer gives a visitor GeoIP could not place (getGeoData()). */
+    private const array GEO_UNPLACED_NAMES = ['', 'Unknown country', 'Unknown region', 'Unknown city'];
+
     public const int BREAKDOWN_MAX_LIMIT = 500;
     private const array DAYPART_ALLOWED_SORTS = [
         'hour_of_day',
@@ -301,6 +320,7 @@ class ReportsController
     public static function reportParams(string $report): array
     {
         $own = match ($report) {
+            'geo'        => self::GEO_PARAMS,
             'summary'    => ['compare'],
             'breakdown'  => self::BREAKDOWN_PARAMS,
             'timeseries' => ['interval', 'group_by'],
@@ -1231,6 +1251,270 @@ class ReportsController
             'rules' => $ruleRows,
             'default' => $default,
         ]] + $this->money($params) + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * GET /reports/geo: how sure each country, region or city's results
+     * are, and what to do about each (Prosper202\Report\Geo\GeoConfidence):
+     * its cost per sale (or return on spend) shrunk toward the account's, a
+     * 10th-90th percentile range, the chance it beats the target, a class (scale,
+     * keep, early, pull, exclude), a bid change, and lists to paste into
+     * Google Ads, Microsoft Advertising, Meta and TikTok.
+     *
+     * A location's cost, sales and income are the breakdown's for the same
+     * window and filters, spend-ledger cost included. Locations with neither
+     * cost nor a sale have nothing to judge and are left out; those GeoIP
+     * could not place (Unknown country, region or city) are judged nowhere
+     * and summed under `unplaced`, as the model leaves them out. A
+     * region or city is named with its country, the way ad platforms list
+     * them.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function geo(array $params): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('geo'));
+        $level = $params['level'] ?? '';
+        if ($level === '') {
+            $level = 'country';
+        }
+        if (!is_string($level) || !isset(self::GEO_LEVELS[$level])) {
+            throw new ValidationException('Invalid level', ['level' => 'Valid values: ' . implode(', ', array_keys(self::GEO_LEVELS))]);
+        }
+        $metric = $params['metric'] ?? '';
+        if ($metric === '') {
+            $metric = 'cpa';
+        }
+        if (!is_string($metric) || !in_array($metric, GeoConfidence::METRICS, true)) {
+            throw new ValidationException('Invalid metric', ['metric' => 'Valid values: cpa (cost per sale), roas (income per unit of cost)']);
+        }
+        $target = self::geoTarget($params, $metric);
+        $maxIncrease = QueryInt::param($params, 'max_increase', 50, 10, 300, 'the largest bid increase, in percent');
+        $filters = array_diff_key($params, array_flip(self::GEO_PARAMS));
+
+        [$where, $binds, $types] = $this->filtered($filters);
+        $ledger = $this->ledger($filters);
+        $rows = $this->geoRows($level, $where, $binds, $types, $ledger);
+
+        $placed = [];
+        $unplaced = ['locations' => 0, 'total_clicks' => 0, 'total_cost' => 0.0, 'total_leads' => 0, 'total_income' => 0.0];
+        foreach ($rows as $i => $row) {
+            if (self::geoUnplaced($level, $row)) {
+                $unplaced['locations']++;
+                foreach (['total_clicks', 'total_cost', 'total_leads', 'total_income'] as $field) {
+                    $unplaced[$field] += $row[$field];
+                }
+                continue;
+            }
+            $placed[(string) $i] = $row;
+        }
+
+        $judged = null;
+        $because = null;
+        try {
+            $judged = GeoConfidence::judge(
+                array_map(static fn (string $key, array $row): array => [
+                    'key' => $key,
+                    'cost' => (float) $row['total_cost'],
+                    'sales' => (float) $row['total_leads'],
+                    'income' => (float) $row['total_income'],
+                ], array_keys($placed), array_values($placed)),
+                $metric,
+                $target,
+                GeoConfidence::fraction($maxIncrease)
+            );
+        } catch (GeoConfidenceException $e) {
+            if ($e->field !== null) {
+                throw new ValidationException('The locations cannot be judged as asked', [$e->field => $e->reason]);
+            }
+            $because = $e->reason;
+        }
+
+        $data = [];
+        if ($judged === null) {
+            foreach ($placed as $row) {
+                $data[] = $row + array_fill_keys(self::GEO_JUDGEMENT_FIELDS, null);
+            }
+        } else {
+            foreach ($judged['rows'] as $key => $j) {
+                $data[] = $placed[(string) $key] + self::geoJudgement($j);
+            }
+        }
+
+        return [
+            'data' => $data,
+            'level' => $level,
+            'available_levels' => array_keys(self::GEO_LEVELS),
+            'judged' => $judged !== null,
+            'not_judged_because' => $because,
+            // The cap as asked, in percent, beside bid adjustments served as fractions.
+            'model' => $judged === null ? null : ['max_increase' => $maxIncrease] + self::geoRounded($judged['model'], 6),
+            'totals' => $judged === null ? null : self::geoRounded($judged['totals'], 2),
+            'unplaced' => $unplaced,
+            'exports' => GeoExports::all($judged === null ? [] : array_map(static fn (array $r): array => [
+                'location' => $r['location'],
+                'class' => $r['class'],
+                'bid_adjustment' => $r['bid_adjustment'],
+            ], $data)),
+        ] + $this->money($filters) + $this->ledgerMeta($ledger);
+    }
+
+    /** What GeoConfidence adds to each location, as GET /reports/geo serves it. */
+    private const array GEO_JUDGEMENT_FIELDS = [
+        'class', 'bid_adjustment', 'chance_beats_target', 'estimate', 'estimate_low', 'estimate_high',
+        'seen', 'performance', 'spend_not_earning', 'share_of_spend', 'sale_value',
+    ];
+
+    /**
+     * One location's judgement, rounded as served: chances and shares to 4
+     * places, the rest to 4 (a ratio) or 2 (money).
+     *
+     * @param array<string, mixed> $j
+     * @return array<string, mixed>
+     */
+    private static function geoJudgement(array $j): array
+    {
+        $out = [];
+        foreach (self::GEO_JUDGEMENT_FIELDS as $field) {
+            $value = $j[$field];
+            $out[$field] = match (true) {
+                !is_float($value) => $value,
+                $field === 'spend_not_earning' => round($value, 2),
+                default => round($value, 4),
+            };
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>
+     */
+    private static function geoRounded(array $values, int $places): array
+    {
+        foreach ($values as $key => $value) {
+            if (is_array($value)) {
+                $values[$key] = self::geoRounded($value, $places);
+            } elseif (is_float($value)) {
+                $values[$key] = round($value, $places);
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * The target to beat: a cost per sale for cpa, a return (income per unit
+     * of cost, 2 = twice the cost back) for roas. Absent or '' is the
+     * account's own. Anything that is not a number above 0 is a 422 naming
+     * it, never the account's (CLAUDE.md #4).
+     *
+     * @param array<string, mixed> $params
+     */
+    private static function geoTarget(array $params, string $metric): ?float
+    {
+        if (!array_key_exists('target', $params) || $params['target'] === '' || $params['target'] === null) {
+            return null;
+        }
+        $value = $params['target'];
+        $text = is_string($value) ? trim($value) : (is_int($value) || is_float($value) ? (string) $value : '');
+        if (preg_match('/^[0-9]{1,12}(\.[0-9]{1,6})?$/D', $text) !== 1 || (float) $text <= 0.0) {
+            $what = $metric === 'cpa' ? 'the cost per sale to beat, like 25' : 'the return to beat, income per unit of cost, like 2.5';
+            throw new ValidationException('Invalid target', ['target' => "A number above 0: $what"]);
+        }
+
+        return (float) $text;
+    }
+
+    /** A location GeoIP could not place: no ad platform can target it. */
+    private static function geoUnplaced(string $level, array $row): bool
+    {
+        if (in_array(trim((string) $row['name']), self::GEO_UNPLACED_NAMES, true)) {
+            return true;
+        }
+
+        return $level === 'country' && in_array(strtolower((string) $row['country_code']), ['', 'non'], true);
+    }
+
+    /**
+     * Each location of $level with cost or a sale in the window: its id,
+     * name, country, the export name (`location`) and metricsSelect()'s
+     * figures, typed, costliest first. Location rows are the install's, not
+     * an account's (every account's clicks share them), so the join needs no
+     * account tie; the clicks are the account's by $where.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return list<array<string, mixed>>
+     */
+    private function geoRows(string $level, array $where, array $binds, string $types, ?LedgerCost $ledger): array
+    {
+        $lv = self::GEO_LEVELS[$level];
+        $sum = self::summed($ledger);
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        if ($level === 'country') {
+            $country = "ref.country_code AS country_code,\n                NULL AS country_name,";
+            $countryJoin = '';
+            $group = 'ref.country_id, ref.country_name, ref.country_code';
+        } else {
+            $country = "c.country_code AS country_code,\n                c.country_name AS country_name,";
+            $countryJoin = 'LEFT JOIN 202_locations_country c ON c.country_id = ref.main_country_id';
+            $group = "ref.{$lv['id']}, ref.{$lv['name']}, c.country_code, c.country_name";
+        }
+        [$cost, $leads, $income] = array_map(
+            $sum ?? static fn (string $column): string => "SUM(de.$column)",
+            ['cost', 'leads', 'income']
+        );
+
+        $sql = "SELECT
+                ref.{$lv['id']} AS id,
+                ref.{$lv['name']} AS name,
+                $country
+                " . self::metricsSelect($sum) . "
+            FROM 202_dataengine de
+            {$ledger?->join}
+            INNER JOIN {$lv['table']} ref ON de.{$lv['id']} = ref.{$lv['id']}
+            $countryJoin
+            WHERE " . implode(' AND ', $where) . "
+            GROUP BY $group
+            HAVING $cost > 0 OR $leads > 0 OR $income > 0
+            ORDER BY total_cost DESC, id ASC
+            LIMIT ?";
+        $binds[] = self::GEO_MAX_LOCATIONS + 1;
+        $types .= 'i';
+
+        $located = $this->prepare($sql);
+        $this->bind($located, $types, ...$binds);
+        $this->execute($located, 'Geo query failed');
+        $fetched = $this->fetchAll($located, 'Geo query failed');
+        if (count($fetched) > self::GEO_MAX_LOCATIONS) {
+            throw new ValidationException('Too many locations', ['level' => 'More than ' . self::GEO_MAX_LOCATIONS
+                . " {$level} rows have cost or sales: narrow the window or the filters, or ask for a coarser level"]);
+        }
+
+        $rows = [];
+        foreach ($fetched as $row) {
+            $row = ResponseSanitizer::cleanRowFields($row, ['name', 'country_name']);
+            $name = (string) $row['name'];
+            $countryName = $row['country_name'] === null ? '' : trim((string) $row['country_name']);
+            $location = $level === 'country' || in_array($countryName, self::GEO_UNPLACED_NAMES, true)
+                ? $name
+                : "$name, $countryName";
+            $rows[] = [
+                'id' => (int) $row['id'],
+                'name' => $name,
+                'country_code' => $row['country_code'] === null ? null : strtoupper((string) $row['country_code']),
+                'country_name' => $level === 'country' ? null : ($row['country_name'] === null ? null : $countryName),
+                'location' => $location,
+            ] + self::typedMetrics($row);
+        }
+
+        return $rows;
     }
 
     /**

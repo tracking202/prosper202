@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/geo` | How sure each country's, region's or city's cost per sale or return is, and the bid change it earns (see [How sure each location's results are](#how-sure-each-locations-results-are)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 
 ## Common Query Parameters
@@ -236,6 +237,70 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
+
+## How sure each location's results are
+
+`GET /reports/geo` judges each country, region or city with cost or a sale in
+the window against a target, and says how sure the answer is. A location's
+own cost per sale is shrunk toward the account's by how much it has seen
+(empirical-Bayes gamma-Poisson: the prior's strength, `model.prior_sales`, is
+fitted to the account's own locations), so ten sales in Ireland count for
+less than two hundred in the United States.
+
+| Parameter | Default | |
+| --------- | ------- | - |
+| `level` | `country` | `country`, `region` or `city` |
+| `metric` | `cpa` | `cpa` judges cost per sale; `roas` judges income per unit of cost |
+| `target` | the account's | The cost per sale or return to beat, a number above 0 |
+| `max_increase` | `50` | The largest bid increase, in percent (10-300) |
+
+It also takes the window and every report filter.
+
+Each row is a breakdown row (its sums are `/reports/breakdown`'s for the same
+window and filters, spend-ledger cost included) plus:
+
+- `class`: `scale` (at least 80% sure it beats the target), `pull` (at least
+  80% sure it misses), `exclude` (at least 90% sure it misses, with enough
+  seen), `early` (too little seen to judge) or `keep`. Rows come in that
+  order, costliest first within a class.
+- `bid_adjustment`: 0.25 is +25%, -0.3 is -30%, rounded to 5 points; 0 for
+  `keep`, `early` and `exclude`. An increase is capped at `max_increase`, a
+  cut at 90%.
+- `chance_beats_target`, `estimate`, `estimate_low` and `estimate_high` (the
+  10th and 90th percentiles), `seen` (the location's own figure, null with no
+  sale or no cost), `performance` (above 1 beats the target),
+  `spend_not_earning` and `share_of_spend`.
+
+`location` is the name an ad platform takes: a region or city carries its
+country ("Ontario, Canada"). `exports` holds the classes as text to paste:
+`google_ads` and `microsoft_ads` location bid adjustments (tab-separated,
+with the header row each platform expects), `exclusions` one location a
+line, and `budget_moves` for platforms without location bids such as Meta
+and TikTok. A list with nothing in it is null.
+
+```json
+{"data": [{"id": 19, "name": "United States", "country_code": "US", "location": "United States",
+  "total_cost": 4200, "total_leads": 210, "cpa": 20, "class": "scale", "bid_adjustment": 0.25,
+  "chance_beats_target": 0.9986, "estimate": 20.0966, "estimate_low": 18.4627, "estimate_high": 21.9995}],
+ "level": "country", "judged": true, "not_judged_because": null,
+ "model": {"max_increase": 50, "metric": "cpa", "target": 24.885993, "target_set": false, "prior_sales": 4.234011},
+ "unplaced": {"locations": 0, "total_clicks": 0, "total_cost": 0, "total_leads": 0, "total_income": 0},
+ "exports": {"google_ads": "Location\tBid adjustment\nUnited States\t+25%", "exclusions": "United Kingdom"}}
+```
+
+A location with neither cost, a sale nor income is left out. Locations GeoIP
+could not place (Unknown country, region or city) cannot be targeted, so they
+are judged nowhere and summed under `unplaced`. An account with no sales or
+no cost in the window is listed with `judged: false` and the reason in
+`not_judged_because`; `metric=roas` with no income is a `422` on `metric`,
+and more than 5000 locations a `422` on `level` (narrow the window or the
+filters, or ask a coarser level), never a cut list.
+
+The answer names every location's results, so it needs
+`access_to_campaign_data` (a `403` otherwise) and is not masked. Servers that
+serve it list `features.report_geo` in `/capabilities` (1.9.81 and later). In
+the CLI: `p202 report geo`; in the Claude connector: `report_geo`; in the app:
+Analyze › Geo Confidence.
 
 ## Metrics Returned
 

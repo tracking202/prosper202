@@ -204,6 +204,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Geo Confidence: how sure each country's, region's or city's results are, and the bid change each earns.
+	{Name: "report_geo", Command: []string{"report", "geo"}, Title: "How sure each location's results are", Kind: mcpRead, Omit: append([]string{"export"}, rareFilters...),
+		Note:  "Each location's class (scale, keep, early, pull, exclude), bid_adjustment (0.25 = +25%), chance_beats_target and estimate range. exports holds the lists to paste, for the person to paste: nothing is changed on any platform. unplaced is the spend GeoIP could not place.",
+		Words: []string{"geo bid adjustments", "location bid adjustments", "which countries to scale", "country performance", "region performance", "city performance", "exclude countries", "geo targeting", "how sure", "location exclusions"}},
 }
 
 func pixelAccountArg() mcpArg {

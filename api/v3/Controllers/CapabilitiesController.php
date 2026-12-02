@@ -205,6 +205,10 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/geo: each country's, region's or city's
+                    // chance of beating the CPA or ROAS target and the bid
+                    // change it earns (`p202 report geo`).
+                    'report_geo' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

@@ -1,0 +1,284 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"p202/internal/api"
+
+	"github.com/spf13/cobra"
+)
+
+// geoLevels and geoMetrics are ReportsController::GEO_LEVELS and GeoConfidence::METRICS.
+var (
+	geoLevels  = []string{"country", "region", "city"}
+	geoMetrics = []string{"cpa", "roas"}
+)
+
+// geoExports are the lists GET /reports/geo answers under `exports`, flag value to answer key, in print order.
+var geoExports = []struct{ value, key, title string }{
+	{"google-ads", "google_ads", "Google Ads location bid adjustments"},
+	{"microsoft-ads", "microsoft_ads", "Microsoft Advertising location bid adjustments"},
+	{"exclusions", "exclusions", "Locations to exclude"},
+	{"budget-moves", "budget_moves", "Budget moves (Meta, TikTok and other platforms without location bids)"},
+}
+
+// geoTargetPattern is what the server's geoTarget() reads: up to 12 digits, up to 6 decimals.
+var geoTargetPattern = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,6})?$`)
+
+// geoTableFields are the columns a table shows: the judgement, then the figures it rests on.
+var geoTableFields = []string{"location", "class", "bid_adjustment", "chance_beats_target", "estimate", "estimate_low", "estimate_high", "seen", "total_cost", "total_leads"}
+
+var reportGeoCmd = &cobra.Command{
+	Use:   "geo",
+	Short: "How sure each country's, region's or city's results are, and the bid change each earns",
+	Long: "Judges each country, region or city with cost or a sale in the window against a target cost per sale\n" +
+		"(--metric cpa) or return on spend (--metric roas). A location's own figure is shrunk toward the account's by\n" +
+		"how much it has seen, so a few lucky sales are not read as a winner: estimate, with a 10th-90th percentile\n" +
+		"range, and chance_beats_target. Each gets a class: scale (80% sure or more it beats the target, with a bid\n" +
+		"increase up to --max-increase percent), pull (80% sure or more it misses, with a bid cut), exclude (90% sure\n" +
+		"it misses, with enough seen), early (too little seen to judge) or keep.\n\n" +
+		"The target is the account's own over the window unless --target sets one. Locations GeoIP could not place\n" +
+		"are summed apart (unplaced) and judged nowhere.\n\n" +
+		"--export prints the lists to paste: google-ads or microsoft-ads location bid adjustments, exclusions, or\n" +
+		"budget-moves for platforms without location bids (Meta, TikTok); all prints each. Nothing is changed on any\n" +
+		"platform.",
+	Example: "  p202 report geo --period last30\n" +
+		"  p202 report geo --level region --metric roas --target 2.5\n" +
+		"  p202 report geo --period last30 --export google-ads",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		params, err := geoParams(cmd)
+		if err != nil {
+			return err
+		}
+		export := enumValue(cmd, "export")
+		client, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		if err := rejectMultiProfile(cmd); err != nil {
+			return err
+		}
+		data, err := client.Get("reports/geo", params)
+		if err != nil {
+			return geoRequestError(client, err)
+		}
+		if jsonOutput || ndjsonOutput {
+			return render(data)
+		}
+		var answer geoAnswer
+		dec := json.NewDecoder(strings.NewReader(string(data)))
+		dec.UseNumber()
+		if err := dec.Decode(&answer); err != nil || answer.Level == "" {
+			if err == nil {
+				err = errors.New("no level")
+			}
+			return &CLIError{Category: "server", ExitCode: ExitServer, Cause: err,
+				Message: fmt.Sprintf("the geo report could not be read (%v)", err),
+				Hint:    "The server answered something other than a geo report. Check it with `p202 system health`, or read the answer with --json."}
+		}
+		if export != "" {
+			return printGeoExports(cmd.OutOrStdout(), cmd.ErrOrStderr(), answer, export)
+		}
+		table := data
+		if !wideOutput && strings.TrimSpace(fieldsFlag) == "" {
+			if table, err = geoTableRows(data); err != nil {
+				return err
+			}
+		}
+		if err := render(table); err != nil {
+			return err
+		}
+		noteForPeople(cmd, geoSummaryNote(answer))
+		return nil
+	},
+}
+
+// geoParams reads the window, the filters and the command's own flags into the request, refusing what the server
+// would refuse before any request is made.
+func geoParams(cmd *cobra.Command) (map[string]string, error) {
+	params := collectReportParams(cmd)
+	for _, name := range []string{"level", "metric"} {
+		if v := enumValue(cmd, name); v != "" {
+			params[name] = v
+		}
+	}
+	if cmd.Flags().Changed("target") {
+		v, _ := cmd.Flags().GetString("target")
+		v = strings.TrimSpace(v)
+		if !geoTargetPattern.MatchString(v) || strings.Trim(strings.ReplaceAll(v, ".", ""), "0") == "" {
+			return nil, validationError("invalid --target %q: a number above 0, with up to 6 decimals: the cost per sale to beat (--metric cpa) or income per unit of cost (--metric roas)", v).
+				WithHint("Pass a plain number such as 25 or 2.5, with no currency sign or %% sign; leave --target out to judge against the account's own.")
+		}
+		params["target"] = v
+	}
+	if cmd.Flags().Changed("max-increase") {
+		v, _ := cmd.Flags().GetString("max-increase")
+		v = strings.TrimSpace(v)
+		n, err := strconv.Atoi(v)
+		if !isAllDigits(v) || err != nil || n < 10 || n > 300 {
+			return nil, validationError("invalid --max-increase %q: a whole number of percent from 10 to 300", v).
+				WithHint("--max-increase 50 lets a sure winner's bid rise by up to +50%% (the default).")
+		}
+		params["max_increase"] = v
+	}
+	return params, nil
+}
+
+// geoRequestError names the upgrade when the server has no geo report.
+func geoRequestError(c *api.Client, err error) error {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_geo") && c.CapabilitiesError() == nil {
+		return withHint(err, "This server has no geo report (capabilities features.report_geo): upgrade Prosper202 to 1.9.81 or later. `p202 report breakdown --breakdown country` lists each country's figures without the odds.")
+	}
+	return err
+}
+
+// geoAnswer is the part of GET /reports/geo the command reads for people; --json passes the whole answer on.
+type geoAnswer struct {
+	Level            string  `json:"level"`
+	Judged           bool    `json:"judged"`
+	NotJudgedBecause *string `json:"not_judged_because"`
+	Model            *struct {
+		Metric    string      `json:"metric"`
+		Target    json.Number `json:"target"`
+		TargetSet bool        `json:"target_set"`
+	} `json:"model"`
+	Totals *struct {
+		Classes map[string]struct {
+			Locations int         `json:"locations"`
+			Cost      json.Number `json:"cost"`
+		} `json:"classes"`
+		PullAndExcludeCost       json.Number `json:"pull_and_exclude_cost"`
+		PullAndExcludeNotEarning json.Number `json:"pull_and_exclude_not_earning"`
+	} `json:"totals"`
+	Unplaced struct {
+		Locations int         `json:"locations"`
+		Cost      json.Number `json:"total_cost"`
+	} `json:"unplaced"`
+	Exports map[string]*string `json:"exports"`
+}
+
+// geoTableRows keeps a table to the columns that judge a location; --wide or --fields shows the rest.
+func geoTableRows(data []byte) ([]byte, error) {
+	var answer map[string]interface{}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.UseNumber()
+	if err := dec.Decode(&answer); err != nil {
+		return nil, err
+	}
+	rows, _ := answer["data"].([]interface{})
+	trimmed := make([]map[string]interface{}, 0, len(rows))
+	for _, r := range rows {
+		row, _ := r.(map[string]interface{})
+		out := make(map[string]interface{}, len(geoTableFields))
+		for _, f := range geoTableFields {
+			out[f] = row[f]
+		}
+		trimmed = append(trimmed, out)
+	}
+	answer["data"] = trimmed
+	return json.Marshal(answer)
+}
+
+// geoDollars is an amount the server sent, as a note shows one; the server's own text when it isn't a number.
+func geoDollars(n json.Number) string {
+	f, err := n.Float64()
+	if err != nil {
+		return n.String()
+	}
+	return reasonDollars(f)
+}
+
+// geoSummaryNote is the line under the table: the target, what to scale, what to pull, and what was not judged.
+func geoSummaryNote(a geoAnswer) string {
+	var parts []string
+	if !a.Judged || a.Model == nil || a.Totals == nil {
+		why := "nothing to judge"
+		if a.NotJudgedBecause != nil && *a.NotJudgedBecause != "" {
+			why = *a.NotJudgedBecause
+		}
+		parts = append(parts, "Not judged: "+why)
+	} else {
+		target := "$" + geoDollars(a.Model.Target) + " per sale"
+		if a.Model.Metric == "roas" {
+			target = a.Model.Target.String() + "x return"
+		}
+		whose := "the account's own"
+		if a.Model.TargetSet {
+			whose = "as set"
+		}
+		scale := a.Totals.Classes["scale"]
+		parts = append(parts, fmt.Sprintf("Target: %s (%s). Scale %d location(s) ($%s spend); pull or exclude %d ($%s spend, $%s of it not earning).",
+			target, whose, scale.Locations, geoDollars(scale.Cost),
+			a.Totals.Classes["pull"].Locations+a.Totals.Classes["exclude"].Locations,
+			geoDollars(a.Totals.PullAndExcludeCost), geoDollars(a.Totals.PullAndExcludeNotEarning)))
+		if a.Totals.Classes["scale"].Locations+a.Totals.Classes["pull"].Locations+a.Totals.Classes["exclude"].Locations > 0 {
+			parts = append(parts, "Lists to paste: add --export google-ads, microsoft-ads, exclusions, budget-moves or all.")
+		}
+	}
+	if a.Unplaced.Locations > 0 {
+		parts = append(parts, fmt.Sprintf("%d location(s) GeoIP could not place ($%s spend) are not judged.", a.Unplaced.Locations, geoDollars(a.Unplaced.Cost)))
+	}
+	return strings.Join(parts, " ")
+}
+
+// printGeoExports prints one list as bare text to paste, or every list under its title for all. An empty list
+// prints nothing on stdout and says why on stderr.
+func printGeoExports(w, errw io.Writer, a geoAnswer, which string) error {
+	if !a.Judged {
+		why := "nothing to judge"
+		if a.NotJudgedBecause != nil && *a.NotJudgedBecause != "" {
+			why = *a.NotJudgedBecause
+		}
+		_, err := fmt.Fprintln(errw, "No lists: the locations were not judged ("+why+").")
+		return err
+	}
+	var b strings.Builder
+	for _, e := range geoExports {
+		if which != "all" && which != e.value {
+			continue
+		}
+		text := a.Exports[e.key]
+		if which != "all" {
+			if text == nil || *text == "" {
+				_, err := fmt.Fprintf(errw, "Nothing for %s: no location in the classes it lists.\n", e.title)
+				return err
+			}
+			_, err := io.WriteString(w, *text+"\n")
+			return err
+		}
+		if text == nil || *text == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "== %s\n%s\n\n", e.title, *text)
+	}
+	if b.Len() == 0 {
+		_, err := fmt.Fprintln(errw, "No lists: no location is sure enough to scale, pull or exclude.")
+		return err
+	}
+	_, err := io.WriteString(w, strings.TrimRight(b.String(), "\n")+"\n")
+	return err
+}
+
+func init() {
+	addReportFilters(reportGeoCmd)
+	reportGeoCmd.Flags().String("level", "country", "Which locations to judge: {values}")
+	enumFlag(reportGeoCmd, "level", newEnum(geoLevels, enumFoldCase()))
+	reportGeoCmd.Flags().String("metric", "cpa", "What to judge: {values} (cpa: cost per sale; roas: income per unit of cost)")
+	enumFlag(reportGeoCmd, "metric", newEnum(geoMetrics, enumFoldCase()))
+	reportGeoCmd.Flags().String("target", "", "The cost per sale (cpa) or return (roas) to beat; the account's own over the window when left out")
+	reportGeoCmd.Flags().String("max-increase", "", "The largest bid increase, in percent, 10 to 300 (default 50)")
+	exportValues := make([]string, 0, len(geoExports)+1)
+	for _, e := range geoExports {
+		exportValues = append(exportValues, e.value)
+	}
+	reportGeoCmd.Flags().String("export", "", "Print a list to paste instead of the table: {values}")
+	enumFlag(reportGeoCmd, "export", newEnum(append(exportValues, "all"), enumFoldCase()))
+	reportCmd.AddCommand(reportGeoCmd)
+}
