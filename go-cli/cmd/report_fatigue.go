@@ -31,7 +31,7 @@ var reportFatigueColumns = []string{"name", "status", "change_per_week", "chance
 
 var reportFatigueCmd = &cobra.Command{
 	Use:   "fatigue",
-	Short: "Which ads are wearing out, how sure that is, and when to have a new one live (Ad Fatigue)",
+	Short: "Which ads are wearing out and when to replace each one",
 	Long: "Analyze › Ad Fatigue: each ad's rate (clicks per impression from the spend ledger, or\n" +
 		"sales per click when an ad is named by utm_content, c1-c4 or a text ad) over its last 14\n" +
 		"days, against its launch and against every other ad. Each ad gets a status (worn, wearing,\n" +
@@ -84,6 +84,7 @@ var reportFatigueCmd = &cobra.Command{
 			TodayLeftOut bool   `json:"today_left_out"`
 			SalesNote    string `json:"sales_note"`
 			UntiedNote   string `json:"ads_without_sales_note"`
+			SettledNote  string `json:"sales_settled_note"`
 		}
 		if err := json.Unmarshal(data, &resp); err != nil {
 			return fmt.Errorf("parsing the fatigue report: %w", err)
@@ -96,7 +97,7 @@ var reportFatigueCmd = &cobra.Command{
 			opts.Fields = reportFatigueColumns
 		}
 		output.RenderWith(rows, opts)
-		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote)))
+		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote)))
 		return nil
 	},
 }

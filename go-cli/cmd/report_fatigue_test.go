@@ -13,7 +13,8 @@ const fatigueBody = `{"data":[
  {"name":"static-banner","id":4,"status":"holding","change_per_week":0.01,"chance_falling":0.41,"rate_at_launch":0.02,"rate_7d":0.02,"cost_per_sale_now":30,"new_ad_live_by":null,"spend_7d":120}],
  "summary":{"ads":2,"worn":1,"statuses":{"worn":1,"wearing":0,"holding":1,"rising":0,"thin":0,"off":0},"wear_cost_7d":187.25},
  "by":"utm_content","currency":"USD","truncated":false,"today_left_out":true,
- "ads_without_sales":1,"ads_without_sales_note":"No click carries these ads in its ad_id variable."}`
+ "ads_without_sales":1,"ads_without_sales_note":"No click carries these ads in its ad_id variable.",
+ "sales_settled_note":"Days after 2026-11-29 are left out of each ad's trend and 7-day figures while their sales come in."}`
 
 func fatigueServer(t *testing.T, got *map[string]string, path *string) *httptest.Server {
 	t.Helper()
@@ -53,7 +54,7 @@ func TestReportFatigueSendsItsFlagsAndNotesTheWear(t *testing.T) {
 	if !strings.Contains(stdout, "spring-video") || !strings.Contains(stdout, "worn") {
 		t.Errorf("the table lists each ad and its status, got %s", stdout)
 	}
-	for _, want := range []string{"1 worn out, 0 wearing.", "187.25 USD", "No click carries these ads", "Today is left out"} {
+	for _, want := range []string{"1 worn out, 0 wearing.", "187.25 USD", "No click carries these ads", "Days after 2026-11-29 are left out", "Today is left out"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("the note under the table should say %q, got %q", want, stderr)
 		}

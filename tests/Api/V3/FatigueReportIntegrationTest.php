@@ -117,6 +117,7 @@ final class FatigueReportIntegrationTest extends TestCase
             self::q("DELETE FROM 202_users WHERE user_id = $u");
             self::q("DELETE FROM 202_ppc_networks WHERE user_id = $u");
             self::q("DELETE FROM 202_text_ads WHERE user_id = $u");
+            self::q("DELETE FROM 202_conversion_logs WHERE user_id = $u");
         }
         self::q('DELETE FROM 202_utm_content WHERE utm_content_id BETWEEN 640100 AND 640199');
         self::q('DELETE FROM 202_ppc_network_variables WHERE ppc_network_id = ' . self::NETWORK);
@@ -200,6 +201,12 @@ final class FatigueReportIntegrationTest extends TestCase
         return (new FatigueController(self::$db, self::USER))->fatigue($params);
     }
 
+    /** A Y-m-d date as the model's day number. */
+    private static function dayOf(string $date): int
+    {
+        return intdiv((int) strtotime($date . ' 00:00:00 UTC'), 86400);
+    }
+
     /** @return array<string, array<string, mixed>> */
     private static function byName(array $report): array
     {
@@ -250,7 +257,17 @@ final class FatigueReportIntegrationTest extends TestCase
             ['name' => 'static-banner', 'days' => $days(static fn (int $t): int => 12 + ($t % 3) - 1)],
         ], 'has_spend' => true, 'has_conv' => true,
             'first' => self::$firstDay, 'last' => self::$firstDay + self::DAYS - 1];
-        $model = FatigueModel::analyze($data, ['target' => 6.0, 'lead' => 5, 'events' => 'sales']);
+        // No sale measures the lag here, so two days are allowed for sales still to come.
+        self::assertFalse($report['sales_lag_measured']);
+        self::assertSame(48.0, $report['sales_lag_hours']);
+        $settled = self::dayOf($report['sales_settled_through']);
+        self::assertLessThan(self::$firstDay + self::DAYS - 1, $settled, 'yesterday\'s sales are still coming');
+        self::assertArrayHasKey('sales_settled_note', $report);
+        self::assertArrayNotHasKey('settled_day', $report);
+        $model = FatigueModel::analyze(
+            $data,
+            ['target' => 6.0, 'lead' => 5, 'events' => 'sales', 'settled' => $settled]
+        );
         $ids = ['spring-video' => self::FALLING, 'static-banner' => self::STEADY];
         $expected = FatigueController::present($model, $data, $ids, 'utm_content');
         self::assertSame(
@@ -258,6 +275,72 @@ final class FatigueReportIntegrationTest extends TestCase
             json_encode($report['data'], JSON_PRESERVE_ZERO_FRACTION)
         );
         self::assertSame(json_encode($expected['summary']), json_encode($report['summary']));
+    }
+
+    /**
+     * A steady ad whose last day is short of sales still to come (40% in)
+     * is holding, not wearing: the days whose sales are not all
+     * in, by the account's own measured lag, are left out of its trend.
+     */
+    public function testSalesStillComingAreLeftOutOfTheTrend(): void
+    {
+        $sales = static fn (int $t): int => $t === self::DAYS - 1 ? 24 : 60;
+        for ($t = 0; $t < self::DAYS; $t++) {
+            self::click(self::USER, $t, self::STEADY, self::OUR_AD, 1000, $sales($t), 100.0);
+        }
+        // 30 sales, each arriving 30 hours after its click: nine in ten within 30 hours.
+        $now = time();
+        for ($i = 0; $i < 30; $i++) {
+            self::q('INSERT INTO 202_conversion_logs SET click_id = ' . (6409000 + $i) . ', campaign_id = 1,'
+                . ' click_payout = 0, user_id = ' . self::USER . ', click_time = ' . ($now - 5 * 86400 - 30 * 3600)
+                . ', conv_time = ' . ($now - 5 * 86400) . ", time_difference = '', pixel_type = 0,"
+                . " user_agent = '', dedupe_key = 'lag$i'");
+        }
+        // The other account's slow sales measure nothing here.
+        self::q('INSERT INTO 202_conversion_logs SET click_id = 6409100, campaign_id = 1, click_payout = 0,'
+            . ' user_id = ' . self::OTHER . ', click_time = ' . ($now - 20 * 86400) . ', conv_time = ' . ($now - 86400)
+            . ", time_difference = '', pixel_type = 0, user_agent = '', dedupe_key = 'other'");
+
+        $report = self::report(self::window() + ['by' => 'utm_content']);
+        self::assertTrue($report['sales_lag_measured']);
+        self::assertSame(30.0, $report['sales_lag_hours']);
+        $yesterday = self::$firstDay + self::DAYS - 1;
+        $settled = self::dayOf($report['sales_settled_through']);
+        self::assertGreaterThanOrEqual($yesterday - 2, $settled);
+        self::assertLessThan($yesterday, $settled);
+        self::assertStringContainsString('within 30 hours of the click', $report['sales_settled_note']);
+        $row = self::byName($report)['static-banner'];
+        self::assertSame('holding', $row['status'], 'a steady ad is not worn by sales still to come');
+        self::assertSame(gmdate('Y-m-d', $yesterday * 86400), $row['last_day']);
+
+        // Read through to yesterday, the same days slope down: the case this guards.
+        $days = array_map(static fn (int $t): array => [
+            'd' => self::$firstDay + $t, 'impr' => 1000, 'clicks' => $sales($t), 'spend' => 100.0, 'conv' => $sales($t),
+        ], range(0, self::DAYS - 1));
+        $unsettled = FatigueModel::analyze(['ads' => [['name' => 'static-banner', 'days' => $days]],
+            'has_spend' => true, 'has_conv' => true, 'first' => self::$firstDay, 'last' => $yesterday], ['events' => 'sales']);
+        self::assertContains($unsettled['ads'][0]['status'], ['worn', 'wearing']);
+    }
+
+    /** Clicks that cost nothing have no cost per sale and no target, never a target of 0. */
+    public function testNoCostReadsNoTargetRatherThanAZeroOne(): void
+    {
+        for ($t = 0; $t < self::DAYS; $t++) {
+            self::click(self::USER, $t, self::FALLING, self::OUR_AD, 400, self::fallingSales($t), 0.0);
+            self::click(self::USER, $t, self::STEADY, self::OUR_AD, 400, 12 + ($t % 3) - 1, 0.0);
+        }
+        foreach ([[], ['target' => '6']] as $asked) {
+            $report = self::report(self::window() + ['by' => 'utm_content'] + $asked);
+            self::assertNull($report['target']);
+            self::assertFalse($report['target_is_auto']);
+            self::assertNull($report['summary']['avg_cost_per_sale']);
+            self::assertNull($report['summary']['spend_7d']);
+            foreach ($report['data'] as $row) {
+                self::assertNull($row['cost_per_sale_now']);
+                self::assertNull($row['crosses_target']);
+                self::assertNull($row['spend']);
+            }
+        }
     }
 
     /** A click at 23:30 local is that day's, though it is the next day in UTC (CLAUDE.md #29). */

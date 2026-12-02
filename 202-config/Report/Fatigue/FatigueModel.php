@@ -26,6 +26,13 @@ namespace Prosper202\Report\Fatigue;
  * spend and zero sales stay out of the account's sale rate and cost per
  * sale, so they neither judge it nor move the target. Unmarked ads answer
  * as the JavaScript engine does.
+ *
+ * And a second: `settled`, the last day whose events are all in. Sales
+ * reach a click's own day as they arrive, so the newest days are short of
+ * sales still to come, and fitted with the rest they slope every ad down.
+ * With `settled`, each ad's trend, 7-day figures and sale rate are read up
+ * to that day; the crossing is still counted from the ad's last day.
+ * Without it, ads answer as the JavaScript engine does.
  */
 final class FatigueModel
 {
@@ -53,8 +60,9 @@ final class FatigueModel
      *     clicks: float|int, spend?: float|int, conv?: float|int}>}>,
      *     has_spend: bool, has_conv: bool, first: int, last: int} $data
      *     days are whole day numbers (days since 1970-01-01 of the account's calendar), each ad's in order
-     * @param array{target?: ?float, lead?: ?int, events?: string} $opts events: the word a thin ad's reason counts
-     *     its events in (the JavaScript engine's "clicks"; "sales" when the events are sales)
+     * @param array{target?: ?float, lead?: ?int, events?: string, settled?: ?int} $opts events: the word a thin
+     *     ad's reason counts its events in (the JavaScript engine's "clicks"; "sales" when the events are sales);
+     *     settled: the last day whose events are all in (a day number, as the days)
      * @return array<string, mixed> the JavaScript engine's answer, in its own names
      */
     public static function analyze(array $data, array $opts = []): array
@@ -63,6 +71,7 @@ final class FatigueModel
         $lead = $leadIn !== null && is_finite((float) $leadIn) && $leadIn >= 0
             ? (int) min(self::MAX_LEAD, round((float) $leadIn))
             : self::DEFAULT_LEAD;
+        $settled = $opts['settled'] ?? null;
         $tot = ['impr' => 0.0, 'clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0];
         // The same sums over the ads whose sales are counted: all of them unless marked.
         $sold = ['clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0];
@@ -73,7 +82,7 @@ final class FatigueModel
                 $tot['clicks'] += $r['clicks'];
                 $tot['spend'] += $r['spend'] ?? 0;
                 $tot['conv'] += $r['conv'] ?? 0;
-                if ($counted) {
+                if ($counted && ($settled === null || $r['d'] <= $settled)) {
                     $sold['clicks'] += $r['clicks'];
                     $sold['spend'] += $r['spend'] ?? 0;
                     $sold['conv'] += $r['conv'] ?? 0;
@@ -83,7 +92,10 @@ final class FatigueModel
         $hasConv = $data['has_conv'];
         $hasSpend = $data['has_spend'];
         $pooledCvr = $hasConv && $sold['clicks'] > 0 ? $sold['conv'] / $sold['clicks'] : null;
-        $avgCpa = $hasConv && $hasSpend && $sold['conv'] > 0 ? $sold['spend'] / $sold['conv'] : null;
+        // No cost at all is no cost per sale, not one of 0.
+        $avgCpa = $hasConv && $hasSpend && $sold['conv'] > 0 && $sold['spend'] > 0
+            ? $sold['spend'] / $sold['conv']
+            : null;
         $targetIn = $opts['target'] ?? null;
         $userTarget = $targetIn !== null && is_finite((float) $targetIn) && $targetIn > 0;
         // Without a target of their own: 20% above the average cost per
@@ -102,7 +114,8 @@ final class FatigueModel
                 $counted,
                 $counted ? $pooledCvr : null,
                 $target,
-                $opts['events'] ?? 'clicks'
+                $opts['events'] ?? 'clicks',
+                $settled
             );
         }
 
@@ -201,6 +214,7 @@ final class FatigueModel
      *
      * @param array{name: string, has_conv?: bool, days: list<array<string, int|float>>} $ad
      * @param bool $hasConv whether this ad's sales are counted
+     * @param ?int $settled the last day whose events are all in, or null for every day
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
@@ -211,7 +225,8 @@ final class FatigueModel
         bool $hasConv,
         ?float $pooledCvr,
         ?float $target,
-        string $events
+        string $events,
+        ?int $settled = null
     ): array {
         $act = [];
         foreach ($ad['days'] as $r) {
@@ -228,8 +243,13 @@ final class FatigueModel
             $act[$k]['x'] = $r['d'] - $data['first'];
         }
         $last = $act !== [] ? $act[count($act) - 1]['d'] : null;
-        $win = array_values(array_filter($act, static fn (array $r): bool => $r['d'] > $last - self::WINDOW));
-        $r7 = array_values(array_filter($act, static fn (array $r): bool => $r['d'] > $last - 7));
+        // The days read for the trend: every day, or those whose events are all in.
+        $read = $settled === null
+            ? $act
+            : array_values(array_filter($act, static fn (array $r): bool => $r['d'] <= $settled));
+        $readLast = $read !== [] ? $read[count($read) - 1]['d'] : $last;
+        $win = array_values(array_filter($read, static fn (array $r): bool => $r['d'] > $readLast - self::WINDOW));
+        $r7 = array_values(array_filter($read, static fn (array $r): bool => $r['d'] > $readLast - 7));
         $o = [
             'name' => $ad['name'], 'days' => $act, 'win' => $win, 'first' => $act !== [] ? $t0 : null, 'last' => $last,
             'launched' => $act !== [] && $t0 > $data['first'],
@@ -263,8 +283,16 @@ final class FatigueModel
         $wImpr = self::sum($win, 'impr');
         if (count($win) < 5 || $wClicks < 30 || $wImpr < 2000) {
             $o['why'] = count($win) < 5
-                ? 'Only ' . count($win) . ' day' . (count($win) === 1 ? '' : 's') . ' running'
+                ? 'Only ' . count($win) . ' day' . (count($win) === 1 ? '' : 's')
+                    . ($settled !== null && count($read) < count($act) ? " whose $events are all in" : ' running')
                 : 'Only ' . self::jsRound($wClicks) . " $events in the last " . self::WINDOW . ' days';
+
+            return $o;
+        }
+        $spike = self::spike($win, $wClicks, $wImpr);
+        if ($spike !== null) {
+            $o['why'] = 'One day holds ' . self::jsRound($spike) . ' of its ' . self::jsRound($wClicks)
+                . " $events in the last " . self::WINDOW . ' days: too uneven to read a trend';
 
             return $o;
         }
@@ -278,6 +306,15 @@ final class FatigueModel
         $tl = $win[count($win) - 1]['t'];
         $o['ctrNow'] = exp($f['a'] + $f['b'] * ($tl - $f['tc']));
         $o['ctrFrom'] = exp($f['a'] + $f['b'] * ($win[0]['t'] - $f['tc']));
+        // A rate fitted as climbing tenfold (over the window, or in a week)
+        // started, or began to be tracked, inside it, or rests on a few
+        // uneven days: a step extrapolated, not a trend.
+        if ($o['ctrNow'] > 10 * $o['ctrFrom'] || exp(7 * $f['b']) > 10) {
+            unset($o['fit'], $o['ctrNow'], $o['ctrFrom']);
+            $o['why'] = 'Its rate climbs more than tenfold: a new start or a few uneven days, not a trend to read yet';
+
+            return $o;
+        }
         $o['week'] = exp(7 * $f['b']) - 1;
         $o['weekLo'] = exp(7 * ($f['b'] - 1.2816 * $f['se'])) - 1;
         $o['weekHi'] = exp(7 * ($f['b'] + 1.2816 * $f['se'])) - 1;
@@ -286,7 +323,9 @@ final class FatigueModel
         $o['drop'] = $o['launchCtr'] ? 1 - $o['ctrNow'] / $o['launchCtr'] : null;
         // The sale rate per event, pulled toward the account's with five
         // sales' worth of weight.
-        $o['cvr'] = $pooledCvr ? ($o['conv'] + 5) / ($o['clicks'] + 5 / $pooledCvr) : null;
+        $o['cvr'] = $pooledCvr
+            ? (self::sum($read, 'conv') + 5) / (self::sum($read, 'clicks') + 5 / $pooledCvr)
+            : null;
         $o['cpaNow'] = $o['cpm7'] !== null && $o['cvr'] ? fdiv($o['cpm7'], 1000 * $o['ctrNow'] * $o['cvr']) : null;
         $o['declining'] = $o['pDown'] >= 0.9 && $o['week'] <= -0.05;
         if ($o['cpaNow'] !== null && $target) {
@@ -295,7 +334,11 @@ final class FatigueModel
             } elseif ($o['declining']) {
                 $gap = log(fdiv($target, $o['cpaNow']));
                 $at = static fn (float $b): float => $b < 0 ? $gap / -$b : INF;
-                $cap = static fn (float $x): int|float => $x > self::HORIZON ? INF : (int) max(1, ceil($x));
+                // Counted from the ad's last day: a crossing the unsettled days already passed is today's.
+                $shift = $last - $readLast;
+                $cap = static fn (float $x): int|float => $x - $shift > self::HORIZON
+                    ? INF
+                    : ($x - $shift <= 0 ? 0 : (int) max(1, ceil($x - $shift)));
                 $o['crossIn'] = $cap($at($f['b']));
                 $o['crossLo'] = $cap($at($f['b'] - 1.2816 * $f['se']));
                 $o['crossHi'] = $cap($at($f['b'] + 1.2816 * $f['se']));
@@ -317,6 +360,34 @@ final class FatigueModel
         }
 
         return $o;
+    }
+
+    /**
+     * The events of the window's busiest day when one day holds most of them
+     * at five times the rate of the rest: a trend fitted through it reads one
+     * day as growth or collapse (a rate of 2e54 a week on a single day's sales).
+     *
+     * @param list<array<string, int|float>> $win
+     */
+    private static function spike(array $win, float $events, float $exposures): ?float
+    {
+        $peak = null;
+        foreach ($win as $r) {
+            if ($peak === null || $r['clicks'] > $peak['clicks']) {
+                $peak = $r;
+            }
+        }
+        if ($peak === null || !($peak['clicks'] > 0.5 * $events)) {
+            return null;
+        }
+        $restEvents = $events - $peak['clicks'];
+        $restExposures = $exposures - $peak['impr'];
+        if ($restEvents > 0 && $restExposures > 0
+            && $peak['clicks'] / $peak['impr'] < 5 * $restEvents / $restExposures) {
+            return null;
+        }
+
+        return (float) $peak['clicks'];
     }
 
     /**
@@ -343,6 +414,9 @@ final class FatigueModel
         }
         $a = log($y / $nn);
         $b = 0.0;
+        // A fit that does not settle has no estimate: events all on the
+        // last days walk the slope up 0.3 a step for good.
+        $settled = false;
         for ($it = 0; $it < 60; $it++) {
             $s0 = $s1 = $s2 = $g0 = $g1 = 0.0;
             foreach ($r as $row) {
@@ -365,8 +439,12 @@ final class FatigueModel
             $a += $da * $k;
             $b += $db * $k;
             if (abs($da) < 1e-10 && abs($db) < 1e-10) {
+                $settled = true;
                 break;
             }
+        }
+        if (!$settled) {
+            return null;
         }
         $s0 = $s1 = $s2 = $chi = 0.0;
         foreach ($r as $row) {

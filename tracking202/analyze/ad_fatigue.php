@@ -216,6 +216,9 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
             . ' not carried by any click\'s ad_id, so ' . ($untied === 1 ? 'its' : 'their')
             . ' sales and cost per sale are not judged.');
     } ?>
+    <?php if (isset($report['sales_settled_note'])) {
+        echo p202_flash('info', (string) $report['sales_settled_note']);
+    } ?>
     <?php if ($s['all_falling']) {
         echo p202_flash('info', 'Nearly every ad is falling together. That points to the season or the audience'
             . ' more than to any one ad: a new ad may fall the same way.');
@@ -294,7 +297,10 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
                         <td class="num"><?php
                             echo $row['chance_falling'] === null ? '&ndash;' : $percent($row['chance_falling']); ?></td>
                         <td class="num"><?php echo $percent($row['rate_now'], 2); ?></td>
-                        <td class="num"><?php echo $percent($row['rate_at_launch'], 2); ?></td>
+                        <td class="num"><?php echo $percent($row['rate_at_launch'], 2);
+                        if ($row['rate_at_launch'] !== null && !$row['launched_in_window']) {
+                            ?> <span class="text-secondary" title="It ran before this range: its first 3 days in the range">(range start)</span><?php
+                        } ?></td>
                         <td class="num"><?php echo $money($row['cost_per_sale_now']); ?></td>
                         <td><?php echo $over; ?></td>
                         <td><?php echo $day($row['new_ad_live_by']); ?></td>
@@ -325,9 +331,12 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
             </div>
             <div class="p202-panel__body">
                 <p class="form-text">The day each new ad should be live,
-                    <?php echo (int) $report['lead_days']; ?> days before the old one costs more than
-                    <?php echo $money($report['target']); ?> a sale<?php
-                    echo $report['target_is_auto'] ? ' (your average cost per sale plus 20%)' : ''; ?>.</p>
+                    <?php echo (int) $report['lead_days']; ?> days before the old one <?php
+                    echo $report['target'] === null
+                        ? 'has lost another 20% of its ' . $e(strtolower($rateLabel))
+                            . ' (with no cost per sale to read, no target is judged)'
+                        : 'costs more than ' . $money($report['target']) . ' a sale'
+                            . ($report['target_is_auto'] ? ' (your average cost per sale plus 20%)' : ''); ?>.</p>
                 <textarea class="form-control form-control-sm font-monospace"
                     rows="<?php echo min(10, max(2, count($plan))); ?>" readonly
                     aria-label="Refresh plan"><?php echo $e($planText); ?></textarea>

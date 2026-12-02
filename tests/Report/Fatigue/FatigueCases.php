@@ -72,7 +72,36 @@ final class FatigueCases
             ['data' => self::data($falling, true, true), 'options' => []],
             ['data' => self::data($noisy, true, true), 'options' => ['target' => 25.0]],
             ['data' => self::data([$mixed[0]], true, true), 'options' => ['target' => 1000.0, 'lead' => 3]],
+            ['data' => self::data(self::uneven(), true, true), 'options' => []],
+            ['data' => ['has_spend' => true] + self::data($fading, false, true), 'options' => []],
         ];
+    }
+
+    /**
+     * Ads whose days no trend describes: one day holding most of the
+     * events, events on the last days alone (a fit that never settles),
+     * and a rate that steps up two days from the end; and one steady ad.
+     *
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function uneven(): array
+    {
+        $ads = [
+            'One big day' => [2, 3, 2, 2, 3, 2, 300, 2, 3, 2, 2, 3, 2, 2],
+            'Last two days only' => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 100],
+            'Stepped up' => [0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 236, 239],
+            'Steady' => [20, 22, 19, 21, 20, 18, 22, 21, 20, 19, 21, 20, 22, 20],
+        ];
+        $out = [];
+        foreach ($ads as $name => $events) {
+            $days = [];
+            foreach ($events as $t => $n) {
+                $days[] = ['d' => self::FIRST + $t, 'impr' => 1000, 'clicks' => $n, 'spend' => 10.0, 'conv' => $n];
+            }
+            $out[] = ['name' => $name, 'days' => $days];
+        }
+
+        return $out;
     }
 
     /**

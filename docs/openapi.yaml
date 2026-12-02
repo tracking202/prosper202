@@ -4885,6 +4885,21 @@ paths:
         `utm_content`; `by_is_default` says so.
 
 
+        By sales per click, a sale sits on its click's day and arrives
+        later, so the newest days are short of sales still to come: each
+        ad's trend, 7-day figures and sale rate are read up to
+        `sales_settled_through`, the last day whose end plus the time nine
+        in ten of the account's sales of the last 90 days took to arrive
+        (`sales_lag_hours`; two days when fewer than 20 sales measure it,
+        `sales_lag_measured: false`; a week at the most) has passed. The
+        crossing and the refresh dates still count from the ad's last day.
+        An ad whose days no trend describes is `thin` with its reason: one
+        day holding most of its events at five times the rate of the rest,
+        or a rate fitted as climbing more than tenfold. At the floor (5
+        days, about 30 events) as many as 8 steady ads in 100 read as
+        wearing: read `chance_falling` beside the status.
+
+
         The window is `last30` when none is given, and ends with yesterday:
         today is left out while its sales come in (`today_left_out`), and a
         window that starts today is a 422. At most 500 ads are read,
@@ -5005,7 +5020,12 @@ paths:
                         rate_at_launch:
                           type: number
                           nullable: true
-                          description: Events per exposure over the ad's first days
+                          description: Events per exposure over the ad's first 3 days in the range
+                        launched_in_window:
+                          type: boolean
+                          description: >-
+                            False when the ad ran before the range: its rate_at_launch and
+                            drop_since_launch are then from its first days in the range, and move with it
                         rate_7d:
                           type: number
                           nullable: true
@@ -5152,6 +5172,19 @@ paths:
                     description: "`by=ad` only: whether any click carries one of the ads in its ad_id variable"
                   sales_note:
                     type: string
+                  sales_settled_through:
+                    type: string
+                    format: date
+                    description: "By sales per click: the last day each ad's trend and 7-day figures read"
+                  sales_lag_hours:
+                    type: number
+                    description: "By sales per click: the hours nine in ten of the account's sales took to arrive"
+                  sales_lag_measured:
+                    type: boolean
+                    description: "By sales per click: false when fewer than 20 sales measured the lag and two days were allowed"
+                  sales_settled_note:
+                    type: string
+                    description: Present when days at the end were left out of the trend while their sales come in
                   ads_without_sales:
                     type: integer
                     description: >-

@@ -150,7 +150,7 @@
     const tc = R.reduce((s, r) => s + r.t, 0) / n;
     const Y = R.reduce((s, r) => s + r.clicks, 0), N = R.reduce((s, r) => s + r.impr, 0);
     if (Y <= 0) return null;
-    let a = Math.log(Y / N), b = 0;
+    let a = Math.log(Y / N), b = 0, settled = false; // a fit that does not settle has no estimate
     for (let it = 0; it < 60; it++) {
       let s0 = 0, s1 = 0, s2 = 0, g0 = 0, g1 = 0;
       for (const r of R) { const x = r.t - tc, mu = r.impr * Math.exp(a + b * x); s0 += mu; s1 += mu * x; s2 += mu * x * x; g0 += r.clicks - mu; g1 += (r.clicks - mu) * x; }
@@ -158,8 +158,9 @@
       const da = (s2 * g0 - s1 * g1) / det, db = (s0 * g1 - s1 * g0) / det;
       const k = Math.abs(db) > 0.3 ? 0.3 / Math.abs(db) : 1; // damp large steps, keeping the Newton direction
       a += da * k; b += db * k;
-      if (Math.abs(da) < 1e-10 && Math.abs(db) < 1e-10) break;
+      if (Math.abs(da) < 1e-10 && Math.abs(db) < 1e-10) { settled = true; break; }
     }
+    if (!settled) return null;
     let s0 = 0, s1 = 0, s2 = 0, chi = 0;
     for (const r of R) { const x = r.t - tc, mu = r.impr * Math.exp(a + b * x); s0 += mu; s1 += mu * x; s2 += mu * x * x; chi += (r.clicks - mu) * (r.clicks - mu) / Math.max(mu, 1e-9); }
     const det = s0 * s2 - s1 * s1, df = n - 2;
@@ -200,7 +201,7 @@
     const tot = { impr: 0, clicks: 0, spend: 0, conv: 0 };
     D.ads.forEach(a => a.days.forEach(r => { tot.impr += r.impr; tot.clicks += r.clicks; tot.spend += r.spend || 0; tot.conv += r.conv || 0; }));
     const pooledCvr = D.hasConv && tot.clicks > 0 ? tot.conv / tot.clicks : null;
-    const avgCpa = D.hasConv && D.hasSpend && tot.conv > 0 ? tot.spend / tot.conv : null;
+    const avgCpa = D.hasConv && D.hasSpend && tot.conv > 0 && tot.spend > 0 ? tot.spend / tot.conv : null;
     const userTarget = isFinite(opts.target) && opts.target > 0;
     // without a target of your own: 20% above your average cost per sale, so an ad that is merely average isn't 'over target'
     const target = D.hasConv && D.hasSpend ? (userTarget ? opts.target : avgCpa != null ? avgCpa * 1.2 : null) : null;
@@ -229,6 +230,9 @@
       if (o.stopped) { o.status = 'off'; o.why = 'Stopped before the export ends'; return o; }
       const wClicks = sum(win, 'clicks'), wImpr = sum(win, 'impr');
       if (win.length < 5 || wClicks < 30 || wImpr < 2000) { o.status = 'thin'; o.why = win.length < 5 ? `Only ${win.length} day${win.length === 1 ? '' : 's'} running` : `Only ${Math.round(wClicks)} clicks in the last ${WINDOW} days`; return o; }
+      // one day holding most of the clicks at five times the rest's rate reads as growth or collapse: not judged
+      const peak = win.reduce((p, r) => (p == null || r.clicks > p.clicks ? r : p), null);
+      if (peak && peak.clicks > 0.5 * wClicks && !(wClicks - peak.clicks > 0 && wImpr - peak.impr > 0 && peak.clicks / peak.impr < 5 * (wClicks - peak.clicks) / (wImpr - peak.impr))) { o.status = 'thin'; o.why = `One day holds ${Math.round(peak.clicks)} of its ${Math.round(wClicks)} clicks in the last ${WINDOW} days: too uneven to read a trend`; return o; }
       const f = fitDecay(win);
       if (!f) { o.status = 'thin'; o.why = 'No clicks to read'; return o; }
       o.fit = f;
@@ -236,6 +240,7 @@
       o.ctrAt = t => Math.exp(f.a + f.b * (t - f.tc));
       o.ctrNow = o.ctrAt(tl);
       o.ctrFrom = o.ctrAt(win[0].t); // fitted click rate at the start of the window
+      if (o.ctrNow > 10 * o.ctrFrom || Math.exp(7 * f.b) > 10) { delete o.fit; delete o.ctrAt; delete o.ctrNow; delete o.ctrFrom; o.status = 'thin'; o.why = 'Its click rate climbs more than tenfold: a new start or a few uneven days, not a trend to read yet'; return o; } // a step extrapolated, not a trend
       o.week = Math.exp(7 * f.b) - 1; // change in CTR per week
       o.weekLo = Math.exp(7 * (f.b - 1.2816 * f.se)) - 1; o.weekHi = Math.exp(7 * (f.b + 1.2816 * f.se)) - 1;
       o.pDown = tCdf(-f.b / f.se, f.df);

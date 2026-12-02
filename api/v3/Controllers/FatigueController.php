@@ -163,13 +163,16 @@ final class FatigueController
             $read = $this->ledgerAds($params, $timezone, $currency, $from, $to);
         } else {
             $read = $this->clickAds($params, $timezone, $currency, $by);
+            $read['meta'] += $this->settledDays($todayStart, $timezone, $read['data']['last']);
         }
 
         $model = FatigueModel::analyze($read['data'], [
             'target' => $target,
             'lead' => $lead,
             'events' => $by === 'ad' ? 'clicks' : 'sales',
+            'settled' => $read['meta']['settled_day'] ?? null,
         ]);
+        unset($read['meta']['settled_day']);
 
         return self::present($model, $read['data'], $read['ids'], $by) + [
             'by' => $by,
@@ -184,6 +187,86 @@ final class FatigueController
             'truncated' => $read['truncated'],
             'today_left_out' => $todayLeftOut,
         ] + $read['meta'];
+    }
+
+    /** Sales a lag is measured from at the least; fewer, and DEFAULT_LAG stands. */
+    public const int LAG_SAMPLE_MIN = 20;
+
+    /** The lag assumed when too few sales measure one: two days. */
+    public const int DEFAULT_LAG = 172800;
+
+    /** The longest lag waited for: a week, so a slow account keeps a window to read. */
+    public const int MAX_LAG = 604800;
+
+    /**
+     * The last day whose sales are all in, by sales per click (a sale sits on
+     * its click's day, and arrives later): the day whose end, plus the time
+     * nine in ten of the account's sales of the last 90 days took to arrive,
+     * is past. The newest days, fitted with sales still to come, slope every
+     * ad down.
+     *
+     * @return array<string, mixed> settled_day (the model's day number, taken out before answering), sales_settled_through, sales_lag_hours, sales_lag_measured
+     */
+    private function settledDays(int $todayStart, string $timezone, int $last): array
+    {
+        $now = time();
+        $stmt = $this->prepare('SELECT COUNT(*) AS n FROM 202_conversion_logs WHERE user_id = ? AND deleted = 0'
+            . ' AND reverses_conv_id IS NULL AND conv_time >= ? AND conv_time < ? AND conv_time >= click_time');
+        $since = $now - 90 * 86400;
+        $this->bind($stmt, 'iii', $this->userId, $since, $now);
+        $this->execute($stmt, 'Counting the account\'s sales failed');
+        $count = $this->resultOf($stmt, 'Counting the account\'s sales failed')->fetch_assoc();
+        $stmt->close();
+        if ($count === null) {
+            throw new DatabaseException('Counting the account\'s sales answered no row');
+        }
+        $n = (int) $count['n'];
+        $lag = self::DEFAULT_LAG;
+        $measured = $n >= self::LAG_SAMPLE_MIN;
+        if ($measured) {
+            $stmt = $this->prepare('SELECT conv_time - click_time AS lag FROM 202_conversion_logs'
+                . ' WHERE user_id = ? AND deleted = 0 AND reverses_conv_id IS NULL AND conv_time >= ? AND conv_time < ? AND conv_time >= click_time'
+                . ' ORDER BY lag LIMIT 1 OFFSET ' . (int) floor(0.9 * ($n - 1)));
+            $this->bind($stmt, 'iii', $this->userId, $since, $now);
+            $this->execute($stmt, 'Measuring the account\'s sale lag failed');
+            $row = $this->resultOf($stmt, 'Measuring the account\'s sale lag failed')->fetch_assoc();
+            $stmt->close();
+            if ($row === null) {
+                throw new DatabaseException('Measuring the account\'s sale lag answered no row');
+            }
+            $lag = (int) $row['lag'];
+        }
+        $lag = min(self::MAX_LAG, max(0, $lag));
+        // Today's day number; yesterday ends at $todayStart, each day before a day earlier.
+        $date = (new \DateTimeImmutable('@' . $todayStart))->setTimezone(new \DateTimeZone($timezone))->format('Y-m-d');
+        $midnight = \DateTimeImmutable::createFromFormat('!Y-m-d', $date, new \DateTimeZone('UTC'));
+        if ($midnight === false) {
+            throw new \LogicException("Today's date in $timezone could not be read");
+        }
+        $today = intdiv($midnight->getTimestamp(), 86400);
+        $behind = max(0, (int) ceil(($lag - ($now - $todayStart)) / 86400));
+        $settled = $today - 1 - $behind;
+
+        return [
+            'settled_day' => $settled,
+            'sales_settled_through' => gmdate('Y-m-d', $settled * 86400),
+            'sales_lag_hours' => round($lag / 3600, 1),
+            'sales_lag_measured' => $measured,
+        ] + ($settled < $last ? [
+            'sales_settled_note' => 'Days after ' . gmdate('Y-m-d', $settled * 86400) . ' are left out of each'
+                . ' ad\'s trend and 7-day figures while their sales come in: ' . ($measured
+                    ? 'nine in ten of the account\'s sales arrive within ' . self::hours($lag) . ' of the click.'
+                    : 'too few sales measure how long they take, so two days are allowed.'),
+        ] : []);
+    }
+
+    private static function hours(int $seconds): string
+    {
+        if ($seconds < 5400) {
+            return max(1, (int) round($seconds / 60)) . ' minutes';
+        }
+
+        return round($seconds / 3600) . ' hours';
     }
 
     /** The first second of today in $timezone (CLAUDE.md #26: a day's midnight). */
@@ -397,7 +480,7 @@ final class FatigueController
         }
 
         return [
-            'data' => self::data($ads, true, $adOfSet !== []),
+            'data' => self::data($ads, self::anySpend($ads), $adOfSet !== []),
             'ids' => $ids,
             'truncated' => $truncated,
             'meta' => $meta,
@@ -495,7 +578,7 @@ final class FatigueController
         }
 
         return [
-            'data' => self::data($ads, true, true),
+            'data' => self::data($ads, self::anySpend($ads), true),
             'ids' => $ids,
             'truncated' => $truncated,
             'meta' => $ledger === null ? [] : ['spend_ledger' => $ledger->meta($timezone)],
@@ -523,6 +606,25 @@ final class FatigueController
             'ads' => $ads, 'has_spend' => $hasSpend, 'has_conv' => $hasConv,
             'first' => $first ?? 0, 'last' => $last ?? 0,
         ];
+    }
+
+    /**
+     * Whether any day cost anything: with no cost read at all there is no
+     * cost per sale and no target, rather than costs of 0.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     */
+    private static function anySpend(array $ads): bool
+    {
+        foreach ($ads as $ad) {
+            foreach ($ad['days'] as $day) {
+                if (($day['spend'] ?? 0) > 0) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** A SUM of counts, which is never anything but a whole number (CLAUDE.md #4). */
@@ -604,6 +706,8 @@ final class FatigueController
                 'spend_7d' => $hasSpend ? $num($a['spend7']) : null,
                 'sales_7d' => $hasConv && ($a['hasConv'] ?? true) ? (int) $a['conv7'] : null,
                 'rate_at_launch' => $num($a['launchCtr']),
+                // False: the ad ran before the range, and its "launch" is its first days in it.
+                'launched_in_window' => (bool) $a['launched'],
                 'rate_7d' => $num($a['ctr7']),
                 'rate_now' => $num($a['ctrNow'] ?? null),
                 'change_per_week' => $num($a['week'] ?? null),

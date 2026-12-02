@@ -258,6 +258,11 @@ asked.
 - `by=utm_content`, `c1` to `c4` or `text_ad` names an ad by what the click
   carried. The rate is sales per click, and cost comes from the clicks or the
   spend ledger, as the other reports read it. Every report filter applies.
+  A sale sits on its click's day and arrives later, so each ad's trend,
+  7-day figures and sale rate stop at `sales_settled_through`: the last day
+  whose end plus the time nine in ten of the account's sales took to arrive
+  (`sales_lag_hours`, two days when fewer than 20 sales measure it, a week at
+  most) has passed. `sales_settled_note` says when days were left out.
 - Without `by`: `ad` when the ledger has impressions in the window and no
   click filter is given, else `utm_content` (`by_is_default`).
 
@@ -268,9 +273,17 @@ before the data's last day), `change_per_week` with its range and
 cost per sale crosses `target`; `in_days` is `null` beyond 90 days) and
 `new_ad_live_by` (`lead` days before; default 5, at most 60). `target` is a
 cost per sale in the account's currency, default the account's average
-cost per sale plus 20% (`target_is_auto: true`).
+cost per sale plus 20% (`target_is_auto: true`); with no cost read at all
+there is no cost per sale and `target` is `null`.
 `summary.wear_cost_7d` is the last 7 days' spend on tired ads times how far
-their rate fell from launch.
+their rate fell from launch. For an ad that ran before the range
+(`launched_in_window: false`), "launch" is its first 3 days in the range, so
+`rate_at_launch` and `drop_since_launch` move with the range.
+An ad whose days no trend describes is `thin` with its reason (`why`): one
+day holding most of its events at five times the rest's rate, or a rate
+fitted as climbing more than tenfold. With the fewest days and events judged
+(5 days, about 30 events), as many as 8 steady ads in 100 read as `wearing`;
+read `chance_falling` beside the status.
 
 The window is the 30 days before today unless `period` or `time_from` says
 otherwise, and ends with yesterday: today is left out while its sales come in
