@@ -667,18 +667,18 @@ final class StagedChangesController
      * survives: an absent key reads as "no such value", a placeholder as
      * "withheld".
      */
-    public static function redactSecrets(array $payload): array
+    public static function redactSecrets(array $values): array
     {
-        foreach ($payload as $key => $value) {
+        foreach ($values as $key => $value) {
             if (self::isSecretKeyName((string)$key)) {
-                $payload[$key] = '[redacted]';
+                $values[$key] = '[redacted]';
                 continue;
             }
             if (is_array($value)) {
-                $payload[$key] = self::redactSecrets($value);
+                $values[$key] = self::redactSecrets($value);
             }
         }
-        return $payload;
+        return $values;
     }
 
     /**
