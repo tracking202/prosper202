@@ -151,6 +151,83 @@ p202 ltv predict --by ppc_account
 p202 ltv subscriptions --status past_due
 ```
 
+## Retention and LTV curves by cohort: `GET /reports/cohort-curves`
+
+How long customers stay, by the month they first paid, and what that is
+worth over 12, 24 and 36 months. It answers counts, rates and money per
+cohort or traffic source and names no customer, so it is a reports read:
+`reports:read` and `access_to_campaign_data`, not `ltv:read`, and the MCP
+tool `ltv_cohort_curves` is offered by the hosted connector too.
+
+- **A cohort** is the month of a customer's first payment (a
+  purchase, renewal or one-time payment above zero) in the account's
+  timezone, each payment dated by the offset in force at its own moment.
+  The window is the `months` complete months before this one (2–60, default
+  24); the month in progress is left out.
+- **Active** runs from the first payment through the later of the last
+  payment and what a subscription covers: today for one that is active or
+  past due, the end of the paid period for one that was canceled or paused.
+  A yearly subscriber is active through the year paid for. Trials do not
+  count. A merged customer is read through the one it was merged into.
+- **The curve** is a shifted-beta-geometric fit over every cohort (each
+  customer has a monthly chance of leaving; the chances vary across
+  customers), extended to 36 months. Each cohort's own curve is pulled
+  toward the account's, so a cohort with a month or two of history leans on
+  the others. A range, `low` to `high`, is the 10th to 90th percentile of
+  draws from the fit's own uncertainty, so a young account gets a wide one;
+  the draws are seeded, so the same data gives the same answer.
+- **Lifetime value** is months active times revenue per active
+  customer-month over the last 12 complete months, times `gross_margin_pct`
+  (100 when left out, so it is revenue), discounted by
+  `discount_rate_pct` a year (0–50, default 0). Revenue is the account
+  currency's events, refunds and chargebacks subtracting; events in another
+  currency are counted in `other_currency_events`, not added.
+
+| Parameter | |
+|---|---|
+| `by` | `cohort` (default: one row per cohort), `ppc_network`, `ppc_account` or `campaign` (one row per source of the customer's first click, read at that click's latest visit; customers with no source, or a source that is not the account's, are the row with `id` `null`) |
+| `months` | Cohort months to read, ending with last month: 2–60, default 24 |
+| `gross_margin_pct` | Above 0, at most 100. Prosper202 does not know your margin, so ask for it rather than guess |
+| `discount_rate_pct` | At least 0, at most 50 |
+| `limit`, `offset` | Rows per page: 1–60 by cohort (default 60), 1–50 by source (default 10, most customers first). `truncated` says whether rows remain |
+
+A value off its list or range, or a number written any other way (`80abc`,
+`1e2`, `80%`), is a `422` naming the parameter; nothing is read.
+
+A cohort row carries `customers`, `months_observed`, `active` and
+`retention` per month since the first payment (month 0 first), `revenue`
+per month, `revenue_per_customer`, `projected_retention` (months 1, 3, 6,
+12, 24 and 36), `months_active` and `ltv` (each `{months, expected, low,
+high}` for 12, 24 and 36 months; `ltv` is `null` with no revenue to price a
+month by). A
+source row carries `customers`, `cohorts`, `few_customers` (`true` under 30
+customers: its own curve is mostly the account's), its
+`revenue_per_active_month` and the same three projections.
+
+`total` is the whole account whatever `by` is: `customers`, `cohorts`,
+`revenue_per_active_month`, `other_currency_events`, `curve` (per month:
+`observed` retention across the cohorts that reached it, how many did,
+`fitted`, `low`, `high`), `months_active`, `ltv`, `spread` (the lowest and
+highest cohort among those with three or more months, when at least three
+have), `recent` (the three newest of those), and `trend`: whether newer
+cohorts keep customers better, worse or the same (`direction` `better`,
+`worse` or `flat`), compared at `month`: month 3 when five or more cohorts
+reached it, else month 1, or a month up to 6 where the change is clear. It
+is `flat` unless the change across cohorts is at least twice its standard
+error, and `null` until four cohorts reach month 1. `problems` says why a part is missing: no first payment in
+the window, every cohort only in its first month, or no revenue in the
+account's currency (months active come without a lifetime value). The
+answer also echoes `by`, `currency`, `window` (the first and last cohort and
+the unix range read) and `settings`.
+
+```bash
+p202 ltv curves                                   # by cohort, 24 months
+p202 ltv curves --gross-margin-pct 80 --months 36
+p202 ltv curves --by campaign --limit 20
+```
+
+The app shows the same at Analyze › Cohort curves.
+
 ## Revenue from another system: `POST /ltv/revenue`
 
 ```json

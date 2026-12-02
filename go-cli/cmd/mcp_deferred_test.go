@@ -404,6 +404,7 @@ var mcpDeferredAnswerSources = map[string]string{
 	"spend":         "SpendLedgerController.php",
 	"ppc-account":   "PpcAccountPixelsController.php",
 	"maxx":          "MaxxController.php",
+	"ltv curves":    "CohortCurvesController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -412,7 +413,11 @@ var mcpDeferredAnswerSources = map[string]string{
 func TestMCPDeferredNotesNameKeysTheAnswerCarries(t *testing.T) {
 	named := 0
 	for _, s := range mcpDeferredToolSpecs {
-		file, ok := mcpDeferredAnswerSources[s.Command[0]]
+		// A command group whose tools answer from different controllers lists each by its first two words.
+		file, ok := mcpDeferredAnswerSources[strings.Join(s.Command[:min(2, len(s.Command))], " ")]
+		if !ok {
+			file, ok = mcpDeferredAnswerSources[s.Command[0]]
+		}
 		if !ok {
 			t.Errorf("%s: no controller listed for `p202 %s` in mcpDeferredAnswerSources", s.Name, s.Command[0])
 			continue
@@ -463,17 +468,17 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		return out
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,destination_test,ad_connection_list,ad_connection_check,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
+		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,ltv_cohort_curves,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link" {
 		t.Errorf("--deferred lists %s", got)
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ppc_account_pixel_list,"+
+	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ltv_cohort_curves,ppc_account_pixel_list,"+
 		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,ad_connection_list,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
+		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,ltv_cohort_curves,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_insights,maxx_experiment_live" {
 		t.Errorf("--staged --deferred lists %s", got)

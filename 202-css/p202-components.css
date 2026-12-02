@@ -8,6 +8,7 @@
  *   .p202-tabs          the in-page tab strip (a .nav.nav-tabs restyled)
  *   .p202-panel         a titled card with a count and a filter slot
  *   .p202-tile          a KPI tile (label, number, sub-line, tone)
+ *   .p202-curve         an SVG line chart (grid, axis labels, range band, line, points)
  *   .p202-pill          a status pill in five tones
  *   .p202-table         the report table (uppercase headers, totals row);
  *                       .p202-sort is a sortable column's header button
@@ -1193,4 +1194,33 @@ a.p202-sort:hover {
     color: var(--bs-secondary-color);
     font-size: 0.8125rem;
     text-align: center;
+}
+
+/* ---------- Curve ---------- */
+
+.p202-curve {
+    display: block;
+}
+
+.p202-curve__grid {
+    stroke: var(--bs-border-color);
+}
+
+.p202-curve__axis {
+    fill: var(--bs-secondary-color);
+}
+
+.p202-curve__band {
+    fill: var(--bs-primary);
+    opacity: 0.15;
+}
+
+.p202-curve__line {
+    fill: none;
+    stroke: var(--bs-primary);
+    stroke-width: 2;
+}
+
+.p202-curve__dot {
+    fill: var(--bs-body-color);
 }

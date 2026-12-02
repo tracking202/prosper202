@@ -1,0 +1,208 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Api\V3\Controllers;
+
+use Api\V3\Exception\DatabaseException;
+use Api\V3\Exception\HttpException;
+use Api\V3\Exception\ValidationException;
+use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\PageRows;
+use Api\V3\Support\QueryInt;
+use Api\V3\Support\StatementHelpers;
+use Prosper202\Database\Connection;
+use Prosper202\Ltv\Cohort\CohortCurves;
+use Prosper202\Ltv\Cohort\CohortMeasures;
+use Prosper202\Ltv\Cohort\CohortReport;
+
+/**
+ * GET /reports/cohort-curves: customer retention by the month of first
+ * payment, the curve fitted to it and extended to 36 months with ranges, and
+ * lifetime value over 12, 24 and 36 months (CohortReport), for the whole
+ * account by cohort or per traffic source.
+ *
+ * It answers counts, rates and money per cohort or source and names no
+ * customer, so it is a reports read like GET /reports/payback.
+ */
+class CohortCurvesController
+{
+    use StatementHelpers;
+    use AccountTimezone;
+
+    public const array PARAMS = ['by', 'months', 'gross_margin_pct', 'discount_rate_pct', 'limit', 'offset'];
+
+    /** `by` values: one row per cohort, or per traffic source. */
+    public const array BY = ['cohort', 'ppc_network', 'ppc_account', 'campaign'];
+
+    public const int DEFAULT_MONTHS = 24;
+    public const int MIN_MONTHS = 2;
+    public const int MAX_MONTHS = 60;
+
+    /** A source row fits its own curve with ranges, so a page of them is kept short. */
+    public const int MAX_SOURCE_LIMIT = 50;
+    public const int DEFAULT_SOURCE_LIMIT = 10;
+
+    public function __construct(private readonly \mysqli $db, private readonly int $userId)
+    {
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function curves(array $params, ?int $now = null): array
+    {
+        $unknown = array_values(array_diff(array_map('strval', array_keys($params)), self::PARAMS));
+        if ($unknown !== []) {
+            throw new ValidationException(
+                'Unknown parameter(s): ' . implode(', ', $unknown),
+                array_fill_keys($unknown, 'is not accepted here (accepted: ' . implode(', ', self::PARAMS) . ')')
+            );
+        }
+        $by = $params['by'] ?? '';
+        if ($by === '') {
+            $by = 'cohort';
+        }
+        if (!is_string($by) || !in_array($by, self::BY, true)) {
+            throw new ValidationException('Invalid by', ['by' => 'Valid values: ' . implode(', ', self::BY)]);
+        }
+        $months = QueryInt::param(
+            $params,
+            'months',
+            self::DEFAULT_MONTHS,
+            self::MIN_MONTHS,
+            self::MAX_MONTHS,
+            'cohort months to read, ending with last month'
+        );
+        $margin = self::decimal($params, 'gross_margin_pct', 100.0, 0.0, 100.0, false, 'your gross margin as a percent'
+            . ' of revenue, for example 80; lifetime value is revenue when it is left out');
+        $discount = self::decimal($params, 'discount_rate_pct', 0.0, 0.0, 50.0, true, 'a yearly rate future revenue is'
+            . ' discounted at, as a percent');
+        $sourceRows = $by !== 'cohort';
+        $limit = QueryInt::param(
+            $params,
+            'limit',
+            $sourceRows ? self::DEFAULT_SOURCE_LIMIT : self::MAX_MONTHS,
+            1,
+            $sourceRows ? self::MAX_SOURCE_LIMIT : self::MAX_MONTHS,
+            'rows per page'
+        );
+        $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
+        $now ??= time();
+
+        try {
+            $currency = (new ReportsController($this->db, $this->userId))->accountCurrency();
+            $zone = $this->accountTimezone();
+            $thisMonth = (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($zone))
+                ->modify('first day of this month')->setTime(0, 0);
+            $first = $thisMonth->modify("-$months months");
+            $lastKey = (int) $thisMonth->format('Y') * 12 + (int) $thisMonth->format('n') - 2;
+            $firstKey = $lastKey - $months + 1;
+            $measures = new CohortMeasures(new Connection($this->db));
+            $dimension = $sourceRows ? $by : null;
+            $from = $first->getTimestamp();
+            $to = $thisMonth->getTimestamp();
+            $customers = $measures->customers($this->userId, $dimension, $zone, $from, $to, $now);
+            $revenue = $measures->revenue($this->userId, $dimension, $currency, $zone, $from, $to, $now);
+        } catch (HttpException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new DatabaseException('Cohort curves read failed: ' . $e->getMessage(), $e);
+        }
+
+        $settings = ['gross_margin' => $margin / 100, 'discount_rate' => $discount / 100];
+        $all = CohortReport::cohorts($customers, $revenue, $firstKey, $lastKey);
+        $account = CohortReport::account($all['cohorts'], $lastKey, $all['other_currency'], $settings);
+        if ($sourceRows) {
+            $groups = [];
+            foreach ($customers as $row) {
+                $groups[$row['id'] ?? 0] ??= ['id' => $row['id'], 'name' => $row['name'], 'customers' => [],
+                    'revenue' => [], 'count' => 0];
+                $groups[$row['id'] ?? 0]['customers'][] = $row;
+                $groups[$row['id'] ?? 0]['count'] += $row['customers'];
+            }
+            foreach ($revenue as $row) {
+                if (isset($groups[$row['id'] ?? 0])) {
+                    $groups[$row['id'] ?? 0]['revenue'][] = $row;
+                }
+            }
+            $groups = array_values($groups);
+            usort($groups, static fn (array $a, array $b): int => [$b['count'], $a['id'] ?? PHP_INT_MAX]
+                <=> [$a['count'], $b['id'] ?? PHP_INT_MAX]);
+            [$page, $truncated] = PageRows::cut(array_slice($groups, $offset, PageRows::fetchLimit($limit)), $limit);
+            $rows = array_map(static function (array $g) use ($firstKey, $lastKey, $settings): array {
+                $built = CohortReport::cohorts($g['customers'], $g['revenue'], $firstKey, $lastKey);
+
+                return CohortReport::source($g['id'], $g['name'], $built['cohorts'], $lastKey, $settings);
+            }, $page);
+        } else {
+            [$rows, $truncated] = PageRows::cut(
+                array_slice($account['rows'], $offset, PageRows::fetchLimit($limit)),
+                $limit
+            );
+        }
+
+        return [
+            'data' => $rows,
+            'total' => $account['total'],
+            'by' => $by,
+            'currency' => $currency,
+            'window' => [
+                'months' => $months,
+                'first_cohort' => CohortReport::label($firstKey),
+                'last_cohort' => CohortReport::label($lastKey),
+                'observed_through' => CohortReport::label($lastKey),
+                'time_from' => $from,
+                'time_to' => $to - 1,
+            ],
+            'settings' => [
+                'gross_margin_pct' => $margin,
+                'discount_rate_pct' => $discount,
+                'horizons' => CohortCurves::HORIZONS,
+                'revenue_months' => CohortReport::ARPA_MONTHS,
+                'min_source_customers' => CohortReport::MIN_SOURCE_CUSTOMERS,
+            ],
+            'truncated' => $truncated,
+            'limit' => $limit,
+            'offset' => $offset,
+        ];
+    }
+
+    /**
+     * A decimal number from $params, strictly: digits with an optional
+     * fraction, within [$min, $max] ($min itself only when $minIncluded).
+     * Absent or '' is $default; anything else is a 422 naming the field.
+     *
+     * @param array<string, mixed> $params
+     */
+    private static function decimal(
+        array $params,
+        string $name,
+        float $default,
+        float $min,
+        float $max,
+        bool $minIncluded,
+        string $what
+    ): float {
+        if (!array_key_exists($name, $params) || $params[$name] === '' || $params[$name] === null) {
+            return $default;
+        }
+        $raw = $params[$name];
+        $text = is_int($raw) || is_float($raw) ? (string) $raw : (is_string($raw) ? $raw : '');
+        $number = preg_match('/^[0-9]{1,13}(\.[0-9]{1,6})?$/D', $text) === 1 ? (float) $text : null;
+        if ($number === null || $number > $max || $number < $min || (!$minIncluded && $number == $min)) {
+            $lower = $minIncluded ? 'at least ' . self::shown($min) : 'above ' . self::shown($min);
+            throw new ValidationException('Invalid ' . $name, [
+                $name => "A number $lower and at most " . self::shown($max) . ": $what",
+            ]);
+        }
+
+        return $number;
+    }
+
+    private static function shown(float $n): string
+    {
+        return rtrim(rtrim(number_format($n, 6, '.', ''), '0'), '.');
+    }
+}

@@ -13425,6 +13425,135 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationError'
 
+  /reports/cohort-curves:
+    get:
+      tags:
+      - Reports
+      summary: Retention and lifetime value by monthly cohort
+      description: >-
+        How long customers stay, by the month of their first payment
+        (a purchase, renewal or one-time payment above zero) in the account's
+        timezone, each payment dated by the offset in force at its own moment.
+        A customer is active through the later of their last payment and what
+        a subscription covers (today for one that is active or past due, the
+        end of the paid period for one canceled or paused); trials do not
+        count. The window is the `months` complete months before this one.
+        A shifted beta-geometric curve is fitted over every cohort and
+        extended to 36 months; each cohort's own curve is pulled toward it.
+        Months active and lifetime value over 12, 24 and 36 months come with
+        a 10th to 90th percentile range from seeded draws, so the same data
+        gives the same answer. Lifetime value is months active times revenue
+        per active customer-month over the last 12 complete months, times
+        `gross_margin_pct`, discounted by `discount_rate_pct` a year; revenue
+        is the account currency's events, refunds and chargebacks subtracting.
+        Needs the `reports:read` scope and the access_to_campaign_data
+        permission; it answers counts and money and names no customer.
+      operationId: reportsCohortCurves
+      parameters:
+      - name: by
+        in: query
+        schema:
+          type: string
+          default: cohort
+          enum:
+          - cohort
+          - ppc_network
+          - ppc_account
+          - campaign
+        description: >-
+          One row per cohort, or per source of each customer's first click
+          (read at that click's latest visit; customers with no source, or a
+          source that is not the account's, are the row whose id is null).
+          Any other value is a 422.
+      - name: months
+        in: query
+        schema:
+          type: integer
+          default: 24
+          minimum: 2
+          maximum: 60
+        description: Cohort months to read, ending with last month
+      - name: gross_margin_pct
+        in: query
+        schema:
+          type: number
+          default: 100
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 100
+          example: 80
+        description: >-
+          Your gross margin as a percent of revenue, above 0 and at most 100;
+          lifetime value is revenue when it is left out. A number written any
+          other way (80abc, 1e2, 80%) is a 422.
+      - name: discount_rate_pct
+        in: query
+        schema:
+          type: number
+          default: 0
+          minimum: 0
+          maximum: 50
+        description: A yearly rate future revenue is discounted at, as a percent
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 60
+        description: >-
+          Rows per page: up to 60 by cohort (default 60), up to 50 by source
+          (default 10, most customers first)
+      - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: One row per cohort, oldest first, or per source; `total` is the whole account either way
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    description: LtvCohortCurveRow by cohort, LtvCohortCurveSourceRow by source
+                    items:
+                      oneOf:
+                      - $ref: '#/components/schemas/LtvCohortCurveRow'
+                      - $ref: '#/components/schemas/LtvCohortCurveSourceRow'
+                  total:
+                    $ref: '#/components/schemas/LtvCohortCurveTotal'
+                  by:
+                    type: string
+                  currency:
+                    type: string
+                    description: The account's currency; events in any other currency are counted, not added
+                  window:
+                    type: object
+                    properties:
+                      months: {type: integer}
+                      first_cohort: {type: string, example: "2024-12"}
+                      last_cohort: {type: string, example: "2026-11"}
+                      observed_through: {type: string, example: "2026-11", description: "The last complete month read"}
+                      time_from: {type: integer}
+                      time_to: {type: integer}
+                  settings:
+                    type: object
+                    properties:
+                      gross_margin_pct: {type: number}
+                      discount_rate_pct: {type: number}
+                      horizons: {type: array, items: {type: integer}, example: [12, 24, 36]}
+                      revenue_months: {type: integer, description: "Months revenue per active customer-month is read over"}
+                      min_source_customers: {type: integer, description: "Below this a source is marked few_customers"}
+                  truncated:
+                    $ref: "#/components/schemas/PageTruncated"
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
   /ltv/mrr:
     get:
       tags:
@@ -19803,6 +19932,117 @@ components:
         aov: {type: number, example: 10.125}
         repeat_rate: {type: number, example: 0, description: "0 to 1"}
         mrr: {type: number, example: 0, description: "Active subscriptions' MRR, split evenly across the products each bills for"}
+
+    LtvCohortCurveRange:
+      type: object
+      properties:
+        months: {type: integer, description: "The horizon: 12, 24 or 36"}
+        expected: {type: number}
+        low: {type: number, description: "10th percentile"}
+        high: {type: number, description: "90th percentile"}
+
+    LtvCohortCurveRow:
+      type: object
+      properties:
+        cohort: {type: string, example: "2026-07", description: "The month of first payment, Y-m, in the account's timezone"}
+        customers: {type: integer}
+        months_observed: {type: integer, description: "Complete months after the first"}
+        active: {type: array, items: {type: integer}, description: "Customers active each month since the first payment, month 0 first"}
+        retention: {type: array, items: {type: number}, description: "active over customers, 0 to 1"}
+        revenue: {type: array, items: {type: number}, description: "Revenue each month since the first payment"}
+        revenue_per_customer: {type: number}
+        projected_retention:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              month: {type: integer, description: "1, 3, 6, 12, 24 or 36"}
+              retention: {type: number}
+        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}}
+        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "null with no revenue to price a month by"}
+
+    LtvCohortCurveSourceRow:
+      type: object
+      properties:
+        id: {type: integer, nullable: true, description: "The source's id; null for customers with no source"}
+        name: {type: string, nullable: true}
+        customers: {type: integer}
+        cohorts: {type: integer}
+        few_customers: {type: boolean, description: "Fewer than settings.min_source_customers: its curve is mostly the account's"}
+        revenue_per_active_month: {type: number, nullable: true}
+        projected_retention:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              month: {type: integer}
+              retention: {type: number}
+        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}}
+        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}}
+
+    LtvCohortCurveTotal:
+      type: object
+      properties:
+        customers: {type: integer}
+        cohorts: {type: integer}
+        revenue_per_active_month: {type: number, nullable: true}
+        other_currency_events: {type: integer, description: "Revenue events in another currency, counted and not added"}
+        problems: {type: array, items: {type: string}, description: "Present when a part is missing, saying why"}
+        curve:
+          type: array
+          items:
+            type: object
+            properties:
+              month: {type: integer}
+              observed: {type: number, nullable: true, description: "Retention across the cohorts that reached this month"}
+              cohorts: {type: integer, description: "How many cohorts reached it"}
+              fitted: {type: number}
+              low: {type: number, nullable: true}
+              high: {type: number, nullable: true}
+        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}}
+        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}}
+        spread:
+          type: array
+          nullable: true
+          description: "The lowest and highest cohort among those with three or more months, when at least three have"
+          items:
+            type: object
+            properties:
+              months: {type: integer}
+              months_active_lowest: {type: number}
+              months_active_highest: {type: number}
+              ltv_lowest: {type: number, nullable: true}
+              ltv_highest: {type: number, nullable: true}
+        recent:
+          type: object
+          nullable: true
+          description: "The three newest cohorts with three or more months"
+          properties:
+            cohorts: {type: array, items: {type: string}}
+            values:
+              type: array
+              items:
+                type: object
+                properties:
+                  months: {type: integer}
+                  months_active: {type: number}
+                  ltv: {type: number, nullable: true}
+        trend:
+          type: object
+          nullable: true
+          description: "Whether newer cohorts keep customers better than older ones; null until four cohorts reach month 1"
+          properties:
+            direction: {type: string, enum: [better, worse, flat]}
+            month: {type: integer}
+            cohorts: {type: integer}
+            older_cohorts: {type: array, items: {type: string}}
+            newer_cohorts: {type: array, items: {type: string}}
+            older_retention: {type: number}
+            newer_retention: {type: number}
+            change_per_month: {type: number}
+            t_stat: {type: number}
 
     LtvCohort:
       type: object

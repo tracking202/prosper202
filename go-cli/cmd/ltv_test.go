@@ -883,6 +883,7 @@ var ltvReads = map[string]bool{
 	"p202 ltv engagement": true, "p202 ltv subscriptions": true, "p202 ltv companies": true,
 	"p202 ltv fields list": true, "p202 ltv webhooks list": true, "p202 ltv integrations list": true,
 	"p202 ltv webhooks deliveries": true,
+	"p202 ltv curves":              true,
 }
 
 func TestEveryLtvWriteRefusesStagedBeforeSendingAnything(t *testing.T) {

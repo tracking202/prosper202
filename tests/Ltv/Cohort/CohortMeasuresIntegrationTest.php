@@ -1,0 +1,289 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Ltv\Cohort;
+
+use Api\V3\Controllers\CohortCurvesController;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\Cohort\CohortMeasures;
+
+/**
+ * CohortMeasures' SQL on a real server (CLAUDE.md #9), and GET
+ * /reports/cohort-curves over it: a customer's cohort is the month of their
+ * first payment in the account's zone (#29), they stay active through what a
+ * subscription covers, refunds subtract and other currencies are counted, a
+ * customer's source is their first click's latest visit, a dimension row of
+ * another account names no source (#27), and merged customers, customers who
+ * never paid and other accounts' rows are left out.
+ *
+ * Skips unless P202_TEST_DB_HOST names a server; it drops and recreates
+ * tables, so point P202_TEST_DB_NAME at a scratch database.
+ *
+ * @group integration
+ */
+final class CohortMeasuresIntegrationTest extends TestCase
+{
+    private const ZONE = 'Asia/Kolkata';
+
+    private static ?\mysqli $db = null;
+
+    public static function setUpBeforeClass(): void
+    {
+        $host = getenv('P202_TEST_DB_HOST');
+        if ($host === false || $host === '') {
+            return;
+        }
+        if (!function_exists('_mysqli_query')) {
+            eval('function _mysqli_query($dbOrSql, $sql = null) {'
+                . ' return $sql === null ? null : $dbOrSql->query($sql); }');
+        }
+        require_once __DIR__ . '/../../../202-config/static-endpoint-helpers.php';
+        mysqli_report(MYSQLI_REPORT_STRICT);
+        try {
+            $db = mysqli_connect(
+                $host,
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+        } catch (\Throwable) {
+            return;
+        }
+        $db->query("SET SESSION sql_mode=''");
+        (new SchemaInstaller($db))->install();
+        self::$db = $db;
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        self::$db?->close();
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        if (self::$db === null) {
+            self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
+        }
+        foreach (
+            [
+            '202_clicks', '202_click_latest_visits', '202_customers', '202_subscriptions', '202_revenue_events',
+            '202_ppc_accounts', '202_ppc_networks', '202_aff_campaigns', '202_users_pref', '202_users',
+            ] as $table
+        ) {
+            // Other tables' foreign keys name 202_users, so it is emptied row by row.
+            $this->exec(str_starts_with($table, '202_users') ? "DELETE FROM $table" : "TRUNCATE TABLE $table");
+        }
+        $this->seed();
+    }
+
+    private static function utc(string $utc): int
+    {
+        return (new \DateTimeImmutable($utc, new \DateTimeZone('UTC')))->getTimestamp();
+    }
+
+    private static function local(string $local): int
+    {
+        return (new \DateTimeImmutable($local, new \DateTimeZone(self::ZONE)))->getTimestamp();
+    }
+
+    private static function key(string $month): int
+    {
+        [$y, $m] = array_map('intval', explode('-', $month));
+
+        return $y * 12 + $m - 1;
+    }
+
+    private function exec(string $sql): void
+    {
+        self::assertTrue(self::$db->query($sql), $sql);
+    }
+
+    private function seed(): void
+    {
+        $t = self::utc('2026-06-01 12:00');
+        $this->exec("INSERT INTO 202_users (user_id, user_name, user_timezone) VALUES (1, 'one', '" . self::ZONE
+            . "'), (2, 'two', 'UTC')");
+        $this->exec("INSERT INTO 202_users_pref (user_id, user_account_currency) VALUES (1, 'USD'), (2, 'USD')");
+        // Networks 10 and 20 are account 1's; 99 is account 2's, named by
+        // account 1's account 3, so a click through it names no network.
+        $this->exec("INSERT INTO 202_ppc_networks (ppc_network_id, user_id, ppc_network_name, ppc_network_time) VALUES
+            (10, 1, 'Search', $t), (20, 1, 'Social', $t), (99, 2, 'Theirs', $t)");
+        $this->exec("INSERT INTO 202_ppc_accounts
+                (ppc_account_id, user_id, ppc_network_id, ppc_account_name, ppc_account_time) VALUES
+            (1, 1, 10, 'Search main', $t), (2, 1, 20, 'Social main', $t), (3, 1, 99, 'Odd one', $t)");
+        // Click 1 came back through Social: its latest visit is the source.
+        $this->exec("INSERT INTO 202_clicks (click_id, user_id, ppc_account_id, click_time) VALUES
+            (1, 1, 1, $t), (1, 1, 2, " . ($t + 100) . "), (2, 1, 2, $t), (3, 1, 3, $t), (4, 1, 1, $t)");
+        $this->exec("INSERT INTO 202_click_latest_visits (click_id, click_time) VALUES (1, " . ($t + 100) . "),"
+            . " (2, $t), (3, $t), (4, $t)");
+
+        // 1: monthly payments July to September (the first at 20:00 UTC on
+        //    June 30, which is July in Kolkata), no subscription.
+        // 2: an active subscription, so active through today; a refund and a
+        //    payment in euros in August.
+        // 3: a subscription canceled with its period ending in October; account
+        //    2's subscription naming customer 3 changes nothing.
+        // 4: no click; a trial only after its one payment.
+        // 5: first paid before the window. 6: merged into 5. 7: account 2's.
+        // 8: only a refund, so never a paying customer.
+        $this->exec("INSERT INTO 202_customers (customer_id, user_id, merged_into_customer_id, primary_ref,
+                first_seen_time, last_activity_time, first_click_id, created_at, updated_at) VALUES
+            (1, 1, NULL, 'c1', $t, $t, 1, $t, $t), (2, 1, NULL, 'c2', $t, $t, 2, $t, $t),
+            (3, 1, NULL, 'c3', $t, $t, 3, $t, $t), (4, 1, NULL, 'c4', $t, $t, NULL, $t, $t),
+            (5, 1, NULL, 'c5', $t, $t, 4, $t, $t), (6, 1, 5, 'c6', $t, $t, 4, $t, $t),
+            (7, 2, NULL, 'c7', $t, $t, 4, $t, $t), (8, 1, NULL, 'c8', $t, $t, 4, $t, $t)");
+
+        $now = self::utc('2026-12-15 12:00');
+        $end3 = self::utc('2026-10-20 12:00');
+        $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
+                billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
+                current_period_end, canceled_at, created_at, updated_at) VALUES
+            (1, 1, 2, 's1', 'USD', 'month', 1, 'active', 30, $t, $now, $now, NULL, $t, $t),
+            (2, 1, 3, 's2', 'USD', 'month', 1, 'canceled', 40, $t, $end3, $end3, $end3, $t, $t),
+            (3, 2, 3, 's3', 'USD', 'month', 1, 'active', 99, $t, $now, $now, NULL, $t, $t),
+            (4, 1, 4, 's4', 'USD', 'month', 1, 'trialing', 0, $t, $now, $now, NULL, $t, $t)");
+
+        $events = [
+            [1, 1, 1, 'purchase', 50, 'USD', '2026-06-30 20:00'],
+            [2, 1, 1, 'renewal', 50, 'USD', '2026-08-15 12:00'],
+            [3, 1, 1, 'renewal', 50, 'USD', '2026-09-15 12:00'],
+            [4, 1, 2, 'purchase', 100, 'USD', '2026-07-10 12:00'],
+            [5, 1, 2, 'refund', -20, 'USD', '2026-08-03 12:00'],
+            [6, 1, 2, 'one_time', 30, 'EUR', '2026-08-20 12:00'],
+            [7, 1, 2, 'renewal', 30, 'USD', '2026-10-15 12:00'],
+            [8, 1, 2, 'renewal', 30, 'USD', '2026-11-15 12:00'],
+            [9, 1, 2, 'renewal', 30, 'USD', '2026-12-02 12:00'],
+            [10, 1, 3, 'purchase', 40, 'USD', '2026-07-20 12:00'],
+            [11, 1, 3, 'renewal', 40, 'USD', '2026-08-20 12:00'],
+            [12, 1, 3, 'renewal', 40, 'USD', '2026-09-20 12:00'],
+            [13, 1, 4, 'one_time', 25, 'USD', '2026-08-05 12:00'],
+            [14, 1, 5, 'purchase', 60, 'USD', '2026-04-15 12:00'],
+            [15, 1, 6, 'purchase', 60, 'USD', '2026-07-15 12:00'],
+            [16, 2, 7, 'purchase', 70, 'USD', '2026-07-15 12:00'],
+            [17, 1, 8, 'refund', -10, 'USD', '2026-07-15 12:00'],
+        ];
+        $rows = [];
+        foreach ($events as [$id, $user, $customer, $type, $amount, $currency, $when]) {
+            $at = self::utc($when);
+            $rows[] = "($id, $user, $customer, '$type', $amount, '$currency', $at, 'api', $at)";
+        }
+        $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, created_at) VALUES ' . implode(', ', $rows));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private static function sorted(array $rows): array
+    {
+        usort($rows, static fn (array $a, array $b): int => json_encode($a) <=> json_encode($b));
+
+        return $rows;
+    }
+
+    public function testCustomersByFirstPaymentAndLastActiveMonth(): void
+    {
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        $rows = $measures->customers(1, null, self::ZONE, self::local('2026-06-01'), self::local('2026-12-01'), $now);
+
+        $row = static fn (string $cohort, string $last): array => ['id' => null, 'name' => null,
+            'cohort' => self::key($cohort), 'last' => self::key($last), 'customers' => 1];
+        self::assertSame(self::sorted([
+            $row('2026-07', '2026-09'),
+            $row('2026-07', '2026-12'),
+            $row('2026-07', '2026-10'),
+            $row('2026-08', '2026-08'),
+        ]), self::sorted($rows));
+
+        // In UTC customer 1's first payment is in June.
+        $utc = $measures->customers(1, null, 'UTC', self::utc('2026-06-01'), self::utc('2026-12-01'), $now);
+        self::assertContains($row('2026-06', '2026-09'), $utc);
+    }
+
+    public function testCustomersBySourceReadTheFirstClicksLatestVisit(): void
+    {
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        [$from, $to] = [self::local('2026-06-01'), self::local('2026-12-01')];
+
+        $row = static fn (?int $id, ?string $name, string $cohort, string $last): array => ['id' => $id,
+            'name' => $name, 'cohort' => self::key($cohort), 'last' => self::key($last), 'customers' => 1];
+        self::assertSame(self::sorted([
+            $row(20, 'Social', '2026-07', '2026-09'),
+            $row(20, 'Social', '2026-07', '2026-12'),
+            $row(null, null, '2026-07', '2026-10'),
+            $row(null, null, '2026-08', '2026-08'),
+        ]), self::sorted($measures->customers(1, 'ppc_network', self::ZONE, $from, $to, $now)));
+
+        // By account, the foreign network's account is account 1's own.
+        self::assertSame(self::sorted([
+            $row(2, 'Social main', '2026-07', '2026-09'),
+            $row(2, 'Social main', '2026-07', '2026-12'),
+            $row(3, 'Odd one', '2026-07', '2026-10'),
+            $row(null, null, '2026-08', '2026-08'),
+        ]), self::sorted($measures->customers(1, 'ppc_account', self::ZONE, $from, $to, $now)));
+    }
+
+    public function testRevenueByMonthInTheAccountsCurrency(): void
+    {
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        $rows = $measures->revenue(1, null, 'USD', self::ZONE, self::local('2026-06-01'), self::local('2026-12-01'), $now);
+
+        $row = static fn (string $cohort, string $month, float $revenue, int $other = 0): array => ['id' => null,
+            'name' => null, 'cohort' => self::key($cohort), 'month' => self::key($month), 'revenue' => $revenue,
+            'other_currency' => $other];
+        // December's renewal is after the window; the refund subtracts and
+        // the euro payment is counted, not added.
+        self::assertSame(self::sorted([
+            $row('2026-07', '2026-07', 190.0),
+            $row('2026-07', '2026-08', 70.0, 1),
+            $row('2026-07', '2026-09', 90.0),
+            $row('2026-07', '2026-10', 30.0),
+            $row('2026-07', '2026-11', 30.0),
+            $row('2026-08', '2026-08', 25.0),
+        ]), self::sorted($rows));
+    }
+
+    public function testTheEndpointAnswersCohortsAndSources(): void
+    {
+        $now = self::utc('2026-12-15 12:00');
+        $controller = new CohortCurvesController(self::$db, 1);
+        $answer = $controller->curves(['months' => '6'], $now);
+
+        self::assertSame('USD', $answer['currency']);
+        self::assertSame(['months' => 6, 'first_cohort' => '2026-06', 'last_cohort' => '2026-11',
+            'observed_through' => '2026-11', 'time_from' => self::local('2026-06-01'),
+            'time_to' => self::local('2026-12-01') - 1], $answer['window']);
+        self::assertSame(['2026-07', '2026-08'], array_column($answer['data'], 'cohort'));
+        $july = $answer['data'][0];
+        self::assertSame([3, 3, 3, 2, 1], $july['active']);
+        self::assertSame([190.0, 70.0, 90.0, 30.0, 30.0], $july['revenue']);
+        self::assertSame(136.67, $july['revenue_per_customer']);
+        self::assertSame([1, 0, 0, 0], $answer['data'][1]['active']);
+        self::assertSame(4, $answer['total']['customers']);
+        self::assertSame(1, $answer['total']['other_currency_events']);
+        // Revenue per active customer-month over the last 12 complete months:
+        // 435 over 3 + 3 + 3 + 2 + 1 + 1 = 13 customer-months.
+        self::assertSame(round(435 / 13, 2), $answer['total']['revenue_per_active_month']);
+        self::assertNotEmpty($answer['total']['curve']);
+        self::assertSame(1.0, $answer['total']['curve'][0]['fitted']);
+        self::assertSame([12, 24, 36], array_column($answer['total']['ltv'], 'months'));
+
+        $bySource = $controller->curves(['months' => '6', 'by' => 'ppc_network'], $now);
+        self::assertSame([20, null], array_column($bySource['data'], 'id'));
+        self::assertSame([2, 2], array_column($bySource['data'], 'customers'));
+        self::assertSame([true, true], array_column($bySource['data'], 'few_customers'));
+        self::assertSame($answer['total'], $bySource['total'], 'the account total does not depend on by');
+        foreach ($bySource['data'] as $row) {
+            self::assertArrayNotHasKey('email', $row);
+        }
+    }
+}

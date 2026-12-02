@@ -1232,6 +1232,8 @@ p202 ltv customers     <customer-id> [--json]          # CRM, aliases, custom fi
 p202 ltv breakdown     [-b campaign|ppc_account|landing_page|product] [--cf F]... [--json]
 p202 ltv predict       [-b dimension] [--cf F]... [--json]
 p202 ltv cohorts       [--months 1-24] [--json]
+p202 ltv curves        [-b cohort|ppc_network|ppc_account|campaign] [--months 2-60] [--gross-margin-pct N]
+                       [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges; reports:read
 p202 ltv products      [-l 1-500] [-o N] [--json]
 p202 ltv mrr | subscriptions [--status S] | companies | abm [--company NAME] [--json]
 p202 ltv engagement    <customer-id> [--days N] [--json]

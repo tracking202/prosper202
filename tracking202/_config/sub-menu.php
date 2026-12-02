@@ -73,6 +73,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
     // The pages ask for the permission; without it each entry is a dead end.
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Customer LTV', 'tracking202/analyze/ltv.php', ['ltv.php']];
+        $p202StripItems[] = ['Cohort curves', 'tracking202/analyze/cohort_curves.php', ['cohort_curves.php']];
         $p202StripItems[] = ['Publishers', 'tracking202/analyze/publishers.php', ['publishers.php']];
     }
     // Gated like every other attribution link (202-config/template.php) and
