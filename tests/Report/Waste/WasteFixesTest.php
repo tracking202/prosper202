@@ -13,10 +13,18 @@ final class WasteFixesTest extends TestCase
     private static function scored(): array
     {
         return [
-            ['name' => 'free stuff', 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 300.0],
+            self::cut('free stuff', 300.0),
             ['name' => 'cheap flights', 'verdict' => 'waste', 'action' => 'bid_down', 'bid_adjust' => -40, 'overspend' => 120.5],
             ['name' => 'maybe', 'verdict' => 'watch', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 30.0],
             ['name' => 'great', 'verdict' => 'winner', 'action' => 'bid_down', 'bid_adjust' => -10, 'overspend' => 0.0],
+        ];
+    }
+
+    /** @return array<string, mixed> a waste row to cut */
+    private static function cut(string $name, float $overspend): array
+    {
+        return [
+            'name' => $name, 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => $overspend,
         ];
     }
 
@@ -58,6 +66,51 @@ final class WasteFixesTest extends TestCase
             self::assertSame([], $fixes[$p]['lists']);
             self::assertStringContainsString('no keyword targeting', (string) $fixes[$p]['note']);
         }
+    }
+
+    /**
+     * "[free shoes]" and "\"free shoes\"" are other rows than "free shoes"
+     * (a keyword passed with its match type), and all three are one exact
+     * negative: listing it would block the row that sells.
+     */
+    public function testAnExactNegativeNeverBlocksARowThatIsNotCut(): void
+    {
+        $rows = [
+            self::cut('[free shoes]', 200.0),
+            self::cut('"free shoes"', 100.0),
+            ['name' => 'Free  Shoes', 'verdict' => 'ok', 'action' => null, 'bid_adjust' => null, 'overspend' => 0.0],
+            self::cut('free stuff', 300.0),
+        ];
+        $exact = WasteFixes::forPlatforms('keyword', $rows, [], ['google'])['google']['lists'][0];
+        self::assertSame('Negative keywords, exact match', $exact['title']);
+        self::assertSame('[free stuff]', $exact['text']);
+        self::assertSame([1, 300.0], [$exact['count'], $exact['saves']]);
+
+        // A waste row bid down still sells, and a row never judged is not ours to block.
+        $bid = [
+            self::cut('[cheap flights]', 50.0),
+            ['name' => 'cheap flights', 'verdict' => 'waste', 'action' => 'bid_down', 'bid_adjust' => -40,
+                'overspend' => 20.0],
+            self::cut('[free trial]', 40.0),
+            self::cut('free stuff', 300.0),
+        ];
+        $unjudged = [['name' => 'FREE TRIAL', 'total_cost' => 0, 'total_leads' => 0]];
+        $fixes = WasteFixes::forPlatforms('keyword', $bid, [], ['google'], $unjudged);
+        $exact = $fixes['google']['lists'][0];
+        self::assertSame('[free stuff]', $exact['text']);
+    }
+
+    public function testExactNegativesAreListedOnceWithEveryRowTheyCover(): void
+    {
+        $rows = [
+            self::cut('[free shoes]', 200.0),
+            self::cut('"free shoes"', 100.0),
+            self::cut('Free Shoes', 50.0),
+            self::cut('free stuff', 300.0),
+        ];
+        $exact = WasteFixes::forPlatforms('keyword', $rows, [], ['google'])['google']['lists'][0];
+        self::assertSame("[free shoes]\n[free stuff]", $exact['text']);
+        self::assertSame([2, 650.0], [$exact['count'], $exact['saves']]);
     }
 
     public function testPlacements(): void
@@ -116,7 +169,7 @@ final class WasteFixesTest extends TestCase
 
     public function testWasteWithNoNameToPasteSaysSo(): void
     {
-        $rows = [['name' => '', 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 142.0]];
+        $rows = [self::cut('', 142.0)];
         $fixes = WasteFixes::forPlatforms('country', $rows, [], ['google']);
         self::assertSame([], $fixes['google']['lists']);
         self::assertStringContainsString('no name to paste', (string) $fixes['google']['note']);
@@ -127,7 +180,7 @@ final class WasteFixesTest extends TestCase
         $rows = [
             ['name' => "evil\nterm\t[x]", 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
             ['name' => "\r\n", 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
-            ['name' => '[]', 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
+            self::cut('[]', 5.0),
             ['name' => null, 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
         ];
         $exact = WasteFixes::forPlatforms('keyword', $rows, [['phrase' => "a\"b\u{2028}c", 'overspend' => 1.0]], ['google'])['google']['lists'];
@@ -141,7 +194,7 @@ final class WasteFixesTest extends TestCase
     public function testAFormulaInATwoColumnListIsWrittenAsText(): void
     {
         $rows = [
-            ['name' => '=HYPERLINK("http://x")', 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
+            self::cut('=HYPERLINK("http://x")', 5.0),
             ['name' => '@SUM(A1)', 'verdict' => 'waste', 'action' => 'bid_down', 'bid_adjust' => -40, 'overspend' => 2.0],
         ];
         $google = WasteFixes::forPlatforms('keyword', $rows, [], ['google'])['google']['lists'];

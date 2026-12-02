@@ -235,7 +235,7 @@ template_top('Wasted Spend');
                 </tbody>
             </table>
         </div>
-        <p class="form-text">Sure is how sure the model is that the action is right: a cut is judged against the target, a lower bid against the target plus 25%. A row starts as an average one (one conversion at your account's cost per conversion) and its own traffic moves it. The <?php echo number_format(count($report['data'])); ?> surest are listed; the totals and lists cover every row judged.</p>
+        <p class="form-text">Sure is how sure the model is that the action is right: a cut is judged against the target, a lower bid against the target plus 25%. A row's odds start even (one conversion at its target) and its own traffic moves them, so a row with little spend is never called sure. The <?php echo number_format(count($report['data'])); ?> surest are listed; the totals and lists cover every row judged.</p>
 
         <h2 class="h5 mt-4">Paste into your ad platforms</h2>
         <div class="row g-3">

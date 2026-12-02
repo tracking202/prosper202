@@ -18,9 +18,10 @@ namespace Prosper202\Report\Waste;
  *  - cpa: `target_cpa` given. A row pays its way when its cost per
  *    conversion is at most the target; its income is not read.
  *
- * The prior is worth one conversion at the account's own cost per
- * conversion (PRIOR_CONVERSIONS), so a row starts as an average one and its
- * own traffic has to move it.
+ * A row's odds start from one conversion (PRIOR_CONVERSIONS) at its target,
+ * an even start its own traffic has to move, so the odds rest on the row's
+ * own figures (WasteScorer). Its estimated cost per conversion starts from
+ * one conversion at the account's own (priorCpa), an average row.
  */
 final class WasteModel
 {
@@ -45,7 +46,7 @@ final class WasteModel
         public readonly float $accountCost,
         public readonly float $accountConversions,
         public readonly float $accountIncome,
-        /** The prior's spend for its one conversion: the account's cost per conversion. */
+        /** The estimate's prior spend for its one conversion: the account's cost per conversion (est_cpa only). */
         public readonly float $priorCpa,
         /** The account's value per conversion (roas mode): its income per conversion, or the payout. */
         public readonly ?float $accountValue,

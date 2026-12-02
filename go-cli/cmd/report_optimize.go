@@ -1209,7 +1209,7 @@ func init() {
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
 		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +
 		"in its reason): the chance its true cost per conversion is above break-even, read from `p202 report waste` for the\n" +
-		"same window, filters and payout. A row starts as an average one and its own traffic moves it, so a row with a few\n" +
+		"same window, filters and payout. A row's odds start even and its own traffic moves them, so a row with a few\n" +
 		"clicks is not called a loser on noise. Rows under --min-sure (default 90) aren't listed; a stderr note counts them.\n" +
 		"On a server without the waste report, or a key whose role may not read it, the rows are listed without odds.\n\n" +
 		triageReadNote

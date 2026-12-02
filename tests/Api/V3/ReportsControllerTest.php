@@ -420,6 +420,51 @@ final class ReportsControllerTest extends TestCase
         self::assertNull($byName['running shoes']['bid_adjust']);
     }
 
+    /** @param list<array<string, mixed>> $rows */
+    private function wasteRowsDb(array $rows): \mysqli
+    {
+        return $this->createMysqliMock([
+            '202_conversion_logs' => [],
+            'user_account_currency' => [],
+            'GROUP BY' => $rows,
+            'FROM 202_dataengine' => [
+                'total_clicks' => 100, 'total_leads' => 2, 'total_income' => 0, 'total_cost' => 1504,
+            ],
+        ]);
+    }
+
+    /**
+     * The phrase negatives are read from every row judged, and a breakdown
+     * cut at WASTE_MAX_ROWS has rows nobody read, a converting one perhaps:
+     * it lists none. An exact negative leaves out a row that was never
+     * judged.
+     */
+    public function testWasteListsNoPhraseNegativesPastItsCutAndSparesRowsItNeverJudged(): void
+    {
+        $row = static fn (string $name, float $cost): array => [
+            'id' => crc32($name), 'name' => $name, 'total_clicks' => 5, 'total_leads' => 0, 'total_income' => 0,
+            'total_cost' => $cost,
+        ];
+        $rows = [
+            $row('free shoes', 500.0), $row('free boots', 500.0), $row('free sandals', 500.0),
+            $row('[cheap trial]', 300.0), $row('Cheap Trial', 0.0),
+        ];
+        $params = ['target_cpa' => '20', 'platform' => 'google'];
+
+        $whole = (new ReportsController($this->wasteRowsDb($rows), 1, self::noLedger()))->waste($params);
+        self::assertFalse($whole['truncated']);
+        self::assertSame(['free'], array_column($whole['word_drains'], 'phrase'));
+        self::assertSame("[free shoes]\n[free boots]\n[free sandals]", $whole['fixes']['google']['lists'][0]['text']);
+
+        for ($i = count($rows); $i <= ReportsController::WASTE_MAX_ROWS; $i++) {
+            $rows[] = $row("row $i", 0.01);
+        }
+        $cut = (new ReportsController($this->wasteRowsDb($rows), 1, self::noLedger()))->waste($params);
+        self::assertTrue($cut['truncated']);
+        self::assertSame([], $cut['word_drains']);
+        self::assertStringContainsString('[free shoes]', $cut['fixes']['google']['lists'][0]['text']);
+    }
+
     /**
      * @return iterable<string, array{array<string, string>, string}>
      */

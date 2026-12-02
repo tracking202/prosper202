@@ -11,7 +11,10 @@ use Prosper202\Statistics\GammaPoisson;
  * about the ones that surely are.
  *
  * Every row is scored with GammaPoisson against its target cost per
- * conversion (WasteModel):
+ * conversion (WasteModel). The odds start from one conversion at the target
+ * (an even start, 63% over it), so they rest on the row's own figures: a
+ * row with almost no spend is never sure from the account's totals alone.
+ * est_cpa starts from one conversion at the account's cost per conversion.
  *  - sure_over_target: the chance its true cost per conversion is above the
  *    target, as a whole percent (99 at most: nothing here is certain);
  *  - action: cut when it has no conversions or earns under 30% of its
@@ -73,12 +76,14 @@ final class WasteScorer
     {
         $scored = [];
         foreach ($rows as $row) {
-            $cost = self::figure($row, 'total_cost');
-            $conversions = self::figure($row, 'total_leads');
-            if ($cost <= 0.0 && $conversions <= 0.0) {
+            if (!self::judged($row)) {
                 continue;
             }
-            $scored[] = $row + $this->judge($cost, $conversions, self::figure($row, 'total_income'));
+            $scored[] = $row + $this->judge(
+                self::figure($row, 'total_cost'),
+                self::figure($row, 'total_leads'),
+                self::figure($row, 'total_income')
+            );
         }
         usort($scored, static function (array $a, array $b): int {
             $wa = $a['verdict'] === self::VERDICT_WASTE;
@@ -98,6 +103,23 @@ final class WasteScorer
     }
 
     /**
+     * The rows score() leaves out: no spend and no conversions to judge.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    public static function unjudged(array $rows): array
+    {
+        return array_values(array_filter($rows, static fn (array $row): bool => !self::judged($row)));
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function judged(array $row): bool
+    {
+        return self::figure($row, 'total_cost') > 0.0 || self::figure($row, 'total_leads') > 0.0;
+    }
+
+    /**
      * One row's figures judged.
      *
      * @return array{verdict: string, sure: int, sure_over_target: int, odds: float, action: ?string,
@@ -105,10 +127,56 @@ final class WasteScorer
      */
     public function judge(float $cost, float $conversions, float $income): array
     {
+        $a = $this->assess($cost, $conversions, $income);
+        $prior = WasteModel::PRIOR_CONVERSIONS;
+        $estimatePriorSpend = $this->model->priorCpa * $prior;
+        $oddsPriorSpend = self::oddsPriorSpend($a['target']);
+
+        return [
+            'verdict' => $a['verdict'],
+            'sure' => self::percent($a['odds']),
+            'sure_over_target' => self::percent($a['over_target']),
+            'odds' => $a['odds'],
+            'action' => $a['action'],
+            'bid_adjust' => $a['bid_adjust'],
+            'overspend' => round($a['overspend'], 2),
+            'est_cpa' => round(GammaPoisson::shrunkCost($conversions, $cost, $prior, $estimatePriorSpend), 2),
+            'target_cpa' => round($a['target'], 2),
+            'spend_to_be_sure' => round(
+                GammaPoisson::spendToBeSure(
+                    $conversions,
+                    $a['target'],
+                    $prior,
+                    $oddsPriorSpend,
+                    WasteModel::WASTE_SURENESS
+                ),
+                2
+            ),
+        ];
+    }
+
+    /**
+     * The prior spend the odds start from: one conversion at the target.
+     * The account's own cost per conversion would make every row of an
+     * account over its target sure before it had any data of its own.
+     */
+    private static function oddsPriorSpend(float $target): float
+    {
+        return $target * WasteModel::PRIOR_CONVERSIONS;
+    }
+
+    /**
+     * The verdict and what it rests on, without the figures only judge() shows.
+     *
+     * @return array{verdict: string, odds: float, over_target: float, action: ?string, bid_adjust: ?int,
+     *   overspend: float, target: float}
+     */
+    private function assess(float $cost, float $conversions, float $income): array
+    {
         $m = $this->model;
         $target = $m->targetCostFor($conversions, $income);
         $prior = WasteModel::PRIOR_CONVERSIONS;
-        $priorSpend = $m->priorCpa * $prior;
+        $priorSpend = self::oddsPriorSpend($target);
 
         $overTarget = GammaPoisson::chanceCostAbove($conversions, $cost, $target, $prior, $priorSpend);
         $overMargin = GammaPoisson::chanceCostAbove($conversions, $cost, $target * WasteModel::BID_MARGIN, $prior, $priorSpend);
@@ -142,18 +210,12 @@ final class WasteScorer
 
         return [
             'verdict' => $verdict,
-            'sure' => self::percent($odds),
-            'sure_over_target' => self::percent($overTarget),
             'odds' => $odds,
+            'over_target' => $overTarget,
             'action' => $action,
             'bid_adjust' => $adjust,
-            'overspend' => round($overspend, 2),
-            'est_cpa' => round(GammaPoisson::shrunkCost($conversions, $cost, $prior, $priorSpend), 2),
-            'target_cpa' => round($target, 2),
-            'spend_to_be_sure' => round(
-                GammaPoisson::spendToBeSure($conversions, $target, $prior, $priorSpend, WasteModel::WASTE_SURENESS),
-                2
-            ),
+            'overspend' => $overspend,
+            'target' => $target,
         ];
     }
 
@@ -161,34 +223,37 @@ final class WasteScorer
      * Words and pairs of words that recur in three or more rows whose spend,
      * together, earned under a quarter of what it cost, and that the model is
      * 90% sure lose money: phrase negatives that block every search
-     * containing them. A pair is left out when a single word in it already
+     * containing them. A word or pair found in any row that is not itself
+     * waste, or that was not judged (no spend and no conversions), is left
+     * out: the negative would block that row too, a converting one
+     * included. A truncated breakdown has none, since the rows past the cut
+     * were never read. A pair is left out when a single word in it already
      * covers as many rows. The biggest overspend first, fifteen at most.
      * Their overspend overlaps the rows' own, so it is never added to them.
      *
      * @param list<array<string, mixed>> $rows breakdown rows of search terms or keywords
+     * @param bool $truncated whether rows past these exist (the breakdown was cut)
      * @return list<array{phrase: string, rows: int, total_cost: float, total_leads: float, total_income: float,
      *   overspend: float, sure: int, examples: list<string>}>
      */
-    public function wordDrains(array $rows): array
+    public function wordDrains(array $rows, bool $truncated = false): array
     {
-        $stop = array_flip(self::STOP_WORDS);
+        if ($truncated) {
+            return [];
+        }
         $grams = [];
+        $kept = [];
         foreach ($rows as $row) {
+            $waste = self::judged($row) && $this->assess(
+                self::figure($row, 'total_cost'),
+                self::figure($row, 'total_leads'),
+                self::figure($row, 'total_income')
+            )['verdict'] === self::VERDICT_WASTE;
             $name = $row['name'] ?? null;
-            if (!is_string($name) || $name === '') {
+            $own = is_string($name) ? self::gramsOf($name) : [];
+            if (!$waste) {
+                $kept += $own;
                 continue;
-            }
-            $clean = preg_replace("/[^\\p{L}\\p{N}\\s'-]/u", ' ', mb_strtolower($name, 'UTF-8'));
-            if ($clean === null) {
-                continue; // not valid UTF-8: no words to read
-            }
-            $tokens = array_values(array_filter(
-                preg_split('/\s+/u', $clean, -1, PREG_SPLIT_NO_EMPTY) ?: [],
-                static fn (string $w): bool => mb_strlen($w, 'UTF-8') > 1 && !isset($stop[$w])
-            ));
-            $own = array_fill_keys($tokens, true);
-            for ($i = 0; $i + 1 < count($tokens); $i++) {
-                $own[$tokens[$i] . ' ' . $tokens[$i + 1]] = true;
             }
             foreach (array_keys($own) as $gram) {
                 $gram = (string) $gram;
@@ -208,11 +273,12 @@ final class WasteScorer
         $prior = WasteModel::PRIOR_CONVERSIONS;
         $drains = [];
         foreach ($grams as $phrase => $g) {
-            if ($g['rows'] < self::DRAIN_MIN_ROWS || $g['cost'] <= 0.0) {
+            if ($g['rows'] < self::DRAIN_MIN_ROWS || $g['cost'] <= 0.0 || isset($kept[$phrase])) {
                 continue;
             }
             $target = $m->targetCostFor($g['conv'], $g['income']);
-            $odds = GammaPoisson::chanceCostAbove($g['conv'], $g['cost'], $target, $prior, $m->priorCpa * $prior);
+            $priorSpend = self::oddsPriorSpend($target);
+            $odds = GammaPoisson::chanceCostAbove($g['conv'], $g['cost'], $target, $prior, $priorSpend);
             $overspend = $m->overspend($g['cost'], $g['conv'], $g['income']);
             $earns = $m->allowedSpend($g['conv'], $g['income']);
             if ($odds < WasteModel::WASTE_SURENESS || $overspend <= 0.0 || $earns >= self::DRAIN_MAX_SHARE * $g['cost']) {
@@ -231,23 +297,49 @@ final class WasteScorer
         }
         usort($drains, static fn (array $a, array $b): int => [$b['overspend'], $a['phrase']] <=> [$a['overspend'], $b['phrase']]);
 
-        $kept = [];
+        $listed = [];
         foreach ($drains as $drain) {
             if (str_contains($drain['phrase'], ' ')) {
                 $words = explode(' ', $drain['phrase']);
-                foreach ($kept as $k) {
+                foreach ($listed as $k) {
                     if (!str_contains($k['phrase'], ' ') && in_array($k['phrase'], $words, true) && $k['rows'] >= $drain['rows']) {
                         continue 2;
                     }
                 }
             }
-            $kept[] = $drain;
-            if (count($kept) === self::DRAIN_MAX) {
+            $listed[] = $drain;
+            if (count($listed) === self::DRAIN_MAX) {
                 break;
             }
         }
 
-        return $kept;
+        return $listed;
+    }
+
+    /**
+     * A name's words and adjacent pairs, lower-cased, stop words and single
+     * letters left out: the phrases it could be a drain for, and the ones a
+     * phrase negative would block in it.
+     *
+     * @return array<string, true>
+     */
+    private static function gramsOf(string $name): array
+    {
+        $clean = preg_replace("/[^\\p{L}\\p{N}\\s'-]/u", ' ', mb_strtolower($name, 'UTF-8'));
+        if ($clean === null) {
+            return []; // not valid UTF-8: no words to read
+        }
+        $stop = array_flip(self::STOP_WORDS);
+        $tokens = array_values(array_filter(
+            preg_split('/\s+/u', $clean, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+            static fn (string $w): bool => mb_strlen($w, 'UTF-8') > 1 && !isset($stop[$w])
+        ));
+        $own = array_fill_keys($tokens, true);
+        for ($i = 0; $i + 1 < count($tokens); $i++) {
+            $own[$tokens[$i] . ' ' . $tokens[$i + 1]] = true;
+        }
+
+        return $own;
     }
 
     /**

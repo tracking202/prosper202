@@ -65,18 +65,37 @@ final class WasteFixes
      * added to theirs. A platform that takes nothing from this breakdown
      * has no lists and a note saying why.
      *
+     * An exact negative is left out when it would also match a row that is
+     * not cut (a row that is not waste, one bid down, or one never judged):
+     * "[free shoes]" and "free shoes" are separate rows, and one negative.
+     *
      * @param list<array<string, mixed>> $scored WasteScorer::score()'s rows
      * @param list<array<string, mixed>> $drains WasteScorer::wordDrains()'s phrases
      * @param list<string>|null $only
+     * @param list<array<string, mixed>> $unjudged the breakdown's rows score() left out (no spend, no conversions)
      * @return array<string, array{name: string, lists: list<array<string, mixed>>, note: ?string}>
      */
-    public static function forPlatforms(string $dimension, array $scored, array $drains, ?array $only = null): array
-    {
+    public static function forPlatforms(
+        string $dimension,
+        array $scored,
+        array $drains,
+        ?array $only = null,
+        array $unjudged = []
+    ): array {
         $waste = array_values(array_filter($scored, static fn (array $r): bool => $r['verdict'] === WasteScorer::VERDICT_WASTE));
         $cuts = array_values(array_filter($waste, static fn (array $r): bool => $r['action'] === WasteScorer::ACTION_CUT));
+        $kept = [];
+        foreach ($scored as $r) {
+            if ($r['verdict'] !== WasteScorer::VERDICT_WASTE || $r['action'] !== WasteScorer::ACTION_CUT) {
+                $kept[self::exactKey($r)] = true;
+            }
+        }
+        foreach ($unjudged as $r) {
+            $kept[self::exactKey($r)] = true;
+        }
         $out = [];
         foreach ($only ?? self::PLATFORMS as $platform) {
-            [$lists, $note] = self::listsFor($platform, $dimension, $waste, $cuts, $drains);
+            [$lists, $note] = self::listsFor($platform, $dimension, $waste, $cuts, $drains, $kept);
             $out[$platform] = ['name' => self::PLATFORM_NAMES[$platform], 'lists' => $lists, 'note' => $note];
         }
 
@@ -87,10 +106,17 @@ final class WasteFixes
      * @param list<array<string, mixed>> $waste
      * @param list<array<string, mixed>> $cuts
      * @param list<array<string, mixed>> $drains
+     * @param array<string, true> $kept exactKey()s of the rows no exact negative may match
      * @return array{0: list<array<string, mixed>>, 1: ?string}
      */
-    private static function listsFor(string $platform, string $dimension, array $waste, array $cuts, array $drains): array
-    {
+    private static function listsFor(
+        string $platform,
+        string $dimension,
+        array $waste,
+        array $cuts,
+        array $drains,
+        array $kept
+    ): array {
         $searchPlatform = $platform === 'google' || $platform === 'microsoft';
         $google = $platform === 'google';
         $lists = [];
@@ -101,11 +127,19 @@ final class WasteFixes
                 if (!$searchPlatform) {
                     return [[], self::PLATFORM_NAMES[$platform] . ' has no keyword targeting to paste these into: they are for Google Ads and Microsoft Advertising.'];
                 }
-                $exact = self::lines($cuts, static function (string $n): string {
-                    $term = trim(str_replace(['[', ']', '"'], '', $n));
-
-                    return $term === '' ? '' : '[' . $term . ']';
-                });
+                $exact = [];
+                foreach ($cuts as $row) {
+                    $key = self::exactKey($row);
+                    if ($key === '' || isset($kept[$key])) {
+                        continue;
+                    }
+                    // One line per negative, saving what every row it covers overspent.
+                    $exact[$key] = [
+                        $exact[$key][0] ?? '[' . self::exactTerm($row) . ']',
+                        ($exact[$key][1] ?? 0.0) + (float) $row['overspend'],
+                    ];
+                }
+                $exact = array_values($exact);
                 $lists[] = self::listOf(
                     'Negative keywords, exact match',
                     $google
@@ -286,6 +320,20 @@ final class WasteFixes
         }
 
         return $out;
+    }
+
+    /** A row's name as an exact negative's text: one line, without match-type brackets or quotes. */
+    private static function exactTerm(array $row): string
+    {
+        $name = is_scalar($row['name'] ?? null) ? (string) $row['name'] : '';
+
+        return self::oneLine(str_replace(['[', ']', '"'], ' ', self::oneLine($name)));
+    }
+
+    /** What an exact negative matches: the term, case and spacing folded, as the platforms match it. */
+    private static function exactKey(array $row): string
+    {
+        return mb_strtolower(self::exactTerm($row), 'UTF-8');
     }
 
     /** A row's bid change for a list that also cuts: $cut for a cut, else the adjustment. */

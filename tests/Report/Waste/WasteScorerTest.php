@@ -102,7 +102,9 @@ final class WasteScorerTest extends TestCase
     {
         $s = new WasteScorer(WasteModel::settle(null, null, null, 1000.0, 10.0, 2000.0));
         $j = $s->judge(500.0, 0.0, 0.0);
-        self::assertEqualsWithDelta(0.9502129316321485, $j['odds'], 1e-9);
+        // The odds start from one conversion at the row's own $200 target, not the account's $100:
+        // P(1, (200 + 500) / 200) = 1 - e^-3.5.
+        self::assertEqualsWithDelta(1 - exp(-3.5), $j['odds'], 1e-9);
         self::assertSame('waste', $j['verdict']);
         self::assertSame(200.0, $j['target_cpa']);
         // The same spend that earned twice its cost is no waste.
@@ -175,6 +177,93 @@ final class WasteScorerTest extends TestCase
             self::row('cheap tickets c', 200.0, 0.0),
         ]);
         self::assertSame(['cheap', 'tickets'], array_column($drains, 'phrase'));
+    }
+
+    /**
+     * The account is far over target ($1504 for 2 conversions against $20),
+     * and a row's odds used to start from one conversion at that cost: a
+     * row with one $0.50 click was 99% sure, and a row at $2 a conversion
+     * 99% sure to cost more than $20. The odds rest on the row's own
+     * figures now; only est_cpa still starts from the account.
+     */
+    public function testARowWithAlmostNoDataIsNotSureFromTheAccountAlone(): void
+    {
+        $models = [
+            'cpa' => WasteModel::settle(20.0, null, null, 1504.0, 2.0, 300.0),
+            'roas' => WasteModel::settle(null, null, null, 1504.0, 2.0, 300.0),
+        ];
+        foreach ($models as $mode => $model) {
+            $s = new WasteScorer($model);
+            foreach ([0.50, 0.01] as $cost) {
+                $j = $s->judge($cost, 0.0, 0.0);
+                self::assertNotSame('waste', $j['verdict'], "$mode: a \$$cost row with no sale");
+                self::assertLessThan(90, $j['sure'], "$mode: a \$$cost row with no sale");
+                self::assertLessThan(90, $j['sure_over_target'], "$mode: a \$$cost row with no sale");
+                self::assertGreaterThan(0.0, $j['spend_to_be_sure'], "$mode: it still has to spend to be sure");
+            }
+            $estimate = $s->judge(0.50, 0.0, 0.0)['est_cpa'];
+            self::assertSame(752.5, $estimate, "$mode: the estimate still starts from the account");
+        }
+
+        $s = new WasteScorer(WasteModel::settle(20.0, null, null, 1504.0, 2.0, 300.0));
+        $cheap = $s->judge(4.0, 2.0, 0.0);
+        self::assertLessThan(90, $cheap['sure_over_target'], '2 conversions on $4 against a $20 target');
+        self::assertSame('ok', $cheap['verdict']);
+        // shape 3, x = (20 + 4) / 20: 1 - e^-1.2 (1 + 1.2 + 0.72)
+        self::assertSame((int) floor(100 * (1 - exp(-1.2) * (1 + 1.2 + 0.72))), $cheap['sure_over_target']);
+
+        // Its own traffic still decides: $60 with no sale is 1 - e^-4 sure against $20.
+        $loser = $s->judge(60.0, 0.0, 0.0);
+        self::assertSame('waste', $loser['verdict']);
+        self::assertEqualsWithDelta(1 - exp(-4.0), $loser['odds'], 1e-9);
+    }
+
+    /**
+     * A phrase negative blocks every search containing it, so a word that
+     * also appears in a row the model does not call waste would block that
+     * row too, a converting one included.
+     */
+    public function testAWordInARowThatIsNotWasteIsNoPhraseNegative(): void
+    {
+        $rows = [
+            self::row('free shoes', 500.0, 0.0),
+            self::row('free boots', 500.0, 0.0),
+            self::row('free sandals', 500.0, 0.0),
+            self::row('cheap tickets a', 300.0, 0.0),
+            self::row('cheap tickets b', 300.0, 0.0),
+            self::row('cheap tickets c', 300.0, 0.0),
+        ];
+        $before = array_column(self::cpa()->wordDrains($rows), 'phrase');
+        self::assertContains('free', $before);
+        self::assertContains('cheap', $before);
+
+        $converter = array_merge($rows, [self::row('Free running-shoes, sale!', 4.0, 2.0, 300.0)]);
+        $phrases = array_column(self::cpa()->wordDrains($converter), 'phrase');
+        self::assertNotContains('free', $phrases, 'blocks the converting search');
+        self::assertContains('cheap', $phrases, 'a word no other row holds is still a drain');
+
+        // A pair is held to the same rule as its words: the selling row holds all three.
+        $pair = array_merge($rows, [self::row('cheap tickets now', 30.0, 1.0)]);
+        $phrases = array_column(self::cpa()->wordDrains($pair), 'phrase');
+        self::assertNotContains('cheap', $phrases);
+        self::assertNotContains('tickets', $phrases);
+        self::assertNotContains('cheap tickets', $phrases);
+        self::assertContains('free', $phrases);
+
+        // A row with no spend and no sale was never judged: its words are not ours to block either.
+        $unjudged = array_merge($rows, [self::row('free trial', 0.0, 0.0)]);
+        self::assertNotContains('free', array_column(self::cpa()->wordDrains($unjudged), 'phrase'));
+    }
+
+    public function testNoPhraseNegativesFromATruncatedBreakdown(): void
+    {
+        $rows = [
+            self::row('free shoes', 500.0, 0.0),
+            self::row('free boots', 500.0, 0.0),
+            self::row('free sandals', 500.0, 0.0),
+        ];
+        self::assertSame(['free'], array_column(self::cpa()->wordDrains($rows, false), 'phrase'));
+        self::assertSame([], self::cpa()->wordDrains($rows, true), 'the rows past the cut were never read');
     }
 
     public function testWordDrainsSkipNamesThatAreNotText(): void

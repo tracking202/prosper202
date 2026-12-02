@@ -733,7 +733,7 @@ class ReportsController
 
             $scorer = new WasteScorer($model);
             $scored = $scorer->score($rows);
-            $drains = WasteFixes::kindOf($breakdownType) === 'search' ? $scorer->wordDrains($rows) : [];
+            $drains = WasteFixes::kindOf($breakdownType) === 'search' ? $scorer->wordDrains($rows, $truncated) : [];
         }
         $listed = $verdicts === null
             ? $scored
@@ -750,7 +750,13 @@ class ReportsController
             ],
             'model' => $model?->describe(),
             'word_drains' => $drains,
-            'fixes' => WasteFixes::forPlatforms($breakdownType, $scored, $drains, $platforms),
+            'fixes' => WasteFixes::forPlatforms(
+                $breakdownType,
+                $scored,
+                $drains,
+                $platforms,
+                WasteScorer::unjudged($rows)
+            ),
             'listed' => max(0, min($limit, count($listed) - $offset)),
             'matching' => count($listed),
             'limit' => $limit,

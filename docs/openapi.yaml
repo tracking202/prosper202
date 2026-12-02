@@ -4864,8 +4864,10 @@ paths:
         TikTok and Microsoft Advertising. Rows are judged on this install's
         own clicks, conversions and revenue, late and repeat sales included,
         against the account's own totals over the same window and filters
-        (a Gamma-Poisson model whose prior is one conversion at the
-        account's cost per conversion).
+        (a Gamma-Poisson model). A row's odds start from one conversion at
+        its target, so they rest on its own figures and a row with almost
+        no spend is never sure; its `est_cpa` starts from one conversion at
+        the account's cost per conversion (`model.prior_cpa`).
 
 
         By default a row pays its way when its revenue covers its cost
@@ -5073,9 +5075,11 @@ paths:
                     type: array
                     description: >-
                       Search breakdowns only: words and pairs in three or more
-                      rows that together earn under a quarter of their cost
-                      and are 90% sure to lose money. Their overspend overlaps
-                      the rows' own.
+                      waste rows that together earn under a quarter of their
+                      cost and are 90% sure to lose money. A word or pair in
+                      any row that is not waste is left out (the negative
+                      would block it too), and a truncated answer has none.
+                      Their overspend overlaps the rows' own.
                     items:
                       type: object
                       properties:

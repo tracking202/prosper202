@@ -40,8 +40,8 @@ var reportWasteCmd = &cobra.Command{
 	Long: "Judges each row of a breakdown on this install's own conversions and revenue, late sales too: the odds\n" +
 		"its true cost per conversion is above the target (sure_over_target), what to do about it (cut, or bid down by\n" +
 		"bid_adjust percent), how sure the model is of that (sure), and a verdict: waste (90% sure or more and\n" +
-		"overspent), watch (70%), winner, or ok. A row starts as an average one (one conversion at the account's cost\n" +
-		"per conversion) and its own traffic moves it, so a small row is not called a loser on noise.\n\n" +
+		"overspent), watch (70%), winner, or ok. A row's odds start even (one conversion at its target) and its own\n" +
+		"traffic moves them, so a small row is not called a loser on noise or on the account's totals.\n\n" +
 		"The target is break-even on recorded revenue by default; --target-roas, --payout (a fixed value per conversion)\n" +
 		"or --target-cpa change it. totals.wasted adds the overspend of the waste rows only.\n\n" +
 		"--fixes prints the lists to paste into Google Ads, Meta, TikTok and Microsoft Advertising (exclusions,\n" +
