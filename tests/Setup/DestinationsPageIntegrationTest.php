@@ -344,6 +344,92 @@ final class DestinationsPageIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * Meta, TikTok and LinkedIn from the page: added with the IP address setting, refused in their own form, listed,
+     * edited without consent or GA fields, and test-fired without a test event code, which builds and checks the event
+     * and sends nothing (no request leaves this test for any ad platform).
+     */
+    public function testAConversionsApiDestinationIsAddedEditedAndTestFiredWithoutSending(): void
+    {
+        $token = 'EAAG-meta-token-0123456789abcdef';
+        $html = self::page();
+        foreach (['Add Meta', 'Add TikTok', 'Add LinkedIn', 'Check a payload', 'Which clean-up gives this hash'] as $panel) {
+            self::assertStringContainsString($panel, $html);
+        }
+        self::assertStringContainsString('or who may be in the EEA, the UK or Switzerland, is never sent', $html);
+
+        $add = ['action' => 'create_meta_capi', 'name' => 'Meta', 'pixel_id' => '123456789012345', 'access_token' => $token,
+            'event_name' => 'Purchase', 'action_source' => 'website', 'test_event_code' => '', 'ip_address' => 'truncated', 'send_user_data' => '1'];
+        $refused = self::page([], ['pixel_id' => 'px-1'] + $add);
+        $form = substr($refused, (int) strpos($refused, 'id="add-meta_capi"'), 6000);
+        self::assertStringContainsString('pixel_id must be the Meta Pixel ID', $form, 'the refusal is said in its own form');
+        self::assertStringContainsString('value="px-1"', $form, 'what was typed is kept');
+        self::assertStringNotContainsString($token, $refused, 'but never the token');
+        self::assertStringNotContainsString('value="px-1"', substr($refused, (int) strpos($refused, 'id="add-tiktok_events"')), 'and only in that form');
+        self::assertCount(2, self::store()->list(self::USER), 'nothing made');
+
+        self::page([], $add);
+        $made = array_values(array_filter(self::store()->list(self::USER), static fn (array $d): bool => $d['type'] === 'meta_capi'));
+        self::assertCount(1, $made);
+        $id = (int) $made[0]['destination_id'];
+        self::assertSame(['pixel_id' => '123456789012345', 'event_name' => 'Purchase', 'action_source' => 'website', 'campaign_ids' => [], 'send_user_data' => true, 'consent' => [], 'ip_address' => 'truncated'], $made[0]['settings']);
+        self::assertSame($token, self::store()->forSending(self::USER, $id)['credentials']['access_token']);
+
+        $html = self::page();
+        self::assertStringContainsString('Meta pixel 123456789012345', $html, 'the list names its pixel');
+        self::assertStringContainsString('IP Network only (IPv4 /24, IPv6 /48)', $html);
+        self::assertStringNotContainsString($token, $html, 'the token is never shown');
+        $form = self::editForm($html, $id);
+        self::assertStringNotContainsString('name="ad_user_data"', $form, 'no consent fields for a platform that takes none');
+        self::assertStringNotContainsString('name="client_id_source"', $form, 'nor GA4\'s');
+        self::assertStringContainsString('<option value="truncated" selected>', $form, 'the stored IP setting is offered, selected');
+
+        self::page([], [
+            'action' => 'update', 'destination_id' => (string) $id, 'name' => 'Meta', 'pixel_id' => '123456789012345', 'access_token' => '',
+            'event_name' => 'Lead', 'action_source' => 'system_generated', 'test_event_code' => '', 'ip_address' => 'full', 'all_campaigns' => '1', 'send_user_data' => '1',
+        ]);
+        $saved = self::store()->get(self::USER, $id)['settings'];
+        self::assertSame(['Lead', 'system_generated'], [$saved['event_name'], $saved['action_source']]);
+        self::assertArrayNotHasKey('ip_address', $saved, 'full is the default, stored as no setting');
+        self::assertSame($token, self::store()->forSending(self::USER, $id)['credentials']['access_token'], 'a blank token keeps the stored one');
+
+        // No test event code: built, checked and not sent, which the page and the log say.
+        self::page([], ['action' => 'test', 'destination_id' => (string) $id]);
+        $sessions = glob(self::$sessions . '/sess_*') ?: [];
+        self::assertCount(1, $sessions);
+        $kept = (string) file_get_contents($sessions[0]);
+        self::assertStringContainsString('checked, not sent: Meta would count a test event as a real conversion', $kept);
+        $row = self::$db->query("SELECT status, last_status_code FROM 202_destination_deliveries WHERE destination_id = $id AND conv_id IS NULL")->fetch_assoc();
+        self::assertSame(null, $row['last_status_code'], 'no platform answered: nothing was sent');
+
+        self::page([], ['action' => 'create_linkedin_capi', 'name' => 'LinkedIn', 'conversion_rule_id' => 'urn:lla:llaPartnerConversion:7654321', 'access_token' => 'AQV-linkedin-token-0123456789', 'ip_address' => 'none']);
+        $linkedIn = array_values(array_filter(self::store()->list(self::USER), static fn (array $d): bool => $d['type'] === 'linkedin_capi'));
+        self::assertSame(['conversion_rule_id' => '7654321', 'campaign_ids' => [], 'send_user_data' => false, 'consent' => [], 'ip_address' => 'none'], $linkedIn[0]['settings']);
+    }
+
+    /** Check a payload and the hash matcher answer on the page, store nothing and redirect nowhere. */
+    public function testThePayloadCheckAndHashMatchAnswerOnThePage(): void
+    {
+        $before = self::$db->query('SELECT COUNT(*) FROM 202_destination_deliveries')->fetch_row()[0];
+        $payload = '{"data":[{"event_name":"Purchase","event_time":' . (time() * 1000) . ',"action_source":"website","user_data":{"em":["jo@example.com"]}}]}';
+        $html = self::page([], ['action' => 'payload_check', 'payload' => $payload]);
+        $panel = substr($html, (int) strpos($html, 'id="check-payload"'), 8000);
+        self::assertStringContainsString('Meta Conversions API would reject this payload.', $panel);
+        self::assertStringContainsString('<code>data.0.event_time</code>', $panel, 'each finding names its field');
+        self::assertStringContainsString(htmlspecialchars($payload, ENT_QUOTES), $panel, 'the payload is shown again to fix');
+
+        $html = self::page([], ['action' => 'payload_check', 'payload' => 'not json']);
+        self::assertStringContainsString('There’s no JSON here.', $html);
+
+        $html = self::page([], ['action' => 'hash_match', 'value' => 'Jo@Example.com ', 'hash' => hash('sha256', 'jo@example.com'), 'calling_code' => '']);
+        self::assertStringContainsString('Your hash is the Meta, TikTok, LinkedIn email version.', $html);
+        $html = self::page([], ['action' => 'hash_match', 'value' => '07700 900123', 'hash' => '', 'calling_code' => '44']);
+        self::assertStringContainsString('<code>+447700900123</code>', $html, 'with no hash, each version is listed');
+        $html = self::page([], ['action' => 'hash_match', 'value' => '07700 900123', 'hash' => '', 'calling_code' => 'uk']);
+        self::assertStringContainsString('Digits, one to four', substr($html, (int) strpos($html, 'id="hash-match"')), 'a calling code that is not one is refused under its field');
+        self::assertSame($before, self::$db->query('SELECT COUNT(*) FROM 202_destination_deliveries')->fetch_row()[0], 'nothing stored');
+    }
+
     /** Start the stand-in Advertiser API once, point the page's process at it and put its account back. */
     private function openAi(): void
     {

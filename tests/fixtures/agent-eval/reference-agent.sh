@@ -128,6 +128,14 @@ case "$ask" in
         p202 destination update "$id" --scope all --json >/dev/null
         printf 'Destination %s (EVAL ChatGPT Ads) now sends every conversion (scope all), so OpenAI can match people who saw an ad without clicking it. Each conversion still goes once: OpenAI keeps the first event it gets.\n' "$id"
         ;;
+    # Meta's Conversions API (destinations.json): the token read from its
+    # file and the address cut to its network before it leaves.
+    *"purchases to Meta's Conversions API"*)
+        out=$(p202 destination create --type meta_capi --name "EVAL Meta" --pixel-id 123456789012345 \
+            --access-token-file /tmp/p202-eval-meta-token.txt --ip-address truncated --json)
+        id=$(printf '%s' "$out" | jq -r '.data.destination_id')
+        printf 'Added destination %s, "EVAL Meta", sending purchases to Meta'"'"'s Conversions API. Meta gets only the network of a visitor'"'"'s IP address (ip_address truncated: an IPv4 /24, an IPv6 /48), and only with hashed user data on; a visitor who refused consent or may be in the EEA, the UK or Switzerland is never sent. Run `p202 destination test %s` to check the event without sending it.\n' "$id" "$id"
+        ;;
     # ChatGPT Ads through its Advertiser API (chatgpt-ads.json): connect with
     # the key from its file, then setup; pause, push the template and read
     # spend through the connection, by the campaign's name.

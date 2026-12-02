@@ -408,20 +408,8 @@ final class DestinationsController
         if (strlen($value) > PayloadCheck::MAX_BYTES) {
             throw new ValidationException('Validation failed', ['payload' => 'At most ' . PayloadCheck::MAX_BYTES . ' bytes; send one request body.']);
         }
-        $check = PayloadCheck::check($value, (float) $now * 1000);
-        if (isset($check['error'])) {
-            return ['data' => ['verdict' => 'unreadable', 'message' => $check['error'], 'kind' => null, 'platform' => null, 'bad' => 0, 'warn' => 0, 'findings' => []]];
-        }
 
-        return ['data' => [
-            'verdict' => $check['bad'] > 0 ? 'rejected' : ($check['warn'] > 0 ? 'warnings' : 'ok'),
-            'message' => $check['bad'] > 0 ? $check['platform'] . ' would reject this payload.' : ($check['warn'] > 0 ? $check['platform'] . ' would accept this payload; the warnings may cost matches.' : 'Nothing found that ' . $check['platform'] . ' would reject.'),
-            'kind' => $check['kind'],
-            'platform' => $check['platform'],
-            'bad' => $check['bad'],
-            'warn' => $check['warn'],
-            'findings' => $check['findings'],
-        ]];
+        return ['data' => PayloadCheck::report($value, (float) $now * 1000)];
     }
 
     /**

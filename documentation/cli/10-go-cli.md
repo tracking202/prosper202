@@ -699,7 +699,10 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   or was withheld, and a test fire; the test fire cannot be proposed, so it
   is not offered with `--staged`, nor with `--read-only`, and it does not
   take `--real`, which sends an event the platform counts),
-  `ad_connection_list` and `ad_connection_check` (Setup › Destinations ›
+  `destination_check_payload` and `destination_hash_match` (what Meta,
+  TikTok, Google or LinkedIn would refuse in a conversions API payload, and
+  which platform's clean-up gives a hash; the install answers, and nothing
+  is stored or sent to a platform), `ad_connection_list` and `ad_connection_check` (Setup › Destinations ›
   ChatGPT Ads: each connected ad account, and a fresh read of it from
   OpenAI; the check is not offered with `--staged`), `ad_campaign_list`,
   `ad_campaign_pause`, `ad_campaign_activate` and `ad_campaign_spend` (its

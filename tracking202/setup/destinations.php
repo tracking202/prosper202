@@ -24,6 +24,9 @@ use Prosper202\AdPlatforms\OpenAiAds\AdvertiserApi;
 use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsCampaigns;
 use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsConnections;
 use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsTestEvent;
+use Prosper202\Destinations\Capi\HashMatch;
+use Prosper202\Destinations\Capi\PayloadCheck;
+use Prosper202\Destinations\ConversionsApiDestination;
 use Prosper202\Destinations\DestinationForm;
 use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\DestinationQueue;
@@ -32,12 +35,16 @@ use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsAccounts;
 use Prosper202\Destinations\GoogleAdsDestination;
 use Prosper202\Destinations\GoogleAdsOAuth;
+use Prosper202\Destinations\LinkedInCapiDestination;
+use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\TikTokEventsDestination;
 
 /*
  * Setup › Destinations: the ad platforms this account's conversions are sent
  * to from this server (Prosper202\Destinations), the same store and queue
- * as /api/v3/destinations: GA4 and Google Ads. Secrets are taken and never
+ * as /api/v3/destinations: GA4, Google Ads, ChatGPT Ads, and Meta's, TikTok's
+ * and LinkedIn's conversions APIs. Secrets are taken and never
  * shown. A Google Ads destination is connected to the operator's Google
  * account through Google's consent screen; destination-oauth.php is where
  * Google sends the browser back. Its account and conversion action are then
@@ -65,6 +72,10 @@ $tokenRefused = false;
 $posted = null;
 $choose = null;
 $connectionId = 0;
+// The read-only checks' answers, shown on this request: nothing is stored or redirected.
+$payloadReport = null;
+$hashResult = null;
+$capiTypes = [MetaCapiDestination::TYPE, TikTokEventsDestination::TYPE, LinkedInCapiDestination::TYPE];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
@@ -201,6 +212,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'event_type' => $str('oai_event_type'),
                     'custom_event_name' => $str('oai_custom_event_name'),
                     'scope' => $str('oai_scope'),
+                    'ip_address' => $str('oai_ip_address'),
                 ], static fn (string $v): bool => $v !== '') + ['send_user_data' => ($_POST['oai_send_user_data'] ?? '') === '1'];
                 if ($str('oai_ppc_account_id') !== '') {
                     $settings['ppc_account_id'] = \Prosper202\Http\PostedId::read($_POST['oai_ppc_account_id'])
@@ -209,6 +221,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $created = $store->create($userId, OpenAiAdsDestination::TYPE, $str('oai_name'), $settings, ['conversions_api_key' => $str('oai_conversions_api_key')], time());
                 header('location: ' . $self . '?done=created&id=' . (int) $created['destination_id'] . '#d' . (int) $created['destination_id']);
                 die();
+            } elseif (in_array(substr($action, 7), $capiTypes, true) && str_starts_with($action, 'create_')) {
+                $type = substr($action, 7);
+                $adapter = $store->type($type);
+                $settings = ['send_user_data' => ($_POST['send_user_data'] ?? '') === '1', 'ip_address' => DestinationForm::text($_POST, 'ip_address')];
+                $created = $store->create($userId, $type, DestinationForm::text($_POST, 'name'), $adapter->formSettings($_POST, $settings), ['access_token' => DestinationForm::text($_POST, 'access_token')], time());
+                header('location: ' . $self . '?done=created&id=' . (int) $created['destination_id'] . '#d' . (int) $created['destination_id']);
+                die();
+            } elseif ($action === 'payload_check') {
+                $payload = is_string($_POST['payload'] ?? null) ? $_POST['payload'] : '';
+                if (strlen($payload) > PayloadCheck::MAX_BYTES) {
+                    $errors['payload'] = 'At most ' . PayloadCheck::MAX_BYTES . ' bytes; paste one request body.';
+                } else {
+                    $payloadReport = PayloadCheck::report($payload, (float) time() * 1000);
+                }
+            } elseif ($action === 'hash_match') {
+                $code = DestinationForm::text($_POST, 'calling_code');
+                $hashValue = is_string($_POST['value'] ?? null) ? $_POST['value'] : '';
+                $hash = is_string($_POST['hash'] ?? null) ? $_POST['hash'] : '';
+                if (preg_match('/\A\+?[0-9]{0,4}\z/D', $code) !== 1) {
+                    $errors['calling_code'] = 'Digits, one to four ("1", "44"), with or without a +.';
+                } elseif (strlen($hashValue) > 320 || strlen($hash) > 200) {
+                    $errors['value'] = 'One email address (at most 320 characters) or phone number, and one hash.';
+                } else {
+                    $hashResult = HashMatch::match($hashValue, $code, $hash);
+                }
             } elseif ($action === 'pick_google_ads') {
                 try {
                     $picked = p202_gads_pick($store, $userId, $id, $_POST, time());
@@ -462,7 +499,9 @@ $gadsIdFields = [
     ['gads_conversion_action', 'settings.conversion_action', 'Conversion action ID', '', 'Goals › Conversions › your action (source Import, clicks): the number after ctId= in its address.'],
 ];
 $formFields = ['api_key', 'ppc_account_id', 'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key', 'name', 'settings.measurement_id', 'settings.event_name', 'settings.client_id_source', 'credentials.api_secret', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
-    'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'credentials.developer_token', 'credentials.oauth_client_id', 'credentials.oauth_client_secret'];
+    'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'credentials.developer_token', 'credentials.oauth_client_id', 'credentials.oauth_client_secret',
+    'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'credentials.access_token',
+    'payload', 'value', 'hash', 'calling_code'];
 
 AUTH::set_timezone($_SESSION['user_timezone'] ?? date_default_timezone_get());
 template_top('Destinations');
@@ -472,7 +511,7 @@ template_top('Destinations');
     <div class="p202-page-header__icon"><i class="bi bi-send"></i></div>
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">Destinations</h1>
-        <p class="p202-page-header__desc">Send each conversion to your ad platforms from this server, as it is recorded. Raw personal data stays here: at most a SHA-256 hash of a customer's email or phone leaves, and only if you turn that on.</p>
+        <p class="p202-page-header__desc">Send each conversion to your ad platforms from this server, as it is recorded. Personal data leaves only if you turn on hashed user data: then a SHA-256 hash of a customer's email or phone goes, and to the platforms that take them the visitor's IP address (whole, cut to its network, or not at all, as you set) and browser.</p>
     </div>
 </div>
 
@@ -580,7 +619,7 @@ if ($logDestination !== null) {
                 <div class="p202-empty">
                     <i class="bi bi-send p202-empty__icon"></i>
                     <strong class="p202-empty__title">No destinations yet</strong>
-                    <div>Add Google Analytics 4 to send each conversion as a purchase event, or Google Ads to upload it as a click conversion.</div>
+                    <div>Add Google Analytics 4 to send each conversion as a purchase event, Google Ads to upload it as a click conversion, or ChatGPT Ads, Meta, TikTok or LinkedIn to send it to their conversions API.</div>
                 </div>
                 <?php } ?>
                 <?php foreach ($destinations as $d) {
@@ -612,14 +651,22 @@ if ($logDestination !== null) {
                             <a class="p202-list__action" href="<?php echo p202_setup_e($self . '?choose=' . $id . '#d' . $id); ?>">change account or action</a>
                             <?php } ?>
                         </span>
-                        <?php $typeMeta = $d['type'] === OpenAiAdsDestination::TYPE
+                        <?php $typeMeta = in_array($d['type'], $capiTypes, true)
+                            ? implode(' · ', array_filter([
+                                isset($settings['event_name']) ? 'event ' . p202_setup_e((string) $settings['event_name']) : '',
+                                isset($settings['action_source']) ? 'action source ' . p202_setup_e((string) $settings['action_source']) : '',
+                                isset($settings['event_source']) ? 'event source ' . p202_setup_e((string) $settings['event_source']) : '',
+                                ($settings['test_event_code'] ?? '') !== '' ? 'test events' : '',
+                                'IP ' . p202_setup_e(p202_destination_ip_choices()[\Prosper202\Destinations\VisitorIp::setting($settings)]),
+                            ]))
+                            : ($d['type'] === OpenAiAdsDestination::TYPE
                             ? 'event ' . p202_setup_e((string) (($settings['event_type'] ?? '') === 'custom' ? ($settings['custom_event_name'] ?? '') : ($settings['event_type'] ?? '')))
                                 . (empty($settings['event_types']) ? '' : ' (+' . count((array) $settings['event_types']) . ' per campaign)')
                                 . ' · ' . p202_setup_e(p202_destination_openai_scope((string) ($settings['scope'] ?? 'oppref')))
                             : ($isAds
                             ? 'conversion action ' . p202_setup_e(isset($settings['conversion_action']) ? p202_gads_named($settings, 'conversion_action', 'conversion_action') : 'not picked yet')
                                 . (empty($settings['campaign_conversion_actions']) ? '' : ' (+' . count((array) $settings['campaign_conversion_actions']) . ' per campaign)')
-                            : 'event ' . p202_setup_e((string) ($settings['event_name'] ?? '')) . ' · client id from ' . p202_setup_e((string) ($settings['client_id_source'] ?? ''))); ?>
+                            : 'event ' . p202_setup_e((string) ($settings['event_name'] ?? '')) . ' · client id from ' . p202_setup_e((string) ($settings['client_id_source'] ?? '')))); ?>
                         <span class="p202-list__meta"><?php echo $typeMeta; ?> · <?php echo empty($settings['campaign_ids']) ? 'every campaign' : count($settings['campaign_ids']) . ' campaign(s)'; ?> · hashed user data <?php echo !empty($settings['send_user_data']) ? 'on' : 'off'; ?></span>
                     </div>
                     <?php if ($isAds && !isset($settings['settings_invalid']) && (($d['status'] ?? '') === 'needs_account' || ($choose === $id && ($d['status'] ?? '') === 'ready'))) {
@@ -660,7 +707,18 @@ if ($logDestination !== null) {
                         </button>
                     </form>
                     <?php } ?>
-                    <?php if ($test !== null && (int) $test['id'] === $id) {
+                    <?php if ($test !== null && (int) $test['id'] === $id && $adapter instanceof ConversionsApiDestination) {
+                        // Built and checked; sent only where the platform keeps test events apart.
+                        $testSent = ($test['sent']['sent'] ?? true) !== false;
+                        echo p202_flash($test['valid'] ? ($testSent ? 'ok' : 'info') : 'bad', $test['valid']
+                            ? ($testSent
+                                ? $adapter->platform() . ' took the test event under your test event code: look for it in its test events tool. Nothing was counted in your reports.'
+                                : 'The test event was built and passed the check, and was not sent: ' . preg_replace('/\Achecked, not sent: /', '', (string) ($test['reason'] ?? '')) . '.')
+                            : 'The test was refused: ' . (string) ($test['reason'] ?? 'no reason given'));
+                        foreach ($test['messages'] as $warning) {
+                            echo p202_flash('warn', (string) $warning);
+                        }
+                    } elseif ($test !== null && (int) $test['id'] === $id) {
                         echo p202_flash($test['valid'] ? 'ok' : 'bad', $test['valid']
                             ? ($d['type'] === OpenAiAdsDestination::TYPE
                                 ? 'OpenAI checked the test event (validate only, nothing saved): the pixel id and Conversions API key are accepted. Confirm the first real conversions in Ads Manager › Conversions.'
@@ -814,8 +872,8 @@ if ($logDestination !== null) {
                 </div>
                 <?php } ?>
                 <div class="form-text mb-3">Sends conversions whose click came from a ChatGPT ad (it carries OpenAI's click id, oppref) as <code>order_created</code> events. Each is sent once: OpenAI keeps the first event it gets for a conversion and takes no refund or change afterwards. Conversions older than 7 days are not taken. <?php echo p202_setup_e(p202_destination_openai_privacy_sentence($privacy)); ?></div>
-                <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-openai"<?php echo array_intersect_key($oaiErrors, array_flip(['settings.event_type', 'settings.custom_event_name', 'settings.scope', 'settings.ppc_account_id'])) !== [] ? ' open' : ''; ?>>
-                    <summary>Advanced <span class="p202-disclosure__hint">event type, which conversions, hashed user data</span></summary>
+                <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-openai"<?php echo array_intersect_key($oaiErrors, array_flip(['settings.event_type', 'settings.custom_event_name', 'settings.scope', 'settings.ppc_account_id', 'settings.ip_address'])) !== [] ? ' open' : ''; ?>>
+                    <summary>Advanced <span class="p202-disclosure__hint">event type, which conversions, hashed user data, IP address</span></summary>
                     <div class="p202-disclosure__body">
                         <div class="mb-3">
                             <label class="form-label" for="oai_event_type">Event type</label>
@@ -849,6 +907,14 @@ if ($logDestination !== null) {
                             <input class="form-check-input" type="checkbox" id="oai_send_user_data" name="oai_send_user_data" value="1"<?php echo $postedAction === 'create_openai_ads' && $value('oai_send_user_data') === '1' ? ' checked' : ''; ?>>
                             <label class="form-check-label" for="oai_send_user_data">Send hashed email and phone, and the visitor's IP address</label>
                         </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="oai_ip_address">Visitor's IP address</label>
+                            <select class="form-select<?php echo p202_setup_invalid($oaiErrors, 'settings.ip_address'); ?>" id="oai_ip_address" name="oai_ip_address">
+                                <?php echo p202_setup_options(p202_destination_ip_choices(), $postedAction === 'create_openai_ads' ? $value('oai_ip_address', 'full') : 'full'); ?>
+                            </select>
+                            <?php echo p202_setup_feedback($oaiErrors, 'settings.ip_address'); ?>
+                            <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server.</div>
+                        </div>
                     </div>
                 </details>
                 <div class="p202-form-actions">
@@ -856,6 +922,14 @@ if ($logDestination !== null) {
                 </div>
             </div>
         </form>
+
+        <?php foreach ($capiTypes as $capiType) {
+            echo p202_destination_capi_form($capiType, $formErrors('create_' . $capiType), $postedAction === 'create_' . $capiType ? $posted : null, $self, (string) ($_SESSION['token'] ?? ''), $privacy);
+        } ?>
+
+        <?php echo p202_destination_payload_panel($payloadReport, $postedAction === 'payload_check' ? $value('payload') : '', $formErrors('payload_check'), $self, (string) ($_SESSION['token'] ?? '')); ?>
+
+        <?php echo p202_destination_hash_panel($hashResult, $postedAction === 'hash_match' ? $posted : null, $formErrors('hash_match'), $self, (string) ($_SESSION['token'] ?? '')); ?>
     </div>
 </div>
 

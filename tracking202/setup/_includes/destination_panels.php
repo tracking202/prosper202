@@ -2,12 +2,18 @@
 
 declare(strict_types=1);
 
+use Prosper202\Destinations\Capi\PayloadCheck;
+use Prosper202\Destinations\ConversionsApiDestination;
 use Prosper202\Destinations\DestinationForm;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
+use Prosper202\Destinations\LinkedInCapiDestination;
+use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\TikTokEventsDestination;
+use Prosper202\Destinations\VisitorIp;
 
 /**
  * Setup › Destinations' per-destination panels: what its conversions came to,
@@ -61,8 +67,241 @@ function p202_destination_openai_privacy_sentence(string $setting): string
 {
     return $setting === 'all'
         ? 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor, so nothing is sent.'
-        : 'A visitor who may be in the EEA or UK is never sent: OpenAI has no field that states their consent'
+        : 'A visitor who may be in the EEA, the UK or Switzerland is never sent: OpenAI has no field that states their consent'
             . ' to measurement.';
+}
+
+/** What the privacy setting does to Meta, TikTok and LinkedIn, which take no consent signal. */
+function p202_destination_capi_privacy_sentence(string $setting): string
+{
+    return $setting === 'all'
+        ? 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor, so nothing is sent.'
+        : 'A visitor who refused consent, or who may be in the EEA, the UK or Switzerland, is never sent: these platforms have no field that states consent.';
+}
+
+/** The ip_address setting's choices, in words. @return array<string, string> */
+function p202_destination_ip_choices(): array
+{
+    return [
+        VisitorIp::FULL => 'Sent as recorded',
+        VisitorIp::TRUNCATED => 'Network only (IPv4 /24, IPv6 /48)',
+        VisitorIp::NONE => 'Not sent',
+    ];
+}
+
+/**
+ * What each conversions API type's forms show: the id that names where its
+ * events go, where the token is found, and its choices.
+ *
+ * @return array{title: string, sub: string, name: string, id: array{0: string, 1: string, 2: string}, token: string, selects: array<string, array{0: string, 1: array<string, string>, 2: string}>, test_code: bool}
+ */
+function p202_destination_capi_spec(string $type): array
+{
+    $same = static fn (array $values): array => array_combine($values, $values);
+
+    return match ($type) {
+        MetaCapiDestination::TYPE => [
+            'title' => 'Add Meta', 'sub' => 'Conversions API', 'name' => 'Meta pixel',
+            'id' => ['pixel_id', 'Pixel ID', 'Events Manager › Data sources › your pixel: the number under its name.'],
+            'token' => 'Events Manager › your pixel › Settings › Conversions API › Generate access token.',
+            'selects' => [
+                'event_name' => ['Event name', $same(MetaCapiDestination::EVENT_NAMES), 'The standard event the conversion goes as; Purchase matches a Meta Pixel purchase image of the same sale.'],
+                'action_source' => ['Action source', $same(['website', ...array_values(array_diff(PayloadCheck::META_ACTION, ['website']))]),
+                    'A website event needs the visitor\'s browser and the page, which only a conversion a pixel in their browser reported has, with hashed user data on. Pick system_generated when conversions arrive by postback or API.'],
+            ],
+            'test_code' => true,
+        ],
+        TikTokEventsDestination::TYPE => [
+            'title' => 'Add TikTok', 'sub' => 'Events API', 'name' => 'TikTok pixel',
+            'id' => ['event_source_id', 'Pixel code', 'TikTok Events Manager › your web pixel: its code. For offline or CRM events, the event set id, with the event source under Advanced.'],
+            'token' => 'TikTok Events Manager › your pixel or event set › Settings › Generate access token.',
+            'selects' => [
+                'event_name' => ['Event name', $same(['Purchase', ...array_values(array_diff(PayloadCheck::TIKTOK_STANDARD, ['Purchase']))]), 'The standard event the conversion goes as.'],
+                'event_source' => ['Event source', $same(TikTokEventsDestination::EVENT_SOURCES), 'web sends to a pixel; offline and crm to an event set made for them.'],
+            ],
+            'test_code' => true,
+        ],
+        default => [
+            'title' => 'Add LinkedIn', 'sub' => 'Conversions API', 'name' => 'LinkedIn conversion',
+            'id' => ['conversion_rule_id', 'Conversion ID', 'Campaign Manager › Conversions › your conversion (method Conversions API): its id, digits.'],
+            'token' => 'An OAuth token of your LinkedIn app with the rw_conversions scope.',
+            'selects' => [],
+            'test_code' => false,
+        ],
+    };
+}
+
+/**
+ * The add form of one conversions API destination: name, id, access token
+ * and hashed user data shown; event, test code and IP address under Advanced.
+ *
+ * @param array<string, mixed> $errors the form's own
+ * @param array<string, mixed>|null $posted the form as it was refused, to show again
+ */
+function p202_destination_capi_form(string $type, array $errors, ?array $posted, string $self, string $token, string $privacy): string
+{
+    $spec = p202_destination_capi_spec($type);
+    $action = 'create_' . $type;
+    $prefix = 'capi_' . $type . '_';
+    $value = static fn (string $key, string $default = ''): string => $posted !== null && is_string($posted[$key] ?? null) ? $posted[$key] : $default;
+    [$idKey, $idLabel, $idHelp] = $spec['id'];
+    $input = static function (string $name, string $key, string $label, string $type, string $shown, string $help, string $placeholder = '') use ($prefix, $errors): string {
+        return '<div class="mb-3"><label class="form-label" for="' . $prefix . $name . '">' . p202_setup_e($label) . '</label>'
+            . '<input type="' . $type . '" class="form-control' . p202_setup_invalid($errors, $key) . '" id="' . $prefix . $name . '" name="' . $name . '" value="' . p202_setup_e($shown) . '" placeholder="' . p202_setup_e($placeholder) . '">'
+            . p202_setup_feedback($errors, $key)
+            . ($help !== '' ? '<div class="form-text">' . p202_setup_e($help) . '</div>' : '') . '</div>';
+    };
+    $select = static function (string $name, string $key, string $label, array $choices, string $selected, string $help) use ($prefix, $errors): string {
+        return '<div class="mb-3"><label class="form-label" for="' . $prefix . $name . '">' . p202_setup_e($label) . '</label>'
+            . '<select class="form-select' . p202_setup_invalid($errors, $key) . '" id="' . $prefix . $name . '" name="' . $name . '">' . p202_setup_options($choices, $selected) . '</select>'
+            . p202_setup_feedback($errors, $key)
+            . ($help !== '' ? '<div class="form-text">' . p202_setup_e($help) . '</div>' : '') . '</div>';
+    };
+    $advancedKeys = ['settings.ip_address', 'settings.test_event_code', ...array_map(static fn (string $k): string => 'settings.' . $k, array_keys($spec['selects']))];
+    ob_start(); ?>
+        <form class="p202-panel mt-4" id="add-<?php echo p202_setup_e($type); ?>" method="post" action="<?php echo p202_setup_e($self); ?>#add-<?php echo p202_setup_e($type); ?>" autocomplete="off">
+            <?php echo p202_setup_token_field($token); ?>
+            <input type="hidden" name="action" value="<?php echo p202_setup_e($action); ?>">
+            <div class="p202-panel__head">
+                <h2 class="p202-panel__title"><?php echo p202_setup_e($spec['title']); ?></h2>
+                <span class="p202-panel__sub"><?php echo p202_setup_e($spec['sub']); ?></span>
+            </div>
+            <div class="p202-panel__body">
+                <?php echo $input('name', 'name', 'Name', 'text', $value('name'), '', $spec['name']);
+                echo $input($idKey, 'settings.' . $idKey, $idLabel, 'text', $value($idKey), $idHelp);
+                echo $input('access_token', 'credentials.access_token', 'Access token', 'password', '', $spec['token'] . ' Stored encrypted, never shown again.'); ?>
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="<?php echo $prefix; ?>send_user_data" name="send_user_data" value="1"<?php echo $value('send_user_data') === '1' ? ' checked' : ''; ?>>
+                    <label class="form-check-label" for="<?php echo $prefix; ?>send_user_data">Send hashed email and phone, the visitor's IP address<?php echo $type === LinkedInCapiDestination::TYPE ? '' : ' and browser'; ?></label>
+                </div>
+                <div class="form-text mb-3">Each event is checked before it goes; one the platform would reject fails unsent, with the reason in its log. <?php echo p202_setup_e(p202_destination_capi_privacy_sentence($privacy)); ?></div>
+                <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-<?php echo p202_setup_e($type); ?>"<?php echo array_intersect_key($errors, array_flip($advancedKeys)) !== [] ? ' open' : ''; ?>>
+                    <summary>Advanced <span class="p202-disclosure__hint"><?php echo $spec['test_code'] ? 'event, test event code, ' : ''; ?>how much of the IP address goes</span></summary>
+                    <div class="p202-disclosure__body">
+                        <?php foreach ($spec['selects'] as $key => [$label, $choices, $help]) {
+                            echo $select($key, 'settings.' . $key, $label, $choices, $value($key, (string) array_key_first($choices)), $help);
+                        }
+                        if ($spec['test_code']) {
+                            echo $input('test_event_code', 'settings.test_event_code', 'Test event code', 'text', $value('test_event_code'), 'From the test events tool. While it is set, the test fire and every event go as test events, kept out of your reports; clear it to send real ones.');
+                        }
+                        echo $select('ip_address', 'settings.ip_address', 'Visitor\'s IP address', p202_destination_ip_choices(), $value('ip_address', VisitorIp::FULL), 'Sent only with hashed user data on. Network only cuts it before it leaves this server.'); ?>
+                    </div>
+                </details>
+                <div class="p202-form-actions">
+                    <button type="submit" class="btn btn-primary">Add destination</button>
+                </div>
+            </div>
+        </form>
+    <?php return (string) ob_get_clean();
+}
+
+/**
+ * Check a payload: a conversions API request body someone sends themselves,
+ * read by PayloadCheck. Reads only; nothing is stored or sent.
+ *
+ * @param array<string, mixed>|null $report PayloadCheck::report()'s answer
+ * @param array<string, mixed> $errors
+ */
+function p202_destination_payload_panel(?array $report, string $payload, array $errors, string $self, string $token): string
+{
+    $kind = ['rejected' => 'bad', 'warnings' => 'warn', 'ok' => 'ok'];
+    ob_start(); ?>
+        <form class="p202-panel mt-4" id="check-payload" method="post" action="<?php echo p202_setup_e($self); ?>#check-payload" autocomplete="off">
+            <?php echo p202_setup_token_field($token); ?>
+            <input type="hidden" name="action" value="payload_check">
+            <div class="p202-panel__head">
+                <h2 class="p202-panel__title">Check a payload</h2>
+                <span class="p202-panel__sub">Meta, TikTok, Google, LinkedIn</span>
+            </div>
+            <div class="p202-panel__body">
+                <div class="mb-3">
+                    <label class="form-label" for="payload_check_payload">Request body</label>
+                    <textarea class="form-control font-monospace<?php echo p202_setup_invalid($errors, 'payload'); ?>" id="payload_check_payload" name="payload" rows="6" placeholder="{&quot;data&quot;: [{&quot;event_name&quot;: &quot;Purchase&quot;, …}]}"><?php echo p202_setup_e($payload); ?></textarea>
+                    <?php echo p202_setup_feedback($errors, 'payload'); ?>
+                    <div class="form-text">The body you send a conversions API yourself, or the curl command. It is read here and kept nowhere; nothing goes to the platform.</div>
+                </div>
+                <?php if ($report !== null) {
+                    echo p202_flash($kind[$report['verdict']] ?? 'info', (string) $report['message']); ?>
+                <?php if ($report['findings'] !== []) { ?>
+                <ul class="mb-3">
+                    <?php foreach ($report['findings'] as $finding) { ?>
+                    <li><strong><?php echo $finding['severity'] === 'bad' ? 'Rejected' : 'Warning'; ?></strong> <code><?php echo p202_setup_e($finding['where']); ?></code> <?php echo p202_setup_e($finding['message']); ?></li>
+                    <?php } ?>
+                </ul>
+                <?php } ?>
+                <?php } ?>
+                <div class="p202-form-actions">
+                    <button type="submit" class="btn btn-secondary">Check</button>
+                </div>
+            </div>
+        </form>
+    <?php return (string) ob_get_clean();
+}
+
+/**
+ * Which clean-up gives this hash: HashMatch on an email or phone number.
+ * Reads only; nothing is stored or sent.
+ *
+ * @param array<string, mixed>|null $match HashMatch::match()'s answer
+ * @param array<string, mixed>|null $posted
+ * @param array<string, mixed> $errors
+ */
+function p202_destination_hash_panel(?array $match, ?array $posted, array $errors, string $self, string $token): string
+{
+    $value = static fn (string $key): string => $posted !== null && is_string($posted[$key] ?? null) ? $posted[$key] : '';
+    ob_start(); ?>
+        <form class="p202-panel mt-4" id="hash-match" method="post" action="<?php echo p202_setup_e($self); ?>#hash-match" autocomplete="off">
+            <?php echo p202_setup_token_field($token); ?>
+            <input type="hidden" name="action" value="hash_match">
+            <div class="p202-panel__head">
+                <h2 class="p202-panel__title">Which clean-up gives this hash</h2>
+            </div>
+            <div class="p202-panel__body">
+                <div class="mb-3">
+                    <label class="form-label" for="hash_match_value">Email or phone number</label>
+                    <input type="text" class="form-control<?php echo p202_setup_invalid($errors, 'value'); ?>" id="hash_match_value" name="value" value="<?php echo p202_setup_e($value('value')); ?>">
+                    <?php echo p202_setup_feedback($errors, 'value'); ?>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="hash_match_hash">SHA-256 hash</label>
+                    <input type="text" class="form-control font-monospace<?php echo p202_setup_invalid($errors, 'hash'); ?>" id="hash_match_hash" name="hash" value="<?php echo p202_setup_e($value('hash')); ?>">
+                    <?php echo p202_setup_feedback($errors, 'hash'); ?>
+                    <div class="form-text">Leave it empty to list each platform's version and its hash.</div>
+                </div>
+                <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-hash-match"<?php echo isset($errors['calling_code']) ? ' open' : ''; ?>>
+                    <summary>Advanced <span class="p202-disclosure__hint">calling code for a phone number written without one</span></summary>
+                    <div class="p202-disclosure__body">
+                        <div class="mb-3">
+                            <label class="form-label" for="hash_match_calling_code">Calling code</label>
+                            <input type="text" class="form-control<?php echo p202_setup_invalid($errors, 'calling_code'); ?>" id="hash_match_calling_code" name="calling_code" value="<?php echo p202_setup_e($value('calling_code')); ?>" placeholder="1">
+                            <?php echo p202_setup_feedback($errors, 'calling_code'); ?>
+                        </div>
+                    </div>
+                </details>
+                <?php if ($match !== null) {
+                    if ($match['message'] !== '') {
+                        echo p202_flash(['match' => 'ok', 'no_cleanup' => 'warn', 'no_match' => 'bad', 'not_a_hash' => 'bad', 'unreadable' => 'bad'][$match['verdict']] ?? 'info', (string) $match['message']);
+                    }
+                    if ($match['candidates'] !== []) { ?>
+                <div class="p202-table-wrap mb-3">
+                    <table class="table p202-table">
+                        <thead><tr><th>Used by</th><th>Cleaned up</th><th>SHA-256</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($match['candidates'] as $row) { ?>
+                            <tr><td><?php echo p202_setup_e($row['used_by']) . ($row['match'] ? ' (yours)' : ''); ?></td><td><code><?php echo p202_setup_e($row['value']); ?></code></td><td><code><?php echo p202_setup_e($row['sha256']); ?></code></td></tr>
+                            <?php } ?>
+                        </tbody>
+                    </table>
+                </div>
+                    <?php }
+                } ?>
+                <div class="form-text mb-3">Read here and kept nowhere; nothing goes to a platform.</div>
+                <div class="p202-form-actions">
+                    <button type="submit" class="btn btn-secondary">Compare</button>
+                </div>
+            </div>
+        </form>
+    <?php return (string) ob_get_clean();
 }
 
 /**
@@ -91,7 +330,7 @@ function p202_destination_privacy_note(string $setting, array $settings, string 
     if ($setting === 'all') {
         $text = 'Nothing is sent: your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor.';
     } elseif (!$takesConsent) {
-        $text = 'Visitors who may be in the EEA or UK are withheld: this platform has no field that states their'
+        $text = 'Visitors who may be in the EEA, the UK or Switzerland are withheld: this platform has no field that states their'
             . ' consent to measurement.';
     } elseif ($setting !== 'disabled' && p202_destination_consent_granted($settings)) {
         $text = 'Both consent signals are Granted, but visitors who may be in the EEA or UK are still withheld: your privacy setting ('
@@ -193,6 +432,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
     $id = (int) $d['destination_id'];
     $isAds = $d['type'] === GoogleAdsDestination::TYPE;
     $isOai = $d['type'] === OpenAiAdsDestination::TYPE;
+    $isCapi = in_array($d['type'], [MetaCapiDestination::TYPE, TikTokEventsDestination::TYPE, LinkedInCapiDestination::TYPE], true);
     $settings = (array) $d['settings'];
     $consent = (array) ($settings['consent'] ?? []);
     $text = static fn (string $key, string $stored): string => p202_setup_e($posted === null ? $stored : (is_string($posted[$key] ?? null) ? $posted[$key] : ''));
@@ -229,7 +469,8 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
     $shown = ['name', 'settings.measurement_id', 'settings.event_name', 'settings.client_id_source', 'settings.user_id_source', 'settings.params', 'credentials.api_secret',
         'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
         'credentials.oauth_client_id', 'credentials.oauth_client_secret', 'settings.campaign_ids', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
-        'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key'];
+        'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key',
+        'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'credentials.access_token'];
     $oaiTypes = array_keys(OpenAiAdsDestination::EVENT_TYPES);
     $keep = 'Leave blank to keep the stored one.';
     ob_start(); ?>
@@ -272,7 +513,28 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     </select>
                     <?php echo p202_setup_feedback($errors, 'settings.ppc_account_id'); ?>
                 </div>
-                <?php } elseif ($isAds) {
+                <?php } elseif ($isCapi) {
+                    $spec = p202_destination_capi_spec((string) $d['type']);
+                    [$idKey, $idLabel, $idHelp] = $spec['id'];
+                    echo $field($idKey, 'settings.' . $idKey, $idLabel, $text($idKey, $stored($idKey)), $idHelp);
+                    echo $field('access_token', 'credentials.access_token', 'Access token', '', $keep . ' Stored encrypted, never shown.', 'password');
+                    foreach ($spec['selects'] as $key => [$label, $choices, $help]) {
+                        $current = $stored($key) !== '' ? $stored($key) : (string) array_key_first($choices);
+                        // A stored value the form no longer lists is still offered, selected (CLAUDE.md #4).
+                        $choices[$current] ??= $current; ?>
+                <div class="mb-3">
+                    <label class="form-label" for="e<?php echo $id . '_' . $key; ?>"><?php echo p202_setup_e($label); ?></label>
+                    <select class="form-select<?php echo p202_setup_invalid($errors, 'settings.' . $key); ?>" id="e<?php echo $id . '_' . $key; ?>" name="<?php echo $key; ?>">
+                        <?php echo p202_setup_options($choices, $choice($key, $current)); ?>
+                    </select>
+                    <?php echo p202_setup_feedback($errors, 'settings.' . $key); ?>
+                    <div class="form-text"><?php echo p202_setup_e($help); ?></div>
+                </div>
+                    <?php }
+                    if ($spec['test_code']) {
+                        echo $field('test_event_code', 'settings.test_event_code', 'Test event code', $text('test_event_code', $stored('test_event_code')), 'While it is set, every event goes as a test event, kept out of your reports; clear it to send real ones.');
+                    }
+                } elseif ($isAds) {
                     echo $field('customer_id', 'settings.customer_id', 'Customer ID', $text('customer_id', $stored('customer_id')), 'The Google Ads account the conversions go to.', 'text', '123-456-7890');
                     echo $field('login_customer_id', 'settings.login_customer_id', 'Manager account ID (optional)', $text('login_customer_id', $stored('login_customer_id')), 'Only when your access to that account is through a manager account.');
                     echo $field('conversion_action', 'settings.conversion_action', 'Conversion action ID', $text('conversion_action', $stored('conversion_action')), 'Goals › Conversions › your action: the number after ctId= in its address.');
@@ -281,7 +543,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     echo $field('api_secret', 'credentials.api_secret', 'API secret', '', $keep . ' Stored encrypted, never shown.', 'password');
                     echo $field('event_name', 'settings.event_name', 'Event name', $text('event_name', $stored('event_name')));
                 } ?>
-                <?php if (!$isAds && !$isOai) { ?>
+                <?php if (!$isAds && !$isOai && !$isCapi) { ?>
                 <div class="row g-3 mb-3">
                     <div class="col-12 col-sm-6">
                         <label class="form-label" for="e<?php echo $id; ?>_client_id_source">GA client id</label>
@@ -299,6 +561,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     </div>
                 </div>
                 <?php } ?>
+                <?php if (!$isCapi) { ?>
                 <div class="mb-3">
                     <span class="form-label d-block"><?php echo $isAds ? 'Conversion action per campaign' : ($isOai ? 'Event type per campaign' : 'Event parameters'); ?></span>
                     <?php foreach ($rows as $n => [$first, $second]) { ?>
@@ -339,6 +602,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         ? 'A campaign listed here uploads to its own action; every other campaign uses the action above. Clear a row\'s action to remove it. Save to get more rows.'
                         : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
                 </div>
+                <?php } ?>
                 <div class="mb-3">
                     <span class="form-label d-block">Campaigns</span>
                     <div class="form-check mb-2">
@@ -355,9 +619,20 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                 </div>
                 <div class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_send_user_data" name="send_user_data" value="1"<?php echo $checked($posted === null ? !empty($settings['send_user_data']) : ($posted['send_user_data'] ?? '') === '1'); ?>>
-                    <label class="form-check-label" for="e<?php echo $id; ?>_send_user_data">Send hashed email and phone<?php echo $isOai ? ', and the visitor\'s IP address' : ''; ?></label>
+                    <label class="form-check-label" for="e<?php echo $id; ?>_send_user_data">Send hashed email and phone<?php echo $isOai ? ', and the visitor\'s IP address' : ($isCapi ? ', the visitor\'s IP address' . ($d['type'] === LinkedInCapiDestination::TYPE ? '' : ' and browser') : ''); ?></label>
                 </div>
-                <?php if (!$isOai) { ?>
+                <?php if ($isOai || $isCapi) {
+                    $ip = VisitorIp::setting($settings); ?>
+                <div class="mb-3">
+                    <label class="form-label" for="e<?php echo $id; ?>_ip_address">Visitor's IP address</label>
+                    <select class="form-select<?php echo p202_setup_invalid($errors, 'settings.ip_address'); ?>" id="e<?php echo $id; ?>_ip_address" name="ip_address">
+                        <?php echo p202_setup_options(p202_destination_ip_choices(), $choice('ip_address', $ip)); ?>
+                    </select>
+                    <?php echo p202_setup_feedback($errors, 'settings.ip_address'); ?>
+                    <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server.</div>
+                </div>
+                <?php } ?>
+                <?php if (!$isOai && !$isCapi) { ?>
                 <div class="row g-3 mb-2">
                     <?php foreach (['ad_user_data' => 'Ad User Data', 'ad_personalization' => 'Ad Personalization'] as $key => $label) { ?>
                     <div class="col-12 col-sm-6">
@@ -370,7 +645,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     <?php } ?>
                 </div>
                 <?php } ?>
-                <div class="form-text mb-3"><?php echo p202_setup_e($isOai ? p202_destination_openai_privacy_sentence('') : $privacy); ?> Change it in <?php echo p202_destination_privacy_link($base); ?>.</div>
+                <div class="form-text mb-3"><?php echo p202_setup_e($isOai ? p202_destination_openai_privacy_sentence('') : ($isCapi ? p202_destination_capi_privacy_sentence('') : $privacy)); ?> Change it in <?php echo p202_destination_privacy_link($base); ?>.</div>
                 <?php if ($isAds) {
                     echo $field('developer_token', 'credentials.developer_token', 'Developer token', '', $keep, 'password');
                     echo $field('oauth_client_id', 'credentials.oauth_client_id', 'OAuth client ID', '', $keep . ' A different client needs Connect Google Ads again.');

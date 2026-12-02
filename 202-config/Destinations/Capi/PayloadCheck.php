@@ -77,6 +77,30 @@ final class PayloadCheck
     }
 
     /**
+     * check() with its verdict, as the API and Setup › Destinations show it:
+     * rejected, warnings, ok, or unreadable (not a payload this reads).
+     *
+     * @return array{verdict: string, message: string, kind: string|null, platform: string|null, bad: int, warn: int, findings: list<array{severity: string, where: string, message: string}>}
+     */
+    public static function report(string $text, float $nowMs): array
+    {
+        $check = self::check($text, $nowMs);
+        if (isset($check['error'])) {
+            return ['verdict' => 'unreadable', 'message' => $check['error'], 'kind' => null, 'platform' => null, 'bad' => 0, 'warn' => 0, 'findings' => []];
+        }
+
+        return [
+            'verdict' => $check['bad'] > 0 ? 'rejected' : ($check['warn'] > 0 ? 'warnings' : 'ok'),
+            'message' => $check['bad'] > 0 ? $check['platform'] . ' would reject this payload.' : ($check['warn'] > 0 ? $check['platform'] . ' would accept this payload; the warnings may cost matches.' : 'Nothing found that ' . $check['platform'] . ' would reject.'),
+            'kind' => $check['kind'],
+            'platform' => $check['platform'],
+            'bad' => $check['bad'],
+            'warn' => $check['warn'],
+            'findings' => $check['findings'],
+        ];
+    }
+
+    /**
      * The JSON in $text: a curl command or a "POST url" line before it is
      * skipped, and trailing commas are taken out on a second try (loose).
      *

@@ -6,12 +6,14 @@ gateway that keeps the raw data where it is: the platform receives the
 conversion, its value and its ids, and at most a SHA-256 hash of the
 customer's email or phone, never the address or number itself.
 
-Three destinations exist: **Google Analytics 4**, through its Measurement
+Six destinations exist: **Google Analytics 4**, through its Measurement
 Protocol; **Google Ads**, as click conversions uploaded through the
 Google Ads API with your own developer token and OAuth client (gclid, wbraid
-or gbraid, and optionally enhanced conversions for leads); and **ChatGPT
+or gbraid, and optionally enhanced conversions for leads); **ChatGPT
 Ads**, through OpenAI's Conversions API with a pixel id and a Conversions
-API key.
+API key; and **Meta**, **TikTok** and **LinkedIn**, through their
+conversions APIs with an access token
+([below](#meta-tiktok-and-linkedin)).
 
 Set them up on **Setup › Destinations**, with `p202 destination`, or through
 `/api/v3/destinations`.
@@ -102,10 +104,11 @@ once.
   it cannot place counts as possibly European. Setup › Destinations says
   which setting is in force beside the consent fields, and warns under a
   destination that states both signals granted while the setting still
-  holds those visitors back. ChatGPT Ads has no field that states a
-  visitor's consent to measurement (its per-event `opt_out` is about
-  personalisation only), so a visitor who may be in Europe is never
-  sent to it, whatever the setting.
+  holds those visitors back. ChatGPT Ads, Meta, TikTok and LinkedIn have
+  no field that states a visitor's consent to measurement (ChatGPT Ads'
+  per-event `opt_out` is about personalisation only), so a visitor who may
+  be in the EEA, the UK or Switzerland is never sent to them, whatever the
+  setting.
 - **Your privacy setting** (Personal settings, the same setting that masks
   addresses and drops cookies) applies on top: `all` sends no visitor; `eu`
   (the default for new accounts) sends only visitors placed outside Europe
@@ -125,9 +128,18 @@ once.
   (its `__obref` cookie, [kept with the click](chatgpt-ads.md#4-put-openais-pixel-on-your-landing-page))
   goes as `user.obref`, unchanged. The raw
   values are never written to the queue, the log or an error.
+- **How much of the IP address goes** is each destination's own *IP
+  address* setting (`ip_address`): `full` (the default) sends it as the
+  click stored it, `truncated` sends only its network (an IPv4 address's
+  /24, an IPv6 one's /48), `none` sends no address. It applies wherever an
+  address is sent: ChatGPT Ads, Meta, TikTok and LinkedIn, and only on the
+  terms above. GA4 and Google Ads are sent no IP address at all; what
+  Google learns of an address comes from its own tag in the visitor's
+  browser, not from Prosper202.
 - **A visitor who refused consent is sent to no ad platform.** When a
   visitor refuses (`p202_consent` with any value but `1`), none of their
-  conversions goes to GA4, Google Ads or ChatGPT Ads, as a destination or in
+  conversions goes to GA4, Google Ads, ChatGPT Ads, Meta, TikTok or
+  LinkedIn, as a destination or in
   an [offline conversion file](offline-conversions.md) (the download, the
   API, `p202 conversion offline-export` and the fetch URL a platform pulls):
   not the event, not the click's ids (`gclid`, `msclkid`, `oppref` and the
@@ -487,6 +499,70 @@ API that is `{"real": true, "confirm_counted": true}`: `real` alone is refused,
 because the event is counted. After a
 test, confirm the first real conversions in Ads Manager › Conversions.
 
+## Meta, TikTok and LinkedIn
+
+Each new conversion goes to **Meta's Conversions API**, **TikTok's Events
+API** or **LinkedIn's Conversions API**, one event a request, with an
+access token you paste once (stored encrypted, like every credential, and
+never shown again). Add one on Setup › Destinations (*Add Meta*, *Add
+TikTok*, *Add LinkedIn*; the event, the test event code and the *IP
+address* setting are under Advanced), with `p202 destination create`, or
+with `POST /destinations`:
+
+| | What you give | Where it is |
+| --- | --- | --- |
+| Meta | the pixel id and an access token | Events Manager › your pixel › Settings › Conversions API › *Generate access token* |
+| TikTok | the pixel code (or, with event source `offline` or `crm`, the event set id) and an access token | TikTok Events Manager › your pixel or event set › Settings |
+| LinkedIn | the conversion rule id and an access token | Campaign Manager › Conversions (the conversion's id); an OAuth token of your LinkedIn app with the `rw_conversions` scope |
+
+**Every event is checked before it goes.** The same checker that
+*Check a payload* on Setup › Destinations (and `p202 destination
+check-payload`, `POST /destinations/payload-check`) offers for payloads you
+send yourself reads each event Prosper202 builds: one the platform would
+reject (a time in the future, a currency it does not know, no customer
+field at all) fails unsent, and its log row names the field and why. A test
+fire shows the warnings too (no country, an id the platform cannot
+deduplicate on). *Which clean-up gives this hash* (`p202 destination
+hash-match`, `POST /destinations/hash-match`) answers which platform's
+clean-up of an email or phone number gives a SHA-256 hash someone sent.
+Neither stores anything or sends anything to a platform.
+
+**What goes**: the event name (Meta and TikTok: `Purchase` unless you pick
+another standard event), the time, the value and currency, and the
+conversion's event id, the one a Meta Pixel purchase image of the same sale
+carries, so the platform counts a sale both report once. The click's
+`fbclid` goes to Meta as `fbc`, its `ttclid` to TikTok. With *send hashed
+email and phone* on, and on the terms of [Privacy and personal
+data](#privacy-and-personal-data), the hashed email and phone (each
+platform's own clean-up), a hashed pseudonym of the LTV customer (never
+their own reference), and the IP address as the destination's *IP address*
+setting says. Meta and TikTok are sent the visitor's browser (user agent)
+only from a conversion the visitor's own browser reported (a conversion
+pixel); a postback's or an API call's is a server's and is never sent as
+the visitor's. LinkedIn takes no user agent.
+
+**A visitor who refused consent, or who may be in the EEA, the UK or
+Switzerland, is never sent to them**: none of the three takes a consent
+signal, so there is nothing to state on their behalf.
+
+- **Meta** *action source* is `website` by default. A website event needs
+  the visitor's browser and the page, so a conversion reported by postback
+  or API fails with a reason that names the setting: choose
+  `system_generated` for a destination that sends those. Website events
+  may be 7 days old, others 62; older ones fail unsent.
+- **TikTok**: its request's shape is taken from TikTok's Events API 2.0 as
+  the payload checker reads it. TikTok publishes no age limit for those
+  events, so none is refused for its age and a backfill offers 7 days.
+  TikTok answers 200 for a refused event too; its code says so, and the log
+  row shows it.
+- **LinkedIn** conversions older than 90 days fail unsent.
+
+**Test fire.** Meta and TikTok keep test events out of your reports only
+with a *test event code* from their test events tool: with one set, the
+test fire (and, while it stays set, every event) goes as a test event;
+without one, the test fire is built and checked and not sent, and its log
+row says so. LinkedIn has no test mode: its test fire is never sent.
+
 ## CLI
 
 ```bash
@@ -517,6 +593,16 @@ p202 destination create --type openai_ads --name "ChatGPT Ads" --pixel-id px_482
 p202 destination update 3 --scope all          # every conversion, for view-through
 p202 destination update 3 --campaign-event-type 12=trial_started
 p202 destination test 3
+
+# Meta, TikTok, LinkedIn: token.txt holds the platform's access token
+p202 destination create --type meta_capi --name Meta --pixel-id 123456789012 \
+    --access-token-file token.txt --send-user-data --ip-address truncated
+p202 destination create --type tiktok_events --name TikTok --event-source-id C4ABCDEF123 \
+    --access-token-file token.txt
+p202 destination create --type linkedin_capi --name LinkedIn --conversion-rule-id 1234567 \
+    --access-token-file token.txt --ip-address none
+p202 destination check-payload --file body.json     # what a platform would refuse; sends nothing
+printf %s "$EMAIL" | p202 destination hash-match --value-file - --hash 5e88…
 ```
 
 ## API
@@ -533,11 +619,14 @@ p202 destination test 3
 | `POST` | `/destinations/{id}/deliveries/resend` | Send again: `delivery_id` (one) or `status` (`failed` or `withheld`, the last 90 days'); answers `queued` and `more` |
 | `POST` | `/destinations/{id}/backfill` | Queue the last `days` of conversions it has no delivery for; answers `queued` and `more` |
 | `GET` | `/destinations/{id}/deliveries` | The delivery log (`status`, `kind`, `conv_id`, `time_from`, `time_to`, `limit`, `offset`) |
+| `POST` | `/destinations/payload-check` | Check a conversions API payload: `payload` (text, or the JSON itself); answers `verdict` (`ok`, `warnings`, `rejected`, `unreadable`), `platform` and `findings`. Reads only |
+| `POST` | `/destinations/hash-match` | `value` (an email or phone), `hash` (optional), `calling_code` (optional); answers `verdict` and each platform's clean-up with its hash. Reads only |
 
 Scopes `destinations:read` and `destinations:write`. Every route needs the
 Setup permission (`access_to_setup_section`); the delivery log, which
 carries conversion values, needs campaign data (`access_to_campaign_data`)
-too. Unknown keys in `settings` and `credentials` are refused.
+too. Unknown keys in `settings` and `credentials` are refused. The payload
+check and the hash match ask the read scope, and the Setup permission.
 
 ```json
 POST /api/v3/destinations
@@ -568,6 +657,21 @@ POST /api/v3/destinations
   "credentials": {"conversions_api_key": "…"}
 }
 ```
+
+```json
+POST /api/v3/destinations
+{
+  "type": "meta_capi",
+  "name": "Meta",
+  "settings": {"pixel_id": "123456789012", "action_source": "system_generated", "send_user_data": true, "ip_address": "truncated"},
+  "credentials": {"access_token": "…"}
+}
+```
+
+`tiktok_events` takes `event_source_id`, `event_name`, `event_source`
+(`web`, `offline`, `crm`) and `test_event_code`; `linkedin_capi` takes
+`conversion_rule_id`. Every type takes `ip_address` (`full`, `truncated`,
+`none`); `full` is the default and is not stored.
 
 A read shows `status`: `ready`, `needs_authorisation` (a Google Ads
 destination not connected yet), `needs_account` (connected, with no

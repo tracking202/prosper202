@@ -25,7 +25,9 @@ var (
 	destinationIDPattern    = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
 	destinationParamFields  = []string{"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "keyword", "c1", "c2", "c3", "c4", "campaign_id", "click_id"}
 	destinationConsent      = newEnum([]string{"granted", "denied", "unset"}, enumHint("What you state for Google's consent signal; unset stops sending it."))
-	destinationTypes        = newEnum([]string{"ga4", "google_ads", "openai_ads"})
+	destinationTypes        = newEnum([]string{"ga4", "google_ads", "openai_ads", "meta_capi", "tiktok_events", "linkedin_capi"})
+	destinationIPAddress    = newEnum([]string{"full", "truncated", "none"}, enumHint("full: as the click stored it (the default); truncated: cut to its network, an IPv4 /24 or IPv6 /48; none: never sent."))
+	tiktokEventSources      = newEnum([]string{"web", "offline", "crm"})
 	openAiEventTypes        = []string{"order_created", "checkout_started", "items_added", "contents_viewed", "lead_created", "registration_completed", "appointment_scheduled", "page_viewed", "subscription_created", "trial_started", "custom"}
 	openAiScopes            = newEnum([]string{"oppref", "source", "all"}, enumHint("oppref: only conversions from ChatGPT ad clicks (the default); source: every conversion of --ppc-account-id; all: every conversion."))
 	googleAdsCredentialKeys = []string{"developer_token", "oauth_client_id", "oauth_client_secret"}
@@ -35,13 +37,15 @@ const destinationListHint = "`p202 destination list` shows your destinations and
 
 var destinationCmd = &cobra.Command{
 	Use:   "destination",
-	Short: "Send conversions to ad platforms (GA4, Google Ads, ChatGPT Ads) from your server: add, test, delivery log",
+	Short: "Send conversions to ad platforms (GA4, Google Ads, ChatGPT Ads, Meta, TikTok, LinkedIn) from your server: add, test, delivery log",
 	Long: "Each new conversion is queued for every enabled destination with the conversion itself and\n" +
 		"sent by the minutely cron job from this server, retried with backoff. Raw personal data never\n" +
 		"leaves it: with --send-user-data, only SHA-256 hashes of the customer's normalised email and phone.\n\n" +
 		"  p202 destination create --name \"Store GA4\" --measurement-id G-ABC123 --api-secret-file secret.txt\n" +
 		"  p202 destination create --type google_ads --name Search --credentials-file google-ads.json\n" +
 		"  p202 destination create --type openai_ads --name \"ChatGPT Ads\" --pixel-id px_4821 --conversions-api-key-file key.txt\n" +
+		"  p202 destination create --type meta_capi --name Meta --pixel-id 123456789012 --access-token-file token.txt --send-user-data\n" +
+		"  p202 destination check-payload body.json   # what Meta, TikTok, Google or LinkedIn would refuse in a payload you send\n" +
 		"  p202 destination connect 2   # open the link it prints, signed in to Prosper202\n" +
 		"  p202 destination pick 2 --account \"Online Store\" --action Purchase   # from your Google Ads account\n" +
 		"  p202 destination test 1\n" +
@@ -74,6 +78,16 @@ func readAPISecret(file string) (string, error) {
 func readConversionsAPIKey(file string) (string, error) {
 	return readSecretFile(file, "conversions-api-key-file", "Conversions API key",
 		"Create a key in ChatGPT Ads Manager › Conversions › Conversions API keys.")
+}
+
+// readAccessToken reads a Meta, TikTok or LinkedIn access token from --access-token-file ("-" is piped stdin).
+func readAccessToken(file, platform string) (string, error) {
+	where := map[string]string{
+		"meta_capi":     "Create one in Meta Events Manager › your pixel › Settings › Conversions API › Generate access token.",
+		"tiktok_events": "Create one in TikTok Events Manager › your pixel or event set › Settings › Generate access token.",
+		"linkedin_capi": "Use an OAuth access token of your LinkedIn app with the rw_conversions scope.",
+	}[platform]
+	return readSecretFile(file, "access-token-file", "access token", where)
 }
 
 // readSecretFile reads one secret from a file ("-" is piped stdin), trimmed.
@@ -140,9 +154,19 @@ func readGoogleAdsCredentials(file string) (map[string]interface{}, error) {
 // settingKeys and its credentials). A flag of the other type is refused,
 // never dropped: an agent would read a dropped flag as applied.
 var destinationTypeFlags = map[string][]string{
-	"ga4":        {"measurement-id", "api-secret-file", "event-name", "client-id-source", "user-id-source", "param", "ad-user-data", "ad-personalization"},
-	"google_ads": {"credentials-file", "customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action", "ad-user-data", "ad-personalization"},
-	"openai_ads": {"pixel-id", "conversions-api-key-file", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id"},
+	"ga4":           {"measurement-id", "api-secret-file", "event-name", "client-id-source", "user-id-source", "param", "ad-user-data", "ad-personalization"},
+	"google_ads":    {"credentials-file", "customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action", "ad-user-data", "ad-personalization"},
+	"openai_ads":    {"pixel-id", "conversions-api-key-file", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id"},
+	"meta_capi":     {"pixel-id", "access-token-file", "event-name", "action-source", "test-event-code"},
+	"tiktok_events": {"event-source-id", "access-token-file", "event-name", "event-source", "test-event-code"},
+	"linkedin_capi": {"conversion-rule-id", "access-token-file"},
+}
+
+// accessTokenTypes are the destination types whose credential is one access token.
+var accessTokenTypes = map[string]struct{ platform, required, idFlag, where string }{
+	"meta_capi":     {"Meta", "--pixel-id", "pixel-id", "The pixel id and the access token are in Meta Events Manager › your pixel › Settings."},
+	"tiktok_events": {"TikTok", "--event-source-id", "event-source-id", "The pixel code (or event set id, with --event-source offline or crm) and the access token are in TikTok Events Manager."},
+	"linkedin_capi": {"LinkedIn", "--conversion-rule-id", "conversion-rule-id", "The conversion rule id is the conversion's id in Campaign Manager › Conversions; the token is an OAuth token with rw_conversions."},
 }
 
 // destinationFlagsFor refuses a flag the destination's type does not read.
@@ -181,13 +205,15 @@ func destinationSettings(cmd *cobra.Command, base map[string]interface{}) (map[s
 	}
 	for flag, key := range map[string]string{"measurement-id": "measurement_id", "event-name": "event_name",
 		"customer-id": "customer_id", "login-customer-id": "login_customer_id", "conversion-action": "conversion_action",
-		"pixel-id": "pixel_id", "custom-event-name": "custom_event_name"} {
+		"pixel-id": "pixel_id", "custom-event-name": "custom_event_name", "test-event-code": "test_event_code",
+		"event-source-id": "event_source_id", "conversion-rule-id": "conversion_rule_id"} {
 		if cmd.Flags().Changed(flag) {
 			v, _ := cmd.Flags().GetString(flag)
 			s[key] = v
 		}
 	}
-	for flag, key := range map[string]string{"client-id-source": "client_id_source", "user-id-source": "user_id_source", "event-type": "event_type", "scope": "scope"} {
+	for flag, key := range map[string]string{"client-id-source": "client_id_source", "user-id-source": "user_id_source", "event-type": "event_type", "scope": "scope",
+		"action-source": "action_source", "event-source": "event_source"} {
 		if v := enumValue(cmd, flag); v != "" {
 			s[key] = v
 		}
@@ -297,6 +323,14 @@ func destinationSettings(cmd *cobra.Command, base map[string]interface{}) (map[s
 		v, _ := cmd.Flags().GetBool("send-user-data")
 		s["send_user_data"] = v
 	}
+	if v := enumValue(cmd, "ip-address"); v != "" {
+		// full is the default and is not stored: the server serves no ip_address for it.
+		if v == "full" {
+			delete(s, "ip_address")
+		} else {
+			s["ip_address"] = v
+		}
+	}
 	consent, _ := s["consent"].(map[string]interface{})
 	if consent == nil {
 		consent = map[string]interface{}{}
@@ -360,7 +394,7 @@ var destinationGetCmd = &cobra.Command{
 
 var destinationCreateCmd = &cobra.Command{
 	Use:   "create --name <name> --measurement-id <G-…> --api-secret-file <file>",
-	Short: "Add a GA4, Google Ads or ChatGPT Ads destination",
+	Short: "Add a GA4, Google Ads, ChatGPT Ads, Meta, TikTok or LinkedIn destination",
 	Long: "GA4 (the default): each new conversion goes to a GA4 web stream as an event (purchase by default)\n" +
 		"with its value, currency and transaction id. Run `p202 destination test <id>` after: GA4's\n" +
 		"validation endpoint says what is wrong without recording anything.\n\n" +
@@ -370,7 +404,15 @@ var destinationCreateCmd = &cobra.Command{
 		"--type openai_ads sends each new conversion to ChatGPT Ads through OpenAI's Conversions API with\n" +
 		"--pixel-id and --conversions-api-key-file. By default only conversions whose click was on a\n" +
 		"ChatGPT ad (it carries oppref) go; --scope all sends every conversion. OpenAI keeps the first event\n" +
-		"it gets for a conversion and takes nothing older than 7 days.",
+		"it gets for a conversion and takes nothing older than 7 days.\n\n" +
+		"--type meta_capi, tiktok_events or linkedin_capi delivers each new conversion to that platform's\n" +
+		"conversions API, with --access-token-file and --pixel-id (Meta), --event-source-id (TikTok) or\n" +
+		"--conversion-rule-id (LinkedIn). Each event is checked as `p202 destination check-payload` checks one, and\n" +
+		"one the platform would refuse fails with the reason before it leaves. A visitor who refused consent, or who\n" +
+		"may be in the EEA, the UK or Switzerland, never reaches them. With --send-user-data the visitor's IP\n" +
+		"address goes too: --ip-address truncated cuts it to its network, --ip-address none leaves it out. A Meta\n" +
+		"website event needs the visitor's browser, which only a conversion a pixel reported has: give\n" +
+		"--action-source system_generated for conversions reported by postback or API.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch enumValue(cmd, "type") {
@@ -378,8 +420,10 @@ var destinationCreateCmd = &cobra.Command{
 			return createGoogleAdsDestination(cmd)
 		case "openai_ads":
 			return createOpenAiDestination(cmd)
+		case "meta_capi", "tiktok_events", "linkedin_capi":
+			return createAccessTokenDestination(cmd, enumValue(cmd, "type"))
 		}
-		if err := destinationFlagsFor(cmd, "ga4", "Add --type google_ads or --type openai_ads for that kind of destination, or leave --%s out."); err != nil {
+		if err := destinationFlagsFor(cmd, "ga4", "Add --type google_ads, openai_ads, meta_capi, tiktok_events or linkedin_capi for that kind of destination, or leave --%s out."); err != nil {
 			return err
 		}
 		name, _ := cmd.Flags().GetString("name")
@@ -434,6 +478,37 @@ func createOpenAiDestination(cmd *cobra.Command) error {
 	}
 	data, err := c.Post("destinations", map[string]interface{}{
 		"type": "openai_ads", "name": name, "settings": settings, "credentials": map[string]interface{}{"conversions_api_key": key},
+	})
+	if err != nil {
+		return err
+	}
+	return render(data)
+}
+
+func createAccessTokenDestination(cmd *cobra.Command, typ string) error {
+	t := accessTokenTypes[typ]
+	if err := destinationFlagsFor(cmd, typ, "Leave --%s out: it is not a "+t.platform+" setting."); err != nil {
+		return err
+	}
+	name, _ := cmd.Flags().GetString("name")
+	file, _ := cmd.Flags().GetString("access-token-file")
+	if name == "" || file == "" || !cmd.Flags().Changed(t.idFlag) {
+		return validationError("--name, %s and --access-token-file are required for %s", t.required, typ).WithHint("%s", t.where)
+	}
+	settings, err := destinationSettings(cmd, nil)
+	if err != nil {
+		return err
+	}
+	token, err := readAccessToken(file, typ)
+	if err != nil {
+		return err
+	}
+	c, err := destinationClient("create")
+	if err != nil {
+		return err
+	}
+	data, err := c.Post("destinations", map[string]interface{}{
+		"type": typ, "name": name, "settings": settings, "credentials": map[string]interface{}{"access_token": token},
 	})
 	if err != nil {
 		return err
@@ -628,14 +703,14 @@ var destinationUpdateCmd = &cobra.Command{
 			return validationError("--enable and --disable are exclusive").WithHint("Give one of them.")
 		}
 		credentialFlags := 0
-		for _, f := range []string{"api-secret-file", "credentials-file", "conversions-api-key-file"} {
+		for _, f := range []string{"api-secret-file", "credentials-file", "conversions-api-key-file", "access-token-file"} {
 			if cmd.Flags().Changed(f) {
 				credentialFlags++
 			}
 		}
 		if credentialFlags > 1 {
-			return validationError("--api-secret-file, --credentials-file and --conversions-api-key-file are exclusive: a destination has one kind of credentials").
-				WithHint("--api-secret-file is a GA4 destination's, --credentials-file a Google Ads one's, --conversions-api-key-file a ChatGPT Ads one's; `p202 destination get %s` shows its type.", args[0])
+			return validationError("--api-secret-file, --credentials-file, --conversions-api-key-file and --access-token-file are exclusive: a destination has one kind of credentials").
+				WithHint("--api-secret-file is a GA4 destination's, --credentials-file a Google Ads one's, --conversions-api-key-file a ChatGPT Ads one's, --access-token-file a Meta, TikTok or LinkedIn one's; `p202 destination get %s` shows its type.", args[0])
 		}
 		c, err := destinationClient("update")
 		if err != nil {
@@ -651,11 +726,13 @@ var destinationUpdateCmd = &cobra.Command{
 		}
 		settingsFlags := []string{"measurement-id", "event-name", "client-id-source", "user-id-source", "param", "campaign-id", "all-campaigns", "send-user-data", "ad-user-data", "ad-personalization",
 			"customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action",
-			"pixel-id", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id"}
+			"pixel-id", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id",
+			"ip-address", "action-source", "test-event-code", "event-source-id", "event-source", "conversion-rule-id"}
 		changed := false
 		for _, f := range settingsFlags {
 			changed = changed || cmd.Flags().Changed(f)
 		}
+		storedType := ""
 		if changed || destinationTypeFlagChanged(cmd) {
 			raw, err := c.Get("destinations/"+args[0], nil)
 			if err != nil {
@@ -673,6 +750,7 @@ var destinationUpdateCmd = &cobra.Command{
 			if err := destinationFlagsFor(cmd, current.Data.Type, "Leave --%s out; `p202 destination get "+args[0]+"` shows the destination's type and settings."); err != nil {
 				return err
 			}
+			storedType = current.Data.Type
 			if changed {
 				if body["settings"], err = destinationSettings(cmd, current.Data.Settings); err != nil {
 					return err
@@ -692,6 +770,14 @@ var destinationUpdateCmd = &cobra.Command{
 				return err
 			}
 			body["credentials"] = map[string]interface{}{"conversions_api_key": key}
+		}
+		if file, _ := cmd.Flags().GetString("access-token-file"); file != "" {
+			// --access-token-file is a type flag, so the stored type was read and checked above.
+			token, err := readAccessToken(file, storedType)
+			if err != nil {
+				return err
+			}
+			body["credentials"] = map[string]interface{}{"access_token": token}
 		}
 		if file, _ := cmd.Flags().GetString("credentials-file"); file != "" {
 			creds, err := readGoogleAdsCredentials(file)
@@ -731,7 +817,9 @@ var destinationDeleteCmd = &cobra.Command{
 var destinationTestCmd = &cobra.Command{
 	Use:   "test <id>",
 	Short: "Send a made-up conversion to the platform's validation endpoint",
-	Long: "Without --real nothing is saved: GA4's /debug/mp/collect, Google Ads' validateOnly, ChatGPT Ads' validate_only.\n\n" +
+	Long: "Without --real nothing is saved: GA4's /debug/mp/collect, Google Ads' validateOnly, ChatGPT Ads' validate_only.\n" +
+		"Meta and TikTok send a test event only with a test event code (their test events tool keeps it out of reports);\n" +
+		"without one, and always for LinkedIn, which has no test mode, the event is built and checked and not sent.\n\n" +
 		"--real (ChatGPT Ads, with an ad connection to the pixel's account) sends a real event, which OpenAI saves and\n" +
 		"counts as a conversion, then reads the account's recent events and says whether it arrived (arrived: true).\n" +
 		"Every --real sends one more counted conversion. When the answer is state not_listed (OpenAI took it, but its\n" +
@@ -865,7 +953,8 @@ var destinationBackfillCmd = &cobra.Command{
 	Short: "Queue recent conversions a destination has no delivery for",
 	Long: "Queues each paid conversion of the last --days that this destination's campaigns take and its log has no\n" +
 		"row for, oldest first, 5,000 a call (the answer's `more` says to run it again). GA4 takes 1 to 3 days\n" +
-		"(it refuses an event more than 72 hours old); Google Ads 1 to 90. They go out with the cron job's runs.\n\n" +
+		"(it refuses an event more than 72 hours old); ChatGPT Ads, Meta and TikTok 1 to 7; Google Ads and LinkedIn\n" +
+		"1 to 90. They go out with the cron job's runs.\n\n" +
 		"  p202 destination backfill 2 --days 30",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -893,7 +982,7 @@ func destinationSettingFlags(cmd *cobra.Command) {
 	cmd.Flags().String("name", "", "A name for it")
 	cmd.Flags().String("measurement-id", "", "GA4 web stream Measurement ID (G-…)")
 	cmd.Flags().String("api-secret-file", "", "File holding the GA4 Measurement Protocol API secret; - reads piped stdin")
-	cmd.Flags().String("event-name", "", "GA4 event name (default purchase)")
+	cmd.Flags().String("event-name", "", "The event name: GA4's (default purchase); Meta's or TikTok's standard event (default Purchase)")
 	cmd.Flags().String("client-id-source", "", "Where the GA client id is, one of {values}: click (p202.<click id>) or the c variable your landing page puts the _ga id in")
 	cmd.Flags().String("user-id-source", "", "Send a user_id, one of {values}: customer sends p202c.<customer id>")
 	cmd.Flags().StringArray("param", nil, "An event parameter as name=field (repeatable), field one of: "+strings.Join(destinationParamFields, ", "))
@@ -907,13 +996,22 @@ func destinationSettingFlags(cmd *cobra.Command) {
 	cmd.Flags().String("login-customer-id", "", "For google_ads: the manager account your access goes through, if any")
 	cmd.Flags().String("conversion-action", "", "For google_ads: conversion action ID (ctId in its address), or customers/<id>/conversionActions/<id>")
 	cmd.Flags().StringArray("campaign-conversion-action", nil, "For google_ads: campaign_id=conversion_action for one campaign (repeatable); on update it is merged with the stored ones, and campaign_id= removes one")
-	cmd.Flags().String("pixel-id", "", "For openai_ads: the ChatGPT Ads web pixel id (Ads Manager › Conversions)")
+	cmd.Flags().String("pixel-id", "", "For openai_ads: the ChatGPT Ads web pixel id (Ads Manager › Conversions); for meta_capi: the Meta pixel id (Events Manager)")
 	cmd.Flags().String("conversions-api-key-file", "", "For openai_ads: file holding the Conversions API key; - reads piped stdin")
 	cmd.Flags().String("event-type", "", "For openai_ads: the event type conversions are sent as, one of {values} (default order_created)")
 	cmd.Flags().String("custom-event-name", "", "For openai_ads with --event-type custom: its name (lowercase letters, digits, - and _, starting and ending with a letter or digit)")
 	cmd.Flags().StringArray("campaign-event-type", nil, "For openai_ads: campaign_id=event_type for one campaign (repeatable); on update it is merged with the stored ones, and campaign_id= removes one")
 	cmd.Flags().String("scope", "", "For openai_ads: which conversions are sent, one of {values}")
 	cmd.Flags().Int("ppc-account-id", 0, "For openai_ads with --scope source: the traffic source account whose conversions are sent")
+	cmd.Flags().String("ip-address", "", "With --send-user-data, the visitor's IP address as it is sent, one of {values}")
+	cmd.Flags().String("access-token-file", "", "For meta_capi, tiktok_events, linkedin_capi: file holding the platform's access token; - reads piped stdin")
+	cmd.Flags().String("action-source", "", "For meta_capi: website (the default; needs the visitor's browser, which only a pixel's conversion has) or system_generated for conversions reported by postback or API; Meta checks its other sources")
+	cmd.Flags().String("test-event-code", "", "For meta_capi, tiktok_events: the test events tool's code; every event goes as a test event while it is set (empty clears it)")
+	cmd.Flags().String("event-source-id", "", "For tiktok_events: the pixel code (web) or event set id (offline, crm) from Events Manager")
+	cmd.Flags().String("event-source", "", "For tiktok_events: one of {values} (default web)")
+	cmd.Flags().String("conversion-rule-id", "", "For linkedin_capi: the conversion's id in Campaign Manager › Conversions")
+	enumFlag(cmd, "ip-address", destinationIPAddress)
+	enumFlag(cmd, "event-source", tiktokEventSources)
 	enumFlag(cmd, "event-type", newEnum(openAiEventTypes))
 	enumFlag(cmd, "scope", openAiScopes)
 	enumFlag(cmd, "client-id-source", newEnum([]string{"click", "c1", "c2", "c3", "c4"}))
@@ -946,7 +1044,7 @@ func init() {
 	enumFlag(destinationResendCmd, "status", destinationResendStatuses)
 	destinationTestCmd.Flags().Int64("check-sent-at", 0, "Read OpenAI's recent events again for the real test event sent at this Unix time (its sent_at); sends nothing")
 	destinationTestCmd.Flags().Bool("real", false, "ChatGPT Ads with an ad connection: send a real event, which OpenAI saves and counts as a conversion, and read it back")
-	destinationBackfillCmd.Flags().Int("days", 0, "How many days back (1-3 for GA4, 1-7 for ChatGPT Ads, 1-90 for Google Ads)")
+	destinationBackfillCmd.Flags().Int("days", 0, "How many days back (1-3 for GA4, 1-7 for ChatGPT Ads, Meta and TikTok, 1-90 for Google Ads and LinkedIn)")
 	destinationCmd.AddCommand(destinationListCmd, destinationGetCmd, destinationCreateCmd, destinationUpdateCmd,
 		destinationDeleteCmd, destinationTestCmd, destinationDeliveriesCmd, destinationConnectCmd,
 		destinationResendCmd, destinationBackfillCmd,

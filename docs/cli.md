@@ -1176,8 +1176,10 @@ the clicks each ad matched and the spend no click carried.
 ## Destinations
 
 Send each new conversion to your ad platforms from your own server as it is
-recorded: Google Analytics 4 (Measurement Protocol) and Google Ads (click
-conversions, with your own developer token and OAuth client). The same
+recorded: Google Analytics 4 (Measurement Protocol), Google Ads (click
+conversions, with your own developer token and OAuth client), ChatGPT Ads,
+and Meta, TikTok and LinkedIn (their conversions APIs, with an access
+token). The same
 as Setup › Destinations and `/api/v3/destinations`; the full guide is
 `documentation/features/destinations.md`.
 
@@ -1192,6 +1194,9 @@ p202 destination delete 1 --dry-run
 p202 destination create --type google_ads --name "Search campaigns" --customer-id 123-456-7890 \
     --conversion-action 987654 --credentials-file google-ads.json
 p202 destination connect 2
+p202 destination create --type meta_capi --name Meta --pixel-id 123456789012 \
+    --access-token-file token.txt --send-user-data --ip-address truncated
+p202 destination check-payload --file body.json
 ```
 
 | Command | Description |
@@ -1201,6 +1206,9 @@ p202 destination connect 2
 | `destination update <id>` | `--enable` / `--disable`, `--name`, any setting flag, or a new `--api-secret-file`; only the flags given change |
 | `destination create --type google_ads` | Add a Google Ads destination: `--name`, `--customer-id`, `--conversion-action`, `--credentials-file` (JSON with `developer_token`, `oauth_client_id`, `oauth_client_secret`; a file or `-`) |
 | `destination create --type openai_ads` | Add a ChatGPT Ads destination: `--name`, `--pixel-id`, `--conversions-api-key-file` (a file or `-`); `--event-type`, `--custom-event-name`, `--scope oppref\|source\|all` (default `oppref`), `--ppc-account-id` (with `--scope source`), `--campaign-event-type N=TYPE` |
+| `destination create --type meta_capi\|tiktok_events\|linkedin_capi` | Add a Meta, TikTok or LinkedIn destination: `--name`, `--access-token-file` (a file or `-`) and `--pixel-id` (Meta), `--event-source-id` (TikTok) or `--conversion-rule-id` (LinkedIn); Meta `--action-source` (`website`, or `system_generated` for conversions reported by postback or API), TikTok `--event-source web\|offline\|crm`, Meta and TikTok `--event-name` and `--test-event-code` |
+| `destination check-payload` | What Meta, TikTok, Google or LinkedIn would refuse in a conversions API payload: `--file` (a file or `-`) or `--payload`; prints `verdict` and `findings`. Nothing is stored or sent to a platform |
+| `destination hash-match` | Which platform's clean-up of an email or phone number gives a SHA-256 hash: `--value` or `--value-file`, `--hash`, `--calling-code` |
 | `destination connect <id>` | Google Ads: prints `authorisation_url` (open it signed in as the same user, within 10 minutes) and the `redirect_uri` to register on the OAuth client |
 | `destination test <id>` | Send a made-up conversion to the platform's validation endpoint (GA4's `/debug/mp/collect`, Google Ads `validateOnly`), which records nothing; prints `valid` and the `messages` |
 | `destination deliveries <id>` | The delivery log: `--status pending\|sent\|failed\|withheld\|cancelled`, `--kind conversion\|test`, `--conv-id`, `--limit`, `--offset` |
@@ -1215,18 +1223,21 @@ p202 destination connect 2
 | `--campaign-id N` | Only this campaign's conversions (repeatable); none for every campaign |
 | `--send-user-data` | Send SHA-256 hashes of the customer's normalised email and E.164 phone, never the raw values |
 | `--all-campaigns` | Every campaign again (clears `--campaign-id`) |
+| `--ip-address full\|truncated\|none` | With `--send-user-data`, how much of the visitor's IP address goes: as stored (the default), its network (/24, /48), or none |
 | `--ad-user-data`, `--ad-personalization` | Google's consent signals as you state them: `granted`, `denied`, or `unset` to stop sending one |
 | `--customer-id`, `--login-customer-id` | Google Ads: the account the conversions go to, and the manager account your access goes through |
 | `--conversion-action` | Google Ads: the conversion action ID (`ctId`), or `customers/<id>/conversionActions/<id>` |
 | `--campaign-conversion-action N=ACTION` | Google Ads: the conversion action for one campaign (repeatable). On `update` it is merged with the stored ones; `N=` removes campaign N's |
 
-A flag of the other type is refused, not ignored: `--credentials-file`, `--customer-id`, `--login-customer-id`, `--conversion-action` and `--campaign-conversion-action` are Google Ads' (`create` needs `--type google_ads`); `--measurement-id`, `--api-secret-file`, `--event-name`, `--client-id-source`, `--user-id-source` and `--param` are GA4's. `--pixel-id`, `--conversions-api-key-file`, `--event-type`, `--custom-event-name`, `--campaign-event-type`, `--scope` and `--ppc-account-id` are ChatGPT Ads', which takes no `--ad-user-data` or `--ad-personalization`. `update` checks them against the destination's stored type, and refuses more than one of `--api-secret-file`, `--credentials-file` and `--conversions-api-key-file`.
+A flag of the other type is refused, not ignored: `--credentials-file`, `--customer-id`, `--login-customer-id`, `--conversion-action` and `--campaign-conversion-action` are Google Ads' (`create` needs `--type google_ads`); `--measurement-id`, `--api-secret-file`, `--event-name`, `--client-id-source`, `--user-id-source` and `--param` are GA4's. `--pixel-id`, `--conversions-api-key-file`, `--event-type`, `--custom-event-name`, `--campaign-event-type`, `--scope` and `--ppc-account-id` are ChatGPT Ads', which takes no `--ad-user-data` or `--ad-personalization`; `--access-token-file`, `--action-source`, `--test-event-code`, `--event-source-id`, `--event-source` and `--conversion-rule-id` are Meta's, TikTok's or LinkedIn's (`--pixel-id` is Meta's too, `--event-name` GA4's, Meta's and TikTok's), and none of the three takes a consent flag. `update` checks them against the destination's stored type, and refuses more than one of `--api-secret-file`, `--credentials-file`, `--conversions-api-key-file` and `--access-token-file`.
 
 A conversion goes out with the minutely cron job and is retried with backoff,
 8 tries in all. A conversion whose click was guessed (same IP, visitor id), a
 visitor your privacy setting holds back, and a visitor who may be in Europe
 when the destination does not state both consent signals `granted` are
-`withheld`, never sent.
+`withheld`, never sent. ChatGPT Ads, Meta, TikTok and LinkedIn take no
+consent signal, so a visitor who may be in the EEA, the UK or Switzerland is
+never sent to them.
 
 ## Reports
 
