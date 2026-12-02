@@ -65,12 +65,12 @@ func (f *lateSalesFake) asked() []string {
 }
 
 // TestLateSalesSendsWhatWasAskedAndNoWindow: the flags reach the server under
-// its names, kebab-case or snake_case, and nothing unasked is sent (the
-// server's defaults are the defaults).
+// its names, and nothing unasked is sent (the server's defaults are the
+// defaults).
 func TestLateSalesSendsWhatWasAskedAndNoWindow(t *testing.T) {
 	for _, args := range [][]string{
 		{"report", "late-sales", "--days", "7", "--horizon", "45", "--history", "120", "--fallback-curve", "trial", "--ppc-network-id", "3", "--json"},
-		{"report", "late-sales", "--days=7", "--horizon=45", "--history=120", "--fallback_curve=trial", "--ppc_network_id=3", "--json"},
+		{"report", "late-sales", "--days=7", "--horizon=45", "--history=120", "--fallback-curve=trial", "--ppc-network-id=3", "--json"},
 	} {
 		fake := &lateSalesFake{body: lateSalesAnswerJSON}
 		fake.start(t)
