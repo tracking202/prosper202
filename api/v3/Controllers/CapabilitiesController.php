@@ -205,6 +205,14 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/bids?aff_campaign_id=: a campaign's target
+                    // and most-to-pay cost per sale, click and 1,000 views
+                    // from what a customer is worth over a horizon, and
+                    // GET|PATCH /campaigns/{id}/economics, the figures the
+                    // owner gives it (BidReport). `report breakeven` prices
+                    // clicks at the customer's lifetime profit when a
+                    // campaign has economics saved.
+                    'report_bids' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

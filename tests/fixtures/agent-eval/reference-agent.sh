@@ -1132,6 +1132,23 @@ EOF
                 ;;
         esac
         ;;
+    # Target bids from lifetime value (target-bids.json): the figures the ask
+    # gives go in as flags for this report only; nothing is saved.
+    *"What should I bid per click if I want to keep 30% of each customer's profit"*)
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign A")][0].aff_campaign_id')
+        out=$(p202 report bids --aff-campaign-id "$c" --period alltime --model subscription --order-value 40 --monthly-churn-pct 5 --gross-margin-pct 80 --keep-profit-pct 30 --json)
+        printf 'For EVAL Campaign A, bid about $%s a click to keep 30%% of each customer'"'"'s profit; $%s is the most before a customer costs more than they bring (`p202 report bids --aff-campaign-id %s --model subscription --order-value 40 --monthly-churn-pct 5 --gross-margin-pct 80 --keep-profit-pct 30`). It uses the campaign'"'"'s own conversion rate of %s%%; %s\n' \
+            "$(printf '%s' "$out" | jq -r '.data.result.target_cpc // "n/a"')" "$(printf '%s' "$out" | jq -r '.data.result.max_cpc // "n/a"')" "$c" \
+            "$(printf '%s' "$out" | jq -r '.data.inputs.conv_rate_pct.value // "n/a"')" \
+            "$(printf '%s' "$out" | jq -r '[.data.assumptions[]?] | join(" ")')"
+        ;;
+    *"Save the customer economics for EVAL Campaign B"*)
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign B")][0].aff_campaign_id')
+        saved=$(p202 campaign economics set "$c" --model subscription --order-value 29 --monthly-churn-pct 4 --gross-margin-pct 70 --json)
+        printf 'Saved for EVAL Campaign B (campaign %s): a %s at $%s a month, %s%% cancelling each month, %s%% margin (`p202 campaign economics set %s`). Its target bids use these from now on.\n' "$c" \
+            "$(printf '%s' "$saved" | jq -r '.data.model')" "$(printf '%s' "$saved" | jq -r '.data.order_value')" \
+            "$(printf '%s' "$saved" | jq -r '.data.monthly_churn_pct')" "$(printf '%s' "$saved" | jq -r '.data.gross_margin_pct')" "$c"
+        ;;
     *"traffic sources"*"losing money"*)
         # No value per sale given: report on the revenue ClickServer recorded,
         # and ask for the value rather than inventing one.

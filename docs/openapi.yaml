@@ -1904,6 +1904,114 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /campaigns/{id}/economics:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Campaigns]
+      summary: A campaign's unit economics
+      description: >-
+        The figures the owner gave the campaign for its target bids (GET
+        /reports/bids), each null when not given, and when they were saved
+        (`updated_at`, null when never). Role permission
+        `access_to_setup_section`, as the record's own GET.
+      operationId: getCampaignEconomics
+      responses:
+        "200":
+          description: The campaign's economics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignEconomicsResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Campaigns]
+      summary: Change a campaign's unit economics
+      description: >-
+        Changes the figures the body names and keeps the rest; null clears a
+        figure, so the bids go back to the measured one or the default. A
+        key that is not a figure, a number sent as text, or a value out of
+        range is a 422 naming it. PUT is the same. Role permission
+        `access_to_setup_section`. Not staged and no dry run: the change is
+        undone by sending the old figures back.
+      operationId: updateCampaignEconomics
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                model:
+                  type: string
+                  nullable: true
+                  enum: [orders, subscription, null]
+                order_value:
+                  type: number
+                  nullable: true
+                monthly_churn_pct:
+                  type: number
+                  nullable: true
+                repeat_orders_per_year:
+                  type: number
+                  nullable: true
+                horizon_months:
+                  type: integer
+                  nullable: true
+                  minimum: 1
+                  maximum: 60
+                gross_margin_pct:
+                  type: number
+                  nullable: true
+                payment_fees_pct:
+                  type: number
+                  nullable: true
+                refund_rate_pct:
+                  type: number
+                  nullable: true
+                fixed_cost_per_customer:
+                  type: number
+                  nullable: true
+                conv_rate_pct:
+                  type: number
+                  nullable: true
+                close_rate_pct:
+                  type: number
+                  nullable: true
+                keep_profit_pct:
+                  type: number
+                  nullable: true
+                platforms:
+                  type: array
+                  nullable: true
+                  maxItems: 10
+                  items:
+                    type: object
+                    required: [name, ctr_pct]
+                    additionalProperties: false
+                    properties:
+                      name:
+                        type: string
+                        maxLength: 50
+                      ctr_pct:
+                        type: number
+                      converts_pct:
+                        type: number
+                        description: How well its clicks convert against the campaign's, in percent; 100 when not given
+      responses:
+        "200":
+          description: The campaign's economics as stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignEconomicsResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   # ─── Affiliate Networks ──────────────────────────────────────────────
 
   /aff-networks:
@@ -4847,6 +4955,239 @@ paths:
                         description: The currency the campaign pays in
                   masked:
                     type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/bids:
+    get:
+      tags: [Reports]
+      summary: A campaign's target bids
+      description: >-
+        What a new customer of the campaign is worth over a horizon, and the
+        cost per click, per customer and per 1,000 views that keeps the
+        profit the owner wants (`keep_profit_pct`); the most to bid keeps
+        none. Each figure in `inputs` says where it came from: `override`
+        (this request), `saved` (PATCH /campaigns/{id}/economics), `measured`
+        (the campaign's clicks, leads, refunds and customers in the window),
+        `payout` (the campaign's payout, when it had no income) or
+        `default`. A figure that is needed and found nowhere (an order value,
+        a conversion rate) is listed in `problems`, and `result` is null.
+        `platforms` gives each ad platform's target and most CPC and CPM
+        from its click-through rate; `traffic_sources` prices each source's
+        own conversion rate at the campaign's customer value; `drivers`
+        ranks the figures by how far a 20% change moves the target CPC.
+        Analyze › Target Bids and `p202 report bids` show this answer.
+        Servers that serve it say `features.report_bids` in /capabilities
+        (1.9.81 and later).
+      operationId: reportBids
+      parameters:
+        - name: aff_campaign_id
+          in: query
+          required: true
+          description: The campaign's internal id
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+        - name: model
+          in: query
+          description: "For this answer only: `orders` or `subscription`"
+          schema:
+            type: string
+            enum: [orders, subscription]
+        - name: order_value
+          in: query
+          description: >-
+            For this answer only: what a sale brings in, or a subscription's monthly price
+          schema:
+            type: number
+        - name: monthly_churn_pct
+          in: query
+          description: >-
+            For this answer only: subscribers who cancel each month, in percent
+          schema:
+            type: number
+        - name: repeat_orders_per_year
+          in: query
+          description: >-
+            For this answer only: orders a customer places after the first, each year
+          schema:
+            type: number
+        - name: horizon_months
+          in: query
+          description: "For this answer only: the months of revenue to count, 1 to 60"
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 60
+        - name: gross_margin_pct
+          in: query
+          description: >-
+            For this answer only: the gross margin, in percent
+          schema:
+            type: number
+        - name: payment_fees_pct
+          in: query
+          description: >-
+            For this answer only: payment fees, in percent of a sale
+          schema:
+            type: number
+        - name: refund_rate_pct
+          in: query
+          description: >-
+            For this answer only: first sales refunded, in percent
+          schema:
+            type: number
+        - name: fixed_cost_per_customer
+          in: query
+          description: >-
+            For this answer only: what each new customer costs besides the ads
+          schema:
+            type: number
+        - name: conv_rate_pct
+          in: query
+          description: >-
+            For this answer only: clicks that become a lead or a sale, in percent
+          schema:
+            type: number
+        - name: close_rate_pct
+          in: query
+          description: >-
+            For this answer only: leads that become customers, in percent
+          schema:
+            type: number
+        - name: keep_profit_pct
+          in: query
+          description: >-
+            For this answer only: the share of a customer's profit to keep, 0 to 95
+          schema:
+            type: number
+        - name: current_cpc
+          in: query
+          description: >-
+            The cost per click paid now, to compare with the target; the window's average CPC when not given
+          schema:
+            type: number
+      responses:
+        "200":
+          description: The campaign's target bids
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [aff_campaign_id, aff_campaign_name, currency, model, inputs, platforms_source, assumptions, measured, problems, result, profit_curve, current, platforms, traffic_sources, drivers]
+                    properties:
+                      aff_campaign_id:
+                        type: integer
+                      aff_campaign_name:
+                        type: string
+                      currency:
+                        type: string
+                      model:
+                        type: string
+                        enum: [orders, subscription]
+                      inputs:
+                        type: object
+                        description: Each figure used, as {value, source}
+                        additionalProperties:
+                          type: object
+                          required: [value, source]
+                          properties:
+                            value:
+                              nullable: true
+                            source:
+                              type: string
+                              enum: [override, saved, measured, payout, default]
+                      platforms_source:
+                        type: string
+                        enum: [override, saved, default]
+                      assumptions:
+                        type: array
+                        description: The defaults that stand in for something only the owner knows, in sentences
+                        items:
+                          type: string
+                      measured:
+                        type: object
+                        description: The campaign's own figures in the window, whether or not they were used
+                        additionalProperties: true
+                      problems:
+                        type: array
+                        items:
+                          type: string
+                      result:
+                        type: object
+                        nullable: true
+                        additionalProperties: true
+                        description: >-
+                          Null when `problems` lists anything. click_to_customer_rate_pct,
+                          first_sale_revenue, lifetime_revenue, first_sale_profit,
+                          lifetime_profit, target_cpa, max_cpa, first_sale_cpa, target_cpc,
+                          max_cpc, first_sale_cpc, target_roas, breakeven_roas,
+                          first_sale_roas, platform_roas_target, platform_roas_breakeven,
+                          payback_months_target (null when the target does not pay back
+                          within the horizon) and first_sale_loss.
+                      profit_curve:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            month:
+                              type: integer
+                            profit:
+                              type: number
+                      current:
+                        type: object
+                        nullable: true
+                        additionalProperties: true
+                        description: >-
+                          The cost per click paid now (cpc, source), what it costs per
+                          customer, the profit it leaves, the conversion rates it needs,
+                          and `verdict`: under_target, above_target or over_max.
+                      platforms:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+                      traffic_sources:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+                      drivers:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+                  other_currencies:
+                    nullable: true
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -17938,6 +18279,77 @@ components:
                         path:
                           type: string
                           description: Where the API serves the record, as `/trackers/12`.
+
+    CampaignEconomicsResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          description: Each figure null when not given
+          properties:
+            aff_campaign_id:
+              type: integer
+            model:
+              type: string
+              nullable: true
+              enum: [orders, subscription, null]
+            order_value:
+              type: number
+              nullable: true
+            monthly_churn_pct:
+              type: number
+              nullable: true
+            repeat_orders_per_year:
+              type: number
+              nullable: true
+            horizon_months:
+              type: integer
+              nullable: true
+              minimum: 1
+              maximum: 60
+            gross_margin_pct:
+              type: number
+              nullable: true
+            payment_fees_pct:
+              type: number
+              nullable: true
+            refund_rate_pct:
+              type: number
+              nullable: true
+            fixed_cost_per_customer:
+              type: number
+              nullable: true
+            conv_rate_pct:
+              type: number
+              nullable: true
+            close_rate_pct:
+              type: number
+              nullable: true
+            keep_profit_pct:
+              type: number
+              nullable: true
+            platforms:
+              type: array
+              nullable: true
+              maxItems: 10
+              items:
+                type: object
+                required: [name, ctr_pct]
+                additionalProperties: false
+                properties:
+                  name:
+                    type: string
+                    maxLength: 50
+                  ctr_pct:
+                    type: number
+                  converts_pct:
+                    type: number
+                    description: How well its clicks convert against the campaign's, in percent; 100 when not given
+            updated_at:
+              type: integer
+              nullable: true
+              description: When the figures were saved, as a Unix time; null when never
 
     CampaignListResponse:
       type: object

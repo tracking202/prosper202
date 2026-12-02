@@ -1078,6 +1078,12 @@ p202 report breakdown  [-b dimension] [-s sort_col] [--sort-dir ASC|DESC]
                        [-l limit] [-o offset] [-p period] [filters...] [--json]
 p202 analytics         --group-by DIM [--period P | --days N]
                        [--sort METRIC] [--sort-dir ASC|DESC] [-l limit] [-o offset] [filters...] [--json]
+p202 report bids      --aff-campaign-id ID [-p period] [--order-value N] [--model orders|subscription]
+                       [--gross-margin-pct N] [--monthly-churn-pct N] [--keep-profit-pct N] ...
+                       [--current-cpc N] [filters...] [--json]
+                       # target and most CPC/CPA/CPM from lifetime value; inputs.*.source says
+                       # override, saved, measured, payout or default
+p202 campaign economics get|set <campaign_id> [figure flags] [--platform name,ctr[,converts]] [--clear figures]
 p202 report breakeven  --aff-campaign-id ID [-b dimension] [--max-cpc N]
                        [-l limit] [-o offset] [-p period] [filters...] [--json]
                        # the payout is the reports' (GET /reports/payout): a Campaign

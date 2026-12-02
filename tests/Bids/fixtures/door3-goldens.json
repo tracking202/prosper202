@@ -1,0 +1,1401 @@
+{
+ "saas": {
+  "input": {
+   "model": "subscription",
+   "price": 49,
+   "churn": 0.04,
+   "repeat": 0,
+   "horizon": 12,
+   "margin": 0.85,
+   "fees": 0.03,
+   "refunds": 0.02,
+   "fixed": 0,
+   "cr": 0.06,
+   "close": 0.18,
+   "keep": 0.3,
+   "current": 3.2,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.010799999999999999,
+   "first": 39.3764,
+   "life": 388.2294487622486,
+   "maxCpa": 388.2294487622486,
+   "firstCpa": 39.3764,
+   "tgtCpa": 271.760614133574,
+   "maxCpc": 4.192878046632284,
+   "firstCpc": 0.42526511999999994,
+   "tgtCpc": 2.935014632642599,
+   "revLife": 474.43054727103487,
+   "revFirst": 49,
+   "breakevenRoas": 1.2220364755523112,
+   "firstRoas": 1.2444001991040319,
+   "targetRoas": 1.745766393646159,
+   "platformRoasTarget": 0.1803057450257153,
+   "platformRoasBreak": 0.1262140215180007,
+   "curve": [
+    39.3764,
+    77.94919999999995,
+    114.97908800000005,
+    150.52778048,
+    184.6545252608,
+    217.41620025036792,
+    248.86740824035323,
+    279.06056791073905,
+    308.0460011943095,
+    335.872017146537,
+    362.58499246067555,
+    388.2294487622486
+   ],
+   "paybackTarget": 6.758224913958739,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1,
+     "rate": 0.010799999999999999,
+     "tgtCpc": 2.935014632642599,
+     "maxCpc": 4.192878046632284,
+     "tgtCpm": 176.10087795855594,
+     "maxCpm": 251.57268279793703
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8,
+     "rate": 0.00864,
+     "tgtCpc": 2.3480117061140793,
+     "maxCpc": 3.3543024373058277,
+     "tgtCpm": 35.22017559171119,
+     "maxCpm": 50.31453655958741
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5,
+     "rate": 0.0162,
+     "tgtCpc": 4.402521948963899,
+     "maxCpc": 6.289317069948427,
+     "tgtCpm": 22.012609744819493,
+     "maxCpm": 31.446585349742136
+    }
+   ],
+   "current": {
+    "cpc": 3.2,
+    "cpa": 296.29629629629636,
+    "perCustomer": 91.93315246595222,
+    "perThousand": 992.8780466322839,
+    "needRate": 0.0082425483440327,
+    "needRateTgt": 0.011775069062903858,
+    "payback": 7.594634146639681
+   },
+   "tornado": [
+    {
+     "k": "close",
+     "label": "Close rate",
+     "better": 0.5870029265285197,
+     "worse": -0.5870029265285202
+    },
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 0.5870029265285197,
+     "worse": -0.5870029265285197
+    },
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 0.5870029265285188,
+     "worse": -0.5870029265285193
+    },
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 0.5011000592316628,
+     "worse": -0.608478643352734
+    },
+    {
+     "k": "churn",
+     "label": "Monthly churn",
+     "better": 0.12624422623723364,
+     "worse": -0.1197245484171674
+    },
+    {
+     "k": "refunds",
+     "label": "Refund rate",
+     "better": 0.0012150431999993216,
+     "worse": -0.0012150432000002098
+    }
+   ],
+   "firstLoss": false
+  },
+  "profit": [
+   -0.8036,
+   39.3764,
+   77.94919999999995,
+   184.6545252608,
+   388.2294487622486,
+   916.9555000997116
+  ],
+  "revenue": [
+   0,
+   49,
+   96.03999999999995,
+   226.16844544,
+   474.43054727103487,
+   1119.218414755746
+  ]
+ },
+ "shop": {
+  "input": {
+   "model": "orders",
+   "price": 68,
+   "churn": 0,
+   "repeat": 0.6,
+   "horizon": 12,
+   "margin": 0.55,
+   "fees": 0.03,
+   "refunds": 0.08,
+   "fixed": 7,
+   "cr": 0.024,
+   "close": 1,
+   "keep": 0.3,
+   "current": 0.9,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.024,
+   "first": 25.531200000000005,
+   "life": 44.9792,
+   "maxCpa": 44.9792,
+   "firstCpa": 25.531200000000005,
+   "tgtCpa": 31.485439999999997,
+   "maxCpc": 1.0795008,
+   "firstCpc": 0.6127488000000001,
+   "tgtCpc": 0.75565056,
+   "revLife": 105.39999999999999,
+   "revFirst": 68,
+   "breakevenRoas": 2.3433053500284573,
+   "firstRoas": 2.663407908754778,
+   "targetRoas": 3.3475790714692253,
+   "platformRoasTarget": 2.159728433205952,
+   "platformRoasBreak": 1.5118099032441663,
+   "curve": [
+    25.531200000000005,
+    27.299200000000006,
+    29.067200000000007,
+    30.835199999999993,
+    32.6032,
+    34.3712,
+    36.1392,
+    37.90720000000001,
+    39.6752,
+    41.4432,
+    43.211200000000005,
+    44.9792
+   ],
+   "paybackTarget": 3.3677828054298646,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1,
+     "rate": 0.024,
+     "tgtCpc": 0.75565056,
+     "maxCpc": 1.0795008,
+     "tgtCpm": 45.33903359999999,
+     "maxCpm": 64.770048
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8,
+     "rate": 0.019200000000000002,
+     "tgtCpc": 0.604520448,
+     "maxCpc": 0.86360064,
+     "tgtCpm": 9.06780672,
+     "maxCpm": 12.954009600000001
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5,
+     "rate": 0.036000000000000004,
+     "tgtCpc": 1.13347584,
+     "maxCpc": 1.6192512000000001,
+     "tgtCpm": 5.6673792,
+     "maxCpm": 8.096256000000002
+    }
+   ],
+   "current": {
+    "cpc": 0.9,
+    "cpa": 37.5,
+    "perCustomer": 7.479199999999999,
+    "perThousand": 179.5007999999999,
+    "needRate": 0.020009248719408082,
+    "needRateTgt": 0.028584641027725836,
+    "payback": 6.7696832579185475
+   },
+   "tornado": [
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 0.1847260799999999,
+     "worse": -0.1847260799999999
+    },
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 0.1746501119999998,
+     "worse": -0.17465011200000002
+    },
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 0.15113011199999993,
+     "worse": -0.15113011199999993
+    },
+    {
+     "k": "repeat",
+     "label": "Repeat orders",
+     "better": 0.06534528000000006,
+     "worse": -0.06534527999999995
+    },
+    {
+     "k": "fixed",
+     "label": "Cost per customer",
+     "better": 0.023519999999999874,
+     "worse": -0.023519999999999985
+    },
+    {
+     "k": "refunds",
+     "label": "Refund rate",
+     "better": 0.009504767999999886,
+     "worse": -0.009504768000000108
+    }
+   ],
+   "firstLoss": false
+  },
+  "profit": [
+   -9.828800000000001,
+   25.531200000000005,
+   27.299200000000006,
+   32.6032,
+   44.9792,
+   129.8432
+  ],
+  "revenue": [
+   0,
+   68,
+   71.4,
+   81.6,
+   105.39999999999999,
+   268.59999999999997
+  ]
+ },
+ "b2b": {
+  "input": {
+   "model": "orders",
+   "price": 4800,
+   "churn": 0,
+   "repeat": 0,
+   "horizon": 1,
+   "margin": 0.7,
+   "fees": 0,
+   "refunds": 0,
+   "fixed": 250,
+   "cr": 0.04,
+   "close": 0.12,
+   "keep": 0.3,
+   "current": 12,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.0048,
+   "first": 3110,
+   "life": 3110,
+   "maxCpa": 3110,
+   "firstCpa": 3110,
+   "tgtCpa": 2177,
+   "maxCpc": 14.927999999999999,
+   "firstCpc": 14.927999999999999,
+   "tgtCpc": 10.449599999999998,
+   "revLife": 4800,
+   "revFirst": 4800,
+   "breakevenRoas": 1.5434083601286173,
+   "firstRoas": 1.5434083601286173,
+   "targetRoas": 2.2048690858980247,
+   "platformRoasTarget": 2.2048690858980247,
+   "platformRoasBreak": 1.5434083601286173,
+   "curve": [
+    3110
+   ],
+   "paybackTarget": 0,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1,
+     "rate": 0.0048,
+     "tgtCpc": 10.449599999999998,
+     "maxCpc": 14.927999999999999,
+     "tgtCpm": 626.9759999999999,
+     "maxCpm": 895.68
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8,
+     "rate": 0.0038399999999999997,
+     "tgtCpc": 8.359679999999999,
+     "maxCpc": 11.9424,
+     "tgtCpm": 125.39519999999999,
+     "maxCpm": 179.136
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5,
+     "rate": 0.0072,
+     "tgtCpc": 15.6744,
+     "maxCpc": 22.392,
+     "tgtCpm": 78.372,
+     "maxCpm": 111.96000000000001
+    }
+   ],
+   "current": {
+    "cpc": 12,
+    "cpa": 2500,
+    "perCustomer": 610,
+    "perThousand": 2927.999999999999,
+    "needRate": 0.0038585209003215433,
+    "needRateTgt": 0.005512172714745062,
+    "payback": 0
+   },
+   "tornado": [
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 2.2579199999999986,
+     "worse": -2.2579200000000004
+    },
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 2.2579199999999986,
+     "worse": -2.2579200000000004
+    },
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 2.089920000000001,
+     "worse": -2.0899199999999976
+    },
+    {
+     "k": "close",
+     "label": "Close rate",
+     "better": 2.089920000000001,
+     "worse": -2.0899199999999976
+    },
+    {
+     "k": "fixed",
+     "label": "Cost per customer",
+     "better": 0.16800000000000104,
+     "worse": -0.16799999999999926
+    }
+   ],
+   "firstLoss": false
+  },
+  "profit": [
+   -250,
+   3110,
+   3110,
+   3110,
+   3110,
+   3110
+  ],
+  "revenue": [
+   0,
+   4800,
+   4800,
+   4800,
+   4800,
+   4800
+  ]
+ },
+ "course": {
+  "input": {
+   "model": "orders",
+   "price": 497,
+   "churn": 0,
+   "repeat": 0.1,
+   "horizon": 24,
+   "margin": 0.9,
+   "fees": 0.04,
+   "refunds": 0.1,
+   "fixed": 0,
+   "cr": 0.012,
+   "close": 1,
+   "keep": 0.3,
+   "current": 1.5,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.012,
+   "first": 384.678,
+   "life": 466.6001666666666,
+   "maxCpa": 466.6001666666666,
+   "firstCpa": 384.678,
+   "tgtCpa": 326.6201166666666,
+   "maxCpc": 5.599201999999999,
+   "firstCpc": 4.616136,
+   "tgtCpc": 3.9194413999999993,
+   "revLife": 592.2583333333333,
+   "revFirst": 497,
+   "breakevenRoas": 1.2693058760873426,
+   "firstRoas": 1.2919896640826873,
+   "targetRoas": 1.8132941086962038,
+   "platformRoasTarget": 1.5216454058989124,
+   "platformRoasBreak": 1.0651517841292386,
+   "curve": [
+    384.678,
+    388.2398333333333,
+    391.8016666666666,
+    395.3635,
+    398.92533333333336,
+    402.4871666666667,
+    406.04900000000004,
+    409.61083333333335,
+    413.17266666666666,
+    416.73449999999997,
+    420.2963333333333,
+    423.8581666666667,
+    427.42,
+    430.9818333333334,
+    434.5436666666667,
+    438.1055,
+    441.66733333333326,
+    445.2291666666666,
+    448.79099999999994,
+    452.3528333333333,
+    455.9146666666667,
+    459.4765,
+    463.0383333333333,
+    466.6001666666666
+   ],
+   "paybackTarget": 0,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1,
+     "rate": 0.012,
+     "tgtCpc": 3.9194413999999993,
+     "maxCpc": 5.599201999999999,
+     "tgtCpm": 235.16648399999994,
+     "maxCpm": 335.9521199999999
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8,
+     "rate": 0.009600000000000001,
+     "tgtCpc": 3.1355531199999995,
+     "maxCpc": 4.4793616,
+     "tgtCpm": 47.033296799999995,
+     "maxCpm": 67.190424
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5,
+     "rate": 0.018000000000000002,
+     "tgtCpc": 5.879162099999999,
+     "maxCpc": 8.398803,
+     "tgtCpm": 29.395810499999996,
+     "maxCpm": 41.994015
+    }
+   ],
+   "current": {
+    "cpc": 1.5,
+    "cpa": 125,
+    "perCustomer": 341.6001666666666,
+    "perThousand": 4099.201999999999,
+    "needRate": 0.003214743815279392,
+    "needRateTgt": 0.004592491164684846,
+    "payback": 0
+   },
+   "tornado": [
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 0.7838882799999993,
+     "worse": -0.7838882799999998
+    },
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 0.7838882799999993,
+     "worse": -0.7838882799999993
+    },
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 0.4101740999999999,
+     "worse": -0.8203481999999993
+    },
+    {
+     "k": "repeat",
+     "label": "Repeat orders",
+     "better": 0.13762923999999988,
+     "worse": -0.13762923999999943
+    },
+    {
+     "k": "refunds",
+     "label": "Refund rate",
+     "better": 0.07180656000000063,
+     "worse": -0.0718065599999993
+    }
+   ],
+   "firstLoss": false
+  },
+  "profit": [
+   -42.742000000000004,
+   384.678,
+   388.2398333333333,
+   398.92533333333336,
+   423.8581666666667,
+   594.8261666666666
+  ],
+  "revenue": [
+   0,
+   497,
+   501.14166666666665,
+   513.5666666666667,
+   542.5583333333334,
+   741.3583333333333
+  ]
+ },
+ "no_churn": {
+  "input": {
+   "model": "subscription",
+   "price": 20,
+   "churn": 0,
+   "repeat": 0,
+   "horizon": 36,
+   "margin": 0.8,
+   "fees": 0,
+   "refunds": 0,
+   "fixed": 0,
+   "cr": 0.1,
+   "close": 0.5,
+   "keep": 0,
+   "current": 0,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.05,
+   "first": 16,
+   "life": 576,
+   "maxCpa": 576,
+   "firstCpa": 16,
+   "tgtCpa": 576,
+   "maxCpc": 28.8,
+   "firstCpc": 0.8,
+   "tgtCpc": 28.8,
+   "revLife": 720,
+   "revFirst": 20,
+   "breakevenRoas": 1.25,
+   "firstRoas": 1.25,
+   "targetRoas": 1.25,
+   "platformRoasTarget": 0.034722222222222224,
+   "platformRoasBreak": 0.034722222222222224,
+   "curve": [
+    16,
+    32,
+    48,
+    64,
+    80,
+    96,
+    112,
+    128,
+    144,
+    160,
+    176,
+    192,
+    208,
+    224,
+    240,
+    256,
+    272,
+    288,
+    304,
+    320,
+    336,
+    352,
+    368,
+    384,
+    400,
+    416,
+    432,
+    448,
+    464,
+    480,
+    496,
+    512,
+    528,
+    544,
+    560,
+    576
+   ],
+   "paybackTarget": 35,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1,
+     "rate": 0.05,
+     "tgtCpc": 28.8,
+     "maxCpc": 28.8,
+     "tgtCpm": 1728,
+     "maxCpm": 1728
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8,
+     "rate": 0.04000000000000001,
+     "tgtCpc": 23.040000000000006,
+     "maxCpc": 23.040000000000006,
+     "tgtCpm": 345.6000000000001,
+     "maxCpm": 345.6000000000001
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5,
+     "rate": 0.07500000000000001,
+     "tgtCpc": 43.2,
+     "maxCpc": 43.2,
+     "tgtCpm": 216.00000000000003,
+     "maxCpm": 216.00000000000003
+    }
+   ],
+   "tornado": [
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 5.760000000000002,
+     "worse": -5.759999999999998
+    },
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 5.760000000000002,
+     "worse": -5.7599999999999945
+    },
+    {
+     "k": "close",
+     "label": "Close rate",
+     "better": 5.760000000000002,
+     "worse": -5.7599999999999945
+    },
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 5.7599999999999945,
+     "worse": -5.7599999999999945
+    },
+    {
+     "k": "churn",
+     "label": "Monthly churn",
+     "better": 0,
+     "worse": 0
+    }
+   ],
+   "firstLoss": false
+  },
+  "profit": [
+   0,
+   16,
+   32,
+   80,
+   192,
+   960
+  ],
+  "revenue": [
+   0,
+   20,
+   40,
+   100,
+   240,
+   1200
+  ]
+ },
+ "never_pays_back": {
+  "input": {
+   "model": "subscription",
+   "price": 10,
+   "churn": 0.5,
+   "repeat": 0,
+   "horizon": 6,
+   "margin": 0.6,
+   "fees": 0.05,
+   "refunds": 0,
+   "fixed": 3,
+   "cr": 0.02,
+   "close": 1,
+   "keep": 0.5,
+   "current": 5,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.02,
+   "first": 2.499999999999999,
+   "life": 7.828124999999998,
+   "maxCpa": 7.828124999999998,
+   "firstCpa": 2.499999999999999,
+   "tgtCpa": 3.914062499999999,
+   "maxCpc": 0.15656249999999997,
+   "firstCpc": 0.04999999999999998,
+   "tgtCpc": 0.07828124999999998,
+   "revLife": 19.6875,
+   "revFirst": 10,
+   "breakevenRoas": 2.5149700598802402,
+   "firstRoas": 4.000000000000002,
+   "targetRoas": 5.0299401197604805,
+   "platformRoasTarget": 2.5548902195608787,
+   "platformRoasBreak": 1.2774451097804393,
+   "curve": [
+    2.499999999999999,
+    5.249999999999998,
+    6.624999999999998,
+    7.312499999999998,
+    7.656249999999998,
+    7.828124999999998
+   ],
+   "paybackTarget": 0.5142045454545456,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1,
+     "rate": 0.02,
+     "tgtCpc": 0.07828124999999998,
+     "maxCpc": 0.15656249999999997,
+     "tgtCpm": 4.696874999999999,
+     "maxCpm": 9.393749999999997
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8,
+     "rate": 0.016,
+     "tgtCpc": 0.06262499999999999,
+     "maxCpc": 0.12524999999999997,
+     "tgtCpm": 0.9393749999999997,
+     "maxCpm": 1.8787499999999995
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5,
+     "rate": 0.03,
+     "tgtCpc": 0.11742187499999997,
+     "maxCpc": 0.23484374999999993,
+     "tgtCpm": 0.5871093749999998,
+     "maxCpm": 1.1742187499999996
+    }
+   ],
+   "current": {
+    "cpc": 5,
+    "cpa": 250,
+    "perCustomer": -242.171875,
+    "perThousand": -4843.4375,
+    "needRate": 0.6387225548902197,
+    "needRateTgt": 1.2774451097804393,
+    "payback": null
+   },
+   "tornado": [
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 0.023625000000000007,
+     "worse": -0.023624999999999986
+    },
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 0.021656250000000002,
+     "worse": -0.021656249999999988
+    },
+    {
+     "k": "churn",
+     "label": "Monthly churn",
+     "better": 0.022803549999999992,
+     "worse": -0.016990049999999993
+    },
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 0.015656249999999997,
+     "worse": -0.015656249999999997
+    },
+    {
+     "k": "fixed",
+     "label": "Cost per customer",
+     "better": 0.0059999999999999915,
+     "worse": -0.0059999999999999915
+    }
+   ],
+   "firstLoss": false
+  },
+  "profit": [
+   -3,
+   2.499999999999999,
+   5.249999999999998,
+   7.656249999999998,
+   7.997314453124998,
+   7.999999999999998
+  ],
+  "revenue": [
+   0,
+   10,
+   15,
+   19.375,
+   19.9951171875,
+   20
+  ]
+ },
+ "first_loss": {
+  "input": {
+   "model": "orders",
+   "price": 30,
+   "churn": 0,
+   "repeat": 2,
+   "horizon": 24,
+   "margin": 0.3,
+   "fees": 0,
+   "refunds": 0,
+   "fixed": 20,
+   "cr": 0.03,
+   "close": 1,
+   "keep": 0.3,
+   "current": 0.2,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.03,
+   "first": -11,
+   "life": 23.500000000000007,
+   "maxCpa": 23.500000000000007,
+   "firstCpa": 0,
+   "tgtCpa": 16.450000000000003,
+   "maxCpc": 0.7050000000000002,
+   "firstCpc": 0,
+   "tgtCpc": 0.49350000000000005,
+   "revLife": 145.00000000000003,
+   "revFirst": 30,
+   "breakevenRoas": 6.170212765957446,
+   "firstRoas": null,
+   "targetRoas": 8.814589665653495,
+   "platformRoasTarget": 1.8237082066869297,
+   "platformRoasBreak": 1.2765957446808507,
+   "curve": [
+    -11,
+    -9.5,
+    -8,
+    -6.5,
+    -5.0000000000000036,
+    -3.5,
+    -2,
+    -0.49999999999999645,
+    0.9999999999999964,
+    2.5,
+    4.0000000000000036,
+    5.4999999999999964,
+    7,
+    8.5,
+    10,
+    11.5,
+    13,
+    14.5,
+    16,
+    17.499999999999993,
+    19.000000000000007,
+    20.5,
+    21.999999999999993,
+    23.500000000000007
+   ],
+   "paybackTarget": 18.300000000000004,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1,
+     "rate": 0.03,
+     "tgtCpc": 0.49350000000000005,
+     "maxCpc": 0.7050000000000002,
+     "tgtCpm": 29.61,
+     "maxCpm": 42.30000000000001
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8,
+     "rate": 0.024,
+     "tgtCpc": 0.3948000000000001,
+     "maxCpc": 0.5640000000000002,
+     "tgtCpm": 5.9220000000000015,
+     "maxCpm": 8.460000000000003
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5,
+     "rate": 0.045,
+     "tgtCpc": 0.7402500000000001,
+     "maxCpc": 1.0575000000000003,
+     "tgtCpm": 3.7012500000000004,
+     "maxCpm": 5.287500000000001
+    }
+   ],
+   "current": {
+    "cpc": 0.2,
+    "cpa": 6.666666666666667,
+    "perCustomer": 16.83333333333334,
+    "perThousand": 505.0000000000001,
+    "needRate": 0.008510638297872339,
+    "needRateTgt": 0.012158054711246199,
+    "payback": 11.777777777777779
+   },
+   "tornado": [
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 0.18270000000000008,
+     "worse": -0.18269999999999997
+    },
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 0.18270000000000008,
+     "worse": -0.18269999999999997
+    },
+    {
+     "k": "repeat",
+     "label": "Repeat orders",
+     "better": 0.1448999999999998,
+     "worse": -0.14490000000000003
+    },
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 0.09870000000000001,
+     "worse": -0.09869999999999995
+    },
+    {
+     "k": "fixed",
+     "label": "Cost per customer",
+     "better": 0.08400000000000007,
+     "worse": -0.08399999999999996
+    }
+   ],
+   "firstLoss": true
+  },
+  "profit": [
+   -20,
+   -11,
+   -9.5,
+   -5.0000000000000036,
+   5.4999999999999964,
+   77.5
+  ],
+  "revenue": [
+   0,
+   30,
+   35,
+   49.99999999999999,
+   84.99999999999999,
+   325
+  ]
+ },
+ "all_loss": {
+  "input": {
+   "model": "orders",
+   "price": 10,
+   "churn": 0,
+   "repeat": 0,
+   "horizon": 12,
+   "margin": 0.1,
+   "fees": 0,
+   "refunds": 0,
+   "fixed": 50,
+   "cr": 0.03,
+   "close": 1,
+   "keep": 0.2,
+   "current": 0.1,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.03,
+   "first": -49,
+   "life": -49,
+   "maxCpa": 0,
+   "firstCpa": 0,
+   "tgtCpa": 0,
+   "maxCpc": 0,
+   "firstCpc": 0,
+   "tgtCpc": 0,
+   "revLife": 10,
+   "revFirst": 10,
+   "breakevenRoas": null,
+   "firstRoas": null,
+   "targetRoas": null,
+   "platformRoasTarget": null,
+   "platformRoasBreak": null,
+   "curve": [
+    -49,
+    -49,
+    -49,
+    -49,
+    -49,
+    -49,
+    -49,
+    -49,
+    -49,
+    -49,
+    -49,
+    -49
+   ],
+   "paybackTarget": 0,
+   "platforms": [
+    {
+     "name": "Google Search",
+     "ctr": 0.06,
+     "crMult": 1,
+     "rate": 0.03,
+     "tgtCpc": 0,
+     "maxCpc": 0,
+     "tgtCpm": 0,
+     "maxCpm": 0
+    },
+    {
+     "name": "Meta",
+     "ctr": 0.015,
+     "crMult": 0.8,
+     "rate": 0.024,
+     "tgtCpc": 0,
+     "maxCpc": 0,
+     "tgtCpm": 0,
+     "maxCpm": 0
+    },
+    {
+     "name": "LinkedIn",
+     "ctr": 0.005,
+     "crMult": 1.5,
+     "rate": 0.045,
+     "tgtCpc": 0,
+     "maxCpc": 0,
+     "tgtCpm": 0,
+     "maxCpm": 0
+    }
+   ],
+   "current": {
+    "cpc": 0.1,
+    "cpa": 3.3333333333333335,
+    "perCustomer": -52.333333333333336,
+    "perThousand": -1570,
+    "needRate": null,
+    "needRateTgt": null,
+    "payback": null
+   },
+   "tornado": [
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 0,
+     "worse": 0
+    },
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 0,
+     "worse": 0
+    },
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 0,
+     "worse": 0
+    },
+    {
+     "k": "fixed",
+     "label": "Cost per customer",
+     "better": 0,
+     "worse": 0
+    }
+   ],
+   "firstLoss": true
+  },
+  "profit": [
+   -50,
+   -49,
+   -49,
+   -49,
+   -49,
+   -49
+  ],
+  "revenue": [
+   0,
+   10,
+   10,
+   10,
+   10,
+   10
+  ]
+ },
+ "zero_mult": {
+  "input": {
+   "model": "orders",
+   "price": 100,
+   "churn": 0,
+   "repeat": 0,
+   "horizon": 12,
+   "margin": 0.5,
+   "fees": 0,
+   "refunds": 0,
+   "fixed": 0,
+   "cr": 0.02,
+   "close": 1,
+   "keep": 0.3,
+   "current": 0.5,
+   "platforms": [
+    {
+     "name": "X",
+     "ctr": 0.02,
+     "crMult": 0
+    }
+   ]
+  },
+  "output": {
+   "rate": 0.02,
+   "first": 50,
+   "life": 50,
+   "maxCpa": 50,
+   "firstCpa": 50,
+   "tgtCpa": 35,
+   "maxCpc": 1,
+   "firstCpc": 1,
+   "tgtCpc": 0.7000000000000001,
+   "revLife": 100,
+   "revFirst": 100,
+   "breakevenRoas": 2,
+   "firstRoas": 2,
+   "targetRoas": 2.857142857142857,
+   "platformRoasTarget": 2.857142857142857,
+   "platformRoasBreak": 2,
+   "curve": [
+    50,
+    50,
+    50,
+    50,
+    50,
+    50,
+    50,
+    50,
+    50,
+    50,
+    50,
+    50
+   ],
+   "paybackTarget": 0,
+   "platforms": [
+    {
+     "name": "X",
+     "ctr": 0.02,
+     "crMult": 0,
+     "rate": 0.02,
+     "tgtCpc": 0.7000000000000001,
+     "maxCpc": 1,
+     "tgtCpm": 14.000000000000002,
+     "maxCpm": 20
+    }
+   ],
+   "current": {
+    "cpc": 0.5,
+    "cpa": 25,
+    "perCustomer": 25,
+    "perThousand": 500,
+    "needRate": 0.01,
+    "needRateTgt": 0.014285714285714285,
+    "payback": 0
+   },
+   "tornado": [
+    {
+     "k": "price",
+     "label": "Price",
+     "better": 0.1399999999999999,
+     "worse": -0.14
+    },
+    {
+     "k": "margin",
+     "label": "Gross margin",
+     "better": 0.1399999999999999,
+     "worse": -0.14
+    },
+    {
+     "k": "cr",
+     "label": "Click conversion rate",
+     "better": 0.1399999999999999,
+     "worse": -0.14
+    }
+   ],
+   "firstLoss": false
+  },
+  "profit": [
+   0,
+   50,
+   50,
+   50,
+   50,
+   50
+  ],
+  "revenue": [
+   0,
+   100,
+   100,
+   100,
+   100,
+   100
+  ]
+ }
+}

@@ -229,6 +229,14 @@ var searchTasks = []searchTask{
 		Phrases: []string{"rotate webhook secret", "new webhook signing secret", "webhook secret leaked", "change webhook secret"}},
 	{Run: "p202 app report", Pages: []string{"Analyze › Mobile Apps"},
 		Phrases: []string{"app installs report", "skadnetwork postbacks"}},
+	{Run: "p202 report bids --aff-campaign-id 1", Pages: []string{"Analyze › Target Bids"},
+		Phrases: []string{"target bid", "target cpc", "target cpa", "target cpm", "target roas", "how much can i bid",
+			"what can i pay per click", "max cpc from lifetime value", "bid from customer lifetime value", "payback period",
+			"bid calculator", "what moves the target bid"}},
+	{Run: "p202 campaign economics set",
+		Phrases: []string{"unit economics", "set gross margin", "set churn rate", "set order value", "set close rate",
+			"subscription churn and price", "repeat purchase rate", "profit to keep per customer",
+			"save campaign economics", "save economics", "customer economics", "store margin and churn for a campaign"}},
 
 	// Update
 	{Run: "p202 conversion mark-subids", Pages: []string{"Update › Update Subids"}},

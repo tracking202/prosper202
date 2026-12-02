@@ -1470,6 +1470,28 @@ p202 report weekpart --sort roi --sort-dir DESC --country-id 223
 | `-s, --sort`    | day_of_week  | Sort by: day_of_week, total_clicks, total_click_throughs, total_leads, total_income, total_cost, total_net, epc, avg_cpc, conv_rate, roi, cpa |
 | `--sort-dir`    | ASC          | Sort direction: ASC or DESC |
 
+### Target bids from lifetime value
+
+```bash
+p202 report bids --aff-campaign-id 12 --period last30
+p202 report bids --aff-campaign-id 12 --model subscription --order-value 49 --monthly-churn-pct 4 --gross-margin-pct 80
+p202 campaign economics set 12 --gross-margin-pct 80 --keep-profit-pct 25 --platform "Google Search,5.5" --platform "Meta,1.2,70"
+p202 campaign economics set 12 --clear gross-margin-pct
+p202 campaign economics get 12 --json
+```
+
+`report bids` works out what a campaign's new customer is worth over a
+horizon (a subscription's monthly price kept by churn, or an order and its
+repeats) after margin, payment fees, refunds and a cost per customer, and the
+CPC, cost per customer and CPM per ad platform that keep `--keep-profit-pct`
+of it (30% by default; the "most" figures keep none). Each figure is measured
+from the campaign's clicks, leads and customers in the window, or defaulted,
+and the table's notes and `--json`'s `inputs` say which. The figure flags
+override one for this answer only; `campaign economics set` saves them for
+the campaign, and Analyze › Target Bids edits the same record. With no order
+value or no leads to measure, the command fails as a validation error whose
+hint names the flags to give.
+
 ### Break-even, losers and winners
 
 ```bash

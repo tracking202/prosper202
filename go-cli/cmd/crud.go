@@ -1544,6 +1544,7 @@ func init() {
 		registerIdempotencyKeyFlag(cloneCmd)
 		campaignCmd.AddCommand(cloneCmd, newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
+		campaignCmd.AddCommand(newCampaignEconomicsCmd())
 	}
 
 	if trackerCmd != nil {
