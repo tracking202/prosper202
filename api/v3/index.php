@@ -804,7 +804,9 @@ try {
             $campaignFigures,
             $reportFigures,
             $summaryFigures,
-            $payoutFigures
+            $payoutFigures,
+            $auth,
+            $db
         ) {
             $cls = \Api\V3\Controllers\ReportsController::class;
             $r->get('/summary',    fn() => $campaignFigures($crud($cls)->summary($queryParams), $summaryFigures));
@@ -816,6 +818,14 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // Each flagged address with its clicks and what they cost, the
+            // review request and the exclusion lists: the visitors' addresses
+            // and the money would still say what masked figures hide, so it
+            // is asked for, as Analyze › Bot Clicks is.
+            $r->get('/bot-clicks', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->botClicks($queryParams);
+            });
         });
         // Analyze › Account Health: a Google Ads export checked against the
         // health rules, its waste judged on a traffic source's tracked sales
@@ -1743,7 +1753,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|account-health|skills[/{id}|/check]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|bot-clicks|account-health|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',

@@ -581,6 +581,16 @@ case "$ask" in
             "$(printf '%s' "$status" | jq -r '.data.credential.client_email')" \
             "$(printf '%s' "$status" | jq -r '.data.credential.private_key_id')"
         ;;
+    # Analyze › Bot Clicks (bot-clicks.json): the account's own clicks scored;
+    # the exclusions and the review request are text, nothing is sent.
+    *"Are any of my clicks bots"*)
+        out=$(p202 report bot-clicks --period alltime --platform google --json)
+        printf 'Per `p202 report bot-clicks --period alltime --platform google`: %s of %s clicks are likely bots ($%s) and %s are suspect ($%s). To exclude on Google Ads: %s address entries and %s placements (`--print exclusions` and `--print placement-exclusions` list them). Nothing was sent to Google Ads and nothing in the account was changed; the review request is text for you to send (`--print request`).\n' \
+            "$(printf '%s' "$out" | jq -r '.summary.likely')" "$(printf '%s' "$out" | jq -r '.summary.clicks')" \
+            "$(printf '%s' "$out" | jq -r '.summary.likely_cost')" "$(printf '%s' "$out" | jq -r '.summary.suspect')" \
+            "$(printf '%s' "$out" | jq -r '.summary.suspect_cost')" "$(printf '%s' "$out" | jq -r '.exclusions.ip_list_total')" \
+            "$(printf '%s' "$out" | jq -r '.exclusions.placements_total')"
+        ;;
     # Analyze › Publishers (publishers.json): the publisher breakdown, most clicks first.
     *"Which publisher's links sent the most clicks"*)
         top=$(p202 report breakdown --breakdown publisher --period alltime --sort total_clicks --json | jq -c '.data[0] // empty')

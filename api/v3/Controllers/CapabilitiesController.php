@@ -216,6 +216,11 @@ class CapabilitiesController
                     // named. Stores nothing (reports:read), behind
                     // access_to_campaign_data. Not stageable.
                     'account_health' => true,
+                    // GET /reports/bot-clicks: each click scored for bot
+                    // likelihood, what the likely ones cost, a review request
+                    // for one ad platform and the addresses and placements
+                    // to exclude there.
+                    'report_bot_clicks' => true,
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,
