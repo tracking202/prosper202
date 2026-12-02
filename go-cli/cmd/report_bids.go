@@ -176,7 +176,7 @@ func bidsRows(a bidsAnswer) []map[string]interface{} {
 
 var reportBidsCmd = &cobra.Command{
 	Use:   "bids",
-	Short: "Target bids from a campaign's lifetime value: CPC, CPA, CPM per platform, payback, and what moves them",
+	Short: "Target CPC, CPA and CPM per platform from a campaign's lifetime value, with payback",
 	Long: "Works out what a campaign can pay for a click, a customer and 1,000 views from what a customer is worth over\n" +
 		"their lifetime: a subscription with monthly churn, or orders with repeat purchases, over --horizon-months.\n" +
 		"Margin, payment fees, refunds, a fixed cost per customer and the close rate come off it, and the target keeps\n" +
@@ -184,7 +184,8 @@ var reportBidsCmd = &cobra.Command{
 		"Each input comes from the first of: a flag here, the campaign's saved economics (`p202 campaign economics`),\n" +
 		"the campaign's own figures (conversion rate, income per lead and refunds in the window; repeat orders and churn\n" +
 		"from all its customers once 20 are tracked), its payout for the order value, and a default. inputs says\n" +
-		"which, and assumptions names each default that stands in for something only you know.\n\n" +
+		"which, and assumptions names each default that stands in for something only you know. A figure's flag holds\n" +
+		"for this report only; `campaign economics set` saves it.\n\n" +
 		"current compares the campaign's own average CPC (or --current-cpc) with the target; traffic_sources does the\n" +
 		"same for each traffic source at its own conversion rate; drivers ranks the inputs by how far a 20% change moves\n" +
 		"the target. Requires --aff-campaign-id (the INTERNAL id from `campaign list`) and a role that sees the\n" +
@@ -262,7 +263,7 @@ func newCampaignEconomicsCmd() *cobra.Command {
 	}
 	get := &cobra.Command{
 		Use:   "get <campaign_id>",
-		Short: "Show a campaign's saved economics; null is a figure not given, which `report bids` measures or defaults",
+		Short: "Show a campaign's saved economics (null: not given)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !isAllDigits(args[0]) {
@@ -281,7 +282,7 @@ func newCampaignEconomicsCmd() *cobra.Command {
 	}
 	set := &cobra.Command{
 		Use:   "set <campaign_id>",
-		Short: "Save figures of a campaign's economics; only the flags given change, and --clear returns figures to measured or default",
+		Short: "Save a campaign's economics; only the flags given change, --clear forgets",
 		Long: "Saves the figures given and leaves the others as they are. --clear names figures to forget (comma-separated,\n" +
 			"as the flags spell them, or all), so `report bids` measures them again or uses its default.\n" +
 			"--platform replaces the ad platforms the target CPM is worked out for, one flag each: \"name,ctr_pct\" or\n" +
@@ -399,10 +400,6 @@ func platformsFromFlags(lines []string) ([]map[string]interface{}, error) {
 func init() {
 	addReportFilters(reportBidsCmd)
 	addEconomicsFlags(reportBidsCmd)
-	for _, field := range economicsFields {
-		f := reportBidsCmd.Flags().Lookup(economicsFlag(field))
-		f.Usage += " (this report only; `campaign economics set` saves it)"
-	}
 	reportBidsCmd.Flags().String("current-cpc", "", "The cost per click you pay now (default: the campaign's average CPC in the window)")
 	reportCmd.AddCommand(reportBidsCmd)
 }
