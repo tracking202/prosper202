@@ -82,8 +82,9 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Characters. The three destination tools are about 2,100; a tool loaded
-	// on request still costs its description once it is loaded.
-	const budget = 40000
+	// on request still costs its description once it is loaded. Raised from
+	// 40,000 for the skill tools beside this branch's: 42,210 together.
+	const budget = 42300
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -408,6 +409,7 @@ var mcpDeferredAnswerSources = map[string]string{
 	"maxx":          "MaxxController.php",
 	"report":        "BidsController.php",
 	"campaign":      "BidsController.php",
+	"skill":         "SkillsController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -470,19 +472,19 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,campaign_economics_set,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link" {
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,skill_list,skill_show" {
 		t.Errorf("--deferred lists %s", got)
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ppc_account_pixel_list,"+
 		"report_bids,campaign_economics_get,"+
-		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live" {
+		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,skill_list,skill_show" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,ad_connection_list,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live" {
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,skill_list,skill_show" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}
 	for _, name := range names("mcp", "tools") {
