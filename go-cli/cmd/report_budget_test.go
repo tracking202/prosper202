@@ -188,6 +188,34 @@ func TestReportBudgetNoteForEachVerdict(t *testing.T) {
 	}
 }
 
+// A budget other than today's total is said as such, and one raised to the held spend says so.
+func TestReportBudgetNoteSaysTheBudgetPlanned(t *testing.T) {
+	base := budgetAnswer{Goal: "revenue", GoalAsked: "revenue", Currency: "USD"}
+	base.Window.From, base.Window.To, base.Window.Days = "2025-11-02", "2025-12-13", 42
+	now, planned, asked, moved := json.Number("200"), json.Number("400"), json.Number("50"), json.Number("30")
+	move := base
+	move.Verdict, move.CurrentBudget, move.Budget, move.BudgetAsked, move.Moved = "move", &now, &planned, &planned, &moved
+	move.MoveFrom, move.MoveTo = []string{"A"}, []string{"B"}
+	if n := budgetSummaryNote(move); !strings.HasPrefix(n, "At 400.00 USD a day, move 30.00 USD a day of it from A to B, against today's shares") {
+		t.Errorf("move at a budget: %q", n)
+	}
+	keep := move
+	keep.Verdict = "keep"
+	if n := budgetSummaryNote(keep); !strings.HasPrefix(n, "Split 400.00 USD a day in today's shares") {
+		t.Errorf("keep at a budget: %q", n)
+	}
+	same := keep
+	same.Budget = &now
+	if n := budgetSummaryNote(same); !strings.HasPrefix(n, "Keep your budget where it is") {
+		t.Errorf("keep at today's total: %q", n)
+	}
+	raised := keep
+	raised.BudgetAsked = &asked
+	if n := budgetSummaryNote(raised); !strings.Contains(n, "The 50.00 USD asked for is less than the sources left as they are spend, so it plans 400.00 USD.") {
+		t.Errorf("a budget below the held spend: %q", n)
+	}
+}
+
 // What the server would refuse is refused before any request, naming the flag.
 func TestReportBudgetRefusesWhatItCannotRead(t *testing.T) {
 	cases := []struct {
@@ -198,6 +226,7 @@ func TestReportBudgetRefusesWhatItCannotRead(t *testing.T) {
 		{[]string{"--step", "0.04"}, "--step"},
 		{[]string{"--step", "1.5"}, "--step"},
 		{[]string{"--step", "20%"}, "--step"},
+		{[]string{"--budget", "2000000000"}, "--budget"},
 		{[]string{"--step", "1e-1"}, "--step"},
 		{[]string{"--budget", "0"}, "--budget"},
 		{[]string{"--budget", "$100"}, "--budget"},
