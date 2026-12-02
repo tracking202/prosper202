@@ -46,11 +46,22 @@ final class PurLinkPageviewTest extends TestCase
         yield 'invalid consent' => [['p202_purlink' => '1', 'p202_consent' => ['1']], true];
     }
 
+    public function testAHeldBackVisitorGetsNoExitProofBeforeTheirYes(): void
+    {
+        RecordedClicks::note(22);
+        $readsKey = static function (): ?string {
+            self::fail('an unasked held-back pageview read the signing key');
+        };
+        $unasked = ['p202_purlink' => '1'];
+        self::assertSame('', PurLinkPageview::script($unasked, false, 22, 4, 8, 1_700_000_000, $readsKey));
+    }
+
     public function testPrivacyHoldsBackOnlyThePixelProof(): void
     {
         RecordedClicks::note(22);
         $key = str_repeat('x', 32);
-        $output = PurLinkPageview::script(['p202_purlink' => '1'], false, 22, 4, 8, 1_700_000_000, fn () => $key);
+        $saidYes = ['p202_purlink' => '1', 'p202_consent' => '1'];
+        $output = PurLinkPageview::script($saidYes, false, 22, 4, 8, 1_700_000_000, fn () => $key);
         self::assertSame(1, preg_match('/p202PurLinkPageview\((\{.*\})\)/', $output, $matches));
         $proofs = json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR);
         self::assertSame(22, PurLinkProof::verify($proofs['exitProof'], PurLinkProof::EXIT, 1_700_000_001, $key)['click_id']);
@@ -103,6 +114,7 @@ final class PurLinkPageviewTest extends TestCase
             $source = (string) file_get_contents((string) $file);
             $calls = ['PurLinkProof::issue(', 'PurLinkPageview::forDatabase(', 'PurLinkPageview::script(',
                 'PageUpdate::clickScript(', 'echo p202DcsClickJs(', 'OpenAiBrowserRef::proof(', 'OpenAiPixelScript::forClick('];
+            $calls[] = 'ConsentProof::forDatabase(';
             foreach ($calls as $call) {
                 if (str_contains($source, $call)) {
                     $callers[$call][] = $path;
@@ -115,12 +127,22 @@ final class PurLinkPageviewTest extends TestCase
         ksort($callers);
         // PageUpdate's update proof goes out from the same pageview, through p202DcsClickJs().
         self::assertSame([
+            // The consent choice's proof, from the same pageview (ConsentIntake).
+            'ConsentProof::forDatabase(' => [
+                'tracking202/static/record_adv.php',
+                'tracking202/static/record_simple.php',
+            ],
             // The ChatGPT Ads pixel's browser reference proof, from a simple page's pageview.
             'OpenAiBrowserRef::proof(' => ['202-config/Click/OpenAiPixelScript.php'],
             'OpenAiPixelScript::forClick(' => ['tracking202/static/record_simple.php'],
             'PageUpdate::clickScript(' => ['202-config/connect2.php'],
             'PurLinkPageview::forDatabase(' => ['tracking202/static/record_adv.php', 'tracking202/static/record_simple.php'],
-            'PurLinkProof::issue(' => ['202-config/Click/OpenAiBrowserRef.php', '202-config/Click/PageUpdate.php', '202-config/Click/PurLinkPageview.php'],
+            'PurLinkProof::issue(' => [
+                '202-config/Click/OpenAiBrowserRef.php',
+                '202-config/Click/PageUpdate.php',
+                '202-config/Click/PurLinkPageview.php',
+                '202-config/Consent/ConsentProof.php',
+            ],
             'echo p202DcsClickJs(' => ['tracking202/static/record_adv.php', 'tracking202/static/record_simple.php'],
         ], $callers);
         $simple = (string) file_get_contents($root . '/tracking202/static/record_simple.php');

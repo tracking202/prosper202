@@ -545,6 +545,13 @@ echo p202DcsClickJs(
     (int) $mysql['ppc_account_id']
 );
 echo \Prosper202\Click\PurLinkPageview::forDatabase($_GET, trackingEnabled(), (int) $click_id, (int) $mysql['landing_page_id'], (int) $mysql['user_id'], $db);
+// The proof a consent choice made after this pageview is sent with (ConsentIntake).
+echo \Prosper202\Consent\ConsentProof::forDatabase(
+    (int) $click_id,
+    (int) $mysql['landing_page_id'],
+    (int) $mysql['user_id'],
+    $db
+);
 ?>
 
 }());

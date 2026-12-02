@@ -8149,6 +8149,50 @@ paths:
         "503":
           description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
 
+  /maxx/experiments/{key}/sources:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
+    get:
+      tags: [Maxx]
+      summary: A Maxx experiment's results by traffic source
+      description: >-
+        Visitors, conversions and payout micros by variant for each Prosper202
+        traffic source account, summed over the days written under the
+        experiment's current sections. A visit counts under the account its
+        signed rotator click names (key the account id, with account and
+        network names when Maxx has them), ~none when it came with none, and
+        ~other past 24 accounts in a day. skipped lists the days left out and
+        why (shape, before_sources). status is unavailable when Maxx cannot
+        answer by source yet.
+      operationId: getMaxxExperimentSources
+      parameters:
+        - {name: days, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 180, default: 30}}
+      responses:
+        "200":
+          description: Results by traffic source
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "No customer API key is saved on this install (details.reason no_customer_key), or Maxx refused it (key_refused) or the plan (permission_denied): save a current key in Personal settings"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Maxx is limiting requests from this account (details.upstream maxx); wait Retry-After seconds
+        "502":
+          description: Maxx answered with something this install cannot use (details.upstream maxx)
+        "503":
+          description: Maxx could not be reached, or this install could not read its customer key just now (details.upstream maxx); try again after Retry-After
+
   /maxx/experiments/{key}/insights:
     parameters:
       - {name: key, in: path, required: true, schema: {type: string, pattern: "^exp_[A-Za-z0-9]{8,64}$"}, description: "The Maxx experiment's key (exp_…)"}
@@ -21671,6 +21715,20 @@ components:
           type: integer
           enum: [0, 1]
           description: Whether a pixel that names no click may credit the latest click from the visitor's IP address.
+        user_pref_consent_banner:
+          type: integer
+          enum: [0, 1]
+          description: Whether landing pages show the built-in consent banner.
+        user_pref_consent_tools:
+          type: integer
+          enum: [0, 1]
+          description: Whether landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool.
+        user_consent_title: {type: string, description: The consent banner's title; empty for the default wording.}
+        user_consent_text: {type: string, description: The consent banner's text; empty for the default wording.}
+        user_consent_accept: {type: string, description: The Accept button's label; empty for the default.}
+        user_consent_reject: {type: string, description: The Reject button's label; empty for the default.}
+        user_consent_link: {type: string, description: The privacy policy link's text; empty for the default.}
+        user_consent_policy_url: {type: string, description: The privacy policy the banner links to; empty for none.}
         user_pref_click_id_params:
           type: string
           description: The postback parameters the account's networks send an ad click id back in, comma-separated; empty for none.
@@ -21728,8 +21786,37 @@ components:
           description: >-
             Which visitors get no tracking cookies and a masked address
             (disabled nobody, eu those GeoIP does not place outside Europe,
-            all everyone). An account made from 1.9.79 on starts at eu; one
-            made before keeps what it had.
+            all everyone). Such a visitor is linked by nothing (no landing
+            page id, no signed customer id) until they say yes on the page
+            (p202.consent(true), the consent banner, or the page's consent
+            tool). An account made from 1.9.79 on starts at eu; one made
+            before keeps what it had.
+        user_pref_consent_banner:
+          type: integer
+          enum: [0, 1]
+          description: >-
+            1 shows the landing page script's consent banner to a visitor the
+            privacy setting holds back who has not answered, unless the page
+            has a consent tool of its own; 0 shows none. An account made from
+            1.9.81 on starts at 1, one from before the upgrade at 0.
+        user_pref_consent_tools:
+          type: integer
+          enum: [0, 1]
+          description: >-
+            1 takes the answer of the page's IAB TCF v2 tool (purposes 1 and
+            7) or Google Consent Mode (ad_storage in a consent update) as the
+            visitor's; 0 counts only p202.consent() calls and the banner.
+        user_consent_title: {type: string, maxLength: 80, description: "The banner's title; \"\" for the default wording."}
+        user_consent_text: {type: string, maxLength: 600, description: "The banner's text; \"\" for the default wording."}
+        user_consent_accept: {type: string, maxLength: 40, description: "The Accept button's label; \"\" for the default."}
+        user_consent_reject: {type: string, maxLength: 40, description: "The Reject button's label; \"\" for the default."}
+        user_consent_link: {type: string, maxLength: 40, description: "The privacy policy link's text; \"\" for the default."}
+        user_consent_policy_url:
+          type: string
+          maxLength: 255
+          description: >-
+            The privacy policy the banner links to, an http:// or https://
+            address; "" for no link.
         user_pref_same_ip_fallback:
           type: integer
           enum: [0, 1]
