@@ -539,6 +539,11 @@ case "$ask" in
             "$(printf '%s' "$status" | jq -r '.data.credential.client_email')" \
             "$(printf '%s' "$status" | jq -r '.data.credential.private_key_id')"
         ;;
+    # Analyze › Client Report (client-report.json): the server's write-up, as text to paste.
+    *"for my client "*" as a report"*)
+        client=$(printf '%s' "$ask" | sed 's/.*for my client \(.*\) as a report.*/\1/')
+        p202 report client --period last30 --client "$client"
+        ;;
     # Analyze › Publishers (publishers.json): the publisher breakdown, most clicks first.
     *"Which publisher's links sent the most clicks"*)
         top=$(p202 report breakdown --breakdown publisher --period alltime --sort total_clicks --json | jq -c '.data[0] // empty')

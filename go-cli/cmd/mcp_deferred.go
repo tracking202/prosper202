@@ -204,6 +204,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Client Report: a window written up in sentences, from totals only.
+	{Name: "report_client", Command: []string{"report", "client"}, Title: "Client report for a date range", Kind: mcpRead,
+		Omit:  append([]string{"html"}, rareFilters...),
+		Note:  "A window written up for a client against the one before: give period or time_from and time_to. text is the report to paste; data its parts.",
+		Words: []string{"client report", "report for a client", "monthly report", "performance summary to send", "write up the month", "what happened and why"}},
 }
 
 func pixelAccountArg() mcpArg {

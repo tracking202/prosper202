@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/client` | A window written up for a client against the one before: what happened, why, what to do next (see [Client report](#client-report)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 
 ## Common Query Parameters
@@ -235,6 +236,50 @@ payout is `null` and the answer carries `masked: true`, as the reports' money
 does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
+`/capabilities` (1.9.81 and later).
+
+## Client report
+
+`GET /reports/client?period=lastmonth` writes a window up for a client or a
+manager, against the window before it (stepped back as `compare=previous`
+steps: last month against the month before, last30 against the 30 days before
+it, dates as the same number of days before). It takes every report filter,
+and needs a window with both ends: a period other than `alltime`, or
+`time_from` and `time_to`; anything else is a `422` naming `period`. It asks
+`access_to_campaign_data`, as the Analyze pages do.
+
+`data` is the report in parts:
+
+- `headline`, and `what_happened`, `why` and `worth_knowing` as lists of
+  sentences. `why` splits the change in cost per conversion (or return) into
+  the conversion rate, the click price and the order value; `worth_knowing`
+  names two or more days in a row with spend and no conversions where some
+  were expected (also in `tracking_gap`) and a second half weaker than the
+  first (`trend`).
+- `next_steps`: up to three, each with an `id`, a `title` and a `why`.
+- `figures`: spend, clicks, conversions, revenue and the rates, each with its
+  `value`, `previous`, `change_pct`, `better` (null when it is neither) and
+  `could_be_chance`. A change is called only when it is 3% or more and too
+  large for the traffic behind it to be chance (a two-sided test at 95% on the
+  counts behind the rate); the others are marked `could_be_chance` and left out
+  of the sentences.
+- `campaigns`: the eight with the most spend, each with this window's and the
+  last one's figures, then `more_campaigns`.
+- `goal` (`cpa` or `roas`; given, or roas when revenue is over a fifth of
+  spend) and `target`; `period_label` and `previous_label`.
+
+`text` is the same report as plain text, to paste into an email; `html=1` adds
+`html`, a standalone HTML document with its own stylesheet, to send, save or
+print to PDF. `client` and `prepared_by` (one line, up to 100 characters) are
+printed in both, and `conversion_word` (`lead`, `sale`, `trial`) is what a
+conversion is called. `target` is in the goal's unit (money per conversion for
+`cpa`, a multiple for `roas`) and needs `goal`.
+
+The figures are `/reports/summary`'s, `/reports/breakdown?breakdown=campaign`'s
+and `/reports/timeseries?interval=day`'s, so they match those reports.
+`campaigns_truncated` is true when more than 500 campaigns had traffic in a
+window. The report reads totals only, never a visitor's or customer's
+details. Servers that serve it list `features.report_client` in
 `/capabilities` (1.9.81 and later).
 
 ## Metrics Returned

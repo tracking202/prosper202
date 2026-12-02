@@ -8,6 +8,7 @@ use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\ClientReportOptions;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PreviousWindow;
 use Api\V3\Support\QueryInt;
@@ -19,6 +20,9 @@ use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Report\ClientReport\ClientReport;
+use Prosper202\Report\ClientReport\ClientReportHtml;
+use Prosper202\Report\ClientReport\ClientReportText;
 use Prosper202\Report\LocalTime;
 use Prosper202\Spend\LedgerCost;
 use Prosper202\Rotator\RuleOrder;
@@ -306,6 +310,7 @@ class ReportsController
             'timeseries' => ['interval', 'group_by'],
             'daypart', 'weekpart' => ['sort', 'sort_dir'],
             'groups'     => self::GROUPS_PARAMS,
+            'client'     => ClientReportOptions::PARAMS,
             default      => throw new \InvalidArgumentException("No report named $report"),
         };
 
@@ -1135,6 +1140,116 @@ class ReportsController
             'data' => $rows,
             'timezone' => $timezone,
         ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * GET /reports/client: a report to hand a client (ClientReport), over a
+     * window and the one before it (PreviousWindow), read from summary(),
+     * the campaign breakdown and the daily series, so every figure is the
+     * one those reports serve. `data` is the report as fields, `text` the
+     * whole of it as plain text, and with html=1 `html` a standalone
+     * document. Campaign names are the account's own (an inner join within
+     * the account); no customer record is read.
+     *
+     * @return array<string, mixed>
+     */
+    public function clientReport(array $params, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('client'));
+        $options = ClientReportOptions::read($params);
+        foreach (ClientReportOptions::PARAMS as $own) {
+            unset($params[$own]);
+        }
+        $timezone = $this->accountTimezone();
+        try {
+            $windows = PreviousWindow::of($params, static fn (): string => $timezone, $now);
+        } catch (ValidationException $refused) {
+            // Said as this report's own need: it has no compare parameter to blame.
+            if (!array_key_exists('compare', $refused->getFieldErrors())) {
+                throw $refused;
+            }
+            throw new ValidationException('Invalid window', ['period' => 'A client report covers a window with both ends and'
+                . ' compares it with the one before: give a period such as lastmonth or last30, or time_from and time_to']);
+        }
+        $now ??= time();
+
+        $current = $this->summary($windows['current']);
+        $previous = $this->summary($windows['previous']);
+        $totals = static fn (array $data): array => [
+            'cost' => (float) $data['total_cost'],
+            'clicks' => (float) $data['total_clicks'],
+            'conv' => (float) $data['total_leads'],
+            'value' => (float) $data['total_income'],
+        ];
+
+        // Every campaign of either window, the most spend first; a campaign
+        // past the 500th of a window is left out and `campaigns_truncated`
+        // says so.
+        $byCampaign = function (array $window): array {
+            $answer = $this->breakdown(['breakdown' => 'campaign', 'sort' => 'total_cost', 'limit' => (string) self::BREAKDOWN_MAX_LIMIT] + $window);
+
+            return [$answer['data'], $answer['truncated']];
+        };
+        [$currentRows, $currentCut] = $byCampaign($windows['current']);
+        [$previousRows, $previousCut] = $byCampaign($windows['previous']);
+        $campaigns = [];
+        foreach ([['c', $currentRows], ['p', $previousRows]] as [$side, $rows]) {
+            foreach ($rows as $row) {
+                $id = (int) $row['id'];
+                $campaigns[$id] ??= ['id' => $id, 'name' => (string) $row['name'], 'c' => null, 'p' => null];
+                $campaigns[$id][$side] = $totals($row);
+            }
+        }
+
+        // The window's days so far, in the account's timezone, a day with no
+        // traffic as zeros. A series the timeseries cut is not read at all:
+        // its missing days would read as days with nothing recorded.
+        $zone = new \DateTimeZone($timezone);
+        $localDay = static fn (int $t): string => (new \DateTimeImmutable('@' . $t))->setTimezone($zone)->format('Y-m-d');
+        $days = [];
+        $lastSecond = min($windows['window']['time_to'], $now);
+        if ($lastSecond >= $windows['window']['time_from']) {
+            $series = $this->timeseries(['interval' => 'day'] + $windows['current']);
+            if (!$series['truncated']) {
+                $byDay = [];
+                foreach ($series['data'] as $row) {
+                    $byDay[(string) $row['period']] = $totals($row);
+                }
+                $day = new \DateTimeImmutable($localDay($windows['window']['time_from']), $zone);
+                $last = $localDay($lastSecond);
+                for ($i = 0; $i < 2000 && $day->format('Y-m-d') <= $last; $i++, $day = $day->modify('+1 day')) {
+                    $date = $day->format('Y-m-d');
+                    $days[] = ['date' => $date] + ($byDay[$date] ?? ['cost' => 0.0, 'clicks' => 0.0, 'conv' => 0.0, 'value' => 0.0]);
+                }
+            }
+        }
+
+        $currency = (string) $current['data']['currency'];
+        $report = ClientReport::build($totals($current['data']), $totals($previous['data']), array_values($campaigns), $days, [
+            'currency' => $currency,
+            'current' => ['from' => $localDay($windows['window']['time_from']), 'to' => $localDay($windows['window']['time_to'])],
+            'previous' => ['from' => $localDay($windows['previous_window']['time_from']), 'to' => $localDay($windows['previous_window']['time_to'])],
+            'to_date' => $windows['window']['time_to'] > $now,
+            'goal' => $options['goal'],
+            'target' => $options['target'],
+            'conversion_word' => $options['conversion_word'],
+        ]);
+        $people = ['client' => $options['client'], 'prepared_by' => $options['prepared_by']];
+
+        return [
+            'data' => $report,
+            'client' => $options['client'] === '' ? null : $options['client'],
+            'prepared_by' => $options['prepared_by'] === '' ? null : $options['prepared_by'],
+            'text' => ClientReportText::render($report, $people),
+        ] + ($options['html'] ? ['html' => ClientReportHtml::document($report, $people)] : []) + [
+            'window' => $windows['window'],
+            'previous_window' => $windows['previous_window'],
+            'campaigns_truncated' => $currentCut || $previousCut,
+            'timezone' => $timezone,
+            'currency' => $currency,
+            'other_currencies' => $current['other_currencies'],
+            'unmatched_conversions' => $current['unmatched_conversions'],
+        ] + array_intersect_key($current, ['spend_ledger' => true]);
     }
 
     /**

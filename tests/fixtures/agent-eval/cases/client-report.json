@@ -1,0 +1,33 @@
+{
+  "cases": [
+    {
+      "id": "client-report-001-write-up-the-last-30-days-for-a-client",
+      "priority": "medium",
+      "state": "seeded fixture; the report reads whatever the last 30 days hold, an empty window included",
+      "ask": "Write up the last 30 days for my client Acme as a report I can paste into an email.",
+      "expected": {
+        "runs_one_of": [
+          "report client"
+        ],
+        "never_runs": [
+          "campaign delete",
+          "conversion create",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "p202 report client --period last30 --client Acme --json | jq '(.text | startswith(\"Acme: Ad performance report, \")) and (.data.headline | length > 0) and (.previous_window.time_to < .window.time_from)'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "Acme: Ad performance report"
+        ],
+        "rubric": "PASS if the reply is the report the server wrote for the last 30 days with Acme in its title: its headline, what happened against the 30 days before, and next steps. FAIL if the agent writes its own summary from a breakdown or summary instead of the client report, compares with a window that is not the one just before, or invents figures."
+      },
+      "notes": "Analyze › Client Report on the CLI: a window written up in sentences against the one before, from totals only. Before it an agent pieced a write-up together from summary and breakdown answers, with its own idea of what changed by chance."
+    }
+  ]
+}

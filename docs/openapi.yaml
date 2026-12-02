@@ -4854,6 +4854,142 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/client:
+    get:
+      tags: [Reports]
+      summary: Client report
+      description: >-
+        A window written up for a client or a manager, compared with the window
+        before it as `compare=previous` steps back: a headline, what happened,
+        why (conversion rate, click price, order value), the campaigns that
+        drove the change, what is worth knowing (two or more days with spend
+        and no conversions where some were expected, a weaker second half),
+        the key figures and up to three next steps. A change is called only
+        when it is 3% or more and too large for the traffic behind it to be
+        chance; the others are marked `could_be_chance`. Its figures are
+        /reports/summary's, /reports/breakdown's by campaign and
+        /reports/timeseries' by day, so they match those reports. It reads
+        totals only, never a visitor's or customer's details. Needs a window
+        with both ends: a period other than alltime, or time_from and time_to.
+        Asks access_to_campaign_data. Servers that serve it say
+        `features.report_client` in /capabilities (1.9.81 and later).
+      operationId: reportClient
+      parameters:
+        - name: goal
+          in: query
+          description: >-
+            What the report judges by: cpa (cost per conversion) or roas
+            (return on ad spend). Absent, roas when revenue is over a fifth of
+            spend, else cpa.
+          schema:
+            type: string
+            enum: [cpa, roas]
+        - name: target
+          in: query
+          description: >-
+            The goal's target in its unit: money per conversion for cpa, a
+            multiple for roas. A number above 0 with no currency sign; needs
+            goal.
+          schema:
+            type: string
+            example: "25"
+        - name: client
+          in: query
+          description: The client's name, printed in the title. One line, up to 100 characters.
+          schema:
+            type: string
+            maxLength: 100
+        - name: prepared_by
+          in: query
+          description: Who prepared the report, printed under the title. One line, up to 100 characters.
+          schema:
+            type: string
+            maxLength: 100
+        - name: conversion_word
+          in: query
+          description: What a conversion is called in the report (lead, sale, trial). Letters, spaces, hyphens and apostrophes, up to 40 characters.
+          schema:
+            type: string
+            maxLength: 40
+        - name: html
+          in: query
+          description: 1 to answer the report as a standalone HTML document in `html` as well
+          schema:
+            type: string
+            enum: ["0", "1", "true", "false"]
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: >-
+            The report's parts (`data`), the report as text (`text`) and, with
+            html=1, as an HTML document (`html`), over `window` against
+            `previous_window`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, text, window, previous_window, campaigns_truncated, timezone, currency]
+                properties:
+                  data:
+                    type: object
+                    description: >-
+                      headline, what_happened, why, worth_knowing and next_steps
+                      (each with id, title and why) as sentences; figures (each
+                      with metric, value, previous, change_pct, could_be_chance
+                      and better); campaigns, more_campaigns, goal, target,
+                      period_label, previous_label, tracking_gap and trend
+                    additionalProperties: true
+                  client:
+                    type: string
+                    nullable: true
+                  prepared_by:
+                    type: string
+                    nullable: true
+                  text:
+                    type: string
+                  html:
+                    type: string
+                  window:
+                    type: object
+                    additionalProperties: true
+                  previous_window:
+                    type: object
+                    additionalProperties: true
+                  campaigns_truncated:
+                    type: boolean
+                    description: More than 500 campaigns had traffic in a window; the campaign lines cover the 500 with the most spend
+                  timezone:
+                    type: string
+                  currency:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]
