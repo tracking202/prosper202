@@ -548,14 +548,24 @@ signal, so there is nothing to state on their behalf.
 - **Meta** *action source* is `website` by default. A website event needs
   the visitor's browser and the page, so a conversion reported by postback
   or API fails with a reason that names the setting: choose
-  `system_generated` for a destination that sends those. Website events
-  may be 7 days old, others 62; older ones fail unsent.
+  `system_generated` for a destination that sends those. Events may be
+  7 days old, `physical_store` events 62; older ones fail unsent.
 - **TikTok**: its request's shape is taken from TikTok's Events API 2.0 as
   the payload checker reads it. TikTok publishes no age limit for those
   events, so none is refused for its age and a backfill offers 7 days.
   TikTok answers 200 for a refused event too; its code says so, and the log
-  row shows it.
-- **LinkedIn** conversions older than 90 days fail unsent.
+  row shows it. Its rate limit (code 40100) and its internal errors (codes
+  50000 and up) are tried again like any other "later".
+- **LinkedIn** conversions older than 90 days fail unsent, and so does one
+  with neither a hashed email nor the visitor's IP address: LinkedIn
+  matches on those, and takes a hashed phone number only beside one of
+  them. LinkedIn's own click id (`li_fat_id`) is not recorded on clicks,
+  so it is not sent.
+
+A 2xx answer counts as sent only when it says the event was taken: Meta's
+`events_received` of 1 or more, TikTok's code 0. One that cannot be read
+that way is not logged `sent`, and is tried again; the event id lets the
+platform drop the second copy if the first was taken after all.
 
 **Test fire.** Meta and TikTok keep test events out of your reports only
 with a *test event code* from their test events tool: with one set, the

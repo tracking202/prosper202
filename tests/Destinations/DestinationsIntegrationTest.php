@@ -1721,7 +1721,7 @@ final class DestinationsIntegrationTest extends TestCase
         $transport = function (array $options): array {
             $this->capi[] = ['url' => (string) $options[CURLOPT_URL], 'body' => json_decode((string) $options[CURLOPT_POSTFIELDS], true), 'headers' => $options[CURLOPT_HTTPHEADER] ?? []];
 
-            return ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null, 'body' => '{"events_received":1}'];
+            return ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null, 'body' => '{"events_received":1,"code":0,"message":"OK"}'];
         };
         $sender = new WebhookSender($guard, $transport);
 

@@ -115,6 +115,14 @@ final class LinkedInCapiDestination extends ConversionsApiDestination
             // A made-up customer for the check; a test fire is never sent.
             $ids[] = ['idType' => 'SHA256_EMAIL', 'idValue' => hash('sha256', 'test@example.com')];
         }
+        // LinkedIn refuses an event with none of the identifiers it matches
+        // on (its INVALID_USER_IDENTIFICATION_FIELD_VALUE); a hashed phone
+        // is taken beside one of them but is not one itself.
+        if (array_filter($ids, static fn (array $id): bool => $id['idType'] !== 'SHA256_PHONE') === []) {
+            throw new DestinationInputException('user', 'not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has '
+                . ($ids === [] ? 'neither' : 'only a phone number, which LinkedIn does not match on by itself')
+                . '; send user data, or record the customer\'s email with the conversion');
+        }
 
         return [
             'conversion' => 'urn:lla:llaPartnerConversion:' . (string) ($settings['conversion_rule_id'] ?? ''),

@@ -176,12 +176,27 @@ final class TikTokEventsDestination extends ConversionsApiDestination
 
     protected function refusedIn(array $decoded): ?string
     {
-        $code = $decoded['code'] ?? 0;
+        if (!array_key_exists('code', $decoded)) {
+            return 'the answer did not say the event was taken (no code)';
+        }
+        $code = $decoded['code'];
         if ($code === 0 || $code === '0') {
             return null;
         }
         $message = is_string($decoded['message'] ?? null) ? trim($decoded['message']) : '';
 
         return 'code ' . (is_scalar($code) ? (string) $code : '?') . ($message !== '' ? ': ' . mb_substr($message, 0, 200) : '');
+    }
+
+    /** An unreadable answer, TikTok's rate limit (40100) and its internal errors (5xxxx) are tried again. */
+    protected function refusalRetries(array $decoded): bool
+    {
+        if (!array_key_exists('code', $decoded)) {
+            return true;
+        }
+        $code = $decoded['code'];
+        $code = is_int($code) ? (string) $code : $code;
+
+        return is_string($code) && ($code === '40100' || preg_match('/\A5[0-9]{4}\z/D', $code) === 1);
     }
 }

@@ -75,6 +75,17 @@ abstract class ConversionsApiDestination implements DestinationType
         return null;
     }
 
+    /**
+     * Whether a 2xx answer refusedIn() refused is worth sending again: an
+     * answer that could not be read, or a refusal the platform means as
+     * "later". Every event carries its DestinationEventId, so a second send
+     * of one the platform did take is dropped there as a duplicate.
+     */
+    protected function refusalRetries(array $decoded): bool
+    {
+        return false;
+    }
+
     public function credentialKeys(): array
     {
         return ['access_token'];
@@ -148,7 +159,7 @@ abstract class ConversionsApiDestination implements DestinationType
 
     /**
      * What an answer means: 2xx sent, unless the platform's words say the
-     * event was refused; 401 and 403 the token; 408, 429, 5xx and no answer
+     * event was refused or the answer cannot be read as taking it; 401 and 403 the token; 408, 429, 5xx and no answer
      * tried again by the outbox's rules; anything else failed with the
      * platform's words.
      *
@@ -174,7 +185,7 @@ abstract class ConversionsApiDestination implements DestinationType
                 return new SendResult(true, false, $status, '', $summary, $test ? $warnings : []);
             }
 
-            return new SendResult(false, false, $status, $redact($this->platform() . ' refused the event: ' . $refused), $summary, $test ? [$redact($refused)] : []);
+            return new SendResult(false, $this->refusalRetries($decoded), $status, $redact($this->platform() . ' refused the event: ' . $refused), $summary, $test ? [$redact($refused)] : []);
         }
         if ($status === 401 || $status === 403) {
             return new SendResult(false, false, $status, $redact('the ' . $this->platform() . ' access token was refused (' . $status . ($words !== '' ? ': ' . $words : '') . '); set the token again'), $summary, $test && $words !== '' ? [$redact($words)] : []);

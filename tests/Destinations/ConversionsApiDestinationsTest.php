@@ -45,7 +45,7 @@ final class ConversionsApiDestinationsTest extends TestCase
         $transport = function (array $options) use ($answer): array {
             $this->sent[] = $options;
 
-            return $answer + ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null, 'body' => '{}'];
+            return $answer + ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null, 'body' => '{"events_received":1,"code":0,"message":"OK"}'];
         };
 
         return new $class(new WebhookSender($guard, $transport));
@@ -223,6 +223,9 @@ final class ConversionsApiDestinationsTest extends TestCase
         self::assertSame('not sent: the conversion is more than 7 days old, older than Meta takes', $old->reason);
         [$offline] = $meta->validate(['pixel_id' => '123456', 'action_source' => 'physical_store'], null);
         self::assertTrue($meta->send($offline, ['access_token' => self::TOKEN], self::facts(convTime: self::NOW - 8 * 86400), false, self::NOW)->delivered);
+        // Only physical_store events may be 62 days old; Meta takes every other source's for 7.
+        [$system] = $meta->validate(['pixel_id' => '123456', 'action_source' => 'system_generated'], null);
+        self::assertSame('not sent: the conversion is more than 7 days old, older than Meta takes', $meta->send($system, ['access_token' => self::TOKEN], self::facts(convTime: self::NOW - 8 * 86400), false, self::NOW)->reason);
 
         $linkedin = $this->type(LinkedInCapiDestination::class);
         [$rule] = $linkedin->validate(['conversion_rule_id' => '77'], null);
@@ -254,6 +257,16 @@ final class ConversionsApiDestinationsTest extends TestCase
         $dropped = $send(['status' => 200, 'body' => '{"events_received":0}']);
         self::assertFalse($dropped->delivered);
         self::assertSame('Meta refused the event: Meta received no event (events_received 0)', $dropped->reason);
+        self::assertFalse($dropped->retry);
+
+        // A 2xx that does not say the event was received is not counted as sent, and is tried again.
+        foreach (['', '{}', '<html>ok</html>', '{"fbtrace_id":"A1"}'] as $body) {
+            $unread = $send(['status' => 200, 'body' => $body]);
+            self::assertFalse($unread->delivered, $body);
+            self::assertTrue($unread->retry, $body);
+            self::assertSame('Meta refused the event: the answer did not say the event was received (no events_received)', $unread->reason, $body);
+        }
+        self::assertTrue($send(['status' => 200, 'body' => '{"events_received":1,"fbtrace_id":"A1"}'])->delivered);
     }
 
     public function testATestFireIsSentOnlyWithATestEventCode(): void
@@ -313,6 +326,20 @@ final class ConversionsApiDestinationsTest extends TestCase
         self::assertFalse($refused->delivered);
         self::assertFalse($refused->retry);
         self::assertSame('TikTok refused the event: code 40001: Invalid access token', $refused->reason);
+
+        // TikTok's rate limit and internal errors come as 200 with a code, and are tried again.
+        foreach (['{"code":40100,"message":"Too many requests"}' => true, '{"code":50000,"message":"System error"}' => true, '{"code":"51002"}' => true, '{"code":40002}' => false] as $body => $retry) {
+            $later = $this->type(TikTokEventsDestination::class, ['body' => $body])->send($settings, ['access_token' => self::TOKEN], self::facts(), false, self::NOW);
+            self::assertFalse($later->delivered, $body);
+            self::assertSame($retry, $later->retry, $body);
+        }
+        // A 200 with no code is not counted as sent.
+        foreach (['', '{}', '<html>ok</html>', '{"message":"OK"}'] as $body) {
+            $unread = $this->type(TikTokEventsDestination::class, ['body' => $body])->send($settings, ['access_token' => self::TOKEN], self::facts(), false, self::NOW);
+            self::assertFalse($unread->delivered, $body);
+            self::assertTrue($unread->retry, $body);
+            self::assertSame('TikTok refused the event: the answer did not say the event was taken (no code)', $unread->reason, $body);
+        }
     }
 
     public function testLinkedInGetsOneEventWithItsVersionHeaders(): void
@@ -341,10 +368,16 @@ final class ConversionsApiDestinationsTest extends TestCase
         self::assertSame(['conversion' => 'urn:lla:llaPartnerConversion:9876543', 'id' => 'ORD-1001', 'amount' => '1200', 'currency' => 'JPY',
             'user' => ['SHA256_EMAIL', 'SHA256_PHONE', 'PLAINTEXT_IP_ADDRESS']], $result->summary);
 
-        // Without any identifier LinkedIn cannot match it, and the checker says so before anything goes.
+        // Without an identifier LinkedIn matches on it cannot take it, and nothing goes.
         $none = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(ip: null), false, self::NOW);
-        self::assertSame('not sent: user.userIds: No identifier. Send a hashed email, li_fat_id, IP, or first and last name.', $none->reason);
-        self::assertCount(1, $this->sent);
+        self::assertSame('not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has neither; send user data, or record the customer\'s email with the conversion', $none->reason);
+        // A hashed phone goes beside one of them, never alone (LinkedIn refuses that event).
+        $phoneOnly = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(ip: null, phones: [$linkedin->hashPhone('+81 3 1234 5678')]), false, self::NOW);
+        self::assertFalse($phoneOnly->delivered);
+        self::assertStringStartsWith('not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has only a phone number', $phoneOnly->reason);
+        $phoneAndIp = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(phones: [$linkedin->hashPhone('+81 3 1234 5678')]), false, self::NOW);
+        self::assertTrue($phoneAndIp->delivered, $phoneAndIp->reason);
+        self::assertCount(2, $this->sent);
     }
 
     public function testAnAmountBelowZeroOrAnUnknownCurrencyIsNotSent(): void

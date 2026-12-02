@@ -19,8 +19,8 @@ use Prosper202\Destinations\Capi\PayloadCheck;
  * A website event needs the visitor's browser (client_user_agent) and the
  * page; only a conversion whose own request came from the visitor's browser
  * has one (VisitorUserAgent), so one reported by postback fails with a
- * reason that names the action_source setting. Website events may be 7 days
- * old, others 62.
+ * reason that names the action_source setting. Events may be 7 days old,
+ * physical_store events 62.
  */
 final class MetaCapiDestination extends ConversionsApiDestination
 {
@@ -99,7 +99,7 @@ final class MetaCapiDestination extends ConversionsApiDestination
 
     protected function maxAgeSeconds(array $settings): ?int
     {
-        return (($settings['action_source'] ?? 'website') === 'website' ? 7 : 62) * 86400;
+        return (($settings['action_source'] ?? 'website') === 'physical_store' ? 62 : 7) * 86400;
     }
 
     protected function testFireSends(array $settings): bool
@@ -195,11 +195,22 @@ final class MetaCapiDestination extends ConversionsApiDestination
 
     protected function refusedIn(array $decoded): ?string
     {
-        // Meta answers 200 with events_received; fewer than sent means it dropped the event.
-        if (isset($decoded['events_received']) && (int) $decoded['events_received'] < 1) {
+        // Meta answers a taken event with events_received; an answer without
+        // it is not one Meta's API gives for a taken event, so it is not
+        // counted as sent.
+        $received = $decoded['events_received'] ?? null;
+        if (!is_int($received) && !(is_string($received) && preg_match('/\A[0-9]+\z/D', $received) === 1)) {
+            return 'the answer did not say the event was received (no events_received)';
+        }
+        if ((int) $received < 1) {
             return 'Meta received no event (events_received 0)';
         }
 
         return null;
+    }
+
+    protected function refusalRetries(array $decoded): bool
+    {
+        return !array_key_exists('events_received', $decoded);
     }
 }
