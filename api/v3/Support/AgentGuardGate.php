@@ -288,6 +288,20 @@ final class AgentGuardGate
             $read['state']['bids'] = $bids;
         }
         $res = GuardEngine::evaluate($policy, $call, $read['state']);
+        // The engine adds a turned-on or new campaign's budget to the caps
+        // only when it has one; under a cap, a budget it does not have is
+        // unknown, never nothing (CLAUDE.md #11).
+        if ($caps && $kind === 'enable' && !isset($read['unknown']['budgets'])) {
+            $campaign = $res['campaign'] ?? null;
+            if ($campaign === null || (!array_key_exists($campaign, $read['state']['budgets'] ?? []) && !array_key_exists($campaign, $read['state']['paused_budgets'] ?? []))) {
+                $read['unknown']['campaign_budget'] = 'The daily budget of ' . ($campaign ?? 'the campaign being turned on')
+                    . ' was not among the budgets given, so what turning it on adds to the caps is not known.';
+            }
+        }
+        if ($caps && $kind === 'create' && !(is_string($rule['value_arg'] ?? null) && $rule['value_arg'] !== '')) {
+            $read['unknown']['campaign_budget'] = 'The policy names no argument of ' . $call['tool']
+                . ' that holds the new daily budget (value_arg), so what it adds to the caps is not known.';
+        }
         $unknown = GuardState::relevantUnknowns($policy, $kind, $read['unknown']);
         if ($res['decision'] === 'allow' && ($rule['action'] ?? null) === 'check' && $unknown !== []) {
             $res['decision'] = 'ask';

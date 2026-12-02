@@ -47,9 +47,11 @@ place when the policy lists it.
   not.
 - A staged change a held key applies is checked again as a direct write; one a
   person applies is that person's approval.
-- A decision that rests on something the account cannot read (spend in another
-  currency, a campaign's budget the platform did not answer) asks instead of
-  allowing.
+- A decision that rests on something the account cannot read (spend or
+  conversions in another currency, a campaign's budget the platform did not
+  answer, a campaign being turned on that is in neither budget list, a create
+  tool with no `value_arg` under a cap) asks instead of allowing. Conversions
+  in another currency are not counted toward the cost per conversion.
 - A held key's writes to one account are checked and run one at a time: the
   decision, its log entry and the write happen before the next is checked. A
   write that waits more than 15 seconds for another is refused with 409
@@ -126,7 +128,9 @@ by campaign id) so the caps and steps are checked against them. Under a daily,
 monthly or per-campaign cap, `budgets` lists every running campaign's daily
 budget and `paused_budgets` the paused ones', since the caps add them all up;
 a call that raises or turns on spend without them asks, since what they add up
-to is not known. `may_run` is true when the limits are off or allow the call in
+to is not known. A logged check keeps the tool's arguments with any whose name
+says it holds a credential (a token, secret, password or key) replaced by
+`[redacted]`. `may_run` is true when the limits are off or allow the call in
 enforce mode. With `will_run`, an allowed call is logged as run and counts
 toward the change limit and the cooldown; such checks to one account are made
 one at a time, so two cannot both be let through on the same count (409

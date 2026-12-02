@@ -218,7 +218,7 @@ final class AgentGuardController
             'POST',
             '/agent-guard/check',
             $res,
-            $args,
+            StagedChangesController::redactSecrets($args),
             $runs,
             $guard['policy'],
             $runs ? 'checked before running elsewhere' : null

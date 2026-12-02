@@ -658,15 +658,16 @@ final class StagedChangesController
     /**
      * A copy with every credential-bearing value replaced, at any depth.
      *
-     * Two callers, for two reasons: present() uses it as defense in depth on
-     * a stored record written before the stage-time guard was recursive, and
+     * Three callers, for three reasons: present() uses it as defense in depth on
+     * a stored record written before the stage-time guard was recursive,
      * apply() uses it on the write's result, where it is the only guard —
      * that response is minted by the handler and never passed through
-     * stage(). It replaces rather than removes so the shape the CLI renders
+     * stage() — and AgentGuardController::check() on the arguments of an ad
+     * platform's tool before they are logged. It replaces rather than removes so the shape the CLI renders
      * survives: an absent key reads as "no such value", a placeholder as
      * "withheld".
      */
-    private static function redactSecrets(array $payload): array
+    public static function redactSecrets(array $payload): array
     {
         foreach ($payload as $key => $value) {
             if (self::isSecretKeyName((string)$key)) {

@@ -86,11 +86,21 @@ final class GuardState
             if ($i < 0 || $i >= $hourCount) {
                 continue;
             }
-            $hourConv[$i] += (float) $r['conv'];
+            // A sale in another currency answers spend in that currency, which
+            // is not counted either: counting it here would lower the cost per
+            // conversion of the policy's currency.
             if ((string) $r['currency'] === $currency) {
+                $hourConv[$i] += (float) $r['conv'];
                 $hourValue[$i] += (float) $r['value'];
-            } elseif ((float) $r['value'] != 0.0) {
-                $unknown['value_currency'] = 'Some sales are in ' . ((string) $r['currency'] !== '' ? (string) $r['currency'] : 'no recorded currency')
+                continue;
+            }
+            $other = (string) $r['currency'] !== '' ? (string) $r['currency'] : 'no recorded currency';
+            if ((float) $r['conv'] != 0.0) {
+                $unknown['conv_currency'] = 'Some conversions are in ' . $other . ', not ' . $currency
+                    . ', so cost per conversion over the kill switch\'s hours is not known.';
+            }
+            if ((float) $r['value'] != 0.0) {
+                $unknown['value_currency'] = 'Some sales are in ' . $other
                     . ', not ' . $currency . ', so return on spend over the kill switch\'s hours is not known.';
             }
         }
@@ -142,6 +152,7 @@ final class GuardState
         foreach ($unknown as $what => $why) {
             $matters = match ($what) {
                 'spend', 'spend_currency' => $kill || ($grows || $kind === 'bid') && ($caps || $spike),
+                'conv_currency' => $k['target_cpa'] > 0 && $k['cpa_multiple'] > 0,
                 'value_currency' => $k['roas_floor'] > 0,
                 'budgets' => $grows && ($caps || ($kind === 'enable' && $c['campaign_daily_budget'] > 0)),
                 default => true,

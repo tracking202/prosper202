@@ -13,6 +13,7 @@ use Api\V3\Exception\WriteCommittedException;
 use Api\V3\HttpException;
 use Api\V3\Support\AgentGuardGate;
 use PHPUnit\Framework\TestCase;
+use Prosper202\AgentGuard\GuardState;
 use Prosper202\AgentGuard\Policy;
 
 /**
@@ -64,7 +65,7 @@ final class AgentGuardIntegrationTest extends TestCase
     protected function setUp(): void
     {
         self::requireScratch();
-        foreach (['202_agent_guard', '202_agent_guard_log', '202_spend_ledger'] as $table) {
+        foreach (['202_agent_guard', '202_agent_guard_log', '202_spend_ledger', '202_ad_spend_sync', '202_ad_connections', '202_conversion_logs'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
         }
         // The tests share one connection, and an allowed check keeps the account's lock until released.
@@ -73,7 +74,7 @@ final class AgentGuardIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_agent_guard', '202_agent_guard_log', '202_spend_ledger', '202_api_keys', '202_users_pref', '202_users'] as $table) {
+        foreach (['202_agent_guard', '202_agent_guard_log', '202_spend_ledger', '202_ad_spend_sync', '202_ad_connections', '202_conversion_logs', '202_api_keys', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
         }
     }
@@ -463,6 +464,85 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertSame(['state_unknown'], array_column($given['reasons'], 'code'));
         self::assertStringNotContainsString('daily budgets', $texts($given));
         self::assertSame('daily_cap', self::api()->check($call + ['budgets' => ['1' => 480], 'paused_budgets' => ['9' => 50]])['data']['reasons'][0]['code']);
+    }
+
+    /** A connection that syncs its spend, so spend so far is known and no allow asks for want of it. */
+    private static function syncSpend(): void
+    {
+        self::q('INSERT INTO 202_ad_connections (user_id, platform, ppc_account_id, account_ref, name, currency, timezone, credentials, setup, status, created_at, updated_at, deleted_at)'
+            . ' VALUES (' . self::USER . ", 'chatgpt_ads', 0, 'acct', 'Ads', 'USD', 'UTC', '', '', 'ok', 1, 1, NULL)");
+        self::q('INSERT INTO 202_ad_spend_sync (connection_id, user_id, enabled, updated_at) VALUES (' . self::$db->insert_id . ', ' . self::USER . ', 1, 1)');
+    }
+
+    public function testABudgetTheCallDoesNotGiveIsNotAddedToTheCapsAsNone(): void
+    {
+        self::syncSpend();
+        $tools = Policy::starting('USD')['tools'] + [
+            'meta.enable_campaign' => ['kind' => 'enable', 'action' => 'check', 'campaign_arg' => 'campaign_id'],
+            'meta.create_campaign' => ['kind' => 'create', 'action' => 'check'],
+            'meta.create_budgeted' => ['kind' => 'create', 'action' => 'check', 'value_arg' => 'daily_budget'],
+        ];
+        self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
+            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => $tools]));
+        $budgets = ['budgets' => ['1' => 100], 'paused_budgets' => ['2' => 30]];
+
+        $enable = ['tool' => 'meta.enable_campaign', 'args' => ['campaign_id' => '9']] + $budgets;
+        $missing = self::api()->check($enable)['data'];
+        self::assertSame(['ask', ['state_unknown']], [$missing['decision'], array_column($missing['reasons'], 'code')], 'a campaign in neither list');
+        self::assertStringContainsString('The daily budget of 9 was not among the budgets given', $missing['reasons'][0]['text']);
+        self::assertSame('allow', self::api()->check(['paused_budgets' => ['9' => 50]] + $enable)['data']['decision'], 'its budget given, it is added');
+        self::assertSame('allow', self::api()->check(['budgets' => ['1' => 100, '9' => 50]] + $enable)['data']['decision'], 'already running, it adds nothing');
+
+        $create = self::api()->check(['tool' => 'meta.create_campaign', 'args' => ['name' => 'Spring']] + $budgets)['data'];
+        self::assertSame(['ask', ['state_unknown']], [$create['decision'], array_column($create['reasons'], 'code')], 'a create whose budget the policy cannot find');
+        self::assertStringContainsString('(value_arg)', $create['reasons'][0]['text']);
+        self::assertSame('allow', self::api()->check(['tool' => 'meta.create_budgeted', 'args' => ['daily_budget' => 50]] + $budgets)['data']['decision']);
+        self::assertSame('daily_cap', self::api()->check(['tool' => 'meta.create_budgeted', 'args' => ['daily_budget' => 450]] + $budgets)['data']['reasons'][0]['code']);
+
+        self::api()->put(self::settings(['mode' => 'enforce', 'approval' => ['budget_increase_over' => 0, 'new_spend' => false],
+            'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => $tools]));
+        self::assertSame('allow', self::api()->check($enable)['data']['decision'], 'with no cap, nothing rests on the budget');
+        self::assertSame('allow', self::api()->check(['tool' => 'meta.create_campaign', 'args' => []] + $budgets)['data']['decision']);
+    }
+
+    public function testConversionsInAnotherCurrencyDoNotLowerTheCostPerConversion(): void
+    {
+        $hour = intdiv(self::NOW_MS, 1000) - intdiv(self::NOW_MS, 1000) % 3600;
+        for ($i = 0; $i < 6; $i++) {
+            self::q('INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
+                . ' VALUES (' . self::USER . ", 'chatgpt_ads', 'acct', 'cmp', 'ad$i', " . ($hour - $i * 3600) . ", 20, 'USD', $hour, $hour)");
+        }
+        $sale = static function (int $n, string $currency) use ($hour): void {
+            self::q('INSERT INTO 202_conversion_logs SET click_id = ' . (619100 + $n) . ', user_id = ' . self::USER . ', campaign_id = 0, click_payout = 0,'
+                . ' click_time = ' . ($hour - 7200) . ', conv_time = ' . ($hour - 1800) . ", time_difference = '', ip = '', pixel_type = 0, user_agent = '',"
+                . " deleted = 0, source = 'pixel', payable = 1, dedupe_key = 'guard-$n', currency = " . self::str($currency));
+        };
+        // 120 of spend over six hours against a limit of 80 per conversion.
+        self::api()->put(self::settings(['kill_switch' => ['target_cpa' => 40, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0]]));
+        $sale(1, 'USD');
+        $sale(2, 'USD');
+        $status = self::api()->get()['data']['status'];
+        self::assertSame([false, false], [$status['kill_switch']['tripped'], isset(((array) $status['unknown'])['conv_currency'])], 'two sales: 60 each');
+
+        self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
+        $sale(3, 'EUR');
+        $sale(4, 'EUR');
+        $status = self::api()->get()['data']['status'];
+        self::assertSame('kill_cpa', $status['kill_switch']['code'] ?? null, 'sales in euros answer spend in euros, not this spend');
+        self::assertStringContainsString('Some conversions are in EUR', ((array) $status['unknown'])['conv_currency'] ?? '');
+
+        $policy = self::api()->get()['data']['policy'];
+        self::assertArrayHasKey('conv_currency', GuardState::relevantUnknowns($policy, 'budget', ['conv_currency' => 'x']));
+        $policy['kill_switch']['target_cpa'] = 0;
+        self::assertSame([], GuardState::relevantUnknowns($policy, 'budget', ['conv_currency' => 'x']), 'without a cost-per-conversion rule nothing rests on it');
+    }
+
+    public function testACheckLogsTheToolsArgumentsWithoutTheirSecrets(): void
+    {
+        self::api()->put(self::settings());
+        $logId = self::api()->check(['tool' => 'google_ads.anything', 'args' => ['campaign_id' => '9', 'access_token' => 'ya29.secret', 'nested' => ['client_secret' => 'shh']]])['data']['log_id'];
+        $args = json_decode((string) self::$db->query('SELECT args FROM 202_agent_guard_log WHERE log_id = ' . (int) $logId)->fetch_row()[0], true);
+        self::assertSame(['campaign_id' => '9', 'access_token' => '[redacted]', 'nested' => ['client_secret' => '[redacted]']], $args);
     }
 
     public function testTheCooldownSeesAChangeBehindMoreChangesThanAnyLimit(): void

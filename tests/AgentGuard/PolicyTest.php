@@ -61,6 +61,11 @@ final class PolicyTest extends TestCase
         );
         self::assertSame('ad_group_activate', RouteTool::of('POST', '/ad-connections/4/ad-groups/g/activate', 'ad-connections', $p)['tool']);
         self::assertSame('ad_activate', RouteTool::of('POST', '/ad-connections/4/ads/a/activate', 'ad-connections', $p)['tool']);
+        self::assertSame(
+            ['tool' => 'ad_campaign_activate', 'args' => ['connection_id' => 12345678901, 'level' => 'campaigns', 'object_id' => 'c']],
+            RouteTool::of('POST', '/ad-connections/12345678901/campaigns/c/activate', 'ad-connections', $p),
+            'an id of any length the router takes is the ad tool, never setup'
+        );
         self::assertSame(Policy::TEMPLATE_TOOL, RouteTool::of('POST', '/ad-connections/4/campaigns/c/template', 'ad-connections', $p)['tool']);
         self::assertSame(Policy::EVENT_SETTINGS_TOOL, RouteTool::of('POST', '/ad-connections/4/ads/a/event-settings', 'ad-connections', $p)['tool']);
         self::assertSame(Policy::SETUP_TOOL, RouteTool::of('PUT', '/ad-connections/4', 'ad-connections', $p)['tool'], 'a write to the connection itself is setup');

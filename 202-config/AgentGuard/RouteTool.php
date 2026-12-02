@@ -14,7 +14,7 @@ namespace Prosper202\AgentGuard;
  */
 final class RouteTool
 {
-    private const AD_OBJECT = '#^/ad-connections/([1-9][0-9]{0,9})/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#D';
+    private const AD_OBJECT = '#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#D';
 
     private function __construct()
     {

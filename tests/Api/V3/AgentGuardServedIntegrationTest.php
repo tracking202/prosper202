@@ -127,7 +127,6 @@ final class AgentGuardServedIntegrationTest extends TestCase
         }
         $raw = (string) curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        curl_close($ch);
         $decoded = json_decode($raw, true);
 
         return [$status, is_array($decoded) ? $decoded : [], $raw];

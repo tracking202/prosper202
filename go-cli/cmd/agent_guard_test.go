@@ -196,3 +196,35 @@ func TestAgentGuardShowTable(t *testing.T) {
 		}
 	}
 }
+
+// The connector's agent_guard_check takes will_run, as its Note tells an agent to send it, and passes it on:
+// without it an agent's changes on an ad platform would never count toward the change limits or the cooldown.
+func TestAgentGuardCheckToolTakesWillRun(t *testing.T) {
+	tools, err := buildMCPDeferredTools(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tool := range tools {
+		if tool.Name == "agent_guard_check" {
+			found = true
+			if p, ok := tool.InputSchema.Properties["will_run"]; !ok || p.Type != "boolean" {
+				t.Errorf("agent_guard_check will_run: %+v (present %v)", p, ok)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("agent_guard_check is not offered")
+	}
+	fake, _, err := agentGuardRun(t, "mcp", "call", "agent_guard_check", "--input", `{"tool":"ad_campaign_activate","args":{"object_id":"cmp_1"},"will_run":true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]interface{}
+	if err := json.Unmarshal([]byte(fake.bodies["POST /api/v3/agent-guard/check"]), &body); err != nil {
+		t.Fatalf("%v: %q", err, fake.data())
+	}
+	if body["will_run"] != true || body["tool"] != "ad_campaign_activate" {
+		t.Errorf("body = %v", body)
+	}
+}
