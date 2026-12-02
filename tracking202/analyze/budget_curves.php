@@ -122,7 +122,7 @@ $filters = [
 $noteText = [
     'no_recent_spend' => 'No spend in the last 7 days, so it is left as it is.',
     'few_spend_days' => 'Fewer than 7 days with spend, so it is left as it is.',
-    'no_outcome' => 'Nothing came back yet, so it is left as it is.',
+    'no_outcome' => 'Nothing came back yet, so it can give budget to the others but takes none.',
     'no_fit' => 'Its days did not give a curve, so it is left as it is.',
     'spend_barely_moved' => 'Its spend barely moved, so the curve leans on how sources usually bend.',
     'few_sales' => 'Too few sales to say much, so the curve leans on how sources usually bend.',
@@ -343,8 +343,9 @@ template_top('Budget Curves');
         . ' Now is the last 7 days\' average.'
         . ' The safe range keeps each source within spend its own days have shown.';
     if ($report['left_out']['groups'] > 0) {
-        echo ' The ' . BudgetCurvesController::MAX_GROUPS . ' costliest are planned; '
-            . number_format((int) $report['left_out']['groups']) . ' more, with '
+        $atLeast = $report['left_out']['more'] === true ? 'at least ' : '';
+        echo ' The ' . BudgetCurvesController::MAX_GROUPS . ' costliest are planned; ' . $atLeast
+            . number_format((int) $report['left_out']['groups']) . ' more, with ' . $atLeast
             . $money((float) $report['left_out']['spend']) . ' of spend, are left as they are.';
     } ?></p>
 

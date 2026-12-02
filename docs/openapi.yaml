@@ -4878,8 +4878,9 @@ paths:
         today's split. `verdict` is `move`, `keep` (too small or too
         unsure a gain), `not_enough` (fewer than two sources with 7 days of
         spend and an outcome) or `no_spend`. A source that cannot be fitted
-        keeps its budget (`state` held, paused or no_outcome, with a
-        `note`).
+        keeps its budget (`state` held or paused, with a `note`), except one
+        with spend and nothing back (`no_outcome`), which can give budget,
+        at most `step` of it per step, and takes none.
 
 
         The window is whole days of the account's zone ending yesterday:
@@ -5118,7 +5119,11 @@ paths:
                         type: number
                       more:
                         type: boolean
-                        description: True when there were more sources than the 500 costliest read.
+                        description: >-
+                          True when there were more sources than the 500
+                          costliest read, so groups and spend count only
+                          those read: at least that many, with at least that
+                          spend.
                   timezone:
                     type: string
                   currency:

@@ -176,6 +176,16 @@ func TestReportBudgetNoteForEachVerdict(t *testing.T) {
 	if n := budgetSummaryNote(conv); !strings.Contains(n, "from 3 sources to D") || !strings.Contains(n, "likely 2.5 conversions more") || strings.Contains(n, "plans conversions") {
 		t.Errorf("move in conversions: %q", n)
 	}
+	spend := json.Number("480")
+	cut := keep
+	cut.LeftOut.Groups, cut.LeftOut.Spend, cut.LeftOut.More = 480, &spend, true
+	if n := budgetSummaryNote(cut); !strings.Contains(n, "at least 480 smaller source(s), at least 480.00 USD of spend") {
+		t.Errorf("left_out past the first 500 is a lower bound: %q", n)
+	}
+	cut.LeftOut.More = false
+	if n := budgetSummaryNote(cut); strings.Contains(n, "at least") || !strings.Contains(n, "480 smaller source(s), 480.00 USD") {
+		t.Errorf("left_out read whole is exact: %q", n)
+	}
 }
 
 // What the server would refuse is refused before any request, naming the flag.

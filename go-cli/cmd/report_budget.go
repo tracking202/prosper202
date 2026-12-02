@@ -35,8 +35,10 @@ var reportBudgetCmd = &cobra.Command{
 		"source's budget per step, and says how much more a day one step is likely to bring (gain, gain_low to\n" +
 		"gain_high) and the chance it does better than today's split (chance_better).\n\n" +
 		"verdict is move, keep (the gain is too small or too unsure), not_enough (fewer than two sources with 7 days of\n" +
-		"spend and something back) or no_spend. A source without enough days keeps its budget (state held, paused or\n" +
-		"no_outcome, and a note saying why). The 20 costliest sources are planned; left_out counts the rest.\n\n" +
+		"spend and something back) or no_spend. A source without enough days keeps its budget (state held or paused,\n" +
+		"and a note saying why); one with spend and nothing back (no_outcome) can give budget but takes none. The 20\n" +
+		"costliest sources are planned; left_out counts the rest (at least that many when\n" +
+		"left_out.more is true, as only the 500 costliest are read).\n\n" +
 		"The window is whole days ending yesterday: the last 42 by default, or 14 to 90 with --period or\n" +
 		"--time-from/--time-to. Nothing is changed on any ad platform.",
 	Example: "  p202 report budget\n" +
@@ -152,6 +154,7 @@ type budgetAnswer struct {
 	LeftOut struct {
 		Groups int          `json:"groups"`
 		Spend  *json.Number `json:"spend"`
+		More   bool         `json:"more"`
 	} `json:"left_out"`
 }
 
@@ -231,7 +234,12 @@ func budgetSummaryNote(a budgetAnswer) string {
 		note += " Nothing had revenue, so it plans conversions."
 	}
 	if a.LeftOut.Groups > 0 {
-		note += fmt.Sprintf(" %d smaller source(s), %s of spend, are not planned.", a.LeftOut.Groups, budgetAmount(a.LeftOut.Spend, a.Currency))
+		atLeast := ""
+		if a.LeftOut.More {
+			atLeast = "at least "
+		}
+		note += fmt.Sprintf(" %s%d smaller source(s), %s%s of spend, are not planned.",
+			atLeast, a.LeftOut.Groups, atLeast, budgetAmount(a.LeftOut.Spend, a.Currency))
 	}
 	return note
 }

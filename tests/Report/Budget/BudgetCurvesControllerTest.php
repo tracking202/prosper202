@@ -93,8 +93,15 @@ final class BudgetCurvesControllerTest extends TestCase
                     $rows[] = ['id' => $id, 'name' => "Source $id", 'total_cost' => $cost];
                 }
                 usort($rows, static fn (array $a, array $b): int => $b['total_cost'] <=> $a['total_cost']);
+                // One page, as the real breakdown answers: `truncated` when rows remain past it.
+                $limit = (int) $params['limit'];
 
-                return ['data' => $rows, 'truncated' => false, 'currency' => 'USD', 'other_currencies' => []];
+                return [
+                    'data' => array_slice($rows, 0, $limit),
+                    'truncated' => count($rows) > $limit,
+                    'currency' => 'USD',
+                    'other_currencies' => [],
+                ];
             }
 
             public function timeseries(array $params): array
@@ -243,6 +250,37 @@ final class BudgetCurvesControllerTest extends TestCase
         $row = array_column($answer['data'], null, 'name')['Source 3'];
         self::assertSame('paused', $row['state']);
         self::assertSame('no_recent_spend', $row['note']);
+    }
+
+    public function testMoreSourcesThanOnePageReadSaysTheCountIsALowerBound(): void
+    {
+        // 1,100 more sources than the breakdown's 500 a page: only the first page is read.
+        $extra = [];
+        for ($id = 1; $id <= 1100; $id++) {
+            $extra[1000 + $id] = 1.0;
+        }
+        $answer = $this->controller(self::shoes(), $extra)->curves([]);
+        // The four shoes sources and 16 of the extras are planned; 480 more were read, and more remain.
+        self::assertSame(['groups' => 480, 'spend' => 480.0, 'more' => true], $answer['left_out']);
+    }
+
+    public function testASourceWithNothingBackGivesBudgetAndTakesNone(): void
+    {
+        $groups = (new BudgetDays(6))->make(
+            [
+                ...self::SHOES,
+                ['name' => 'Nothing back', 'spend' => 100.0, 'sales' => 0.0, 'bend' => 0.5, 'value' => 0.0],
+            ],
+            42,
+            self::yesterday() - 41
+        );
+        $answer = $this->controller($groups)->curves([]);
+        $row = array_column($answer['data'], null, 'name')['Nothing back'];
+        self::assertSame('no_outcome', $row['state']);
+        self::assertLessThan($row['today'], $row['new'], 'it gives up one step of its budget');
+        self::assertLessThanOrEqual($row['new'], $row['best_split']);
+        self::assertContains('Nothing back', $answer['move_from']);
+        self::assertNotContains('Nothing back', $answer['move_to']);
     }
 
     public function testARequestedFilterForTheDimensionIsReplacedByThePicks(): void
