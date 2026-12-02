@@ -44,6 +44,147 @@ final class LateSalesEstimateTest extends TestCase
         ];
     }
 
+    /**
+     * One source with only today's clicks, each [seconds old, clicks], and
+     * a history of $historyClicks clicks whose $historySales sales came on
+     * day 3 or later.
+     *
+     * @param list<array{0: int, 1: int}> $ages
+     * @return array<string, mixed>
+     */
+    private static function today(array $ages, int $sales, int $historyClicks = 0, int $historySales = 0, float $cost = 500.0): array
+    {
+        $hours = array_map(static fn (array $a): array => [self::NOW - $a[0], $a[1]], $ages);
+
+        return [
+            'id' => 1,
+            'name' => 'Source 1',
+            'days' => [self::TODAY => ['clicks' => array_sum(array_column($ages, 1)), 'cost' => $cost, 'income' => 50.0 * $sales, 'sales' => $sales]],
+            'hours' => [self::TODAY => $hours],
+            'lags' => $historySales > 0 ? [50 => $historySales] : [],
+            'after_horizon' => 0,
+            'history_clicks' => $historyClicks,
+            'history_sales' => $historySales,
+            'history_income' => 50.0 * $historySales,
+        ];
+    }
+
+    /**
+     * Every row an answer serves: the days, each source's days and totals,
+     * and the totals.
+     *
+     * @param array<string, mixed> $answer
+     * @return list<array<string, mixed>>
+     */
+    private static function rows(array $answer): array
+    {
+        $rows = [...$answer['days'], $answer['totals']];
+        foreach ($answer['sources'] as $source) {
+            array_push($rows, $source['totals'], ...$source['days']);
+        }
+
+        return $rows;
+    }
+
+    /** A click is one sale at most, so no row expects more sales than it has clicks. */
+    private static function assertBounded(array $answer, string $case): void
+    {
+        foreach (self::rows($answer) as $row) {
+            $label = $case . ' ' . json_encode($row);
+            if ($row['sales_expected'] === null) {
+                foreach (['sales_to_come', 'sales_low', 'sales_high', 'share_arrived', 'income_expected', 'cpa_expected', 'roi_expected'] as $key) {
+                    self::assertNull($row[$key], "$key: $label");
+                }
+                self::assertFalse($row['estimate_known'], $label);
+                continue;
+            }
+            self::assertTrue($row['estimate_known'], $label);
+            self::assertLessThanOrEqual($row['total_clicks'], $row['sales_expected'], $label);
+            self::assertLessThanOrEqual($row['total_clicks'], $row['sales_high'], $label);
+            self::assertLessThanOrEqual($row['sales_high'], $row['sales_low'], $label);
+            self::assertGreaterThanOrEqual($row['sales_seen'], $row['sales_low'], $label);
+        }
+    }
+
+    public function testOneSaleOnYoungClicksNeverExpectsMoreSalesThanClicks(): void
+    {
+        $cases = [
+            'one click an hour old' => [[[3600, 1]], 1],
+            '100 clicks a minute old' => [[[60, 100]], 1],
+            '20 clicks half an hour old' => [[[1800, 20]], 1],
+            '1000 clicks two hours old, 300 sales' => [[[7200, 1000]], 300],
+            '1000 clicks within the hour' => [[[3600, 500], [600, 500]], 1],
+        ];
+        foreach ($cases as $name => [$ages, $sales]) {
+            foreach (array_keys(LagCurve::PRESETS) as $preset) {
+                foreach ([[0, 0], [4000, 40]] as [$historyClicks, $historySales]) {
+                    $answer = LateSalesEstimate::build([self::TODAY], ['1' => self::today($ages, $sales, $historyClicks, $historySales)], self::NOW, 30, $preset);
+                    self::assertBounded($answer, "$name, $preset, history $historyClicks/$historySales");
+                }
+            }
+        }
+    }
+
+    public function testAYoungRunLeansOnTheHistoryRateEvenWithASaleOfItsOwn(): void
+    {
+        // 1% of the history's clicks converted, all on day 3 or later. One
+        // sale in the first hour of 1000 clicks says little against that:
+        // about 10 expected on every curve, not thousands.
+        foreach (array_keys(LagCurve::PRESETS) as $preset) {
+            $answer = LateSalesEstimate::build([self::TODAY], ['1' => self::today([[3600, 500], [600, 500]], 1, 4000, 40)], self::NOW, 30, $preset);
+            self::assertGreaterThan(5.0, $answer['totals']['sales_expected'], $preset);
+            self::assertLessThan(20.0, $answer['totals']['sales_expected'], $preset);
+            self::assertLessThan(60, $answer['totals']['sales_high'], $preset);
+        }
+    }
+
+    public function testWithNoHistoryAndTooLittleTimeTheEstimateIsNotKnown(): void
+    {
+        // A new account's first hour: no older clicks to measure a rate on,
+        // and too little of its own clicks' sales can be in to measure one.
+        // Neither a sale nor its absence is a projection.
+        foreach ([0, 1] as $sales) {
+            $answer = LateSalesEstimate::build([self::TODAY], ['1' => self::today([[3600, 500], [600, 500]], $sales)], self::NOW, 30, 'days');
+            $totals = $answer['totals'];
+            self::assertFalse($totals['estimate_known'], "$sales sales");
+            self::assertNull($totals['sales_expected']);
+            self::assertNull($totals['share_arrived']);
+            self::assertNull($totals['cpa_expected']);
+            self::assertSame($sales, $totals['sales_seen']);
+            self::assertSame(1000, $totals['total_clicks']);
+            self::assertFalse($answer['sources'][0]['totals']['estimate_known']);
+            self::assertFalse($answer['days'][0]['estimate_known']);
+        }
+
+        // Days whose clicks have had the time measure their own rate.
+        $old = self::source(1, [], 0, 2, 30);
+        $old['hours'][self::YESTERDAY] = [[self::NOW - 4 * 86400, 1000]];
+        $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], ['1' => $old], self::NOW, 30, 'fast');
+        self::assertTrue($answer['totals']['estimate_known']);
+        self::assertNotNull($answer['totals']['sales_expected']);
+    }
+
+    public function testNoRowExpectsMoreThanItsClicksOnAnyInput(): void
+    {
+        mt_srand(598);
+        for ($run = 0; $run < 300; $run++) {
+            $preset = array_keys(LagCurve::PRESETS)[mt_rand(0, 3)];
+            $sources = [];
+            foreach (range(1, mt_rand(1, 3)) as $id) {
+                $ages = [];
+                foreach (range(1, mt_rand(1, 4)) as $unused) {
+                    $ages[] = [mt_rand(30, 12 * 3600), mt_rand(0, 3) === 0 ? mt_rand(1, 3) : mt_rand(1, 2000)];
+                }
+                $clicks = array_sum(array_column($ages, 1));
+                $historyClicks = [0, 0, mt_rand(1, 50), mt_rand(100, 100000)][mt_rand(0, 3)];
+                $source = self::today($ages, mt_rand(0, 2) === 0 ? $clicks : mt_rand(0, min($clicks, 5)), $historyClicks, mt_rand(0, intdiv($historyClicks, 20)));
+                $source['id'] = $id;
+                $sources[(string) $id] = $source;
+            }
+            self::assertBounded(LateSalesEstimate::build([self::TODAY], $sources, self::NOW, 30, $preset), "run $run, $preset");
+        }
+    }
+
     public function testWithNothingMeasuredTheFallbackCurveIsUsed(): void
     {
         $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], ['7' => self::source(7, [])], self::NOW, 30, 'fast');

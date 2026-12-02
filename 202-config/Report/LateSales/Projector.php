@@ -16,18 +16,27 @@ namespace Prosper202\Report\LateSales;
  * its clicks × arrived, and its unseen sales, Poisson(clicks × (1 − arrived)
  * × rate), are then negative binomial.
  *
- * A run with no sale yet has no pooled rate of its own, and the projection
- * then gives nothing: a slow source's first days would read as final. Where
- * the caller knows a rate for these clicks (the source's sales per click
- * over the history window), that rate stands in for the pooled one.
+ * Where the caller knows a rate for these clicks (the source's sales per
+ * click over the history window), the pooled rate leans on it by
+ * PRIOR_STRENGTH sales' worth, sales or none: one sale on clicks whose
+ * curve says almost nothing can be in yet is not a rate of thousands. With
+ * no such rate the run's own is used only once a tenth of its clicks'
+ * sales can be in (MIN_OWN_ARRIVED) and it is at most one sale per click;
+ * otherwise the projection is not known, which is not 0 to come.
+ *
+ * A click is one sale at most, so no day expects more than its clicks less
+ * its sales, its range included.
  */
 final class Projector
 {
-    /** How many sales' worth of weight the pooled rate carries on each day. */
+    /** How many sales' worth of weight the pooled rate carries on each day, and the history rate on the run. */
     public const float PRIOR_STRENGTH = 3.0;
 
     /** No day is counted as having less than this share in: a click a minute old. */
     public const float MIN_ARRIVED = 1e-4;
+
+    /** With no history rate, the share of the run's sales that must be in before its own rate is one. */
+    public const float MIN_OWN_ARRIVED = 0.1;
 
     private function __construct()
     {
@@ -35,37 +44,62 @@ final class Projector
 
     /**
      * @param list<array{units: float|int, arrived: float, seen: int}> $days
-     * @param ?float $fallbackRate sales per click to use when the run saw no sale
-     * @return array{rate: ?float, to_come: float, variance: float,
+     * @param ?float $historyRate sales per click these clicks are expected to convert at, if known
+     * @return array{rate: ?float, known: bool, to_come: float, variance: float,
      *   days: list<array{to_come: float, variance: float, low: int, high: int}>}
      */
-    public static function project(array $days, float $low, float $high, ?float $fallbackRate = null): array
+    public static function project(array $days, float $low, float $high, ?float $historyRate = null): array
     {
         $seenAll = 0;
+        $units = 0.0;
         $exposure = 0.0;
+        $stillToArrive = 0.0;
         $prepared = [];
         foreach ($days as $day) {
             if ($day['units'] < 0 || $day['seen'] < 0) {
                 throw new \InvalidArgumentException('A day has negative clicks or sales');
             }
             $arrived = min(1.0, max(self::MIN_ARRIVED, $day['arrived']));
-            $prepared[] = ['units' => (float) $day['units'], 'arrived' => $arrived, 'seen' => $day['seen']];
+            $prepared[] = ['units' => (float) $day['units'], 'arrived' => $arrived, 'seen' => $day['seen'],
+                'ceiling' => max(0.0, (float) $day['units'] - $day['seen'])];
             $seenAll += $day['seen'];
+            $units += $day['units'];
             $exposure += $day['units'] * $arrived;
+            $stillToArrive += $day['units'] * (1 - $arrived);
         }
-        if ($fallbackRate !== null && !($fallbackRate >= 0.0 && is_finite($fallbackRate))) {
-            throw new \InvalidArgumentException("A fallback rate is a sales per click of 0 or more, not $fallbackRate");
+        if ($historyRate !== null && !($historyRate >= 0.0 && is_finite($historyRate))) {
+            throw new \InvalidArgumentException('A history rate is a sales per click of 0 or more, not ' . var_export($historyRate, true));
         }
-        $own = $seenAll > 0 && $exposure > 0.0;
-        $rate = $own ? $seenAll / $exposure : ($fallbackRate !== null && $fallbackRate > 0.0 ? $fallbackRate : null);
+
+        // The rate and how sure of it the run is: Gamma(shape, inverse scale).
+        if ($historyRate !== null && $historyRate > 0.0) {
+            $shape = self::PRIOR_STRENGTH + $seenAll;
+            $scale = self::PRIOR_STRENGTH / $historyRate + $exposure;
+            $rate = min(1.0, $shape / $scale);
+            $known = true;
+        } elseif ($units <= 0.0 || ($historyRate === 0.0 && $seenAll === 0)) {
+            // Nothing to come, or a history that measured no sale and a run
+            // with none either.
+            [$shape, $scale, $rate, $known] = [0.0, 0.0, 0.0, true];
+        } else {
+            $shape = $seenAll + 0.5;
+            $scale = $exposure;
+            $rate = $seenAll / $exposure;
+            $known = $exposure >= self::MIN_OWN_ARRIVED * $units && $rate <= 1.0;
+        }
+        if (!$known) {
+            $out = array_map(static fn (): array => ['to_come' => 0.0, 'variance' => 0.0, 'low' => 0, 'high' => 0], $prepared);
+
+            return ['rate' => null, 'known' => false, 'to_come' => 0.0, 'variance' => 0.0, 'days' => $out];
+        }
 
         $out = [];
         $toCome = 0.0;
         $variance = 0.0;
-        $stillToArrive = 0.0;
+        $ceilingAll = 0.0;
         foreach ($prepared as $day) {
-            $stillToArrive += $day['units'] * (1 - $day['arrived']);
-            if ($rate === null || $day['units'] <= 0.0) {
+            $ceilingAll += $day['ceiling'];
+            if ($rate <= 0.0 || $day['units'] <= 0.0) {
                 $out[] = ['to_come' => 0.0, 'variance' => 0.0, 'low' => 0, 'high' => 0];
                 continue;
             }
@@ -73,26 +107,27 @@ final class Projector
             $b = self::PRIOR_STRENGTH / $rate + $day['units'] * $day['arrived'];
             $c = $day['units'] * (1 - $day['arrived']);
             $p = $b / ($b + $c);
-            $mean = $a * (1 - $p) / $p;
-            $var = $a * (1 - $p) / ($p * $p);
+            $mean = min($day['ceiling'], $a * (1 - $p) / $p);
+            $var = min($a * (1 - $p) / ($p * $p), $day['ceiling'] ** 2 / 4);
             [$lo, $hi] = $c <= 0.0 ? [0, 0] : NegativeBinomial::quantiles($a, $p, [$low, $high]);
-            $out[] = ['to_come' => $mean, 'variance' => $var, 'low' => $lo, 'high' => $hi];
+            $cap = (int) floor($day['ceiling']);
+            $out[] = ['to_come' => $mean, 'variance' => $var, 'low' => min($lo, $cap), 'high' => min($hi, $cap)];
             $toCome += $mean;
             $variance += $var;
         }
 
         // The run's spread also covers not knowing the pooled rate itself:
         // unseen ~ Poisson(rate × clicks still to arrive), rate ~
-        // Gamma(seen + 0.5, clicks arrived). A rate from elsewhere was not
-        // measured on these clicks.
-        if ($own) {
-            $r = $seenAll + 0.5;
-            $p = $exposure / ($exposure + $stillToArrive);
+        // Gamma(shape, scale). A run with no sale of its own leans on the
+        // days' spread alone: a run barely begun would otherwise read as
+        // knowing nothing.
+        if ($seenAll > 0 && $rate > 0.0) {
+            $p = $scale / ($scale + $stillToArrive);
             if ($p < 1.0) {
-                $variance = max($variance, $r * (1 - $p) / ($p * $p));
+                $variance = max($variance, min($shape * (1 - $p) / ($p * $p), $ceilingAll ** 2 / 4));
             }
         }
 
-        return ['rate' => $rate, 'to_come' => $toCome, 'variance' => $variance, 'days' => $out];
+        return ['rate' => $rate, 'known' => true, 'to_come' => $toCome, 'variance' => $variance, 'days' => $out];
     }
 }

@@ -311,10 +311,21 @@ How it is worked out:
   `sales_high` are its 10th and 90th percentiles. The days and the totals
   add the sources' means and variances; a total's range also covers not
   knowing the pooled rate itself.
-- **No sale yet.** A source with no sale in the days has no pooled rate of
-  its own, so it is projected at its sales per click over the history window
-  (the curve's `history_sales_per_click`, leaning on the account's by 20
-  sales' worth), and a slow source's first days do not read as final.
+- **The history rate.** The pooled rate leans on the source's sales per
+  click over the history window (the curve's `history_sales_per_click`,
+  itself leaning on the account's by 20 sales' worth) by 3 sales' worth. One
+  sale on clicks too young for any to be in is then not read as a rate of
+  thousands, and a source with no sale yet in the days is projected at about
+  that rate, so a slow source's first days do not read as final.
+- **At most one sale a click.** No row expects more sales than it has
+  clicks, its range included.
+- **Not known yet.** With no history rate (a new account, or one whose older
+  clicks are all outside the window), a source's own rate is used only once a
+  tenth of its clicks' sales can be in. Before that its estimate is not known:
+  each row it adds to has `estimate_known: false`, its sales so far, and null
+  for `sales_to_come`, `sales_expected`, `sales_low`, `sales_high`,
+  `share_arrived`, `income_expected`, `cpa_expected` and `roi_expected`. It is
+  never a 0 that reads as final.
 - **After the horizon.** A sale later than `horizon` days is not expected by
   any day. The measured ones are counted in the curve's
   `sales_after_horizon`; if that is large, ask with a longer `horizon`.

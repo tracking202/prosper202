@@ -102,8 +102,11 @@ if ($report !== null && $askedSource !== '' && $askedSource !== 'none'
 }
 $money = static fn (mixed $v): string => $v === null ? '&ndash;' : $e(dollar_format((float) $v, $currency));
 $percent = static fn (mixed $v): string => $v === null ? '&ndash;' : $e(number_format((float) $v, 0) . '%');
-$sales = static fn (array $r): string => $e(number_format((float) $r['sales_expected'], 1))
-    . ' <span class="text-secondary">(' . $e($r['sales_low']) . '&ndash;' . $e($r['sales_high']) . ')</span>';
+// A row whose estimate is not known says so; it never reads as 0 to come.
+$sales = static fn (array $r): string => $r['sales_expected'] === null
+    ? '<span class="text-secondary">Not known yet</span>'
+    : $e(number_format((float) $r['sales_expected'], 1))
+        . ' <span class="text-secondary">(' . $e($r['sales_low']) . '&ndash;' . $e($r['sales_high']) . ')</span>';
 $bases = [
     'measured' => 'its own sales',
     'blended' => 'its own sales and the account\'s',
@@ -116,7 +119,7 @@ $figures = static function (array $r) use ($e, $money, $percent, $sales): string
         $money($r['total_cost']),
         $e(number_format((int) $r['sales_seen'])),
         $sales($r),
-        $e(number_format((float) $r['share_arrived'] * 100, 0) . '%'),
+        $r['share_arrived'] === null ? '&ndash;' : $e(number_format((float) $r['share_arrived'] * 100, 0) . '%'),
         $money($r['cpa_seen']) . ' <span class="text-secondary">&rarr;</span> ' . $money($r['cpa_expected']),
         $percent($r['roi_seen']) . ' <span class="text-secondary">&rarr;</span> ' . $percent($r['roi_expected']),
     ];
@@ -210,6 +213,9 @@ template_top('Late Sales');
     <?php $data = $report['data']; ?>
     <?php if (isset($report['spend_ledger'])) {
         echo p202_spend_ledger_note($report['spend_ledger'] + ['currency' => $currency], false);
+    } ?>
+    <?php if ($data['totals']['estimate_known'] === false) {
+        echo p202_flash('info', 'Some sales still to come are not known yet: there are no older clicks to measure how often they convert, and too little time has passed for these clicks to say. Those rows show the sales so far only.');
     } ?>
     <?php if ($data['curve']['basis'] === 'preset') {
         echo p202_flash('info', 'No sale was measured on the older clicks, so the delay is the one assumed under Advanced. Choose the one closest to how your customers buy.');

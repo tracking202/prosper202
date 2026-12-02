@@ -35,7 +35,7 @@ var (
 
 var reportLateSalesCmd = &cobra.Command{
 	Use:   "late-sales",
-	Short: "Sales still to come for the recent days, so cost per sale and ROI read as expected, not only as seen",
+	Short: "Recent days' sales still to come, with cost per sale and ROI as expected",
 	Long: "A click today may buy next week, so the last days' cost per sale reads too high and\n" +
 		"their ROI too low until their sales are in. For each recent day (today included, in\n" +
 		"the account's days) this gives the sales seen, the sales expected once the day's clicks\n" +
@@ -43,7 +43,9 @@ var reportLateSalesCmd = &cobra.Command{
 		"ROI both ways. Each traffic source's delay is measured from its own clicks and sales over\n" +
 		"the --history days before the horizon; a source with few sales leans on the account's\n" +
 		"delay, and the account's on --fallback-curve (each curve's basis says which). A source\n" +
-		"with no sale yet in the days is projected at its sales per click over the history.\n\n" +
+		"with no sale yet in the days is projected at its sales per click over the history. With\n" +
+		"no history and clicks too young to measure their own rate, the expected figures are\n" +
+		"empty (estimate_known false), never a 0 that reads as final.\n\n" +
 		"The days end now, so it takes the report filters but not --period. The table is one row\n" +
 		"per day then a Total; --by-source lists each traffic source with its delay. --json\n" +
 		"answers everything the server serves (days, sources each with its days, the curves).\n\n" +
@@ -184,6 +186,9 @@ func (a lateSalesAnswer) sourceRows() []map[string]interface{} {
 // notes: what the human views cannot show and an agent should act on.
 func (a lateSalesAnswer) notes() []string {
 	var notes []string
+	if known, ok := a.Data.Totals["estimate_known"].(bool); ok && !known {
+		notes = append(notes, "some sales still to come are not known yet (their expected figures are empty): no older clicks measured a rate of sales per click and these clicks are too young to measure one; read them as seen, or widen --history if older clicks exist.")
+	}
 	if a.Data.Curve.Basis == "preset" {
 		notes = append(notes, "no sale was measured in the history window, so the delay is the fallback curve's alone; pick the one that fits with --fallback-curve, or widen --history.")
 	}

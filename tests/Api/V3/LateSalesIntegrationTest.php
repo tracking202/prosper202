@@ -255,6 +255,16 @@ final class LateSalesIntegrationTest extends TestCase
         self::assertLessThan($sources['Fast Search']['totals']['share_arrived'], $sources['Slow Social']['totals']['share_arrived']);
         // Most still to come first.
         self::assertGreaterThanOrEqual($answer['data']['sources'][1]['totals']['sales_to_come'], $answer['data']['sources'][0]['totals']['sales_to_come']);
+        // A click is one sale at most, on every row served.
+        $rows = [...$answer['data']['days'], $totals];
+        foreach ($answer['data']['sources'] as $source) {
+            array_push($rows, $source['totals'], ...$source['days']);
+        }
+        foreach ($rows as $row) {
+            self::assertTrue($row['estimate_known']);
+            self::assertLessThanOrEqual($row['total_clicks'], $row['sales_high']);
+            self::assertLessThanOrEqual($row['total_clicks'], $row['sales_expected']);
+        }
     }
 
     public function testAMidnightDaylightSavingSkipsMovesOnlyItsOwnDay(): void

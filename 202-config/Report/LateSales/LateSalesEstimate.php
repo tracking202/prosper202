@@ -22,7 +22,11 @@ namespace Prosper202\Report\LateSales;
  * per click over the history window (its sales within the horizon over its
  * clicks), leaning on the account's the same SHRINK sales' worth, so a slow
  * source's first days do not read as final; its sales still to come are
- * then worth its income per sale over that window.
+ * then worth its income per sale over that window. With no history rate
+ * and too little of its own clicks' sales in to measure one, a source's
+ * projection is not known: its rows, and every row it adds to, serve the
+ * figures seen and null for the expected ones (`estimate_known` false),
+ * never a 0 that reads as final.
  */
 final class LateSalesEstimate
 {
@@ -117,6 +121,7 @@ final class LateSalesEstimate
                 $figures = [
                     'clicks' => $day['clicks'], 'cost' => $day['cost'], 'income' => $day['income'], 'sales' => $day['sales'],
                     'to_come' => $p['to_come'], 'variance' => $p['variance'], 'income_to_come' => $p['to_come'] * $perSale,
+                    'unknown' => !$projection['known'] && $day['clicks'] > 0 ? 1 : 0,
                 ];
                 $sourceDays[] = ['date' => $dates[$i]] + self::present($figures, [$p['low'], $p['high']]);
                 $dayTotals[$dates[$i]] = self::add($dayTotals[$dates[$i]], $figures);
@@ -139,8 +144,8 @@ final class LateSalesEstimate
         }
         // Most still to come first; no traffic source after the sources it ties with.
         usort($sourceRows, static function (array $a, array $b): int {
-            return [$b['totals']['sales_to_come'], $a['ppc_network_id'] === null, $a['ppc_network_id'] ?? 0]
-                <=> [$a['totals']['sales_to_come'], $b['ppc_network_id'] === null, $b['ppc_network_id'] ?? 0];
+            return [$b['totals']['sales_to_come'] ?? -1, $a['ppc_network_id'] === null, $a['ppc_network_id'] ?? 0]
+                <=> [$a['totals']['sales_to_come'] ?? -1, $b['ppc_network_id'] === null, $b['ppc_network_id'] ?? 0];
         });
 
         $days = [];
@@ -217,7 +222,7 @@ final class LateSalesEstimate
     /** @return array<string, int|float> */
     private static function emptyFigures(): array
     {
-        return ['clicks' => 0, 'cost' => 0.0, 'income' => 0.0, 'sales' => 0, 'to_come' => 0.0, 'variance' => 0.0, 'income_to_come' => 0.0];
+        return ['clicks' => 0, 'cost' => 0.0, 'income' => 0.0, 'sales' => 0, 'to_come' => 0.0, 'variance' => 0.0, 'income_to_come' => 0.0, 'unknown' => 0];
     }
 
     /**
@@ -236,24 +241,39 @@ final class LateSalesEstimate
 
     /**
      * A row as served. $range is a projected day's own; otherwise the
-     * negative binomial with the row's mean and variance.
+     * negative binomial with the row's mean and variance. A click is one
+     * sale at most, so the range ends at the clicks. A row holding a source
+     * whose projection is not known serves null for every expected figure.
      *
      * @param array<string, int|float> $f
      * @param array{0: int, 1: int}|null $range
-     * @return array<string, int|float|null>
+     * @return array<string, int|float|bool|null>
      */
     private static function present(array $f, ?array $range = null): array
     {
-        [$low, $high] = $range ?? NegativeBinomial::range($f['to_come'], $f['variance'], self::LOW, self::HIGH);
-        $expected = $f['sales'] + $f['to_come'];
-        $incomeExpected = $f['income'] + $f['income_to_come'];
         $cost = (float) $f['cost'];
-
-        return [
+        $seen = [
             'total_clicks' => (int) $f['clicks'],
             'total_cost' => round($cost, 2),
             'total_income' => round((float) $f['income'], 2),
             'sales_seen' => (int) $f['sales'],
+            'estimate_known' => $f['unknown'] === 0,
+        ];
+        if ($f['unknown'] !== 0) {
+            return $seen + [
+                'sales_to_come' => null, 'sales_expected' => null, 'sales_low' => null, 'sales_high' => null,
+                'share_arrived' => null, 'income_expected' => null,
+                'cpa_seen' => $f['sales'] > 0 ? round($cost / $f['sales'], 2) : null, 'cpa_expected' => null,
+                'roi_seen' => $cost > 0 ? round(($f['income'] - $cost) / $cost * 100, 2) : null, 'roi_expected' => null,
+            ];
+        }
+        $cap = max(0, (int) $f['clicks'] - (int) $f['sales']);
+        [$low, $high] = $range ?? NegativeBinomial::range($f['to_come'], $f['variance'], self::LOW, self::HIGH);
+        [$low, $high] = [min($low, $cap), min($high, $cap)];
+        $expected = $f['sales'] + $f['to_come'];
+        $incomeExpected = $f['income'] + $f['income_to_come'];
+
+        return $seen + [
             'sales_to_come' => round($f['to_come'], 2),
             'sales_expected' => round($expected, 2),
             'sales_low' => (int) $f['sales'] + $low,

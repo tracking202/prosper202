@@ -76,14 +76,48 @@ final class ProjectorTest extends TestCase
 
     public function testNoSalesAtAllProjectsNothing(): void
     {
+        // 530 clicks' worth of sales in and none came: a rate of 0.
         $p = Projector::project([
             ['units' => 500, 'arrived' => 0.9, 'seen' => 0],
             ['units' => 800, 'arrived' => 0.1, 'seen' => 0],
         ], 0.1, 0.9);
 
-        self::assertNull($p['rate']);
+        self::assertTrue($p['known']);
+        self::assertSame(0.0, $p['rate']);
         self::assertSame(0.0, $p['to_come']);
         self::assertSame([0, 0], [$p['days'][1]['low'], $p['days'][1]['high']]);
+    }
+
+    public function testWithNoHistoryRateATooYoungRunIsNotKnown(): void
+    {
+        // Under a tenth of the run's sales can be in: neither its one sale
+        // nor its none is a rate.
+        foreach ([0, 1] as $seen) {
+            $p = Projector::project([['units' => 1000, 'arrived' => 0.004, 'seen' => $seen]], 0.1, 0.9);
+            self::assertFalse($p['known']);
+            self::assertNull($p['rate']);
+        }
+        // More sales than the curve lets in is a rate above one per click:
+        // the curve is wrong, not the clicks.
+        self::assertFalse(Projector::project([['units' => 1000, 'arrived' => 0.3, 'seen' => 400]], 0.1, 0.9)['known']);
+        // A history rate makes it known.
+        $p = Projector::project([['units' => 1000, 'arrived' => 0.004, 'seen' => 1]], 0.1, 0.9, 0.01);
+        self::assertTrue($p['known']);
+        self::assertEqualsWithDelta(4 / (300 + 4), $p['rate'], 1e-12);
+    }
+
+    public function testNoDayExpectsMoreThanItsClicksLessItsSales(): void
+    {
+        $p = Projector::project([
+            ['units' => 1000, 'arrived' => 0.3, 'seen' => 290],
+            ['units' => 50, 'arrived' => 0.0001, 'seen' => 0],
+        ], 0.1, 0.9, 0.9);
+
+        foreach ([[1000, 290], [50, 0]] as $i => [$units, $seen]) {
+            self::assertLessThanOrEqual($units - $seen, $p['days'][$i]['to_come']);
+            self::assertLessThanOrEqual($units - $seen, $p['days'][$i]['high']);
+        }
+        self::assertLessThanOrEqual(760, $p['to_come']);
     }
 
     public function testARunWithNoSaleUsesTheRateItIsGiven(): void
@@ -94,10 +128,13 @@ final class ProjectorTest extends TestCase
         ];
         $p = Projector::project($days, 0.1, 0.9, 0.01);
 
-        self::assertSame(0.01, $p['rate']);
+        // The history rate, PRIOR_STRENGTH sales strong, against the run's
+        // 530 clicks' worth of no sale.
+        $rate = 3 / (3 / 0.01 + 530);
+        self::assertEqualsWithDelta($rate, $p['rate'], 1e-12);
         // Each day: PRIOR_STRENGTH sales' worth of the rate against its own
         // clicks arrived, over the clicks still to arrive.
-        $mean = static fn (int $units, float $arrived): float => 3 * $units * (1 - $arrived) / (3 / 0.01 + $units * $arrived);
+        $mean = static fn (int $units, float $arrived): float => 3 * $units * (1 - $arrived) / (3 / $rate + $units * $arrived);
         self::assertEqualsWithDelta($mean(500, 0.9) + $mean(800, 0.1), $p['to_come'], 1e-9);
         self::assertGreaterThan(0, $p['days'][1]['high']);
         // A rate not measured on these clicks is not widened as if it were:
@@ -105,9 +142,10 @@ final class ProjectorTest extends TestCase
         $young = Projector::project([['units' => 10000, 'arrived' => 0.001, 'seen' => 0]], 0.1, 0.9, 0.01);
         self::assertEqualsWithDelta($young['days'][0]['variance'], $young['variance'], 1e-9);
 
-        // A run with a sale of its own keeps its own rate.
+        // A run with sales of its own still leans on the history rate.
         $days[0]['seen'] = 9;
-        self::assertEqualsWithDelta(9 / (450 + 80), Projector::project($days, 0.1, 0.9, 0.5)['rate'], 1e-12);
+        self::assertEqualsWithDelta(9 / (450 + 80), Projector::project($days, 0.1, 0.9)['rate'], 1e-12);
+        self::assertEqualsWithDelta(12 / (6 + 530), Projector::project($days, 0.1, 0.9, 0.5)['rate'], 1e-12);
         // A rate of 0 is no rate.
         self::assertSame(0.0, Projector::project([['units' => 5, 'arrived' => 0.5, 'seen' => 0]], 0.1, 0.9, 0.0)['to_come']);
     }

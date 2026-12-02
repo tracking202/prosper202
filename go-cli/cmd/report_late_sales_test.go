@@ -167,6 +167,32 @@ func TestLateSalesViews(t *testing.T) {
 	}
 }
 
+// TestLateSalesSaysWhenTheEstimateIsNotKnown: empty expected figures are
+// named as not known yet, not left to read as nothing to come.
+func TestLateSalesSaysWhenTheEstimateIsNotKnown(t *testing.T) {
+	body := `{"data":{"days":[{"date":"2026-12-01","total_clicks":1000,"sales_seen":1,"estimate_known":false,"sales_expected":null}],` +
+		`"sources":[],"totals":{"total_clicks":1000,"sales_seen":1,"estimate_known":false,"sales_expected":null},` +
+		`"curve":{"basis":"preset","sales_measured":0,"sales_after_horizon":0}},"horizon_days":30}`
+	fake := &lateSalesFake{body: body}
+	fake.start(t)
+	_, stderr, err := executeCommand("report", "late-sales", "--csv")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if !strings.Contains(stderr, "not known yet") {
+		t.Errorf("an unknown estimate was not noted: %q", stderr)
+	}
+	fake = &lateSalesFake{body: lateSalesAnswerJSON}
+	fake.start(t)
+	_, stderr, err = executeCommand("report", "late-sales", "--csv")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if strings.Contains(stderr, "not known yet") {
+		t.Errorf("a known estimate was noted as unknown: %q", stderr)
+	}
+}
+
 // TestLateSalesOnAnOlderServer: a 404 names the version and what to read
 // instead.
 func TestLateSalesOnAnOlderServer(t *testing.T) {

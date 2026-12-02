@@ -4875,13 +4875,19 @@ paths:
         no sale was measured; each curve's `basis` says which (`measured`,
         `blended`, `account`, `preset`). The rate of sales per click is
         pooled over a source's days, so a young day leans on it rather than
-        on its own few sales; a source with no sale yet in the days is
-        projected at its sales per click over the history window (leaning
-        on the account's by 20 sales' worth), each sale worth its income per
-        sale there, so a slow source's first days do not read as final. A
-        day's range is the 10th to 90th percentile
-        of a negative binomial; the totals add the sources' means and
-        variances. Sales later than the horizon are not expected, and the
+        on its own few sales. The pooled rate leans on the source's sales per
+        click over the history window (itself leaning on the account's by 20
+        sales' worth) by 3 sales' worth, so one sale on clicks too young for
+        any to be in is not read as a rate of thousands, and a source with no
+        sale yet in the days is projected at about that rate, each sale worth
+        its income per sale there, so a slow source's first days do not read
+        as final. With no history rate, a source's own rate is used only once
+        a tenth of its clicks' sales can be in; before that its estimate is
+        not known, and every row it adds to has `estimate_known` false and
+        null expected figures. A click is one sale at most, so no row expects
+        more sales than it has clicks. A day's range is the 10th to 90th
+        percentile of a negative binomial; the totals add the sources' means
+        and variances. Sales later than the horizon are not expected, and the
         measured ones are counted in `sales_after_horizon`.
 
         Takes the filters of the other reports but not the window: the days
@@ -17446,21 +17452,33 @@ components:
           type: number
         sales_seen:
           type: integer
+        estimate_known:
+          type: boolean
+          description: >-
+            false when a source in the row has no history rate and clicks too
+            young to measure its own; the expected figures are then null, not 0
         sales_to_come:
           type: number
+          nullable: true
         sales_expected:
           type: number
-          description: sales_seen plus sales_to_come
+          nullable: true
+          description: sales_seen plus sales_to_come; at most total_clicks
         sales_low:
           type: integer
+          nullable: true
           description: sales_seen plus the range's low quantile of the sales to come
         sales_high:
           type: integer
+          nullable: true
+          description: At most total_clicks
         share_arrived:
           type: number
+          nullable: true
           description: sales_seen over sales_expected (1 when none are expected)
         income_expected:
           type: number
+          nullable: true
         cpa_seen:
           type: number
           nullable: true
