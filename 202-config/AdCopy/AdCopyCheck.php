@@ -12,11 +12,13 @@ namespace Prosper202\AdCopy;
  *
  * Limits: Google Ads and Microsoft Advertising responsive search ads take
  * headlines of 30, descriptions of 90 and paths of 15, a double-width
- * character counting as 2, and refuse longer text (hard). Meta, TikTok and
- * LinkedIn take longer text but cut it off or fold it behind "See more"
- * after the length given here (shown). A responsive search ad needs 3 to 15
- * headlines and 2 to 4 descriptions, and its pins must leave every position
- * fillable. Style and policy flags follow the platforms' published editorial
+ * character counting as 2, and refuse longer text (hard). TikTok takes ad
+ * text of at most 100, counted the same way (hard; "They support max 100
+ * characters", https://ads.tiktok.com/help/article/tiktok-reservation-topview,
+ * October 2026). Meta and LinkedIn take longer text but cut it off or fold it
+ * behind "See more" after the length given here (shown). A responsive search
+ * ad needs 3 to 15 headlines and 2 to 4 descriptions, and its pins must leave
+ * every position fillable. Style and policy flags follow the platforms' published editorial
  * and claims policies; they are patterns, not a review.
  *
  * AdCopyCheckParityTest holds this to the answers of the JavaScript checker
@@ -48,7 +50,7 @@ final class AdCopyCheck
         ['platform' => 'meta', 'field' => 'primary_text', 'name' => 'Primary text', 'limit' => 125, 'hard' => false, 'counts' => 'plain', 'roles' => ['description', 'primary_text']],
         ['platform' => 'meta', 'field' => 'headline', 'name' => 'Headline', 'limit' => 40, 'hard' => false, 'counts' => 'plain', 'roles' => ['headline']],
         ['platform' => 'meta', 'field' => 'description', 'name' => 'Description', 'limit' => 25, 'hard' => false, 'counts' => 'plain', 'roles' => ['link_description']],
-        ['platform' => 'tiktok', 'field' => 'ad_text', 'name' => 'Ad text', 'limit' => 100, 'hard' => false, 'counts' => 'wide', 'roles' => ['description', 'primary_text', 'ad_text']],
+        ['platform' => 'tiktok', 'field' => 'ad_text', 'name' => 'Ad text', 'limit' => 100, 'hard' => true, 'counts' => 'wide', 'roles' => ['description', 'primary_text', 'ad_text']],
         ['platform' => 'linkedin', 'field' => 'intro_text', 'name' => 'Introductory text', 'limit' => 150, 'hard' => false, 'counts' => 'plain', 'roles' => ['description', 'primary_text', 'intro_text']],
         ['platform' => 'linkedin', 'field' => 'headline', 'name' => 'Headline', 'limit' => 70, 'hard' => false, 'counts' => 'plain', 'roles' => ['headline']],
     ];
@@ -159,11 +161,11 @@ final class AdCopyCheck
             throw new \InvalidArgumentException('is empty: paste headlines and descriptions, one per line, or an ad export');
         }
         $read = AdCopyReader::read($copy, $unlabeledAs);
-        if ($read['ads'] === []) {
+        if ($read['offered'] === 0) {
             throw new \InvalidArgumentException('holds no ad text: put one headline or description on each line, or paste an export with Headline and Description columns');
         }
 
-        return self::check($read['ads'], $read['format'], $read['skipped'], $platforms, $keywords);
+        return self::check($read['ads'], $read['format'], $read['skipped'], $platforms, $keywords, $read['not_checked']);
     }
 
     /**
@@ -279,23 +281,18 @@ final class AdCopyCheck
         }
         $plats = $platforms === [] ? self::ALL_PLATFORMS : array_values(array_filter(self::ALL_PLATFORMS, static fn (string $p): bool => in_array($p, $platforms, true)));
         $keywords = array_map(AdCopyText::trim(...), $keywords);
-        $cut = (count($ads) > self::MAX_ADS ? count($ads) - self::MAX_ADS : 0) + $notRead;
-        $ads = array_slice($ads, 0, self::MAX_ADS);
+        $budget = new AdCopyBudget();
         $kept = [];
-        $lineCount = 0;
         foreach ($ads as $ad) {
             $n = count($ad['assets']);
-            if ($n > self::MAX_LINES_PER_AD) {
-                $skipped[] = ($ad['label'] ?? 'Ad') . ' (' . $n . ' lines; one ad takes at most ' . self::MAX_LINES_PER_AD . ', so put a line of --- between ads)';
-                continue;
+            $took = $budget->admit($n);
+            if ($took === 'check') {
+                $kept[] = $ad;
+            } elseif ($took === 'too_long') {
+                $skipped[] = AdCopyBudget::tooLong((string) ($ad['label'] ?? 'Ad'), $n);
             }
-            if ($lineCount + $n > self::MAX_LINES) {
-                $cut++;
-                continue;
-            }
-            $lineCount += $n;
-            $kept[] = $ad;
         }
+        $cut = $budget->notChecked() + $notRead;
         $ads = $kept;
         $fields = array_values(array_filter(self::FIELDS, static fn (array $f): bool => in_array($f['platform'], $plats, true)));
         $search = in_array('google', $plats, true) || in_array('microsoft', $plats, true);
@@ -661,13 +658,13 @@ final class AdCopyCheck
                 $out[] = self::issue('bad', 'manyd', $nd . ' descriptions', 'A responsive search ad takes at most 4 descriptions.', 'Drop ' . ($nd - 4) . '.');
             }
             foreach ($ad['assets'] as $a) {
-                if ($a['pin'] !== null && (($a['role'] === 'headline' && $a['pin'] > 3) || ($a['role'] === 'description' && $a['pin'] > 2) || ($a['role'] !== 'headline' && $a['role'] !== 'description'))) {
+                if ($a['pin'] !== null && ($a['pin'] < 1 || ($a['role'] === 'headline' && $a['pin'] > 3) || ($a['role'] === 'description' && $a['pin'] > 2) || ($a['role'] !== 'headline' && $a['role'] !== 'description'))) {
                     $out[] = self::issue('bad', 'pinpos', self::ROLE_NAMES[$a['role']] . ' ' . $a['index'] . ' pinned to position ' . $a['pin'], 'Headlines pin to positions 1 to 3 and descriptions to 1 or 2.', 'Pick a position that exists, or unpin it.');
                 }
             }
             $groups = [
-                [array_values(array_filter($h, static fn (array $a): bool => !($a['pin'] !== null && $a['pin'] > 3))), 3, 'headline'],
-                [array_values(array_filter($d, static fn (array $a): bool => !($a['pin'] !== null && $a['pin'] > 2))), 2, 'description'],
+                [array_values(array_filter($h, static fn (array $a): bool => !($a['pin'] !== null && ($a['pin'] < 1 || $a['pin'] > 3)))), 3, 'headline'],
+                [array_values(array_filter($d, static fn (array $a): bool => !($a['pin'] !== null && ($a['pin'] < 1 || $a['pin'] > 2)))), 2, 'description'],
             ];
             foreach ($groups as [$list, $k, $nm]) {
                 if (!$hasPin($list) || count($list) < $k) {

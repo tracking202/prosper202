@@ -12,6 +12,9 @@ namespace Prosper202\AdCopy;
  *
  * An ad is {label, url, assets: list<{role, index, text, pin, guessed}>}.
  * Text is kept as written, spaces included, so the checks can see them.
+ *
+ * @phpstan-type Read array{ads: list<array<string, mixed>>, format: 'lines'|'table', skipped: list<string>,
+ *     offered: int, not_checked: int}
  */
 final class AdCopyReader
 {
@@ -31,18 +34,18 @@ final class AdCopyReader
     private const string SEPARATOR = '/^(?:-{3,}|={3,})$|^#*\s*ad(?:\s*group)?(?:\s*[0-9]+)?\s*[:\-–]\s*.{0,50}$|^#*\s*ad\s*[0-9]+$/iuD';
 
     /**
+     * Ads past AdCopyBudget's limits are counted, not held: `offered` is
+     * every ad read, `not_checked` those past MAX_ADS or MAX_LINES, and an
+     * ad of too many lines is named in `skipped` with no lines kept.
+     *
      * @param 'auto'|'headline'|'description'|'primary_text' $unlabeledAs
-     * @return array{ads: list<array<string, mixed>>, format: 'lines'|'table', skipped: list<string>}
+     * @return Read
      */
     public static function read(string $text, string $unlabeledAs = 'auto'): array
     {
-        $nonBlank = array_values(array_filter(
-            AdCopyText::lines($text),
-            static fn (string $l): bool => AdCopyText::trim($l) !== ''
-        ));
-        if (preg_match('/[\t,;]/', $text) === 1 && count($nonBlank) > 1) {
+        if (preg_match('/[\t,;]/', $text) === 1 && count(self::nonBlankLines($text, 2)) > 1) {
             $table = self::readTable($text);
-            if ($table !== null && $table['ads'] !== []) {
+            if ($table !== null) {
                 return $table;
             }
         }
@@ -52,13 +55,37 @@ final class AdCopyReader
 
     /**
      * @param 'auto'|'headline'|'description'|'primary_text' $unlabeledAs
-     * @return array{ads: list<array<string, mixed>>, format: 'lines', skipped: list<string>}
+     * @return Read
      */
     public static function readLines(string $text, string $unlabeledAs = 'auto'): array
     {
-        $ads = [];
-        $current = -1;
-        foreach (AdCopyText::lines($text) as $raw) {
+        $budget = new AdCopyBudget();
+        $out = [];
+        $skipped = [];
+        $ad = null;
+        $count = 0;
+        $finish = static function (?array $ad, int $count) use ($budget, &$out, &$skipped): void {
+            if ($ad === null || $count === 0) {
+                return;
+            }
+            $took = $budget->admit($count);
+            if ($took === 'too_long') {
+                $skipped[] = AdCopyBudget::tooLong($ad['label'], $count);
+            }
+            if ($took !== 'check') {
+                return;
+            }
+            $seen = [];
+            foreach ($ad['assets'] as $i => $asset) {
+                $seen[$asset['role']] = ($seen[$asset['role']] ?? 0) + 1;
+                if ($asset['index'] === null) {
+                    $ad['assets'][$i]['index'] = $seen[$asset['role']];
+                }
+            }
+            $out[] = $ad;
+        };
+        $made = 0;
+        foreach (AdCopyText::eachLine($text) as $raw) {
             $line = AdCopyText::replace('/\r+$/D', '', $raw);
             $trimmed = AdCopyText::trim($line);
             if ($trimmed === '') {
@@ -73,14 +100,16 @@ final class AdCopyReader
                 }
             }
             if ($prefix === null && preg_match(self::SEPARATOR, $trimmed) === 1) {
+                $finish($ad, $count);
                 $label = AdCopyText::replace('/^[-=#\s]+|[-=\s:]+$/uD', '', $trimmed);
-                $ads[] = ['label' => $label !== '' ? $label : 'Ad ' . (count($ads) + 1), 'url' => '', 'assets' => []];
-                $current = count($ads) - 1;
+                $made++;
+                $ad = ['label' => $label !== '' ? $label : 'Ad ' . $made, 'url' => '', 'assets' => []];
+                $count = 0;
                 continue;
             }
-            if ($current < 0) {
-                $ads[] = ['label' => 'Your ad', 'url' => '', 'assets' => []];
-                $current = 0;
+            if ($ad === null) {
+                $made++;
+                $ad = ['label' => 'Your ad', 'url' => '', 'assets' => []];
             }
 
             $index = null;
@@ -99,51 +128,43 @@ final class AdCopyReader
             if (AdCopyText::trim($assetText) === '') {
                 continue;
             }
+            $count++;
+            if ($count > AdCopyCheck::MAX_LINES_PER_AD || $budget->full()) {
+                // Counted only: this ad will not be checked.
+                $ad['assets'] = [];
+                continue;
+            }
             $role = $prefix;
             if ($role === null) {
                 $role = $unlabeledAs !== 'auto'
                     ? $unlabeledAs
                     : (AdCopyText::count(AdCopyText::resolveDynamic(AdCopyText::trim($assetText))['text'], 'plain') <= 30 ? 'headline' : 'description');
             }
-            $ads[$current]['assets'][] = ['role' => $role, 'index' => $index, 'text' => $assetText, 'pin' => $pin, 'guessed' => $prefix === null];
+            $ad['assets'][] = ['role' => $role, 'index' => $index, 'text' => $assetText, 'pin' => $pin, 'guessed' => $prefix === null];
         }
+        $finish($ad, $count);
 
-        $out = [];
-        foreach ($ads as $ad) {
-            if ($ad['assets'] === []) {
-                continue;
-            }
-            $seen = [];
-            foreach ($ad['assets'] as $i => $asset) {
-                $seen[$asset['role']] = ($seen[$asset['role']] ?? 0) + 1;
-                if ($asset['index'] === null) {
-                    $ad['assets'][$i]['index'] = $seen[$asset['role']];
-                }
-            }
-            $out[] = $ad;
-        }
-
-        return ['ads' => $out, 'format' => 'lines', 'skipped' => []];
+        return ['ads' => $out, 'format' => 'lines', 'skipped' => $skipped,
+            'offered' => $budget->offered(), 'not_checked' => $budget->notChecked()];
     }
 
     /**
-     * @return array{ads: list<array<string, mixed>>, format: 'table', skipped: list<string>}|null
-     *         null when no row of the first lines names an ad text column
+     * @return Read|null
+     *         null when no row of the first lines names an ad text column, or no row under it holds ad text
      */
     public static function readTable(string $text): ?array
     {
-        $lines = array_values(array_filter(
-            AdCopyText::lines($text),
-            static fn (string $l): bool => AdCopyText::trim($l) !== ''
-        ));
-        $head = implode("\n", array_slice($lines, 0, 20));
+        $head = implode("\n", self::nonBlankLines($text, 20));
         $best = null;
         $bestCount = 0;
         foreach (["\t", ',', ';'] as $delimiter) {
-            $rows = self::parseCsv($head, $delimiter);
-            for ($r = 0, $n = min(count($rows), 15); $r < $n; $r++) {
-                $assets = self::assetColumnCount($rows[$r]);
-                if ($assets > $bestCount && count($rows[$r]) >= 2) {
+            $r = 0;
+            foreach (self::rows($head, $delimiter) as $row) {
+                if ($r++ >= 15) {
+                    break;
+                }
+                $assets = self::assetColumnCount($row);
+                if ($assets > $bestCount && count($row) >= 2) {
                     $bestCount = $assets;
                     $best = $delimiter;
                 }
@@ -153,25 +174,24 @@ final class AdCopyReader
             return null;
         }
 
-        $all = array_values(array_filter(
-            self::parseCsv($text, $best),
-            static fn (array $row): bool => array_filter($row, static fn (string $c): bool => $c !== '') !== []
-        ));
-        $headerAt = null;
-        foreach ($all as $r => $row) {
-            if (self::assetColumnCount($row) === $bestCount) {
-                $headerAt = $r;
-                break;
-            }
-        }
-        if ($headerAt === null) {
-            return null;
-        }
-        $kinds = array_map(self::columnKind(...), $all[$headerAt]);
+        $budget = new AdCopyBudget();
+        $kinds = null;
+        $headerAt = 0;
         $ads = [];
         $skipped = [];
-        for ($r = $headerAt + 1, $n = count($all); $r < $n; $r++) {
-            $row = $all[$r];
+        $r = -1;
+        foreach (self::rows($text, $best) as $row) {
+            if (array_filter($row, static fn (string $c): bool => $c !== '') === []) {
+                continue;
+            }
+            $r++;
+            if ($kinds === null) {
+                if (self::assetColumnCount($row) === $bestCount) {
+                    $kinds = array_map(self::columnKind(...), $row);
+                    $headerAt = $r;
+                }
+                continue;
+            }
             if (array_filter($row, static fn (string $c): bool => $c !== '' && $c !== '--') === []) {
                 continue;
             }
@@ -180,6 +200,18 @@ final class AdCopyReader
                 continue;
             }
             $ad = ['label' => '', 'url' => '', 'assets' => []];
+            $count = 0;
+            $hold = !$budget->full();
+            $add = static function (?array $asset, int $lines = 1) use (&$ad, &$count, &$hold): void {
+                $count += $lines;
+                if ($count > AdCopyCheck::MAX_LINES_PER_AD) {
+                    $hold = false;
+                    $ad['assets'] = [];
+                }
+                if ($hold && $asset !== null) {
+                    $ad['assets'][] = $asset;
+                }
+            };
             $pins = [];
             $campaign = $group = $name = '';
             foreach ($kinds as $c => $kind) {
@@ -205,44 +237,75 @@ final class AdCopyReader
                     continue;
                 }
                 if (preg_match('/^\[\s*[{"]/u', $v) === 1) {
-                    $list = self::readJsonList($v);
+                    $list = self::readJsonList($v, AdCopyCheck::MAX_LINES_PER_AD + 1);
                     if ($list !== null) {
-                        foreach ($list as $j => $item) {
-                            $ad['assets'][] = ['role' => $kind['role'], 'index' => $j + 1, 'text' => $item['text'], 'pin' => $item['pin'], 'guessed' => false];
+                        foreach ($list['items'] as $j => $item) {
+                            $add(['role' => $kind['role'], 'index' => $j + 1, 'text' => $item['text'], 'pin' => $item['pin'], 'guessed' => false]);
                         }
+                        $add(null, $list['count'] - count($list['items']));
                         continue;
                     }
                 }
-                $ad['assets'][] = [
+                $add([
                     'role' => $kind['role'],
                     'index' => $kind['index'] > 0 ? $kind['index'] : 1,
                     'text' => $v,
                     'pin' => $pins[$kind['role'] . $kind['index']] ?? null,
                     'guessed' => false,
-                ];
+                ]);
             }
-            if ($ad['assets'] === []) {
+            if ($count === 0) {
                 $skipped[] = 'row with no ad text';
                 continue;
             }
             $place = implode(', ', array_filter([$campaign, $group], static fn (string $s): bool => $s !== ''));
             $ad['label'] = $name !== '' ? $name : ($place !== '' ? $place : 'Row ' . ($r - $headerAt));
-            $ads[] = $ad;
+            $took = $budget->admit($count);
+            if ($took === 'check') {
+                $ads[] = $ad;
+            } elseif ($took === 'too_long') {
+                $skipped[] = AdCopyBudget::tooLong($ad['label'], $count);
+            }
+        }
+        if ($budget->offered() === 0) {
+            return null;
         }
 
-        return ['ads' => $ads, 'format' => 'table', 'skipped' => $skipped];
+        return ['ads' => $ads, 'format' => 'table', 'skipped' => $skipped,
+            'offered' => $budget->offered(), 'not_checked' => $budget->notChecked()];
+    }
+
+    /**
+     * Up to $limit non-blank lines from the top of $text.
+     *
+     * @return list<string>
+     */
+    private static function nonBlankLines(string $text, int $limit): array
+    {
+        $out = [];
+        foreach (AdCopyText::eachLine($text) as $line) {
+            if (AdCopyText::trim($line) === '') {
+                continue;
+            }
+            $out[] = $line;
+            if (count($out) >= $limit) {
+                break;
+            }
+        }
+
+        return $out;
     }
 
     /**
      * Comma, tab or semicolon separated values, quotes as spreadsheets write
-     * them. Every delimiter is one ASCII byte, which no byte of a multi-byte
-     * UTF-8 character can be, so reading bytes is reading characters here.
+     * them, a row at a time and each cell trimmed. Every delimiter is one
+     * ASCII byte, which no byte of a multi-byte UTF-8 character can be, so
+     * reading bytes is reading characters here.
      *
-     * @return list<list<string>>
+     * @return \Generator<int, list<string>>
      */
-    public static function parseCsv(string $text, string $delimiter): array
+    private static function rows(string $text, string $delimiter): \Generator
     {
-        $rows = [];
         $row = [];
         $cell = '';
         $quoted = false;
@@ -271,7 +334,7 @@ final class AdCopyReader
                 continue;
             }
             if ($c === $delimiter) {
-                $row[] = $cell;
+                $row[] = AdCopyText::trim($cell);
                 $cell = '';
                 $i++;
                 continue;
@@ -281,8 +344,8 @@ final class AdCopyReader
                 continue;
             }
             if ($c === "\n") {
-                $row[] = $cell;
-                $rows[] = $row;
+                $row[] = AdCopyText::trim($cell);
+                yield $row;
                 $row = [];
                 $cell = '';
                 $i++;
@@ -292,11 +355,9 @@ final class AdCopyReader
             $i++;
         }
         if ($cell !== '' || $row !== []) {
-            $row[] = $cell;
-            $rows[] = $row;
+            $row[] = AdCopyText::trim($cell);
+            yield $row;
         }
-
-        return array_map(static fn (array $r): array => array_map(AdCopyText::trim(...), $r), $rows);
     }
 
     /**
@@ -389,9 +450,10 @@ final class AdCopyReader
      * Microsoft Advertising bulk files put an ad's headlines in one cell as
      * JSON: [{"text": "..", "pinnedField": "Headline1"}].
      *
-     * @return list<array{text: string, pin: ?int}>|null null when the cell is not a JSON list
+     * @return array{items: list<array{text: string, pin: ?int}>, count: int}|null the first $keep
+     *         items with text and how many there are; null when the cell is not a JSON list
      */
-    private static function readJsonList(string $cell): ?array
+    private static function readJsonList(string $cell, int $keep): ?array
     {
         try {
             $list = json_decode($cell, false, 32, JSON_THROW_ON_ERROR);
@@ -402,6 +464,7 @@ final class AdCopyReader
             return null;
         }
         $out = [];
+        $count = 0;
         foreach ($list as $item) {
             if ($item instanceof \stdClass) {
                 $text = $item->text ?? $item->Text ?? '';
@@ -411,11 +474,14 @@ final class AdCopyReader
                 $entry = ['text' => self::scalarText($item), 'pin' => null];
             }
             if (AdCopyText::trim($entry['text']) !== '') {
-                $out[] = $entry;
+                $count++;
+                if ($count <= $keep) {
+                    $out[] = $entry;
+                }
             }
         }
 
-        return $out;
+        return ['items' => $out, 'count' => $count];
     }
 
     private static function scalarText(mixed $value): string

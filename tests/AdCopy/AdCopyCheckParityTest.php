@@ -16,6 +16,8 @@ use Prosper202\AdCopy\AdCopyCheck;
  * line was read and counted, every issue's code and severity in order, the
  * suggested line, and the totals. The wording of issues is not compared.
  * The reference checker is not in this repository.
+ * One case differs on purpose: TikTok's 100 is a hard limit here (see
+ * AdCopyCheck::FIELDS), where the reference read it as a cut-off.
  */
 final class AdCopyCheckParityTest extends TestCase
 {

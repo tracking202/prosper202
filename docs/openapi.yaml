@@ -2840,8 +2840,9 @@ paths:
         Microsoft Advertising bulk, CSV, tab- or semicolon-separated). Google
         Ads and Microsoft Advertising refuse a headline over 30, a
         description over 90 and a path over 15, a double-width character
-        counting as 2 (`over_hard_limit`); Meta, TikTok and LinkedIn cut
-        longer text off (`cut_off`). At most 300 ads and 10,000 lines are
+        counting as 2, and TikTok ad text over 100, counted the same way
+        (`over_hard_limit`); Meta and LinkedIn cut longer text off
+        (`cut_off`). At most 300 ads and 10,000 lines are
         checked; the ads past either limit are counted in `ads_not_checked`.
         An ad of more than 100 lines is listed in `skipped`. Present when
         `features.ad_copy_check` is in /capabilities.

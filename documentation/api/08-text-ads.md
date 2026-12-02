@@ -89,8 +89,8 @@ The answer's `data` holds:
   over and the longest.
 - `limits`: the limits checked. Google Ads and Microsoft Advertising refuse a
   headline over 30 characters, a description over 90 and a path over 15,
-  counting a double-width character as 2; Meta, TikTok and LinkedIn cut
-  longer text off.
+  counting a double-width character as 2, and TikTok refuses ad text over
+  100, counted the same way; Meta and LinkedIn cut longer text off.
 - `format` (`lines`, `table` or `text_ads`), `skipped` (what could not be
   read) and `ads_not_checked`.
 

@@ -209,9 +209,9 @@ func newTextAdCheckCopyCmd() *cobra.Command {
 			"line of --- between ads), unlabelled lines, or an export with Headline and Description\n" +
 			"columns (Google Ads Editor, Microsoft Advertising bulk, CSV, tab- or semicolon-separated).\n" +
 			"Google Ads and Microsoft Advertising refuse a headline over 30 characters, a description\n" +
-			"over 90 and a path over 15, a double-width character counting as 2; Meta, TikTok and\n" +
-			"LinkedIn cut longer text off. Each line is fix (refused or disapproved as written),\n" +
-			"check (worth a look) or fits.\n\n" +
+			"over 90 and a path over 15, a double-width character counting as 2, and TikTok ad text\n" +
+			"over 100, counted the same way; Meta and LinkedIn cut longer text off. Each line is fix\n" +
+			"(refused or disapproved as written), check (worth a look) or fits.\n\n" +
 			"The command exits 0 whatever was found; read summary.lines_to_fix under --json.\n" +
 			"Needs a role with access_to_setup_section; a read-only key may run it.",
 		Example: "  p202 text-ad check-copy --copy \"H1: Trail Running Shoes\n" +

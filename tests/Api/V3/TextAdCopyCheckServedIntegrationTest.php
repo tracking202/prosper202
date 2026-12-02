@@ -182,6 +182,19 @@ final class TextAdCopyCheckServedIntegrationTest extends TestCase
         self::assertGreaterThan(0, $body['data']['ads_not_checked'] ?? 0);
     }
 
+    public function testTheLargestTableOfSmallCellsIsAnsweredUnderTheUsualMemoryLimit(): void
+    {
+        self::requireScratch();
+        // As many rows as the 1 MiB request body holds once JSON writes each newline as \n.
+        $rows = intdiv(1_048_576 - 200, 5);
+        $copy = "Headline,Description\n" . str_repeat("a,b\n", $rows);
+        [$status, $body, $raw] = self::post(self::$keys['read'], ['copy' => $copy, 'platforms' => ['google']]);
+        self::assertSame(200, $status, substr($raw, 0, 2000));
+        self::assertSame('table', $body['data']['format'] ?? null);
+        self::assertSame(\Prosper202\AdCopy\AdCopyCheck::MAX_ADS, $body['data']['summary']['ads'] ?? null);
+        self::assertSame($rows - \Prosper202\AdCopy\AdCopyCheck::MAX_ADS, $body['data']['ads_not_checked'] ?? null);
+    }
+
     public function testRefusalsAreAnsweredBeforeTheCheck(): void
     {
         self::requireScratch();

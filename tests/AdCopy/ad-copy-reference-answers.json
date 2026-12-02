@@ -566,10 +566,10 @@
    "summary": {
     "ads": 1,
     "lines": 8,
-    "lines_to_fix": 2,
-    "lines_to_check": 4,
-    "over_hard_limit": 0,
-    "cut_off": 5,
+    "lines_to_fix": 3,
+    "lines_to_check": 3,
+    "over_hard_limit": 2,
+    "cut_off": 4,
     "style_or_policy": 2,
     "style_or_policy_to_fix": 2,
     "ad_problems": 0
@@ -629,11 +629,12 @@
         "linkedin.intro_text": 146
        },
        "issues": [
+        "len:bad",
         "risk-attr:bad",
         "cut:warn"
        ],
-       "fixed": "Are you diabetic? Our dietitians plan every meal so you never have to count carbs again. Fresh ingredients, delivered weekly, ready in 20 minutes.",
-       "fixed_over": 0
+       "fixed": "Are you diabetic? Our dietitians plan every meal so you never have to count carbs again. Fresh ingredients, delivered weekly, ready in 20 mins.",
+       "fixed_over": 43
       },
       {
        "role": "primary_text",
@@ -722,10 +723,10 @@
         "tiktok.ad_text": 115
        },
        "issues": [
-        "cut:warn"
+        "len:bad"
        ],
-       "fixed": "Fresh meals planned by dietitians. Ready in 20 minutes, delivered every week, with free delivery on your first box.",
-       "fixed_over": 0
+       "fixed": "Fresh meals planned by dietitians. Ready in 20 mins, delivered every week, with free delivery on your first box.",
+       "fixed_over": 12
       },
       {
        "role": "intro_text",

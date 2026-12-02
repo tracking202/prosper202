@@ -156,16 +156,20 @@ final class AdCopyText
     }
 
     /**
-     * @return list<string>
+     * The lines of $text one at a time, split at each \n with a \r before
+     * it dropped, without holding them all.
+     *
+     * @return \Generator<int, string>
      */
-    public static function lines(string $text): array
+    public static function eachLine(string $text): \Generator
     {
-        $lines = preg_split('/\r?\n/', $text);
-        if ($lines === false) {
-            throw new \InvalidArgumentException('Ad text could not be read: ' . preg_last_error_msg());
+        $start = 0;
+        while (($nl = strpos($text, "\n", $start)) !== false) {
+            $end = $nl > $start && $text[$nl - 1] === "\r" ? $nl - 1 : $nl;
+            yield substr($text, $start, $end - $start);
+            $start = $nl + 1;
         }
-
-        return $lines;
+        yield substr($text, $start);
     }
 
     /**
