@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\Daypart;
 
+use Prosper202\Report\TsvCell;
+
 /**
  * A fitted schedule as text to paste into each ad platform: Google Ads'
  * ad schedule (day, from, to, bid adjustment), Microsoft Advertising's
@@ -23,22 +25,22 @@ final class HourByDaySchedule
         foreach (self::byDay($schedule) as [$day, $blocks]) {
             foreach ($blocks as $b) {
                 if (!$b['off']) {
-                    $lines[] = "$day\t" . self::clock($b['from']) . "\t" . self::clock($b['to']) . "\t" . self::percent((float) $b['adj']);
+                    $lines[] = TsvCell::line([$day, self::clock($b['from']), self::clock($b['to']), self::percent((float) $b['adj'])]);
                 }
             }
         }
 
-        return "Day\tFrom\tTo\tBid adjustment\n" . implode("\n", $lines);
+        return TsvCell::line(['Day', 'From', 'To', 'Bid adjustment']) . "\n" . implode("\n", $lines);
     }
 
     /** @param list<list<array{from: int, to: int, off: bool, adj: ?float}>> $schedule */
     public static function microsoftAds(array $schedule): string
     {
-        $lines = ["Target\tFrom Hour\tFrom Minute\tTo Hour\tTo Minute\tBid Adjustment"];
+        $lines = [TsvCell::line(['Target', 'From Hour', 'From Minute', 'To Hour', 'To Minute', 'Bid Adjustment'])];
         foreach (self::byDay($schedule) as [$day, $blocks]) {
             foreach ($blocks as $b) {
                 if (!$b['off']) {
-                    $lines[] = "$day\t{$b['from']}\t0\t{$b['to']}\t0\t" . (int) HourByDayModel::jsRound((float) $b['adj'] * 100);
+                    $lines[] = TsvCell::line([$day, $b['from'], 0, $b['to'], 0, (int) HourByDayModel::jsRound((float) $b['adj'] * 100)]);
                 }
             }
         }
