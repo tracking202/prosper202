@@ -1,0 +1,2 @@
+-- Fixed: The usage data disclosure page said nothing at all is sent before you say yes. Usage data is not, but the support chat box identifies your account to Tracking202 so it can open; the page now says which details it sends, and that it does so whatever you choose for usage data.
+app: Fixed: The usage data page now says what the support chat box sends so it can open.

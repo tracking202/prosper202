@@ -78,9 +78,12 @@ template_top('Usage Data');
 			<li><strong>Your customers' data.</strong> Customer LTV records — names, aliases, emails,
 				per-customer revenue, custom fields — never sync. Only the account-level aggregates listed
 				above do.</li>
-			<li><strong>Anything, before you say yes.</strong> Until you turn it on, nothing about how you use
+			<li><strong>Usage data, before you say yes.</strong> Until you turn it on, nothing about how you use
 				Prosper202 is recorded for sending or sent, wherever you are.</li>
 		</ul>
+		<p class="mb-0">The support chat box is separate from usage data: so that it can open, it tells
+			Tracking202 who you are (your name, email and user id, and this install's address, install id
+			and customer API key), whatever you choose here.</p>
 	</div></section>
 
 	<section class="card mb-3"><div class="card-body">
