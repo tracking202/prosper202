@@ -93,7 +93,7 @@ func TestReportBreakevenKeepsTheBreakdownsFigures(t *testing.T) {
 	want := map[string][]interface{}{
 		"5": {25.0, 3.125, "PROFITABLE"},
 		"6": {33.3333, 4.1667, "PROFITABLE"},
-		"7": {0.0, 0.0, "PROFITABLE"},
+		"7": {0.0, 0.0, "NO-COST"},
 		"8": {0.0, 0.0, "NO-CONVERT"},
 	}
 	for id, w := range want {

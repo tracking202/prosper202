@@ -35,6 +35,8 @@ final class ClickTables
             self::clickLatestVisits(),
             self::clickConsentRefusals(),
             self::clickOpenAiRefs(),
+            self::consentRecords(),
+            self::consentNotices(),
             self::reClickBackfill(),
             self::clicksFilterReason(),
             self::clicksPublisher(),
@@ -298,6 +300,58 @@ final class ClickTables
                 `click_id` bigint(20) unsigned NOT NULL,
                 `refused_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Each consent choice a visitor made on a landing page, from 1.9.81 on
+     * (Prosper202\Consent\ConsentIntake): which click it was made on, the
+     * answer (granted, refused, withdrawn), where it came from (the built-in
+     * banner, the page's own call, an IAB TCF or Google Consent Mode tool)
+     * and, for the banner, the notice the visitor was shown
+     * (202_consent_notices). It is the operator's record that consent was
+     * given (GDPR art. 7(1)), so it holds no address or identifier beyond
+     * the click's id. Deleted with the click (ClickRetention); read by
+     * Personal settings' counts by (user_id, created_at).
+     */
+    public static function consentRecords(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CONSENT_RECORDS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CONSENT_RECORDS . "` (
+                `consent_record_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `click_id` bigint(20) unsigned NOT NULL,
+                `landing_page_id` mediumint(8) unsigned NOT NULL,
+                `choice` varchar(16) NOT NULL,
+                `source` varchar(16) NOT NULL,
+                `notice_hash` char(64) DEFAULT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`consent_record_id`),
+                KEY `click_id` (`click_id`),
+                KEY `user_created` (`user_id`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The wording of each consent notice an account's banner showed, by its
+     * hash (Prosper202\Consent\BannerSettings::noticeHash()), kept so a
+     * record in 202_consent_records shows what the visitor agreed to after
+     * the wording changes. Written once, when the first choice is recorded
+     * under that wording.
+     */
+    public static function consentNotices(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CONSENT_NOTICES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CONSENT_NOTICES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `notice_hash` char(64) COLLATE utf8mb4_bin NOT NULL,
+                `notice` text NOT NULL,
+                `first_seen` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`, `notice_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
