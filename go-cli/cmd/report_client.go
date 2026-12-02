@@ -101,7 +101,7 @@ var reportClientCmd = &cobra.Command{
 		}
 		// --html names the format itself; only --json or --ndjson typed with it,
 		// not one implied by P202_OUTPUT, config or an agent, answers JSON.
-		if (jsonOutput || ndjsonOutput) && !(html && outputImplicit) {
+		if (jsonOutput || ndjsonOutput) && (!html || !outputImplicit) {
 			return render(data)
 		}
 		var resp struct {
