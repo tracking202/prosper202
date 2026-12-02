@@ -245,16 +245,17 @@ whichever clicks: the gap between the two is what last-click credit misses.
     "weeks": {"asked": 104, "used": 104, "from": "2024-12-02", "to": "2026-11-29"},
     "margin": 0.5, "break_even": 2,
     "channels": [
-      {"ppc_network_id": 3, "name": "Google Ads", "kind": "source", "spend": 315366.69, "weekly_spend": 3032.37,
+      {"ppc_network_id": 3, "name": "Google Ads", "kind": "source", "spend": 315366.69, "weekly_spend": 4752.65,
+       "average_weekly_spend": 3032.37,
        "tracked_sales": 543028.98, "tracked_share": 0.3059,
        "contribution": {"low": 794248.81, "mid": 954291.9, "high": 1068901.54}, "estimated_share": 0.5375,
        "return": {"low": 2.5185, "mid": 3.026, "high": 3.3894}, "next_return": {"low": 2.0105, "mid": 2.1942, "high": 2.3418},
        "half_life_weeks": 0.6, "saturation": "some", "clear": true, "verdict": "pays_back",
-       "suggested_weekly_spend": 3340.05, "...": "..."},
-      {"ppc_network_id": 5, "name": "Meta", "verdict": "below_break_even", "suggested_weekly_spend": 1743.49, "...": "..."}
+       "suggested_weekly_spend": 5099.26, "...": "..."},
+      {"ppc_network_id": 5, "name": "Meta", "verdict": "below_break_even", "suggested_weekly_spend": 1964.12, "...": "..."}
     ],
     "plan": {"kind": "move", "from": {"name": "Meta", "ppc_network_id": 5, "kind": "source"},
-             "to": {"name": "Google Ads", "ppc_network_id": 3, "kind": "source"}, "weekly_amount": 307.67, "ranking": {"...": "..."}},
+             "to": {"name": "Google Ads", "ppc_network_id": 3, "kind": "source"}, "weekly_amount": 346.61, "ranking": {"...": "..."}},
     "fit": {"r2": 0.8967, "holdout_error": 0.0341, "holdout_weeks": 8, "seasonal": true, "reruns": 300},
     "warnings": [],
     "notes": ["Sales are counted in the week of the click that led to them, and only the sales Prosper202 tracked are counted."],
@@ -266,7 +267,7 @@ whichever clicks: the gap between the two is what last-click credit misses.
 ```
 
 - `return` is sales per $1 of spend on average, and `next_return` what the
-  next 10% of spend returns at today's level. With `sales=conversions`,
+  next 10% of spend returns at the spend of the weeks read. With `sales=conversions`,
   `cost_per_extra_sale` and `next_sale_cost` say the same as spend per
   conversion.
 - `verdict`: `no_effect` when the model finds none, `unclear` when the range
@@ -274,22 +275,35 @@ whichever clicks: the gap between the two is what last-click credit misses.
   `break_even` is 1 / margin, and a clear source is `pays_back`,
   `below_break_even` or `near_break_even` by where its `next_return` range
   sits against it.
-- `plan`: with a margin, `move` 15% of a source's weekly spend from one whose
-  next $1 clearly falls short of break-even to one whose next $1 clearly
-  clears it, or `cut` or `grow` when only one side holds. Without a margin,
-  `move` only when 8 of 10 reruns rank two sources' next $1 the same way and
-  the better is at least 1.25 times the other. Otherwise `none`.
-  `suggested_weekly_spend` is each source's weekly spend after the move.
+- `weekly_spend` is a source's spend a week now: the median of its last 4
+  weeks, and 0 when it spent nothing last week. `average_weekly_spend` is its
+  spend over all the weeks read, per week.
+- `plan`: with a margin, `move` from a source whose next $1 clearly falls short
+  of break-even to one whose next $1 clearly clears it, or `cut` or `grow` when
+  only one side holds. Without a margin, `move` only when 8 of 10 reruns rank
+  two sources' next $1 the same way and the better is at least 1.25 times the
+  other. Otherwise `none`. Money leaves only a source that spends a week now,
+  and goes only to one that spends a week now, spent in at least 8 weeks and
+  has a return clearly above zero (`can_take_more`); `plan.ranking` compares those sources. A cut
+  or a growth is 15% of the source's `weekly_spend`, and a move 15% of the
+  smaller of the two. `suggested_weekly_spend` is each source's `weekly_spend`
+  after the move.
 - `warnings` say what limits trust: few weeks, under a year (season and spend
   can't be told apart), many sources for the weeks, two sources whose spend
   moves together, spend that barely changes, a low fit, or spend that tracks
   sales closely with no season to tell them apart.
+- `other_currencies` (beside `data`) lists the weeks' revenue recorded in
+  other currencies than the account's. The sales the model reads add those
+  amounts as recorded, unconverted; Overview › Channel Mix and
+  `p202 report channel-mix` say so above and under their figures.
 - At most 12 sources are told apart: past that the largest 11 by spend are
   kept and the rest modelled as one (`kind: "other"`, `ppc_network_id: null`).
   Clicks with no traffic source are a source of their own (`kind: "none"`)
   when they have spend; sources with sales but no spend count toward the base.
 - `state` other than `modelled` (`no_clicks`, `no_spend`, `no_sales`,
-  `too_few_weeks` under 20 weeks from the first with clicks, `unfitted`) comes
+  `too_few_weeks` under 20 weeks from the first with clicks, `too_few_sales`
+  under one conversion a week on average, `unfitted` when no fit can be made or
+  the fit credits the spend with more sales than there were) comes
   with a `reason`, and the model's fields empty or null.
 
 It takes the report filters but no window and no `ppc_network_id` (each is a

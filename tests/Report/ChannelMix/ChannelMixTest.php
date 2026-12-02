@@ -227,6 +227,186 @@ final class ChannelMixTest extends TestCase
         self::answer(SyntheticWeeks::make(SyntheticWeeks::threeSources(), 30), ['margin' => 1.5]);
     }
 
+    /**
+     * Weeks the model can over-credit: sales that are a straight line in
+     * spend below zero, weeks of refunds, and a short noisy run.
+     *
+     * @return iterable<string, array{array}>
+     */
+    public static function overCredited(): iterable
+    {
+        $n = 60;
+        $made = ['weeks' => [], 'sources' => [
+            ['id' => 1, 'name' => 'S0', 'spend' => [], 'revenue' => [], 'conversions' => []],
+            ['id' => 2, 'name' => 'S1', 'spend' => [], 'revenue' => [], 'conversions' => []],
+        ]];
+        $random = new \Prosper202\Report\ChannelMix\MixRandom(3);
+        for ($i = 0; $i < $n; $i++) {
+            $a = 300 + 400 * $random->next();
+            $b = 200 + 300 * $random->next();
+            $sales = 3 * ($a + $b) - 1000;
+            $day = (new \DateTimeImmutable('2024-12-02'))->modify("+$i weeks");
+            $made['weeks'][] = ['week' => $day->format('o-\WW'), 'start' => $day->format('Y-m-d'),
+                'revenue' => $sales, 'conversions' => round($sales / 50)];
+            foreach ([$a, $b] as $j => $spend) {
+                $made['sources'][$j]['spend'][] = $spend;
+                $made['sources'][$j]['revenue'][] = 0.0;
+                $made['sources'][$j]['conversions'][] = 0.0;
+            }
+        }
+        yield 'three times spend less 1000' => [$made];
+        $two = array_slice(SyntheticWeeks::threeSources(), 0, 2);
+        foreach ([1, 7] as $seed) {
+            $refunds = SyntheticWeeks::make($two, 40, $seed);
+            foreach ($refunds['weeks'] as $i => $w) {
+                if ($i % 3 === 0) {
+                    $refunds['weeks'][$i]['revenue'] = -$w['revenue'];
+                }
+            }
+            yield "refund weeks, seed $seed" => [$refunds];
+        }
+        yield '20 noisy weeks' => [SyntheticWeeks::make($two, 20, 3, '2024-12-02', 0.6)];
+    }
+
+    /** @dataProvider overCredited */
+    public function testPaidTrafficIsNeverCreditedWithMoreSalesThanThereWere(array $made): void
+    {
+        $a = self::answer($made);
+        if ($a['state'] === 'modelled') {
+            self::assertLessThanOrEqual($a['sales']['total'], $a['sales']['from_media']);
+            self::assertGreaterThanOrEqual(0.0, $a['sales']['base']);
+            self::assertLessThanOrEqual(1.0, $a['sales']['media_share']);
+
+            return;
+        }
+        self::assertSame('unfitted', $a['state']);
+        self::assertStringContainsString('more sales than there were', (string) $a['reason']);
+        self::assertSame([], $a['channels']);
+        self::assertNull($a['plan']);
+        self::assertNull($a['sales']['media_share']);
+    }
+
+    public function testFewerConversionsThanWeeksAreTooFewToModel(): void
+    {
+        $made = SyntheticWeeks::make(array_slice(SyntheticWeeks::threeSources(), 0, 2), 60);
+        foreach ($made['weeks'] as $i => $w) {
+            $sale = $i % 17 === 0;
+            $made['weeks'][$i]['revenue'] = $sale ? 500.0 : 0.0;
+            $made['weeks'][$i]['conversions'] = $sale ? 1.0 : 0.0;
+        }
+        $a = self::answer($made);
+        self::assertSame('too_few_sales', $a['state']);
+        self::assertStringContainsString('4 conversions in 60 weeks', (string) $a['reason']);
+        self::assertNull($a['plan']);
+    }
+
+    /** @return iterable<string, array{?float, int}> */
+    public static function stopped(): iterable
+    {
+        foreach (['margin 40%' => 0.4, 'margin 50%' => 0.5, 'no margin' => null] as $label => $margin) {
+            yield "$label, stopped 12 weeks ago" => [$margin, 12];
+            yield "$label, stopped last week" => [$margin, 1];
+        }
+    }
+
+    /**
+     * A source that has stopped spending is neither cut nor moved: its week
+     * now is the last weeks', not the window's average.
+     *
+     * @dataProvider stopped
+     */
+    public function testASourceThatStoppedSpendingIsNotCutOrMoved(?float $margin, int $weeks): void
+    {
+        $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 104);
+        for ($i = 104 - $weeks; $i < 104; $i++) {
+            $made['sources'][1]['spend'][$i] = 0.0;
+        }
+        $a = self::answer($made, ['margin' => $margin]);
+        $meta = self::named($a, 'Meta');
+        self::assertSame(0.0, $meta['weekly_spend'], 'Meta spends nothing a week now');
+        self::assertSame(0.0, $meta['suggested_weekly_spend']);
+        self::assertGreaterThan(0.0, $meta['average_weekly_spend']);
+        self::assertNotSame('Meta', $a['plan']['from']['name'] ?? null);
+        self::assertNotSame('Meta', $a['plan']['to']['name'] ?? null);
+        self::assertNotSame('Meta', $a['plan']['ranking']['from']['name'] ?? null);
+        self::assertFalse($meta['can_take_more']);
+    }
+
+    /** One week's spike, long ago or last week, is not a source's week now. */
+    public function testOneLargeWeekIsNotTheWeekNow(): void
+    {
+        foreach ([30, 103] as $at) {
+            $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 104);
+            $made['sources'][1]['spend'][$at] = 100000.0;
+            $a = self::answer($made, ['margin' => 0.4]);
+            $meta = self::named($a, 'Meta');
+            $last = array_slice($made['sources'][1]['spend'], -4);
+            $usual = max(array_diff($last, [100000.0]) ?: [0.0]);
+            self::assertLessThanOrEqual($usual + 0.01, $meta['weekly_spend'], "spike at week $at");
+            if ($a['plan']['weekly_amount'] !== null) {
+                self::assertLessThan(1000, $a['plan']['weekly_amount'], "spike at week $at");
+            }
+        }
+    }
+
+    /**
+     * A source that barely spent can look like the best next dollar by
+     * chance; no money is moved to a source that spent in fewer than 8 weeks,
+     * and a move is bounded by what the receiving source spends.
+     */
+    public function testASourceThatBarelySpentIsNotWhereMoneyGoes(): void
+    {
+        $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 104);
+        $made['sources'][] = ['id' => 9, 'name' => 'Tiny test', 'spend' => array_fill(0, 104, 0.0),
+            'revenue' => array_fill(0, 104, 0.0), 'conversions' => array_fill(0, 104, 0.0)];
+        // $1 in 7 weeks, the last 4 among them: it spends a week now, and its return reads as clear.
+        foreach ([20, 50, 80, 100, 101, 102, 103] as $week) {
+            $made['sources'][3]['spend'][$week] = 1.0;
+        }
+        foreach ([null, 0.4] as $margin) {
+            $a = ChannelMix::answer($made['weeks'], $made['sources'], ['sales' => null, 'margin' => $margin], 120);
+            self::assertNotSame('Tiny test', $a['plan']['to']['name'] ?? null);
+            self::assertNotSame('Tiny test', $a['plan']['ranking']['to']['name'] ?? null);
+            self::assertFalse(self::named($a, 'Tiny test')['can_take_more']);
+            if ($a['plan']['kind'] === 'move') {
+                $to = self::named($a, $a['plan']['to']['name']);
+                $from = self::named($a, $a['plan']['from']['name']);
+                self::assertLessThanOrEqual(
+                    0.15 * min($to['weekly_spend'], $from['weekly_spend']) + 0.01,
+                    $a['plan']['weekly_amount']
+                );
+            }
+        }
+    }
+
+    /** A move changes neither source by more than 15% of its week now. */
+    public function testAMoveIsBoundedByTheSmallerSourcesWeek(): void
+    {
+        $sources = SyntheticWeeks::threeSources();
+        $sources[0]['spend'] = 300;
+        $sources[0]['k'] = 900;
+        $sources[1]['spend'] = 4000;
+        $a = self::answer(SyntheticWeeks::make($sources, 104));
+        self::assertSame('move', $a['plan']['kind']);
+        $to = self::named($a, $a['plan']['to']['name']);
+        $from = self::named($a, $a['plan']['from']['name']);
+        self::assertLessThan($from['weekly_spend'], $to['weekly_spend'], 'money goes to the smaller source here');
+        self::assertEqualsWithDelta(0.15 * $to['weekly_spend'], $a['plan']['weekly_amount'], 0.02);
+        $raised = $to['weekly_spend'] + $a['plan']['weekly_amount'];
+        self::assertEqualsWithDelta($raised, $to['suggested_weekly_spend'], 0.02);
+    }
+
+    /** @return array<string, mixed> */
+    private static function named(array $a, string $name): array
+    {
+        foreach ($a['channels'] as $c) {
+            if ($c['name'] === $name) {
+                return $c;
+            }
+        }
+        self::fail("no channel named $name");
+    }
+
     public function testDayOfCountsDaysFromTheEpoch(): void
     {
         self::assertSame(0, ChannelMix::dayOf('1970-01-01'));

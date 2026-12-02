@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 use Api\V3\Controllers\ChannelMixController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\DataEngine\DataScope;
 use Prosper202\Report\ChannelMix\ChannelMix;
 use Prosper202\Report\ChannelMix\MixModel;
@@ -59,7 +60,7 @@ if ($accountId === null) {
             throw new ValidationException('Channel mix', array_fill_keys($unread, 'it takes one value'));
         }
         $answer = (new ChannelMixController($db, $accountId))->channelMix($asked);
-        $report = $answer['data'] + array_intersect_key($answer, ['spend_ledger' => true]);
+        $report = $answer['data'] + array_intersect_key($answer, ['spend_ledger' => true, 'other_currencies' => true]);
     } catch (ValidationException $refused) {
         $problem = 'That was not shown: ' . implode(' ', array_map(
             static fn (string $field, string $why): string => $field . ': ' . $why . '.',
@@ -155,6 +156,18 @@ template_top('Channel Mix');
     </details>
 </form>
 
+<?php
+// The weeks' revenue recorded in other currencies than the account's: the sales the model reads add it unconverted.
+$otherCurrencies = is_array($report) ? RevenueCurrencies::sentence(array_map(
+    static fn (array $o): array => ['currency' => $o['currency'], 'conversions' => $o['conversions'],
+        'amount' => (string) $o['amount']],
+    $report['other_currencies'] ?? []
+), $currency) : '';
+if ($otherCurrencies !== '') { ?>
+    <div class="alert alert-warning p202-flash" role="alert" id="channel-mix-currencies"><i
+        class="bi bi-exclamation-triangle"></i><div class="p202-flash__body"><?php
+            echo $e($otherCurrencies); ?></div></div>
+<?php } ?>
 <?php if ($problem !== null || $report === null) { ?>
     <?php echo p202_flash('bad', $problem ?? 'The report could not be read.'); ?>
 <?php } elseif ($report['state'] !== 'modelled') { ?>
@@ -190,7 +203,7 @@ template_top('Channel Mix');
     if ($plan['kind'] === 'move') {
         $headline = 'Move about ' . $money($plan['weekly_amount']) . ' a week from ' . $e($from['name'])
             . ' to ' . $e($to['name']) . '.';
-        $lead = 'At today\'s spend, ' . $e($to['name']) . '\'s next dollar brings '
+        $lead = 'At the spend of these weeks, ' . $e($to['name']) . '\'s next dollar brings '
             . $brings($byName[$to['name']]['next_return']['mid']) . '; ' . $e($from['name']) . '\'s brings '
             . $brings($byName[$from['name']]['next_return']['mid']) . '. '
             . ($be !== null ? 'Break-even at your margin is ' . $money($be) . ' in sales per $1. '
@@ -316,12 +329,12 @@ template_top('Channel Mix');
     </div>
     <p class="form-text">Carryover is how many weeks until half of a week's effect has faded. Saturation is how
         close a source is to the point where more spend adds little. The next $1 is what the next 10% of spend
-        would return at today's level.</p>
+        would return at the level of these weeks.</p>
 
     <h2 class="h5 mt-4">Suggested weekly mix</h2>
     <div class="p202-table-wrap">
         <table class="table p202-table" id="channel-mix-plan">
-            <caption class="visually-hidden">Each traffic source's average weekly spend now and after the
+            <caption class="visually-hidden">Each traffic source's weekly spend now and after the
                 suggested move</caption>
             <thead>
                 <tr>
@@ -341,6 +354,9 @@ template_top('Channel Mix');
             </tbody>
         </table>
     </div>
+    <p class="form-text">A week now is the middle of the last <?php echo $e(ChannelMix::RECENT_WEEKS); ?> weeks'
+        spend, and nothing for a source that spent nothing last week. No money is moved from or to a source that
+        does not spend now, nor to one tried in only a few weeks.</p>
 
     <h2 class="h5 mt-4">What to do next</h2>
     <ul id="channel-mix-next">
@@ -349,12 +365,15 @@ template_top('Channel Mix');
                 ? 'Shift ' . $money($plan['weekly_amount']) . ' a week from ' . $e($from['name'])
                     . ' to ' . $e($to['name'])
                 : 'Cut ' . $money($plan['weekly_amount']) . ' a week from ' . $e($from['name']); ?>.</strong>
-                That's 15% of <?php echo $e($from['name']); ?>'s weekly spend. Do it for four weeks, then come back
+                That's 15% of <?php
+                $smaller = $plan['kind'] === 'move'
+                    && $byName[$to['name']]['weekly_spend'] < $byName[$from['name']]['weekly_spend'] ? $to : $from;
+                echo $e($smaller['name']); ?>'s weekly spend now. Do it for four weeks, then come back
                 and check the new weeks bear it out.</li>
         <?php } ?>
         <?php foreach ($channels as $channel) {
             if (
-                $be !== null && $channel['clear'] && $channel['next_return']['low'] !== null
+                $be !== null && $channel['can_take_more'] && $channel['next_return']['low'] !== null
                 && $channel['next_return']['low'] > $be && $channel['name'] !== ($to['name'] ?? null)
             ) { ?>
                 <li><strong>Room to grow on <?php echo $e($channel['name']); ?>.</strong> Its next dollar returns

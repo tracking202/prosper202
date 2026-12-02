@@ -79,7 +79,7 @@ final class MixModelTest extends TestCase
         foreach ($m['channels'] as $c) {
             self::assertSame(['lo' => null, 'mid' => null, 'hi' => null], $c['roi_range']);
         }
-        self::assertNull($m['ranking']);
+        self::assertNull(MixModel::ranking($m, [true, true, true], [true, true, true]));
     }
 
     public function testTheRerunCountFollowsTheSize(): void

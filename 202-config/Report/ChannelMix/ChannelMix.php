@@ -30,6 +30,10 @@ final class ChannelMix
     private const float MOVE_GAP = 1.25;
     /** A move or a cut shifts this share of the source's weekly spend; growth raises it by as much. */
     private const float MOVE_SHARE = 0.15;
+    /** A source's week now is the median of its last this many weeks. */
+    public const int RECENT_WEEKS = 4;
+    /** Money is moved to a source only when it spent in at least this many weeks. */
+    private const int MIN_SPEND_WEEKS = 8;
 
     private function __construct()
     {
@@ -101,6 +105,7 @@ final class ChannelMix
         }
         $sales = array_map(static fn (array $w): float => (float) $w[$measure], $weeks);
         $totalSales = array_sum($sales);
+        $conversions = array_sum(array_column($weeks, 'conversions'));
 
         $answer = [
             'state' => 'modelled',
@@ -151,6 +156,9 @@ final class ChannelMix
                 . ' were tracked in these weeks.'],
             $n < MixModel::MIN_WEEKS => ['too_few_weeks', 'The model needs at least ' . MixModel::MIN_WEEKS
                 . ' weeks with clicks, and ' . self::FEW_WEEKS . ' or more to say much; there are ' . $n . '.'],
+            // Below one a week, most weeks hold none, and which weeks do is chance, not spend.
+            $conversions < $n => ['too_few_sales', 'There were ' . self::plural((int) round($conversions), 'conversion')
+                . ' in ' . $n . ' weeks: the model needs at least one a week on average to tell what spend does.'],
             default => null,
         };
         if ($short !== null) {
@@ -173,21 +181,36 @@ final class ChannelMix
 
             return $answer;
         }
+        // Spend cannot have added more than all the sales there were: a fit that says so has not split them.
+        if ($model['media'] > $totalSales) {
+            $answer['state'] = 'unfitted';
+            $answer['reason'] = 'The model credits paid traffic with more sales than there were ('
+                . self::money($model['media']) . ' of ' . self::money($totalSales) . '), so it has not split them'
+                . ' between spend and base demand. Weeks of refunds, few sales, spend that barely changes, or sales'
+                . ' that rise and fall with spend and nothing else do this; read more weeks, or count sales as'
+                . ' conversions.';
+            $answer['notes'] = $notes;
+
+            return $answer;
+        }
         $notes[] = 'Sales are counted in the week of the click that led to them, and only the sales Prosper202'
             . ' tracked are counted.';
 
-        $plan = self::plan($model, $channels, $breakEven, $n);
+        $now = array_map(static fn (array $c): float => self::weekNow($c['spend']), $channels);
+        [$give, $take] = self::movable($model, $channels, $now);
+        $ranking = MixModel::ranking($model, $give, $take);
+        $plan = self::plan($model, $now, $give, $take, $ranking, $breakEven);
         $out = [];
         foreach ($model['channels'] as $j => $m) {
             $c = $channels[$j];
             $tracked = array_sum($c[$measure]);
-            $weekly = $c['total'] / $n;
+            $weekly = $now[$j];
             $suggested = $weekly;
             if ($plan['from'] === $j) {
                 $suggested -= $plan['amount'];
             }
             if ($plan['to'] === $j) {
-                $suggested += $plan['kind'] === 'grow' ? self::MOVE_SHARE * $weekly : $plan['amount'];
+                $suggested += $plan['amount'];
             }
             $range = $m['roi_range'];
             $row = [
@@ -196,6 +219,7 @@ final class ChannelMix
                 'kind' => $c['kind'],
                 'spend' => self::money($m['spend']),
                 'weekly_spend' => self::money($weekly),
+                'average_weekly_spend' => self::money($c['total'] / $n),
                 'share_of_spend' => self::ratio($m['share']),
                 'tracked_sales' => self::money($tracked),
                 'tracked_share' => self::ratio($tracked / $totalSales),
@@ -220,6 +244,7 @@ final class ChannelMix
                 'clear' => $m['clear'],
                 'chance_of_no_effect' => self::ratio($m['p_zero']),
                 'verdict' => self::verdict($m, $breakEven),
+                'can_take_more' => $take[$j],
                 'suggested_weekly_spend' => self::money(max(0.0, $suggested)),
             ];
             if ($measure === 'conversions') {
@@ -238,7 +263,6 @@ final class ChannelMix
             'ppc_network_id' => $channels[$j]['id'],
             'kind' => $channels[$j]['kind'],
         ];
-        $ranking = $model['ranking'];
         $answer['sales']['from_media'] = self::money($model['media']);
         $answer['sales']['base'] = self::money($model['base']);
         $answer['sales']['media_share'] = self::ratio($model['media'] / $totalSales);
@@ -325,58 +349,113 @@ final class ChannelMix
     }
 
     /**
-     * The one move to make. With a break-even return, by it: cut a source whose
-     * next dollar is clearly below it, grow one clearly above. Without, by the
-     * reruns' ranking of next-dollar returns, when they mostly agree and the gap is wide.
+     * A source's spend a week now: the median of its last RECENT_WEEKS weeks,
+     * so one large week is not its usual one, and 0 when it spent nothing
+     * last week (it has stopped, or its costs are not in yet).
+     *
+     * @param list<float> $spend
+     */
+    private static function weekNow(array $spend): float
+    {
+        $last = array_slice($spend, -self::RECENT_WEEKS);
+        if ($last === [] || !($last[count($last) - 1] > 0)) {
+            return 0.0;
+        }
+
+        return max(0.0, (float) MixModel::quantile($last, 0.5));
+    }
+
+    /**
+     * Which channels money may leave (any spending a week now) and which it
+     * may go to: spending a week now, in at least MIN_SPEND_WEEKS weeks, and
+     * with a return clearly above zero. A source tried for a few weeks can
+     * read as the best next dollar by chance.
      *
      * @param array<string, mixed> $model
      * @param list<array<string, mixed>> $channels
+     * @param list<float> $now
+     * @return array{list<bool>, list<bool>}
+     */
+    private static function movable(array $model, array $channels, array $now): array
+    {
+        $give = [];
+        $take = [];
+        foreach ($model['channels'] as $j => $c) {
+            $spent = count(array_filter($channels[$j]['spend'], static fn (float $v): bool => $v > 0));
+            $give[] = $now[$j] > 0;
+            $take[] = $now[$j] > 0 && $spent >= self::MIN_SPEND_WEEKS && $c['clear'];
+        }
+
+        return [$give, $take];
+    }
+
+    /**
+     * The one move to make, among the sources movable() allows. With a
+     * break-even return, by it: cut a source whose next dollar is clearly
+     * below it, grow one clearly above. Without, by the reruns' ranking of
+     * next-dollar returns, when they mostly agree and the gap is wide. A
+     * move is MOVE_SHARE of the smaller of the two sources' weeks now, so
+     * neither changes by more than that share.
+     *
+     * @param array<string, mixed> $model
+     * @param list<float> $now
+     * @param list<bool> $give
+     * @param list<bool> $take
+     * @param ?array{from: int, to: int, p: float} $ranking
      * @return array{kind: string, from: ?int, to: ?int, amount: ?float}
      */
-    private static function plan(array $model, array $channels, ?float $breakEven, int $n): array
-    {
+    private static function plan(
+        array $model,
+        array $now,
+        array $give,
+        array $take,
+        ?array $ranking,
+        ?float $breakEven
+    ): array {
         $ch = $model['channels'];
-        $weekly = static fn (int $j): float => $channels[$j]['total'] / $n;
+        $move = static fn (int $from, int $to): array => [
+            'kind' => 'move', 'from' => $from, 'to' => $to,
+            'amount' => self::MOVE_SHARE * min($now[$from], $now[$to]),
+        ];
         if ($breakEven !== null) {
             $cut = [];
             $grow = [];
             foreach ($ch as $j => $c) {
-                if ($c['clear'] && $c['mroi_range']['hi'] !== null && $c['mroi_range']['hi'] < $breakEven) {
+                if (
+                    $give[$j] && $c['clear'] && $c['mroi_range']['hi'] !== null
+                    && $c['mroi_range']['hi'] < $breakEven
+                ) {
                     $cut[] = $j;
                 }
-                if ($c['clear'] && $c['mroi_range']['lo'] !== null && $c['mroi_range']['lo'] > $breakEven) {
+                if ($take[$j] && $c['mroi_range']['lo'] !== null && $c['mroi_range']['lo'] > $breakEven) {
                     $grow[] = $j;
                 }
             }
             usort($cut, static fn (int $a, int $b): int => $ch[$a]['mroi'] <=> $ch[$b]['mroi']);
             usort($grow, static fn (int $a, int $b): int => $ch[$b]['mroi'] <=> $ch[$a]['mroi']);
             if ($cut !== [] && $grow !== []) {
-                return [
-                    'kind' => 'move', 'from' => $cut[0], 'to' => $grow[0],
-                    'amount' => self::MOVE_SHARE * $weekly($cut[0]),
-                ];
+                return $move($cut[0], $grow[0]);
             }
             if ($cut !== []) {
                 return [
                     'kind' => 'cut', 'from' => $cut[0], 'to' => null,
-                    'amount' => self::MOVE_SHARE * $weekly($cut[0]),
+                    'amount' => self::MOVE_SHARE * $now[$cut[0]],
                 ];
             }
             if ($grow !== []) {
                 return [
                     'kind' => 'grow', 'from' => null, 'to' => $grow[0],
-                    'amount' => self::MOVE_SHARE * $weekly($grow[0]),
+                    'amount' => self::MOVE_SHARE * $now[$grow[0]],
                 ];
             }
 
             return ['kind' => 'none', 'from' => null, 'to' => null, 'amount' => null];
         }
-        $r = $model['ranking'];
         if (
-            $r !== null && $r['p'] >= self::MOVE_AGREEMENT
-            && $ch[$r['to']]['mroi'] > $ch[$r['from']]['mroi'] * self::MOVE_GAP
+            $ranking !== null && $ranking['p'] >= self::MOVE_AGREEMENT
+            && $ch[$ranking['to']]['mroi'] > $ch[$ranking['from']]['mroi'] * self::MOVE_GAP
         ) {
-            return ['kind' => 'move', 'from' => $r['from'], 'to' => $r['to'], 'amount' => $r['amount']];
+            return $move($ranking['from'], $ranking['to']);
         }
 
         return ['kind' => 'none', 'from' => null, 'to' => null, 'amount' => null];

@@ -5388,10 +5388,13 @@ paths:
                     properties:
                       state:
                         type: string
-                        enum: [modelled, no_clicks, no_spend, no_sales, too_few_weeks, unfitted]
+                        enum: [modelled, no_clicks, no_spend, no_sales, too_few_weeks, too_few_sales, unfitted]
                         description: >-
                           modelled, or why not; too_few_weeks under 20 weeks
-                          from the first week with clicks. Every field below
+                          from the first week with clicks; too_few_sales under
+                          one conversion a week on average; unfitted when no
+                          fit can be made, or when the fit credits the spend
+                          with more sales than there were. Every field below
                           but sales.measure, sales.total, weeks, margin,
                           break_even and notes is empty or null unless modelled.
                       reason:
@@ -5446,11 +5449,20 @@ paths:
                           weekly_amount:
                             type: number
                             nullable: true
-                            description: 15% of the weekly spend of `from` (of `to` for grow)
+                            description: >-
+                              15% of the weekly_spend (a week now) of `from` for
+                              cut, of `to` for grow, and of the smaller of the
+                              two for move
                           ranking:
                             type: object
                             nullable: true
-                            description: The sources whose next $1 is highest and lowest, and the share of reruns that agree
+                            description: >-
+                              Among the sources a move may use, the one whose
+                              next $1 is highest and the one whose next $1 is
+                              lowest, and the share of reruns that agree. Money
+                              leaves only a source spending a week now, and goes
+                              only to one spending a week now, with spend in at
+                              least 8 weeks and a return clearly above zero.
                             properties:
                               from: {$ref: "#/components/schemas/ChannelMixRef"}
                               to: {$ref: "#/components/schemas/ChannelMixRef"}
@@ -19471,7 +19483,12 @@ components:
           enum: [source, none, other]
           description: none is the clicks with no traffic source; other the sources past the 11 largest, merged
         spend: {type: number}
-        weekly_spend: {type: number}
+        weekly_spend:
+          type: number
+          description: >-
+            A week now: the median of its last 4 weeks' spend, and 0 when it
+            spent nothing last week
+        average_weekly_spend: {type: number, description: Its spend over the weeks read, per week}
         share_of_spend: {type: number}
         tracked_sales: {type: number, description: The sales its own clicks are credited with}
         tracked_share: {type: number}
@@ -19484,7 +19501,7 @@ components:
           description: Sales per $1 of spend, on average
         next_return:
           allOf: [{$ref: "#/components/schemas/ChannelMixRange"}]
-          description: Sales per $1 of the next 10% of spend
+          description: Sales per $1 of the next 10% of spend, at the spend of the weeks read
         cost_per_extra_sale:
           allOf: [{$ref: "#/components/schemas/ChannelMixRange"}]
           nullable: true
@@ -19503,6 +19520,11 @@ components:
           type: string
           enum: [no_effect, unclear, clear, pays_back, below_break_even, near_break_even]
           description: The last three only with a margin
+        can_take_more:
+          type: boolean
+          description: >-
+            Whether a move may put money into it: it spends a week now, spent
+            in at least 8 weeks, and its return is clearly above zero
         suggested_weekly_spend: {type: number}
     OtherCurrencyRevenue:
       type: object

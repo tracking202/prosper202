@@ -182,7 +182,7 @@ func TestChannelMixTablesAndWords(t *testing.T) {
 	}
 	for _, want := range []string{
 		"104 weeks, 2024-12-02 to 2026-11-29, in America/New_York: paid traffic drove about 65%",
-		"Move about 307.67 USD a week from Meta to Google Ads",
+		"Move about 346.61 USD a week from Meta to Google Ads",
 		"Break-even at a 50% margin is 2.00 USD in sales per $1.",
 		"The model misses the last 8 weeks, held out, by 3% on average",
 		"Note: Sales are counted in the week of the click",
@@ -204,6 +204,26 @@ func TestChannelMixTablesAndWords(t *testing.T) {
 	}
 	if lines[0] != "week,start,sales,fitted,base,paid_traffic" || !strings.HasPrefix(lines[1], "2024-W49,2024-12-02,") {
 		t.Errorf("the weeks start %q, %q", lines[0], lines[1])
+	}
+}
+
+// Revenue recorded in other currencies is said under the table and under --weekly, as render() says it under every report.
+func TestChannelMixSaysWhenSalesMixCurrencies(t *testing.T) {
+	body := strings.Replace(channelMixAnswerJSON(t), `"other_currencies":[]`,
+		`"other_currencies":[{"currency":"EUR","conversions":3,"amount":120.5}]`, 1)
+	if !strings.Contains(body, `"EUR"`) {
+		t.Fatal("the recorded answer has no other_currencies to fill")
+	}
+	for _, args := range [][]string{{"report", "channel-mix"}, {"report", "channel-mix", "--weekly"}} {
+		fake := &channelMixFake{body: body, feature: true}
+		fake.start(t)
+		_, stderr, err := executeCommand(args...)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, stderr)
+		}
+		if !strings.Contains(stderr, "Note: not all revenue in this period is in USD. The account also recorded EUR 120.5 (3 conversions)") {
+			t.Errorf("%v does not say the currencies are mixed:\n%s", args, stderr)
+		}
 	}
 }
 

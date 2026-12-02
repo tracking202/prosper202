@@ -317,22 +317,6 @@ final class MixModel
             }
         }
 
-        // The move: from the lowest next-dollar return to the highest, with how often the reruns agree on the order.
-        $ranking = null;
-        $live = array_keys(array_filter($spendTot, static fn (float $s): bool => $s > 0));
-        if (count($live) >= 2 && count($bootMroi) > 20) {
-            usort($live, static fn (int $a, int $b): int => $chans[$b]['mroi'] <=> $chans[$a]['mroi']);
-            $top = $live[0];
-            $low = $live[count($live) - 1];
-            $agree = count(array_filter($bootMroi, static fn (array $m): bool => $m[$top] > $m[$low]));
-            $ranking = [
-                'from' => $low,
-                'to' => $top,
-                'p' => $agree / count($bootMroi),
-                'amount' => 0.15 * $spendTot[$low] / $n,
-            ];
-        }
-
         return [
             'n' => $n,
             'channels' => $chans,
@@ -348,8 +332,46 @@ final class MixModel
             'reruns' => count($bootMroi),
             'together' => $together,
             'tracks_sales' => $tracksSales,
-            'ranking' => $ranking,
+            'boot_mroi' => $bootMroi,
         ];
+    }
+
+    /**
+     * The move by next-dollar return: from the lowest among the channels
+     * money may leave to the highest among those it may go to, with the
+     * share of reruns that rank the two the same way. Null with fewer than
+     * 21 reruns or no such pair.
+     *
+     * @param array<string, mixed> $model analyse()'s answer
+     * @param list<bool> $mayGive the channels money may be taken from
+     * @param list<bool> $mayTake the channels money may be moved to
+     * @return ?array{from: int, to: int, p: float}
+     */
+    public static function ranking(array $model, array $mayGive, array $mayTake): ?array
+    {
+        $runs = $model['boot_mroi'];
+        if (count($runs) <= 20) {
+            return null;
+        }
+        $mroi = array_column($model['channels'], 'mroi');
+        $takers = array_keys(array_filter($mayTake));
+        if ($takers === []) {
+            return null;
+        }
+        usort($takers, static fn (int $a, int $b): int => [$mroi[$b], $a] <=> [$mroi[$a], $b]);
+        $top = $takers[0];
+        $givers = array_values(array_filter(
+            array_keys(array_filter($mayGive)),
+            static fn (int $j): bool => $j !== $top
+        ));
+        if ($givers === []) {
+            return null;
+        }
+        usort($givers, static fn (int $a, int $b): int => [$mroi[$a], $a] <=> [$mroi[$b], $b]);
+        $low = $givers[0];
+        $agree = count(array_filter($runs, static fn (array $m): bool => $m[$top] > $m[$low]));
+
+        return ['from' => $low, 'to' => $top, 'p' => $agree / count($runs)];
     }
 
     /**

@@ -119,6 +119,10 @@ var reportChannelMixCmd = &cobra.Command{
 			for _, line := range answer.lines() {
 				fmt.Fprintln(os.Stderr, line)
 			}
+			// The sales the model reads add revenue in other currencies unconverted; render() says so, and so does this view.
+			if note := otherCurrenciesNote(data); note != "" {
+				fmt.Fprintln(os.Stderr, "Note: "+note)
+			}
 		}
 		return nil
 	},

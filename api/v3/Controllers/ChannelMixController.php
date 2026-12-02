@@ -176,18 +176,19 @@ final class ChannelMixController
      * Every week's rows by traffic source. A grouped read carries at most
      * ReportsController::TIMESERIES_MAX_ROWS rows, so the weeks are read in
      * runs, and a run that comes back cut short is read again in halves.
+     * Each run's rows are handed on as it is read, so no more than one run's
+     * rows are held at once, whatever the number of traffic sources.
      *
      * @param array<string, mixed> $filters
      * @param list<\DateTimeImmutable> $mondays
-     * @return list<array<string, mixed>>
+     * @return \Generator<int, array<string, mixed>>
      */
     private function groupedRows(
         ReportsController $reports,
         array $filters,
         array $mondays,
         \DateTimeImmutable $end
-    ): array {
-        $out = [];
+    ): \Generator {
         $runs = array_chunk($mondays, self::CHUNK_WEEKS);
         while ($runs !== []) {
             $run = array_shift($runs);
@@ -205,10 +206,10 @@ final class ChannelMixController
                 array_unshift($runs, ...array_chunk($run, intdiv(count($run) + 1, 2)));
                 continue;
             }
-            array_push($out, ...$series['data']);
+            foreach ($series['data'] as $row) {
+                yield $row;
+            }
         }
-
-        return $out;
     }
 
     /**
