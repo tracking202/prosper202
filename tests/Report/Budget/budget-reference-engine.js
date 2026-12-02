@@ -108,7 +108,9 @@
   // ---- the curve: outcome per day = A * spend^beta, fitted as a quasi-Poisson regression on log(spend) ----
   // A prior on beta (how fast returns fall off) keeps the curve sensible when daily spend barely moved.
   const PRIOR = { mean: 0.6, sd: 0.3 };
-  function fitCurve(pts, prior) {
+  // counts: a count's spread is at least Poisson's; money's floor is a share of its mean a day
+  function fitCurve(pts, prior, counts) {
+    counts = counts !== false;
     prior = prior || PRIOR;
     const P = pts.filter(p => p.s > 0 && p.y >= 0), n = P.length;
     if (n < 5) return null;
@@ -116,7 +118,8 @@
     const m = P.reduce((a, p) => a + Math.log(p.s), 0) / n;
     const X = P.map(p => Math.log(p.s) - m), sdx = Math.sqrt(X.reduce((a, x) => a + x * x, 0) / n);
     const ip = 1 / (prior.sd * prior.sd);
-    let a = Math.log(Y / n), b = prior.mean, phi = 1, cov = null;
+    let a = Math.log(Y / n), b = prior.mean, phi = counts ? 1 : Y / n, cov = null;
+    const phiFloor = counts ? 1 : 1e-6 * Y / n;
     for (let pass = 0; pass < 3; pass++) {
       for (let it = 0; it < 80; it++) {
         let s0 = 0, s1 = 0, s2 = 0, g0 = 0, g1 = 0;
@@ -130,7 +133,7 @@
       }
       let chi = 0, s0 = 0, s1 = 0, s2 = 0;
       P.forEach((p, i) => { const x = X[i], mu = Math.exp(a + b * x); chi += (p.y - mu) * (p.y - mu) / Math.max(mu, 1e-9); s0 += mu; s1 += mu * x; s2 += mu * x * x; });
-      phi = Math.max(1, chi / Math.max(1, n - 2));
+      phi = Math.max(phiFloor, chi / Math.max(1, n - 2));
       const h00 = s0 / phi, h01 = s1 / phi, h11 = s2 / phi + ip, det = h00 * h11 - h01 * h01;
       cov = det > 0 ? [[h11 / det, -h01 / det], [-h01 / det, h00 / det]] : null;
     }
@@ -189,7 +192,7 @@
       if (pts.length < 7) { o.state = 'held'; o.why = `Only ${pts.length} days with spend`; return o; }
       if (!(o.y > 0)) { o.state = 'none'; o.why = goal === 'rev' ? 'No revenue in this export' : 'No conversions in this export'; return o; }
       const prior = { mean: mbar && pre[ci].avg ? Math.min(0.95, Math.max(0.1, mbar / pre[ci].avg)) : PRIOR.mean, sd: PRIOR.sd };
-      const fit = fitCurve(pts, prior);
+      const fit = fitCurve(pts, prior, goal !== 'rev');
       if (!fit) { o.state = 'held'; o.why = 'The curve couldn’t be fitted'; return o; }
       o.prior = prior.mean;
       o.fit = fit; o.curve = curveOf(fit.a, fit.b, fit.m); o.state = 'fit';

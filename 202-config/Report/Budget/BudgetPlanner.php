@@ -55,6 +55,9 @@ final class BudgetPlanner
 
     /**
      * @param list<array{s: float, y: float}> $points one per day with spend
+     * @param bool $counts the outcome is a count (conversions), whose spread is
+     *     at least Poisson's; money has no such floor, so its is a share of the
+     *     mean a day (a floor of 1 made a few cents' curves unknowable)
      * @return array{
      *     a: float, b: float, m: float,
      *     cov: array{0: array{0: float, 1: float}, 1: array{0: float, 1: float}},
@@ -64,7 +67,8 @@ final class BudgetPlanner
     public static function fitCurve(
         array $points,
         float $priorMean = self::PRIOR_MEAN,
-        float $priorSd = self::PRIOR_SD
+        float $priorSd = self::PRIOR_SD,
+        bool $counts = true
     ): ?array {
         $p = array_values(array_filter($points, static fn (array $q): bool => $q['s'] > 0 && $q['y'] >= 0));
         $n = count($p);
@@ -95,7 +99,8 @@ final class BudgetPlanner
         $ip = fdiv(1, $priorSd * $priorSd);
         $a = log($total / $n);
         $b = $priorMean;
-        $phi = 1.0;
+        $phiFloor = $counts ? 1.0 : 1e-6 * $total / $n;
+        $phi = $counts ? 1.0 : $total / $n;
         $cov = null;
         for ($pass = 0; $pass < 3; $pass++) {
             for ($it = 0; $it < 80; $it++) {
@@ -144,7 +149,7 @@ final class BudgetPlanner
                 $s1 += $mu * $xi;
                 $s2 += $mu * $xi * $xi;
             }
-            $phi = self::jsMax(1.0, fdiv($chi, self::jsMax(1.0, (float) ($n - 2))));
+            $phi = self::jsMax($phiFloor, fdiv($chi, self::jsMax(1.0, (float) ($n - 2))));
             $h00 = fdiv($s0, $phi);
             $h01 = fdiv($s1, $phi);
             $h11 = fdiv($s2, $phi) + $ip;
@@ -353,7 +358,7 @@ final class BudgetPlanner
             $priorMean = $mbar !== null && $avg !== null
                 ? self::jsMin(0.95, self::jsMax(0.1, $mbar / $avg))
                 : self::PRIOR_MEAN;
-            $fit = self::fitCurve($pts, $priorMean, self::PRIOR_SD);
+            $fit = self::fitCurve($pts, $priorMean, self::PRIOR_SD, $goal !== 'rev');
             if ($fit === null) {
                 $camps[] = ['state' => self::STATE_HELD, 'why' => 'no_fit'] + $o;
                 continue;

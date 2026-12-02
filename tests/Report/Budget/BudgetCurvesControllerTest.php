@@ -452,4 +452,25 @@ final class BudgetCurvesControllerTest extends TestCase
             }
         }
     }
+
+    /** Revenue in cents or in thousands is the same plan: money has no Poisson floor. */
+    public function testThePlanDoesNotDependOnTheUnitOfMoney(): void
+    {
+        foreach ([1, 2, 3] as $seed) {
+            $plans = [];
+            foreach ([0.04, 40.0] as $value) {
+                $sources = [];
+                foreach (self::APART as $src) {
+                    $sources[] = ['value' => $value, 'sales' => 3.0] + $src;
+                }
+                $groups = (new BudgetDays($seed))->make($sources, 42, self::yesterday() - 41);
+                $plans[] = BudgetPlanner::plan(self::byCost($groups), self::yesterday(), true, []);
+            }
+            [$cents, $whole] = $plans;
+            self::assertEqualsWithDelta($whole['pBetter'], $cents['pBetter'], 0.03, "seed $seed");
+            self::assertEqualsWithDelta($whole['gain'] / 1000, $cents['gain'], abs($whole['gain'] / 1000) * 0.1 + 1e-4);
+            self::assertEqualsWithDelta($whole['gainLo'] / 1000, $cents['gainLo'], abs($whole['gainLo'] / 1000) * 0.1 + 1e-4);
+            self::assertEqualsWithDelta($whole['gainHi'] / 1000, $cents['gainHi'], abs($whole['gainHi'] / 1000) * 0.1 + 1e-4);
+        }
+    }
 }
