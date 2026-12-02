@@ -166,14 +166,33 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         self::assertSame('ok', $live['status']);
         self::assertSame(['trackerredirector'], self::codes($gone), 'another account\'s redirector names nothing');
         self::assertSame('break', $gone['status']);
+
+        foreach (['dl.php', 'pt.php'] as $script) {
+            [$wrong] = self::check([
+                'https://t.example/tracking202/redirect/' . $script . '?t202id=' . self::ROTATOR
+                . '&t202kw={keyword}&c1={adgroupid}',
+            ]);
+            self::assertSame(['trackerpath'], self::codes($wrong), $script . ' runs no redirector');
+            self::assertSame('break', $wrong['status']);
+        }
     }
 
     public function testAnAdvancedLandingPageTrackerIsHeldToItsPage(): void
     {
-        [$live, $deleted] = self::check([
+        $page = 'https://lp.example/?';
+        [$live, $deleted, $template, $direct, $rotator] = self::check([
+            $page . 't202id=' . self::LANDING . '&t202kw={keyword}&c1={adgroupid}',
+            $page . 't202id=' . self::LANDING_DELETED . '&t202kw={keyword}&c1={adgroupid}',
+            'https://t.example/tracking202/redirect/pt.php?t202id=' . self::LANDING . '&t202kw={keyword}&c1={adgroupid}',
             self::REDIRECT . 't202id=' . self::LANDING . '&t202kw={keyword}&c1={adgroupid}',
-            self::REDIRECT . 't202id=' . self::LANDING_DELETED . '&t202kw={keyword}&c1={adgroupid}',
+            'https://t.example/tracking202/redirect/rtr.php?t202id=' . self::LANDING . '&t202kw={keyword}&c1={adgroupid}',
         ]);
+
+        self::assertSame([], self::codes($template), 'pt.php records an advanced landing page\'s click');
+        foreach (['dl.php' => $direct, 'rtr.php' => $rotator] as $script => $wrong) {
+            self::assertSame(['trackerpath'], self::codes($wrong), $script . ' has no campaign for this tracker');
+            self::assertSame('break', $wrong['status']);
+        }
 
         self::assertSame([], self::codes($live), 'campaign 0 is how Get Links stores an advanced landing page tracker');
         self::assertSame('ok', $live['status']);
