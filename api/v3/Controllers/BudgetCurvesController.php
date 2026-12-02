@@ -169,6 +169,7 @@ final class BudgetCurvesController
             'days' => $days,
             'left_out' => $leftOut,
             'with_drawing' => $withDrawing,
+            'budget_asked' => $budget,
         ]) + $meta;
     }
 
@@ -268,7 +269,8 @@ final class BudgetCurvesController
      *     last: \DateTimeImmutable,
      *     days: int,
      *     left_out: array{groups: int, spend: float, more: bool},
-     *     with_drawing: bool
+     *     with_drawing: bool,
+     *     budget_asked: ?float
      * } $ctx
      * @return array<string, mixed>
      */
@@ -288,9 +290,12 @@ final class BudgetCurvesController
             default => 'keep',
         };
 
+        // Only a move changes a source's budget: under any other verdict each
+        // row's new is today's share of the budget, so no row suggests a move
+        // the headline does not make.
         $rows = [];
         foreach ($plan['camps'] as $i => $c) {
-            $rows[] = $this->row($c, $groups[$i], $plan['goal'], $ctx['with_drawing']);
+            $rows[] = $this->row($c, $groups[$i], $plan['goal'], $ctx['with_drawing'], $verdict === 'move');
         }
         usort($rows, static fn (array $a, array $b): int => ($b['new'] - $b['today']) <=> ($a['new'] - $a['today']));
 
@@ -309,9 +314,10 @@ final class BudgetCurvesController
             ],
             'step' => $plan['step'],
             'budget' => self::finite($plan['budget']),
+            'budget_asked' => $ctx['budget_asked'],
             'current_budget' => self::finite($plan['curTotal']),
             'held_budget' => self::finite($plan['fixed']),
-            'moved' => self::finite($plan['moved']),
+            'moved' => $verdict === 'move' ? self::finite($plan['moved']) : 0.0,
             'move_from' => $verdict === 'move' ? $names($down) : [],
             'move_to' => $verdict === 'move' ? $names($up) : [],
             'outcome_now' => self::finite($plan['sameY']),
@@ -337,7 +343,7 @@ final class BudgetCurvesController
      * @param array{id: int, name: string, days: list<array{d: int, spend: float, conv: float, rev: float}>} $group
      * @return array<string, mixed>
      */
-    private function row(array $c, array $group, string $goal, bool $withDrawing): array
+    private function row(array $c, array $group, string $goal, bool $withDrawing, bool $move): array
     {
         $note = $c['why'];
         if ($c['state'] === BudgetPlanner::STATE_FIT) {
@@ -348,6 +354,7 @@ final class BudgetCurvesController
                 default => null,
             };
         }
+        $new = $move ? $c['next'] : $c['base'];
         $spendDays = count(array_filter($group['days'], static fn (array $r): bool => $r['spend'] > 0));
         $row = [
             'id' => $group['id'],
@@ -357,9 +364,12 @@ final class BudgetCurvesController
             'spend' => round($c['spend'], 2),
             'outcome' => round($c['y'], 2),
             'spend_days' => $spendDays,
-            'today' => self::finite($c['base']),
-            'new' => self::finite($c['next']),
-            'change' => $c['base'] > 0 ? self::finite($c['next'] / $c['base'] - 1) : null,
+            // today is what it spends now; at_budget is its share of the
+            // budget asked in today's shares (today's when none was asked).
+            'today' => self::finite($c['cur']),
+            'at_budget' => self::finite($c['base']),
+            'new' => self::finite($new),
+            'change' => $c['cur'] > 0 ? self::finite($new / $c['cur'] - 1) : null,
             'range_low' => isset($c['fit']) ? self::finite($c['lo']) : null,
             'range_high' => isset($c['fit']) ? self::finite($c['hi']) : null,
             'best_split' => isset($c['end']) ? self::finite($c['end']) : null,
@@ -371,9 +381,9 @@ final class BudgetCurvesController
         }
         $curve = $c['curve'];
         $returns = [];
-        if ($c['base'] > 0) {
+        if ($c['cur'] > 0) {
             foreach (self::RETURNS_AT as $change) {
-                $spend = $c['base'] * (1 + $change);
+                $spend = $c['cur'] * (1 + $change);
                 [$low, $high] = BudgetPlanner::band($c['fit'], $curve, $spend);
                 $returns[] = [
                     'change' => $change,
@@ -394,7 +404,7 @@ final class BudgetCurvesController
         if (!$withDrawing) {
             return $row;
         }
-        $top = max($c['next'], $c['base'], $c['fit']['sMax']) * 1.1;
+        $top = max($new, $c['cur'], $c['base'], $c['fit']['sMax']) * 1.1;
         $points = [];
         for ($k = 1; $k <= self::CURVE_POINTS; $k++) {
             $spend = $top * $k / self::CURVE_POINTS;
@@ -470,7 +480,7 @@ final class BudgetCurvesController
         }
         $number = (float) $text;
         if ($number < $min || $number > $max) {
-            $range = "$min to " . ($max >= 1e9 ? 'any amount' : $max);
+            $range = "$min to " . number_format($max, $max >= 1000 ? 0 : 2, '.', '');
             throw new ValidationException('Invalid ' . $name, [$name => "$range: $what"]);
         }
 

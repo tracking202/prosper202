@@ -207,17 +207,18 @@
     // today's budgets scaled to the new total: the baseline every change is measured from
     const scale = curFlex > 0 ? (B - fixed) / curFlex : 1;
     const base = live.map(c => flex(c) ? c.cur * scale : c.cur);
-    const lo = live.map((c, i) => flex(c) ? base[i] * (1 - step) : base[i]);
-    const hi = live.map((c, i) => c.state === 'fit' ? base[i] * (1 + step) : base[i]);
-    const curves = live.map(c => c.curve || null);
-    const nFit = live.filter(c => c.state === 'fit').length;
-    const s = nFit >= 2 ? allocate(curves, lo, hi, B) : base.slice(); // with fewer than two curves there is nothing to compare
-    live.forEach((c, i) => { c.base = base[i]; c.next = s[i]; });
-    C.forEach(c => { if (c.next == null) { c.next = 0; c.base = 0; } });
     // where it would settle with no step limit
     // (each campaign kept within half its lowest and 1.5x its highest day seen, and 0.2x to 3x of today: the curve isn't known far outside what it has seen)
     const endLo = live.map((c, i) => c.state === 'fit' ? Math.min(base[i], Math.max(base[i] * 0.2, c.fit.sMin * 0.5)) : c.state === 'none' ? 0 : base[i]);
     const endHi = live.map((c, i) => c.state === 'fit' ? Math.max(base[i], Math.min(base[i] * 3, c.fit.sMax * 1.5)) : base[i]);
+    // no step, the first included, goes past what the best split may reach: the curve isn't known there
+    const lo = live.map((c, i) => flex(c) ? Math.max(endLo[i], base[i] * (1 - step)) : base[i]);
+    const hi = live.map((c, i) => c.state === 'fit' ? Math.min(endHi[i], base[i] * (1 + step)) : base[i]);
+    const curves = live.map(c => c.curve || null);
+    const nFit = live.filter(c => c.state === 'fit').length;
+    const s = nFit >= 2 ? allocate(curves, lo, hi, B) : base.slice(); // with fewer than two curves there is nothing to compare
+    live.forEach((c, i) => { c.base = base[i]; c.next = s[i]; if (c.fit) c.outside = [c.cur, c.base, c.next].some(x => x > c.fit.sMax * 1.15 || x < c.fit.sMin * 0.85); });
+    C.forEach(c => { if (c.next == null) { c.next = 0; c.base = 0; } });
     const end = nFit >= 2 ? allocate(curves, endLo, endHi, B) : base.slice();
     live.forEach((c, i) => { c.end = end[i]; });
     const val = (cs, ss) => cs.reduce((a, c, i) => a + (c ? f(c, ss[i]) : 0), 0);

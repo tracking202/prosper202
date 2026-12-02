@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -109,8 +110,8 @@ func budgetParams(cmd *cobra.Command) (map[string]string, error) {
 		v, _ := cmd.Flags().GetString("budget")
 		v = strings.TrimSpace(v)
 		f, err := strconv.ParseFloat(v, 64)
-		if !budgetNumberPattern.MatchString(v) || err != nil || f < 0.01 {
-			return nil, validationError("invalid --budget %q: the total to spend a day across the sources, 0.01 or more", v).
+		if !budgetNumberPattern.MatchString(v) || err != nil || f < 0.01 || f > 1e9 {
+			return nil, validationError("invalid --budget %q: the total to spend a day across the sources, 0.01 to 1000000000", v).
 				WithHint("Pass a plain amount such as 2500, with no currency sign or thousands separator; leave it out for today's total.")
 		}
 		params["budget"] = v
@@ -140,6 +141,8 @@ type budgetAnswer struct {
 	MoveFrom         []string     `json:"move_from"`
 	MoveTo           []string     `json:"move_to"`
 	CurrentBudget    *json.Number `json:"current_budget"`
+	Budget           *json.Number `json:"budget"`
+	BudgetAsked      *json.Number `json:"budget_asked"`
 	Gain             *json.Number `json:"gain"`
 	GainLow          *json.Number `json:"gain_low"`
 	GainHigh         *json.Number `json:"gain_high"`
@@ -216,18 +219,41 @@ func budgetNames(names []string) string {
 // budgetSummaryNote is the line under the table: the move, what it is likely to bring, and what was left out.
 func budgetSummaryNote(a budgetAnswer) string {
 	var note string
+	// A budget other than today's total is split in today's shares first, and a move is measured from that split.
+	rescaled := false
+	if a.Budget != nil && a.CurrentBudget != nil {
+		b, errB := a.Budget.Float64()
+		c, errC := a.CurrentBudget.Float64()
+		rescaled = errB == nil && errC == nil && math.Abs(b-c) > c*0.005
+	}
 	switch a.Verdict {
 	case "no_spend":
 		return fmt.Sprintf("No spend from %s to %s, so there is no budget to move.", a.Window.From, a.Window.To)
 	case "not_enough":
 		note = "Not enough to compare yet: it takes curves for two sources, each with 7 or more days of spend and something back."
 	case "keep":
-		note = fmt.Sprintf("Keep your budget where it is: moving it is not likely enough to bring more (%s%% chance).", budgetPercent(a.ChanceBetter))
+		if rescaled {
+			note = fmt.Sprintf("Split %s a day in today's shares: moving it is not likely enough to bring more (%s%% chance).", budgetAmount(a.Budget, a.Currency), budgetPercent(a.ChanceBetter))
+		} else {
+			note = fmt.Sprintf("Keep your budget where it is: moving it is not likely enough to bring more (%s%% chance).", budgetPercent(a.ChanceBetter))
+		}
 	default:
-		note = fmt.Sprintf("Move %s a day from %s to %s: likely %s more a day after one step (%s to %s), %s%% chance it beats today's split; %d step(s) reach the best split.",
+		move := "Move %s a day from %s to %s"
+		if rescaled {
+			move = "At " + budgetAmount(a.Budget, a.Currency) + " a day, move %s a day of it from %s to %s, against today's shares"
+		}
+		note = fmt.Sprintf(move+": likely %s more a day after one step (%s to %s), %s%% chance it beats today's split; %d step(s) reach the best split.",
 			budgetAmount(a.Moved, a.Currency), budgetNames(a.MoveFrom), budgetNames(a.MoveTo),
 			budgetOutcome(a.Gain, a.Goal, a.Currency), budgetOutcome(a.GainLow, a.Goal, a.Currency), budgetOutcome(a.GainHigh, a.Goal, a.Currency),
 			budgetPercent(a.ChanceBetter), a.StepsToBestSplit)
+	}
+	if a.BudgetAsked != nil && a.Budget != nil {
+		asked, errA := a.BudgetAsked.Float64()
+		planned, errP := a.Budget.Float64()
+		if errA == nil && errP == nil && asked < planned-0.005 {
+			note += fmt.Sprintf(" The %s asked for is less than the sources left as they are spend, so it plans %s.",
+				budgetAmount(a.BudgetAsked, a.Currency), budgetAmount(a.Budget, a.Currency))
+		}
 	}
 	note += fmt.Sprintf(" From %s to %s (%d days).", a.Window.From, a.Window.To, a.Window.Days)
 	if a.Goal != a.GoalAsked {

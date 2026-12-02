@@ -210,7 +210,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
 	// Analyze › Budget Curves: a spend-to-return curve per source and where today's budget brings more.
 	{Name: "report_budget_curves", Command: []string{"report", "budget"}, Title: "Budget returns curves and moves", Kind: mcpRead, Omit: rareFilters,
-		Note:  "Each row's new is the suggested daily budget and returns what other budgets are likely to bring; nothing is changed on any ad platform.",
+		Note:  "Each row's new is the suggested daily budget, its at_budget unless the verdict is move, and returns what other budgets are likely to bring; nothing is changed on any ad platform.",
 		Words: []string{"budget", "reallocate budget", "move budget", "returns curve", "diminishing returns", "where to spend", "marginal return", "spend more", "budget split"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the

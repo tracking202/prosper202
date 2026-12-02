@@ -400,10 +400,24 @@ final class BudgetPlanner
             $c = $camps[$i];
             $base[$k] = $flex($c) ? $c['cur'] * $scale : $c['cur'];
         }
+        // The curve is known only near the spend its days have shown, so no
+        // step, the first included, goes past what the best split may reach.
+        $endLo = [];
+        $endHi = [];
         foreach ($liveIdx as $k => $i) {
             $c = $camps[$i];
-            $lo[$k] = $flex($c) ? $base[$k] * (1 - $step) : $base[$k];
-            $hi[$k] = $c['state'] === self::STATE_FIT ? $base[$k] * (1 + $step) : $base[$k];
+            if ($c['state'] === self::STATE_FIT) {
+                $endLo[$k] = self::jsMin($base[$k], self::jsMax($base[$k] * 0.2, $c['fit']['sMin'] * 0.5));
+                $endHi[$k] = self::jsMax($base[$k], self::jsMin($base[$k] * 3, $c['fit']['sMax'] * 1.5));
+            } else {
+                $endLo[$k] = $c['state'] === self::STATE_NONE ? 0.0 : $base[$k];
+                $endHi[$k] = $base[$k];
+            }
+        }
+        foreach ($liveIdx as $k => $i) {
+            $c = $camps[$i];
+            $lo[$k] = $flex($c) ? self::jsMax($endLo[$k], $base[$k] * (1 - $step)) : $base[$k];
+            $hi[$k] = $c['state'] === self::STATE_FIT ? self::jsMin($endHi[$k], $base[$k] * (1 + $step)) : $base[$k];
             $curves[$k] = $c['curve'] ?? null;
             $nFit += $c['state'] === self::STATE_FIT ? 1 : 0;
         }
@@ -415,17 +429,11 @@ final class BudgetPlanner
         foreach ($liveIdx as $k => $i) {
             $camps[$i]['base'] = $base[$k];
             $camps[$i]['next'] = $s[$k];
-        }
-        $endLo = [];
-        $endHi = [];
-        foreach ($liveIdx as $k => $i) {
-            $c = $camps[$i];
-            if ($c['state'] === self::STATE_FIT) {
-                $endLo[$k] = self::jsMin($base[$k], self::jsMax($base[$k] * 0.2, $c['fit']['sMin'] * 0.5));
-                $endHi[$k] = self::jsMax($base[$k], self::jsMin($base[$k] * 3, $c['fit']['sMax'] * 1.5));
-            } else {
-                $endLo[$k] = $c['state'] === self::STATE_NONE ? 0.0 : $base[$k];
-                $endHi[$k] = $base[$k];
+            if ($camps[$i]['state'] === self::STATE_FIT) {
+                $fit = $camps[$i]['fit'];
+                foreach ([$camps[$i]['cur'], $base[$k], $s[$k]] as $spend) {
+                    $camps[$i]['outside'] = $camps[$i]['outside'] || $spend > $fit['sMax'] * 1.15 || $spend < $fit['sMin'] * 0.85;
+                }
             }
         }
         $end = $nFit >= 2 ? self::allocate($curves, $endLo, $endHi, $budget) : $base;

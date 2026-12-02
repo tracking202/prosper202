@@ -126,7 +126,7 @@ $noteText = [
     'no_fit' => 'Its days did not give a curve, so it is left as it is.',
     'spend_barely_moved' => 'Its spend barely moved, so the curve leans on how sources usually bend.',
     'few_sales' => 'Too few sales to say much, so the curve leans on how sources usually bend.',
-    'outside_seen' => 'Today\'s spend is outside what it has seen.',
+    'outside_seen' => 'This budget is outside the spend its days have shown, so the curve is a guess there.',
 ];
 $fallsOff = ['fast' => 'Fast', 'steadily' => 'Steadily', 'slowly' => 'Slowly'];
 
@@ -244,10 +244,20 @@ template_top('Budget Curves');
             or from imported spend.</div>
     </div>
 <?php } else {
+    // A budget other than today's total is split in today's shares first;
+    // a move is then measured from that split, not from today's spend.
+    $current = (float) ($report['current_budget'] ?? 0);
+    $planned = (float) ($report['budget'] ?? $current);
+    $rescaled = abs($planned - $current) > $current * 0.005;
+    $atBudget = $rescaled ? 'At ' . dollar_format($planned, $currency) . ' a day, ' : '';
     $headline = match ($report['verdict']) {
-        'move' => 'Move ' . dollar_format((float) $report['moved'], $currency) . ' a day from '
-            . $names($report['move_from']) . ' to ' . $names($report['move_to']) . '.',
-        'keep' => 'Keep your budget where it is.',
+        'move' => ($rescaled ? $atBudget . 'move ' : 'Move ') . dollar_format((float) $report['moved'], $currency)
+            . ' a day ' . ($rescaled ? 'of it ' : '') . 'from '
+            . $names($report['move_from']) . ' to ' . $names($report['move_to'])
+            . ($rescaled ? ', against today\'s shares.' : '.'),
+        'keep' => $rescaled
+            ? 'Split ' . dollar_format($planned, $currency) . ' a day in today\'s shares.'
+            : 'Keep your budget where it is.',
         default => 'Not enough to compare yet.',
     };
     $why = match ($report['verdict']) {
@@ -257,6 +267,14 @@ template_top('Budget Curves');
         default => 'It takes curves for at least two sources, each with 7 or more days of spend'
             . ' and something coming back.',
     };
+    if (
+        $report['budget_asked'] !== null && $report['held_budget'] !== null
+        && (float) $report['budget_asked'] < $planned - 0.005
+    ) {
+        $why .= ' The ' . dollar_format((float) $report['budget_asked'], $currency)
+            . ' asked for is less than the sources left as they are spend, so it plans '
+            . dollar_format($planned, $currency) . '.';
+    }
     $unit = $isRevenue ? '' : ' conversions'; ?>
     <div class="p202-panel mb-3">
         <div class="p202-panel__body">
@@ -268,13 +286,15 @@ template_top('Budget Curves');
     <div class="p202-tiles mb-3">
         <div class="p202-tile">
             <div class="p202-tile__label">Budget a day</div>
-            <div class="p202-tile__value"><?php echo $money($report['budget'] ?? $report['current_budget']); ?></div>
-            <div class="p202-tile__sub"><?php echo $report['budget'] !== null
-                ? 'today ' . $money($report['current_budget'])
+            <div class="p202-tile__value"><?php echo $money($planned); ?></div>
+            <div class="p202-tile__sub"><?php echo $rescaled
+                ? 'today ' . $money($current)
                 : 'the last 7 days\' average'; ?></div>
         </div>
         <div class="p202-tile<?php echo $report['verdict'] === 'move' ? ' is-good' : ' is-muted'; ?>">
-            <div class="p202-tile__label">More a day after one step</div>
+            <div class="p202-tile__label"><?php echo $report['verdict'] === 'move'
+                ? 'More a day after one step'
+                : 'One step anyway would bring'; ?></div>
             <div class="p202-tile__value"><?php echo $outcome($report['gain']) . $e($unit); ?></div>
             <div class="p202-tile__sub">likely <?php echo $outcome($report['gain_low']); ?>
                 to <?php echo $outcome($report['gain_high']); ?></div>
@@ -340,7 +360,8 @@ template_top('Budget Curves');
     </div>
     <p class="form-text"><?php
     echo 'From ' . $e($report['window']['from']) . ' to ' . $e($report['window']['to']) . '.'
-        . ' Now is the last 7 days\' average.'
+        . ' Now is the last 7 days\' average'
+        . ($rescaled ? '; the next step splits ' . $money($planned) . ' a day.' : '.')
         . ' The safe range keeps each source within spend its own days have shown.';
     if ($report['left_out']['groups'] > 0) {
         $atLeast = $report['left_out']['more'] === true ? 'at least ' : '';

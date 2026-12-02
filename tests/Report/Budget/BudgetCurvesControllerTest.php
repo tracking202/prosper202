@@ -373,4 +373,83 @@ final class BudgetCurvesControllerTest extends TestCase
         $plan = BudgetPlanner::plan(self::byCost(self::shoes()), self::yesterday(), true, $options);
         self::assertEqualsWithDelta($plan['gain'], $answer['gain'], 1e-9);
     }
+
+    private const EVEN = [
+        ['name' => 'A', 'spend' => 100.0, 'sales' => 2.0, 'bend' => 0.6, 'value' => 69.0],
+        ['name' => 'B', 'spend' => 95.0, 'sales' => 2.0, 'bend' => 0.6, 'value' => 52.5],
+    ];
+
+    private const APART = [
+        ['name' => 'A', 'spend' => 70.0, 'sales' => 3.0, 'bend' => 0.8, 'value' => 60.0],
+        ['name' => 'B', 'spend' => 70.0, 'sales' => 3.0, 'bend' => 0.3, 'value' => 40.0],
+    ];
+
+    public function testUnderKeepNoRowSuggestsAMove(): void
+    {
+        $groups = (new BudgetDays(1))->make(self::EVEN, 42, self::yesterday() - 41);
+        $plan = BudgetPlanner::plan(self::byCost($groups), self::yesterday(), true, []);
+        $moving = array_filter($plan['camps'], static fn (array $c): bool => abs($c['next'] - $c['base']) > 1);
+        self::assertNotEmpty($moving, 'the planner moves money here, which the answer must not pass on under keep');
+
+        $answer = $this->controller($groups)->curves([]);
+        self::assertSame('keep', $answer['verdict']);
+        self::assertSame(0.0, $answer['moved']);
+        self::assertSame([], $answer['move_from']);
+        foreach ($answer['data'] as $row) {
+            self::assertSame($row['today'], $row['new'], $row['name']);
+            self::assertEqualsWithDelta(0.0, $row['change'], 1e-12, $row['name']);
+        }
+    }
+
+    public function testABudgetIsMeasuredFromWhatEachSourceSpendsNow(): void
+    {
+        $groups = (new BudgetDays(4))->make(self::APART, 42, self::yesterday() - 41);
+        $now = BudgetPlanner::plan(self::byCost($groups), self::yesterday(), true, []);
+        $budget = round($now['curTotal'] * 2, 2);
+        $answer = $this->controller($groups)->curves(['budget' => (string) $budget]);
+        self::assertSame('move', $answer['verdict']);
+        self::assertSame($budget, $answer['budget_asked']);
+        $cur = [];
+        foreach ($now['camps'] as $c) {
+            $cur[$c['name']] = $c['cur'];
+        }
+        foreach ($answer['data'] as $row) {
+            self::assertEqualsWithDelta($cur[$row['name']], $row['today'], 1e-9, $row['name']);
+            self::assertEqualsWithDelta($row['today'] * $budget / $now['curTotal'], $row['at_budget'], 1e-6);
+            self::assertEqualsWithDelta($row['new'] / $row['today'] - 1, $row['change'], 1e-12);
+        }
+    }
+
+    /**
+     * The curve is a guess past the spend a source's days have shown, so no
+     * step (the first included) goes further than the best split may:
+     * within half its lowest and 1.5 times its highest day, or today's share
+     * where that is already outside.
+     */
+    public function testNoStepGoesPastTheSpendASourceHasShown(): void
+    {
+        foreach ([1, 2, 3, 4, 5] as $seed) {
+            $groups = self::byCost((new BudgetDays($seed))->make(self::APART, 42, self::yesterday() - 41));
+            $total = BudgetPlanner::plan($groups, self::yesterday(), true, [])['curTotal'];
+            foreach ([null, 0.5, 1.5, 2.0, 1e6] as $times) {
+                foreach ([0.2, 0.5, 1.0] as $step) {
+                    $options = ['step' => $step] + ($times === null ? [] : ['budget' => $total * $times]);
+                    $plan = BudgetPlanner::plan($groups, self::yesterday(), true, $options);
+                    foreach ($plan['camps'] as $c) {
+                        if ($c['state'] !== BudgetPlanner::STATE_FIT) {
+                            continue;
+                        }
+                        $at = "seed $seed, budget x" . ($times ?? 1) . ", step $step, {$c['name']}";
+                        $high = max($c['base'], min($c['base'] * 3, $c['fit']['sMax'] * 1.5));
+                        $low = min($c['base'], max($c['base'] * 0.2, $c['fit']['sMin'] * 0.5));
+                        self::assertLessThanOrEqual($high * (1 + 1e-9), $c['next'], $at);
+                        self::assertGreaterThanOrEqual($low * (1 - 1e-9), $c['next'], $at);
+                        if ($c['next'] > $c['fit']['sMax'] * 1.15 || $c['base'] > $c['fit']['sMax'] * 1.15) {
+                            self::assertTrue($c['outside'], "$at: says it is outside the spend seen");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

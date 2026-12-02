@@ -76,6 +76,8 @@ final class BudgetPlannerParityTest extends TestCase
             $case($shoes, 12, true, ['step' => 0.1, 'budget' => 900.0, 'seed' => 99]),
             $case($leads, 3, false, []),
             $case($balanced, 2, false, ['step' => 0.3]),
+            // two and a half times today's total: the steps meet the spend seen
+            $case($balanced, 2, false, ['step' => 1.0, 'budget' => 2250.0]),
             $case($mixed, 4, true, []),
             $case($one, 5, true, []),
             $case($shoes, 8, true, ['draws' => 50]),
