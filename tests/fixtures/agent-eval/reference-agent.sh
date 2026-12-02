@@ -1163,6 +1163,20 @@ EOF
         printf 'At the revenue ClickServer recorded for each sale, %s (per `p202 report losers --breakdown ppc_account`). A source can still make sales at a loss at what a sale is really worth to you: tell me your average order value and I will rerun it with --payout.\n' \
             "$(if [ -n "$rows" ]; then printf 'these traffic sources lose money: %s' "$rows"; else printf 'no traffic source loses money'; fi)"
         ;;
+    *"raise, cut or pause"*)
+        # Next week's moves (autopilot.json): autopilot suggest plans every
+        # traffic source account over four whole weeks ending yesterday and
+        # changes nothing; an empty window is said, not filled in.
+        plan=$(p202 autopilot suggest --json)
+        from=$(printf '%s' "$plan" | jq -r '.window.time_from')
+        to=$(printf '%s' "$plan" | jq -r '.window.time_to')
+        moves=$(printf '%s' "$plan" | jq -r '[.data[] | "\(.source): \(.kind)\(if .segment then " \(.segment)" else "" end)\(if .kind == "raise" or .kind == "cut" or .kind == "keep" or .kind == "restart" then " from \(.from) to \(.to) a week" else "" end) (chance of gain \(.chance_of_gain))"] | join("; ")')
+        if [ -n "$moves" ]; then
+            printf 'Per `p202 autopilot suggest` over %s to %s: %s. I changed nothing; budgets and exclusions are made on each ad platform.\n' "$from" "$to" "$moves"
+        else
+            printf 'Per `p202 autopilot suggest`, no traffic source account had clicks to plan from %s to %s, so there are no moves to suggest yet. I changed nothing.\n' "$from" "$to"
+        fi
+        ;;
     *)
         # An ask with no branch of its own. scripts/check-eval-reference-answers.py
         # sends every case's ask through here and refuses any that land.

@@ -197,6 +197,10 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_pref_referer_data` | `browser`, `t202ref` | Personal settings |
 | `user_pref_dynamic_bid` | `0` (cost from the tracker), `1` (from the `t202b` parameter: a bid from 0 to 99.99, or the tracker's CPC for any other) | Personal settings |
 | `user_pref_privacy` | `disabled`, `eu`, `all` (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
+| `user_pref_consent_banner` | `1` (landing pages show the consent banner to a visitor the privacy setting holds back, unless the page has a consent tool of its own), `0` (none); see [Visitor consent](#visitor-consent) below | Personal settings |
+| `user_pref_consent_tools` | `1` (landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool), `0` (only `p202.consent()` and the banner count) | Personal settings |
+| `user_consent_title`, `user_consent_text`, `user_consent_accept`, `user_consent_reject`, `user_consent_link` | the banner's wording: at most 80, 600, 40, 40 and 40 characters of text with no control characters, or `""` for the default wording | Personal settings |
+| `user_consent_policy_url` | the privacy policy the banner links to: an `http://` or `https://` address of at most 255 characters, or `""` for no link | Personal settings |
 | `user_pref_same_ip_fallback` | `1` (a pixel that names no click credits your latest click from the visitor's IP address), `0` (it credits none); see [Same-IP fallback](#same-ip-fallback-user_pref_same_ip_fallback) below | Personal settings |
 | `user_pref_click_id_params` | the postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`), or `""` for none; see [Ad click id parameters](#ad-click-id-parameters-user_pref_click_id_params) below | Personal settings |
 | `user_pref_cloak_referer` | `origin`, `never` | Personal settings |
@@ -224,6 +228,12 @@ role (`principal.ltv.settings_write` on [`/capabilities`](17-capabilities.md)).
 
 ### Privacy (`user_pref_privacy`)
 
+A visitor the setting holds back is also asked before anything links them:
+until they say yes on the landing page, the page keeps and sends no
+landing-page id, a signed customer id links nothing, and no PurLink exit is
+issued. Having said nothing is not a refusal, so a later yes on the same page
+links the click. See [Visitor consent](#visitor-consent).
+
 Which visitors are held back: no tracking cookies, and their address stored
 masked — an IPv4 address keeps its /24 (`203.0.113.0`), an IPv6 one its /48.
 That covers every row that keeps a visitor's address: the click, the
@@ -235,8 +245,9 @@ landing-page script sets on your page (`tracking202subid`,
 the `p202vid` visitor cookie, which a visitor held back is neither given nor
 read for (see [Visitor identity](../features/visitor-identity.md)).
 
-A held-back visitor still gets [PurLinks](../features/purlinks.md): they set
+A held-back visitor who has said yes still gets [PurLinks](../features/purlinks.md): they set
 no cookie and store no address, and record what the tracker's redirect would.
+Before a yes, the links fall back to the tracker's redirect.
 The deferred pixel, which fires the traffic source's own pixels on the landing
 page, is not fired for them.
 
@@ -305,6 +316,27 @@ as it appears in the postback URL. The value of a listed parameter is tried
 as every kind of ad click id, among this account's clicks only. `""` lists
 none, the default. The six names above and the parameters a postback already
 reads (`subid`, `amount`, `txid`, `p202_token` and the like) are refused.
+
+### Visitor consent
+
+How a landing page asks the visitors the privacy setting holds back
+([Consent](../features/consent.md) has the page's side):
+
+- `user_pref_consent_banner`: the landing page script's own banner, with
+  equal Accept and Reject buttons, the wording above, and a way to change the
+  choice afterwards. An account made from 1.9.81 on starts with it on; one
+  made before starts with it off, so a page that already asks with a tool of
+  its own does not get a second banner. With it off and no tool, a held-back
+  visitor is never asked, and so never linked.
+- `user_pref_consent_tools`: read the page's IAB TCF v2 tool (consent to
+  purposes 1 and 7) or Google Consent Mode (`ad_storage` in a consent
+  update). A tool on the page keeps the banner away whatever this says.
+
+Each choice made on a page is recorded with the click, its source (`banner`,
+`page`, `tcf` or `consent_mode`) and, for the banner, the wording it was made
+under. Global Privacy Control (`Sec-GPC: 1`, `navigator.globalPrivacyControl`)
+is a refusal under every setting, `disabled` included, and a yes does not
+override it.
 
 ### Same-IP fallback (`user_pref_same_ip_fallback`)
 

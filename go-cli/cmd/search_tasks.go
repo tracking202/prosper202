@@ -213,6 +213,10 @@ var searchTasks = []searchTask{
 	{Run: "p202 report summary --aff-campaign-id 1,4",
 		Phrases: []string{"combined total", "several campaigns together", "total for a set of campaigns"}},
 
+	{Run: "p202 autopilot suggest",
+		Phrases: []string{"budget suggestions", "what to scale", "where to move budget", "which traffic source to pause",
+			"next week's budget", "autopilot", "budget allocation", "suggest budget changes"}},
+
 	// Analyze: each page is one breakdown dimension.
 	{Run: "p202 report breakdown --breakdown keyword", Pages: []string{"Analyze › Keywords"}},
 	{Run: "p202 report breakdown --breakdown text_ad", Pages: []string{"Analyze › Text Ads"}},
@@ -284,8 +288,14 @@ var searchTasks = []searchTask{
 		Phrases: []string{"clickbank url", "jvzoo url", "instant notification url", "shopify webhook url"}},
 	{Run: "p202 system integrations record-held",
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
-	// The CLI's own setting: the docs call it the install's base URL.
-	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url"}},
+	// The CLI's own setting: the docs call it the install's base URL, and
+	// its summary the URL the API is reached at.
+	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url"}},
+	{Run: "p202 skill install", Pages: []string{"AI Skills"},
+		Phrases: []string{"media buyer skills", "install skills for claude", "claude code skills", "ad account audit skill",
+			"weekly performance review", "search terms cleanup", "creative fatigue check"}},
+	{Run: "p202 skill check",
+		Phrases: []string{"check a skill file", "validate skill.md"}},
 	{Run: "p202 user list", Pages: []string{"User Management"},
 		Phrases: []string{"team members"}},
 	{Run: "p202 attribution breakdown", Pages: []string{"Attribution"},

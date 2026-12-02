@@ -769,6 +769,8 @@ var readOnlyPost = map[string]bool{
 	// A conversions API payload, and which clean-up made a hash.
 	"destinations/payload-check": true,
 	"destinations/hash-match":    true,
+	// a SKILL.md's format
+	"reports/skills/check": true,
 }
 
 // A landing page's code check fetches the page's saved URL and keeps what
