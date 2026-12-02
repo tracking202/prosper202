@@ -27,7 +27,7 @@ var budgetTableFields = []string{"name", "state", "today", "new", "change", "ran
 
 var reportBudgetCmd = &cobra.Command{
 	Use:   "budget",
-	Short: "Budget returns curves: what each source's spend brings back, and where today's budget earns more",
+	Short: "Each source's returns curve, and where today's budget earns more",
 	Long: "Fits a curve per traffic source account (or --group-by campaign or ppc_network) to its own days: what a day's\n" +
 		"spend brings back in revenue (or conversions with --goal conversions, or when nothing has revenue), each sale\n" +
 		"counted on the day its click was bought, late ones included. It then moves today's total budget (the last 7\n" +

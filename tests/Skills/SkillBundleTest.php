@@ -1,0 +1,185 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Skills;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Skills\SkillArchive;
+use Prosper202\Skills\SkillBundle;
+use Prosper202\Skills\SkillFormat;
+use Prosper202\Skills\SkillSettings;
+
+/**
+ * Every skill, written for every kind of setting, is a SKILL.md the skill
+ * format accepts, with every placeholder filled.
+ */
+final class SkillBundleTest extends TestCase
+{
+    /** @return iterable<string, array{array<string, string>}> */
+    public static function settingsProvider(): iterable
+    {
+        foreach (array_keys(SkillSettings::BUSINESSES) as $business) {
+            yield $business . ' with no target' => [['business' => $business]];
+            yield $business . ' with a target, late sales, sunday weeks' => [[
+                'business' => $business, 'target' => '42.5', 'late_days' => '7', 'week_start' => 'sun',
+                'currency' => 'eur', 'conversion' => "booked call",
+            ]];
+            yield $business . ' with same-day sales' => [['business' => $business, 'late_days' => '0']];
+            yield $business . ' with one late day' => [['business' => $business, 'late_days' => '1']];
+        }
+    }
+
+    /**
+     * @dataProvider settingsProvider
+     * @param array<string, string> $input
+     */
+    public function testEverySkillIsAValidSkillFile(array $input): void
+    {
+        $bundle = SkillBundle::load();
+        $settings = SkillSettings::read($input, 'USD');
+        self::assertSame(['ad-account-audit', 'weekly-performance-review', 'search-terms-cleanup', 'creative-fatigue-check'], $bundle->ids());
+        foreach ($bundle->files($bundle->ids(), $settings) as $path => $markdown) {
+            [$folder, $file] = explode('/', $path);
+            self::assertSame(SkillBundle::FILE, $file);
+            self::assertSame([], SkillFormat::problems($markdown, $folder), $path);
+            self::assertStringNotContainsString('{{', $markdown, $path);
+            self::assertStringContainsString('## Account defaults', $markdown, $path);
+            self::assertStringContainsString('Currency: ' . $settings->currency . '.', $markdown, $path);
+            self::assertStringContainsString('## Guardrails', $markdown, $path);
+            self::assertStringContainsString('report_', $markdown, $path);
+        }
+    }
+
+    public function testTheSettingsReachTheText(): void
+    {
+        $bundle = SkillBundle::load();
+        $store = $bundle->render('ad-account-audit', SkillSettings::read(['business' => 'store', 'target' => '3'], 'GBP'));
+        self::assertStringContainsString('Target return on ad spend: 3x.', $store);
+        self::assertStringContainsString('Currency: GBP.', $store);
+        self::assertStringContainsString('Pass the average order value as `payout`', $store);
+
+        $leads = $bundle->render('ad-account-audit', SkillSettings::read(['target' => '40.00'], 'USD'));
+        self::assertStringContainsString('Target cost per lead: 40 USD.', $leads);
+        self::assertStringNotContainsString('average order value as `payout`', $leads);
+    }
+
+    /** A description YAML would read as more than plain text breaks the frontmatter. */
+    public function testDescriptionsArePlainYamlScalars(): void
+    {
+        $bundle = SkillBundle::load();
+        foreach ($bundle->list() as $skill) {
+            $d = $skill['description'];
+            self::assertStringNotContainsString(': ', $d, $skill['id']);
+            self::assertStringNotContainsString(' #', $d, $skill['id']);
+            self::assertDoesNotMatchRegularExpression('/^[\'"&*!|>%@`{\[-]/', $d, $skill['id']);
+            self::assertCount(2, $skill['asks'], $skill['id']);
+        }
+    }
+
+    public function testAnUnknownSkillIsRefusedByName(): void
+    {
+        $this->expectException(\OutOfBoundsException::class);
+        $this->expectExceptionMessage('no-such-skill');
+        SkillBundle::load()->render('no-such-skill', SkillSettings::read([], 'USD'));
+    }
+
+    public function testABrokenBundleFailsToLoad(): void
+    {
+        $dir = sys_get_temp_dir() . '/p202-skills-' . bin2hex(random_bytes(4));
+        mkdir($dir . '/skill-text', 0700, true);
+        try {
+            file_put_contents($dir . '/skills.json', json_encode(['skills' => [[
+                'id' => 'x', 'title' => 'X', 'summary' => 's', 'description' => 'd', 'asks' => [],
+                'calls' => [['tool' => 'report_summary', 'args' => [], 'why' => 'w']],
+            ]]]));
+            file_put_contents($dir . '/skill-text/x.md', "{{account_defaults}}\n{{guardrails}}\n{{export_rules}}\n{{prosper202_calls}}\n");
+            $refused = null;
+            try {
+                SkillBundle::load($dir);
+            } catch (\RuntimeException $e) {
+                $refused = $e;
+            }
+            self::assertNotNull($refused, 'A text missing a placeholder loaded.');
+            self::assertStringContainsString('{{prosper202_note}}', $refused->getMessage());
+        } finally {
+            array_map('unlink', glob($dir . '/skill-text/*') ?: []);
+            @unlink($dir . '/skills.json');
+            @rmdir($dir . '/skill-text');
+            @rmdir($dir);
+        }
+    }
+
+    public function testTheZipHoldsEachFolderAndIsTheSameEveryTime(): void
+    {
+        $bundle = SkillBundle::load();
+        $settings = SkillSettings::read(['business' => 'saas'], 'USD');
+        $files = $bundle->files($bundle->ids(), $settings);
+        $zip = SkillArchive::zip($files);
+        self::assertSame($zip, SkillArchive::zip($files));
+
+        $read = self::readStoredZip($zip);
+        self::assertSame($files, $read);
+
+        if (class_exists(\ZipArchive::class)) {
+            $path = tempnam(sys_get_temp_dir(), 'p202zip');
+            file_put_contents($path, $zip);
+            $archive = new \ZipArchive();
+            self::assertTrue($archive->open($path, \ZipArchive::CHECKCONS) === true);
+            self::assertSame(count($files), $archive->numFiles);
+            foreach ($files as $name => $content) {
+                self::assertSame($content, $archive->getFromName($name));
+            }
+            $archive->close();
+            unlink($path);
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function badPathProvider(): iterable
+    {
+        yield 'parent' => ['../x/SKILL.md'];
+        yield 'absolute' => ['/x/SKILL.md'];
+        yield 'backslash' => ['x\\SKILL.md'];
+        yield 'empty' => [''];
+    }
+
+    /** @dataProvider badPathProvider */
+    public function testTheZipRefusesAPathOutsideIt(string $path): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        SkillArchive::zip([$path => 'x']);
+    }
+
+    /**
+     * Reads a ZIP from its central directory, as an unzip tool does, checking
+     * each entry's CRC and that the local header agrees.
+     *
+     * @return array<string, string>
+     */
+    private static function readStoredZip(string $zip): array
+    {
+        $end = strrpos($zip, "PK\x05\x06");
+        self::assertNotFalse($end);
+        $eocd = unpack('vdisk/vcdisk/ventries/vtotal/Vsize/Voffset/vcomment', substr($zip, $end + 4, 18));
+        self::assertSame($end, $eocd['offset'] + $eocd['size']);
+        $files = [];
+        $p = $eocd['offset'];
+        for ($i = 0; $i < $eocd['total']; $i++) {
+            self::assertSame("PK\x01\x02", substr($zip, $p, 4));
+            $h = unpack('vmade/vneed/vflags/vmethod/vtime/vdate/Vcrc/Vcsize/Vsize/vname/vextra/vcomment/vdisk/vint/Vext/Voffset', substr($zip, $p + 4, 42));
+            $name = substr($zip, $p + 46, $h['name']);
+            self::assertSame(0, $h['method']);
+            $local = $h['offset'];
+            self::assertSame("PK\x03\x04", substr($zip, $local, 4));
+            $l = unpack('vneed/vflags/vmethod/vtime/vdate/Vcrc/Vcsize/Vsize/vname/vextra', substr($zip, $local + 4, 26));
+            self::assertSame($name, substr($zip, $local + 30, $l['name']));
+            $content = substr($zip, $local + 30 + $l['name'] + $l['extra'], $h['size']);
+            self::assertSame($h['crc'], crc32($content));
+            $files[$name] = $content;
+            $p += 46 + $h['name'] + $h['extra'] + $h['comment'];
+        }
+
+        return $files;
+    }
+}
