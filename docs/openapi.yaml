@@ -5354,6 +5354,217 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/bot-clicks:
+    get:
+      tags: [Reports]
+      summary: Bot click scores
+      description: >-
+        Analyze › Bot Clicks. Scores every click in the window (the last 30
+        days when none is given, `period_defaulted: true`; at most 200,000
+        clicks, more is a 422 naming the window) from what the install
+        recorded. Each signal adds its weight: Prosper202's bot check
+        (`botua`, 5), the always-filtered list (`listed`, 5), a data-centre or
+        hosting network or a crawler range (`dc`, 4), another click from the
+        same address within a minute (`fast`, 3), three or more from it in a
+        day (`repeat`, 3), 1 to 5 AM in the account's timezone (`hour`, 1), a
+        landing page visit that went no further (`noact`, 1) and, with
+        `targets`, a country outside them (`geo`, 2). A click scoring 5 or
+        more is likely a bot, 3 or 4 suspect; a click that converted loses 3
+        unless the bot check flagged it. A masked address skips the address
+        checks and is never excluded. An address is excluded only with 3 or
+        more likely clicks, at least half its clicks, and no conversion,
+        unless the bot check, the always-filtered list or the crawler ranges
+        flagged one of them. Clicks from an address a user of the install
+        signed in from are not scored.
+
+
+        `data` lists the addresses with likely or suspect clicks and
+        `placements` the placements, the costliest likely ones first, up to
+        `limit` each (`truncated` when more were flagged). `exclusions` holds
+        every address (three or more IPv4 addresses in one /24 as one
+        wildcard, when every address read in that /24 is excluded; IPv4 only for Microsoft Advertising; `ip_max` is 0 where
+        the platform takes no address list and `ip_note` says what it takes
+        instead; `wildcards` lists up to 5000 with `wildcards_total` counting them) and placement to exclude on `platform`, and `request` a review request as text for the
+        owner to send. Unless `ppc_account_id` or `ppc_network_id` (without
+        `none`) narrows the clicks to a traffic source,
+        `request.all_traffic_sources` is true and the request text and
+        `ip_note` say the figures cover every traffic source. Nothing is sent and nothing is changed on any
+        platform. Needs `access_to_campaign_data`; servers that serve it say
+        `features.report_bot_clicks` in /capabilities (1.9.81 and later).
+      operationId: reportBotClicks
+      parameters:
+        - name: targets
+          in: query
+          description: The countries the traffic is bought for, two-letter codes separated by commas (at most 100); clicks from others add the geo signal
+          schema:
+            type: string
+            example: US,CA
+        - name: cpc
+          in: query
+          description: A cost per click for the clicks with no cost recorded, above 0, in the account's currency
+          schema:
+            type: number
+        - name: place_by
+          in: query
+          description: What a placement is read from
+          schema:
+            type: string
+            default: referer
+            enum: [referer, c1, c2, c3, c4, utm_source, utm_medium, utm_content, utm_term]
+        - name: platform
+          in: query
+          description: The ad platform the exclusions and the request are written for
+          schema:
+            type: string
+            default: google
+            enum: [google, microsoft, meta, tiktok, other]
+        - name: account
+          in: query
+          description: The ad account's ID or name as the request should give it (one line, at most 64 characters); without it the request leaves a placeholder
+          schema:
+            type: string
+            maxLength: 64
+        - name: limit
+          in: query
+          description: The addresses and placements listed; totals and exclusions cover every click
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 500
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: The clicks scored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, placements, summary, signals, not_checked, exclusions, request]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        address: {type: string, description: "Empty for clicks with no address"}
+                        masked: {type: boolean}
+                        clicks: {type: integer}
+                        likely: {type: integer}
+                        suspect: {type: integer}
+                        cost: {type: number}
+                        likely_cost: {type: number}
+                        conversions: {type: integer}
+                        isp: {type: string, nullable: true}
+                        countries: {type: array, items: {type: string}}
+                        signals: {type: object, additionalProperties: {type: integer}, description: "Clicks per signal"}
+                        exclude: {type: boolean}
+                  placements:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        placement: {type: string}
+                        clicks: {type: integer}
+                        likely: {type: integer}
+                        suspect: {type: integer}
+                        cost: {type: number}
+                        likely_cost: {type: number}
+                        conversions: {type: integer}
+                        exclude: {type: boolean}
+                  summary:
+                    type: object
+                    properties:
+                      clicks: {type: integer}
+                      likely: {type: integer}
+                      suspect: {type: integer}
+                      likely_cost: {type: number}
+                      suspect_cost: {type: number}
+                      total_cost: {type: number}
+                      cost_known: {type: boolean, description: "False when no click scored has a cost and no cpc was given"}
+                      conversions: {type: integer}
+                      likely_conversions: {type: integer, description: "Conversions on the likely clicks themselves"}
+                      likely_already_filtered: {type: integer}
+                      likely_with_click_id: {type: integer}
+                      addresses: {type: integer}
+                      flagged_addresses: {type: integer}
+                      flagged_placements: {type: integer}
+                      masked_clicks: {type: integer}
+                  signals:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        signal: {type: string}
+                        clicks: {type: integer}
+                  not_checked:
+                    type: array
+                    items: {type: string}
+                    description: What the data could not show, in words
+                  exclusions:
+                    type: object
+                    properties:
+                      platform: {type: string}
+                      ip_list_total: {type: integer}
+                      placements_total: {type: integer}
+                      wildcards_total: {type: integer}
+                      wildcards: {type: array, items: {type: object}, description: "At most 5000"}
+                      ips: {type: array, items: {type: string}, description: "At most 5000"}
+                      ip_max: {type: integer, description: "What the platform takes; 0 where it takes no address list"}
+                      over_limit: {type: boolean}
+                      ip_note: {type: string}
+                      placements: {type: array, items: {type: string}, description: "At most 5000"}
+                      placement_note: {type: string}
+                  request:
+                    type: object
+                    properties:
+                      platform: {type: string}
+                      platform_name: {type: string}
+                      where: {type: string}
+                      what: {type: string}
+                      all_traffic_sources: {type: boolean, description: "True when no traffic source filter narrowed the clicks to the platform's"}
+                      text: {type: string}
+                  window:
+                    type: object
+                    properties:
+                      first_click_day: {type: string, nullable: true}
+                      last_click_day: {type: string, nullable: true}
+                  targets: {type: array, items: {type: string}}
+                  cpc: {type: number, nullable: true}
+                  place_by: {type: string}
+                  limit: {type: integer}
+                  truncated: {type: boolean}
+                  timezone: {type: string}
+                  period_defaulted: {type: boolean}
+                  currency: {type: string}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/skills:
     get:
       tags: [Reports]
