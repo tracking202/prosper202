@@ -116,6 +116,11 @@ final class TrackingLinkLintTest extends TestCase
             'google', 'break', ['htmlamp'],
             'https://lp.example/a?utm_source=google&utm_medium=cpc&utm_campaign=x',
         ];
+        yield '&amp; escaped twice' => [
+            'https://lp.example/a?utm_source=google&amp;amp;utm_medium=cpc&amp;amp;utm_campaign=x',
+            'google', 'break', ['htmlamp'],
+            'https://lp.example/a?utm_source=google&utm_medium=cpc&utm_campaign=x',
+        ];
         yield 'words' => ['just some words', null, 'break', ['notlink'], null];
     }
 
@@ -205,5 +210,11 @@ final class TrackingLinkLintTest extends TestCase
         $many = TrackingLinkLint::linesOf(implode("\n", array_fill(0, TrackingLinkLint::MAX_LINKS + 1, 'a=1')));
         self::assertCount(TrackingLinkLint::MAX_LINKS, $many['links']);
         self::assertTrue($many['cut']);
+
+        $commented = TrackingLinkLint::linesOf(
+            "# one\n# two\n" . implode("\n", array_fill(0, TrackingLinkLint::MAX_LINKS, 'a=1'))
+        );
+        self::assertCount(TrackingLinkLint::MAX_LINKS, $commented['links']);
+        self::assertFalse($commented['cut'], 'comments are not links, so they do not count toward the limit');
     }
 }

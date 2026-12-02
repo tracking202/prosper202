@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -66,6 +67,38 @@ func trackingLinkLines(r io.Reader) ([]string, error) {
 		links = append(links, line)
 	}
 	return links, sc.Err()
+}
+
+// trackingLinkMaxBytes is TrackingLinkLint::MAX_LINK_BYTES: a longer link comes back cut, with "…".
+const trackingLinkMaxBytes = 8192
+
+// trackingLinkCheckAnswers says whether check is an answer for links, in order: one entry
+// a link, each naming the link sent. The server echoes a link as it read it, so a link
+// that was not UTF-8 is compared as JSON carried it, and one over trackingLinkMaxBytes
+// by the start the server kept.
+func trackingLinkCheckAnswers(check trackingLinkCheck, links []string) bool {
+	if len(check.Data.Links) != len(links) {
+		return false
+	}
+	for i, sent := range links {
+		got := check.Data.Links[i].Link
+		if !utf8.ValidString(sent) {
+			// JSON carried each byte that is not UTF-8 as U+FFFD, as ranging does.
+			var b strings.Builder
+			for _, r := range sent {
+				b.WriteRune(r)
+			}
+			sent = b.String()
+		}
+		if got == sent {
+			continue
+		}
+		start := strings.TrimSuffix(got, "…")
+		if len(sent) <= trackingLinkMaxBytes || start == got || !strings.HasPrefix(sent, start) {
+			return false
+		}
+	}
+	return true
 }
 
 func newTrackerCheckLinksCmd() *cobra.Command {
@@ -150,7 +183,7 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 				return render(data)
 			}
 			var check trackingLinkCheck
-			if err := json.Unmarshal(data, &check); err != nil || len(check.Data.Links) != len(links) {
+			if err := json.Unmarshal(data, &check); err != nil || !trackingLinkCheckAnswers(check, links) {
 				return &CLIError{Category: "server", ExitCode: ExitServer,
 					Message: fmt.Sprintf("the server's answer is not a check of the %d links sent (%v)", len(links), err),
 					Hint:    "Check the server with `p202 system health`; rerun with --json to see what it sent."}

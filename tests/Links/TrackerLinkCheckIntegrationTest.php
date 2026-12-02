@@ -134,6 +134,25 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         self::assertStringContainsString('Old offer', $result['issues'][0]['text']);
     }
 
+    public function testOnePasteNamingSeveralTrackersAnswersEachLinkForItsOwn(): void
+    {
+        $results = self::check([
+            self::REDIRECT . 't202id=' . self::THEIRS . '&t202kw={keyword}',
+            self::REDIRECT . 't202id=' . self::DELETED . '&t202kw={keyword}&c1={adgroupid}',
+            self::REDIRECT . 't202id=' . self::LIVE . '&t202kw={keyword}&c1={adgroupid}',
+            self::REDIRECT . 't202id=99069999&t202kw={keyword}',
+            self::REDIRECT . 't202id=' . self::LIVE . '&t202kw={keyword}',
+        ]);
+
+        self::assertSame(['notracker'], self::codes($results[0]));
+        self::assertSame(['trackercampaign'], self::codes($results[1]));
+        self::assertSame('Old offer', $results[1]['tracker']['campaign']);
+        self::assertSame([], self::codes($results[2]));
+        self::assertSame(self::ID, $results[2]['tracker']['tracker_id']);
+        self::assertSame(['notracker'], self::codes($results[3]));
+        self::assertSame(['trackervar'], self::codes($results[4]));
+    }
+
     public function testAnotherAccountsTrackerIsNoneOfOurs(): void
     {
         [$result] = self::check([self::REDIRECT . 't202id=' . self::THEIRS . '&t202kw={keyword}']);

@@ -179,10 +179,10 @@ final class TrackingLinkLint
             if ($line === '') {
                 continue;
             }
-            $nonBlank++;
             if (str_starts_with($line, '#')) {
                 continue;
             }
+            $nonBlank++;
             $lines[] = $line;
         }
 
@@ -455,7 +455,11 @@ final class TrackingLinkLint
                 . '“amp;…” and lost.',
                 'Changed “&amp;” to “&”.'
             );
-            $query = (string) preg_replace('/&amp;/i', '&', $query);
+            // Escaped more than once ("&amp;amp;") when copied from code that was
+            // itself escaped: each pass takes one layer off and shortens the query.
+            while (preg_match('/&amp;/i', $query) === 1) {
+                $query = (string) preg_replace('/&amp;/i', '&', $query);
+            }
         }
 
         if (preg_match('/&&|^&|&$/', $query) === 1) {

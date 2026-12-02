@@ -45,6 +45,7 @@ final class TrackerLinkCheck
      */
     public function apply(array $checked): array
     {
+        $this->loadTrackers($checked['links']);
         $counts = ['break' => 0, 'warn' => 0, 'ok' => 0];
         foreach ($checked['links'] as $i => $result) {
             $result = $this->checkOne($result);
@@ -192,6 +193,60 @@ final class TrackerLinkCheck
         }
 
         return self::withIssues($result, $issues);
+    }
+
+    /**
+     * Reads every tracker the links name in one query, so a paste of many
+     * links is not one lookup a link. The first row of a public id is its
+     * tracker, as tracker() reads it.
+     *
+     * @param list<array<string, mixed>> $results
+     */
+    private function loadTrackers(array $results): void
+    {
+        $ids = [];
+        foreach ($results as $result) {
+            if ($result['kind'] === 'bad') {
+                continue;
+            }
+            /** @var list<array{key: string, value: string}> $params */
+            $params = $result['params'];
+            foreach ($params as $param) {
+                $publicId = $param['key'] === 't202id' ? PublicId::parse($param['value']) : null;
+                if ($publicId !== null && !array_key_exists($publicId, $this->trackers)) {
+                    $ids[$publicId] = $publicId;
+                }
+            }
+        }
+        if ($ids === []) {
+            return;
+        }
+        $ids = array_values($ids);
+        $stmt = $this->conn->prepareRead(
+            'SELECT tr.tracker_id_public, tr.tracker_id, ac.aff_campaign_name, ac.aff_campaign_deleted,
+                    ppc.ppc_account_name, pn.ppc_network_id, pn.ppc_network_name
+               FROM 202_trackers AS tr
+               LEFT JOIN 202_aff_campaigns AS ac
+                      ON ac.aff_campaign_id = tr.aff_campaign_id AND ac.user_id = tr.user_id
+               LEFT JOIN 202_ppc_accounts AS ppc
+                      ON ppc.ppc_account_id = tr.ppc_account_id AND ppc.user_id = tr.user_id
+               LEFT JOIN 202_ppc_networks AS pn
+                      ON pn.ppc_network_id = ppc.ppc_network_id AND pn.user_id = tr.user_id
+              WHERE tr.user_id = ? AND tr.tracker_id_public IN ('
+                . implode(', ', array_fill(0, count($ids), '?')) . ')
+              ORDER BY tr.tracker_id'
+        );
+        $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$this->userId, ...$ids]);
+        foreach ($ids as $publicId) {
+            $this->trackers[$publicId] = null;
+        }
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $publicId = (int) $row['tracker_id_public'];
+            if (array_key_exists($publicId, $this->trackers) && $this->trackers[$publicId] === null) {
+                unset($row['tracker_id_public']);
+                $this->trackers[$publicId] = $row;
+            }
+        }
     }
 
     /** @return array<string, mixed>|null */

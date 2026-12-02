@@ -81,7 +81,8 @@ func TestTrackerCheckLinksQuietMarksALinkThatStillBreaks(t *testing.T) {
 {"link":"utm_source=google","kind":"params","status":"ok","platform":"google","issues":[],"fixed":null,"tracker":null}]}}`
 	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, answer })
 
-	stdout, _, err := executeCommand("tracker", "check-links", "--quiet", "a=1", "b=2")
+	stdout, _, err := executeCommand("tracker", "check-links", "--quiet",
+		"https://lp.example/a?utm_source={{site_source_name}}", "utm_source=google")
 	if err != nil {
 		t.Fatalf("tracker check-links --quiet: %v", err)
 	}
@@ -175,5 +176,52 @@ func TestTrackerCheckLinksRefusesAnAnswerForOtherLinks(t *testing.T) {
 	}
 	if code := exitCodeForError(err); code != ExitServer {
 		t.Errorf("exit %d, want %d", code, ExitServer)
+	}
+}
+
+// The same number of entries is not enough: each must name the link sent in
+// its place.
+func TestTrackerCheckLinksRefusesAnAnswerNamingOtherLinks(t *testing.T) {
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, checkLinksAnswer })
+
+	_, _, err := executeCommand("tracker", "check-links",
+		"https://t.example/tracking202/redirect/dl.php?t202id=6122&t202kw={keyword}",
+		"https://lp.example/a?utm_source=google&gclid=Cj0KCQiA")
+	if err == nil {
+		t.Fatal("an answer naming the links in another order was printed as their check")
+	}
+	if code := exitCodeForError(err); code != ExitServer {
+		t.Errorf("exit %d, want %d", code, ExitServer)
+	}
+}
+
+// A link over the server's limit comes back as its start and "…": that is
+// still the check of the link sent.
+func TestTrackerCheckLinksAcceptsALongLinkEchoedCut(t *testing.T) {
+	long := "https://lp.example/?q=" + strings.Repeat("a", trackingLinkMaxBytes)
+	answer := `{"data":{"platform":null,"counts":{"break":1,"warn":0,"ok":0},"total":1,"links":[
+{"link":"` + long[:200] + `…","kind":"bad","status":"break","platform":null,
+ "issues":[{"severity":"break","code":"toolong","text":"Is too long.","fix":null}],"fixed":null,"tracker":null}]}}`
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, answer })
+
+	stdout, _, err := executeCommand("tracker", "check-links", long)
+	if err != nil {
+		t.Fatalf("tracker check-links: %v", err)
+	}
+	if !strings.Contains(stdout, "1 link(s): 1 break") {
+		t.Errorf("output lacks the check:\n%s", stdout)
+	}
+}
+
+// A link that is not UTF-8 reaches the server as JSON carries it, each such
+// byte a U+FFFD, and is echoed that way: still the check of the link sent.
+func TestTrackerCheckLinksAcceptsALinkEchoedAsJSONCarriedIt(t *testing.T) {
+	answer := `{"data":{"platform":null,"counts":{"break":1,"warn":0,"ok":0},"total":1,"links":[
+{"link":"a=��","kind":"bad","status":"break","platform":null,
+ "issues":[{"severity":"break","code":"encoding","text":"Is not UTF-8.","fix":null}],"fixed":null,"tracker":null}]}}`
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, answer })
+
+	if _, _, err := executeCommand("tracker", "check-links", "a=\xff\xfe"); err != nil {
+		t.Fatalf("tracker check-links: %v", err)
 	}
 }
