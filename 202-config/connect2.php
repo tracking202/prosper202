@@ -494,6 +494,28 @@ function p202ClickCookieJs(array $cookies): string
 }
 
 /**
+ * The tracking202ctx cookie (ClickContext) for the click the landing page
+ * script just recorded: set only for a visitor the privacy setting tracks who
+ * has not refused (p202_consent, Global Privacy Control), for an account that
+ * mints a token. Otherwise one an earlier pageview set is expired, so the Maxx
+ * loader never sends another click's context with this visit.
+ *
+ * @param array<string, mixed> $get
+ * @param array{acc?: int, cmp?: int, lp?: int, kw?: string, c1?: string, c2?: string, c3?: string, c4?: string, cc?: string} $click
+ */
+function p202ClickContextCookieJs(\mysqli $db, array $get, int $userId, string $clickId, array $click): string
+{
+    $given = \Prosper202\Identity\RequestSignals::consentGiven(
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER)
+    );
+    $set = trackingEnabled() && $given
+        ? p202ClickCookieJs(\Prosper202\Lpo\ClickContext::cookieFor($db, $userId, $clickId, $click))
+        : '';
+
+    return $set !== '' ? $set : 'createCookie("' . \Prosper202\Lpo\ClickContext::COOKIE . '","",-1);' . "\n";
+}
+
+/**
  * The statement that gives the landing page's dcs.t202DataObj its t202Subid
  * (1.9.56's segment) and the proof dcs.updateDataObj() changes the click
  * with (PageUpdate): under the click cookies' rule and with consent.

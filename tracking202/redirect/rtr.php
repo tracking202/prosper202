@@ -543,9 +543,8 @@ if ($cloaking_on == true) {
 	$mysql['click_cloaking_site_url_id'] = (string) $locationRepo->findOrCreateClickSiteUrl($cloaking_site_url);
 }
 // Landing Page Optimizer: the t202ctx token is minted ONLY when the
-// destination is the operator's landing page — a type='lp' rule or the
-// rotator's default landing page below (p202-edge-sync §3.3) — never for
-// campaign/url/auto_monetizer targets (offer URLs must not carry it).
+// destination comes from the type='lp' branch below (p202-edge-sync §3.3) —
+// never for campaign/url/auto_monetizer targets (offer URLs must not carry it).
 $t202ctx_lp_destination = false;
 // Whether the visitor goes to the operator's own landing page (a rule or the
 // rotator's default pointing at one) rather than an offer: only then do the
@@ -569,7 +568,6 @@ if ($rule['aff_campaign_id'] != null) {
 		$redirect_site_url = $rule['default_url'];
 	} else if ($rule['default_lp'] != null) {
 		$redirect_site_url = $rule['landing_page_url'];
-		$t202ctx_lp_destination = true;
 		$rtrToOwnLandingPage = true;
 	}
 }

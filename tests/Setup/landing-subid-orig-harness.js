@@ -119,6 +119,11 @@ for (const settings of [undefined, {}, {t202UseSubidOrig: false}, {t202ExpireSub
     p.jar.set('other', {value: 'x', expires: null});
     p.run('p202SubidOrigForget()');
     assert.deepEqual([...p.jar.keys()], ['other']);
+
+    // And the click context cookie the landing page script set (ClickContext).
+    p.jar.set('tracking202ctx', {value: 'tok', expires: null});
+    p.run('p202ClickContextForget()');
+    assert.deepEqual([...p.jar.keys()], ['other']);
 }
 
 // Defaults and bounds: 7 days when unset or unreadable, a year at most.

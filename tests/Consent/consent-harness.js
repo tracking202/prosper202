@@ -57,6 +57,7 @@ function page(options = {}) {
     const timers = [];
     const posts = [];
     const events = [];
+    const forgotContext = [];
     const body = element('body');
     const marked = (options.marked || 0) > 0 ? [element('a')] : [];
     const window = {
@@ -92,6 +93,7 @@ function page(options = {}) {
         t202Enc: encodeURIComponent,
         t202GetVar: (name) => params.getAll(name).join(', '),
         p202SubidOrigForget: () => {},
+        p202ClickContextForget: () => { forgotContext.push(true); },
         p202ConfigurePurLinks: () => {},
         P202_VARIANT_KEY: 'p202variant_1',
         p202PurLinkPending: null,
@@ -114,7 +116,7 @@ function page(options = {}) {
     vm.createContext(context);
     vm.runInContext(code, context);
     const p = {
-        window, store, posts, events, body, marked,
+        window, store, posts, events, body, marked, forgotContext,
         run: (js) => vm.runInContext(js, context),
         tick() { while (timers.length > 0) { timers.shift()(); } },
         state: () => window.p202.consentState(),
@@ -191,6 +193,7 @@ const tcfYes = {eventStatus: 'tcloaded', gdprApplies: true, purpose: {consents: 
         assert.ok(!p.store.items.has('p202_consent_at'));
         assert.deepStrictEqual(p.posts[1].fields, {proof: 'PROOF-1', choice: 'withdrawn', source: 'banner', notice: NOTICE});
         assert.strictEqual(p.window.p202.lpid(), '');
+        assert.strictEqual(p.forgotContext.length, 1, 'the withdrawal expires the click context cookie');
     }
 
     // A refusal on the banner, then a yes from the page and its withdrawal,
@@ -279,13 +282,17 @@ const tcfYes = {eventStatus: 'tcloaded', gdprApplies: true, purpose: {consents: 
         assert.deepStrictEqual(yes.events.map((e) => e.detail), [{state: 'granted', source: 'page'}]);
         const no = page({p202: {consent: false}});
         assert.strictEqual(no.state(), 'refused');
+        assert.strictEqual(no.forgotContext.length, 1, 'a refusal set before the snippet expires the click context cookie');
         assert.strictEqual(no.banner(), null, 'nothing to ask a visitor who refused');
     }
 
     // The URL: a refusal is taken, a 1 is not a yes; an old yes is asked again.
     {
         assert.strictEqual(page({query: 'p202_consent=1'}).state(), 'pending');
-        assert.strictEqual(page({query: 'p202_consent=0'}).state(), 'refused');
+        const refusedOnUrl = page({query: 'p202_consent=0'});
+        assert.strictEqual(refusedOnUrl.state(), 'refused');
+        assert.strictEqual(refusedOnUrl.forgotContext.length, 1, 'a refusal on the URL expires the click context cookie');
+        assert.strictEqual(page({query: 'p202_consent=1'}).forgotContext.length, 0, 'the positive control: no refusal, nothing expired');
         const old = page({store: storage({p202_consent: '1', p202_consent_at: String(1_800_000_000_000 - 396 * DAY)})});
         assert.strictEqual(old.state(), 'pending', 'a yes older than 13 months is asked again');
         assert.ok(old.banner());

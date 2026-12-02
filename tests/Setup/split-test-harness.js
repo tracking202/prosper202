@@ -64,6 +64,7 @@ function page(split, options = {}) {
         utm_source: '', utm_medium: '', utm_term: '', utm_content: '', utm_campaign: '',
         p202PurLinkEnabled: false,
         p202SubidOrigForget: () => {},
+        p202ClickContextForget: () => {},
         p202ConfigurePurLinks: () => {},
         dcsSets,
     };
