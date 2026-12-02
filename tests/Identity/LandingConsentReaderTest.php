@@ -49,8 +49,9 @@ final class LandingConsentReaderTest extends TestCase
 
     /**
      * A followed link keeps none of the page's spellings: refused, the
-     * tracker reads the refusal the script sets, and with consent it reads
-     * no p202_consent at all.
+     * tracker reads the refusal the script sets; after this visitor's yes,
+     * the yes; with no answer (none needed, or one still owed) no
+     * p202_consent at all.
      */
     public function testAFollowedLinkCarriesOnlyTheScriptsOwnAnswer(): void
     {
@@ -58,7 +59,7 @@ final class LandingConsentReaderTest extends TestCase
         $expected = [];
         $actual = [];
         foreach (self::QUERIES as $i => $query) {
-            foreach (['refused' => '0', 'given' => null] as $state => $value) {
+            foreach (['refused' => '0', 'granted' => '1', 'implied' => null, 'pending' => null] as $state => $value) {
                 $url = parse_url($answers[$i][$state]);
                 parse_str($url['query'] ?? '', $get);
                 $expected["$query, $state"] = $value;
@@ -69,7 +70,7 @@ final class LandingConsentReaderTest extends TestCase
         self::assertSame($expected, $actual);
     }
 
-    /** @return list<array{read: string, refused: string, given: string}> each query's answers, in order */
+    /** @return list<array{read: string, refused: string, granted: string, implied: string, pending: string}> each query's answers, in order */
     private function runScript(): array
     {
         $node = trim((string) shell_exec('command -v node 2>/dev/null'));
@@ -86,18 +87,18 @@ final class LandingConsentReaderTest extends TestCase
             var P202_CONSENT_KEY = 'p202_consent';
             var p202TrackerHost = 'tracker.example';
             var p202CampaignCapture = false;
-            var given = false;
-            function p202ConsentGiven() { return given; }
+            var state = 'refused';
+            function p202ConsentState() { return state; }
             function p202Lpid() { return ''; }
             var out = queries.map(function(query) {
                 var _params = new URLSearchParams(query);
             JS . "\n" . $reader . "\n" . $decorator . "\n" . <<<'JS'
                 var answer = {read: p202ConsentParam === undefined ? 'absent' : (p202Refused ? 'refuse' : 'consent')};
-                [['refused', false], ['given', true]].forEach(function(state) {
-                    given = state[1];
+                ['refused', 'granted', 'implied', 'pending'].forEach(function(name) {
+                    state = name;
                     var a = {href: 'https://tracker.example/lp?' + query, hostname: 'tracker.example'};
                     p202DecorateLink(a);
-                    answer[state[0]] = a.href;
+                    answer[name] = a.href;
                 });
                 return answer;
             });
