@@ -579,7 +579,7 @@ func TestACutSaysWhatItIs(t *testing.T) {
 						if m.ExpectedGain > 0 {
 							where("chance_of_gain and expected_weekly_gain are the cut's own, and it loses on its own")
 						}
-						if out.Pool >= spend(in) && (len(m.PairedWith) == 0 || *m.PairExpectedGain <= 0 || *m.PairChanceOfGain < 0.5) {
+						if out.Pool >= spend(in) && (len(m.PairedWith) == 0 || *m.PairExpectedGain <= 0 || *m.PairChanceOfGain < Defaults().ChangeConf) {
 							where("a reallocation within the pool must gain with its raise")
 						}
 						if strings.Contains(m.Reason, "chance it loses money") {
@@ -678,4 +678,40 @@ func TestASmallWinnerIsRaisedOutOfAPoolAboveLastWeek(t *testing.T) {
 			t.Errorf("pool %v: planned %v, leaving a step or more idle while A could take it", pool, out.Planned)
 		}
 	}
+}
+
+// TestACutPaysForARaiseOnlyWhenThePairGains sweeps a big source beside a
+// small one across pools near last week's spend: a cut or pause paired with
+// a raise is suggested only when the two together gain with high probability,
+// and a small source the model is sure of is never paused to feed the big one.
+func TestACutPaysForARaiseOnlyWhenThePairGains(t *testing.T) {
+	conf := Defaults().ChangeConf
+	paired := 0
+	for _, pool := range []float64{540, 560, 580, 600, 620, 660} {
+		for _, acr := range []float64{0.012, 0.016, 0.02, 0.03, 0.06} {
+			for _, bsp := range []float64{30, 60, 90} {
+				for _, bcr := range []float64{0.03, 0.05, 0.08} {
+					for _, seed := range []string{"a", "b"} {
+						in := Input{Days: 28, Step: 25, Seed: seed, Payout: 30, Pool: pool, Sources: []Source{
+							{ID: "1", Name: "A", Days: weekly([]float64{500, 500, 500, 500}, 0.5, acr)},
+							{ID: "2", Name: "B", Days: weekly([]float64{bsp, bsp, bsp, bsp}, 0.5, bcr)},
+						}}
+						for _, m := range mustSuggest(t, in).Moves {
+							if len(m.PairedWith) > 0 {
+								paired++
+								if *m.PairChanceOfGain < conf || *m.PairExpectedGain <= 0 {
+									t.Errorf("pool %v acr %v B $%v cr %v seed %s: %s %s %v→%v paired %v at %v chance, %v a week: %s",
+										pool, acr, bsp, bcr, seed, m.Kind, m.SourceName, m.From, m.To, m.PairedWith, *m.PairChanceOfGain, *m.PairExpectedGain, m.Reason)
+								}
+							}
+							if m.To == 0 && m.ROI > 0.5 && !strings.Contains(m.Reason, "keep within") && !strings.Contains(m.Reason, "needs to run") {
+								t.Errorf("pool %v acr %v B $%v cr %v seed %s: %s paused at %v ROI: %s", pool, acr, bsp, bcr, seed, m.SourceName, m.ROI, m.Reason)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d paired moves", paired)
 }

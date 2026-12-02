@@ -946,26 +946,27 @@ func Suggest(in Input, C Config) (Output, error) {
 			capOf[si], guard[si] = floorStep(C.Restart), "a paused source restarts at "+money(C.Restart)+" a week at most"
 		}
 	}
-	// With no budget given the pool is last week's spend, and every dollar a
-	// raise gets is taken from another source. A source that is profitable
-	// with high probability keeps what it spent, less only a cut that pays
-	// for itself on its own (its price per click falls by more than its sales
-	// do): it is never paused or cut to feed another, since each line is made
-	// by hand, one at a time, and a cut made without its raise loses money.
+	// A source that is profitable with high probability keeps what it spent,
+	// less only a cut that pays for itself on its own (its price per click
+	// falls by more than its sales do): it is never paused or cut to feed
+	// another, since each line is made by hand, one at a time, and a cut made
+	// without its raise loses money. Only a weekly budget under what those
+	// sources spent cuts them, and then the plan starts every source from 0.
 	floor := make([]float64, S)
-	if defaultPool {
-		for si := range in.Sources {
-			b0 := before[si]
-			if post[si] == nil || b0 <= 0 || chanceProfitable(post[si], b0) < C.ChangeConf {
-				continue
-			}
-			floor[si] = b0
-			for b := minLive; b < b0-1e-9; b += step {
-				if expProfit(post[si], b) > expProfit(post[si], floor[si]) {
-					floor[si] = b
-				}
+	for si := range in.Sources {
+		b0 := before[si]
+		if post[si] == nil || b0 <= 0 || chanceProfitable(post[si], b0) < C.ChangeConf {
+			continue
+		}
+		floor[si] = b0
+		for b := minLive; b < b0-1e-9; b += step {
+			if expProfit(post[si], b) > expProfit(post[si], floor[si]) {
+				floor[si] = b
 			}
 		}
+	}
+	if sum(floor) > pool+1e-6 {
+		floor = make([]float64, S)
 	}
 	alloc := append([]float64{}, floor...)
 	used := sum(floor)
@@ -981,29 +982,66 @@ func Suggest(in Input, C Config) (Output, error) {
 	// nothing goes straight to the minimum, weighed as one move: grown a step
 	// at a time it could stop under the minimum and be paused, leaving its
 	// money idle while another source could have used it.
-	for {
-		best, bestRate, bestTo := -1, 0.0, 0.0
-		for si := range in.Sources {
-			if post[si] == nil || (floor[si] > 0 && alloc[si] < minLive) {
-				continue
+	fill := func() {
+		for {
+			best, bestRate, bestTo := -1, 0.0, 0.0
+			for si := range in.Sources {
+				if post[si] == nil || (floor[si] > 0 && alloc[si] < minLive) {
+					continue
+				}
+				to := alloc[si] + step
+				if alloc[si] == 0 {
+					to = math.Max(step, minLive)
+				}
+				if to > capOf[si]+1e-9 || used+to-alloc[si] > pool+1e-6 {
+					continue
+				}
+				if rate := (expProfit(post[si], to) - expProfit(post[si], alloc[si])) / (to - alloc[si]); rate > bestRate {
+					best, bestRate, bestTo = si, rate, to
+				}
 			}
-			to := alloc[si] + step
-			if alloc[si] == 0 {
-				to = math.Max(step, minLive)
+			if best < 0 {
+				return
 			}
-			if to > capOf[si]+1e-9 || used+to-alloc[si] > pool+1e-6 {
-				continue
-			}
-			if rate := (expProfit(post[si], to) - expProfit(post[si], alloc[si])) / (to - alloc[si]); rate > bestRate {
-				best, bestRate, bestTo = si, rate, to
-			}
+			used += bestTo - alloc[best]
+			alloc[best] = bestTo
 		}
-		if best < 0 {
-			break
-		}
-		used += bestTo - alloc[best]
-		alloc[best] = bestTo
 	}
+	fill()
+	// The rounds compare a step with the average of a whole jump to the
+	// minimum, so a source can be left at 0 once less than the minimum
+	// remains. Fund its jump with the steps that earn least elsewhere
+	// (never below a source's floor or the minimum) when that earns more.
+	for si := range in.Sources {
+		if post[si] == nil || alloc[si] != 0 || capOf[si] < minLive || chanceProfitable(post[si], minLive) < C.ChangeConf {
+			continue
+		}
+		trial := append([]float64{}, alloc...)
+		free, lost := pool-used, 0.0
+		for free < minLive-1e-6 {
+			r, rLoss := -1, 0.0
+			for o := range in.Sources {
+				if o == si || post[o] == nil || trial[o]-step < math.Max(floor[o], minLive)-1e-9 {
+					continue
+				}
+				if l := expProfit(post[o], trial[o]) - expProfit(post[o], trial[o]-step); r < 0 || l < rLoss {
+					r, rLoss = o, l
+				}
+			}
+			if r < 0 {
+				break
+			}
+			trial[r] -= step
+			free += step
+			lost += rLoss
+		}
+		if free >= minLive-1e-6 && expProfit(post[si], minLive) > lost {
+			trial[si] = minLive
+			alloc = trial
+			used = pool - free + minLive
+		}
+	}
+	fill()
 	for si, b := range alloc {
 		if b > 0 && b < C.MinLive && b != floor[si] {
 			used -= b
@@ -1058,6 +1096,72 @@ func Suggest(in Input, C Config) (Output, error) {
 		if post[si] != nil && final[si] > before[si] {
 			receivers = append(receivers, si)
 			raised += final[si] - before[si]
+		}
+	}
+	// pair is a cut with its share of the raises it pays for, per sample.
+	pair := func(si int) (chance, gain float64) {
+		share := math.Min(1, (before[si]-final[si])/raised)
+		for j := 0; j < N; j++ {
+			g := post[si].profit(final[si], j) - post[si].profit(before[si], j)
+			for _, r := range receivers {
+				g += share * (post[r].profit(final[r], j) - post[r].profit(before[r], j))
+			}
+			gain += g
+			if g > 0 {
+				chance++
+			}
+		}
+		return chance / float64(N), gain / float64(N)
+	}
+	findReceivers := func() {
+		receivers, raised = nil, 0
+		for si := range in.Sources {
+			if post[si] != nil && final[si] > before[si] {
+				receivers = append(receivers, si)
+				raised += final[si] - before[si]
+			}
+		}
+	}
+	// A cut that pays for a raise is made only when the two together gain
+	// with high probability; otherwise the source keeps its week and the
+	// raises get less, out of whatever the pool has idle first.
+	for again := true; again; {
+		again = false
+		for si := range in.Sources {
+			if post[si] == nil || final[si] >= before[si] || len(receivers) == 0 || ownGain(si) > 0 {
+				continue
+			}
+			if pc, pg := pair(si); pc >= C.ChangeConf && pg > 0 {
+				continue
+			}
+			need := before[si] - final[si]
+			idle := math.Max(0, pool-sum(final))
+			give := make([]float64, S)
+			got := math.Min(idle, need)
+			for got < need-1e-9 {
+				r := -1
+				for _, o := range receivers {
+					if lb := math.Max(before[o], minLive); before[o] > 0 && final[o]-give[o] > lb+1e-9 && (r < 0 || final[o]-give[o]-lb > final[r]-give[r]-math.Max(before[r], minLive)) {
+						r = o
+					}
+				}
+				if r < 0 {
+					break
+				}
+				take := math.Min(need-got, final[r]-give[r]-math.Max(before[r], minLive))
+				give[r] += take
+				got += take
+			}
+			if got < need-1e-9 {
+				continue
+			}
+			for o := range give {
+				final[o] -= give[o]
+			}
+			final[si] = before[si]
+			findReceivers()
+			again = true
+			break
 		}
 	}
 	if spent <= pool+1e-6 && len(receivers) == 0 {
@@ -1120,39 +1224,38 @@ func Suggest(in Input, C Config) (Output, error) {
 			if b1 == 0 {
 				what, mv.Kind = "pause it", "pause"
 			}
+			cost := "it makes about " + pctSigned(roi) + " ROI, so on its own this costs about " + money(-ownLoss) + " a week"
+			pc, pe := 0.0, 0.0
+			if len(receivers) > 0 {
+				pc, pe = pair(si)
+				pc, pe = round3(pc), round2(pe)
+			}
+			if len(receivers) == 0 || pc < C.ChangeConf || pe <= 0 {
+				// Not a pair worth making: under a budget below last week's
+				// spend the cut is the budget's. On a pool that holds last
+				// week's spend the source was kept, above, wherever the pool
+				// or the raises could give its money back.
+				if spent > pool+1e-6 {
+					mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
+						" spend: " + cost + "; the plan cuts where cutting costs least"
+				} else {
+					mv.Reason = what + ": the " + money(pool) + " weekly budget goes where each dollar earns most, and the raises " +
+						"the plan makes could not give its money back without leaving a source under the minimum: " + cost
+				}
+				break
+			}
 			names := make([]string, 0, len(receivers))
 			for _, r := range receivers {
 				mv.PairedWith = append(mv.PairedWith, in.Sources[r].ID)
 				names = append(names, in.Sources[r].Name)
 			}
-			cost := "it makes about " + pctSigned(roi) + " ROI, so on its own this costs about " + money(-ownLoss) + " a week"
-			together := ""
-			if len(receivers) > 0 {
-				share := math.Min(1, (b0-b1)/raised)
-				pairPos, pairSum := 0.0, 0.0
-				for j := 0; j < N; j++ {
-					g := gains[j]
-					for _, r := range receivers {
-						g += share * (post[r].profit(final[r], j) - post[r].profit(before[r], j))
-					}
-					pairSum += g
-					if g > 0 {
-						pairPos++
-					}
-				}
-				pc, pe := round3(pairPos/float64(N)), round2(pairSum/float64(N))
-				mv.PairChanceOfGain, mv.PairExpectedGain = &pc, &pe
-				together = "; make it only together with that raise: the two together are about " + moneySigned(pe) +
-					" a week, " + pct(pc) + " chance of gain"
-			}
-			switch {
-			case spent > pool+1e-6 && len(receivers) == 0:
-				mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
-					" spend: " + cost + "; the plan cuts where cutting costs least"
-			case spent > pool+1e-6:
+			mv.PairChanceOfGain, mv.PairExpectedGain = &pc, &pe
+			together := "; make it only together with that raise: the two together are about " + moneySigned(pe) +
+				" a week, " + pct(pc) + " chance of gain"
+			if spent > pool+1e-6 {
 				mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
 					" spend, and to pay for raising " + joinNames(names) + ", where the money earns more: " + cost + together
-			default:
+			} else {
 				mv.Reason = what + " to move " + money(b0-b1) + " of the " + money(pool) + " weekly budget to " + joinNames(names) +
 					", where it earns more: " + cost + together
 			}

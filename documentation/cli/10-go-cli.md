@@ -419,14 +419,16 @@ sales, cost, revenue, bot share), with `where` it is made:
   and move in `--step` amounts (25 by default, at most 100) from where each
   source starts, and add up to `weekly_planned`, never more than the pool. A
   source the model would move less than one step from a live week of $100 or
-  more is kept there. With no `--weekly-budget`, every raise is paid for by
-  another source, so a source that is profitable with high probability is
+  more is kept there. A source that is profitable with high probability is
   never paused or cut to feed another: it keeps last week's budget (a cut that
   pays for itself on its own, as its price per click falls, is still
-  suggested), and its reason says when a larger weekly budget would let the
-  plan raise it. A cut or pause that loses money on its own says why in its
-  reason: it fits a `--weekly-budget` under last week's spend, or it pays for
-  a raise, and then `paired_with` lists the sources raised. Its
+  suggested), unless `--weekly-budget` is under what those sources spent last
+  week. With no `--weekly-budget` every raise is paid for by another source,
+  so its reason says when a larger weekly budget would let the plan raise it.
+  A cut or pause that loses money on its own says why in its reason: it fits
+  a `--weekly-budget` under last week's spend, or it pays for a raise, and
+  then `paired_with` lists the sources raised; a cut is paired with a raise
+  only when the two together gain with at least an 80% chance. Its
   `chance_of_gain` and `expected_weekly_gain` stay its own, as on every move,
   and `pair_chance_of_gain` and `pair_expected_weekly_gain` are the cut with
   its share of those raises; make the two together.
@@ -451,7 +453,7 @@ The guardrails: at most 2x a source's weekly budget (a source that spent under
 $50 can still be raised to $100, the least a source runs on), a paused source
 restarts at $300 a week at most, no new budget under $100 (a source that ran
 under $100 and is profitable with high probability may be kept where it was
-when no `--weekly-budget` is given), and at most 2 exclusions
+when the budget has no room to raise it to $100), and at most 2 exclusions
 and 2 bid-ups per source a week. A source the plan pauses gets no segment or
 page move. `skipped` lists the accounts with no recorded cost or no sale value
 to plan with, each with why, and `not_modelled` the spend the plan leaves out,
