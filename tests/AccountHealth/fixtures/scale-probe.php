@@ -2,6 +2,11 @@
 
 declare(strict_types=1);
 
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 /*
  * ExportScaleTest's child process: one export of the shape named, run the
  * way POST /reports/account-health runs it with a traffic source named
