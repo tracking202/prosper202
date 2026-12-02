@@ -232,6 +232,15 @@ template_top('Payback');
                     </tbody>
                 </table>
             </div>
+            <?php if ($answer['truncated'] === true) { ?>
+                <div class="form-text mt-2" id="payback-truncated">
+                    Only the first <?php echo number_format(count($answer['data'])); ?> rows are listed; more had
+                    spend or brought in customers, and the account's totals count them all.
+                    <?php echo $answer['by'] === 'ppc_network'
+                        ? 'Choose a shorter range to see the rest.'
+                        : 'Group by traffic source or choose a shorter range to see the rest.'; ?>
+                </div>
+            <?php } ?>
         <?php } ?>
     </div>
 
