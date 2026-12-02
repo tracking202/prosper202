@@ -84,8 +84,9 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Characters. The three destination tools are about 2,100; a tool loaded
 	// on request still costs its description once it is loaded. Raised from
 	// 40,000 for the eight review_plan tools (6,759), which met the list at
-	// 35,811.
-	const budget = 43000
+	// 35,811. Raised to 45,200 for report_claims, which put the merged list
+	// at 45,195.
+	const budget = 45200
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
