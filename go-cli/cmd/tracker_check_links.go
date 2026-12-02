@@ -96,23 +96,25 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 			flagLinks, _ := cmd.Flags().GetStringArray("link")
 			links = append(links, flagLinks...)
 			if file, _ := cmd.Flags().GetString("file"); file != "" {
-				var r io.Reader
+				var read []string
+				var err error
 				if file == "-" {
 					if isTerminal(os.Stdin) {
 						return validationError("--file - reads the links from stdin, and stdin is a terminal").
 							WithHint("Pipe the links in (`pbpaste | p202 tracker check-links --file -`) or give a file's path.")
 					}
-					r = os.Stdin
+					read, err = trackingLinkLines(os.Stdin)
 				} else {
-					f, err := os.Open(file)
-					if err != nil {
-						return validationError("cannot read --file: %v", err).
+					f, openErr := os.Open(file)
+					if openErr != nil {
+						return validationError("cannot read --file: %v", openErr).
 							WithHint("Give the path of a text file with one link a line, or - for stdin.")
 					}
-					defer f.Close()
-					r = f
+					read, err = trackingLinkLines(f)
+					if cerr := f.Close(); err == nil {
+						err = cerr
+					}
 				}
-				read, err := trackingLinkLines(r)
 				if err != nil {
 					return validationError("cannot read --file: %v", err).
 						WithHint("Put one link a line; a line longer than 1 MB is not a link.")
