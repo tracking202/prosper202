@@ -269,14 +269,14 @@ template_top('Hour by Day');
                                 (int) $cell['chance_worse'],
                                 $verdictLabels[$cell['verdict']]
                             ); ?>
-                            <td class="<?php echo $verdictTone[$cell['verdict']] . ($cell['off'] ? ' fw-semibold text-danger-emphasis' : ''); ?>" title="<?php echo $e($tip); ?>"><?php echo $e($bidText($cell)); ?></td>
+                            <td class="<?php echo $verdictTone[$cell['verdict']] . ($cell['off'] ? ' fw-semibold text-danger-emphasis' : ''); ?>" title="<?php echo $e($tip); ?>"><?php echo $e($bidText($cell)); ?><span class="visually-hidden"> (<?php echo $e($tip); ?>)</span></td>
                         <?php } ?>
                     </tr>
                 <?php } ?>
             </tbody>
         </table>
     </div>
-    <p class="form-text">Each figure is the bid adjustment for that hour, in percent; blank is no change. Hover an hour for its <?php echo $e(strtolower($metrics[$metric])); ?>, the likely range, and the odds it misses the target. Bids go up only where an hour is 8 in 10 likely to beat your average, by at most <?php echo (int) $report['max_increase']; ?>%, and each day has at most six blocks, the most Google Ads takes.</p>
+    <p class="form-text">Each figure is the bid adjustment for that hour, in percent; blank is no change. Hover an hour for its <?php echo $e(strtolower($metrics[$metric])); ?>, the likely range, and the odds it misses the target; screen readers read them with each hour. Bids go up only where an hour is 8 in 10 likely to beat your average, by at most <?php echo (int) $report['max_increase']; ?>%, and each day has at most six blocks, the most Google Ads takes.</p>
 
     <?php
     $losing = array_values(array_filter($report['data'], static fn (array $c): bool => $c['verdict'] === 'losing'));
