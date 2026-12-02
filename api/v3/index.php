@@ -826,6 +826,17 @@ try {
             return $crud(\Api\V3\Controllers\AccountHealthController::class)->check($payload);
         });
 
+        // The media buyer skills: instructions for an AI assistant, written
+        // for the settings sent and the account's currency. They hold no
+        // figure from the account's data (the assistant reads that through
+        // its own connection), so they ask for no permission and mask nothing.
+        $router->group('/reports/skills', function (Router $r) use ($crud, $queryParams, $payload) {
+            $cls = \Api\V3\Controllers\SkillsController::class;
+            $r->get('', fn() => $crud($cls)->list($queryParams));
+            $r->post('/check', fn() => $crud($cls)->check($payload));
+            $r->get('/{id}', fn($ctx) => $crud($cls)->show((string) $ctx['id'], $queryParams));
+        });
+
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
         $router->group('/ltv', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\LtvController::class;
@@ -972,6 +983,24 @@ try {
             $r->post('/{id}/deliveries/resend', fn($ctx) => $crud($cls)->resend(PathId::of($ctx), $payload));
             $r->post('/{id}/backfill', fn($ctx) => $crud($cls)->backfill(PathId::of($ctx), $payload));
         }, [$setupSection]);
+
+        // ── Review plans: saved checks with action points ────────────────
+        // Under /reports for the reports scope. A run carries cost and
+        // income, so unlike the reports these ask access_to_campaign_data
+        // rather than masking.
+        $router->group('/reports/review-plans', function (Router $r) use ($crud, $payload, $queryParams, $idempotent) {
+            $cls = \Api\V3\Controllers\ReviewPlansController::class;
+            $r->get('/suggest', fn() => $crud($cls)->suggest($queryParams));
+            $r->get('', fn() => $crud($cls)->list($queryParams));
+            $r->post('', fn() => ['_status' => 201] + $idempotent('reports/review-plans', $payload, fn() => $crud($cls)->create($payload)));
+            $r->get('/{id}', fn($ctx) => $crud($cls)->get(PathId::of($ctx)));
+            $r->put('/{id}', fn($ctx) => $crud($cls)->update(PathId::of($ctx), $payload));
+            $r->delete('/{id}', fn($ctx) => tap($crud($cls), fn($c) => $c->delete(PathId::of($ctx))));
+            $r->post('/{id}/run', fn($ctx) => $crud($cls)->run(PathId::of($ctx), $payload));
+            $r->get('/{id}/runs', fn($ctx) => $crud($cls)->runs(PathId::of($ctx), $queryParams));
+        }, [static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+        }]);
 
         // ── Ad connections: ad platform accounts reached through their API ─
         // Setup's, like the destinations they set up. Not stageable: a body
@@ -1714,7 +1743,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|account-health}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|account-health|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
@@ -1748,6 +1777,7 @@ try {
         foreach ($crudMap as $resource => $class) {
             $previewRouter->delete("/$resource/{id}", fn($ctx) => $crud($class)->deletePreview(PathId::of($ctx)));
         }
+        $previewRouter->delete('/reports/review-plans/{id}', fn($ctx) => $crud(\Api\V3\Controllers\ReviewPlansController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/destinations/{id}', fn($ctx) => $crud(\Api\V3\Controllers\DestinationsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/ad-connections/{id}', fn($ctx) => $crud(\Api\V3\Controllers\AdConnectionsController::class)->deletePreview(PathId::of($ctx)));
         $previewRouter->delete('/maxx/experiments/{key}', fn($ctx) => $crud(\Api\V3\Controllers\MaxxController::class)->deleteExperiment((string) $ctx['key'], [], true));
@@ -2122,6 +2152,12 @@ try {
             // override: verify?staged=1 stays a read, so a read-scoped key
             // reaches the staging branch's "staged is not supported here"
             // 422 instead of a baffling 403 about stage scope.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/reports/skills/check') {
+            // Checking a SKILL.md computes over the body and stores nothing:
+            // a read that arrives as POST because the text is its input.
+            // After the staged override, as /apps/verify is.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate')) {

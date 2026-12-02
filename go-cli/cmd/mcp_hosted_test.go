@@ -46,6 +46,8 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"maxx_experiment_pause":        {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_archive":      {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_delete":       {"key": "exp_abcdefgh1234"},
+	"review_plan_create":           {"name": "Weekly", "target_mode": "cpa", "target": "40", "check": []interface{}{"wasted_spend:weekly"}},
+	"review_plan_update":           {"plan": map[string]interface{}{"name": "Weekly", "target_mode": "cpa", "target": 35, "checks": []interface{}{map[string]interface{}{"check": "pacing", "cadence": "weekly"}}}},
 	"maxx_experiment_edit_link":    {"key": "exp_abcdefgh1234"},
 
 	"ad_campaign_activate":     {"id": "cmpn_1"},
@@ -175,7 +177,7 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 					continue
 				}
 				if s.NotHosted {
-					outside = outside || !readAreas[area]
+					outside = outside || (method == "GET" && !readAreas[area]) || (method != "GET" && !writeAreas[area])
 					continue
 				}
 				// A read tool's POST that changes no setup is asked a read scope (mcpReadToolPosts).
@@ -692,6 +694,8 @@ var mcpNotHostedInput = map[string]string{
 	"click_filter_update":   `{"repeat_visits":"1"}`,
 	"click_filter_test":     `{"ip":"203.0.113.7"}`,
 	"click_filter_list_add": `{"action":"count","address":"203.0.113.7"}`,
+	"review_plan_create":    `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
+	"review_plan_update":    `{"id":"4","target":"35"}`,
 }
 
 // mcpHitPrefix counts the requests to a path under prefix, past the version

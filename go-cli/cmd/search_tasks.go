@@ -222,8 +222,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"publisher link report", "clicks and conversions by publisher", "what a publisher's links did"}},
 	{Run: "p202 report breakdown --breakdown publisher_link",
 		Phrases: []string{"clicks per publisher link", "links of a publisher", "tracking link of a publisher's clicks"}},
-	{Run: "p202 report account-health --file export.csv --ppc-network-id 3", Pages: []string{"Analyze › Account Health"},
-		Phrases: []string{"account health", "audit my google ads account", "ad account audit", "wasted spend on keywords",
+	{Run: "p202 report account-health --file export.csv", Pages: []string{"Analyze › Account Health"},
+		Phrases: []string{"account health", "audit my google ads account", "ad account audit", "google ads export",
 			"keywords with no sales", "missing negative keywords", "match types and negatives", "quality score check"}},
 	{Run: "p202 report summary",
 		Phrases: []string{"unique visitors", "how many people", "distinct visitors", "refunds and chargebacks",
@@ -238,6 +238,13 @@ var searchTasks = []searchTask{
 		Phrases: []string{"rotate webhook secret", "new webhook signing secret", "webhook secret leaked", "change webhook secret"}},
 	{Run: "p202 app report", Pages: []string{"Analyze › Mobile Apps"},
 		Phrases: []string{"app installs report", "skadnetwork postbacks"}},
+	{Run: "p202 review-plan list", Pages: []string{"Analyze › Review Plans"},
+		Phrases: []string{"review plan", "saved review plans", "scheduled report checks", "action points",
+			"weekly account review", "alert when a keyword goes over target cpa"}},
+	{Run: "p202 review-plan suggest --from-data",
+		Phrases: []string{"suggest a review plan", "what should I check every week", "reporting cadence", "review schedule"}},
+	{Run: "p202 review-plan run",
+		Phrases: []string{"run review plan now", "which rows to cut or scale", "check my plan now"}},
 
 	// Update
 	{Run: "p202 conversion mark-subids", Pages: []string{"Update › Update Subids"}},
@@ -277,8 +284,14 @@ var searchTasks = []searchTask{
 		Phrases: []string{"clickbank url", "jvzoo url", "instant notification url", "shopify webhook url"}},
 	{Run: "p202 system integrations record-held",
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
-	// The CLI's own setting: the docs call it the install's base URL.
+	// The CLI's own setting: the docs call it the install's base URL, and
+	// its summary the URL the API is reached at.
 	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url"}},
+	{Run: "p202 skill install", Pages: []string{"AI Skills"},
+		Phrases: []string{"media buyer skills", "install skills for claude", "claude code skills", "ad account audit skill",
+			"weekly performance review", "search terms cleanup", "creative fatigue check"}},
+	{Run: "p202 skill check",
+		Phrases: []string{"check a skill file", "validate skill.md"}},
 	{Run: "p202 user list", Pages: []string{"User Management"},
 		Phrases: []string{"team members"}},
 	{Run: "p202 attribution breakdown", Pages: []string{"Attribution"},

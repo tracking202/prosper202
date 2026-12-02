@@ -767,6 +767,8 @@ var readOnlyPost = map[string]bool{
 	"goals/validate":         true, // a goal definition
 	"goals/evaluate":         true, // definitions against events
 	"reports/account-health": true, // a Google Ads account export
+	// a SKILL.md's format
+	"reports/skills/check": true,
 }
 
 // A landing page's code check fetches the page's saved URL and keeps what

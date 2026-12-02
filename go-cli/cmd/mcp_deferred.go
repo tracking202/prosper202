@@ -212,8 +212,57 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_account_health", Command: []string{"report", "account-health"}, Title: "Check a Google Ads account export for waste and setup problems", Kind: mcpRead,
 		Omit:     []string{"file"},
 		Required: []string{"export"},
-		Note:     "Pass the export's text. With ppc_network_id (ppc_network_list's) the waste checks use the sales Prosper202 tracked from that source; tracked says what was matched. Each check answers status pass, review, fix, not_checked or not_applicable; fix_list lists the fixes biggest first.",
-		Words:    []string{"account audit", "google ads audit", "account health", "audit my ad account", "wasted ad spend", "negative keywords", "match types", "quality score", "search terms", "ad account settings"}},
+		Note:     "Pass the export's text. With ppc_network_id the waste checks use the sales Prosper202 tracked from that source. fix_list lists the fixes, biggest first.",
+		Words:    []string{"google ads audit", "account health", "audit my ad account", "wasted ad spend", "negative keywords", "match types", "quality score"}},
+
+	// Media buyer skills (My Account › AI Skills): instructions written for the
+	// account's settings, holding none of its figures (reports/skills).
+	{Name: "skill_list", Command: []string{"skill", "list"}, Title: "Media buyer skills", Kind: mcpRead,
+		Note:  "Audit, weekly review, search terms, creative fatigue: what each does and the report tools it uses.",
+		Words: skillWords("media buyer skills", "what skills can i install", "skills for claude")},
+	{Name: "skill_show", Command: []string{"skill", "show"}, Title: "A media buyer skill's SKILL.md", Kind: mcpRead,
+		Args:  []mcpArg{skillArg()},
+		Omit:  []string{"markdown"},
+		Note:  "Written for the settings given; save skill_md as <skill>/SKILL.md, or follow it now.",
+		Words: skillWords("skill text", "ad account audit", "weekly performance review", "search terms cleanup", "creative fatigue check")},
+
+	// Review plans (Analyze › Review Plans): checks the hourly cron runs on the account's own data. The
+	// writes need reports:write, which an AI connection's key does not hold, and are not stageable.
+	{Name: "review_plan_suggest", Command: []string{"review-plan", "suggest"}, Title: "Suggest a review plan", Kind: mcpRead,
+		Omit: []string{"save", "name", "currency", "year", "other-channels"}, Note: "Its draft is a plan review_plan_create saves.",
+		Words: []string{"review plan", "what should I check every week", "reporting cadence", "suggest a review schedule", "action points"}},
+	{Name: "review_plan_list", Command: []string{"review-plan", "list"}, Title: "Review plans", Kind: mcpRead,
+		Words: []string{"review plans", "saved review plans", "scheduled report checks", "action points"}},
+	{Name: "review_plan_get", Command: []string{"review-plan", "get"}, Title: "A review plan", Kind: mcpRead,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Words: []string{"review plan checks", "review plan schedule", "review plans"}},
+	{Name: "review_plan_runs", Command: []string{"review-plan", "runs"}, Title: "A review plan's runs", Kind: mcpRead,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Words: []string{"review plan results", "what did my review plan flag", "rows to cut or scale", "review plans"}},
+	{Name: "review_plan_create", Command: []string{"review-plan", "create"}, Title: "Save a review plan", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Omit: []string{"file", "remove-check", "no-monthly-budget"}, JSON: reviewPlanJSON(),
+		Words: []string{"save review plan", "schedule a weekly report check", "flag rows over target on a schedule", "review plans"}},
+	{Name: "review_plan_update", Command: []string{"review-plan", "update"}, Title: "Change a review plan", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Args: []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)}, Omit: []string{"file"}, JSON: reviewPlanUpdateJSON(),
+		Words: []string{"change review plan", "add a check to my review plan", "change review target", "review plans"}},
+	{Name: "review_plan_run", Command: []string{"review-plan", "run"}, Title: "Run a review plan now", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Note:  "Leaves the schedule as it was.",
+		Words: []string{"run review plan now", "check my review plan now", "review plans"}},
+	{Name: "review_plan_delete", Command: []string{"review-plan", "delete"}, Title: "Delete a review plan", Kind: mcpDelete, NotHosted: true, NotStaged: true,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list); or give ids for several.", false)},
+		Note:  deleteNote,
+		Words: []string{"delete review plan", "remove review plan", "review plans"}},
+}
+
+func skillArg() mcpArg {
+	return mcpArg{Name: "skill", Description: "The skill's name (from skill_list), such as ad-account-audit.", Required: true,
+		Pattern: skillIDPattern, Form: "a skill name such as ad-account-audit"}
+}
+
+// skillWords adds the words every skill task is also asked in.
+func skillWords(words ...string) []string {
+	return append(words, "skill.md", "agent skills", "media buying playbook")
 }
 
 func pixelAccountArg() mcpArg {

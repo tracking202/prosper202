@@ -169,7 +169,7 @@ func healthFlag(name string) string {
 
 var reportAccountHealthCmd = &cobra.Command{
 	Use:   "account-health",
-	Short: "Check a Google Ads account export for wasted spend and setup problems (Analyze > Account Health)",
+	Short: "Check a Google Ads export for waste and setup problems",
 	Long: "Reads a Google Ads export (the campaign, keyword, negative keyword, ad and search terms reports,\n" +
 		"or one Google Ads Editor export) and runs 55 checks on conversion tracking, budgets and bidding,\n" +
 		"campaign settings, match types, search terms and negatives, ads and structure. Each check passes,\n" +
