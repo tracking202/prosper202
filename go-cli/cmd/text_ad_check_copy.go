@@ -156,8 +156,9 @@ func adCopyCheckBody(cmd *cobra.Command) (map[string]interface{}, error) {
 			data, err = readFileLimited(file, adCopyMaxBytes+1)
 		}
 		if err != nil {
-			return nil, validationError("reading %s: %v", file, err).
-				WithHint("Give a readable text or CSV file, or - to read the copy from stdin.")
+			refused := validationError("reading %s: %v", file, err)
+			refused.Cause = err
+			return nil, refused.WithHint("Give a readable text or CSV file, or - to read the copy from stdin.")
 		}
 		if len(data) > adCopyMaxBytes {
 			return nil, validationError("%s is over %d bytes", file, adCopyMaxBytes).

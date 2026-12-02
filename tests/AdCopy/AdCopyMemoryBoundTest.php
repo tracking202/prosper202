@@ -39,6 +39,10 @@ final class AdCopyMemoryBoundTest extends TestCase
                 'str_repeat("Headline,", 110000) . "\n" . str_repeat("a,", 110000) . "\n"',
                 [0, 0, 0, 1],
             ],
+            'a header of 124,000 URL columns' => [
+                'str_repeat("url,", 124000) . "text\n" . str_repeat("x,", 124000) . "hi\n"',
+                [1, 1, 0, 0],
+            ],
             'rows with no ad text' => ['"Headline,Description,Campaign\n" . str_repeat(",,c\n", 250000)', [0, 0, 0, 1]],
         ];
     }

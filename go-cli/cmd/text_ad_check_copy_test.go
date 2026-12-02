@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -169,5 +171,21 @@ func TestTextAdCheckCopyPassesTheServersRefusalOn(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "text ad 4 is not one of yours") {
 		t.Errorf("error %q lost the field error", err)
+	}
+}
+
+// A file that cannot be read is a validation error that still carries the
+// reason, so errors.Is sees it through the wrap (CLI error contract, item 2).
+func TestTextAdCheckCopyUnreadableFileKeepsTheCause(t *testing.T) {
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, adCopyAnswer })
+	_, _, err := executeCommand("text-ad", "check-copy", "--file", filepath.Join(t.TempDir(), "missing.csv"))
+	if err == nil {
+		t.Fatal("a missing file was accepted")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("error %q does not wrap fs.ErrNotExist", err)
+	}
+	if code := exitCodeForError(err); code != ExitValidation {
+		t.Errorf("exit %d, want %d", code, ExitValidation)
 	}
 }

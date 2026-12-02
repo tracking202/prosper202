@@ -187,7 +187,16 @@ final class AdCopyReader
             $r++;
             if ($kinds === null) {
                 if (self::assetColumnCount($row) === $bestCount) {
-                    $kinds = array_map(self::columnKind(...), $row);
+                    // One kind per distinct heading, shared, so a header of many columns stays small.
+                    $byHeading = [];
+                    $kinds = array_map(static function (string $h) use (&$byHeading): ?array {
+                        if (!array_key_exists($h, $byHeading)) {
+                            $byHeading[$h] = self::columnKind($h);
+                        }
+
+                        return $byHeading[$h];
+                    }, $row);
+                    unset($byHeading);
                     $headerAt = $r;
                 }
                 continue;
