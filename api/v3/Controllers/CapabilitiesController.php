@@ -206,7 +206,7 @@ class CapabilitiesController
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
                     // GET /reports/hour-by-day: each weekday hour's odds
-                    // against a target (door 12's model), bid adjustments,
+                    // against a target (the hour-by-day model), bid adjustments,
                     // hours to switch off, and the schedule as text for
                     // Google Ads, Microsoft Advertising, Meta and TikTok.
                     'report_hour_by_day' => true,

@@ -1,8 +1,7 @@
-/* Door 12's model, as the advent-calendar page runs it, kept as the
-   reference that HourByDayModelParityTest compares the PHP port with.
-   Copied from the door's engine; its export parser is left out, because
-   Prosper202 reads the cells from its own clicks. Do not edit to make a
-   test pass: a difference is a question for the port. */
+/* The hour-by-day model in JavaScript, kept as the reference that
+   HourByDayModelParityTest compares the PHP port with. Its export parser
+   is left out, because Prosper202 reads the cells from its own clicks. Do
+   not edit to make a test pass: a difference is a question for the port. */
 'use strict';
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 

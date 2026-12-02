@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Report\Daypart;
 
 /**
- * Door 12's dayparting model on Prosper202's own cells. Each day-and-hour
+ * The hour-by-day model on Prosper202's own cells. Each day-and-hour
  * cell's rate (conversions or revenue per unit of exposure) is a
  * gamma-Poisson estimate shrunk toward its hour and day pattern, each
  * effect itself shrunk toward the account, with every prior's strength
@@ -13,7 +13,7 @@ namespace Prosper202\Report\Daypart;
  * cell misses the target, a bid adjustment, the hours to switch off, and a
  * schedule of at most six running blocks a day (Google Ads' limit).
  *
- * The arithmetic is the engine's (tests/Report/Daypart/door12-engine.js),
+ * The arithmetic is the engine's (tests/Report/Daypart/hour-by-day-engine.js),
  * which HourByDayModelParityTest holds it to; rounding is JavaScript's
  * Math.round() so both draw the same schedule.
  */

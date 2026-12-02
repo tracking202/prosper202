@@ -1142,7 +1142,7 @@ class ReportsController
     /**
      * GET /reports/hour-by-day: each hour of each weekday (the account's,
      * LocalTime), its sales credited to the hour of the click, judged by
-     * door 12's model (HourByDayAnswer): the odds it misses the target, a
+     * the hour-by-day model (HourByDayAnswer): the odds it misses the target, a
      * bid adjustment, the hours to switch off, and a schedule to paste into
      * each ad platform. same_every_day reads the hours across the week as
      * one row, for an account too thin to read each day.

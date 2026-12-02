@@ -10,7 +10,7 @@ use Prosper202\Report\Daypart\HourByDayModel;
 use Prosper202\Report\Daypart\HourByDaySchedule;
 
 /**
- * The PHP model answers every cell as door 12's engine does: the odds, the
+ * The PHP model answers every cell as the reference engine (hour-by-day-engine.js) does: the odds, the
  * estimates and the bid of each hour, and the schedule and the text pasted
  * into each platform, on grids with a real hour and day pattern, thin ones,
  * a grid with no revenue in places, and one row for every day. conv_rate
@@ -75,7 +75,7 @@ final class HourByDayModelParityTest extends TestCase
     {
         $node = trim((string) shell_exec('command -v node 2>/dev/null'));
         if ($node === '') {
-            self::markTestSkipped('Node is required to run door 12\'s engine.');
+            self::markTestSkipped('Node is required to run the reference engine.');
         }
 
         $cases = self::cases();
@@ -96,7 +96,7 @@ final class HourByDayModelParityTest extends TestCase
         }
 
         $spec = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-        $proc = proc_open([$node, __DIR__ . '/door12-harness.js'], $spec, $pipes);
+        $proc = proc_open([$node, __DIR__ . '/hour-by-day-harness.js'], $spec, $pipes);
         self::assertIsResource($proc);
         fwrite($pipes[0], json_encode($input, JSON_THROW_ON_ERROR));
         fclose($pipes[0]);

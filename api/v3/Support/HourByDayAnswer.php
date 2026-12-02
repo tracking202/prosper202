@@ -12,7 +12,7 @@ use Prosper202\Report\Daypart\HourByDaySchedule;
 /**
  * GET /reports/hour-by-day's own parameters and its answer, around the
  * cells ReportsController::hourByDay() reads: each cell's figures as every
- * report serves them, then door 12's verdict on it.
+ * report serves them, then the model's verdict on it.
  */
 final class HourByDayAnswer
 {

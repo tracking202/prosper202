@@ -1,8 +1,8 @@
-// Runs door 12's model on cells read from stdin as JSON
+// Runs the reference hour-by-day model on cells read from stdin as JSON
 // ({cells: [[{S, C, V}x24] x rows], opt}) and prints what
 // HourByDayModelParityTest compares.
 'use strict';
-const E = require('./door12-engine.js');
+const E = require('./hour-by-day-engine.js');
 let input = '';
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {

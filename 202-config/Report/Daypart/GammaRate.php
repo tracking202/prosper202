@@ -7,8 +7,9 @@ namespace Prosper202\Report\Daypart;
 /**
  * The gamma distribution a rate takes under a gamma-Poisson model: the
  * regularized lower incomplete gamma P(a, x) and its quantile. Spelled as
- * door 12's engine spells them (tests/Report/Daypart/door12-engine.js), so
- * the two answer the same cells the same way.
+ * the reference engine spells them
+ * (tests/Report/Daypart/hour-by-day-engine.js), so the two answer the same
+ * cells the same way.
  */
 final class GammaRate
 {
