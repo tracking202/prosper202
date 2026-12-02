@@ -1,0 +1,135 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report\Bots;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Report\Bots\BotClickModel;
+use Prosper202\Report\Bots\BotClickRequest;
+
+/**
+ * The review request and the exclusions for each platform, from a scored
+ * click log: what the request says, what it leaves to the owner, and what
+ * each platform's exclusions keep.
+ */
+final class BotClickRequestTest extends TestCase
+{
+    private const int NOON = 1780329600; // 2026-06-01 16:00 UTC
+
+    /** @param array<string, mixed> $over */
+    private static function click(int $t, array $over = []): array
+    {
+        return $over + [
+            't' => $t, 'day' => gmdate('Y-m-d', $t), 'hour' => 12, 'country' => 'US', 'isp' => 'Comcast Cable',
+            'place' => '', 'conv' => false, 'cost' => 1.0, 'bot' => false, 'listed' => false, 'crawler' => false,
+            'clicked_out' => null, 'campaign' => 'Spring sale', 'keyword' => 'running shoes', 'click_id' => false,
+            'filtered' => false,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function scored(bool $costs = true, int $farm = 3): array
+    {
+        $m = new BotClickModel();
+        for ($i = 1; $i <= $farm; $i++) {
+            $farmClick = ['isp' => 'Hetzner Online GmbH', 'cost' => $costs ? 2.0 : 0.0, 'place' => 'games.example'];
+            $m->add("203.0.113.$i", true, [
+                self::click(self::NOON + $i * 100, ['click_id' => $i === 1] + $farmClick),
+                self::click(self::NOON + $i * 100 + 10, $farmClick),
+            ]);
+        }
+        $m->add('2001:db8:5::9', true, [
+            self::click(self::NOON, ['bot' => true, 'country' => 'DE', 'cost' => $costs ? 1.0 : 0.0]),
+        ]);
+        $m->add('198.51.100.0', false, [self::click(self::NOON + 5, ['bot' => true, 'cost' => $costs ? 1.0 : 0.0])]);
+        $m->add('192.0.2.9', true, [self::click(self::NOON + 7, ['cost' => $costs ? 1.0 : 0.0, 'conv' => true])]);
+
+        return $m->result();
+    }
+
+    public function testTheRequestStatesWhatTheTrackingShowsAndLeavesTheRestToTheOwner(): void
+    {
+        $text = BotClickRequest::draft(self::scored(), 'google', 'USD');
+
+        self::assertStringStartsWith("Subject: Invalid click investigation request\n", $text);
+        self::assertStringContainsString('shows 8 clicks on 2026-06-01 with strong signs', $text);
+        self::assertStringContainsString('costing about $14.00', $text);
+        self::assertStringContainsString('Account: [your 10-digit Customer ID]', $text);
+        self::assertStringContainsString('Campaigns: Spring sale', $text);
+        self::assertStringContainsString('Keywords: running shoes', $text);
+        self::assertStringContainsString('- Data-centre or hosting network: 6 of the 8 clicks', $text);
+        self::assertStringContainsString('- Conversions from these clicks: 0', $text);
+        self::assertStringContainsString('- 3 addresses in 203.0.113.*', $text);
+        self::assertStringContainsString('- 2001:db8:5::9: 1 click, Comcast Cable, DE', $text);
+        self::assertStringContainsString('- 198.51.100.0 (masked, stands for its range): 1 click', $text);
+        self::assertStringContainsString('I can share the click IDs (1)', $text);
+        self::assertStringNotContainsString('192.0.2.9', $text, 'a buyer is not listed');
+        self::assertStringEndsWith("[your name]", $text);
+    }
+
+    public function testEachPlatformHasItsOwnWording(): void
+    {
+        $result = self::scored();
+        foreach (BotClickRequest::platforms() as $platform) {
+            $text = BotClickRequest::draft($result, $platform, 'EUR', 'Acme 123');
+            self::assertStringContainsString('Account: Acme 123', $text, $platform);
+            self::assertStringContainsString('costing about €14.00', $text, $platform);
+            if ($platform !== 'google') {
+                self::assertStringStartsWith('Subject: Request to review suspected invalid clicks', $text, $platform);
+                self::assertStringContainsString('whether any adjustment applies', $text, $platform);
+            }
+        }
+        self::assertStringContainsString('Account: [your account ID]', BotClickRequest::draft($result, 'meta', 'USD'));
+    }
+
+    public function testWithNoCostTheRequestNamesNoAmount(): void
+    {
+        $text = BotClickRequest::draft(self::scored(false), 'google', 'USD');
+        self::assertStringNotContainsString('costing about', $text);
+        self::assertStringContainsString('with strong signs of automated or non-genuine traffic.', $text);
+    }
+
+    public function testTheRequestListsAtMostItsShareOfAddresses(): void
+    {
+        $m = new BotClickModel();
+        for ($i = 1; $i <= 40; $i++) {
+            $m->add("10.0.$i.1", true, [self::click(self::NOON + $i, ['bot' => true])]);
+        }
+        $text = BotClickRequest::draft($m->result(), 'google', 'USD');
+        self::assertSame(BotClickRequest::REQUEST_ADDRESSES, preg_match_all('/^- 10\.0\.\d+\.1: /m', $text));
+    }
+
+    public function testExclusionsKeepWhatEachPlatformTakes(): void
+    {
+        $result = self::scored();
+        $google = BotClickRequest::exclusions($result, 'google');
+        self::assertSame(['203.0.113.*', '2001:db8:5::9'], $google['ips'], 'the wildcard first; never the masked one');
+        self::assertSame(500, $google['ip_max']);
+        self::assertFalse($google['over_limit']);
+        self::assertSame(['games.example'], $google['placements']);
+
+        $microsoft = BotClickRequest::exclusions($result, 'microsoft');
+        self::assertSame(['203.0.113.*'], $microsoft['ips'], 'IPv4 only');
+
+        $meta = BotClickRequest::exclusions($result, 'meta');
+        self::assertSame(0, $meta['ip_max']);
+        self::assertFalse($meta['over_limit']);
+
+        $m = new BotClickModel();
+        for ($i = 1; $i <= 101; $i++) {
+            $m->add("10.$i.0.1", true, [self::click(self::NOON + $i, ['bot' => true])]);
+        }
+        self::assertTrue(BotClickRequest::exclusions($m->result(), 'microsoft')['over_limit']);
+
+        $this->expectException(\InvalidArgumentException::class);
+        BotClickRequest::exclusions($result, 'myspace');
+    }
+
+    public function testAmountsReadAsTheRequestWritesThem(): void
+    {
+        self::assertSame('$12.50', BotClickRequest::amount(12.5, 'USD'));
+        self::assertSame('£1,235', BotClickRequest::amount(1234.6, 'GBP'));
+        self::assertSame('9.99 JPY', BotClickRequest::amount(9.99, 'JPY'));
+    }
+}

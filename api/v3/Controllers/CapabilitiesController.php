@@ -205,6 +205,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/bot-clicks: each click scored for bot
+                    // likelihood, what the likely ones cost, a review request
+                    // for one ad platform and the addresses and placements
+                    // to exclude there.
+                    'report_bot_clicks' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

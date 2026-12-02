@@ -1,0 +1,270 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report\Bots;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Report\Bots\BotClickModel;
+
+/**
+ * What BotClickModel reads that the reference scoring has no column for
+ * (Prosper202's bot check, the always-filtered list, the crawler ranges,
+ * landing page clicks, masked addresses), and how it holds its memory
+ * (one stream per address, the costliest flagged addresses, a cap on
+ * placements).
+ */
+final class BotClickModelTest extends TestCase
+{
+    private const int NOON = 1764590400; // 2025-12-01 12:00 UTC
+
+    /** @param array<string, mixed> $over */
+    private static function click(int $t, array $over = []): array
+    {
+        return $over + [
+            't' => $t, 'day' => gmdate('Y-m-d', $t), 'hour' => (int) gmdate('G', $t), 'country' => 'US',
+            'isp' => 'Comcast Cable',
+            'place' => '', 'conv' => false, 'cost' => 1.0, 'bot' => false, 'listed' => false, 'crawler' => false,
+            'clicked_out' => null, 'campaign' => '', 'keyword' => '', 'click_id' => false, 'filtered' => false,
+        ];
+    }
+
+    /** @return array<string, int> signal => clicks */
+    private static function signals(array $result): array
+    {
+        $out = [];
+        foreach ($result['signals'] as $s) {
+            $out[$s['signal']] = $s['clicks'];
+        }
+
+        return $out;
+    }
+
+    public function testTheBotCheckAndTheAlwaysFilteredListMakeAClickLikelyOnTheirOwn(): void
+    {
+        $m = new BotClickModel();
+        $m->add('198.51.100.1', true, [self::click(self::NOON, ['bot' => true, 'filtered' => true])]);
+        $m->add('198.51.100.2', true, [self::click(self::NOON, ['listed' => true])]);
+        // a bot that converted is still a bot; a buyer from the list is not cleared either,
+        // since the list is the owner's word
+        $m->add('198.51.100.3', true, [self::click(self::NOON, ['bot' => true, 'conv' => true])]);
+        $r = $m->result();
+
+        self::assertSame(3, $r['likely']);
+        self::assertSame(1, $r['likely_filtered']);
+        self::assertSame(['botua' => 2, 'listed' => 1], array_filter(self::signals($r)));
+        self::assertSame(['198.51.100.1', '198.51.100.2'], $r['exclude_ips'], 'a converting address is not excluded');
+    }
+
+    public function testACrawlerRangeIsADataCentreWhateverItsIspSays(): void
+    {
+        $m = new BotClickModel();
+        $m->add('198.51.100.1', true, [self::click(self::NOON, ['crawler' => true, 'isp' => ''])]);
+        $m->add('198.51.100.2', true, [self::click(self::NOON, ['isp' => 'Hetzner Online GmbH'])]);
+        $m->add('198.51.100.3', true, [self::click(self::NOON, ['isp' => 'Comcast Cable'])]);
+        $r = $m->result();
+
+        self::assertSame(2, self::signals($r)['dc']);
+        self::assertSame(0, $r['likely'], 'a data centre alone (4) is suspect, not likely');
+        self::assertSame(2, $r['suspect']);
+    }
+
+    public function testLeavingTheLandingPageCountsOnlyForLandingPageClicks(): void
+    {
+        $m = new BotClickModel();
+        $m->add('198.51.100.1', true, [self::click(self::NOON, ['clicked_out' => false, 'isp' => 'OVH SAS'])]);
+        $m->add('198.51.100.2', true, [self::click(self::NOON, ['clicked_out' => true, 'isp' => 'OVH SAS'])]);
+        $m->add('198.51.100.3', true, [self::click(self::NOON, ['clicked_out' => null, 'isp' => 'OVH SAS'])]);
+        $r = $m->result();
+
+        self::assertSame(1, self::signals($r)['noact']);
+        self::assertSame(1, $r['likely'], 'data centre (4) and no click on to the offer (1)');
+        self::assertSame('198.51.100.1', $r['flagged'][0]['address']);
+        self::assertStringNotContainsString('Landing page activity', implode("\n", $r['not_checked']));
+    }
+
+    public function testRepeatsAreCountedPerDayAndTheMinuteCheckCrossesMidnight(): void
+    {
+        $m = new BotClickModel();
+        $midnight = 1764633600; // 2025-12-02 00:00 UTC
+        // two on each side of midnight, ten seconds apart across it
+        $m->add('198.51.100.1', true, [
+            self::click($midnight - 5000), self::click($midnight - 5),
+            self::click($midnight + 5), self::click($midnight + 5000),
+        ]);
+        $r = $m->result();
+        self::assertSame(0, self::signals($r)['repeat']);
+        self::assertSame(2, self::signals($r)['fast']);
+
+        $m = new BotClickModel();
+        $m->add('198.51.100.1', true, [
+            self::click(self::NOON), self::click(self::NOON + 3000),
+            self::click(self::NOON + 6000), self::click(self::NOON + 90000),
+        ]);
+        self::assertSame(3, self::signals($m->result())['repeat'], 'the first day\'s three, not the next day\'s one');
+    }
+
+    public function testAMaskedAddressSkipsTheAddressChecksAndIsNeverExcluded(): void
+    {
+        $m = new BotClickModel();
+        $ovh = ['isp' => 'OVH SAS'];
+        $burst = [self::click(self::NOON, $ovh), self::click(self::NOON + 5, $ovh), self::click(self::NOON + 9, $ovh)];
+        $m->add('198.51.100.0', false, $burst);
+        $m->add('2001:db8:1::', false, $burst);
+        $r = $m->result();
+
+        self::assertSame(0, self::signals($r)['fast'] + self::signals($r)['repeat']);
+        self::assertSame(6, $r['masked_clicks']);
+        self::assertSame([], $r['exclude_ips']);
+        self::assertTrue($r['flagged'][0]['masked']);
+        self::assertFalse($r['flagged'][0]['exclude']);
+        self::assertStringContainsString('6 clicks have addresses masked', implode("\n", $r['not_checked']));
+    }
+
+    public function testClicksWithNoAddressAreScoredButListedUnderNone(): void
+    {
+        $m = new BotClickModel();
+        $m->add('', false, [self::click(self::NOON, ['bot' => true]), self::click(self::NOON + 1, ['bot' => true])]);
+        $r = $m->result();
+
+        self::assertSame(2, $r['likely']);
+        self::assertSame(0, $r['addresses']);
+        self::assertSame([], $r['flagged']);
+        self::assertSame(0, self::signals($r)['fast'], 'no address, no minute check');
+    }
+
+    public function testCostIsTheClicksOwnOrTheCostPerClickNeverAGuess(): void
+    {
+        $m = new BotClickModel([], 0.5);
+        $m->add('198.51.100.1', true, [
+            self::click(self::NOON, ['bot' => true, 'cost' => 2.0]),
+            self::click(self::NOON + 100, ['bot' => true, 'cost' => 0.0]),
+        ]);
+        $r = $m->result();
+        self::assertEqualsWithDelta(2.5, $r['likely_cost'], 1e-9);
+        self::assertTrue($r['cost_known']);
+
+        $m = new BotClickModel();
+        $m->add('198.51.100.1', true, [self::click(self::NOON, ['bot' => true, 'cost' => 0.0])]);
+        $r = $m->result();
+        self::assertSame(0.0, $r['likely_cost']);
+        self::assertFalse($r['cost_known']);
+    }
+
+    public function testTargetsFlagOtherCountriesOnlyWhenNamed(): void
+    {
+        $m = new BotClickModel(['US']);
+        $m->add('198.51.100.1', true, [
+            self::click(self::NOON, ['country' => 'BR']),
+            self::click(self::NOON + 900, ['country' => '']),
+        ]);
+        self::assertSame(1, self::signals($m->result())['geo']);
+
+        $m = new BotClickModel();
+        $m->add('198.51.100.1', true, [self::click(self::NOON, ['country' => 'BR'])]);
+        $r = $m->result();
+        self::assertSame(0, self::signals($r)['geo']);
+        self::assertStringContainsString('name the countries you target', implode("\n", $r['not_checked']));
+    }
+
+    public function testStreamingAnAddressAnswersAsAddingItWhole(): void
+    {
+        mt_srand(7);
+        $clicks = [];
+        for ($i = 0; $i < 400; $i++) {
+            $clicks[] = self::click(self::NOON + mt_rand(0, 4 * 86400), [
+                'isp' => mt_rand(0, 3) === 0 ? 'Amazon AWS' : 'Comcast Cable', 'conv' => mt_rand(0, 9) === 0,
+                'clicked_out' => [null, true, false][mt_rand(0, 2)], 'cost' => mt_rand(0, 300) / 100,
+                'place' => 'p' . mt_rand(1, 6),
+            ]);
+        }
+        $streamed = new BotClickModel(['US'], 0.4);
+        $added = new BotClickModel(['US'], 0.4);
+        $sorted = $clicks;
+        usort($sorted, static fn (array $a, array $b): int => $a['t'] <=> $b['t']);
+        foreach (array_chunk($sorted, 37) as $k => $chunk) {
+            $ip = '198.51.100.' . ($k % 5 + 1);
+            $streamed->startAddress($ip, true);
+            foreach ($chunk as $c) {
+                $streamed->click($c);
+            }
+            $streamed->endAddress();
+            $shuffled = $chunk;
+            shuffle($shuffled);
+            $added->add($ip, true, $shuffled);
+        }
+        self::assertEquals($added->result(), $streamed->result());
+    }
+
+    public function testClicksOutOfOrderAndUnbalancedCallsAreRefused(): void
+    {
+        $m = new BotClickModel();
+        $m->startAddress('198.51.100.1', true);
+        $m->click(self::click(self::NOON));
+        try {
+            $m->click(self::click(self::NOON - 1));
+            self::fail('an earlier click was taken');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString('time order', $e->getMessage());
+        }
+        $this->expectException(\LogicException::class);
+        $m->result();
+    }
+
+    public function testTheCostliestFlaggedAddressesAreKeptAndEveryExcludedOneIsListed(): void
+    {
+        $m = new BotClickModel();
+        $count = BotClickModel::KEEP_FLAGGED * 2 + 500;
+        for ($i = 0; $i < $count; $i++) {
+            // cost rises and falls so the costliest are spread through the stream
+            $cost = (float) (($i * 7919) % $count + 1);
+            $ip = '10.' . intdiv($i, 65536) . '.' . intdiv($i % 65536, 256) . '.' . ($i % 256 + 1);
+            $m->add($ip, true, [self::click(self::NOON, ['bot' => true, 'cost' => $cost])]);
+        }
+        $r = $m->result();
+
+        self::assertSame($count, $r['flagged_total']);
+        self::assertCount(BotClickModel::KEEP_FLAGGED, $r['flagged']);
+        $costs = array_column($r['flagged'], 'bad');
+        self::assertSame((float) $count, $costs[0]);
+        self::assertSame((float) ($count - BotClickModel::KEEP_FLAGGED + 1), $costs[BotClickModel::KEEP_FLAGGED - 1]);
+        self::assertCount($count, $r['exclude_ips']);
+        self::assertSame($r['flagged'][0]['address'], $r['exclude_ips'][0]);
+    }
+
+    public function testPlacementsPastTheCapAreCountedInNone(): void
+    {
+        $m = new BotClickModel();
+        $clicks = [];
+        for ($i = 0; $i <= BotClickModel::MAX_PLACES + 1; $i++) {
+            $clicks[] = self::click(self::NOON + $i, ['place' => "p$i", 'bot' => true]);
+        }
+        $m->add('', false, $clicks);
+        $r = $m->result();
+
+        self::assertCount(BotClickModel::MAX_PLACES, $r['places']);
+        self::assertStringContainsString('2 clicks from others are in no placement', implode("\n", $r['not_checked']));
+    }
+
+    public function testAMaskedAddressReadsAsOne(): void
+    {
+        self::assertTrue(BotClickModel::isMasked('203.0.113.0'));
+        self::assertFalse(BotClickModel::isMasked('203.0.113.9'));
+        self::assertTrue(BotClickModel::isMasked('2001:db8:1::'));
+        self::assertFalse(BotClickModel::isMasked('2001:db8:1::5'));
+        self::assertFalse(BotClickModel::isMasked(''));
+        self::assertFalse(BotClickModel::isMasked('not an address'));
+    }
+
+    public function testTheConstructorRefusesWhatItCannotRead(): void
+    {
+        foreach ([[['us'], null], [['USA'], null], [[], 0.0], [[], -1.0]] as [$targets, $cpc]) {
+            try {
+                new BotClickModel($targets, $cpc);
+                self::fail('accepted ' . json_encode([$targets, $cpc]));
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+}
