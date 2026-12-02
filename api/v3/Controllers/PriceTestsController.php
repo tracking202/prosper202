@@ -166,7 +166,12 @@ final class PriceTestsController
             ] + ['key' => $v['key']];
         }
 
-        [$first, $end, $recent] = $this->versions()->span($where, $binds, $types, $params);
+        // The pace is the tested versions' own, as the split test's is.
+        $testedKeys = array_column(array_filter($versions, static fn (array $v): bool => $v['tested']), 'key');
+        [$first, $end, $recent] = $this->versions()->span(
+            $testedKeys === [] ? null : $this->versions()->testedClicks($t, $where, $binds, $types, array_values($testedKeys)),
+            $params
+        );
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days !== null && $days >= 7 ? $recent / 7 : null;
         $options = [

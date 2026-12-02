@@ -32,7 +32,8 @@ final class CampaignFigures
      */
     public const array SPLIT_TEST = [
         'visitors', 'conversions', 'revenue', 'revenue_squares', 'expected_visitors', 'clicks_outside_test',
-        'more_visitors', 'more_visitors_for_mde', 'visitors_per_day',
+        'visitors_needed_per_version', 'visitors_needed_per_version_for_mde', 'more_visitors', 'more_visitors_for_mde',
+        'visitors_per_day',
     ];
 
     /**

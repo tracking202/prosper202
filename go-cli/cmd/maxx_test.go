@@ -53,6 +53,7 @@ func TestMaxxCommandsGoWhereTheySay(t *testing.T) {
 		{"maxx", "experiment", "pause", maxxTestExp},
 		{"maxx", "experiment", "delete", maxxTestExp, "--dry-run"},
 		{"maxx", "experiment", "stats", maxxTestExp, "--days", "14"},
+		{"maxx", "experiment", "sources", maxxTestExp, "--days", "7"},
 		{"maxx", "experiment", "changes", maxxTestExp, "--since-id", "7"},
 	} {
 		if _, _, err := executeCommand(append(args, "--json")...); err != nil {
@@ -73,6 +74,7 @@ func TestMaxxCommandsGoWhereTheySay(t *testing.T) {
 		"POST /api/v3/maxx/experiments/" + maxxTestExp + "/pause",
 		"DELETE /api/v3/maxx/experiments/" + maxxTestExp + "?dry_run=1",
 		"GET /api/v3/maxx/experiments/" + maxxTestExp + "/stats?days=14",
+		"GET /api/v3/maxx/experiments/" + maxxTestExp + "/sources?days=7",
 		"GET /api/v3/maxx/experiments/" + maxxTestExp + "/changes?since_id=7",
 	}
 	if !reflect.DeepEqual(*calls, want) {
@@ -111,6 +113,7 @@ func TestMaxxRefusesBadInputBeforeTheServer(t *testing.T) {
 		"a create without a name":             {"maxx", "experiment", "create", "--site-key", maxxTestSite},
 		"an origin with no scheme":            {"maxx", "site", "create", "--name", "x", "--allowed-origin", "example.com"},
 		"a stats window Maxx does not keep":   {"maxx", "experiment", "stats", maxxTestExp, "--days", "365"},
+		"a sources window of no days":         {"maxx", "experiment", "sources", maxxTestExp, "--days", "0"},
 		"a warm start that is not an insight": {"maxx", "experiment", "update", maxxTestExp, "--expected-version", "1", "--segments-warm-from", "DROP TABLE"},
 		"a delete of a key and --ids":         {"maxx", "experiment", "delete", maxxTestExp, "--ids", maxxTestExp},
 	} {

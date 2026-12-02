@@ -321,6 +321,50 @@ final class PriceTestResultsIntegrationTest extends TestCase
         self::assertSame([null, null], array_column($data['analysis']['prices'], 'refunds'));
     }
 
+    /**
+     * The pace (first click, visitors a day) is the tested versions' own: a
+     * version at weight 0, a click on no version and a destination no longer
+     * in the rule move neither the start nor the last 7 days' count.
+     */
+    public function testThePaceCountsOnlyTheTestedVersions(): void
+    {
+        $i = self::$ids;
+        $old = static fn (int $id, int $days, array $more): array => $more + [
+            'user_id' => self::USER, 'click_id' => self::FIRST_CLICK + $id, 'click_time' => self::$now - 86400 * $days,
+            'ppc_account_id' => 0, 'landing_page_id' => 0, 'c4_id' => 0, 'country_id' => $i['countryY8'],
+            'click_lead' => 0, 'click_filtered' => 0, 'click_bot' => 0, 'clicks' => 1, 'click_out' => 1, 'leads' => 0,
+            'payout' => 0, 'income' => 0, 'cost' => 0,
+        ];
+        $page = ['landing_page_id' => $i['lp']];
+        $rule = ['rotator_id' => $i['rot'], 'rule_id' => $i['rule']];
+        $rows = [
+            $old(910, 20, $page + ['c4_id' => $i['c4cheap']]),
+            $old(911, 25, $page + ['c4_id' => $i['c4off']]),
+            $old(912, 25, $page + ['c4_id' => $i['c4qa']]),
+            $old(913, 20, $rule + ['rule_redirect_id' => $i['dLow']]),
+            $old(914, 25, $rule + ['rule_redirect_id' => $i['dHigh'] + 1000]),
+        ];
+        foreach ($rows as $row) {
+            self::row('202_dataengine', $row);
+        }
+        $month = ['time_from' => (string) (self::$now - 86400 * 30), 'time_to' => (string) (self::$now + 3600)];
+        try {
+            $answers = [
+                // ptCheap 40 and ptDear 40 in the last 7 days.
+                'landing page' => [$this->controller()->landingPage($i['lp'], $month)['data'], 80],
+                // Nineteen 20 and Twenty-four 20.
+                'rotator rule' => [$this->controller()->rotatorRule($i['rot'], $i['rule'], $month)['data'], 40],
+            ];
+        } finally {
+            self::q('DELETE FROM 202_dataengine WHERE user_id = ' . self::USER . ' AND click_id BETWEEN '
+                . (self::FIRST_CLICK + 910) . ' AND ' . (self::FIRST_CLICK + 914));
+        }
+        foreach ($answers as $what => [$data, $recent]) {
+            self::assertSame(self::$now - 86400 * 20, $data['first_click_at'], $what);
+            self::assertEqualsWithDelta($recent / 7, $data['analysis']['settings']['visitors_per_day'], 1e-9, $what);
+        }
+    }
+
     public function testATestWithNoSaleAsksForItsPrices(): void
     {
         $data = $this->controller()->landingPage(self::$ids['quiet'], self::window())['data'];

@@ -56,6 +56,7 @@ $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 // forged requests from users who lack it (the password-change flow is excluded
 // because every user may change their own password).
 $personalSettingsPost = ['add_rest_api_key', 'remove_rest_api_key', 'replace_rest_api_key', 'stop_ai_watcher', 'update_account_currency', 'record_earlier_currency', 'campaign_currency_notice', 'update_clickserver_api_key', 'change_user_api_key', 'change_user_stats202_app_key', 'update_p202_customer_api_key', 'update_click_filter', 'add_click_filter_entry', 'remove_click_filter_entry', 'update_money_loss_alerts', 'send_test_money_loss_alert'];
+$personalSettingsPost[] = 'update_consent_banner';
 $personalSettingsGet = ['customers_api_key', 'remove_user_stats202_app_key', 'remove_user_api_key', 'test_click_filter'];
 $wantsPersonalSettingsAction = false;
 foreach ($personalSettingsPost as $personalSettingsAction) {
@@ -308,6 +309,11 @@ $accountShownColumns = [
             'user_pref_cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']
         : ['user_email'],
     'account_currency' => ['user_account_currency'],
+    'consent' => [
+        ...\Prosper202\Consent\BannerSettings::SWITCH_COLUMNS,
+        ...array_keys(\Prosper202\Consent\BannerSettings::TEXT_COLUMNS),
+        \Prosper202\Consent\BannerSettings::POLICY_URL_COLUMN,
+    ],
     'clickserver_api_key' => ['clickserver_api_key'],
     'p202_customer_api_key' => ['p202_customer_api_key'],
 ];
@@ -657,6 +663,57 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			}
 		}
 	}
+}
+
+// ─── Consent: the landing page banner and the page's own consent tool ───
+// Its own form, so a save here writes only these columns (the profile form
+// posts every field it shows, and would rewrite these with them).
+/** @var array<string, string> column => sentence, for the consent form */
+$consentErrors = [];
+/** @var array<string, string> what the person typed, shown again after a refused consent submit */
+$consentForm = [];
+if (isset($_POST['update_consent_banner'])) {
+    if (!AUTH::check_csrf_token()) {
+        p202_account_flash('bad', P202_ACCOUNT_TOKEN_REFUSED);
+        p202_account_redirect('202-account/account.php#consent');
+    }
+    $consentWrites = [];
+    foreach ($accountShownColumns['consent'] as $consentColumn) {
+        $consentPosted = $_POST[$consentColumn] ?? null;
+        if (!is_string($consentPosted)) {
+            $consentErrors[$consentColumn] = 'This field was not sent; reload the page and try again.';
+            continue;
+        }
+        $consentWrites[$consentColumn] = $consentPosted;
+        $consentForm[$consentColumn] = $consentPosted;
+    }
+    if ($consentErrors === []) {
+        [$consentClean, $consentErrors] = \Prosper202\User\PreferenceRules::validate(
+            $consentWrites,
+            \Api\V3\Controllers\UsersController::SUPPORTED_CURRENCIES
+        );
+    }
+    if ($consentErrors === []) {
+        $user_row = array_merge(
+            $user_row,
+            $accountRequireShown('consent', (int) $_SESSION['user_id'], '202-account/account.php#consent')
+        );
+        try {
+            p202_account_save_preferences(
+                new \Prosper202\Database\Connection($db),
+                (int) $_SESSION['user_id'],
+                $consentClean
+            );
+            p202_account_flash('ok', 'Consent settings saved. Your landing pages use them from their next view.');
+            p202_account_redirect('202-account/account.php#consent');
+        } catch (Throwable $consentFailed) {
+            error_log('account.php: the consent settings were not saved: ' . $consentFailed->getMessage());
+            $pageFlashes[] = [
+                'kind' => 'bad',
+                'text' => 'Your consent settings could not be saved, and nothing changed; try again.',
+            ];
+        }
+    }
 }
 
 if (!empty($_POST['update_account_currency']) && $_POST['update_account_currency'] == '1') {
@@ -1092,6 +1149,47 @@ $renderOptions = static function (array $choices, string $current) use ($e, $sel
 	return $out;
 };
 
+// The consent section: what is stored, read as the landing page reads it (a
+// switch is on unless it is 0), or what the person typed on a refused submit.
+$consentStored = \Prosper202\Consent\BannerSettings::fromRow($user_row);
+$consentValue = static function (string $column) use ($consentForm, $user_row, $consentStored): string {
+    if (array_key_exists($column, $consentForm)) {
+        return $consentForm[$column];
+    }
+    if ($column === 'user_pref_consent_banner') {
+        return $consentStored->bannerOn ? '1' : '0';
+    }
+    if ($column === 'user_pref_consent_tools') {
+        return $consentStored->readsTools ? '1' : '0';
+    }
+    return (string) ($user_row[$column] ?? '');
+};
+$consentBannerChoices = [
+    '1' => 'On: ask visitors who must be asked',
+    '0' => 'Off: my site asks with its own tool, or no one is asked',
+];
+$consentToolChoices = [
+    '1' => 'On: read IAB TCF and Google Consent Mode',
+    '0' => 'Off: only p202.consent() calls count',
+];
+$consentLabels = [
+    'user_consent_title' => 'Title',
+    'user_consent_text' => 'Text',
+    'user_consent_accept' => 'Accept button',
+    'user_consent_reject' => 'Reject button',
+    'user_consent_link' => 'Privacy policy link text',
+];
+/** The last 30 days' choices, or null when they could not be read. */
+$consentCounts = null;
+if ($canPersonal) {
+    try {
+        $consentCounts = (new \Prosper202\Consent\ConsentRecords(new \Prosper202\Database\Connection($db)))
+            ->countsSince((int) $_SESSION['user_id'], time() - 30 * 86400);
+    } catch (Throwable $consentCountFailed) {
+        error_log('account.php: the consent choices could not be counted: ' . $consentCountFailed->getMessage());
+    }
+}
+
 $apiKeys = [];
 if ($canPersonal) {
 	try {
@@ -1396,6 +1494,128 @@ echo p202_account_render_flashes($extraFlashes);
 				</form>
 			</div>
 		</section>
+
+        <?php if ($canPersonal) { ?>
+            <section class="p202-panel mt-4" id="consent">
+                <div class="p202-panel__head">
+                    <h2 class="p202-panel__title">Visitor consent</h2>
+                    <span class="p202-panel__sub">
+                        how your landing pages ask the visitors your privacy setting holds back
+                    </span>
+                </div>
+                <div class="p202-panel__body">
+                    <p class="mb-3">
+                        Under GDPR &amp; privacy (above), a visitor who is held back has no id stored or sent,
+                        and nothing links them to a later visit, until they say yes. A visitor whose browser
+                        sends Global Privacy Control is always treated as having said no.
+                    </p>
+                    <?php $consentAction = get_absolute_url() . '202-account/account.php#consent'; ?>
+                    <form method="post" action="<?php echo $e($consentAction); ?>">
+                        <input type="hidden" name="update_consent_banner" value="1">
+                        <?php echo p202_account_token_field(); ?>
+                        <?php echo p202_account_shown_field('consent', $accountShown('consent', $user_row)); ?>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label" for="user_pref_consent_banner">Consent banner</label>
+                                <select
+                                    class="form-select<?php
+                                    echo p202_account_invalid($consentErrors, 'user_pref_consent_banner'); ?>"
+                                    name="user_pref_consent_banner" id="user_pref_consent_banner">
+                                    <?php echo $renderOptions(
+                                        $consentBannerChoices,
+                                        $consentValue('user_pref_consent_banner')
+                                    ); ?>
+                                </select>
+                                <div class="form-text">
+                                    A banner at the foot of the page with equal Accept and Reject buttons.
+                                    It is not shown on a page that has a consent tool of its own.
+                                </div>
+                                <?php echo p202_account_field_error($consentErrors, 'user_pref_consent_banner'); ?>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="user_pref_consent_tools">
+                                    Use my consent tool's answer
+                                </label>
+                                <select
+                                    class="form-select<?php
+                                    echo p202_account_invalid($consentErrors, 'user_pref_consent_tools'); ?>"
+                                    name="user_pref_consent_tools" id="user_pref_consent_tools">
+                                    <?php echo $renderOptions(
+                                        $consentToolChoices,
+                                        $consentValue('user_pref_consent_tools')
+                                    ); ?>
+                                </select>
+                                <div class="form-text">
+                                    For Cookiebot, OneTrust, Usercentrics and other tools that speak IAB TCF v2
+                                    or Google Consent Mode. Any other tool calls <code>p202.consent(true)</code>
+                                    or <code>p202.consent(false)</code>.
+                                </div>
+                                <?php echo p202_account_field_error($consentErrors, 'user_pref_consent_tools'); ?>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label" for="user_consent_policy_url">Privacy policy address</label>
+                                <input type="url"
+                                    class="form-control<?php
+                                    echo p202_account_invalid($consentErrors, 'user_consent_policy_url'); ?>"
+                                    id="user_consent_policy_url" name="user_consent_policy_url"
+                                    maxlength="<?php echo \Prosper202\Consent\BannerSettings::POLICY_URL_WIDTH; ?>"
+                                    placeholder="https://example.com/privacy"
+                                    value="<?php echo $e($consentValue('user_consent_policy_url')); ?>">
+                                <div class="form-text">Linked from the banner. Leave it empty for no link.</div>
+                                <?php echo p202_account_field_error($consentErrors, 'user_consent_policy_url'); ?>
+                            </div>
+                        </div>
+                        <?php $consentWordingErrors = array_intersect_key($consentErrors, $consentLabels) !== []; ?>
+                        <details class="p202-disclosure mb-3" data-p202-remember="account-consent-advanced"
+                            <?php echo $consentWordingErrors ? ' open' : ''; ?>>
+                            <summary>Advanced <span class="p202-disclosure__hint">the banner's wording</span></summary>
+                            <div class="p202-disclosure__body">
+                                <?php foreach ($consentLabels as $consentColumn => $consentLabel) {
+                                    [$consentDefault, $consentWidth] =
+                                        \Prosper202\Consent\BannerSettings::TEXT_COLUMNS[$consentColumn];
+                                    $consentInvalid = p202_account_invalid($consentErrors, $consentColumn); ?>
+                                    <div class="mb-3">
+                                        <label class="form-label" for="<?php echo $e($consentColumn); ?>">
+                                            <?php echo $e($consentLabel); ?>
+                                        </label>
+                                        <?php if ($consentColumn === 'user_consent_text') { ?>
+                                            <textarea class="form-control<?php echo $consentInvalid; ?>"
+                                                id="<?php echo $e($consentColumn); ?>"
+                                                name="<?php echo $e($consentColumn); ?>" rows="3"
+                                                maxlength="<?php echo (int) $consentWidth; ?>"
+                                                placeholder="<?php echo $e($consentDefault); ?>"
+                                            ><?php echo $e($consentValue($consentColumn)); ?></textarea>
+                                        <?php } else { ?>
+                                            <input type="text" class="form-control<?php echo $consentInvalid; ?>"
+                                                id="<?php echo $e($consentColumn); ?>"
+                                                name="<?php echo $e($consentColumn); ?>"
+                                                maxlength="<?php echo (int) $consentWidth; ?>"
+                                                placeholder="<?php echo $e($consentDefault); ?>"
+                                                value="<?php echo $e($consentValue($consentColumn)); ?>">
+                                        <?php } ?>
+                                        <?php echo p202_account_field_error($consentErrors, $consentColumn); ?>
+                                    </div>
+                                <?php } ?>
+                                <div class="form-text">
+                                    Empty fields use the wording shown in grey. Each choice is recorded with the
+                                    wording it was made under.
+                                </div>
+                            </div>
+                        </details>
+                        <button type="submit" class="btn btn-primary">Save consent settings</button>
+                    </form>
+                    <p class="mt-3 mb-0 text-body-secondary">
+                        <?php if ($consentCounts === null) { ?>
+                            The choices of the last 30 days could not be read just now.
+                        <?php } else { ?>
+                            Last 30 days: <?php echo (int) $consentCounts['granted']; ?> accepted,
+                            <?php echo (int) $consentCounts['refused']; ?> refused,
+                            <?php echo (int) $consentCounts['withdrawn']; ?> withdrawn.
+                        <?php } ?>
+                    </p>
+                </div>
+            </section>
+        <?php } ?>
 
         <?php if ($clickFilterView !== null && $clickFilterView['filter'] !== null) {
             echo p202_click_filter_card($clickFilterView['filter'], $clickFilterView['test'], $clickFilterView['errors'] + $clickFilterPost['errors'], $clickFilterPost['form'], is_string($_GET['test_ip'] ?? null) ? $_GET['test_ip'] : '');

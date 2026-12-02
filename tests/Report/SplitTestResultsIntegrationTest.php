@@ -191,6 +191,17 @@ final class SplitTestResultsIntegrationTest extends TestCase
         $click($r + ['click_bot' => 1, 'click_filtered' => 1], null, $through($i['dB']));
         $click(['user_id' => self::OTHER, 'rotator_id' => $i['rot']] + $lead(50), null, $through($i['dA']));
 
+        // Older clicks, inside the pace test's month and outside the others'
+        // hour: the tested versions' first click 20 days back, and earlier
+        // clicks the tests do not compare.
+        $daysAgo = static fn (int $d): array => ['click_time' => self::$now - 86400 * $d];
+        $click($lp + $daysAgo(20), $i['c4short'], null);
+        $click($lp + $daysAgo(25), $i['c4old'], null);
+        $click($lp + $daysAgo(25), $i['c4none'], null);
+        $click($r + $daysAgo(20), null, $through($i['dA']));
+        $click($r + $daysAgo(25), null, $through($i['dC']));
+        $click($r + $daysAgo(25), null, $through($i['dD']));
+
         self::q(ClickRollupSql::insertSelect('202_dataengine', '2c.user_id IN (' . self::USER . ', ' . self::OTHER . ')'));
     }
 
@@ -275,6 +286,29 @@ final class SplitTestResultsIntegrationTest extends TestCase
 
         $byId = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window(['control' => (string) $i['dB']]))['data'];
         self::assertSame('sti offer', $byId['analysis']['versions'][0]['name']);
+    }
+
+    /**
+     * The pace (first click, days run, visitors a day) is the tested
+     * versions' own: a version at weight 0 and a click outside the test
+     * move neither the start nor the last 7 days' count.
+     */
+    public function testThePaceCountsOnlyTheTestedVersions(): void
+    {
+        $i = self::$ids;
+        $month = ['time_from' => (string) (self::$now - 86400 * 30), 'time_to' => (string) (self::$now + 3600)];
+        $answers = [
+            // stiShort 4 and stiLong 3 in the last 7 days; stiOld, stiNone and the no-C4 click are not counted.
+            'landing page' => [$this->controller()->landingPage($i['lp'], $month)['data'], 7],
+            // Offer A 3 and the campaign 2; destination C (weight "ab") and D (weight 0) are not counted.
+            'rotator rule' => [$this->controller()->rotatorRule($i['rot'], $i['rule'], $month)['data'], 5],
+        ];
+        foreach ($answers as $what => [$data, $recent]) {
+            self::assertSame(self::$now - 86400 * 20, $data['first_click_at'], $what);
+            $plan = $data['analysis']['plan'];
+            self::assertEqualsWithDelta(20.0, $plan['days_run'], 0.1, $what);
+            self::assertEqualsWithDelta($recent / 7, $plan['visitors_per_day'], 1e-9, $what);
+        }
     }
 
     public function testAnotherAccountsRecordsAreNotFound(): void

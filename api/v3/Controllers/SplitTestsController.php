@@ -88,14 +88,20 @@ final class SplitTestsController
 
         $versions = [];
         foreach ($t['versions'] as $variant) {
-            $versions[] = ['name' => $variant['name'], 'weight' => $variant['weight']]
+            $versions[] = ['name' => $variant['name'], 'weight' => $variant['weight'], 'key' => $variant['key']]
                 + ($rows[$variant['key']] ?? self::noClicks());
         }
 
         return ['data' => [
             'test' => $t['test'] + ['metric' => $metric],
             'clicks_outside_test' => $outside,
-        ] + $this->analysis($versions, $params, $settings, $where, $binds, $types)];
+        ] + $this->analysis($versions, $params, $settings, fn (array $tested): array => $this->versions()->testedClicks(
+            $t,
+            $where,
+            $binds,
+            $types,
+            array_column($tested, 'key')
+        ))];
     }
 
     /**
@@ -119,13 +125,19 @@ final class SplitTestsController
 
         $versions = [];
         foreach ($t['versions'] as $d) {
-            $versions[] = [...array_intersect_key($d, ['id' => 1]), 'name' => $d['name'], 'weight' => $d['weight']]
+            $versions[] = [...array_intersect_key($d, ['id' => 1]), 'name' => $d['name'], 'weight' => $d['weight'], 'key' => $d['key']]
                 + ($rows[$d['key']] ?? self::noClicks());
         }
 
         return ['data' => [
             'test' => $t['test'] + ['metric' => 'conversions'],
-        ] + $this->analysis($versions, $params, $settings, $where, $binds, $types)];
+        ] + $this->analysis($versions, $params, $settings, fn (array $tested): array => $this->versions()->testedClicks(
+            $t,
+            $where,
+            $binds,
+            $types,
+            array_column($tested, 'key')
+        ))];
     }
 
     /**
@@ -191,11 +203,11 @@ final class SplitTestsController
      * @param list<array<string, mixed>> $versions
      * @param array<string, mixed> $params
      * @param array{confidence: float, mde: float} $settings
-     * @param list<string> $where
-     * @param list<int|string> $binds
+     * @param callable(list<array<string, mixed>>): array{0: string, 1: list<string>, 2: list<int|string>, 3: string} $clicksOf
+     *        the FROM, WHERE, binds and types of the clicks on the versions given, which are never none
      * @return array<string, mixed>
      */
-    private function analysis(array $versions, array $params, array $settings, array $where, array $binds, string $types): array
+    private function analysis(array $versions, array $params, array $settings, callable $clicksOf): array
     {
         $tested = array_values(array_filter($versions, static fn (array $v): bool => $v['weight'] > 0));
         $control = $params['control'] ?? '';
@@ -218,7 +230,9 @@ final class SplitTestsController
             array_unshift($tested, ...array_splice($tested, $at, 1));
         }
 
-        [$first, $end, $recent] = $this->versions()->span($where, $binds, $types, $params);
+        // The pace is the tested versions' own: clicks outside the test or on a
+        // version at weight 0 are no visitors the test still needs.
+        [$first, $end, $recent] = $this->versions()->span($tested === [] ? null : $clicksOf($tested), $params);
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days === null ? null : ($days >= 7 ? $recent / 7 : null);
 

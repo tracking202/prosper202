@@ -377,6 +377,17 @@ final class ReleaseTreeTest extends TestCase
         self::assertFalse($tree->ships('unlisted.md'));
     }
 
+    public function testTheReleaseShipsTheSkillsItsCommandsAreReadWith(): void
+    {
+        $tree = ReleaseTree::load(self::REPO . '/build/release-manifest.php');
+
+        // `p202 autopilot suggest` is read through this skill; left out, an
+        // unpacked release has the command and not the review it is for.
+        self::assertTrue($tree->ships('.claude/skills/autopilot-review-with-prosper202/SKILL.md'));
+        self::assertTrue($tree->ships('.claude/skills/onboard-prosper202/SKILL.md'));
+        self::assertFalse($tree->ships('.claude/skills/p202-verify/SKILL.md'));
+    }
+
     public function testReferencesInFindsImportsAndQualifiedNames(): void
     {
         $code = <<<'PHP'

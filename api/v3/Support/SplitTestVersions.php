@@ -27,12 +27,12 @@ use Prosper202\Setup\LandingPageSplitTest;
  * reads for it), and the SQL that reads them from 202_dataengine `de`:
  * `from`, the test's own clicks (`where`, `binds`, `types`) and the
  * narrowing to clicks that reached a version (`in`), whose figures are
- * grouped by `group`. clicks() and span() read the window and filters as
- * every such answer reads them.
+ * grouped by `group`, a version's `key` bound as `key_type`. clicks() and
+ * span() read the window and filters as every such answer reads them.
  *
  * @phpstan-type Version array{id?: int, name: string, weight: int, key: string}
  * @phpstan-type Sql array{where: list<string>, binds: list<int|string>, types: string}
- * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, from: string, where: list<string>, binds: list<int|string>, types: string, in: Sql}
+ * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, key_type: 'i'|'s', from: string, where: list<string>, binds: list<int|string>, types: string, in: Sql}
  */
 final class SplitTestVersions
 {
@@ -87,6 +87,7 @@ final class SplitTestVersions
             ],
             'versions' => $versions,
             'group' => 'LOWER(c4.c4)',
+            'key_type' => 's',
             'from' => '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
             'where' => ['de.landing_page_id = ?'],
             'binds' => [$landingPageId],
@@ -179,6 +180,7 @@ final class SplitTestVersions
             ],
             'versions' => $versions,
             'group' => 'de.rule_redirect_id',
+            'key_type' => 'i',
             'from' => '202_dataengine de',
             'where' => ['de.rotator_id = ?', 'de.rule_id = ?'],
             'binds' => [$rotatorId, $ruleId],
@@ -212,21 +214,52 @@ final class SplitTestVersions
     }
 
     /**
-     * When the test's first click in the window came, when the window ends
-     * (now, at the latest), and how many clicks came in its last 7 days.
+     * The test's clicks narrowed to the versions keyed $keys: the FROM,
+     * WHERE, binds and types span() reads.
      *
-     * @param list<string> $where
+     * @param Test $t
+     * @param list<string> $where the test's clicks, clicks()'s narrowed by the test's own `where`
      * @param list<int|string> $binds
+     * @param list<string> $keys never none
+     * @return array{0: string, 1: list<string>, 2: list<int|string>, 3: string}
+     */
+    public function testedClicks(array $t, array $where, array $binds, string $types, array $keys): array
+    {
+        if ($keys === []) {
+            throw new \LogicException('No version to narrow the clicks to');
+        }
+        $values = $t['key_type'] === 'i' ? array_map('intval', $keys) : $keys;
+
+        return [
+            $t['from'],
+            [...$where, $t['group'] . ' IN (' . implode(', ', array_fill(0, count($keys), '?')) . ')'],
+            [...$binds, ...$values],
+            $types . str_repeat($t['key_type'], count($keys)),
+        ];
+    }
+
+    /**
+     * When the clicks' first click in the window came, when the window ends
+     * (now, at the latest), and how many of them came in its last 7 days.
+     * The clicks are testedClicks()'s, the versions under test only: a
+     * click outside the test or on a version at weight 0 is no visitor the
+     * test still needs.
+     *
+     * @param array{0: string, 1: list<string>, 2: list<int|string>, 3: string}|null $clicks none when no version is tested
      * @param array<string, mixed> $params
      * @return array{0: ?int, 1: int, 2: int}
      */
-    public function span(array $where, array $binds, string $types, array $params): array
+    public function span(?array $clicks, array $params): array
     {
         [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
         $end = min(time(), $to ?? PHP_INT_MAX);
+        if ($clicks === null) {
+            return [null, $end, 0];
+        }
+        [$from, $where, $binds, $types] = $clicks;
         $stmt = $this->prepare(
-            'SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
-               FROM 202_dataengine de WHERE ' . implode(' AND ', $where)
+            "SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
+               FROM $from WHERE " . implode(' AND ', $where)
         );
         $this->bind($stmt, 'i' . $types, $end - 7 * 86400, ...$binds);
         $this->execute($stmt, 'Split test query failed');

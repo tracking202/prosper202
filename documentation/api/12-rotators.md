@@ -17,7 +17,7 @@ Manage traffic rotators with rules, criteria, and weighted redirects for split t
 | `POST` | `/rotators/{id}/rules` | Create a rule (tried after the others) |
 | `PUT` | `/rotators/{id}/rules/{ruleId}` | Update a rule |
 | `DELETE` | `/rotators/{id}/rules/{ruleId}` | Delete a rule |
-| `GET` | `/rotators/{id}/rules/{ruleId}/split-test` | How the rule's destinations compare: each one's chance of converting best, its expected loss, whether visitors split as the weights say, and how many more days the test needs (needs `reports:read`; see [Split tests › Reading the results](../features/split-tests.md#reading-the-results)). Takes the report window and filters, `confidence`, `mde` and `control` (a destination's id). A rule with one destination is a `404` that says so |
+| `GET` | `/rotators/{id}/rules/{ruleId}/split-test` | How the rule's destinations compare: each one's chance of converting best, its expected loss, whether visitors split as the weights say, and how many more days the test needs (needs `reports:read`; see [Split tests › Reading the results](../features/split-tests.md#reading-the-results)). Takes the report window and filters, `confidence`, `mde` and `control` (a destination's id). A rule with one destination is a `404` that says so. Up to 10 destinations at a weight above 0 are compared; a rule with more answers `analysis: null` with that in `problems`, and setting the others to weight 0 leaves them out |
 | `GET` | `/rotators/{id}/rules/{ruleId}/price-test` | The rule's destinations read as a price test, as `GET /landing-pages/{id}/price-test` reads a page's (needs `reports:read`; see [Split tests › Which price wins](../features/split-tests.md#which-price-wins)). A rule with one destination is a `404` that says so |
 
 ## Rotator Fields
