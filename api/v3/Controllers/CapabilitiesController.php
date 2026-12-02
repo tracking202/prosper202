@@ -214,6 +214,11 @@ class CapabilitiesController
                     // window against the one before, as fields, text and an
                     // HTML document.
                     'report_client' => true,
+                    // GET /reports/bot-clicks: each click scored for bot
+                    // likelihood, what the likely ones cost, a review request
+                    // for one ad platform and the addresses and placements
+                    // to exclude there.
+                    'report_bot_clicks' => true,
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,

@@ -144,9 +144,10 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // commands (1,425 bytes at their shortest), which arrived with the catalog
 // 4 bytes under the old budget. Raised to 34,200 when `p202 report client`
 // and `p202 skill`'s four commands arrived together, 126 bytes over; to 34,400
-// for `p202 review-plan`'s 8 commands (362 bytes); and to 34,600 when the two
-// met (34,488 bytes together).
-const briefCatalogBudget = 34600
+// for `p202 review-plan`'s 8 commands (362 bytes); to 34,600 when the two
+// met (34,488 bytes together); and to 34,700 when `p202 report bot-clicks`
+// (126 bytes) joined them at 34,614.
+const briefCatalogBudget = 34700
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
