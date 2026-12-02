@@ -38,7 +38,7 @@ const (
 
 var reportBotClicksCmd = &cobra.Command{
 	Use:   "bot-clicks",
-	Short: "Each click scored for bot likelihood: what the likely ones cost, what to exclude, and a review request for the ad platform",
+	Short: "Score clicks for bot likelihood, with exclusions and a review request",
 	Long: "Scores every click in the window (default the last 30 days, at most 200,000 clicks) from what this install\n" +
 		"recorded: Prosper202's bot check (5) and the always-filtered list (5), a data-centre or hosting network or a\n" +
 		"crawler range (4), another click from the same address within a minute (3), three or more from it in a day (3),\n" +

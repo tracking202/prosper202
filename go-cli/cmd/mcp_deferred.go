@@ -212,6 +212,27 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
 		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
 		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
+
+	// Media buyer skills (My Account › AI Skills): instructions written for the
+	// account's settings, holding none of its figures (reports/skills).
+	{Name: "skill_list", Command: []string{"skill", "list"}, Title: "Media buyer skills", Kind: mcpRead,
+		Note:  "Audit, weekly review, search terms, creative fatigue: what each does and the report tools it uses.",
+		Words: skillWords("media buyer skills", "what skills can i install", "skills for claude")},
+	{Name: "skill_show", Command: []string{"skill", "show"}, Title: "A media buyer skill's SKILL.md", Kind: mcpRead,
+		Args:  []mcpArg{skillArg()},
+		Omit:  []string{"markdown"},
+		Note:  "Written for the settings given; save skill_md as <skill>/SKILL.md, or follow it now.",
+		Words: skillWords("skill text", "ad account audit", "weekly performance review", "search terms cleanup", "creative fatigue check")},
+}
+
+func skillArg() mcpArg {
+	return mcpArg{Name: "skill", Description: "The skill's name (from skill_list), such as ad-account-audit.", Required: true,
+		Pattern: skillIDPattern, Form: "a skill name such as ad-account-audit"}
+}
+
+// skillWords adds the words every skill task is also asked in.
+func skillWords(words ...string) []string {
+	return append(words, "skill.md", "agent skills", "media buying playbook")
 }
 
 func pixelAccountArg() mcpArg {
