@@ -20,6 +20,8 @@ namespace Prosper202\AgentGuard;
 final class Policy
 {
     public const VERSION = 1;
+    /** The most changes in 24 hours a policy may allow: GuardStore reads one more than this to count them. */
+    public const MAX_CHANGES_PER_24H = 5000;
 
     /** Prosper202's own writes, as RouteTool names them. */
     public const PAUSE_TOOLS = ['ad_campaign_pause', 'ad_group_pause', 'ad_pause'];
@@ -131,6 +133,8 @@ final class Policy
                     }
                 } elseif (!((is_int($v) || is_float($v)) && is_finite((float) $v) && $v >= 0)) {
                     $e[$field] = 'A number of 0 or more; 0 turns it off.';
+                } elseif ($k === 'max_changes_per_24h' && $v > self::MAX_CHANGES_PER_24H) {
+                    $e[$field] = 'At most ' . self::MAX_CHANGES_PER_24H . '; 0 turns it off.';
                 }
             }
         }

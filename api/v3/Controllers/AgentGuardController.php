@@ -124,7 +124,9 @@ final class AgentGuardController
         $before = array_key_exists('before', $params) && $params['before'] !== '' && $params['before'] !== null
             ? QueryInt::param($params, 'before', 1, 1, PHP_INT_MAX, 'a log entry\'s id')
             : null;
-        $rows = $this->store->entries($this->userId, $limit + 1, $before);
+        $guard = $this->store->load($this->userId);
+        $keep = $guard === null ? GuardEngine::AUDIT_FIELDS : GuardEngine::auditKept($guard['policy']);
+        $rows = $this->store->entries($this->userId, $limit + 1, $before, $keep);
         $more = count($rows) > $limit;
         $rows = array_slice($rows, 0, $limit);
 
@@ -174,6 +176,27 @@ final class AgentGuardController
         if ($errors !== []) {
             throw new ValidationException('The check was not made', $errors);
         }
+        // With will_run the logged row reserves the change: the check and the
+        // row are made under the account's lock, so two callers cannot both
+        // be let through on the same count.
+        if ($willRun) {
+            $this->gate->lock($this->userId);
+        }
+        try {
+            return $this->checkLocked($tool, $args, $amounts, $willRun);
+        } finally {
+            if ($willRun) {
+                $this->gate->release($this->userId);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @param array<string, array<string, float>> $amounts
+     */
+    private function checkLocked(string $tool, array $args, array $amounts, bool $willRun): array
+    {
         $guard = $this->store->load($this->userId);
         if ($guard === null) {
             throw new NotFoundException('This account has no AI agent limits saved yet: save them first (PUT /agent-guard, or p202 guard set).');
@@ -197,7 +220,7 @@ final class AgentGuardController
             $res,
             $args,
             $runs,
-            (int) $guard['policy']['version'],
+            $guard['policy'],
             $runs ? 'checked before running elsewhere' : null
         );
 

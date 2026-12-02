@@ -6,6 +6,7 @@ namespace Api\V3\Support;
 
 use Api\V3\Auth;
 use Api\V3\ErrorCode;
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\WriteCommittedException;
@@ -41,11 +42,14 @@ final class AgentGuardGate
     private ?array $caller = null;
     /** @var array<int, array<string, mixed>|null> */
     private array $guards = [];
+    /** @var array<int, int> account id => how many holds of its lock this request has taken */
+    private array $locks = [];
 
     /**
      * @param \Closure(int, string, array<string, string|int>): array{0: ?array, 1: ?string} $budgets reads the
      *     account's daily budgets for a policy currency and the turned-on object (AgentGuardBudgets)
      * @param \Closure(): int $clock milliseconds
+     * @param int $lockWaitSeconds how long a held write waits for another held write to the same account to finish
      */
     public function __construct(
         private readonly \mysqli $db,
@@ -54,6 +58,7 @@ final class AgentGuardGate
         private readonly bool $signedInBySession,
         private readonly \Closure $budgets,
         private readonly \Closure $clock,
+        private readonly int $lockWaitSeconds = 15,
     ) {
     }
 
@@ -88,7 +93,9 @@ final class AgentGuardGate
     /**
      * Checks one write to account $accountId before it runs. Answers the id of
      * the log entry of a write let through, for notRun() when it then fails;
-     * null when the caller is not held or the write is only proposed.
+     * null when the caller is not held or the write is only proposed. A write
+     * let through (a log id answered) keeps the account's lock: the caller
+     * calls release() once the write has run or failed.
      *
      * @throws GuardRefusedException when the write may not run
      */
@@ -101,9 +108,103 @@ final class AgentGuardGate
             throw (new HttpException('An agent the AI agent limits hold cannot change them: a person changes them on Account › AI agent limits, '
                 . 'or with a key the limits do not hold.', 403))->coded(ErrorCode::FORBIDDEN);
         }
-        $guard = $this->guard($accountId);
+        if ($source !== self::STAGED) {
+            // Held until release(), after the write: no other held write to
+            // this account reads the changes and spend this one is about to move.
+            $this->lock($accountId);
+        }
+        try {
+            // Read again under the lock: a person may have just switched them off or on the kill switch.
+            unset($this->guards[$accountId]);
+            if (!$this->holds($accountId)) {
+                if ($source !== self::STAGED) {
+                    $this->release($accountId);
+                }
+
+                return null;
+            }
+            $guard = $this->guard($accountId);
+            $call = RouteTool::of($method, $path, $area, $guard['policy']);
+
+            return $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable);
+        } catch (\Throwable $e) {
+            if ($source !== self::STAGED) {
+                $this->release($accountId);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Takes account $accountId's guard lock for this request's connection,
+     * waiting a while for another held write to it to finish. One lock per
+     * account, so checks and their counted log rows run one at a time.
+     *
+     * @throws ConflictException when the lock could not be had in time
+     */
+    public function lock(int $accountId): void
+    {
+        if (($this->locks[$accountId] ?? 0) > 0) {
+            $this->locks[$accountId]++;
+            return;
+        }
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite('SELECT GET_LOCK(?, ?) AS got');
+        $conn->bind($stmt, 'si', [$this->lockName($conn, $accountId), $this->lockWaitSeconds]);
+        $got = $conn->fetchOne($stmt);
+        if ($got === null || $got['got'] === null) {
+            throw new \RuntimeException('The AI agent limits\' lock for account ' . $accountId . ' could not be taken.');
+        }
+        if ((int) $got['got'] !== 1) {
+            throw (new ConflictException('Another write that the AI agent limits hold is still running for this account, so this one was not checked or run. '
+                . 'Try it again once that one finishes.'))->coded(ErrorCode::CONFLICT);
+        }
+        $this->locks[$accountId] = 1;
+    }
+
+    /** Gives back one hold of account $accountId's guard lock; a request that holds none does nothing. */
+    public function release(int $accountId): void
+    {
+        if (($this->locks[$accountId] ?? 0) === 0) {
+            return;
+        }
+        if (--$this->locks[$accountId] > 0) {
+            return;
+        }
+        unset($this->locks[$accountId]);
+        try {
+            $conn = new Connection($this->db);
+            $stmt = $conn->prepareWrite('SELECT RELEASE_LOCK(?) AS released');
+            $conn->bind($stmt, 's', [$this->lockName($conn, $accountId)]);
+            $conn->fetchOne($stmt);
+        } catch (\Throwable $e) {
+            // The server lets the lock go when this connection closes, at the end of the request.
+            error_log('p202: spend guard: the lock for account ' . $accountId . ' could not be released: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * GET_LOCK names are server-wide and at most 64 characters: the name
+     * carries the database's SHA-1, as AndroidIntakeJob's does.
+     */
+    private function lockName(Connection $conn, int $accountId): string
+    {
+        $row = $conn->fetchOne($conn->prepareWrite('SELECT DATABASE() AS db'));
+        $db = $row['db'] ?? null;
+        if (!is_string($db) || $db === '') {
+            throw new \RuntimeException('The AI agent limits need a selected database to name their lock.');
+        }
+
+        return 'p202_guard_' . sha1($db) . '_' . $accountId;
+    }
+
+    /**
+     * @param array<string, mixed> $guard
+     * @param array{tool: string, args: array<string, mixed>} $call
+     */
+    private function decideAndRecord(int $accountId, array $guard, array $call, string $method, string $path, string $source, bool $stageable): ?int
+    {
         $policy = $guard['policy'];
-        $call = RouteTool::of($method, $path, $area, $policy);
         $nowMs = ($this->clock)();
         $res = $this->decide($accountId, $guard, $call, $nowMs);
         $store = new GuardStore(new Connection($this->db));
@@ -122,7 +223,7 @@ final class AgentGuardGate
                 $res,
                 $call['args'],
                 false,
-                (int) $policy['version'],
+                $policy,
                 $refused ? 'refused, not proposed' : 'proposed for a person to apply'
             );
             if ($refused) {
@@ -132,7 +233,7 @@ final class AgentGuardGate
             return null;
         }
         $runs = $enforce && $res['decision'] === 'allow';
-        $logId = $store->recordDecision($accountId, $nowMs, $agent, $source, $method, $path, $res, $call['args'], $runs, (int) $policy['version']);
+        $logId = $store->recordDecision($accountId, $nowMs, $agent, $source, $method, $path, $res, $call['args'], $runs, $policy);
         if (!$runs) {
             throw $this->refusal($res, $logId, $source, $stageable);
         }
@@ -175,9 +276,12 @@ final class AgentGuardGate
         $conn = new Connection($this->db);
         $rule = $policy['tools'][$call['tool']] ?? null;
         $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
-        $caps = $policy['caps']['daily_spend'] > 0 || $policy['caps']['monthly_spend'] > 0;
+        $caps = $policy['caps']['daily_spend'] > 0 || $policy['caps']['monthly_spend'] > 0 || $policy['caps']['campaign_daily_budget'] > 0;
         if ($budgets === null && $budgetsUnknown === null && RouteTool::isAdActivate($call['tool']) && $kind === 'enable' && $caps) {
             [$budgets, $budgetsUnknown] = ($this->budgets)($accountId, (string) $policy['currency'], $call['args']);
+        }
+        if ($budgets === null && $budgetsUnknown === null) {
+            $budgetsUnknown = 'The account\'s current daily budgets were not given, so what they add up to is not known.';
         }
         $read = (new GuardState($conn, new GuardStore($conn)))->read($accountId, $policy, $guard['killed'], $nowMs, $budgets, $budgetsUnknown);
         if ($bids !== null) {
@@ -242,8 +346,8 @@ final class AgentGuardGate
                     $label = $stored !== null && $stored !== '' ? $stored : 'an API key with no label';
                 }
             } else {
-                $source = ScopeRefusal::API_KEY;
-                $label = 'an API key';
+                // Without the label column the key's kind is unknown, which holds it as an AI connection would be.
+                $label = 'an API key (this install keeps no key labels)';
             }
         } catch (\Throwable $e) {
             error_log('p202: spend guard: the key\'s label could not be read: ' . $e->getMessage());

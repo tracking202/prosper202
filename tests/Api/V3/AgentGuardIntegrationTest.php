@@ -67,6 +67,8 @@ final class AgentGuardIntegrationTest extends TestCase
         foreach (['202_agent_guard', '202_agent_guard_log', '202_spend_ledger'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
         }
+        // The tests share one connection, and an allowed check keeps the account's lock until released.
+        self::q('DO RELEASE_ALL_LOCKS()');
     }
 
     private static function cleanUp(): void
@@ -76,7 +78,7 @@ final class AgentGuardIntegrationTest extends TestCase
         }
     }
 
-    private static function gate(string $key, bool $session = false, ?array $budgets = null): AgentGuardGate
+    private static function gate(string $key, bool $session = false, ?array $budgets = null, int $lockWait = 15): AgentGuardGate
     {
         return new AgentGuardGate(
             self::$db,
@@ -85,7 +87,27 @@ final class AgentGuardIntegrationTest extends TestCase
             $session,
             static fn (int $account, string $currency, array $args): array => $budgets ?? [null, 'The campaign\'s budget could not be read.'],
             static fn (): int => self::NOW_MS,
+            $lockWait,
         );
+    }
+
+    /** A second connection, as a request running at the same time has. */
+    private static function otherConnection(): \mysqli
+    {
+        return mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+    }
+
+    private static function takeLock(\mysqli $conn): string
+    {
+        $name = 'p202_guard_' . sha1((string) self::$db->query('SELECT DATABASE()')->fetch_row()[0]) . '_' . self::USER;
+
+        return (string) $conn->query('SELECT GET_LOCK(' . self::str($name) . ', 0)')->fetch_row()[0];
     }
 
     private static function api(int $user = self::USER, string $key = ''): AgentGuardController
@@ -366,6 +388,98 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertArrayHasKey('limit', self::refused(fn () => self::api()->log(['limit' => '5x'])));
         self::assertArrayHasKey('before', self::refused(fn () => self::api()->log(['before' => '0'])));
         self::assertArrayHasKey('page', self::refused(fn () => self::api()->log(['page' => '2'])));
+    }
+
+    public function testAHeldWriteHoldsTheAccountUntilItHasRun(): void
+    {
+        self::api()->put(self::settings(['mode' => 'enforce']));
+        $other = self::otherConnection();
+        try {
+            $gate = self::gate(self::AI_KEY);
+            self::assertIsInt($gate->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true));
+            self::assertSame('0', self::takeLock($other), 'a write let through holds the account while it runs');
+            $gate->release(self::USER);
+            self::assertSame('1', self::takeLock($other), 'and lets it go once it has run');
+
+            // Another request holds the account: this one is not checked, not logged and not run.
+            $logged = count(self::log());
+            $busy = $this->expectHttp(fn () => self::gate(self::AI_KEY, false, null, 0)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true));
+            self::assertSame([409, ErrorCode::CONFLICT], [$busy->getHttpStatus(), $busy->errorCode()]);
+            self::assertStringContainsString('still running for this account', $busy->getMessage());
+            $api = new AgentGuardController(self::$db, self::USER, self::gate('', true, null, 0), 'signed in as user ' . self::USER, static fn (): int => self::NOW_MS);
+            $busyCheck = $this->expectHttp(fn () => $api->check(['tool' => 'ad_campaign_pause', 'args' => ['object_id' => 'cmp_1'], 'will_run' => true]));
+            self::assertSame(409, $busyCheck->getHttpStatus(), 'a check that reserves a change waits its turn too');
+            self::assertSame($logged, count(self::log()));
+            self::assertSame('pause', $api->check(['tool' => 'ad_campaign_pause', 'args' => ['object_id' => 'cmp_1']])['data']['kind'], 'a check that reserves nothing does not');
+            $other->query('DO RELEASE_ALL_LOCKS()');
+
+            // A write the limits refuse lets the account go at once.
+            self::guardRefusal(fn () => self::gate(self::AI_KEY)->check(self::USER, 'DELETE', '/ppc-networks/5', 'ppc-networks', AgentGuardGate::DIRECT, true));
+            self::assertSame('1', self::takeLock($other));
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testTheLogKeepsOnlyTheFieldsThePolicyAudits(): void
+    {
+        self::api()->put(self::settings(['mode' => 'enforce', 'audit' => ['ts', 'tool', 'decision', 'executed']]));
+        $logId = self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_1/pause', 'ad-connections', AgentGuardGate::DIRECT, true);
+        $entry = self::log()[0];
+        self::assertSame(['id', 'ts', 'source', 'method', 'path', 'tool', 'decision', 'executed', 'note'], array_keys($entry));
+        self::assertSame([$logId, 'ad_campaign_pause', 'allow', true], [$entry['id'], $entry['tool'], $entry['decision'], $entry['executed']]);
+        $row = self::$db->query('SELECT agent, args, reasons, campaign FROM 202_agent_guard_log WHERE log_id = ' . (int) $logId)->fetch_assoc();
+        self::assertSame(['', '{}', '[]'], [$row['agent'], $row['args'], $row['reasons']], 'what the policy does not audit is not kept');
+        self::assertSame('cmp_1', $row['campaign'], 'the campaign is kept for the cooldown, and shown only when audited');
+    }
+
+    public function testTurningOnIsHeldToTheCapPerCampaign(): void
+    {
+        self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 150],
+            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24]]));
+        $path = '/ad-connections/4/campaigns/cmp_1/activate';
+        $over = self::guardRefusal(fn () => self::gate(self::AI_KEY, false, [['budgets' => [], 'paused_budgets' => ['cmp_1' => 200]], null])
+            ->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true));
+        self::assertSame(['deny', 'campaign_cap'], [$over->getDetails()['decision'], $over->getDetails()['reasons'][0]['code']]);
+        self::assertIsInt(self::gate(self::AI_KEY, false, [['budgets' => [], 'paused_budgets' => ['cmp_1' => 150]], null])
+            ->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true));
+        $unread = self::guardRefusal(fn () => self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_2/activate', 'ad-connections', AgentGuardGate::DIRECT, true));
+        self::assertSame(['ask', 'state_unknown'], [$unread->getDetails()['decision'], $unread->getDetails()['reasons'][0]['code']], 'a budget not read is not known');
+    }
+
+    public function testACheckWithoutTheAccountsBudgetsDoesNotAddThemUpAsNone(): void
+    {
+        $enable = ['kind' => 'enable', 'action' => 'check', 'campaign_arg' => 'campaign_id'];
+        self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
+            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'tools' => Policy::starting('USD')['tools'] + ['meta.enable_campaign' => $enable]]));
+        // No connection syncs spend here, so every allow under a cap asks; the budgets are the second unknown.
+        $call = ['tool' => 'meta.enable_campaign', 'args' => ['campaign_id' => '9']];
+        $texts = static fn (array $data): string => implode(' ', array_column($data['reasons'], 'text'));
+        $unknown = self::api()->check($call)['data'];
+        self::assertSame(['ask', ['state_unknown', 'state_unknown']], [$unknown['decision'], array_column($unknown['reasons'], 'code')]);
+        self::assertStringContainsString('daily budgets were not given', $texts($unknown));
+        $given = self::api()->check($call + ['budgets' => ['1' => 100], 'paused_budgets' => ['9' => 50]])['data'];
+        self::assertSame(['state_unknown'], array_column($given['reasons'], 'code'));
+        self::assertStringNotContainsString('daily budgets', $texts($given));
+        self::assertSame('daily_cap', self::api()->check($call + ['budgets' => ['1' => 480], 'paused_budgets' => ['9' => 50]])['data']['reasons'][0]['code']);
+    }
+
+    public function testTheCooldownSeesAChangeBehindMoreChangesThanAnyLimit(): void
+    {
+        $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        self::api()->put(self::settings(['mode' => 'enforce', 'steps' => ['max_budget_change_pct' => 50, 'max_bid_change_pct' => 50, 'max_changes_per_24h' => 0, 'cooldown_hours' => 48],
+            'caps' => ['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 0], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'tools' => Policy::starting('USD')['tools'] + ['x.set_budget' => $budgetTool]]));
+        $values = ['(' . self::USER . ', ' . (self::NOW_MS - 30 * 3600000) . ", 'check', 'x.set_budget', 'budget', 'A', 'allow', 1, 'enforce', '[]', '{}')"];
+        for ($i = 0; $i < Policy::MAX_CHANGES_PER_24H + 10; $i++) {
+            $values[] = '(' . self::USER . ', ' . (self::NOW_MS - 3600000 - $i) . ", 'check', 'x.set_budget', 'budget', 'b$i', 'allow', 1, 'enforce', '[]', '{}')";
+        }
+        self::q('INSERT INTO 202_agent_guard_log (user_id, created_ms, source, tool, kind, campaign, decision, executed, mode, reasons, args) VALUES ' . implode(',', $values));
+        $call = ['tool' => 'x.set_budget', 'args' => ['campaign_id' => 'A', 'amount' => 11], 'budgets' => ['A' => 10]];
+        self::assertSame('cooldown', self::api()->check($call)['data']['reasons'][0]['code']);
+        self::assertSame('allow', self::api()->check(['args' => ['campaign_id' => 'a', 'amount' => 11], 'budgets' => ['a' => 10]] + $call)['data']['decision'], 'campaign ids differ by case');
+        self::assertGreaterThan(Policy::MAX_CHANGES_PER_24H, self::api()->get()['data']['status']['changes_24h'], 'more than any limit is read');
     }
 
     private function expectHttp(callable $call): HttpException

@@ -100,13 +100,22 @@ final class GuardStore
      * Records one decision and answers its id. Older entries than KEEP_DAYS
      * are removed a batch at a time as new ones are written.
      *
+     * A field the policy's audit list leaves out is not stored, except the
+     * ones the limits count changes by (time, tool, kind, campaign, decision,
+     * whether it ran, mode, policy version); entries() leaves those out of
+     * what it answers.
+     *
      * @param array<string, mixed> $res GuardEngine::evaluate()'s answer
      * @param array<string, mixed> $args the arguments the tool was checked with, secrets already left out
+     * @param array<string, mixed> $policy the normalized policy the decision was made under
      */
-    public function recordDecision(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $res, array $args, bool $executed, int $policyVersion, ?string $note = null): int
+    public function recordDecision(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $res, array $args, bool $executed, array $policy, ?string $note = null): int
     {
-        $reasons = json_encode(array_map(static fn (array $r): array => ['code' => $r['code'], 'text' => $r['text']], $res['reasons']), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $argsJson = json_encode($args === [] ? new \stdClass() : $args, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $keep = GuardEngine::auditKept($policy);
+        $kept = static fn (string $field): bool => in_array($field, $keep, true);
+        $reasonList = $kept('reasons') ? array_map(static fn (array $r): array => ['code' => $r['code'], 'text' => $r['text']], $res['reasons']) : [];
+        $reasons = json_encode($reasonList, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $argsJson = json_encode($args === [] || !$kept('args') ? new \stdClass() : $args, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
         if (!is_string($reasons) || !is_string($argsJson)) {
             throw new \RuntimeException('A spend guard decision could not be written as JSON: ' . json_last_error_msg());
         }
@@ -120,22 +129,22 @@ final class GuardStore
         $this->conn->bind($stmt, 'iisssssssdddsisssis', [
             $userId,
             $nowMs,
-            mb_substr($agent, 0, 64),
+            $kept('agent') ? mb_substr($agent, 0, 64) : '',
             $source,
             $method,
             mb_substr($path, 0, 255),
             mb_substr((string) $res['tool'], 0, 64),
             (string) $res['kind'],
             $campaign === null ? null : mb_substr((string) $campaign, 0, 128),
-            self::finiteOrNull($res['from'] ?? null),
-            self::finiteOrNull($res['to'] ?? null),
-            self::finiteOrNull($res['change_pct'] ?? null),
+            $kept('from') ? self::finiteOrNull($res['from'] ?? null) : null,
+            $kept('to') ? self::finiteOrNull($res['to'] ?? null) : null,
+            $kept('change_pct') ? self::finiteOrNull($res['change_pct'] ?? null) : null,
             (string) $res['decision'],
             $executed ? 1 : 0,
             (string) $res['mode'],
             $reasons,
             $argsJson,
-            $policyVersion,
+            (int) $policy['version'],
             $note === null ? null : mb_substr($note, 0, 255),
         ]);
         $id = $this->conn->executeInsert($stmt);
@@ -153,36 +162,55 @@ final class GuardStore
     }
 
     /**
-     * The changes to what spends that guarded keys made since $sinceMs, as
-     * the engine reads them.
+     * The changes to what spends that guarded keys made, as the engine reads
+     * them: the newest of the last 24 hours, one more than any policy may
+     * allow so the count still trips, and each campaign's latest change in
+     * $windowMs for its cooldown, however many changes came after it.
      *
-     * @return list<array{ts: int, campaign: string|null, tool: string}>
+     * @return list<array{ts: int, campaign?: string, tool: string}>
      */
-    public function changesSince(int $userId, int $sinceMs): array
+    public function changesSince(int $userId, int $nowMs, int $windowMs): array
     {
         $kinds = implode(',', array_fill(0, count(self::COUNTED_KINDS), '?'));
+        $types = 'ii' . str_repeat('s', count(self::COUNTED_KINDS));
         $stmt = $this->conn->prepareWrite('SELECT created_ms, campaign, tool FROM ' . TableRegistry::AGENT_GUARD_LOG
-            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND kind IN (' . $kinds . ') ORDER BY created_ms LIMIT 5000');
-        $this->conn->bind($stmt, 'ii' . str_repeat('s', count(self::COUNTED_KINDS)), [$userId, $sinceMs, ...self::COUNTED_KINDS]);
+            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND kind IN (' . $kinds . ') ORDER BY created_ms DESC, log_id DESC LIMIT ?');
+        $this->conn->bind($stmt, $types . 'i', [$userId, $nowMs - 86400000, ...self::COUNTED_KINDS, Policy::MAX_CHANGES_PER_24H + 1]);
         $out = [];
+        $seen = [];
         foreach ($this->conn->fetchAll($stmt) as $r) {
             $change = ['ts' => (int) $r['created_ms'], 'tool' => (string) $r['tool']];
             if ($r['campaign'] !== null) {
                 $change['campaign'] = (string) $r['campaign'];
+                $seen[$change['campaign']] = true;
             }
             $out[] = $change;
+        }
+        // A campaign with a row above has its latest there: those rows are the newest.
+        $stmt = $this->conn->prepareWrite('SELECT MAX(campaign COLLATE utf8mb4_bin) AS campaign, MAX(created_ms) AS created_ms FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND kind IN (' . $kinds . ') AND campaign IS NOT NULL'
+            . ' GROUP BY campaign COLLATE utf8mb4_bin');
+        $this->conn->bind($stmt, $types, [$userId, $nowMs - max($windowMs, 86400000), ...self::COUNTED_KINDS]);
+        foreach ($this->conn->fetchAll($stmt) as $r) {
+            $campaign = (string) $r['campaign'];
+            if (!isset($seen[$campaign])) {
+                $out[] = ['ts' => (int) $r['created_ms'], 'tool' => '', 'campaign' => $campaign];
+            }
         }
 
         return $out;
     }
 
     /**
-     * The newest decisions, before $beforeId when given.
+     * The newest decisions, before $beforeId when given, with only the
+     * fields $keep names of the policy's audit fields.
      *
+     * @param list<string> $keep GuardEngine::auditKept() of the policy now saved
      * @return list<array<string, mixed>>
      */
-    public function entries(int $userId, int $limit, ?int $beforeId): array
+    public function entries(int $userId, int $limit, ?int $beforeId, array $keep): array
     {
+        $drop = array_flip(array_diff(GuardEngine::AUDIT_FIELDS, $keep));
         $sql = 'SELECT log_id, created_ms, agent, source, method, path, tool, kind, campaign, from_value, to_value, change_pct, decision, executed, mode, reasons, args, policy_version, note FROM '
             . TableRegistry::AGENT_GUARD_LOG . ' WHERE user_id = ?' . ($beforeId !== null ? ' AND log_id < ?' : '') . ' ORDER BY log_id DESC LIMIT ?';
         $stmt = $this->conn->prepareWrite($sql);
@@ -200,7 +228,7 @@ final class GuardStore
                 $args = null;
             }
             $ms = (int) $r['created_ms'];
-            $out[] = [
+            $out[] = array_diff_key([
                 'id' => (int) $r['log_id'],
                 'ts' => gmdate('Y-m-d\TH:i:s', intdiv($ms, 1000)) . '.' . sprintf('%03d', $ms % 1000) . 'Z',
                 'agent' => (string) $r['agent'],
@@ -220,7 +248,7 @@ final class GuardStore
                 'args' => $args,
                 'policy_version' => (int) $r['policy_version'],
                 'note' => $r['note'] === null ? null : (string) $r['note'],
-            ];
+            ], $drop);
         }
 
         return $out;

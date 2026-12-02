@@ -105,7 +105,7 @@ final class GuardState
             'spend_today' => $spendToday,
             'spend_month' => $spendMonth,
             'killed' => $killed,
-            'changes' => $this->store->changesSince($userId, $nowMs - $window),
+            'changes' => $this->store->changesSince($userId, $nowMs, $window),
             'hours' => $hours,
         ];
         if ($budgets !== null) {
@@ -143,7 +143,7 @@ final class GuardState
             $matters = match ($what) {
                 'spend', 'spend_currency' => $kill || ($grows || $kind === 'bid') && ($caps || $spike),
                 'value_currency' => $k['roas_floor'] > 0,
-                'budgets' => $grows && $caps,
+                'budgets' => $grows && ($caps || ($kind === 'enable' && $c['campaign_daily_budget'] > 0)),
                 default => true,
             };
             if ($matters) {

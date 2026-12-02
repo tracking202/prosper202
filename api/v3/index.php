@@ -2074,6 +2074,10 @@ try {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
                         }
                         throw $e;
+                    } finally {
+                        if ($guardLog !== null) {
+                            $agentGuard->release($proposerId);
+                        }
                     }
                 }
             );
@@ -2301,6 +2305,10 @@ try {
                     $agentGuard->notRun($userId, $guardLog, $e);
                 }
                 throw $e;
+            } finally {
+                if ($guardLog !== null) {
+                    $agentGuard->release($userId);
+                }
             }
         }
     }

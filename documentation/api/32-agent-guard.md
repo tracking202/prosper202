@@ -50,6 +50,10 @@ place when the policy lists it.
 - A decision that rests on something the account cannot read (spend in another
   currency, a campaign's budget the platform did not answer) asks instead of
   allowing.
+- A held key's writes to one account are checked and run one at a time: the
+  decision, its log entry and the write happen before the next is checked. A
+  write that waits more than 15 seconds for another is refused with 409
+  `conflict`, not checked and not run; send it again.
 
 Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 (each a `code` and a `text`) and `log_id`.
@@ -82,8 +86,8 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 - `caps`: today's spend against the daily budgets, the month's spend as the
   budgets would end it, and one campaign's daily budget, in `currency`. 0
   turns a cap off.
-- `steps`: how far one change may move a budget or bid, how many changes a day,
-  and the hours between two changes to one campaign.
+- `steps`: how far one change may move a budget or bid, how many changes a day
+  (at most 5000), and the hours between two changes to one campaign.
 - `approval`: a budget raise over `budget_increase_over`, and with `new_spend`
   turning anything on, asks a person first.
 - `kill_switch`: over the last `hours`, once `min_spend` is spent, a cost per
@@ -118,14 +122,20 @@ POST /api/v3/agent-guard/check
 ```
 
 Pass the amounts read from the platform (`budgets`, `bids`, `paused_budgets`,
-by campaign id) so the caps and steps are checked against them. `may_run` is
-true when the limits are off or allow the call in enforce mode. With
-`will_run`, an allowed call is logged as run and counts toward the change
-limit and the cooldown.
+by campaign id) so the caps and steps are checked against them. Under a daily,
+monthly or per-campaign cap, `budgets` lists every running campaign's daily
+budget and `paused_budgets` the paused ones', since the caps add them all up;
+a call that raises or turns on spend without them asks, since what they add up
+to is not known. `may_run` is true when the limits are off or allow the call in
+enforce mode. With `will_run`, an allowed call is logged as run and counts
+toward the change limit and the cooldown; such checks to one account are made
+one at a time, so two cannot both be let through on the same count (409
+`conflict` after 15 seconds' wait).
 
 ## The log
 
 `GET /agent-guard/log` lists each write a held key sent and each check, with
 the decision, its reasons, whether it ran, the arguments and the policy
-version. Entries are kept 90 days. `meta.before` names the id to pass as
+version, keeping only the fields the policy's `audit` lists (all of them when
+it is empty). Entries are kept 90 days. `meta.before` names the id to pass as
 `before` for the next page.

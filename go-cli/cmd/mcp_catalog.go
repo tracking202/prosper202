@@ -580,6 +580,7 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		keep[f] = true
 	}
 	var err error
+	jsonSeen := map[string]bool{}
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if err != nil || !keepFlag(f) || (mcpOmittedFlags[f.Name] && !keep[f.Name]) || omit[f.Name] || mcpIsAlias(f) || hostedOmit[f.Name] {
 			return
@@ -591,6 +592,7 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		}
 		var schema *mcpProperty
 		if js, isJSON := s.JSON[f.Name]; isJSON {
+			jsonSeen[f.Name] = true
 			if kind != "string" || (js.Type != "array" && js.Type != "object") {
 				err = fmt.Errorf("tool %s: --%s is a JSON argument, which a string flag takes as an array or an object", s.Name, f.Name)
 				return
@@ -616,7 +618,11 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		}
 	}
 	for name := range s.JSON {
-		if c.LocalFlags().Lookup(name) == nil || omit[name] {
+		// Keyed by the flag's own (kebab-case) name: an alias spelling finds the flag but never its schema.
+		if fl := c.LocalFlags().Lookup(name); fl != nil && fl.Name != name {
+			return nil, nil, fmt.Errorf("tool %s: JSON names --%s, which the flag's own name spells --%s", s.Name, name, fl.Name)
+		}
+		if c.LocalFlags().Lookup(name) == nil || omit[name] || (err == nil && !jsonSeen[name]) {
 			return nil, nil, fmt.Errorf("tool %s: JSON flag --%s is not one the tool takes", s.Name, name)
 		}
 	}

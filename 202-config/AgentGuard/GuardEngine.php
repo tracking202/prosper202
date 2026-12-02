@@ -200,6 +200,11 @@ final class GuardEngine
             if ($kind === 'create' && $okTo && $to > 0 && self::gt0($C['campaign_daily_budget'] ?? null) && $to > self::num($C['campaign_daily_budget'])) {
                 $deny[] = ['code' => 'campaign_cap', 'text' => 'A daily budget of ' . self::js(self::r1($to)) . ' is over the ' . self::js($C['campaign_daily_budget']) . ' cap per campaign.'];
             }
+            $pausedList = is_array($state['paused_budgets'] ?? null) ? $state['paused_budgets'] : [];
+            $pausedAt = $kind === 'enable' && array_key_exists($key, $pausedList) ? self::numOr0($pausedList[$key]) : 0.0;
+            if ($pausedAt > 0 && self::gt0($C['campaign_daily_budget'] ?? null) && $pausedAt > self::num($C['campaign_daily_budget'])) {
+                $deny[] = ['code' => 'campaign_cap', 'text' => 'A daily budget of ' . self::js(self::r1($pausedAt)) . ' is over the ' . self::js($C['campaign_daily_budget']) . ' cap per campaign.'];
+            }
         }
         if ($up) {
             $budgets = is_array($state['budgets'] ?? null) ? $state['budgets'] : [];
@@ -279,6 +284,18 @@ final class GuardEngine
      * @param array<string, mixed> $res
      * @return array<string, mixed>
      */
+    /**
+     * The log fields the policy keeps: its audit list, or every field when
+     * the list is empty or absent.
+     *
+     * @param array<string, mixed> $policy
+     * @return list<string>
+     */
+    public static function auditKept(array $policy): array
+    {
+        return is_array($policy['audit'] ?? null) && $policy['audit'] !== [] ? array_values($policy['audit']) : self::AUDIT_FIELDS;
+    }
+
     public static function logEntry(array $policy, array $call, array $res, bool $executed, string $agent, int|float|string $now): array
     {
         $ms = self::toMs($now);
@@ -299,7 +316,7 @@ final class GuardEngine
             'args' => is_array($call['args'] ?? null) ? $call['args'] : [],
             'policy_version' => self::truthy($policy['version'] ?? null) ? $policy['version'] : 1,
         ];
-        $keep = is_array($policy['audit'] ?? null) && $policy['audit'] !== [] ? $policy['audit'] : self::AUDIT_FIELDS;
+        $keep = self::auditKept($policy);
         $e = [];
         foreach (self::AUDIT_FIELDS as $f) {
             if (in_array($f, $keep, true)) {

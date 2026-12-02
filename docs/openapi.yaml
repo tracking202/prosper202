@@ -10098,9 +10098,13 @@ paths:
         named as the policy's `tools` list names it. Pass the amounts read
         from the platform (`budgets`, `bids`, `paused_budgets`, by campaign
         id, in the policy's currency) so caps and steps are checked against
-        them. Every check is logged; with `will_run`, an allowed call is
-        logged as run and counts toward the change limit and cooldown. A
-        read: a key that may read the limits may ask, a held key included.
+        them; under a daily, monthly or per-campaign cap, `budgets` and
+        `paused_budgets` list every running and paused campaign, and a call
+        that raises or turns on spend without them asks. Every check is
+        logged; with `will_run`, an allowed call is logged as run and counts
+        toward the change limit and cooldown, and such checks to one account
+        are made one at a time (409 after waiting 15 seconds for another).
+        A read: a key that may read the limits may ask, a held key included.
         Prosper202 makes no call to the platform itself.
       operationId: checkAgentGuard
       requestBody:
@@ -10121,6 +10125,12 @@ paths:
                     $ref: "#/components/schemas/AgentGuardCheck"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: Another check with `will_run` for this account did not finish within 15 seconds; nothing was checked or logged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
 

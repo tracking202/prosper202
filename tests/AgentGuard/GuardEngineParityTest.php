@@ -96,6 +96,8 @@ final class GuardEngineParityTest extends TestCase
             $c($p, 'enable', ['campaign_id' => 'c1'], ['killed' => true]),
             $c($p, 'enable', ['campaign_id' => 'c3'], ['paused_budgets' => ['c3' => 400]]),
             $c(self::policy(['approval' => ['new_spend' => false]]), 'enable', ['campaign_id' => 'c3'], ['paused_budgets' => ['c3' => 40]]),
+            $c(self::policy(['approval' => ['new_spend' => false], 'caps' => ['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 150]]), 'enable', ['campaign_id' => 'c3'], ['paused_budgets' => ['c3' => 151]]),
+            $c(self::policy(['approval' => ['new_spend' => false], 'caps' => ['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 150]]), 'enable', ['campaign_id' => 'c3'], ['paused_budgets' => ['c3' => 150]]),
             $c($p, 'create', ['daily_budget' => 200]),
             $c($p, 'create', ['daily_budget' => 'x']),
             $c($p, 'create', []),

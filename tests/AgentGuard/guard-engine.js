@@ -77,6 +77,8 @@ function evaluate(policy, call, state) {
     if (A.new_spend !== false) ask.push({ code: 'new_spend', text: (kind === 'create' ? 'Creating' : 'Turning on') + ' something that spends needs a person’s yes.' });
     if (kind === 'create' && t.value_arg && !okTo) ask.push({ code: 'bad_value', text: 'No daily budget found in ' + t.value_arg + '.' });
     if (kind === 'create' && okTo && to > 0 && C.campaign_daily_budget > 0 && to > C.campaign_daily_budget) deny.push({ code: 'campaign_cap', text: 'A daily budget of ' + r1(to) + ' is over the ' + C.campaign_daily_budget + ' cap per campaign.' });
+    const pausedAt = kind === 'enable' && key in (state.paused_budgets || {}) ? num(state.paused_budgets[key]) || 0 : 0;
+    if (pausedAt > 0 && C.campaign_daily_budget > 0 && pausedAt > C.campaign_daily_budget) deny.push({ code: 'campaign_cap', text: 'A daily budget of ' + r1(pausedAt) + ' is over the ' + C.campaign_daily_budget + ' cap per campaign.' });
   }
   if (up) {
     const budgets = state.budgets || {};

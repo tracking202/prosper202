@@ -182,9 +182,10 @@ var agentGuardCheckCmd = &cobra.Command{
 	Short: "Ask the AI agent limits before changing a budget or bid elsewhere",
 	Long: "Checks one call against the limits and the account's spend now, and logs the decision. Name the tool as\n" +
 		"the policy lists it and give its arguments; for a budget or bid change, give the current budgets or bids\n" +
-		"read from the platform, by campaign id, so the size of the step can be checked. With --will-run, a call the\n" +
-		"limits allow is logged as made and counts toward the change limits. may_run in the answer says whether to\n" +
-		"go ahead.",
+		"read from the platform, by campaign id, so the size of the step can be checked. Under a daily, monthly or\n" +
+		"per-campaign cap, give every running campaign's budget (--budgets) and every paused one's (--paused-budgets):\n" +
+		"without them a call that raises or turns on spend asks. With --will-run, a call the limits allow is logged as\n" +
+		"made and counts toward the change limits. may_run in the answer says whether to go ahead.",
 	Example: "  p202 agent-guard check --tool google_ads.set_budget --args '{\"campaign_id\":\"123\",\"amount_micros\":60000000}' --budgets '{\"123\":50}' --will-run",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {

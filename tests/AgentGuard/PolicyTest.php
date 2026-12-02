@@ -33,6 +33,9 @@ final class PolicyTest extends TestCase
         self::assertArrayHasKey('policy.steps.cooldown_hours', Policy::errors(['steps' => ['cooldown_hours' => '24']] + $p));
         self::assertArrayHasKey('policy.approval.new_spend', Policy::errors(['approval' => ['new_spend' => 1]] + $p));
         self::assertArrayHasKey('policy.caps.daily_spend', Policy::errors(['caps' => ['daily_spend' => -1]] + $p));
+        $steps = ['max_changes_per_24h' => Policy::MAX_CHANGES_PER_24H + 1] + $p['steps'];
+        self::assertArrayHasKey('policy.steps.max_changes_per_24h', Policy::errors(['steps' => $steps] + $p), 'more changes than are read to count them');
+        self::assertSame([], Policy::errors(['steps' => ['max_changes_per_24h' => Policy::MAX_CHANGES_PER_24H] + $steps] + $p));
         self::assertArrayHasKey('policy.audit.0', Policy::errors(['audit' => ['password']] + $p));
         self::assertArrayHasKey('policy.tools.x.label', Policy::errors(['tools' => ['x' => ['kind' => 'other', 'action' => 'allow', 'label' => 'y']]] + $p));
         self::assertArrayHasKey('policy.tools.x.scale', Policy::errors(['tools' => ['x' => ['kind' => 'budget', 'action' => 'allow', 'scale' => 0]]] + $p));
