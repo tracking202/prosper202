@@ -13,7 +13,8 @@ use PHPUnit\Framework\TestCase;
  * a visitor who has not refused, for an account paired with the Landing Page
  * Optimizer; and for a refusal (p202_consent other than 1, or Global Privacy
  * Control) or an account that mints no token, never set and an earlier one
- * expired, so the loader cannot send a previous click's context.
+ * expired, so the loader cannot send a previous click's context. rtr.php's
+ * t202ctx on the landing page URL follows the same rule.
  *
  * @group integration
  */
@@ -23,11 +24,17 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
 
     private const PAIRED = 4601;
     private const UNPAIRED = 4602;
+    private const PRIVATE = 4603;
     private const CAMPAIGN = 4611;
     private const UNPAIRED_CAMPAIGN = 4612;
     private const SIMPLE_LP = 4621;
     private const ADVANCED_LP = 4622;
     private const UNPAIRED_LP = 4623;
+    private const ROTATOR = 4631;
+    private const ROTATOR_TRACKER = 4641;
+    private const PRIVATE_LP = 4624;
+    private const PRIVATE_ROTATOR = 4632;
+    private const PRIVATE_TRACKER = 4642;
     private const PUBLIC = 100000;
     private const KEY_HEX = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
     private const SET = '~createCookie\("tracking202ctx","([^"]+)",0\);~';
@@ -99,10 +106,12 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_landing_pages' => 'landing_page_id', '202_aff_campaigns' => 'aff_campaign_id'] as $table => $id) {
+        $tables = ['202_landing_pages' => 'landing_page_id', '202_aff_campaigns' => 'aff_campaign_id',
+            '202_rotators' => 'id', '202_trackers' => 'tracker_id'];
+        foreach ($tables as $table => $id) {
             self::q("DELETE FROM $table WHERE $id BETWEEN 4600 AND 4699");
         }
-        $users = self::PAIRED . ', ' . self::UNPAIRED;
+        $users = self::PAIRED . ', ' . self::UNPAIRED . ', ' . self::PRIVATE;
         self::q("DELETE FROM 202_clicks WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users WHERE user_id IN ($users)");
@@ -116,8 +125,12 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
             // Nobody held back by the privacy setting (a new account's 'eu' would hold back 127.0.0.1).
             self::row('202_users_pref', ['user_id' => $user, 'user_pref_privacy' => 'disabled']);
         }
+        // Paired too, and held back by its privacy setting ('all') for every visitor.
+        self::user(self::PRIVATE);
+        self::row('202_users_pref', ['user_id' => self::PRIVATE, 'user_pref_privacy' => 'all']);
         self::q("UPDATE 202_users_pref SET lpo_status = 'active', lpo_bridge_config = "
-            . self::str((string) json_encode(['ctx_key' => self::KEY_HEX])) . ' WHERE user_id = ' . self::PAIRED);
+            . self::str((string) json_encode(['ctx_key' => self::KEY_HEX]))
+            . ' WHERE user_id IN (' . self::PAIRED . ', ' . self::PRIVATE . ')');
         foreach ([[self::CAMPAIGN, self::PAIRED], [self::UNPAIRED_CAMPAIGN, self::UNPAIRED]] as [$id, $user]) {
             self::row('202_aff_campaigns', [
                 'aff_campaign_id' => $id, 'aff_campaign_id_public' => $id + self::PUBLIC,
@@ -135,6 +148,21 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
         $page(self::SIMPLE_LP, self::PAIRED, self::CAMPAIGN, 0);
         $page(self::ADVANCED_LP, self::PAIRED, 0, 1);
         $page(self::UNPAIRED_LP, self::UNPAIRED, self::UNPAIRED_CAMPAIGN, 0);
+        $page(self::PRIVATE_LP, self::PRIVATE, 0, 0);
+        // A redirector whose default is the account's own landing page: rtr.php mints t202ctx there.
+        $rotator = static function (int $rotator, int $tracker, int $user, int $page): void {
+            self::row('202_rotators', [
+                'id' => $rotator, 'public_id' => $rotator + self::PUBLIC, 'user_id' => $user,
+                'name' => "rotator $rotator", 'default_url' => null, 'default_campaign' => null, 'default_lp' => $page,
+            ]);
+            self::row('202_trackers', [
+                'tracker_id' => $tracker, 'user_id' => $user, 'tracker_id_public' => $tracker + self::PUBLIC,
+                'aff_campaign_id' => 0, 'text_ad_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0,
+                'rotator_id' => $rotator, 'click_cloaking' => 0, 'tracker_time' => time(),
+            ]);
+        };
+        $rotator(self::ROTATOR, self::ROTATOR_TRACKER, self::PAIRED, self::SIMPLE_LP);
+        $rotator(self::PRIVATE_ROTATOR, self::PRIVATE_TRACKER, self::PRIVATE, self::PRIVATE_LP);
     }
 
     /**
@@ -149,6 +177,25 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
         $body = (string) curl_exec($ch);
 
         return [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $body];
+    }
+
+    /**
+     * rtr.php's Location header.
+     *
+     * @param list<string> $headers
+     * @return array{int, string} status, Location
+     */
+    private static function redirect(string $query, array $headers = [], int $tracker = self::ROTATOR_TRACKER): array
+    {
+        $ch = curl_init(self::$base . '/tracking202/redirect/rtr.php?t202id=' . ($tracker + self::PUBLIC) . $query);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
+        $out = (string) curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $head = substr($out, 0, (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE));
+
+        return [$status, preg_match('~^Location: *(\S+)~mi', $head, $m) === 1 ? $m[1] : ''];
     }
 
     /** @return iterable<string, array{string, int}> */
@@ -209,5 +256,44 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
         self::assertStringContainsString('createCookie("tracking202subid"', $body, 'the click was recorded');
         self::assertDoesNotMatchRegularExpression(self::SET, $body);
         self::assertStringContainsString(self::EXPIRE, $body);
+    }
+
+    public function testARotatorSendsAVisitorWhoHasNotRefusedTheClicksContext(): void
+    {
+        [$status, $location] = self::redirect('&c1=consented');
+
+        self::assertSame(302, $status, $this->serverLog());
+        self::assertStringStartsWith('https://shop.example/' . self::SIMPLE_LP, $location, 'the default landing page');
+        self::assertMatchesRegularExpression('~[?&]t202ctx=[^&#]+~', $location, 'the positive control: a paired account mints it');
+    }
+
+    /** @return iterable<string, array{string, list<string>}> */
+    public static function rotatorRefusals(): iterable
+    {
+        yield 'p202_consent=0' => ['&p202_consent=0', []];
+        yield 'Global Privacy Control' => ['', ['Sec-GPC: 1']];
+        yield 'Global Privacy Control over p202_consent=1' => ['&p202_consent=1', ['Sec-GPC: 1']];
+    }
+
+    /**
+     * @dataProvider rotatorRefusals
+     * @param list<string> $headers
+     */
+    public function testARotatorSendsARefusalNoContext(string $query, array $headers): void
+    {
+        [$status, $location] = self::redirect('&c1=refused' . $query, $headers);
+
+        self::assertSame(302, $status, $this->serverLog());
+        self::assertStringStartsWith('https://shop.example/' . self::SIMPLE_LP, $location, 'the default landing page');
+        self::assertStringNotContainsString('t202ctx', $location);
+    }
+
+    public function testARotatorSendsNoContextForAVisitorThePrivacySettingHoldsBack(): void
+    {
+        [$status, $location] = self::redirect('&p202_consent=1', [], self::PRIVATE_TRACKER);
+
+        self::assertSame(302, $status, $this->serverLog());
+        self::assertStringStartsWith('https://shop.example/' . self::PRIVATE_LP, $location, 'the default landing page');
+        self::assertStringNotContainsString('t202ctx', $location);
     }
 }

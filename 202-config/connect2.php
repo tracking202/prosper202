@@ -431,6 +431,8 @@ function p202ClickOwner(int $clickId): ?array
  * (RequestSignals::consentGiven()).
  * One decision for both: a visitor held back from the cookie was still
  * matched by address.
+ * The signed click context (t202ctx) asks it too, with no campaign
+ * setting: rtr.php's URL token and the tracking202ctx cookie.
  *
  * @param array<string, mixed> $get
  */
@@ -505,10 +507,7 @@ function p202ClickCookieJs(array $cookies): string
  */
 function p202ClickContextCookieJs(\mysqli $db, array $get, int $userId, string $clickId, array $click): string
 {
-    $given = \Prosper202\Identity\RequestSignals::consentGiven(
-        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER)
-    );
-    $set = trackingEnabled() && $given
+    $set = p202MayRecogniseVisitor($get, true)
         ? p202ClickCookieJs(\Prosper202\Lpo\ClickContext::cookieFor($db, $userId, $clickId, $click))
         : '';
 

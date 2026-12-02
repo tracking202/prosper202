@@ -655,9 +655,11 @@ try {
     // queries beyond the memcached pref row; a re-click's are read back from
     // the click. Failure-open: ANY problem in this block
 	// (missing Landing Page Optimizer columns pre-upgrade, bad JSON, mint error) leaves the
-	// redirect exactly as it was.
+	// redirect exactly as it was. Never for a visitor who refused or whom
+	// the privacy setting holds back: the landing page script's cookie
+	// (p202ClickContextCookieJs()) asks the same.
 	$t202ctx_token = '';
-	if ($t202ctx_lp_destination) {
+	if ($t202ctx_lp_destination && p202MayRecogniseVisitor($_GET, true)) {
 		try {
 			$t202ctx_pref = \Prosper202\Lpo\ClickContext::readPref($db, (int) $mysql['user_id']);
 			$t202ctx_key = \Prosper202\Lpo\ClickContext::keyOf($t202ctx_pref);
