@@ -205,6 +205,22 @@ final class PlatformClaimsIntegrationTest extends TestCase
         self::assertSame(30, $out['totals']['claimed_sources_conversions']);
     }
 
+    public function testTheSourceListOffersDeletedSourcesLast(): void
+    {
+        self::q("INSERT INTO 202_ppc_networks SET user_id = " . self::USER . ", ppc_network_name = 'Archived', ppc_network_time = 0, ppc_network_deleted = 1");
+        $archived = (int) self::$db->insert_id;
+        try {
+            $sources = (new PlatformClaimsController(self::$db, self::USER))->sources();
+        } finally {
+            self::q("DELETE FROM 202_ppc_networks WHERE ppc_network_id = $archived");
+        }
+        self::assertSame(
+            [['Facebook Ads', false], ['Google Ads', false], ['Native', false], ['Archived', true]],
+            array_map(static fn (array $s): array => [$s['name'], $s['deleted']], $sources)
+        );
+        self::assertSame($archived, $sources[3]['id']);
+    }
+
     public function testAnotherAccountsSourceIsRefusedByName(): void
     {
         $theirs = self::$networks['theirs'];

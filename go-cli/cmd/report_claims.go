@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"p202/internal/api"
@@ -24,6 +25,9 @@ var claimEntryPattern = regexp.MustCompile(`^([1-9][0-9]{0,9}):([0-9]{1,13}(?:\.
 
 // claimsMaxSources is PlatformClaimsController::MAX_SOURCES.
 const claimsMaxSources = 20
+
+// claimsMaxValue is PlatformClaimsController::MAX_VALUE, the largest figure one source may claim.
+const claimsMaxValue = 1e12
 
 // claimsTableFields are the columns a table shows: the claim, Prosper202's count, and what they say together.
 var claimsTableFields = []string{"ppc_network_id", "name", "platform", "counted_conversions", "tracked_conversions",
@@ -114,6 +118,10 @@ func claimsParams(cmd *cobra.Command) (map[string]string, error) {
 				return nil, validationError("invalid --%s entry %q: ID:NUMBER, a traffic source id, a colon, and a number of 0 or more with up to 4 decimals", f.flag, entry).
 					WithHint("Write each claim as 3:480 or 3:1250.5, separated by commas, with no currency sign or thousands separators.")
 			}
+			if v, err := strconv.ParseFloat(m[2], 64); err != nil || v > claimsMaxValue {
+				return nil, validationError("invalid --%s entry %q: %s is above 1000000000000", f.flag, entry, m[2]).
+					WithHint("Each claim is at most 1000000000000; check the figure was copied without extra digits.")
+			}
 			if _, dup := seen[m[1]]; dup {
 				return nil, validationError("invalid --%s: traffic source %s is named twice", f.flag, m[1]).
 					WithHint("Give each traffic source once per list.")
@@ -134,6 +142,14 @@ func claimsParams(cmd *cobra.Command) (map[string]string, error) {
 				return nil, validationError("--%s names traffic source %s, which --claimed-conversions does not", flag, id).
 					WithHint("Every source claimed takes its conversions in --claimed-conversions.")
 			}
+		}
+	}
+	for id, view := range lists["claimed-view-through"] {
+		v, _ := strconv.ParseFloat(view, 64)
+		c, _ := strconv.ParseFloat(lists["claimed-conversions"][id], 64)
+		if v > c {
+			return nil, validationError("--claimed-view-through for traffic source %s (%s) is more than its claimed conversions (%s)", id, view, lists["claimed-conversions"][id]).
+				WithHint("View-through is the part of a platform's conversions it credits to ad views, so it is at most that source's --claimed-conversions.")
 		}
 	}
 	clickOnly, _ := cmd.Flags().GetBool("click-only")

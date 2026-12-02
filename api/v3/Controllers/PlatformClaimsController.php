@@ -143,21 +143,22 @@ final class PlatformClaimsController
     }
 
     /**
-     * The account's traffic sources a claim can name, by name: the ones not
-     * deleted (Analyze › Platform Claims offers a row each).
+     * The account's traffic sources a claim can name, as sourceNames()
+     * accepts them: deleted ones too, after the rest, since their clicks are
+     * still in the window (Analyze › Platform Claims offers a row each).
      *
-     * @return list<array{id: int, name: string}>
+     * @return list<array{id: int, name: string, deleted: bool}>
      */
     public function sources(): array
     {
-        $stmt = $this->prepare('SELECT ppc_network_id, ppc_network_name FROM 202_ppc_networks'
-            . ' WHERE user_id = ? AND ppc_network_deleted = 0 ORDER BY ppc_network_name, ppc_network_id');
+        $stmt = $this->prepare('SELECT ppc_network_id, ppc_network_name, ppc_network_deleted FROM 202_ppc_networks'
+            . ' WHERE user_id = ? ORDER BY ppc_network_deleted <> 0, ppc_network_name, ppc_network_id');
         $this->bind($stmt, 'i', $this->userId);
         $this->execute($stmt, 'Traffic source list failed');
         $result = $this->resultOf($stmt, 'Traffic source list failed');
         $out = [];
         while ($row = $result->fetch_assoc()) {
-            $out[] = ['id' => (int) $row['ppc_network_id'], 'name' => (string) $row['ppc_network_name']];
+            $out[] = ['id' => (int) $row['ppc_network_id'], 'name' => (string) $row['ppc_network_name'], 'deleted' => (int) $row['ppc_network_deleted'] !== 0];
         }
         $stmt->close();
 

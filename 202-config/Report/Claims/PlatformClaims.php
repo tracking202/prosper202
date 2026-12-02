@@ -96,7 +96,7 @@ final class PlatformClaims
                 'likely_share' => $sc === null ? null : self::count($sc['est']),
                 'likely_share_low' => $sc === null ? null : self::count($sc['lo']),
                 'likely_share_high' => $sc === null ? null : self::count($sc['hi']),
-                'claim_above_sales' => $sc === null ? null : $sc['capped'],
+                'claim_above_sales' => $counted > $trackedConv,
                 'claimed_revenue' => $claim['revenue'] === null ? null : self::money($claim['revenue']),
                 'counted_revenue' => $r['revC'] === null ? null : self::money($r['revC']),
                 'tracked_revenue' => self::money($source['revenue']),

@@ -200,7 +200,7 @@ template_top('Platform Claims');
                 <?php foreach ($sources as $source) {
                     $fieldId = 'claims-conv-' . $source['id']; ?>
                     <tr>
-                        <td><label for="<?php echo $e($fieldId); ?>"><?php echo $e($source['name']); ?></label></td>
+                        <td><label for="<?php echo $e($fieldId); ?>"><?php echo $e($source['name']); ?></label><?php echo $source['deleted'] ? ' <span class="text-secondary">(deleted)</span>' : ''; ?></td>
                         <td class="num"><input type="text" inputmode="decimal" class="form-control form-control-sm" form="claims" id="<?php echo $e($fieldId); ?>" name="conv[<?php echo (int) $source['id']; ?>]" value="<?php echo $e($typed['conv'][$source['id']] ?? ''); ?>" placeholder="Leave empty to skip"></td>
                     </tr>
                 <?php } ?>
@@ -225,7 +225,7 @@ template_top('Platform Claims');
                     <tbody>
                         <?php foreach ($sources as $source) { ?>
                             <tr>
-                                <td><?php echo $e($source['name']); ?></td>
+                                <td><?php echo $e($source['name']); ?><?php echo $source['deleted'] ? ' <span class="text-secondary">(deleted)</span>' : ''; ?></td>
                                 <td class="num"><input type="text" inputmode="decimal" class="form-control form-control-sm" form="claims" name="rev[<?php echo (int) $source['id']; ?>]" value="<?php echo $e($typed['rev'][$source['id']] ?? ''); ?>" aria-label="<?php echo $e($source['name'] . ': claimed revenue'); ?>"></td>
                                 <td class="num"><input type="text" inputmode="decimal" class="form-control form-control-sm" form="claims" name="view[<?php echo (int) $source['id']; ?>]" value="<?php echo $e($typed['view'][$source['id']] ?? ''); ?>" aria-label="<?php echo $e($source['name'] . ': view-through conversions'); ?>"></td>
                             </tr>

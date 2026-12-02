@@ -120,6 +120,8 @@ func TestReportClaimsRefusesBadClaimsBeforeAnyRequest(t *testing.T) {
 		{[]string{"--claimed-conversions", "3:5,3:6"}, "traffic source 3 is named twice"},
 		{[]string{"--claimed-conversions", "3:5", "--claimed-revenue", "4:50"}, "--claimed-revenue names traffic source 4"},
 		{[]string{"--claimed-conversions", "3:5", "--click-only"}, "--click-only takes view-through out"},
+		{[]string{"--claimed-conversions", "3:1000000000000.1"}, "is above 1000000000000"},
+		{[]string{"--claimed-conversions", "3:4", "--claimed-view-through", "3:5"}, "is more than its claimed conversions"},
 		{[]string{"--claimed-conversions", "3:5", "--ppc-network-id", "3"}, "--ppc-network-id is not a filter of this report"},
 		{[]string{"--claimed-conversions", "1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,17:1,18:1,19:1,20:1,21:1"}, "at most 20"},
 	}

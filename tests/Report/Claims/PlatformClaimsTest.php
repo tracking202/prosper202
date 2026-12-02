@@ -106,6 +106,8 @@ final class PlatformClaimsTest extends TestCase
         self::assertNull($out['totals']['likely_unclaimed']);
         self::assertNull($out['data'][0]['likely_share']);
         self::assertNull($out['data'][0]['cpa_claimed']);
+        // A claim against no sales is still above them: the flag needs no share.
+        self::assertTrue($out['data'][0]['claim_above_sales']);
     }
 
     public function testAClaimedSourceWithoutFiguresIsAnError(): void
