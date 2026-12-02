@@ -39,6 +39,13 @@ final class DestinationForm
             $settings['campaign_ids'] = $ids;
         }
         $settings['send_user_data'] = ($post['send_user_data'] ?? '') === '1';
+        if (array_key_exists('ip_address', $post)) {
+            $ip = $str('ip_address');
+            unset($settings['ip_address']);
+            if ($ip !== VisitorIp::FULL) {
+                $settings['ip_address'] = $ip;
+            }
+        }
         if ($type->takesConsent()) {
             $settings['consent'] = array_filter(['ad_user_data' => $str('ad_user_data'), 'ad_personalization' => $str('ad_personalization')], static fn (string $v): bool => $v !== '');
         }

@@ -1711,4 +1711,162 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['data' => ['queued' => 1, 'more' => false]], $api->backfill($later, ['days' => 3]));
         self::assertCount(1, self::deliveries($later));
     }
+
+    /** @var list<array{url: string, body: array<string, mixed>, headers: list<string>}> requests the conversions-API transport was handed */
+    private array $capi = [];
+
+    private function capiStore(): DestinationStore
+    {
+        $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.20'], '203.0.113.0/24');
+        $transport = function (array $options): array {
+            $this->capi[] = ['url' => (string) $options[CURLOPT_URL], 'body' => json_decode((string) $options[CURLOPT_POSTFIELDS], true), 'headers' => $options[CURLOPT_HTTPHEADER] ?? []];
+
+            return ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null, 'body' => '{"events_received":1}'];
+        };
+        $sender = new WebhookSender($guard, $transport);
+
+        return new DestinationStore(new Connection(self::$db), [
+            \Prosper202\Destinations\MetaCapiDestination::TYPE => new \Prosper202\Destinations\MetaCapiDestination($sender),
+            \Prosper202\Destinations\TikTokEventsDestination::TYPE => new \Prosper202\Destinations\TikTokEventsDestination($sender),
+        ]);
+    }
+
+    /**
+     * Meta's Conversions API through the real queue: the visitor's browser
+     * goes only with a conversion a pixel in that browser reported, the
+     * address goes whole, cut to its network or not at all as the
+     * destination's ip_address setting says, and a visitor who refused
+     * consent, or who may be in the EEA, the UK or Switzerland, is sent
+     * nothing, as for every type that takes no consent signal.
+     */
+    public function testAConversionsApiEventCarriesTheBrowserOnlyFromAPixelAndTheAddressAsSet(): void
+    {
+        foreach (['202_clicks_visitor', '202_identity_observations', '202_click_consent_refusals', '202_google', '202_clicks_tracking', '202_clicks_record', '202_clicks_rotator'] as $t) {
+            self::fixture("DELETE FROM $t WHERE click_id BETWEEN 100 AND 110");
+        }
+        self::fixture("INSERT INTO 202_ips SET ip_id=5, ip_address='198.51.100.7'");
+        self::fixture("INSERT INTO 202_site_urls SET site_url_id=11, site_domain_id=1, site_url_address='https://shop.example.com/spring'");
+        $conn = new Connection(self::$db);
+        $visit = function (int $click) use ($conn): void {
+            self::fixture("INSERT INTO 202_clicks_advance SET click_id=$click, ip_id=5");
+            self::fixture("INSERT INTO 202_clicks_site SET click_id=$click, click_landing_site_url_id=11");
+            $this->click($click);
+            \Prosper202\Identity\ClickIdentity::fromRequest([], [], true, true)->attach($conn, 1, $click, self::CLICK_TIME);
+        };
+        $browser = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
+        $fromPixel = static function (int $conv) use ($browser): void {
+            self::fixture("UPDATE 202_conversion_logs SET source='pixel', pixel_type=1, user_agent='$browser' WHERE conv_id=$conv");
+        };
+        $store = $this->capiStore();
+        $token = ['access_token' => 'EAAB-test-token-0123456789abcdef'];
+        $create = static fn (string $pixel, array $settings): int => (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta ' . $pixel, $settings + ['pixel_id' => $pixel], $token, time())['destination_id'];
+        $full = $create('100000000001', ['send_user_data' => true]);
+        $cut = $create('100000000002', ['send_user_data' => true, 'ip_address' => 'truncated']);
+        $none = $create('100000000003', ['send_user_data' => true, 'ip_address' => 'none']);
+        $server = $create('100000000004', ['send_user_data' => true, 'action_source' => 'system_generated']);
+        $noUserData = $create('100000000005', ['action_source' => 'system_generated']);
+        self::assertSame('truncated', $store->get(1, $cut)['settings']['ip_address']);
+        self::assertArrayNotHasKey('ip_address', $store->get(1, $full)['settings'], 'whole is the default and is not stored');
+        foreach (['half', 1, ['none']] as $bad) {
+            try {
+                $create('100000000009', ['ip_address' => $bad]);
+                self::fail('refused: ip_address ' . json_encode($bad));
+            } catch (\Prosper202\Destinations\DestinationInputException $e) {
+                self::assertSame('settings.ip_address', $e->field);
+            }
+        }
+        $queue = static fn (bool $eu = false): DestinationQueue => new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => $eu);
+        $byPixel = function (): array {
+            $out = [];
+            foreach ($this->capi as $request) {
+                self::assertSame(1, preg_match('#^https://graph\.facebook\.com/v[0-9.]+/([0-9]+)/events\?access_token=#', $request['url'], $m), $request['url']);
+                $out[$m[1]] = $request['body']['data'][0];
+            }
+            $this->capi = [];
+
+            return $out;
+        };
+
+        // A sale a pixel in the visitor's browser reported, with the ad's click id.
+        $visit(100);
+        self::fixture("INSERT INTO 202_google SET click_id=100, gclid='', fbclid='IwAR3xYz_fb-click'");
+        $pixelConv = $this->record(100, 'ORD-80');
+        $fromPixel($pixelConv);
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame(5, $run['sent'], json_encode($run));
+        $sent = $byPixel();
+        self::assertSame('198.51.100.7', $sent['100000000001']['user_data']['client_ip_address'], 'the positive control: the whole address');
+        self::assertSame('198.51.100.0', $sent['100000000002']['user_data']['client_ip_address'], 'truncated: its /24');
+        self::assertArrayNotHasKey('client_ip_address', $sent['100000000003']['user_data'], 'none: no address');
+        self::assertSame($browser, $sent['100000000001']['user_data']['client_user_agent'], 'a pixel\'s request names the visitor\'s browser');
+        self::assertSame('fb.1.' . (self::CLICK_TIME * 1000) . '.IwAR3xYz_fb-click', $sent['100000000001']['user_data']['fbc']);
+        self::assertSame(['ORD-80', 'Purchase', 'website', 'https://shop.example.com/spring'], [
+            $sent['100000000001']['event_id'], $sent['100000000001']['event_name'], $sent['100000000001']['action_source'], $sent['100000000001']['event_source_url'],
+        ], 'the pixel\'s event id and name, so Meta keeps one sale');
+        self::assertSame(['value' => 19.9, 'currency' => 'USD'], $sent['100000000001']['custom_data']);
+        self::assertSame([], array_intersect(['client_ip_address', 'client_user_agent'], array_keys((array) $sent['100000000005']['user_data'])), 'user data off: neither address nor browser');
+        self::assertSame('IwAR3xYz_fb-click', explode('.', (string) $sent['100000000005']['user_data']['fbc'])[3], 'the ad\'s click id is the click\'s, not the visitor\'s');
+
+        // A sale reported by postback carries a server's browser, never sent as the visitor's: a website event is
+        // failed unsent and says why, a server event goes without one.
+        $visit(101);
+        $postback = $this->record(101, 'ORD-81');
+        self::fixture("UPDATE 202_conversion_logs SET source='postback', pixel_type=0, user_agent='curl/8.5.0' WHERE conv_id=$postback");
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame([1, 4], [$run['sent'], $run['failed']], json_encode($run));
+        $sent = $byPixel();
+        self::assertSame([100000000004], array_keys($sent));
+        self::assertArrayNotHasKey('client_user_agent', $sent['100000000004']['user_data']);
+        self::assertSame('198.51.100.7', $sent['100000000004']['user_data']['client_ip_address']);
+        $why = (string) self::deliveries($full)[1]['last_error'];
+        self::assertStringContainsString('Meta needs the visitor\'s browser', $why);
+        self::assertStringContainsString('system_generated', $why, 'and names the setting that would send it');
+        self::assertSame('failed', self::deliveries($full)[1]['status']);
+        // With user data off and no click id, the event names no customer: the check fails it unsent, in its words.
+        self::assertSame('not sent: data[0].user_data: user_data is empty. Meta needs at least one customer field.', self::deliveries($noUserData)[1]['last_error']);
+
+        // A visitor who may be in the EEA, the UK or Switzerland is sent nothing, whatever the conversion carries.
+        $visit(102);
+        $fromPixel($this->record(102, 'ORD-82'));
+        $run = $queue(true)->sendDue(20, 5, time() + 1);
+        self::assertSame([0, 5], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([], $this->capi);
+        self::assertStringContainsString('EEA or UK', (string) self::deliveries($server)[2]['last_error']);
+
+        // Nor is one who refused consent on the tracking link.
+        (new \Prosper202\Click\MysqlClickRepository($conn))->recordClick(new \Prosper202\Click\ClickRecord(
+            clickId: 103,
+            userId: 1,
+            clickTime: self::CLICK_TIME,
+            affCampaignId: 30,
+            ppcAccountId: 70,
+            clickPayout: '2.5',
+            ipId: 5,
+            recordsCampaignRows: false,
+            clickLandingSiteUrlId: 11,
+            clickOutboundSiteUrlId: 0,
+            identity: \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], [], true),
+        ));
+        $fromPixel($this->record(103, 'ORD-83'));
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame([0, 5], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([], $this->capi);
+        self::assertStringStartsWith(DestinationQueue::REFUSED, (string) self::deliveries($none)[3]['last_error']);
+
+        // TikTok takes the same facts: its ttclid, the browser from the pixel, the address cut as set.
+        $tiktok = (int) $store->create(1, \Prosper202\Destinations\TikTokEventsDestination::TYPE, 'TikTok', ['event_source_id' => 'CABC123XYZ', 'send_user_data' => true, 'ip_address' => 'truncated'], $token, time())['destination_id'];
+        foreach ([$full, $cut, $none, $server, $noUserData] as $off) {
+            $store->update(1, $off, ['enabled' => false], time());
+        }
+        $visit(104);
+        self::fixture("INSERT INTO 202_google SET click_id=104, gclid='', ttclid='E.C.P.tt-click-104'");
+        $fromPixel($this->record(104, 'ORD-84'));
+        self::assertSame(1, $queue()->sendDue(20, 5, time() + 1)['sent']);
+        self::assertCount(1, $this->capi);
+        self::assertSame('https://business-api.tiktok.com/open_api/v1.3/event/track/', $this->capi[0]['url']);
+        self::assertContains('Access-Token: EAAB-test-token-0123456789abcdef', $this->capi[0]['headers']);
+        $user = $this->capi[0]['body']['data'][0]['user'];
+        self::assertSame(['E.C.P.tt-click-104', '198.51.100.0', $browser], [$user['ttclid'], $user['ip'], $user['user_agent']]);
+        self::assertCount(1, self::deliveries($tiktok));
+    }
 }

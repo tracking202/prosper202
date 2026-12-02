@@ -24,7 +24,7 @@ final class DestinationStore
     public const SECRET_NAME = 'destination_credential';
     public const MAX_PER_ACCOUNT = 25;
     /** The settings every type takes. */
-    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent'];
+    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent', 'ip_address'];
     private const AAD = 'p202-destination-credential-v1|';
     private const COLUMNS = 'destination_id, user_id, type, name, enabled, settings, credentials, created_at, updated_at';
 
@@ -48,6 +48,9 @@ final class DestinationStore
             Ga4Destination::TYPE => new Ga4Destination(),
             GoogleAdsDestination::TYPE => new GoogleAdsDestination(),
             OpenAiAdsDestination::TYPE => new OpenAiAdsDestination(),
+            MetaCapiDestination::TYPE => new MetaCapiDestination(),
+            TikTokEventsDestination::TYPE => new TikTokEventsDestination(),
+            LinkedInCapiDestination::TYPE => new LinkedInCapiDestination(),
         ];
     }
 
@@ -276,7 +279,7 @@ final class DestinationStore
     }
 
     /**
-     * The framework's settings (campaign_ids, send_user_data, consent) and the type's.
+     * The framework's settings (campaign_ids, send_user_data, consent, ip_address) and the type's.
      *
      * @param array<string, mixed> $settings
      * @param array<string, mixed>|null $credentials
@@ -328,11 +331,16 @@ final class DestinationStore
             }
         }
 
+        $ip = $settings['ip_address'] ?? VisitorIp::FULL;
+        if (!is_string($ip) || !in_array($ip, VisitorIp::VALUES, true)) {
+            throw new DestinationInputException('settings.ip_address', 'ip_address must be one of: ' . implode(', ', VisitorIp::VALUES) . '.');
+        }
+
         return [$own + [
             'campaign_ids' => array_values($ids),
             'send_user_data' => $sendUserData,
             'consent' => array_filter($consent, static fn ($v): bool => $v !== null),
-        ], $credentials];
+        ] + ($ip === VisitorIp::FULL ? [] : ['ip_address' => $ip]), $credentials];
     }
 
     /**

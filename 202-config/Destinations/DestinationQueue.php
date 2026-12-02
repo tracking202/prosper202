@@ -449,7 +449,7 @@ final class DestinationQueue
         $userId = $destination['user_id'];
         // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
         // 202_clicks_advance and 202_clicks_site are one row per click, written by its latest visit.
-        $stmt = $this->conn->prepareWrite('SELECT cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, '
+        $stmt = $this->conn->prepareWrite('SELECT cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, cl.user_agent, cl.source, cl.pixel_type, '
             . ConsentWithheld::partsSql() . ', '
             . IpAddressSql::address('ip', 'ip6') . ' AS ip_address, landing.site_url_address AS landing_url, outbound.site_url_address AS outbound_url,
                    ac.aff_campaign_id AS campaign_found, ac.identity_signals
@@ -529,6 +529,8 @@ final class DestinationQueue
                 $userId
             )
             : [null, [], []];
+        // The visitor's address and browser go under one rule: user data on, the campaign capturing identity, a browser signal with the latest visit.
+        $identified = $userData && self::visitorMayBeIdentified($conv) && $this->latestVisitSignalled($clickId, $userId);
         $ownTransactionId = isset($conv['transaction_id']) ? (string) $conv['transaction_id'] : null;
         $eventId = DestinationEventId::of($this->conn, $userId, $clickId, $convId, $ownTransactionId);
         $facts = new ConversionFacts(
@@ -545,10 +547,10 @@ final class DestinationQueue
             $phones,
             $this->zone($userId),
             $clickTime === null ? null : (int) $clickTime,
-            $userData && self::visitorMayBeIdentified($conv) && $this->latestVisitSignalled($clickId, $userId)
-                ? self::visitorAddress($ip) : null,
-            // Not stored for a click yet: nothing is guessed in its place.
-            null,
+            $identified ? VisitorIp::apply(self::visitorAddress($ip), VisitorIp::setting($destination['settings'])) : null,
+            // Only the conversions APIs read it; a request that was not the visitor's browser has none.
+            $identified && $destination['adapter'] instanceof ConversionsApiDestination
+                ? VisitorUserAgent::of($conv['source'] ?? null, $conv['pixel_type'] ?? null, $conv['user_agent'] ?? null) : null,
             self::pageUrl($conv['landing_url'] ?? null) ?? self::pageUrl($conv['outbound_url'] ?? null),
             $click['ppc_account_id'],
             $eventId !== DestinationEventId::from($ownTransactionId, $convId),
