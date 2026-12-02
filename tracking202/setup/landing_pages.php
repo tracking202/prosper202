@@ -480,18 +480,20 @@ if ($posted) {
 // role without campaign data, as the reports show them.
 $splitResults = null;
 $splitResultsError = false;
+$splitFigures = $userObj->hasPermission('access_to_campaign_data');
 if ($editing && !$posted && isset($splitLoaded) && $splitLoaded !== null && $splitLoaded['variants'] !== []) {
 	try {
 		AUTH::set_timezone($_SESSION['user_timezone'] ?? date_default_timezone_get());
-		$splitResults = (new \Api\V3\Controllers\SplitTestsController($db, (int) $_SESSION['user_id']))
-			->landingPage((int) ($row['landing_page_id'] ?? 0), [])['data'];
+		$splitResults = \Api\V3\Controllers\SplitTestsController::asSeenBy(
+			(new \Api\V3\Controllers\SplitTestsController($db, (int) $_SESSION['user_id']))->landingPage((int) ($row['landing_page_id'] ?? 0), []),
+			$splitFigures
+		)['data'];
 	} catch (\Throwable $splitResultsFailure) {
 		error_log('landing_pages.php: the split test results of landing page ' . (int) ($row['landing_page_id'] ?? 0)
 			. ' could not be read: ' . $splitResultsFailure->getMessage());
 		$splitResultsError = true;
 	}
 }
-$splitFigures = $userObj->hasPermission('access_to_campaign_data');
 $fbpaOptions = static function (array $lookup): array {
 	$options = [];
 	foreach ($lookup as $id => [, $description]) {
@@ -730,7 +732,7 @@ if ($error) {
 										</tbody>
 									</table>
 								</div>
-								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best. A variant with weight 0 is listed but not compared.</div>
+								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.</div>
 							<?php } ?>
 						</div>
 					</details>

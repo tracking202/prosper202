@@ -93,23 +93,30 @@ What it says:
 | Field | What it means |
 |---|---|
 | `chance_best` | The chance this variant really converts best, from 40,000 draws of each variant's rate (a beta distribution on its visitors and conversions, drawn the same way each time, so the same numbers give the same answer) |
-| `expected_loss` | How much conversion rate, on average, you would give up by picking this variant if it is not really the best (none until a variant has converted) |
+| `expected_loss` | How much conversion rate, on average, you would give up by picking this variant if it is not really the best, as a share of the control's rate (of all variants' rate while the control has none; none until a variant has converted) |
 | `lift`, `lift_low`, `lift_high` | The difference from the control, and the range it is likely in at the chosen confidence |
 | `p_value_holm` | The z-test of each variant against the control, corrected for comparing several at once (Holm) |
 | `sample_ratio` | Whether visitors split as the weights say (a chi-square test). A `mismatch` (p below 0.001, over 200 visitors) means something drops or misroutes visitors, so no winner is called until it is fixed |
-| `plan.more_days` | About how many more days, at the last 7 days' traffic (the average since the test's first click when it has run less than a week), the test needs to confirm the difference it shows now; `more_days_for_mde` the days to find the smallest difference worth finding (`mde`, 10% unless set) |
+| `plan.more_days` | The split test checker's plan: about how many more days, at the last 7 days' traffic (the average since the test's first click when it has run less than a week), the test needs to confirm the difference it shows now at 80% power, as if every variant had the same visitors; `more_days_for_mde` the days to find the smallest difference worth finding (`mde`, 10% unless set) |
+| `plan.more_days_to_call` | The days until a call can be made: until the difference it rests on is confirmed at 90% power with the visitors each variant really gets at the test's weights (a variant at weight 10 waits for its own visitors, not the average's). The summary's "about N more days" is this one. None when the variants convert the same, since no wait would end |
 | `verdict` | `srm`, `winner`, `control` (the control is best), `beats_control`, `flat` (no difference worth having) or `running` (too early), with a one-sentence `summary` |
-| `verdict.held`, `verdict.held_by` | A winner, a best control or a challenger beating the control is not called until every variant has 30 conversions, the test has run a week (when the days are known) and it has the visitors `plan` says it needs to confirm the difference it shows. Until then the verdict is `running`, `held` names the call the numbers lean to, and `held_by` says what it waits for (`few_conversions`, `short_run`, `sample_size`). The results are read again on every look, and a call made on the first look that crosses the line is a call made on luck: with two variants that convert the same, looked at daily for 30 days, the call without the hold named a winner or a best control in about a third of tests |
+| `verdict.held`, `verdict.held_by` | A winner, a best control or a challenger beating the control is not called until the variants have 30 conversions each between them (a variant that converts poorly or not at all holds nothing the others settle), the test has run a week (when the days are known), and it has the visitors `more_days_to_call` waits for. Until then the verdict is `running`, `held` names the call the numbers lean to, and `held_by` says what it waits for (`few_conversions`, `short_run`, `sample_size`). The results are read again on every look, and a call made on the first look that crosses the line is a call made on luck: with variants that convert the same, looked at daily, the call without the hold named a winner or a best control in about a third of tests; with the hold, under 5% in every setup measured (2, 3 and 5 variants, equal and uneven weights, 3% to 10% conversion, 30 and 90 days). `flat` (no difference worth having) is not held. A window shorter than a week (`period=today`) is always held as `short_run` |
 
 `confidence` (95 unless set), `mde` and `control` (a variant's name, or a
 destination's id; the first variant listed unless set) change what is
 compared. The summary names no counts, so a user who may not see a
 campaign's figures sees the sentence, the chances and the rates without the
-visitors, conversions and revenue.
+visitors, conversions and revenue. For that user the figures a count could
+be worked back from are left out too (z, the p-values, the chi-square, the
+lift detectable now, the revenue's standard error), and the rest are
+rounded: rates to two decimals of a percent, chances and lifts to whole
+percents, losses to two significant figures and days to one. The sentence
+then says the test waits for visitors rather than for conversions.
 
 The numbers are the same, to 1e-9, as the split test checker's
 (`tests/Stats/SplitTestAnalysisParityTest.php` runs both), and so is the call
-before it is held.
+before it is held. What the app adds (`more_visitors_to_call`,
+`more_days_to_call`, the hold) is its own.
 
 ## What it does not do
 
@@ -119,3 +126,14 @@ before it is held.
 - When the test cannot be read (a database failure), the page runs as if it
   had none for that view, and the failure is in the server's error log; the
   visitor's kept variant is not forgotten.
+- Sales that have not arrived yet are not waited for: a click from the last
+  few days whose conversion comes later counts as not converted for now.
+  Read a test over a window that ends a few days ago when sales come late.
+- The sample ratio check compares the window's traffic with the weights the
+  test has now. After a weight change, read the test over a window that
+  starts at the change, or the old traffic reads as a mismatch.
+- A click is counted once, at its latest visit: on a rotator rule, a
+  visitor who comes back on the same click and is sent to another
+  destination counts for that one.
+- With three variants or more, the call reads the chances; the Holm-corrected
+  p-values are reported beside it and do not decide it.

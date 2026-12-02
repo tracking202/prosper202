@@ -20850,7 +20850,11 @@ components:
         numbers always gives one answer), a two-proportion z-test against
         the control with Holm's correction, a chi-square sample ratio
         mismatch check, and visitors needed at 80% power. Rates, chances and
-        lifts are fractions (0.05 is 5%).
+        lifts are fractions (0.05 is 5%). For a role without campaign data
+        the counts are null, as are z, the p-values, chi_square,
+        detectable_lift_now and standard_error, and the rest is rounded:
+        rates to 0.0001, chances and lifts to 0.01, losses and revenue per
+        visitor to two significant figures, days to one.
       properties:
         test:
           type: object
@@ -20902,7 +20906,8 @@ components:
                     nullable: true
                     description: >-
                       What picking it costs if it is not the best, as a share
-                      of the control's rate; null while no version has
+                      of the control's rate (of all versions' rate while the
+                      control has no conversions); null while no version has
                       converted
                   expected_visitors: {type: number, nullable: true}
                   split_share: {type: number}
@@ -20912,13 +20917,13 @@ components:
                   lift_median: {type: number}
                   chance_beats_control: {type: number}
                   chance_within_mde: {type: number}
-                  z: {type: number}
-                  p_value: {type: number}
-                  p_value_holm: {type: number}
+                  z: {type: number, nullable: true}
+                  p_value: {type: number, nullable: true}
+                  p_value_holm: {type: number, nullable: true}
             sample_ratio:
               type: object
               properties:
-                chi_square: {type: number}
+                chi_square: {type: number, nullable: true}
                 p_value: {type: number}
                 mismatch: {type: boolean, description: "p below 0.001 with more than 200 visitors: the traffic did not split as the weights say"}
                 weights: {type: string, enum: [test, equal]}
@@ -20933,7 +20938,18 @@ components:
                 visitors_needed_per_version_for_mde: {type: integer, nullable: true}
                 more_visitors_for_mde: {type: integer, nullable: true}
                 more_days_for_mde: {type: integer, nullable: true}
-                detectable_lift_now: {type: number}
+                detectable_lift_now: {type: number, nullable: true}
+                more_visitors_to_call:
+                  type: integer
+                  nullable: true
+                  description: >-
+                    The visitors, at the test's split, until the difference
+                    the call rests on is confirmed at 90% power with the
+                    visitors each version really has (the plan above assumes
+                    equal versions and 80%); 0 once it is, null when the
+                    versions convert the same (no wait arrives)
+                more_days_to_call: {type: integer, nullable: true, description: The same in days at the current traffic}
+                observed_lift_to_call: {type: number, nullable: true, description: The difference that wait is sized for; null when the control has no conversions}
                 days_run: {type: number, nullable: true}
                 visitors_per_day: {type: number, nullable: true}
             verdict:
@@ -20951,9 +20967,12 @@ components:
                 held_by:
                   type: array
                   description: >-
-                    What holds the call: a version with under 30 conversions,
-                    a run of under 7 days, or fewer visitors than the plan
-                    needs to confirm the difference shown
+                    What holds the call: fewer conversions between the
+                    versions than 30 for each (few_conversions; a role
+                    without campaign data reads sample_size instead), a run of under 7
+                    days (short_run: a window shorter than a week is always
+                    one), or fewer visitors than more_visitors_to_call says
+                    (sample_size). A flat verdict is not held
                   items: {type: string, enum: [short_run, few_conversions, sample_size]}
                 summary: {type: string, description: One plain sentence that says what the numbers say and what to do}
             revenue_per_visitor:
@@ -20970,7 +20989,7 @@ components:
                       name: {type: string}
                       revenue: {type: number, nullable: true}
                       revenue_per_visitor: {type: number}
-                      standard_error: {type: number}
+                      standard_error: {type: number, nullable: true}
                       chance_best: {type: number}
                       expected_loss_per_visitor: {type: number}
                       chance_beats_control: {type: number}

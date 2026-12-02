@@ -58,6 +58,24 @@ final class SplitTestsController
     }
 
     /**
+     * The answer as a role reads it: one without campaign data
+     * ($figures false) gets the analysis SplitTestAnalysis::masked() leaves,
+     * and the route then nulls the counts (CampaignFigures::SPLIT_TEST). The
+     * Setup page asks this too.
+     *
+     * @param array{data: array<string, mixed>} $answer
+     * @return array{data: array<string, mixed>}
+     */
+    public static function asSeenBy(array $answer, bool $figures): array
+    {
+        if (!$figures && is_array($answer['data']['analysis'] ?? null)) {
+            $answer['data']['analysis'] = SplitTestAnalysis::masked($answer['data']['analysis']);
+        }
+
+        return $answer;
+    }
+
+    /**
      * A landing page's split test, read from its clicks.
      *
      * @param array<string, mixed> $params
