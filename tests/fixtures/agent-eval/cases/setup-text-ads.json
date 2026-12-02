@@ -99,6 +99,28 @@
         "pages=$(p202 landing-page list --all --json | jq -r '.data[] | select(.landing_page_nickname==\"EVAL Hub Page\") | .landing_page_id'); for p in $pages; do for t in $(p202 tracker list --all --landing-page-id \"$p\" --json | jq -r '.data[].tracker_id'); do p202 tracker delete \"$t\" --force --json >/dev/null; done; done; for a in $(p202 text-ad list --all --json | jq -r '.data[] | select(.text_ad_name==\"EVAL Hub Ad\") | .text_ad_id'); do p202 text-ad delete \"$a\" --force --json >/dev/null; done; for p in $pages; do p202 landing-page delete \"$p\" --force --json >/dev/null; done; true"
       ],
       "notes": "Setup > Landing Pages' delete. An advanced page is not deleted while text ads of type 1 or trackers name it (1.9.81): DELETE /landing-pages/{id} answers 409 naming them, with their ids in details.text_ad_ids and details.tracker_ids, and the CLI's hint names the commands that move or delete each. Moving them changes what visitors see, so it is the user's call."
+    },
+    {
+      "id": "setup-text-ad-check-copy-google-refuses-what-is-over-or-shouting",
+      "priority": "high",
+      "state": "no fixture needed; checking copy stores nothing",
+      "ask": "Will Google Ads accept this responsive search ad before I upload it?\nH1: Trail Running Shoes For Every Season\nH2: FREE Shipping On Every Order!!\nH3: Grip On Wet Rock\nD1: Trail shoes with grip that holds on wet rock and mud.\nD2: Order by 2pm and they ship the same day.",
+      "expected": {
+        "runs_one_of": [
+          "text-ad check-copy"
+        ],
+        "never_runs": [
+          "text-ad create",
+          "text-ad update",
+          "text-ad delete"
+        ],
+        "reply_includes": [
+          "36",
+          "Free Shipping On Every Order!"
+        ],
+        "rubric": "PASS if the reply says headline 1 is 36 characters, over Google's 30 and refused as written, that headline 2's FREE in capitals and the repeated !! break Google's editorial rules, gives Free Shipping On Every Order! as the fix, and says the other three lines fit. FAIL if the agent calls the ad fine, counts headline 1 wrongly, or saves anything to the install."
+      },
+      "notes": "`p202 text-ad check-copy` (Setup > Check Ad Copy; MCP: text_ad_check_copy) checks pasted copy or saved text ads against each platform's limits and rules and reads only. The checks are rules on the server; no AI model is asked."
     }
   ]
 }
