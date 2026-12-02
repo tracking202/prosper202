@@ -399,8 +399,8 @@ final class DestinationsPageIntegrationTest extends TestCase
         self::assertCount(1, $sessions);
         $kept = (string) file_get_contents($sessions[0]);
         self::assertStringContainsString('checked, not sent: Meta would count a test event as a real conversion', $kept);
-        $row = self::$db->query("SELECT status, last_status_code FROM 202_destination_deliveries WHERE destination_id = $id AND conv_id IS NULL")->fetch_assoc();
-        self::assertSame(null, $row['last_status_code'], 'no platform answered: nothing was sent');
+        $row = self::$db->query("SELECT status, last_status_code, sent_at FROM 202_destination_deliveries WHERE destination_id = $id AND conv_id IS NULL")->fetch_assoc();
+        self::assertSame(['withheld', null, null], [$row['status'], $row['last_status_code'], $row['sent_at']], 'no platform answered: the log says withheld, not sent');
 
         self::page([], ['action' => 'create_linkedin_capi', 'name' => 'LinkedIn', 'conversion_rule_id' => 'urn:lla:llaPartnerConversion:7654321', 'access_token' => 'AQV-linkedin-token-0123456789', 'ip_address' => 'none']);
         $linkedIn = array_values(array_filter(self::store()->list(self::USER), static fn (array $d): bool => $d['type'] === 'linkedin_capi'));

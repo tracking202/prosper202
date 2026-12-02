@@ -1923,5 +1923,8 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['hash'], $refusedBy(fn () => $api->hashMatch(['value' => 'jane@example.com', 'hash' => 12])));
         self::assertSame(['calling_code'], $refusedBy(fn () => $api->hashMatch(['value' => '5551234567', 'calling_code' => 'US'])));
         self::assertSame(['email'], $refusedBy(fn () => $api->hashMatch(['value' => 'x', 'email' => 'x'])));
+        self::assertSame(['value'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321)])), 'a value over 320 bytes is the value\'s');
+        self::assertSame(['hash'], $refusedBy(fn () => $api->hashMatch(['value' => 'jane@example.com', 'hash' => str_repeat('a', 201)])), 'a hash over 200 is the hash\'s');
+        self::assertSame(['value', 'hash'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321), 'hash' => str_repeat('a', 201)])));
     }
 }

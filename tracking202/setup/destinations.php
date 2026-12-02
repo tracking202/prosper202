@@ -241,8 +241,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $hash = is_string($_POST['hash'] ?? null) ? $_POST['hash'] : '';
                 if (preg_match('/\A\+?[0-9]{0,4}\z/D', $code) !== 1) {
                     $errors['calling_code'] = 'Digits, one to four ("1", "44"), with or without a +.';
-                } elseif (strlen($hashValue) > 320 || strlen($hash) > 200) {
-                    $errors['value'] = 'One email address (at most 320 characters) or phone number, and one hash.';
+                } elseif (strlen($hashValue) > 320) {
+                    $errors['value'] = 'One email address (at most 320 characters) or phone number.';
+                } elseif (strlen($hash) > 200) {
+                    $errors['hash'] = 'One hash, at most 200 characters (a SHA-256 hash is 64).';
                 } else {
                     $hashResult = HashMatch::match($hashValue, $code, $hash);
                 }

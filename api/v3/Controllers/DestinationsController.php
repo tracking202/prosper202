@@ -439,8 +439,14 @@ final class DestinationsController
         if ($errors !== []) {
             throw new ValidationException('Validation failed', $errors);
         }
-        if (strlen((string) $payload['value']) > 320 || strlen((string) ($payload['hash'] ?? '')) > 200) {
-            throw new ValidationException('Validation failed', ['value' => 'One email address (at most 320 characters) or phone number, and one hash.']);
+        if (strlen((string) $payload['value']) > 320) {
+            $errors['value'] = 'One email address (at most 320 characters) or phone number.';
+        }
+        if (strlen((string) ($payload['hash'] ?? '')) > 200) {
+            $errors['hash'] = 'One hash, at most 200 characters (a SHA-256 hash is 64).';
+        }
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
         }
 
         return ['data' => HashMatch::match((string) $payload['value'], (string) $code, (string) ($payload['hash'] ?? ''))];

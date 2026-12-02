@@ -47,6 +47,19 @@ final class ForwardedIpHeaderReadTest extends TestCase
         '202-config/Http/VisitorIp.php' => 'the one reader: REMOTE_ADDR unless a listed proxy, then X-Forwarded-For from the right',
     ];
 
+    /**
+     * Files that write Meta's Conversions API body field client_ip_address
+     * (the visitor's address the server sends Meta), which reads like the
+     * Client-IP header: path => [how many strings name it, why], held
+     * exactly. Any other header name in these files is still a finding.
+     *
+     * @var array<string, array{int, string}>
+     */
+    private const BODY_FIELD = [
+        '202-config/Destinations/Capi/PayloadCheck.php' => [4, 'checks that field in a Meta body someone pasted'],
+        '202-config/Destinations/MetaCapiDestination.php' => [1, 'writes the address into the body it sends Meta'],
+    ];
+
     /** @var array<string, string> repo-relative path => why it may read the scheme headers */
     private const SCHEME_ALLOWED = [
         '202-config/request-https.php' => 'the one reader: the web server\'s HTTPS, or a listed proxy\'s forwarded scheme',
@@ -138,15 +151,22 @@ final class ForwardedIpHeaderReadTest extends TestCase
     public function testNoServedFileReadsAForwardingHeaderOutsideVisitorIp(): void
     {
         $found = [];
+        $bodyField = [];
         foreach (SourceScan::phpFiles() as $path => $source) {
             if (isset(self::ALLOWED[$path])) {
                 continue;
             }
             foreach (self::headerNames($source) as [$line, $text]) {
+                if (isset(self::BODY_FIELD[$path]) && self::onlyTheBodyField($text)) {
+                    $bodyField[$path] = ($bodyField[$path] ?? 0) + 1;
+                    continue;
+                }
                 $found[] = sprintf('%s:%d  %s', $path, $line, $text);
             }
         }
 
+        self::assertSame(array_map(static fn (array $entry): int => $entry[0], self::BODY_FIELD), $bodyField,
+            'BODY_FIELD holds each file\'s count of client_ip_address exactly: lower it when one goes');
         self::assertSame([], $found, "A forwarding header is read outside VisitorIp:\n  "
             . implode("\n  ", $found)
             . "\nUse \\Prosper202\\Http\\VisitorIp::fromServer(\$_SERVER) for the visitor's address"
@@ -188,6 +208,7 @@ final class ForwardedIpHeaderReadTest extends TestCase
         yield 'Client-IP-Address as a header key' => ['<?php $ip = $_SERVER[\'HTTP_CLIENT_IP_ADDRESS\'];'];
         yield 'Client-IP-Address in header form' => ['<?php $ip = $headers[\'client-ip-address\'];'];
         yield 'a header beside the body field' => ['<?php $s = \'client_ip_address from HTTP_X_REAL_IP\';'];
+        yield 'Client-IP-Address, lower case with underscores' => ['<?php $ip = $headers[\'client_ip_address\'];'];
     }
 
     /** @dataProvider spellings */
@@ -211,9 +232,6 @@ final class ForwardedIpHeaderReadTest extends TestCase
         yield 'REMOTE_ADDR' => ['<?php $ip = $_SERVER[\'REMOTE_ADDR\'];'];
         yield 'the Forwarded parser\'s pair names' => ['<?php $p = $pairs[\'proto\'] ?? $pairs[\'for\'] ?? \'\';'];
         yield 'a word that contains Forwarded' => ['<?php $s = \'Forwarded for review\'; $t = \'X_FORWARDED_PROTO\';'];
-        yield 'Meta\'s client_ip_address body field' => [
-            '<?php $u[\'client_ip_address\'] = $ip; $w = \'user_data.client_ip_address\';',
-        ];
     }
 
     /** @dataProvider nonReads */
@@ -264,12 +282,24 @@ final class ForwardedIpHeaderReadTest extends TestCase
         return ($tokens[$i - 1] ?? null) === '[' && ($tokens[$i + 1] ?? null) === ']';
     }
 
+    /** Whether $text names a forwarding header only through Meta's lower-case client_ip_address field. */
+    private static function onlyTheBodyField(string $text): bool
+    {
+        $rest = (string) preg_replace('/(?<![A-Za-z0-9_])client_ip_address(?![A-Za-z0-9_])/', '', $text, -1, $n);
+
+        return $n > 0 && !self::namesForwardingHeader($rest);
+    }
+
+    public function testOnlyMetasFieldIsTheBodyField(): void
+    {
+        self::assertTrue(self::onlyTheBodyField("'user_data.client_ip_address'"));
+        self::assertFalse(self::onlyTheBodyField("'client_ip_address from HTTP_X_REAL_IP'"), 'a header beside it is still seen');
+        self::assertFalse(self::onlyTheBodyField("'HTTP_CLIENT_IP_ADDRESS'"), 'upper case is a header key');
+        self::assertFalse(self::onlyTheBodyField("'client-ip-address'"), 'header form is a header');
+    }
+
     private static function namesForwardingHeader(string $text): bool
     {
-        // Meta's Conversions API body field, in its own lower case: a key
-        // the server writes, never a header (a header is HTTP_… upper case,
-        // or hyphenated in header form, and both are still seen).
-        $text = (string) preg_replace('/(?<![A-Za-z0-9_])client_ip_address(?![A-Za-z0-9_])/', '', $text);
         $n = strtoupper(str_replace('-', '_', $text));
         // The stems, between word boundaries: X_FORWARDED_FOR, X_ORIGINAL_
         // FORWARDED_FOR, CF_CONNECTING_IP, X_REAL_IP, CLIENT_IP, X_CLIENT_IP,

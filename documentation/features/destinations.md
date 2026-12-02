@@ -561,7 +561,7 @@ signal, so there is nothing to state on their behalf.
 with a *test event code* from their test events tool: with one set, the
 test fire (and, while it stays set, every event) goes as a test event;
 without one, the test fire is built and checked and not sent, and its log
-row says so. LinkedIn has no test mode: its test fire is never sent.
+row is `withheld`, not `sent`. LinkedIn has no test mode: its test fire is never sent.
 
 ## CLI
 

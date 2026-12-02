@@ -837,12 +837,14 @@ final class DestinationQueue
         int $now,
         ?array $summary = null
     ): int {
+        // A test the type checked and did not send (ConversionsApiDestination) is valid and withheld, never sent.
+        $status = !$result->delivered ? 'failed' : (($result->summary['sent'] ?? true) === false ? 'withheld' : 'sent');
         $stmt = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::DESTINATION_DELIVERIES
             . '` (user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, last_status_code, last_error, summary, created_at, sent_at)
              VALUES (?, ?, NULL, ?, ?, 1, ?, ?, ?, ?, ?, ?)');
-        $this->conn->bind($stmt, 'iissiissii', [$userId, $destinationId, self::KIND_TEST, $result->delivered ? 'sent' : 'failed', $now,
+        $this->conn->bind($stmt, 'iissiissii', [$userId, $destinationId, self::KIND_TEST, $status, $now,
             $result->status, self::clip($result->reason, 255), self::summaryJson($summary ?? $result->summary), $now,
-            $result->delivered ? $now : null]);
+            $status === 'sent' ? $now : null]);
 
         return $this->conn->executeInsert($stmt);
     }
