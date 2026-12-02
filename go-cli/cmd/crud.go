@@ -1832,7 +1832,7 @@ func init() {
 		bulkURLsCmd.Flags().Int("concurrency", 5, "Number of concurrent URL fetches")
 		registerLinkTokenFlags(bulkURLsCmd)
 
-		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd)
+		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd, newTrackerCheckLinksCmd())
 		addTrackerItemsToUpdate(trackerCmd, trackerEntity)
 	}
 }

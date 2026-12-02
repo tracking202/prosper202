@@ -69,6 +69,8 @@ final class AdClickIdsTravelTogetherTest extends TestCase
             . ' recorded: Google appends the gclid to both the template and the final URL'],
         'tracking202/static/record_simple.php' => [2, 'ParallelTrackingClick::hold() and find() by the visit\'s gclid'],
         'tracking202/static/record_adv.php' => [2, 'as record_simple.php'],
+        '202-config/Links/TrackingLinkLint.php' => [2, 'Check Links: Google Ads\' own row (its click id) and its'
+            . ' macros, beside each other platform\'s; CLICK_IDS names every id'],
     ];
 
     public function testEveryStatementThatNamesTheGclidNamesEveryAdClickId(): void

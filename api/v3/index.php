@@ -538,8 +538,14 @@ try {
         }, [$setupSection]);
 
         // Tracker sub-resource: Setup › Get Links' link.
-        $router->group('/trackers', function (Router $r) use ($crud, $queryParams) {
+        $router->group('/trackers', function (Router $r) use ($crud, $queryParams, $payload) {
             $r->get('/{id}/url', fn($ctx) => $crud(\Api\V3\Controllers\TrackersController::class)->getTrackingUrl(PathId::of($ctx), $queryParams));
+            // Setup › Check Links: links as an ad platform is handed them,
+            // held to this account's trackers. Reads only: no preview, not stageable.
+            $r->post(
+                '/check-links',
+                fn() => $crud(\Api\V3\Controllers\TrackersController::class)->checkLinks($payload)
+            );
         }, [$setupSection]);
 
         // ── Setup: its code, a traffic source's variables, an account's pixels
@@ -1695,7 +1701,7 @@ try {
                 'aff_networks'  => '/aff-networks',
                 'ppc_networks'  => '/ppc-networks',
                 'ppc_accounts'  => '/ppc-accounts',
-                'trackers'      => '/trackers',
+                'trackers'      => '/trackers, /trackers/check-links',
                 'landing_pages' => '/landing-pages',
                 'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads',
@@ -2125,6 +2131,12 @@ try {
             // keeps what it found beside the page: no setup changes, so a
             // key that may read landing pages may ask. After the staged
             // override, as /apps/verify is.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/trackers/check-links') {
+            // Checking links reads the account's trackers and stores
+            // nothing: a read that arrives as POST because the links are
+            // its input. After the staged override, as /apps/verify is.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && preg_match('#^/staged-changes/[^/]+/discard$#', $path) === 1) {

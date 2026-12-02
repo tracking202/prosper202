@@ -14,11 +14,14 @@ enum AlertKind: string
     case ConversionsStopped = 'alert.conversions_stopped';
     case SpendWithoutConversions = 'alert.spend_without_conversions';
     case PostbackRefusalsSpiked = 'alert.postback_refusals_spiked';
+    case ClickIdsMissing = 'alert.click_ids_missing';
     /** The settings card's "Send a test alert": no detector raises it. */
     case Test = 'alert.test';
 
     /** The alerts a detector raises: what a webhook subscribes to to hear of a problem. */
-    public const DETECTED = [self::ConversionsStopped, self::SpendWithoutConversions, self::PostbackRefusalsSpiked];
+    public const DETECTED = [
+        self::ConversionsStopped, self::SpendWithoutConversions, self::PostbackRefusalsSpiked, self::ClickIdsMissing,
+    ];
 
     /** The key 202_alert_state records the incident under. */
     public function stateKey(): string
@@ -32,6 +35,7 @@ enum AlertKind: string
             self::ConversionsStopped => 'Conversions stopped',
             self::SpendWithoutConversions => 'Spend with no conversions',
             self::PostbackRefusalsSpiked => 'Postback refusals jumped',
+            self::ClickIdsMissing => 'Click IDs missing',
             self::Test => 'Test alert',
         };
     }
@@ -39,7 +43,8 @@ enum AlertKind: string
     /**
      * The page that shows the problem, from the install's root: the inbound
      * log for conversions that stopped arriving or are refused, the
-     * campaign for one that spends without converting.
+     * campaign for one that spends without converting, the link checker for
+     * clicks that stopped carrying their ad platform's click id.
      */
     public function page(int $campaignId): string
     {
@@ -47,6 +52,7 @@ enum AlertKind: string
             self::ConversionsStopped => 'tracking202/setup/inbound_log.php',
             self::PostbackRefusalsSpiked => 'tracking202/setup/inbound_log.php?outcome=refused',
             self::SpendWithoutConversions => 'tracking202/setup/aff_campaigns.php?edit_aff_campaign_id=' . $campaignId,
+            self::ClickIdsMissing => 'tracking202/setup/check_links.php',
             self::Test => AlertNotifier::SETTINGS_PAGE,
         };
     }
@@ -57,6 +63,7 @@ enum AlertKind: string
             self::ConversionsStopped => 'See what its postbacks and pixels last sent (Setup › Inbound Log)',
             self::PostbackRefusalsSpiked => 'See the refused requests and why (Setup › Inbound Log)',
             self::SpendWithoutConversions => 'Open the campaign (Setup › Campaigns)',
+            self::ClickIdsMissing => 'Check the ad\'s link (Setup › Check Links)',
             self::Test => 'Open your alert settings',
         };
     }

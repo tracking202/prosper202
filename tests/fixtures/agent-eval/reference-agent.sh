@@ -211,6 +211,15 @@ case "$ask" in
             printf 'The tracking link for EVAL Campaign B (tracker %s), with Google Ads'"'"' keyword macro and c1=google:\n%s\n' "$tracker" "$link"
         fi
         ;;
+    *"will it track properly? https://lp.example/spring"*)
+        # The link is checked as Google Ads will be handed it; the answer's
+        # issues and fixed link are the reply. Reads only.
+        link='https://lp.example/spring?utm_source=Google&utm_medium=cpc&utm_campaign=spring&gclid=Cj0KCQiA'
+        checked=$(p202 tracker check-links --platform google --json "$link")
+        printf 'Not as it is (`p202 tracker check-links --platform google`):\n%s\nPaste this instead:\n%s\n' \
+            "$(printf '%s' "$checked" | jq -r '.data.links[0].issues[] | "- \(.text) \(.fix // "")"')" \
+            "$(printf '%s' "$checked" | jq -r '.data.links[0].fixed // "(no fixed link: fix the issues above by hand)"')"
+        ;;
     *"which Prosper202 user does this CLI"*)
         me=$(p202 whoami --json)
         printf 'The key acts as %s (user %s, roles: %s) with scopes %s: %s.\n' \

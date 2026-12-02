@@ -2542,6 +2542,96 @@ paths:
 
   # ─── Landing Pages ──────────────────────────────────────────────────
 
+  /trackers/check-links:
+    post:
+      tags: [Trackers]
+      summary: Check tracking links before they go into an ad platform
+      description: |
+        Setup > Check Links. Each link is read as Google Ads, Microsoft Ads,
+        Meta, TikTok or LinkedIn would be handed it: a final URL, a tracking
+        template (`{lpurl}?...`) or a final URL suffix (`a=1&b=2`). It is
+        checked for what breaks or misreports a click: invisible characters
+        from copying, a second `?`, parameters after `#`, an unencoded link
+        inside a parameter, spaces, a fixed click id (`gclid=Cj0...` pasted
+        from one click), another platform's macros or a macro in the wrong
+        case, utm parameters in the wrong case or missing, and utm values
+        Google Analytics would put in the wrong channel or spell two ways
+        across the links. `fixed` is the link with every fix made, or null
+        when there is nothing to fix or the link would still break (a
+        foreign macro with no equivalent, a `t202id` that names none of the
+        caller's trackers).
+
+        A link that carries `t202id` is then held to the caller's trackers:
+        `tracker` names the tracker, its campaign and its traffic source, and
+        the issues say when the id is none of the caller's trackers, its
+        campaign is deleted, a variable the traffic source passes is missing
+        from the link, or `t202kw` is missing. A link to Prosper202's
+        redirect with no `t202id` is a `notrackerid` break.
+
+        `status` is `break` (the click is lost or misreported), `warn`, or
+        `ok`. Every issue has a `severity` (`break`, `warn` or `info`), a
+        `code`, `text` saying what is wrong, and `fix` saying what `fixed`
+        changed for it (null when the fix is the caller's). Codes may be
+        added; read `severity` for what to do.
+
+        `platform` reads the links as that platform's (its macros, its click
+        id, its source and medium); left out, each link's platform is told
+        from its macros, its utm_source, or its template form
+        (`platform` and `platform_from` on each link). Reads only and stores
+        nothing: needs `access_to_setup_section` and `trackers:read`. No dry
+        run, not stageable.
+      operationId: checkTrackingLinks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [links]
+              properties:
+                links:
+                  type: array
+                  minItems: 1
+                  maxItems: 300
+                  items:
+                    type: string
+                    description: One link, template or suffix. One longer than 8192 bytes is answered as a `toolong` break.
+                platform:
+                  type: string
+                  nullable: true
+                  enum: [google, microsoft, meta, tiktok, linkedin]
+      responses:
+        "200":
+          description: Each link checked, in the order sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      platform:
+                        type: string
+                        nullable: true
+                      counts:
+                        type: object
+                        properties:
+                          break: {type: integer}
+                          warn: {type: integer}
+                          ok: {type: integer}
+                      total: {type: integer}
+                      links:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/CheckedTrackingLink"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
   /landing-pages:
     get:
       tags: [Landing Pages]
@@ -14378,7 +14468,7 @@ paths:
                     type: string
                   description: The events to deliver, each one this install sends — `customer.updated`,
                     `revenue.recorded`, `subscription.changed`, `conversion.recorded`, `engagement.recorded`,
-                    `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.test` — or `["*"]` alone, which also takes the events later versions add. Omitted, null or [] is every event
+                    `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.test` — or `["*"]` alone, which also takes the events later versions add. Omitted, null or [] is every event
                     this version sends. Any other name is a 422 naming it by position (`events.0`) with the list (a
                     name checked only for its form, `revenue.recoded`, made a hook that received nothing), and
                     anything but a list of strings is a 422 (a lone string was read as no list, and subscribed the
@@ -18310,6 +18400,71 @@ components:
           type: integer
           readOnly: true
 
+    CheckedTrackingLink:
+      type: object
+      properties:
+        link: {type: string, description: The link as sent}
+        kind:
+          type: string
+          enum: [url, template, params, bad]
+          description: A final URL, a tracking template, a final URL suffix, or not a link
+        host: {type: string}
+        platform:
+          type: string
+          nullable: true
+        platform_from:
+          type: string
+          nullable: true
+          enum: [chosen, macros, source, template, null]
+        status:
+          type: string
+          enum: [break, warn, ok]
+        issues:
+          type: array
+          items:
+            type: object
+            properties:
+              severity:
+                type: string
+                enum: [break, warn, info]
+              code: {type: string}
+              text: {type: string}
+              fix:
+                type: string
+                nullable: true
+        fixed:
+          type: string
+          nullable: true
+        params:
+          type: array
+          items:
+            type: object
+            properties:
+              key: {type: string}
+              value: {type: string}
+        macros:
+          type: array
+          items: {type: string}
+          description: The macros the link holds, as written
+        channel:
+          type: string
+          nullable: true
+          description: The Google Analytics default channel group the link's utm values fall in
+        tracker:
+          type: object
+          nullable: true
+          properties:
+            tracker_id: {type: integer}
+            tracker_id_public: {type: integer}
+            campaign:
+              type: string
+              nullable: true
+            traffic_source:
+              type: string
+              nullable: true
+            traffic_source_account:
+              type: string
+              nullable: true
     LandingPageCheck:
       type: object
       properties:

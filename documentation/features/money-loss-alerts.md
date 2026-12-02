@@ -67,6 +67,29 @@ removed part of the 24-hour baseline; check the inbound log directly then.
 Successful retries and test requests share that limit. Incidents are keyed to
 the UTC day, so a continuing spike can be reported again after midnight UTC.
 
+**Click IDs missing.** Google Ads, Microsoft Ads, Meta, TikTok and ChatGPT
+Ads add a click ID to each ad click (`gclid`, `gbraid` or `wbraid`;
+`msclkid`; `fbclid`; `ttclid`; `oppref`), and Prosper202 keeps it with the
+click. A conversion can be sent back to the platform
+([offline conversions](offline-conversions.md)) only with that ID, so a
+platform whose clicks stop carrying it keeps charging for them and bids
+without the conversions. Auto-tagging switched off, a tracking template or a
+redirect that drops the query, and a tracking link rewritten without the
+parameter all do this silently.
+
+This alert compares each traffic source with itself. A source is expected to
+send a platform's ID when at least 80% of its real clicks carried it in the
+24 hours before the last 3 (at least 50 clicks). It is alerted when the last
+3 hours hold at least 20 of its real clicks and the share carrying the ID has
+fallen to half its usual share or below. The message names each source, the
+ID, and both shares. Real clicks are the click filter's survivors, counted at
+their latest visit; each window reads at most the account's 20,000 latest
+clicks in it. A source that never carried an ID is not alerted: paste its
+ad's link into **Setup › Check Links**, which also checks the link against
+your trackers. The alert is about the account rather than a campaign, is sent
+at most once a UTC day while it lasts, and stores nothing new: it reads the
+click IDs the click path already keeps.
+
 Conversions are counted by when they arrived. A reversal does not count as
 one. Each alert is sent once per incident.
 
@@ -81,8 +104,8 @@ and each sends only where it has somewhere to go:
   integrations.
 - **Webhooks**: your account webhooks (`p202 ltv webhooks create`, or
   `POST /ltv/webhooks`) subscribed to `alert.conversions_stopped`,
-  `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, or
-  every event (`*`). They are signed and
+  `alert.spend_without_conversions`, `alert.postback_refusals_spiked`,
+  `alert.click_ids_missing`, or every event (`*`). They are signed and
   retried as every webhook event is; see [the payloads](../api/20-ltv.md).
 
 An account with no email address, no Slack webhook and no subscribed webhook
@@ -102,7 +125,7 @@ The list keeps an alert for 90 days after its problem was last seen.
 Each message carries the same link when the install's address is known (see
 below): the
 Inbound Log for conversions that stopped and for refused postbacks, the
-campaign for spend with no conversions. Webhook payloads carry it as `url`.
+campaign for spend with no conversions, Check Links for missing click IDs. Webhook payloads carry it as `url`.
 
 ## Send a test alert
 

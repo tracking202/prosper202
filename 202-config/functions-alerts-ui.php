@@ -359,8 +359,9 @@ function p202_alerts_card(
         ? 'Your account has no valid email address; set one under your profile above.'
         : 'To ' . $e($contact['email']) . ', sent by this server\'s mail().';
     $webhookHelp = 'Queued for your account\'s webhooks subscribed to <code>' . $e(AlertKind::ConversionsStopped->value)
-        . '</code>, <code>' . $e(AlertKind::SpendWithoutConversions->value) . '</code> or <code>'
-        . $e(AlertKind::PostbackRefusalsSpiked->value) . '</code> (or to every event).';
+        . '</code>, <code>' . $e(AlertKind::SpendWithoutConversions->value) . '</code>, <code>'
+        . $e(AlertKind::PostbackRefusalsSpiked->value) . '</code> or <code>'
+        . $e(AlertKind::ClickIdsMissing->value) . '</code> (or to every event).';
 
     return '<section class="p202-panel mt-4" id="money-loss-alerts">'
         . '<div class="p202-panel__head"><h2 class="p202-panel__title">Money-loss alerts</h2>'
@@ -370,8 +371,11 @@ function p202_alerts_card(
         . ' Once an hour the cron job checks each of your campaigns, and tells you once per incident when a campaign'
         . ' that converts steadily has had no conversion for several times its usual gap while real clicks keep'
         . ' arriving, when a campaign\'s cost today passes your daily cap with no conversion today, or when far more'
-        . ' of your postbacks and pixels are refused in an hour than usual (Setup › Inbound Log). A conversion'
-        . ' re-arms the first; the others are told at most once a day. Email goes to your account\'s address, Slack'
+        . ' of your postbacks and pixels are refused in an hour than usual (Setup › Inbound Log), or when a traffic'
+        . ' source whose clicks carried the ad platform\'s click ID (gclid, gbraid, wbraid, msclkid, fbclid, ttclid,'
+        . ' oppref) stops sending it, so conversions can no longer be sent back to the platform'
+        . ' (Setup › Check Links). A conversion re-arms the first; the others are told at most once a day.'
+        . ' Email goes to your account\'s address, Slack'
         . ' only if you set a webhook, and webhooks only to ones subscribed to the alerts.</p>'
         . '<form method="post" action="' . $action . '">'
         . '<input type="hidden" name="update_money_loss_alerts" value="1">' . p202_account_token_field()

@@ -763,9 +763,10 @@ func (c *Client) requireFeature(flag, flagName, remedy string) error {
 // input. There is no proposal to record for them, so --staged never stamps
 // them (the server would answer "staged is not supported").
 var readOnlyPost = map[string]bool{
-	"apps/verify":    true, // a postback's signature
-	"goals/validate": true, // a goal definition
-	"goals/evaluate": true, // definitions against events
+	"apps/verify":          true, // a postback's signature
+	"goals/validate":       true, // a goal definition
+	"goals/evaluate":       true, // definitions against events
+	"trackers/check-links": true, // links, checked against the account's trackers
 }
 
 // A landing page's code check fetches the page's saved URL and keeps what

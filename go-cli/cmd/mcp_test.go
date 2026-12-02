@@ -281,7 +281,7 @@ func mcpExecute(t *testing.T, args ...string) (string, string, error) {
 
 // mcpReadToolRequired are the arguments a read tool needs before it sends a
 // request, beyond its ids.
-var mcpReadToolRequired = map[string]map[string]string{
+var mcpReadToolRequired = map[string]map[string]interface{}{
 	"report_groups":     {"by": "campaign"},
 	"report_crosstab":   {"rows": "country", "cols": "ppc_account"},
 	"report_breakeven":  {"aff_campaign_id": "1"},
@@ -294,6 +294,7 @@ var mcpReadToolRequired = map[string]map[string]string{
 	"maxx_experiment_stats":    {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_insights": {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_live":     {"key": "exp_abcdefgh1234"},
+	"tracker_check_links":      {"link": []string{"https://example.com/lp?utm_source=google"}},
 }
 
 // A read tool's POST that changes no setup (api.isReadOnlyPost), with why.
@@ -301,6 +302,8 @@ var mcpReadToolPosts = map[string]string{
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",
+	// Each link is checked and nothing is stored; it posts because 300 links do not fit in an address.
+	"POST /api/v3/trackers/check-links": "tracker_check_links",
 }
 
 // Every read tool, run with placeholder arguments, asks the install for data
@@ -315,7 +318,7 @@ func TestMCPReadToolsSendNoWrites(t *testing.T) {
 		tmp := t.TempDir()
 		setTestHome(t, tmp)
 		writeTestConfig(t, tmp, srv.URL, "test-key-123456")
-		input := map[string]string{}
+		input := map[string]interface{}{}
 		for _, a := range s.Args {
 			input[a.Name] = "1"
 			if a.Pattern == mcpChangeID {

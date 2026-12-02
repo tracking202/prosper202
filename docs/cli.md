@@ -597,6 +597,8 @@ p202 tracker get-url 56 --t202kw '{keyword}' --c1 '{placement}'
 p202 tracker create-with-url --aff-campaign-id 42
 p202 tracker bulk-urls --aff-campaign-id 42 --concurrency 5
 p202 tracker list --all --resolve-names
+p202 tracker check-links 'https://example.com/lp?utm_source=google&gclid=Cj0KCQiA'
+pbpaste | p202 tracker check-links --platform google --file -
 ```
 
 The link is the one **Get Links** builds: the tracking domain from Settings
