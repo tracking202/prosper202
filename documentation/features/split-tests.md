@@ -132,8 +132,5 @@ before it is held. What the app adds (`more_visitors_to_call`,
 - The sample ratio check compares the window's traffic with the weights the
   test has now. After a weight change, read the test over a window that
   starts at the change, or the old traffic reads as a mismatch.
-- A click is counted once, at its latest visit: on a rotator rule, a
-  visitor who comes back on the same click and is sent to another
-  destination counts for that one.
 - With three variants or more, the call reads the chances; the Holm-corrected
   p-values are reported beside it and do not decide it.

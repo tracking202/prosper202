@@ -121,51 +121,57 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
     }
 
     /**
-     * The ways a count was worked back from the full answer, run on it and on
-     * the masked one: each gives the count from the full answer, and nothing
-     * closer than 5% from the masked one.
+     * The formulas a count was worked back by, run on the full answer and on
+     * the masked one, for each test: from the full answer each gives the
+     * count; from the masked one the figures they need are gone, a rate is no
+     * longer the exact fraction, and for a test of some size the chance that
+     * stands in for the statistic leaves a range wider than 5% either side.
+     * (The rates and chances left say a small test's size more closely: two
+     * conversions at 0.67% are about 300 visitors, as the rate alone says in
+     * the reports the role reads.)
      */
     public function testNoCountCanBeWorkedBackFromWhatIsLeft(): void
     {
+        $fromZ = static function (float $z, float $rateA, float $rateB, float $shareA): float {
+            $pooled = $shareA * $rateA + (1 - $shareA) * $rateB;
+
+            return $pooled * (1 - $pooled) * (1 / $shareA + 1 / (1 - $shareA)) * $z * $z / (($rateB - $rateA) * ($rateB - $rateA));
+        };
+        foreach (self::analyses() as $i => $full) {
+            $masked = self::asTheRoleReadsIt($full)['data']['analysis'];
+            [$a, $b] = $full['versions'];
+            $total = $a['visitors'] + $b['visitors'];
+            $shareA = $a['visitors'] / $total;
+            self::assertEqualsWithDelta($total, $fromZ($b['z'], $a['conversion_rate'], $b['conversion_rate'], $shareA), 0.5, "case $i");
+            self::assertSame($a['visitors'], self::denominator($a['conversion_rate']) * intdiv($a['visitors'], self::denominator($a['conversion_rate'])), "case $i");
+
+            [$ma, $mb] = $masked['versions'];
+            foreach (['z', 'p_value', 'p_value_holm'] as $key) {
+                self::assertNull($mb[$key], "case $i: $key");
+            }
+            self::assertNull($masked['sample_ratio']['chi_square'], "case $i");
+            self::assertNull($masked['plan']['detectable_lift_now'], "case $i");
+            self::assertNull($masked['plan']['visitors_per_day'], "case $i");
+            foreach ($masked['versions'] as $v) {
+                self::assertLessThan(10001, self::denominator($v['conversion_rate']), "case $i: the rate is no exact fraction of the count");
+            }
+        }
+
         $full = self::equalTest();
         $masked = self::asTheRoleReadsIt($full)['data']['analysis'];
-        $visitors = 12345;
-        $fromZ = static function (float $z, float $rateA, float $rateB): float {
-            $pooled = ($rateA + $rateB) / 2;
-
-            return 2 * $pooled * (1 - $pooled) * $z * $z / (($rateB - $rateA) * ($rateB - $rateA));
-        };
-
-        // The z-test's statistic and the rates.
-        [$a, $b] = $full['versions'];
-        self::assertEqualsWithDelta($visitors, $fromZ($b['z'], $a['conversion_rate'], $b['conversion_rate']), 0.5);
         [$ma, $mb] = $masked['versions'];
-        foreach (['z', 'p_value', 'p_value_holm'] as $key) {
-            self::assertNull($mb[$key], $key);
-        }
-        // The chance of beating the control stands in for the statistic; the
-        // rounding leaves a range wider than 5% either side.
         $estimates = [];
         foreach ([-0.005, 0.005] as $dc) {
             foreach ([-0.00005, 0.00005] as $dr) {
                 $z = Distributions::inverseNormalCdf($mb['chance_beats_control'] + $dc);
-                $estimates[] = $fromZ($z, $ma['conversion_rate'] - $dr, $mb['conversion_rate'] + $dr);
+                $estimates[] = $fromZ($z, $ma['conversion_rate'] - $dr, $mb['conversion_rate'] + $dr, 0.5);
             }
         }
-        self::assertLessThan(0.95 * $visitors, min($estimates));
-        self::assertGreaterThan(1.05 * $visitors, max($estimates));
-
-        // A rate as an exact fraction: its smallest denominator is the count.
-        self::assertSame($visitors, self::denominator($a['conversion_rate']));
-        self::assertNotSame($visitors, self::denominator($ma['conversion_rate']));
-
+        self::assertLessThan(0.95 * 24690, min($estimates));
+        self::assertGreaterThan(1.05 * 24690, max($estimates));
         // The lift's interval narrows as one over the square root of the count.
         $width = $mb['lift_high'] - $mb['lift_low'];
         self::assertGreaterThan(1.1, (($width + 0.01) / ($width - 0.01)) ** 2);
-
-        // Chi-square with the split gives the total; the lift detectable now the visitors per version.
-        self::assertNull($masked['sample_ratio']['chi_square']);
-        self::assertNull($masked['plan']['detectable_lift_now']);
         // Days left with the days run give the pace, so they keep one figure.
         self::assertSame(50, $masked['plan']['more_days_to_call']);
         self::assertNotSame($full['plan']['more_days_to_call'], $masked['plan']['more_days_to_call']);

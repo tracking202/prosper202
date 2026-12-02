@@ -500,6 +500,10 @@ final class SplitTestAnalysis
         $heldBy = $a['verdict']['held_by'];
         if (in_array('few_conversions', $heldBy, true)) {
             $heldBy = array_values(array_unique([...array_diff($heldBy, ['few_conversions']), 'sample_size']));
+            // No wait left in visitors would say the conversions are what it waits for.
+            if ($a['plan']['more_days_to_call'] === 0) {
+                $a['plan']['more_days_to_call'] = null;
+            }
         }
         $a['verdict']['held_by'] = $heldBy;
         $a['verdict']['summary'] = self::summary($a);
