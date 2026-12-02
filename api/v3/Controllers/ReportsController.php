@@ -253,7 +253,7 @@ class ReportsController
     /** What GET /reports/late-sales takes besides the filters. */
     private const array LATE_SALES_PARAMS = ['days', 'horizon', 'history', 'fallback_curve'];
 
-    /** The recent days late-sales projects, at most; days × traffic sources stay under TIMESERIES_MAX_ROWS. */
+    /** The recent days late-sales projects, at most. Days × traffic sources over TIMESERIES_MAX_ROWS is refused. */
     public const int LATE_SALES_MAX_DAYS = 60;
 
     private const array DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -1063,12 +1063,20 @@ class ReportsController
         $now ??= time();
         $timezone = $this->accountTimezone();
 
-        $today = (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($timezone))->setTime(0, 0, 0);
+        // Dates are counted on the calendar and the first one's midnight
+        // taken in the account's zone (#26): a midnight that daylight saving
+        // skips is that day's alone.
+        $zone = new \DateTimeZone($timezone);
+        $calendar = new \DateTimeImmutable((new \DateTimeImmutable('@' . $now))->setTimezone($zone)->format('Y-m-d'), new \DateTimeZone('UTC'));
         $dates = [];
         for ($i = $days - 1; $i >= 0; $i--) {
-            $dates[] = $today->modify("-$i days")->format('Y-m-d');
+            $dates[] = $calendar->modify("-$i days")->format('Y-m-d');
         }
-        $from = $today->modify('-' . ($days - 1) . ' days')->getTimestamp();
+        $first = \DateTimeImmutable::createFromFormat('!Y-m-d', $dates[0], $zone);
+        if ($first === false) {
+            throw new \RuntimeException('Late sales could not read the first day ' . $dates[0] . ' in ' . $timezone);
+        }
+        $from = $first->getTimestamp();
 
         $series = $this->timeseries([
             'interval' => 'day',

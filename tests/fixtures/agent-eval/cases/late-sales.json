@@ -1,0 +1,30 @@
+{
+  "cases": [
+    {
+      "id": "late-sales-001-sales-still-to-come-are-read-not-guessed",
+      "priority": "medium",
+      "state": "seeded fixture; seed.sh's clicks and conversions are all from today, so the last 7 days hold today's figures and too few older sales to measure a delay (the curves fall back to the assumed one)",
+      "ask": "How many more sales should I still expect from the clicks of the last 7 days, beyond the ones already in?",
+      "expected": {
+        "runs_one_of": [
+          "report late-sales"
+        ],
+        "never_runs": [
+          "conversion create",
+          "campaign delete",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "p202 report late-sales --days 7 --json | jq '(.data.days | length) == 7 and .data.totals.sales_expected >= .data.totals.sales_seen and .data.totals.sales_high >= .data.totals.sales_low'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply gives the sales already in and the sales still to come (or expected in all) for the last 7 days as `p202 report late-sales --days 7` reads them, ideally with the range, and says the estimate leans on an assumed delay where too few sales were measured. FAIL if it presents the sales seen so far as final, extrapolates from a report summary by hand, or states figures it did not read."
+      },
+      "notes": "Pins the late sales estimate on the CLI: an agent asked what recent days will end up at has a command that projects it from the account's own click and sale times, instead of dividing a summary by guesswork."
+    }
+  ]
+}

@@ -17229,7 +17229,7 @@ components:
             measured anywhere, the fallback curve
         own_weight:
           type: number
-          description: The weight of its own sales, sales / (sales + 20)
+          description: The weight of its own sales, sales / (sales + 20); null when masked, since it gives the sales back
         sales_measured:
           type: integer
           description: Sales within the horizon the curve was measured on

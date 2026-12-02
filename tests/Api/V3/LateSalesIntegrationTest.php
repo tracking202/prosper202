@@ -26,6 +26,8 @@ final class LateSalesIntegrationTest extends TestCase
     private const USER = 6801;
     private const OTHER = 6802;
     private const ZONE = 'Asia/Kolkata';
+    /** An account in a zone whose daylight saving starts at midnight (Havana, 8 March 2026). */
+    private const SKIPPED_MIDNIGHT = 6803;
 
     private static ?\mysqli $db = null;
     private static int $now = 0;
@@ -82,7 +84,7 @@ final class LateSalesIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach ([self::USER, self::OTHER] as $u) {
+        foreach ([self::USER, self::OTHER, self::SKIPPED_MIDNIGHT] as $u) {
             foreach (['202_dataengine', '202_conversion_logs', '202_ppc_networks', '202_users'] as $table) {
                 self::$db->query("DELETE FROM $table WHERE user_id = $u");
             }
@@ -253,6 +255,28 @@ final class LateSalesIntegrationTest extends TestCase
         self::assertLessThan($sources['Fast Search']['totals']['share_arrived'], $sources['Slow Social']['totals']['share_arrived']);
         // Most still to come first.
         self::assertGreaterThanOrEqual($answer['data']['sources'][1]['totals']['sales_to_come'], $answer['data']['sources'][0]['totals']['sales_to_come']);
+    }
+
+    public function testAMidnightDaylightSavingSkipsMovesOnlyItsOwnDay(): void
+    {
+        $zone = new \DateTimeZone('America/Havana');
+        $u = self::SKIPPED_MIDNIGHT;
+        self::q("INSERT INTO 202_users SET user_id = $u, user_name = 'ls$u', user_pass = '', user_email = 'ls$u@example.com',"
+            . " user_dash_email = '', user_timezone = 'America/Havana', user_time_register = 0, install_hash = '', user_hash = ''");
+        $firstMidnight = \DateTimeImmutable::createFromFormat('!Y-m-d', '2026-02-23', $zone)->getTimestamp();
+        self::assertSame('2026-02-23T00:00:00-05:00', (new \DateTimeImmutable('@' . $firstMidnight))->setTimezone($zone)->format('c'));
+        self::click($u, null, $firstMidnight + 1800);
+        $now = (new \DateTimeImmutable('2026-03-08 12:00', $zone))->getTimestamp();
+
+        $answer = (new ReportsController(self::$db, $u))->lateSales(['days' => '14'], $now);
+
+        $days = $answer['data']['days'];
+        self::assertSame('2026-02-23', $days[0]['date']);
+        self::assertSame('2026-03-08', $days[13]['date']);
+        // The click at 00:30 on the first day, two weeks before the day
+        // whose midnight is skipped, is in.
+        self::assertSame(1, $days[0]['total_clicks']);
+        self::assertSame(1, $answer['data']['totals']['total_clicks']);
     }
 
     public function testAFilterNarrowsTheCurveAndTheDays(): void

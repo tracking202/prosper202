@@ -82,6 +82,24 @@ if ($accountId === null) {
 }
 
 $shown = static fn (string $field, string $default): string => $asked[$field] ?? $default;
+// Each select offers the value in use, selected, so Show keeps it (#4): days
+// the server took that are not in the list, and a source not in the list (a
+// deleted one, or several).
+$dayChoices = ['7', '14', '30', '60'];
+if ($report !== null && !in_array((string) $report['window_days'], $dayChoices, true)) {
+    $dayChoices[] = (string) $report['window_days'];
+    usort($dayChoices, static fn (string $a, string $b): int => (int) $a <=> (int) $b);
+}
+$sourceInUse = null;
+$askedSource = $shown('ppc_network_id', '');
+if ($report !== null && $askedSource !== '' && $askedSource !== 'none'
+    && !in_array($askedSource, array_map(static fn (array $s): string => (string) $s['ppc_network_id'], $sources), true)) {
+    $names = array_values(array_filter(array_map(
+        static fn (array $s): ?string => $s['ppc_network_name'] ?? null,
+        $report['data']['sources'] ?? []
+    )));
+    $sourceInUse = $names === [] ? 'Traffic source ' . $askedSource : implode(', ', $names);
+}
 $money = static fn (mixed $v): string => $v === null ? '&ndash;' : $e(dollar_format((float) $v, $currency));
 $percent = static fn (mixed $v): string => $v === null ? '&ndash;' : $e(number_format((float) $v, 0) . '%');
 $sales = static fn (array $r): string => $e(number_format((float) $r['sales_expected'], 1))
@@ -139,11 +157,14 @@ template_top('Late Sales');
                 <option value="<?php echo $e($source['ppc_network_id']); ?>"<?php echo $shown('ppc_network_id', '') === (string) $source['ppc_network_id'] ? ' selected' : ''; ?>><?php echo $e($source['ppc_network_name']); ?></option>
             <?php } ?>
             <option value="none"<?php echo $shown('ppc_network_id', '') === 'none' ? ' selected' : ''; ?>>No traffic source</option>
+            <?php if ($sourceInUse !== null) { ?>
+                <option value="<?php echo $e($askedSource); ?>" selected><?php echo $e($sourceInUse); ?></option>
+            <?php } ?>
         </select>
         <label class="form-label mb-0" for="late-sales-days">Days</label>
         <select class="form-select form-select-sm w-auto" id="late-sales-days" name="days">
-            <?php foreach (['7', '14', '30', '60'] as $days) { ?>
-                <option value="<?php echo $days; ?>"<?php echo $shown('days', '14') === $days ? ' selected' : ''; ?>>Last <?php echo $days; ?> days</option>
+            <?php foreach ($dayChoices as $days) { ?>
+                <option value="<?php echo $days; ?>"<?php echo ($report !== null ? (string) $report['window_days'] : $shown('days', '14')) === $days ? ' selected' : ''; ?>>Last <?php echo $days; ?> days</option>
             <?php } ?>
         </select>
         <button type="submit" class="btn btn-primary btn-sm">Show</button>
@@ -194,7 +215,7 @@ template_top('Late Sales');
         echo p202_flash('info', 'No sale was measured on the older clicks, so the delay is the one assumed under Advanced. Choose the one closest to how your customers buy.');
     } ?>
     <div class="p202-table-wrap">
-        <table class="table table-hover p202-table" id="late-sales-days">
+        <table class="table table-hover p202-table" id="late-sales-by-day">
             <caption class="visually-hidden">Each recent day: its sales so far and the sales expected once its clicks have had time to convert</caption>
             <thead>
                 <tr>

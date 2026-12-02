@@ -12,7 +12,9 @@ use Prosper202\Report\LateSales\Projector;
  * These answers are the reference implementation's own, run on the same
  * days with clicks as the exposure. Its one difference is a total too large
  * for the negative binomial walk (p^r underflows), where the reference widens
- * the normal by a rough quantile and this takes the normal's own.
+ * the normal by a rough quantile and this takes the normal's own. And a day
+ * more than 99.9% in, where the reference gives no range, takes the range of
+ * what it still has to come, so the mean is inside it.
  */
 final class ProjectorTest extends TestCase
 {
@@ -133,6 +135,19 @@ final class ProjectorTest extends TestCase
         self::assertEqualsWithDelta(3 / (3 / $rate + 100) * 900, $p['days'][2]['to_come'], 1e-9);
         self::assertSame(0.0, $p['days'][0]['to_come']);
         self::assertSame([0, 0], [$p['days'][0]['low'], $p['days'][0]['high']]);
+    }
+
+    public function testANearlyCompleteDayStillHasTheRangeOfWhatIsToCome(): void
+    {
+        // 20,000 sales seen with 99.95% in: about 10 still to come, and a
+        // range around them, not [0, 0] under a mean of 10.
+        $p = Projector::project([['units' => 1_000_000, 'arrived' => 0.9995, 'seen' => 20_000]], 0.1, 0.9);
+        $day = $p['days'][0];
+
+        self::assertEqualsWithDelta(10.0, $day['to_come'], 0.5);
+        self::assertLessThanOrEqual($day['to_come'], $day['low']);
+        self::assertGreaterThanOrEqual($day['to_come'], $day['high']);
+        self::assertGreaterThan(0, $day['high']);
     }
 
     public function testNegativeCountsAreRefused(): void

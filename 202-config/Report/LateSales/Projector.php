@@ -29,9 +29,6 @@ final class Projector
     /** No day is counted as having less than this share in: a click a minute old. */
     public const float MIN_ARRIVED = 1e-4;
 
-    /** A day this complete has nothing to come. */
-    private const float COMPLETE = 0.999;
-
     private function __construct()
     {
     }
@@ -78,7 +75,7 @@ final class Projector
             $p = $b / ($b + $c);
             $mean = $a * (1 - $p) / $p;
             $var = $a * (1 - $p) / ($p * $p);
-            [$lo, $hi] = $day['arrived'] > self::COMPLETE ? [0, 0] : NegativeBinomial::quantiles($a, $p, [$low, $high]);
+            [$lo, $hi] = $c <= 0.0 ? [0, 0] : NegativeBinomial::quantiles($a, $p, [$low, $high]);
             $out[] = ['to_come' => $mean, 'variance' => $var, 'low' => $lo, 'high' => $hi];
             $toCome += $mean;
             $variance += $var;
