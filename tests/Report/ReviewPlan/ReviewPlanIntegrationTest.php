@@ -10,6 +10,7 @@ use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Report\ReviewPlan\AccountReports;
 use Prosper202\Report\ReviewPlan\ReportReader;
 use Prosper202\Report\ReviewPlan\ReviewPlanRunner;
 use Prosper202\Report\ReviewPlan\ReviewPlanStore;
@@ -275,6 +276,88 @@ final class ReviewPlanIntegrationTest extends TestCase
         self::assertSame('failed', $runs[0]['status']);
         self::assertStringNotContainsString('report read failed', json_encode($runs[0]), 'the detail goes to the log, not the record');
         self::assertSame(self::NOW + 3600, self::controller(self::OWNER)->get($plan['id'])['data']['checks'][0]['next_run_at']);
+    }
+
+    public function testACheckWithoutItsPlanLeavesTheSchedule(): void
+    {
+        $api = self::controller(self::OWNER);
+        $plan = $api->create(self::body([['check' => 'wasted_spend', 'cadence' => 'weekly']]))['data'];
+        self::q('UPDATE 202_review_plan_checks SET next_run_at = ' . (self::NOW - 60)
+            . ' WHERE user_id = ' . self::OWNER);
+        self::q('DELETE FROM 202_review_plans WHERE plan_id = ' . $plan['id']);
+
+        $started = time();
+        self::assertSame(['ran' => 1, 'flagged' => 0, 'failed' => 0], self::runner()->due(self::NOW, time() + 5));
+        self::assertLessThan(5, time() - $started, 'the run ended before its deadline');
+        $sql = 'SELECT next_run_at FROM 202_review_plan_checks WHERE plan_id = ' . $plan['id'];
+        self::assertNull(self::$db->query($sql)->fetch_row()[0]);
+        self::assertSame(0, self::runner()->due(self::NOW, time() + 5)['ran']);
+    }
+
+    public function testAFailureThatCannotBeRecordedDoesNotStopTheHour(): void
+    {
+        $api = self::controller(self::OWNER);
+        $first = $api->create(self::body([['check' => 'wasted_spend', 'cadence' => 'weekly']]))['data'];
+        $second = $api->create(self::body([['check' => 'wasted_spend', 'cadence' => 'weekly']]))['data'];
+        foreach ([[$first, 120], [$second, 60]] as [$plan, $ago]) {
+            self::q('UPDATE 202_review_plan_checks SET next_run_at = ' . (self::NOW - $ago)
+                . ' WHERE plan_id = ' . $plan['id']);
+        }
+        // The first check's read fails with the runs table gone, so its
+        // failure cannot be recorded either; the second's read puts it back.
+        $reader = new class (self::$db) implements ReportReader {
+            private bool $broken = false;
+            private bool $restored = false;
+
+            public function __construct(private readonly \mysqli $db)
+            {
+            }
+
+            private function step(): ReportReader
+            {
+                if (!$this->broken) {
+                    $this->broken = true;
+                    $this->db->query('RENAME TABLE 202_review_plan_runs TO 202_review_plan_runs_away');
+                    throw new \RuntimeException('report read failed');
+                }
+                if (!$this->restored) {
+                    $this->restored = true;
+                    $this->db->query('RENAME TABLE 202_review_plan_runs_away TO 202_review_plan_runs');
+                }
+
+                return new AccountReports($this->db, 9701);
+            }
+
+            public function breakdown(array $params): array
+            {
+                return $this->step()->breakdown($params);
+            }
+
+            public function daypart(array $params): array
+            {
+                return $this->step()->daypart($params);
+            }
+
+            public function summary(array $params): array
+            {
+                return $this->step()->summary($params);
+            }
+        };
+        $log = ini_set('error_log', '/dev/null');
+        try {
+            $tally = self::runner(static fn (int $u): ReportReader => $reader)->due(self::NOW, time() + 5);
+        } finally {
+            ini_set('error_log', (string) $log);
+            if (self::$db->query("SHOW TABLES LIKE '202_review_plan_runs_away'")->num_rows > 0) {
+                self::q('RENAME TABLE 202_review_plan_runs_away TO 202_review_plan_runs');
+            }
+        }
+        $taken = 'the unrecorded check is not taken again';
+        self::assertSame(['ran' => 2, 'flagged' => 1, 'failed' => 1], $tally, $taken);
+        self::assertSame([], $api->runs($first['id'], [])['data']);
+        $next = $api->get($first['id'])['data']['checks'][0]['next_run_at'];
+        self::assertSame(self::NOW - 120, $next, 'still due next hour');
+        self::assertCount(1, $api->runs($second['id'], [])['data']);
     }
 
     public function testReplacingKeepsNamedChecksAndDropsTheRest(): void

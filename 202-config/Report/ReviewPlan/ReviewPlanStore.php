@@ -246,6 +246,16 @@ final class ReviewPlanStore
         });
     }
 
+    /** Take a check out of the schedule (one left without its plan). */
+    public function unschedule(int $userId, int $planId, int $checkId): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'UPDATE 202_review_plan_checks SET next_run_at = NULL WHERE check_id = ? AND plan_id = ? AND user_id = ?'
+        );
+        $this->conn->bind($stmt, 'iii', [$checkId, $planId, $userId]);
+        $this->conn->executeUpdate($stmt);
+    }
+
     /**
      * Checks due by $now, oldest due first, of accounts that are active and
      * may see campaign figures (the reports a check reads show cost and

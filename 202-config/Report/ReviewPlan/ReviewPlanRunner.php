@@ -45,12 +45,19 @@ final class ReviewPlanRunner
     {
         $store = new ReviewPlanStore($this->conn);
         $tally = ['ran' => 0, 'flagged' => 0, 'failed' => 0];
+        // A check whose run could not be recorded is still due: it is not
+        // taken twice in one run, and the read reaches past those.
+        $taken = [];
+        $limit = self::BATCH;
         while (time() < $deadline) {
-            $batch = $store->due($now, self::BATCH);
-            if ($batch === []) {
+            $rows = $store->due($now, $limit);
+            $batch = array_values(array_filter($rows, static fn (array $d): bool => !isset($taken[$d['check_id']])));
+            if ($batch === [] && count($rows) < $limit) {
                 break;
             }
+            $limit = self::BATCH + count($rows) - count($batch);
             foreach ($batch as $due) {
+                $taken[$due['check_id']] = true;
                 if (time() >= $deadline) {
                     break 2;
                 }
@@ -128,7 +135,11 @@ final class ReviewPlanRunner
                 }
             }
             if ($plan === null || $check === null) {
-                return CheckRunner::STATUS_UNAVAILABLE; // deleted since due() read it
+                // Deleted since due() read it, or a check whose plan row is
+                // gone: either way it leaves the selection (#37).
+                $store->unschedule($userId, $planId, $checkId);
+
+                return CheckRunner::STATUS_UNAVAILABLE;
             }
             $zone = new \DateTimeZone(AccountZone::read($this->conn, $userId));
             $answer = (new CheckRunner(($this->reportsFor)($userId), $this->installRoot))->run($plan, $check, $now, $zone);
@@ -138,13 +149,23 @@ final class ReviewPlanRunner
         } catch (\Throwable $e) {
             error_log('Review plan ' . $planId . ' check ' . $checkId . ' (account ' . $userId . ') failed: '
                 . $e::class . ': ' . $e->getMessage());
-            $store->recordRun($userId, $planId, $checkId, [
-                'status' => CheckRunner::STATUS_FAILED,
-                'flagged_rows' => 0,
-                'window_from' => null,
-                'window_to' => null,
-                'result' => ['reason' => 'The check could not run; it will be tried again in an hour. The server\'s error log has the detail.'],
-            ], $now, $now + self::RETRY_SECONDS);
+            // Recording the failure can fail too (a lost connection); that is
+            // logged, and due() does not take the check again this run, so
+            // the rest of the hour's checks still run.
+            try {
+                $store->recordRun($userId, $planId, $checkId, [
+                    'status' => CheckRunner::STATUS_FAILED,
+                    'flagged_rows' => 0,
+                    'window_from' => null,
+                    'window_to' => null,
+                    'result' => ['reason' => 'The check could not run; it will be tried again in an hour.'
+                        . ' The server\'s error log has the detail.'],
+                ], $now, $now + self::RETRY_SECONDS);
+            } catch (\Throwable $recordFailure) {
+                error_log('Review plan ' . $planId . ' check ' . $checkId . ' (account ' . $userId . ')'
+                    . ' failure not recorded: '
+                    . $recordFailure::class . ': ' . $recordFailure->getMessage());
+            }
 
             return CheckRunner::STATUS_FAILED;
         }

@@ -224,7 +224,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: []string{"review plan results", "what did my review plan flag", "rows to cut or scale", "review plans"}},
 	{Name: "review_plan_create", Command: []string{"review-plan", "create"}, Title: "Save a review plan", Kind: mcpCreate, NotHosted: true, NotStaged: true,
 		Omit: []string{"file", "remove-check", "no-monthly-budget"}, JSON: reviewPlanJSON(),
-		Words: []string{"save review plan", "schedule a weekly report check", "alert when a row goes over target", "review plans"}},
+		Words: []string{"save review plan", "schedule a weekly report check", "flag rows over target on a schedule", "review plans"}},
 	{Name: "review_plan_update", Command: []string{"review-plan", "update"}, Title: "Change a review plan", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
 		Args: []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)}, Omit: []string{"file"}, JSON: reviewPlanUpdateJSON(),
 		Words: []string{"change review plan", "add a check to my review plan", "change review target", "review plans"}},
