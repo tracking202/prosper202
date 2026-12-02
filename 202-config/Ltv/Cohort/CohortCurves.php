@@ -117,14 +117,9 @@ final class CohortCurves
             return null;
         }
 
-        $pooledNll = static function (array $x) use ($usable): float {
-            $s = 0.0;
-            foreach ($usable as $c) {
-                $s += self::nll($x, $c['w']);
-            }
-
-            return $s + 1e-3 * ($x[0] * $x[0] + $x[1] * $x[1]);
-        };
+        $pooled = self::tally($usable);
+        $pooledNll = static fn (array $x): float => self::tallyNll($x, $pooled)
+            + 1e-3 * ($x[0] * $x[0] + $x[1] * $x[1]);
         $pool = self::nelder($pooledNll, self::START, 400);
 
         $dm = static fn (int $t): float => (1 + $annualDiscount) ** (-$t / 12);
@@ -184,14 +179,13 @@ final class CohortCurves
             for ($i = 0; $i < $n; $i++) {
                 $pick[] = $usable[(int) floor($this->next() * $n)];
             }
-            $x = self::nelder(static function (array $x2) use ($pick): float {
-                $s = 0.0;
-                foreach ($pick as $c) {
-                    $s += self::nll($x2, $c['w']);
-                }
-
-                return $s + 1e-3 * ($x2[0] * $x2[0] + $x2[1] * $x2[1]);
-            }, $pool, 200);
+            $drawn = self::tally($pick);
+            $x = self::nelder(
+                static fn (array $x2): float => self::tallyNll($x2, $drawn)
+                    + 1e-3 * ($x2[0] * $x2[0] + $x2[1] * $x2[1]),
+                $pool,
+                200
+            );
             $refitCurves[] = $x;
             foreach (self::HORIZONS as $i => $h) {
                 $s = 0.0;
@@ -475,6 +469,70 @@ final class CohortCurves
         }
         if ($n > 1) {
             $ll += $prev * log(max(1e-300, $s));
+        }
+
+        return -$ll;
+    }
+
+    /**
+     * What nll() reads from a set of cohorts, summed over them: the
+     * customers lost at each month and those still there at each last
+     * month. nll() is a sum over months, so the set's likelihood is
+     * tallyNll() of this, one pass over the months rather than one per
+     * cohort.
+     *
+     * @param list<array{w: list<float>}> $cohorts
+     * @return array{lost: array<int, float>, kept: array<int, float>, months: int}
+     */
+    private static function tally(array $cohorts): array
+    {
+        $lost = [];
+        $kept = [];
+        $months = 0;
+        foreach ($cohorts as $c) {
+            $vals = $c['w'];
+            $n = count($vals);
+            $prev = $vals[0];
+            for ($t = 1; $t < $n; $t++) {
+                $cur = min($prev, $vals[$t]);
+                if ($prev - $cur > 0) {
+                    $lost[$t] = ($lost[$t] ?? 0.0) + ($prev - $cur);
+                }
+                $prev = $cur;
+            }
+            if ($n > 1) {
+                $kept[$n - 1] = ($kept[$n - 1] ?? 0.0) + $prev;
+                $months = max($months, $n - 1);
+            }
+        }
+
+        return ['lost' => $lost, 'kept' => $kept, 'months' => $months];
+    }
+
+    /**
+     * nll() of every cohort tally() read, summed.
+     *
+     * @param list<float> $x
+     * @param array{lost: array<int, float>, kept: array<int, float>, months: int} $tally
+     */
+    private static function tallyNll(array $x, array $tally): float
+    {
+        $a = exp($x[0]);
+        $b = exp($x[1]);
+        $ll = 0.0;
+        $p = $a / ($a + $b);
+        $s = 1 - $p;
+        for ($t = 1; $t <= $tally['months']; $t++) {
+            if ($t > 1) {
+                $p = $p * ($b + $t - 2) / ($a + $b + $t - 1);
+                $s -= $p;
+            }
+            if (isset($tally['lost'][$t])) {
+                $ll += $tally['lost'][$t] * log(max(1e-300, $p));
+            }
+            if (isset($tally['kept'][$t])) {
+                $ll += $tally['kept'][$t] * log(max(1e-300, $s));
+            }
         }
 
         return -$ll;

@@ -286,4 +286,115 @@ final class CohortMeasuresIntegrationTest extends TestCase
             self::assertArrayNotHasKey('email', $row);
         }
     }
+
+    public function testAPaymentTakenBackByADeletedConversionIsNotCounted(): void
+    {
+        $at = static fn (string $utc): int => self::utc($utc);
+        // 9: a sale deleted in September, and a renewal in August that
+        //    stands, so 9 first paid in August.
+        // 10: a sale deleted, revived in October and deleted again: never paid.
+        // 11: a sale deleted in August and revived later that month: the
+        //     revival is the payment that stands.
+        $this->exec("INSERT INTO 202_customers (customer_id, user_id, primary_ref, first_seen_time,
+                last_activity_time, created_at, updated_at) VALUES
+            (9, 1, 'c9', 0, 0, 0, 0), (10, 1, 'c10', 0, 0, 0, 0), (11, 1, 'c11', 0, 0, 0, 0)");
+        $events = [
+            [18, 9, 'purchase', 45, '2026-07-12 12:00', 501, null],
+            [19, 9, 'adjustment', -45, '2026-09-01 12:00', null, 'void:conv:501'],
+            [20, 9, 'renewal', 30, '2026-08-12 12:00', null, null],
+            [21, 10, 'purchase', 45, '2026-07-12 12:00', 502, null],
+            [22, 10, 'adjustment', -45, '2026-09-01 12:00', null, 'void:conv:502'],
+            [23, 10, 'purchase', 45, '2026-10-05 12:00', null, 'reinstate:conv:502:1'],
+            [24, 10, 'adjustment', -45, '2026-11-02 12:00', null, 'void:conv:502:1'],
+            [25, 11, 'purchase', 45, '2026-07-12 12:00', 503, null],
+            [26, 11, 'adjustment', -45, '2026-08-01 12:00', null, 'void:conv:503'],
+            [27, 11, 'purchase', 45, '2026-08-20 12:00', null, 'reinstate:conv:503:1'],
+        ];
+        $rows = [];
+        foreach ($events as [$id, $customer, $type, $amount, $when, $conv, $key]) {
+            $rows[] = sprintf(
+                "(%d, 1, %d, '%s', %s, 'USD', %d, 'conversion', %s, %s, %s, %d)",
+                $id,
+                $customer,
+                $type,
+                $amount,
+                $at($when),
+                $conv === null ? 'NULL' : (string) $conv,
+                $key === null ? 'NULL' : "'$key'",
+                $key === null ? 'NULL' : "'$key'",
+                $at($when)
+            );
+        }
+        $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, conv_id, external_ref, idempotency_key, created_at) VALUES '
+            . implode(', ', $rows));
+
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        [$from, $to] = [self::local('2026-06-01'), self::local('2026-12-01')];
+
+        $customer = static fn (string $cohort, string $last, int $n = 1): array => ['id' => null, 'name' => null,
+            'cohort' => self::key($cohort), 'last' => self::key($last), 'customers' => $n];
+        self::assertSame(self::sorted([
+            $customer('2026-07', '2026-09'),
+            $customer('2026-07', '2026-12'),
+            $customer('2026-07', '2026-10'),
+            // 4, 9 and 11.
+            $customer('2026-08', '2026-08', 3),
+        ]), self::sorted($measures->customers(1, null, self::ZONE, $from, $to, $now)));
+
+        $revenue = static fn (string $cohort, string $month, float $amount, int $other = 0): array => ['id' => null,
+            'name' => null, 'cohort' => self::key($cohort), 'month' => self::key($month), 'revenue' => $amount,
+            'other_currency' => $other];
+        // No month carries a deleted sale or the entry that took it back.
+        self::assertSame(self::sorted([
+            $revenue('2026-07', '2026-07', 190.0),
+            $revenue('2026-07', '2026-08', 70.0, 1),
+            $revenue('2026-07', '2026-09', 90.0),
+            $revenue('2026-07', '2026-10', 30.0),
+            $revenue('2026-07', '2026-11', 30.0),
+            $revenue('2026-08', '2026-08', 25.0 + 30.0 + 45.0),
+        ]), self::sorted($measures->revenue(1, null, 'USD', self::ZONE, $from, $to, $now)));
+    }
+
+    public function testASourcePageReadsOnlyItsOwnSources(): void
+    {
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        [$from, $to] = [self::local('2026-06-01'), self::local('2026-12-01')];
+
+        // Two customers each; the customers with no source after a source with as many.
+        self::assertSame([
+            ['id' => 20, 'name' => 'Social', 'customers' => 2],
+            ['id' => null, 'name' => null, 'customers' => 2],
+        ], $measures->sources(1, 'ppc_network', $from, $to, $now, 5, 0));
+        self::assertSame(
+            [['id' => null, 'name' => null, 'customers' => 2]],
+            $measures->sources(1, 'ppc_network', $from, $to, $now, 5, 1)
+        );
+
+        $ids = static fn (array $rows): array => array_values(array_unique(array_column($rows, 'id')));
+        self::assertSame([20], $ids($measures->customers(1, 'ppc_network', self::ZONE, $from, $to, $now, [20])));
+        self::assertSame([null], $ids($measures->customers(1, 'ppc_network', self::ZONE, $from, $to, $now, [null])));
+        self::assertSame([], $measures->customers(1, 'ppc_network', self::ZONE, $from, $to, $now, []));
+        self::assertSame([20], $ids($measures->revenue(1, 'ppc_network', 'USD', self::ZONE, $from, $to, $now, [20])));
+        self::assertSame(
+            [null],
+            $ids($measures->revenue(1, 'ppc_network', 'USD', self::ZONE, $from, $to, $now, [null]))
+        );
+
+        $controller = new CohortCurvesController(self::$db, 1);
+        $whole = $controller->curves(['months' => '6', 'by' => 'ppc_network'], $now);
+        $first = $controller->curves(['months' => '6', 'by' => 'ppc_network', 'limit' => '1'], $now);
+        self::assertSame([20], array_column($first['data'], 'id'));
+        self::assertTrue($first['truncated']);
+        self::assertSame($whole['data'][0], $first['data'][0], 'a source reads the same on any page');
+        $second = $controller->curves(['months' => '6', 'by' => 'ppc_network', 'limit' => '1', 'offset' => '1'], $now);
+        self::assertSame([null], array_column($second['data'], 'id'));
+        self::assertFalse($second['truncated']);
+        self::assertSame($whole['data'][1], $second['data'][0]);
+        $past = $controller->curves(['months' => '6', 'by' => 'ppc_network', 'offset' => '2'], $now);
+        self::assertSame([], $past['data']);
+        self::assertSame($whole['total'], $past['total']);
+    }
 }

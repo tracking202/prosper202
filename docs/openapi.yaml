@@ -20081,8 +20081,8 @@ components:
             direction: {type: string, enum: [better, worse, flat]}
             month: {type: integer}
             cohorts: {type: integer}
-            older_cohorts: {type: array, items: {type: string}}
-            newer_cohorts: {type: array, items: {type: string}}
+            older_cohorts: {type: array, items: {type: string}, description: "Every cohort in the oldest third compared, Y-m, oldest first"}
+            newer_cohorts: {type: array, items: {type: string}, description: "Every cohort in the newest third compared, Y-m, oldest first"}
             older_retention: {type: number}
             newer_retention: {type: number}
             change_per_month: {type: number}

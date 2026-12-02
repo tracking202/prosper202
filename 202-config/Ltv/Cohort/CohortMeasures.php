@@ -25,7 +25,9 @@ use Prosper202\Report\LocalTime;
  *
  * Revenue is every revenue event in the account's currency (refunds and
  * chargebacks subtract), by the month it happened; events in another currency
- * are counted, not added.
+ * are counted, not added. A payment whose conversion was deleted was never
+ * made: neither it nor the adjustment that took it back is counted
+ * (EVENT_NOT_VOIDED).
  *
  * With a source dimension each row also carries the source of the customer's
  * first click, read at that click's latest visit; each dimension row is joined
@@ -61,6 +63,26 @@ final class CohortMeasures
         ],
     ];
 
+    /**
+     * The revenue event (`re`) was not taken back by a
+     * deleted conversion. A deletion keeps the conversion's event and adds an
+     * offsetting adjustment keyed void:conv:<id> (void:conv:<id>:<n> for the
+     * event a revival posted again as reinstate:conv:<id>:<n>), dated at the
+     * deletion; a payment taken back was never made, so neither counts.
+     * paying() asks the same of each payment (`pr`), written out there so
+     * AccountScopedJoinTest can read its account tie.
+     */
+    private const string EVENT_NOT_VOIDED = "NOT EXISTS (SELECT 1 FROM 202_revenue_events vd
+            WHERE vd.user_id = re.user_id
+              AND vd.idempotency_key = CASE
+                  WHEN re.conv_id IS NOT NULL THEN CONCAT('void:conv:', re.conv_id)
+                  WHEN re.idempotency_key LIKE 'reinstate:conv:%'
+                      THEN CONCAT('void:', SUBSTRING(re.idempotency_key, 11))
+              END)";
+
+    /** The revenue event (`re`) is not the offsetting adjustment of a deleted conversion. */
+    private const string EVENT_NOT_A_VOID = "(re.idempotency_key IS NULL OR re.idempotency_key NOT LIKE 'void:conv:%')";
+
     public function __construct(private readonly Connection $conn)
     {
     }
@@ -69,12 +91,47 @@ final class CohortMeasures
      * Customers by first-payment month and last active month, for customers
      * who first paid in [$from, $to).
      *
+     * @param ?list<?int> $sourceIds only these sources (null: the customers with none), or every one
      * @return list<array{id: ?int, name: ?string, cohort: int, last: int, customers: int}>
      *     cohort and last as months since year 0 (year * 12 + month - 1)
      */
-    public function customers(int $userId, ?string $by, string $timezone, int $from, int $to, int $now): array
-    {
+    public function customers(
+        int $userId,
+        ?string $by,
+        string $timezone,
+        int $from,
+        int $to,
+        int $now,
+        ?array $sourceIds = null
+    ): array {
+        $rows = [];
+        $collect = static function (array $row) use (&$rows): void {
+            $rows[] = $row;
+        };
+        $this->eachCustomers($userId, $by, $timezone, $from, $to, $now, $sourceIds, $collect);
+
+        return $rows;
+    }
+
+    /**
+     * customers(), handed to $fn a row at a time as the server sends them,
+     * so a read of many sources holds one row rather than all of them.
+     *
+     * @param ?list<?int> $sourceIds
+     * @param callable(array{id: ?int, name: ?string, cohort: int, last: int, customers: int}): void $fn
+     */
+    public function eachCustomers(
+        int $userId,
+        ?string $by,
+        string $timezone,
+        int $from,
+        int $to,
+        int $now,
+        ?array $sourceIds,
+        callable $fn
+    ): void {
         [$sourceJoin, $id, $name] = $this->source($by);
+        [$only, $onlyTypes, $onlyValues] = self::only($id, $sourceIds);
         $first = LocalTime::datetimeSql('cu.first_paid', $timezone, $now);
         $last = LocalTime::datetimeSql('cu.last_active', $timezone, $now);
         $stmt = $this->conn->prepareRead(
@@ -84,24 +141,28 @@ final class CohortMeasures
                     COUNT(*) AS customers
              FROM (" . $this->paying() . ") cu
              $sourceJoin
-             WHERE cu.first_paid >= ? AND cu.first_paid < ?
+             WHERE cu.first_paid >= ? AND cu.first_paid < ? $only
              GROUP BY $id, $name, cohort_ym, last_ym"
         );
-        $this->conn->bind($stmt, 'iiiiiii', [$userId, $now, $now, $userId, $userId, $from, $to]);
-
-        return array_map(static fn (array $row): array => [
-            'id' => self::idOf($row['id']),
-            'name' => $row['name'] === null ? null : (string) $row['name'],
-            'cohort' => self::monthKey($row['cohort_ym']),
-            'last' => self::monthKey($row['last_ym']),
-            'customers' => self::count($row['customers'], 'customers'),
-        ], $this->conn->fetchAll($stmt));
+        $this->conn->bind($stmt, 'iiiiiii' . $onlyTypes, [
+            $userId, $now, $now, $userId, $userId, $from, $to, ...$onlyValues,
+        ]);
+        $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
+            $fn([
+                'id' => self::idOf($row['id']),
+                'name' => $row['name'] === null ? null : (string) $row['name'],
+                'cohort' => self::monthKey($row['cohort_ym']),
+                'last' => self::monthKey($row['last_ym']),
+                'customers' => self::count($row['customers'], 'customers'),
+            ]);
+        });
     }
 
     /**
      * Revenue by first-payment month and the month it happened, for customers
      * who first paid in [$from, $to) and events before $to.
      *
+     * @param ?list<?int> $sourceIds only these sources (null: the customers with none), or every one
      * @return list<array{id: ?int, name: ?string, cohort: int, month: int, revenue: float, other_currency: int}>
      */
     public function revenue(
@@ -111,9 +172,38 @@ final class CohortMeasures
         string $timezone,
         int $from,
         int $to,
-        int $now
+        int $now,
+        ?array $sourceIds = null
     ): array {
+        $rows = [];
+        $collect = static function (array $row) use (&$rows): void {
+            $rows[] = $row;
+        };
+        $this->eachRevenue($userId, $by, $currency, $timezone, $from, $to, $now, $sourceIds, $collect);
+
+        return $rows;
+    }
+
+    /**
+     * revenue(), handed to $fn a row at a time as the server sends them.
+     *
+     * @param ?list<?int> $sourceIds
+     * @param callable(array{id: ?int, name: ?string, cohort: int, month: int, revenue: float,
+     *     other_currency: int}): void $fn
+     */
+    public function eachRevenue(
+        int $userId,
+        ?string $by,
+        string $currency,
+        string $timezone,
+        int $from,
+        int $to,
+        int $now,
+        ?array $sourceIds,
+        callable $fn
+    ): void {
         [$sourceJoin, $id, $name] = $this->source($by);
+        [$only, $onlyTypes, $onlyValues] = self::only($id, $sourceIds);
         $first = LocalTime::datetimeSql('cu.first_paid', $timezone, $now);
         $occurred = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
         $stmt = $this->conn->prepareRead(
@@ -126,19 +216,56 @@ final class CohortMeasures
              INNER JOIN 202_revenue_events re ON re.customer_id = cu.customer_id AND re.user_id = cu.user_id
              $sourceJoin
              WHERE cu.first_paid >= ? AND cu.first_paid < ? AND re.occurred_at < ?
+               AND " . self::EVENT_NOT_A_VOID . ' AND ' . self::EVENT_NOT_VOIDED . " $only
              GROUP BY $id, $name, cohort_ym, ym"
         );
-        $this->conn->bind($stmt, 'ssiiiiiiii', [
-            $currency, $currency, $userId, $now, $now, $userId, $userId, $from, $to, $to,
+        $this->conn->bind($stmt, 'ssiiiiiiii' . $onlyTypes, [
+            $currency, $currency, $userId, $now, $now, $userId, $userId, $from, $to, $to, ...$onlyValues,
         ]);
+        $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
+            $fn([
+                'id' => self::idOf($row['id']),
+                'name' => $row['name'] === null ? null : (string) $row['name'],
+                'cohort' => self::monthKey($row['cohort_ym']),
+                'month' => self::monthKey($row['ym']),
+                'revenue' => self::money($row['revenue'], 'revenue'),
+                'other_currency' => self::count($row['other_currency'], 'other_currency'),
+            ]);
+        });
+    }
+
+    /**
+     * The sources of the customers who first paid in [$from, $to), most
+     * customers first and the customers with no source after the sources
+     * with as many: at most $limit of them, after the first $offset.
+     *
+     * @return list<array{id: ?int, name: ?string, customers: int}>
+     */
+    public function sources(
+        int $userId,
+        string $by,
+        int $from,
+        int $to,
+        int $now,
+        int $limit,
+        int $offset
+    ): array {
+        [$sourceJoin, $id, $name] = $this->source($by);
+        $stmt = $this->conn->prepareRead(
+            "SELECT $id AS id, $name AS name, COUNT(*) AS customers
+             FROM (" . $this->paying() . ") cu
+             $sourceJoin
+             WHERE cu.first_paid >= ? AND cu.first_paid < ?
+             GROUP BY $id, $name
+             ORDER BY customers DESC, $id IS NULL, $id
+             LIMIT ? OFFSET ?"
+        );
+        $this->conn->bind($stmt, 'iiiiiiiii', [$userId, $now, $now, $userId, $userId, $from, $to, $limit, $offset]);
 
         return array_map(static fn (array $row): array => [
             'id' => self::idOf($row['id']),
             'name' => $row['name'] === null ? null : (string) $row['name'],
-            'cohort' => self::monthKey($row['cohort_ym']),
-            'month' => self::monthKey($row['ym']),
-            'revenue' => self::money($row['revenue'], 'revenue'),
-            'other_currency' => self::count($row['other_currency'], 'other_currency'),
+            'customers' => self::count($row['customers'], 'customers'),
         ], $this->conn->fetchAll($stmt));
     }
 
@@ -156,6 +283,13 @@ final class CohortMeasures
                     SELECT pr.customer_id, MIN(pr.occurred_at) AS first_paid, MAX(pr.occurred_at) AS last_paid
                     FROM 202_revenue_events pr
                     WHERE pr.user_id = ? AND pr.amount > 0 AND pr.event_type IN ('purchase', 'renewal', 'one_time')
+                      AND NOT EXISTS (SELECT 1 FROM 202_revenue_events vd
+                          WHERE vd.user_id = pr.user_id
+                            AND vd.idempotency_key = CASE
+                                WHEN pr.conv_id IS NOT NULL THEN CONCAT('void:conv:', pr.conv_id)
+                                WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
+                                    THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
+                            END)
                     GROUP BY pr.customer_id
                 ) p ON p.customer_id = c.customer_id
                 LEFT JOIN (
@@ -168,6 +302,36 @@ final class CohortMeasures
                     GROUP BY sb.customer_id
                 ) s ON s.customer_id = c.customer_id
                 WHERE c.user_id = ? AND c.merged_into_customer_id IS NULL";
+    }
+
+    /**
+     * A condition keeping only the rows of $sourceIds (null among them: the
+     * rows with no source), its bind types and values; nothing for null.
+     *
+     * @param ?list<?int> $sourceIds
+     * @return array{0: string, 1: string, 2: list<int>}
+     */
+    private static function only(string $id, ?array $sourceIds): array
+    {
+        if ($sourceIds === null) {
+            return ['', '', []];
+        }
+        if ($id === 'NULL') {
+            throw new \InvalidArgumentException('Sources named without a source dimension');
+        }
+        $ids = array_values(array_filter($sourceIds, static fn (?int $v): bool => $v !== null));
+        $parts = [];
+        if ($ids !== []) {
+            $parts[] = "$id IN (" . implode(', ', array_fill(0, count($ids), '?')) . ')';
+        }
+        if (in_array(null, $sourceIds, true)) {
+            $parts[] = "$id IS NULL";
+        }
+        if ($parts === []) {
+            return ['AND FALSE', '', []];
+        }
+
+        return ['AND (' . implode(' OR ', $parts) . ')', str_repeat('i', count($ids)), $ids];
     }
 
     /**

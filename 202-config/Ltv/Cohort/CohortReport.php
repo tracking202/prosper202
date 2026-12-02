@@ -46,32 +46,64 @@ final class CohortReport
     {
         $byKey = [];
         foreach ($customers as $row) {
-            $key = $row['cohort'];
-            if ($key < $firstKey || $key > $lastKey) {
-                continue;
-            }
-            $span = $lastKey - $key;
-            $byKey[$key] ??= ['key' => $key, 'counts' => array_fill(0, $span + 1, 0), 'revenue' => array_fill(0, $span + 1, 0.0)];
-            $through = min($span, max(0, $row['last'] - $key));
-            for ($k = 0; $k <= $through; $k++) {
-                $byKey[$key]['counts'][$k] += $row['customers'];
-            }
+            self::addCustomers($byKey, $row, $firstKey, $lastKey);
         }
         $other = 0;
         foreach ($revenue as $row) {
-            $other += $row['other_currency'];
-            $key = $row['cohort'];
-            if (!isset($byKey[$key])) {
-                continue;
-            }
+            $other += self::addRevenue($byKey, $row, $lastKey);
+        }
+
+        return self::built($byKey, $other);
+    }
+
+    /**
+     * cohorts() a row at a time: every customers row first, then revenue,
+     * then built().
+     *
+     * @param array<int, array{key: int, counts: list<int>, revenue: list<float>}> $byKey
+     * @param array{cohort: int, last: int, customers: int} $row
+     */
+    public static function addCustomers(array &$byKey, array $row, int $firstKey, int $lastKey): void
+    {
+        $key = $row['cohort'];
+        if ($key < $firstKey || $key > $lastKey) {
+            return;
+        }
+        $span = $lastKey - $key;
+        $byKey[$key] ??= ['key' => $key, 'counts' => array_fill(0, $span + 1, 0), 'revenue' => array_fill(0, $span + 1, 0.0)];
+        $through = min($span, max(0, $row['last'] - $key));
+        for ($k = 0; $k <= $through; $k++) {
+            $byKey[$key]['counts'][$k] += $row['customers'];
+        }
+    }
+
+    /**
+     * @param array<int, array{key: int, counts: list<int>, revenue: list<float>}> $byKey
+     * @param array{cohort: int, month: int, revenue: float, other_currency: int} $row
+     * @return int the row's events in another currency
+     */
+    public static function addRevenue(array &$byKey, array $row, int $lastKey): int
+    {
+        $key = $row['cohort'];
+        if (isset($byKey[$key])) {
             $k = max(0, $row['month'] - $key);
             if ($k <= $lastKey - $key) {
                 $byKey[$key]['revenue'][$k] += $row['revenue'];
             }
         }
+
+        return $row['other_currency'];
+    }
+
+    /**
+     * @param array<int, array{key: int, counts: list<int>, revenue: list<float>}> $byKey
+     * @return array{cohorts: list<array{key: int, counts: list<int>, revenue: list<float>}>, other_currency: int}
+     */
+    public static function built(array $byKey, int $otherCurrency): array
+    {
         ksort($byKey);
 
-        return ['cohorts' => array_values($byKey), 'other_currency' => $other];
+        return ['cohorts' => array_values($byKey), 'other_currency' => $otherCurrency];
     }
 
     /**
@@ -170,7 +202,7 @@ final class CohortReport
         $total['curve'] = $curve;
         $total['months_active'] = self::ranges($fit['blend'], null);
         $total['ltv'] = $value === null ? null : self::ranges($fit['blend'], $value);
-        $total['trend'] = self::trend($fit['verdict'], $fit['trend']);
+        $total['trend'] = self::trend($fit['verdict'], $fit['trend'], $cohorts);
         $total['spread'] = null;
         if (!in_array(null, $fit['spread'], true) && $fit['spread'] !== []) {
             $total['spread'] = [];
@@ -285,9 +317,10 @@ final class CohortReport
     /**
      * @param ?array{k: int, n: int, t: float, dir: string} $verdict
      * @param list<array<string, mixed>> $trend
+     * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
      * @return ?array<string, mixed>
      */
-    private static function trend(?array $verdict, array $trend): ?array
+    private static function trend(?array $verdict, array $trend, array $cohorts): ?array
     {
         if ($verdict === null) {
             return null;
@@ -301,8 +334,8 @@ final class CohortReport
                 'direction' => $verdict['dir'],
                 'month' => $t['k'],
                 'cohorts' => $t['n'],
-                'older_cohorts' => array_map(self::label(...), $t['oldKeys']),
-                'newer_cohorts' => array_map(self::label(...), $t['newKeys']),
+                'older_cohorts' => self::between($cohorts, $t['k'], $t['oldKeys']),
+                'newer_cohorts' => self::between($cohorts, $t['k'], $t['newKeys']),
                 'older_retention' => round($t['oldAvg'], 4),
                 'newer_retention' => round($t['newAvg'], 4),
                 'change_per_month' => round($t['slope'], 4),
@@ -311,5 +344,26 @@ final class CohortReport
         }
 
         return null;
+    }
+
+    /**
+     * The cohorts of one third a trend compares: CohortCurves gives its first
+     * and last, and the third is every cohort between them that has reached
+     * the trend's month.
+     *
+     * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
+     * @param array{0: int, 1: int} $ends
+     * @return list<string>
+     */
+    private static function between(array $cohorts, int $month, array $ends): array
+    {
+        $labels = [];
+        foreach ($cohorts as $c) {
+            if ($c['key'] >= $ends[0] && $c['key'] <= $ends[1] && count($c['counts']) - 1 >= $month) {
+                $labels[] = self::label($c['key']);
+            }
+        }
+
+        return $labels;
     }
 }

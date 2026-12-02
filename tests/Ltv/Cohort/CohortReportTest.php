@@ -120,4 +120,33 @@ final class CohortReportTest extends TestCase
         self::assertSame('2026-01', CohortReport::label(self::key('2026-01')));
         self::assertSame('2025-12', CohortReport::label(self::key('2025-12')));
     }
+
+    public function testTheTrendNamesEveryCohortItCompares(): void
+    {
+        // Twelve monthly cohorts, newer ones keeping more.
+        $cohorts = [];
+        foreach (range(0, 11) as $i) {
+            $counts = [100];
+            for ($k = 1; $k <= 11 - $i; $k++) {
+                $counts[] = (int) round(100 * (0.5 + 0.04 * $i) ** $k);
+            }
+            $cohorts[] = ['key' => self::key('2026-01') + $i, 'counts' => $counts,
+                'revenue' => array_fill(0, count($counts), 10.0)];
+        }
+        $trend = CohortReport::account($cohorts, self::key('2026-12'), 0, self::SETTINGS)['total']['trend'];
+
+        self::assertIsArray($trend);
+        // The cohorts that reached the trend's month, oldest first; a third of them each side.
+        $reached = [];
+        foreach ($cohorts as $c) {
+            if (count($c['counts']) - 1 >= $trend['month']) {
+                $reached[] = CohortReport::label($c['key']);
+            }
+        }
+        self::assertCount($trend['cohorts'], $reached);
+        $third = intdiv(count($reached), 3);
+        self::assertGreaterThanOrEqual(3, $third, 'a third with a middle cohort');
+        self::assertSame(array_slice($reached, 0, $third), $trend['older_cohorts']);
+        self::assertSame(array_slice($reached, -$third), $trend['newer_cohorts']);
+    }
 }

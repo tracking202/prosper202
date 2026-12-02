@@ -182,6 +182,9 @@ tool `ltv_cohort_curves` is offered by the hosted connector too.
   `discount_rate_pct` a year (0–50, default 0). Revenue is the account
   currency's events, refunds and chargebacks subtracting; events in another
   currency are counted in `other_currency_events`, not added.
+- **A deleted conversion** was never a payment: its sale and the entry that
+  took it back are both left out, so it neither makes a customer nor moves
+  a month's revenue. A sale a revival posted again counts from the revival.
 
 | Parameter | |
 |---|---|
@@ -214,7 +217,9 @@ cohorts keep customers better, worse or the same (`direction` `better`,
 `worse` or `flat`), compared at `month`: month 3 when five or more cohorts
 reached it, else month 1, or a month up to 6 where the change is clear. It
 is `flat` unless the change across cohorts is at least twice its standard
-error, and `null` until four cohorts reach month 1. `problems` says why a part is missing: no first payment in
+error, and `null` until four cohorts reach month 1. `older_cohorts` and
+`newer_cohorts` list the cohorts of the oldest and newest third it compares,
+and `older_retention` and `newer_retention` are theirs. `problems` says why a part is missing: no first payment in
 the window, every cohort only in its first month, or no revenue in the
 account's currency (months active come without a lifetime value). The
 answer also echoes `by`, `currency`, `window` (the first and last cohort and

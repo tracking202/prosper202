@@ -100,11 +100,57 @@ class CohortCurvesController
             $lastKey = (int) $thisMonth->format('Y') * 12 + (int) $thisMonth->format('n') - 2;
             $firstKey = $lastKey - $months + 1;
             $measures = new CohortMeasures(new Connection($this->db));
-            $dimension = $sourceRows ? $by : null;
             $from = $first->getTimestamp();
             $to = $thisMonth->getTimestamp();
-            $customers = $measures->customers($this->userId, $dimension, $zone, $from, $to, $now);
-            $revenue = $measures->revenue($this->userId, $dimension, $currency, $zone, $from, $to, $now);
+            // The account's cohorts are read without a source; a source page
+            // reads the page's sources and only their rows (#35: the rows of
+            // every source of a large account do not fit in a request).
+            $customers = $measures->customers($this->userId, null, $zone, $from, $to, $now);
+            $revenue = $measures->revenue($this->userId, null, $currency, $zone, $from, $to, $now);
+            $page = [];
+            $truncated = false;
+            $built = [];
+            if ($sourceRows) {
+                [$page, $truncated] = PageRows::cut(
+                    $measures->sources($this->userId, $by, $from, $to, $now, PageRows::fetchLimit($limit), $offset),
+                    $limit
+                );
+                $ids = array_column($page, 'id');
+                foreach ($page as $source) {
+                    $built[$source['id'] ?? 0] = ['cohorts' => [], 'other' => 0];
+                }
+                if ($page !== []) {
+                    $measures->eachCustomers(
+                        $this->userId,
+                        $by,
+                        $zone,
+                        $from,
+                        $to,
+                        $now,
+                        $ids,
+                        static function (array $row) use (&$built, $firstKey, $lastKey): void {
+                            CohortReport::addCustomers($built[$row['id'] ?? 0]['cohorts'], $row, $firstKey, $lastKey);
+                        }
+                    );
+                    $measures->eachRevenue(
+                        $this->userId,
+                        $by,
+                        $currency,
+                        $zone,
+                        $from,
+                        $to,
+                        $now,
+                        $ids,
+                        static function (array $row) use (&$built, $lastKey): void {
+                            $built[$row['id'] ?? 0]['other'] += CohortReport::addRevenue(
+                                $built[$row['id'] ?? 0]['cohorts'],
+                                $row,
+                                $lastKey
+                            );
+                        }
+                    );
+                }
+            }
         } catch (HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -115,26 +161,11 @@ class CohortCurvesController
         $all = CohortReport::cohorts($customers, $revenue, $firstKey, $lastKey);
         $account = CohortReport::account($all['cohorts'], $lastKey, $all['other_currency'], $settings);
         if ($sourceRows) {
-            $groups = [];
-            foreach ($customers as $row) {
-                $groups[$row['id'] ?? 0] ??= ['id' => $row['id'], 'name' => $row['name'], 'customers' => [],
-                    'revenue' => [], 'count' => 0];
-                $groups[$row['id'] ?? 0]['customers'][] = $row;
-                $groups[$row['id'] ?? 0]['count'] += $row['customers'];
-            }
-            foreach ($revenue as $row) {
-                if (isset($groups[$row['id'] ?? 0])) {
-                    $groups[$row['id'] ?? 0]['revenue'][] = $row;
-                }
-            }
-            $groups = array_values($groups);
-            usort($groups, static fn (array $a, array $b): int => [$b['count'], $a['id'] ?? PHP_INT_MAX]
-                <=> [$a['count'], $b['id'] ?? PHP_INT_MAX]);
-            [$page, $truncated] = PageRows::cut(array_slice($groups, $offset, PageRows::fetchLimit($limit)), $limit);
-            $rows = array_map(static function (array $g) use ($firstKey, $lastKey, $settings): array {
-                $built = CohortReport::cohorts($g['customers'], $g['revenue'], $firstKey, $lastKey);
+            $rows = array_map(static function (array $source) use ($built, $lastKey, $settings): array {
+                $own = $built[$source['id'] ?? 0];
+                $cohorts = CohortReport::built($own['cohorts'], $own['other'])['cohorts'];
 
-                return CohortReport::source($g['id'], $g['name'], $built['cohorts'], $lastKey, $settings);
+                return CohortReport::source($source['id'], $source['name'], $cohorts, $lastKey, $settings);
             }, $page);
         } else {
             [$rows, $truncated] = PageRows::cut(

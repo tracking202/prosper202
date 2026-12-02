@@ -51,8 +51,14 @@ $answer = null;
 $fieldErrors = [];
 $failure = '';
 $params = array_filter($given, static fn (string $v): bool => $v !== '');
-$params['limit'] = (string) (($given['by'] === '' || $given['by'] === 'cohort')
-    ? CohortCurvesController::MAX_MONTHS : CohortCurvesController::MAX_SOURCE_LIMIT);
+$bySource = $given['by'] !== '' && $given['by'] !== 'cohort';
+$params['limit'] = (string) ($bySource ? CohortCurvesController::MAX_SOURCE_LIMIT : CohortCurvesController::MAX_MONTHS);
+// Sources come a page at a time, most customers first; the pager below the
+// table carries the offset, and Apply starts again from the first page.
+$offsetRaw = $_GET['offset'] ?? '';
+if ($bySource && $offsetRaw !== '') {
+    $params['offset'] = is_string($offsetRaw) ? $offsetRaw : "\0";
+}
 try {
     $answer = (new CohortCurvesController($db, $accountId))->curves($params);
 } catch (ValidationException $refused) {
@@ -102,6 +108,15 @@ $tile = static function (string $label, string $value, string $sub, string $tone
 $empty = static function (string $title, string $body) use ($e): string {
     return '<div class="p202-empty"><i class="bi bi-people p202-empty__icon"></i>'
         . '<strong class="p202-empty__title">' . $e($title) . '</strong><div>' . $e($body) . '</div></div>';
+};
+// A page of sources: the figures as given and the offset, back to the table.
+$pageAt = static function (int $offset) use ($given, $self): string {
+    $query = array_filter($given, static fn (string $v): bool => $v !== '' && $v !== "\0");
+    if ($offset > 0) {
+        $query['offset'] = (string) $offset;
+    }
+
+    return $self . ($query === [] ? '' : '?' . http_build_query($query)) . '#cohort-curves-rows';
 };
 $errorOf = static function (string $name) use ($fieldErrors): string {
     $message = $fieldErrors[$name] ?? '';
@@ -191,7 +206,10 @@ template_top('Cohort curves');
         . ' in progress is left out. Without a gross margin, lifetime value is revenue.',
 ]); ?>
 
-<?php if ($fieldErrors !== []) { ?>
+<?php if (isset($fieldErrors['offset']) && is_string($fieldErrors['offset'])) { ?>
+    <?php echo p202_flash('bad', 'Nothing was worked out: the page of sources asked for is not one ('
+        . $fieldErrors['offset'] . '). Apply again to start from the first page.'); ?>
+<?php } elseif ($fieldErrors !== []) { ?>
     <?php echo p202_flash('bad', 'Nothing was worked out: see the fields marked above.'); ?>
 <?php } elseif ($failure !== '') { ?>
     <?php echo p202_flash('bad', $failure); ?>
@@ -303,6 +321,27 @@ template_top('Cohort curves');
                         </tbody>
                     </table>
                 </div>
+            <?php } ?>
+            <?php if ($sourceRows && ($answer['truncated'] || $answer['offset'] > 0)) { ?>
+                <nav class="mt-3 d-flex align-items-center gap-3" aria-label="Pages of sources">
+                    <span class="form-text"><?php echo $e($answer['data'] === []
+                        ? 'No sources past the first ' . number_format($answer['offset'])
+                        : 'Sources ' . number_format($answer['offset'] + 1) . ' to '
+                            . number_format($answer['offset'] + count($answer['data']))
+                            . ', most customers first' . ($answer['truncated'] ? '; more follow' : '')); ?></span>
+                    <ul class="pagination pagination-sm mb-0">
+                        <?php if ($answer['offset'] > 0) { ?>
+                            <li class="page-item"><a class="page-link" href="<?php echo $e($pageAt(
+                                max(0, $answer['offset'] - $answer['limit'])
+                            )); ?>">‹ Previous</a></li>
+                        <?php } ?>
+                        <?php if ($answer['truncated']) { ?>
+                            <li class="page-item"><a class="page-link" href="<?php echo $e($pageAt(
+                                $answer['offset'] + $answer['limit']
+                            )); ?>">Next ›</a></li>
+                        <?php } ?>
+                    </ul>
+                </nav>
             <?php } ?>
         </div>
         <?php
