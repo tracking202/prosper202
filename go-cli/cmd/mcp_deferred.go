@@ -219,9 +219,37 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Omit:  []string{"markdown"},
 		Note:  "Written for the settings given; save skill_md as <skill>/SKILL.md, or follow it now.",
 		Words: skillWords("skill text", "ad account audit", "weekly performance review", "search terms cleanup", "creative fatigue check")},
+
+	// Review plans (Analyze › Review Plans): checks the hourly cron runs on the account's own data. The
+	// writes need reports:write, which an AI connection's key does not hold, and are not stageable.
+	{Name: "review_plan_suggest", Command: []string{"review-plan", "suggest"}, Title: "Suggest a review plan", Kind: mcpRead,
+		Omit: []string{"save", "name", "currency", "year", "other-channels"}, Note: "Its draft is a plan review_plan_create saves.",
+		Words: []string{"review plan", "what should I check every week", "reporting cadence", "suggest a review schedule", "action points"}},
+	{Name: "review_plan_list", Command: []string{"review-plan", "list"}, Title: "Review plans", Kind: mcpRead,
+		Words: []string{"review plans", "saved review plans", "scheduled report checks", "action points"}},
+	{Name: "review_plan_get", Command: []string{"review-plan", "get"}, Title: "A review plan", Kind: mcpRead,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Words: []string{"review plan checks", "review plan schedule", "review plans"}},
+	{Name: "review_plan_runs", Command: []string{"review-plan", "runs"}, Title: "A review plan's runs", Kind: mcpRead,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Words: []string{"review plan results", "what did my review plan flag", "rows to cut or scale", "review plans"}},
+	{Name: "review_plan_create", Command: []string{"review-plan", "create"}, Title: "Save a review plan", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Omit: []string{"file", "remove-check", "no-monthly-budget"}, JSON: reviewPlanJSON(),
+		Words: []string{"save review plan", "schedule a weekly report check", "flag rows over target on a schedule", "review plans"}},
+	{Name: "review_plan_update", Command: []string{"review-plan", "update"}, Title: "Change a review plan", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Args: []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)}, Omit: []string{"file"}, JSON: reviewPlanUpdateJSON(),
+		Words: []string{"change review plan", "add a check to my review plan", "change review target", "review plans"}},
+	{Name: "review_plan_run", Command: []string{"review-plan", "run"}, Title: "Run a review plan now", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Note:  "Leaves the schedule as it was.",
+		Words: []string{"run review plan now", "check my review plan now", "review plans"}},
+	{Name: "review_plan_delete", Command: []string{"review-plan", "delete"}, Title: "Delete a review plan", Kind: mcpDelete, NotHosted: true, NotStaged: true,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list); or give ids for several.", false)},
+		Note:  deleteNote,
+		Words: []string{"delete review plan", "remove review plan", "review plans"}},
 	// Overview › Channel Mix: what each traffic source's spend adds to total sales, and the budget move that pays.
 	{Name: "report_channel_mix", Command: []string{"report", "channel-mix"}, Title: "Channel mix: what each traffic source adds", Kind: mcpRead, Omit: append([]string{"weekly"}, rareFilters...),
-		Note:  "A weekly model of total sales against each traffic source's spend over the account's whole weeks before this one (weeks, default 104). Each of channels gives the sales its clicks are credited with (tracked_sales), what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return; low to high holds in 8 of 10 reruns), a verdict, and suggested_weekly_spend. plan names the one budget move the model can stand behind, if any; with margin (a gross margin percentage) it is judged against break_even. Read warnings before acting on it: a mix model shows what moved with sales, and a holdout test proves it. Totals only, no customer records; nothing is read from an ad platform.",
+		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
 		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
 }
 
