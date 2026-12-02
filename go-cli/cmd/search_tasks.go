@@ -140,6 +140,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"pause a maxx test", "stop the landing page test"}},
 	{Run: "p202 maxx experiment stats",
 		Phrases: []string{"maxx test results", "which landing page variant is winning", "a/b test results by variant"}},
+	{Run: "p202 maxx experiment sources",
+		Phrases: []string{"maxx test results by traffic source", "which landing page variant wins on each traffic source", "a/b test results per traffic source account", "maxx experiment results by traffic source", "experiment breakdown by ad network account"}},
 	{Run: "p202 maxx site list",
 		Phrases: []string{"maxx snippet", "maxx sites", "maxx postback url"}},
 	{Run: "p202 maxx site seen",
@@ -196,6 +198,10 @@ var searchTasks = []searchTask{
 		Phrases: []string{"overall performance", "how are we doing", "performance today", "profit and roi"}},
 	{Run: "p202 report summary --aff-campaign-id 1,4",
 		Phrases: []string{"combined total", "several campaigns together", "total for a set of campaigns"}},
+
+	{Run: "p202 autopilot suggest",
+		Phrases: []string{"budget suggestions", "what to scale", "where to move budget", "which traffic source to pause",
+			"next week's budget", "autopilot", "budget allocation", "suggest budget changes"}},
 
 	// Analyze: each page is one breakdown dimension.
 	{Run: "p202 report breakdown --breakdown keyword", Pages: []string{"Analyze › Keywords"}},
@@ -272,7 +278,7 @@ var searchTasks = []searchTask{
 	{Run: "p202 system integrations record-held",
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
 	// The CLI's own setting: the docs call it the install's base URL.
-	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url"}},
+	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url"}},
 	{Run: "p202 user list", Pages: []string{"User Management"},
 		Phrases: []string{"team members"}},
 	{Run: "p202 attribution breakdown", Pages: []string{"Attribution"},

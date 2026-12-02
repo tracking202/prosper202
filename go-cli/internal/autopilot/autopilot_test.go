@@ -1,0 +1,482 @@
+package autopilot
+
+import (
+	"encoding/json"
+	"math"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// TestRNGDrawsWhatTheReferenceDraws holds the generator to autopilot.js's:
+// the values below are node's, for the same seed (with a two-byte and an
+// astral character, which charCodeAt reads as one and two code units).
+func TestRNGDrawsWhatTheReferenceDraws(t *testing.T) {
+	seed := "autopilot-1.0|2026-11-30é😀"
+	if got := fnv1a(seed); got != 4183347397 {
+		t.Fatalf("hash = %d, want 4183347397", got)
+	}
+	g := newRNG(seed)
+	got := []float64{g.u(), g.u(), g.u(), g.normal(), g.gamma(0.4), g.gamma(3.7), g.gamma(120.5), g.u()}
+	want := []float64{0.014569583116099238, 0.3779381471686065, 0.8003144953399897, -0.3478464623861441,
+		0.13381699487535773, 6.269112548318588, 114.3738277451703, 0.9675350713077933}
+	for i := range want {
+		if math.Abs(got[i]-want[i]) > 1e-12*math.Max(1, math.Abs(want[i])) {
+			t.Errorf("draw %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+// days builds 28 days of one source: clicks a day at cpc, sales per click,
+// revenue per sale, bots per click.
+func days(clicks, cpc, cr, value, bot float64) []Day {
+	out := make([]Day, 28)
+	for d := range out {
+		sales := math.Round(clicks * cr)
+		out[d] = Day{Clicks: clicks, Bots: math.Round(clicks * bot), Sales: sales, Revenue: sales * value, Cost: clicks * cpc}
+	}
+	return out
+}
+
+func baseInput() Input {
+	return Input{
+		Days: 28, Step: 25, Seed: "test", LagCohorts: 28,
+		Sources: []Source{
+			{ID: "1", Name: "Winner", Days: days(100, 0.5, 0.05, 30, 0.02)}, // $50 a day for $150 a day
+			{ID: "2", Name: "Loser", Days: days(100, 0.5, 0.005, 30, 0.02)}, // $50 a day for $15 a day
+			{ID: "3", Name: "NoCost", Days: days(50, 0, 0.02, 30, 0)},
+		},
+	}
+}
+
+func mustSuggest(t *testing.T, in Input) Output {
+	t.Helper()
+	out, err := Suggest(in, Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func moveOf(out Output, source, kind string) *Move {
+	for i := range out.Moves {
+		if out.Moves[i].Source == source && out.Moves[i].Kind == kind {
+			return &out.Moves[i]
+		}
+	}
+	return nil
+}
+
+func TestSuggestRaisesTheWinnerPausesTheLoserAndSkipsWhatHasNoCost(t *testing.T) {
+	out := mustSuggest(t, baseInput())
+	raise := moveOf(out, "1", "raise")
+	if raise == nil {
+		t.Fatalf("no raise for the winner: %+v", out.Moves)
+	}
+	if raise.From != 350 || raise.To > 700 || raise.To <= 350 {
+		t.Errorf("raise from %v to %v, want from 350 to at most 700 (2x)", raise.From, raise.To)
+	}
+	if raise.ChanceOfGain < 0.9 || raise.Evidence.Sales != 140 || raise.Evidence.Clicks != 2800 {
+		t.Errorf("raise evidence %+v, chance %v", raise.Evidence, raise.ChanceOfGain)
+	}
+	if moveOf(out, "2", "pause") == nil && moveOf(out, "2", "cut") == nil {
+		t.Errorf("the loser was neither paused nor cut: %+v", out.Moves)
+	}
+	if len(out.Skipped) != 1 || out.Skipped[0].Source != "3" {
+		t.Errorf("skipped %+v, want only source 3 (no cost)", out.Skipped)
+	}
+	if out.Planned > out.Pool {
+		t.Errorf("planned %v over the pool %v", out.Planned, out.Pool)
+	}
+}
+
+func TestSuggestIsTheSameForTheSameInputAndSeed(t *testing.T) {
+	a, _ := json.Marshal(mustSuggest(t, baseInput()))
+	b, _ := json.Marshal(mustSuggest(t, baseInput()))
+	if string(a) != string(b) {
+		t.Fatalf("two runs differ:\n%s\n%s", a, b)
+	}
+	in := baseInput()
+	in.Seed = "other"
+	c := mustSuggest(t, in)
+	if reflect.DeepEqual(c.Seed, "test") {
+		t.Fatal("the seed was not carried")
+	}
+}
+
+func TestSuggestHoldsTheGuardrails(t *testing.T) {
+	in := baseInput()
+	in.Pool = 100000 // money is no limit: only the guardrails hold the winner back
+	// A paused source that sold well in the earlier weeks.
+	paused := days(100, 0.5, 0.06, 30, 0)
+	for d := 21; d < 28; d++ {
+		paused[d] = Day{}
+	}
+	in.Sources = append(in.Sources, Source{ID: "4", Name: "Paused", Days: paused})
+	out := mustSuggest(t, in)
+	if m := moveOf(out, "1", "raise"); m == nil || m.To != 700 || m.Guardrail == "" {
+		t.Errorf("winner: %+v, want raised to exactly 2x (700) with the guardrail named", m)
+	}
+	if m := moveOf(out, "4", "restart"); m == nil || m.To > 300 || m.To < 100 {
+		t.Errorf("paused source: %+v, want a restart between $100 and $300", m)
+	}
+	for _, m := range out.Moves {
+		if m.Kind == "raise" || m.Kind == "restart" || m.Kind == "keep" || m.Kind == "cut" {
+			if m.To > 0 && m.To < 100 {
+				t.Errorf("%s left at %v, under the $100 minimum", m.SourceName, m.To)
+			}
+		}
+	}
+}
+
+func TestSuggestBlocksASegmentThatOnlyLoses(t *testing.T) {
+	in := baseInput()
+	in.Sources = in.Sources[:1]
+	// 2800 clicks, 140 sales: one country takes 30% of the clicks and sells nothing.
+	in.Sources[0].Dims = []Dimension{{Name: "country", Rows: []Row{
+		{ID: "1", Name: "United States", Clicks: 1960, Sales: 140, Revenue: 4200},
+		{ID: "2", Name: "Elsewhere", Clicks: 840, Bots: 300, Sales: 0},
+	}}}
+	out := mustSuggest(t, in)
+	m := moveOf(out, "1", "block")
+	if m == nil || m.Segment != "Elsewhere" || m.Dimension != "country" || m.ChanceOfGain < 0.8 || m.ExpectedGain <= 5 {
+		t.Fatalf("block: %+v, want Elsewhere blocked with a chance of at least 0.8 and a gain over $5", m)
+	}
+	if m.Evidence.Clicks != 840 || m.Evidence.BotShare != round3(300.0/840) {
+		t.Errorf("evidence %+v", m.Evidence)
+	}
+	blocks := 0
+	for _, mv := range out.Moves {
+		if mv.Kind == "block" {
+			blocks++
+		}
+	}
+	if blocks > 2 {
+		t.Errorf("%d blocks for one source, at most 2", blocks)
+	}
+}
+
+func TestSuggestPicksAPageOnlyWhenTheLossIsSmall(t *testing.T) {
+	in := baseInput()
+	in.Sources = in.Sources[:1]
+	in.Sources[0].Pages = []Row{
+		{ID: "7", Name: "Page A", Clicks: 1400, Sales: 20},
+		{ID: "8", Name: "Page B", Clicks: 1400, Sales: 120},
+	}
+	out := mustSuggest(t, in)
+	if m := moveOf(out, "1", "pick_page"); m == nil || m.Segment != "Page B" || m.ChanceOfGain < 0.99 || m.ExpectedGain <= 0 {
+		t.Fatalf("pick: %+v, want Page B, with what it gains at this week's budget", m)
+	}
+	in.Sources[0].Pages = []Row{
+		{ID: "7", Name: "Page A", Clicks: 1400, Sales: 69},
+		{ID: "8", Name: "Page B", Clicks: 1400, Sales: 71},
+	}
+	out = mustSuggest(t, in)
+	if m := moveOf(out, "1", "split_test"); m == nil {
+		t.Fatalf("no split_test for two pages that sell alike: %+v", out.Moves)
+	}
+}
+
+func TestLagIsLearnedFromCohorts(t *testing.T) {
+	in := Input{Days: 28, LagCohorts: 28}
+	// Every sale arrives two days after its click.
+	for k := 2; k < 28; k++ {
+		for n := 0; n < 20; n++ {
+			in.Lag = append(in.Lag, LagPair{Cohort: k, Lag: 2})
+		}
+	}
+	l := learnLag(in, Defaults())
+	// A development factor is held to 3 at most, so day 1 shows a third of day 2.
+	if l.at(1) > 0.35 || l.at(0) > l.at(1) || l.at(2) < 0.99 {
+		t.Errorf("F = %v, want at most a third by day 1 and nearly all by day 2", l.F[:4])
+	}
+	empty := learnLag(Input{Days: 28}, Defaults())
+	if math.Abs(empty.at(0)-0.6/(0.6+0.4*(1-math.Exp(-30.0/4)))) > 1e-9 {
+		t.Errorf("with no sales F(0) = %v, want the prior's", empty.at(0))
+	}
+}
+
+// weekly builds a source's days from its spend in each week, at cpc, with
+// sales per click cr and $30 a sale.
+func weekly(weekCost []float64, cpc, cr float64) []Day {
+	var out []Day
+	for _, wc := range weekCost {
+		for d := 0; d < 7; d++ {
+			c := wc / 7
+			clicks := math.Round(c / cpc)
+			s := math.Round(clicks * cr)
+			out = append(out, Day{Clicks: clicks, Sales: s, Revenue: 30 * s, Cost: c})
+		}
+	}
+	return out
+}
+
+func isBudget(m Move) bool {
+	switch m.Kind {
+	case "raise", "cut", "keep", "pause", "restart":
+		return true
+	}
+	return false
+}
+
+func TestSuggestRaisesASmallWinnerToTheMinimumRatherThanPausingIt(t *testing.T) {
+	in := Input{Days: 28, Step: 25, Seed: "e", Payout: 30, Pool: 1000}
+	in.Sources = []Source{{ID: "1", Name: "SmallWinner", Days: weekly([]float64{45, 45, 45, 45}, 0.5, 0.05)}}
+	out := mustSuggest(t, in)
+	m := moveOf(out, "1", "raise")
+	if m == nil || m.From != 45 || m.To != 100 || m.Guardrail == "" {
+		t.Fatalf("small winner: %+v, want raised from $45 to the $100 minimum with the guardrail named (moves %+v)", m, out.Moves)
+	}
+}
+
+// TestSuggestPlansWhatItMoves holds every plan to its pool and its minimum:
+// the budgets it suggests add up to what it says it planned, within the pool,
+// and none is live under $100. Keeping a source at last week's spend is the
+// shape that broke both.
+func TestSuggestPlansWhatItMoves(t *testing.T) {
+	checked := 0
+	for _, pool := range []float64{300, 400, 500, 600, 700} {
+		for _, cr := range []float64{0.015, 0.02, 0.025, 0.03, 0.035, 0.04, 0.045, 0.06} {
+			for _, b0 := range []float64{45, 90, 105, 110, 115, 120, 140, 160, 190} {
+				in := Input{Days: 28, Step: 25, Seed: "e", Payout: 30, Pool: pool}
+				in.Sources = []Source{{ID: "1", Name: "A", Days: weekly([]float64{b0, b0, b0, b0}, 0.5, cr)},
+					{ID: "2", Name: "Big", Days: weekly([]float64{480, 480, 480, 480}, 0.5, 0.05)}}
+				out := mustSuggest(t, in)
+				total := 0.0
+				for _, m := range out.Moves {
+					if !isBudget(m) {
+						continue
+					}
+					total += m.To
+					if m.To > 0 && m.To < 100 {
+						t.Errorf("pool %v cr %v b0 %v: %s left at %v, under the $100 minimum", pool, cr, b0, m.SourceName, m.To)
+					}
+				}
+				if math.Abs(total-out.Planned) > 0.005 || out.Planned > out.Pool+1e-9 {
+					t.Errorf("pool %v cr %v b0 %v: budgets add to %v, planned %v, pool %v", pool, cr, b0, total, out.Planned, out.Pool)
+				}
+				checked++
+			}
+		}
+	}
+	if checked != 360 {
+		t.Fatalf("checked %d plans", checked)
+	}
+}
+
+func TestSuggestKeepsASourceThatWouldMoveLessThanAStep(t *testing.T) {
+	in := baseInput()
+	in.Pool = 100000
+	// A source whose model budget lands within a step of last week's spend is
+	// kept where it is; one under the minimum is not kept there.
+	found := false
+	for _, b0 := range []float64{105, 110, 120, 140, 160, 200, 260} {
+		for _, cr := range []float64{0.008, 0.009, 0.01, 0.011, 0.012, 0.014} {
+			in := Input{Days: 28, Step: 25, Seed: "e", Payout: 30, Pool: 100000}
+			in.Sources = []Source{{ID: "1", Name: "A", Days: weekly([]float64{b0, b0, b0, b0}, 0.5, cr)}}
+			if m := moveOf(mustSuggest(t, in), "1", "keep"); m != nil {
+				found = true
+				if m.To != m.From || m.To < 100 {
+					t.Errorf("keep %+v, want To = From at $100 or more", m)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no source was kept: the case is not exercised")
+	}
+}
+
+func TestSuggestCapsAtTwiceASpendSummedFromCents(t *testing.T) {
+	// Seven days of cents that make $300 a week, whose float sum is 299.99999999999994.
+	cents := []float64{46.93, 49.86, 44.61, 46.97, 44.17, 30.06, 37.4}
+	s := 0.0
+	for _, c := range cents {
+		s += c
+	}
+	if s >= 300 {
+		t.Fatalf("the float sum is %v: the case is not exercised", s)
+	}
+	var ds []Day
+	for w := 0; w < 4; w++ {
+		for _, c := range cents {
+			ds = append(ds, Day{Clicks: math.Round(c * 2), Sales: math.Round(c * 0.12), Revenue: 30 * math.Round(c*0.12), Cost: c})
+		}
+	}
+	in := Input{Days: 28, Step: 25, Seed: "e", Payout: 30, Pool: 5000}
+	in.Sources = []Source{{ID: "1", Name: "Three00", Days: ds}}
+	if m := moveOf(mustSuggest(t, in), "1", "raise"); m == nil || m.From != 300 || m.To != 600 {
+		t.Fatalf("raise %+v, want from $300 to $600", m)
+	}
+}
+
+func TestASecondBidUpStartsWhereTheFirstEnds(t *testing.T) {
+	in := Input{Days: 28, Step: 25, Seed: "e", Payout: 30, Pool: 2000}
+	in.Sources = []Source{{ID: "1", Name: "A", Days: weekly([]float64{350, 350, 350, 350}, 0.5, 0.05),
+		Dims: []Dimension{{Name: "country", Rows: []Row{{Name: "US", Clicks: 1400, Sales: 140}, {Name: "DE", Clicks: 1400, Sales: 70}}}}}}
+	var ups []Move
+	for _, m := range mustSuggest(t, in).Moves {
+		if m.Kind == "bid_up" {
+			ups = append(ups, m)
+		}
+	}
+	if len(ups) != 2 {
+		t.Fatalf("bid-ups %+v, want two steps on US", ups)
+	}
+	if ups[0].From != 1 || ups[1].From != ups[0].To || ups[1].To <= ups[1].From {
+		t.Errorf("bid-ups %v→%v then %v→%v, want the second to start where the first ends", ups[0].From, ups[0].To, ups[1].From, ups[1].To)
+	}
+}
+
+func TestSuggestMovesNothingElseOnASourceItPauses(t *testing.T) {
+	in := Input{Days: 28, Step: 25, Seed: "e", Payout: 30}
+	in.Sources = []Source{{ID: "1", Name: "Loser", Days: weekly([]float64{300, 300, 300, 300}, 0.5, 0.003),
+		Dims:  []Dimension{{Name: "country", Rows: []Row{{Name: "US", Clicks: 1200, Sales: 7}, {Name: "DE", Clicks: 1200, Sales: 0}}}},
+		Pages: []Row{{ID: "7", Name: "A", Clicks: 1200, Sales: 1}, {ID: "8", Name: "B", Clicks: 1200, Sales: 6}}},
+		{ID: "2", Name: "Big", Days: weekly([]float64{480, 480, 480, 480}, 0.5, 0.05)}}
+	out := mustSuggest(t, in)
+	if moveOf(out, "1", "pause") == nil {
+		t.Fatalf("the loser was not paused: %+v", out.Moves)
+	}
+	for _, m := range out.Moves {
+		if m.Source == "1" && m.Kind != "pause" {
+			t.Errorf("a paused source also got %s %s", m.Kind, m.Segment)
+		}
+	}
+}
+
+func TestSuggestSaysWhyItCouldNotValueASource(t *testing.T) {
+	in := Input{Days: 28, Step: 25, Seed: "e"}
+	in.Sources = []Source{{ID: "1", Name: "NoSales", Days: weekly([]float64{300, 300, 300, 300}, 0.5, 0)}}
+	if out := mustSuggest(t, in); len(out.Skipped) != 1 || !strings.Contains(out.Skipped[0].Why, "no sale in the window") {
+		t.Errorf("no sales: %+v", out.Skipped)
+	}
+	in.Sources[0].Days = weekly([]float64{300, 300, 300, 300}, 0.5, 0.05)
+	for i := range in.Sources[0].Days {
+		in.Sources[0].Days[i].Revenue = 0
+	}
+	if out := mustSuggest(t, in); len(out.Skipped) != 1 || !strings.Contains(out.Skipped[0].Why, "carry no revenue") {
+		t.Errorf("sales without revenue: %+v", out.Skipped)
+	}
+	refunds := weekly([]float64{300, 300, 300, 300}, 0.5, 0.05)
+	for i := range refunds {
+		refunds[i].Revenue = -10
+	}
+	in.Sources = []Source{{ID: "1", Name: "Refunds", Days: refunds}, {ID: "2", Name: "Good", Days: weekly([]float64{300, 300, 300, 300}, 0.5, 0.05)}}
+	out := mustSuggest(t, in)
+	if len(out.Skipped) != 1 || out.Skipped[0].Source != "1" || !strings.Contains(out.Skipped[0].Why, "refunds outweigh its revenue") {
+		t.Errorf("refunds: %+v", out.Skipped)
+	}
+}
+
+func TestSuggestRefusesWhatItCannotPlan(t *testing.T) {
+	cases := map[string]func(*Input){
+		"no days":            func(in *Input) { in.Days = 0 },
+		"not whole weeks":    func(in *Input) { in.Days = 30 },
+		"a short source":     func(in *Input) { in.Sources[0].Days = in.Sources[0].Days[:21] },
+		"no step":            func(in *Input) { in.Step = 0 },
+		"a step over $100":   func(in *Input) { in.Step = 400 },
+		"a negative read":    func(in *Input) { in.ReadAge = -1 },
+		"a read age not a #": func(in *Input) { in.ReadAge = math.NaN() },
+	}
+	for name, mutate := range cases {
+		in := baseInput()
+		mutate(&in)
+		if _, err := Suggest(in, Defaults()); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	in := baseInput()
+	in.Step = 100
+	if _, err := Suggest(in, Defaults()); err != nil {
+		t.Errorf("a $100 step: %v", err)
+	}
+}
+
+func TestSuggestWithNoSourcesAnswersEmptyLists(t *testing.T) {
+	in := baseInput()
+	in.Sources = nil
+	b, err := json.Marshal(mustSuggest(t, in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"moves":[]`, `"skipped":[]`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s has no %s", b, want)
+		}
+	}
+}
+
+func TestLateSalesAreReadAtTheirAgeAndTheCurveRunsToItsEnd(t *testing.T) {
+	l := lagModel{F: []float64{0.5, 0.7, 0.9, 1}}
+	for _, c := range []struct{ age, want float64 }{{-1, 0.5}, {0, 0.5}, {0.5, 0.6}, {1.25, 0.75}, {2.5, 0.95}, {3, 1}, {9, 1}} {
+		if got := l.at(c.age); math.Abs(got-c.want) > 1e-12 {
+			t.Errorf("at(%v) = %v, want %v", c.age, got, c.want)
+		}
+	}
+	in := baseInput()
+	in.ReadAge = 0.75
+	if a := ageOf(in, in.Days-1); a != 0.75 {
+		t.Errorf("the last day's age is %v, want the read age", a)
+	}
+	if a := ageOf(in, 0); a != 27.75 {
+		t.Errorf("the first day's age is %v, want 27.75", a)
+	}
+	out := mustSuggest(t, in)
+	landed := out.Learned.SalesLanded
+	if len(landed) != Defaults().LagMaxAge+1 || landed[len(landed)-1] != 1 {
+		t.Errorf("share landed %v: want one entry a day to day %d, ending at 1", landed, Defaults().LagMaxAge)
+	}
+}
+
+func TestTheCapIsAWholeNumberOfStepsWhenTheDivisionFallsShort(t *testing.T) {
+	// 2 × $82.82 is 164 steps of $1.01, and 165.64 / 1.01 is 163.99999999999997 in floats.
+	in := Input{Days: 28, Step: 1.01, Seed: "e", Payout: 30, Pool: 5000}
+	in.Sources = []Source{{ID: "1", Name: "Winner", Days: weekly([]float64{82.82, 82.82, 82.82, 82.82}, 0.5, 0.05)}}
+	if m := moveOf(mustSuggest(t, in), "1", "raise"); m == nil || m.From != 82.82 || m.To != 165.64 {
+		t.Fatalf("raise %+v, want from $82.82 to $165.64", m)
+	}
+}
+
+// A skipped source keeps spending its own budget, so the default pool is last week's spend on the sources the plan moves.
+func TestThePoolHoldsOnlyWhatThePlanMoves(t *testing.T) {
+	refunds := weekly([]float64{300, 300, 300, 300}, 0.5, 0.05)
+	for i := range refunds {
+		refunds[i].Revenue = -10
+	}
+	in := Input{Days: 28, Step: 25, Seed: "e", Sources: []Source{
+		{ID: "1", Name: "Refunds", Days: refunds},
+		{ID: "2", Name: "Good", Days: weekly([]float64{300, 300, 300, 300}, 0.5, 0.05)},
+	}}
+	out := mustSuggest(t, in)
+	if len(out.Skipped) != 1 || out.Skipped[0].Source != "1" {
+		t.Fatalf("skipped %+v, want source 1", out.Skipped)
+	}
+	if out.Pool != 300 || out.Planned > 300 {
+		t.Errorf("pool %v, planned %v: want a pool of the planned source's $300, not the skipped source's too", out.Pool, out.Planned)
+	}
+}
+
+// A pick compares the two busiest pages; a third page keeps its traffic and is not counted as moved.
+func TestAPickMovesOnlyThePagesItCompared(t *testing.T) {
+	in := baseInput()
+	in.Sources = in.Sources[:1]
+	two := []Row{{ID: "7", Name: "Page A", Clicks: 1400, Sales: 20}, {ID: "8", Name: "Page B", Clicks: 1400, Sales: 120}}
+	in.Sources[0].Pages = two
+	m2 := moveOf(mustSuggest(t, in), "1", "pick_page")
+	in.Sources[0].Pages = append(append([]Row{}, two...), Row{ID: "9", Name: "Page C", Clicks: 1200, Sales: 100})
+	m3 := moveOf(mustSuggest(t, in), "1", "pick_page")
+	if m2 == nil || m3 == nil {
+		t.Fatalf("picks: two pages %+v, three pages %+v", m2, m3)
+	}
+	if !strings.Contains(m2.Reason, "send all of its") || m2.From != 0.5 || m2.To != 1 {
+		t.Errorf("two pages: %q from %v to %v", m2.Reason, m2.From, m2.To)
+	}
+	if m3.Segment != "Page B" || strings.Contains(m3.Reason, "send all of its") || !strings.Contains(m3.Reason, "send Page A's landing-page traffic to Page B") ||
+		!strings.Contains(m3.Reason, "the other 1 were not compared") || m3.From != 0.35 || m3.To != 0.7 {
+		t.Errorf("three pages: %q from %v to %v, want Page A's traffic to Page B, 0.35 to 0.7", m3.Reason, m3.From, m3.To)
+	}
+	if m3.ExpectedGain <= 0 || m3.ExpectedGain > m2.ExpectedGain*0.75 {
+		t.Errorf("gain with a third page %v, without %v: want about 0.7 of it", m3.ExpectedGain, m2.ExpectedGain)
+	}
+}
