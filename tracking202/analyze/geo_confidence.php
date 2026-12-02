@@ -79,6 +79,14 @@ try {
     $report = null;
 }
 $money = static fn (float $amount): string => $e(dollar_format($amount, $currency));
+$unplacedLine = static function (array $unplaced) use ($money): string {
+    $clicks = (int) $unplaced['total_clicks'];
+    $sales = (int) $unplaced['total_leads'];
+
+    return 'Traffic GeoIP could not place (' . number_format($clicks) . ($clicks === 1 ? ' click, ' : ' clicks, ')
+        . $money((float) $unplaced['total_cost']) . ' spend, ' . number_format($sales) . ($sales === 1 ? ' sale' : ' sales')
+        . ') is left out: no ad platform can target it.';
+};
 $percent = static fn (float $fraction): string => number_format($fraction * 100) . '%';
 $figure = static fn (?float $v): string => $v === null ? '' : ($metric === 'cpa' ? $money($v) : number_format($v, 2) . 'x');
 
@@ -187,6 +195,7 @@ template_top('Geo Confidence');
         <i class="bi bi-inbox p202-empty__icon"></i>
         <strong class="p202-empty__title">No located traffic in this range</strong>
         <div>No <?php echo $e(strtolower($levels[$report['level']])); ?> had cost or sales<?php echo $report['unplaced']['locations'] > 0 ? ' that GeoIP could place' : ''; ?>.</div>
+        <?php if ($report['unplaced']['locations'] > 0) { ?><div><?php echo $unplacedLine($report['unplaced']); ?></div><?php } ?>
     </div>
 <?php } else {
     if (!$report['judged']) {
@@ -251,7 +260,7 @@ template_top('Geo Confidence');
             </tbody>
         </table>
     </div>
-    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more; Exclude is 90% sure with enough seen.<?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo number_format((int) $report['unplaced']['locations']); ?> location(s) GeoIP could not place (<?php echo $money((float) $report['unplaced']['total_cost']); ?> spend) are left out: no ad platform can target them.<?php } ?></p><?php } ?>
+    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more; Exclude is 90% sure with enough seen.<?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
 
     <?php $lists = array_filter($report['exports'], static fn (?string $t): bool => $t !== null);
     if ($lists !== []) { ?>

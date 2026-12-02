@@ -387,7 +387,7 @@ final class AccountScopedJoinTest extends TestCase
             'no table after JOIN | ? | LEFT JOIN #2' => self::JOIN_REWRITE,
             'table built at runtime | {$bd[\'table\']} | INNER JOIN {{$bd[\'table\']}} ref ON {$on}' => self::RUNTIME_CHECKED,
             'no user_id tie | 202_users | ref.user_id = cp.publisher_user_id' => self::PUBLISHER_CREDIT,
-            'table built at runtime | {$lv[\'table\']} | {{$ledger?->join}} INNER JOIN {{$lv[\'table\']}} ref'
+            'table built at runtime | {$lv[\'table\']} | {{$ledger?->join}} LEFT JOIN {{$lv[\'table\']}} ref'
                 . ' ON de.{{$lv[\'id\']}} = ref.{{$lv[\'id\']}} {$countryJoin}' => self::GEO_LOCATIONS,
         ],
         'tracking202/Report/ReportPrefsStore.php' => [

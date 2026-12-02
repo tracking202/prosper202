@@ -43,8 +43,8 @@ var reportGeoCmd = &cobra.Command{
 		"range, and chance_beats_target. Each gets a class: scale (80% sure or more it beats the target, with a bid\n" +
 		"increase up to --max-increase percent), pull (80% sure or more it misses, with a bid cut), exclude (90% sure\n" +
 		"it misses, with enough seen), early (too little seen to judge) or keep.\n\n" +
-		"The target is the account's own over the window unless --target sets one. Locations GeoIP could not place\n" +
-		"are summed apart (unplaced) and judged nowhere.\n\n" +
+		"The target is the account's own over the window unless --target sets one. Traffic GeoIP could not place\n" +
+		"is summed apart (unplaced) and judged nowhere.\n\n" +
 		"--export prints the lists to paste: google-ads or microsoft-ads location bid adjustments, exclusions, or\n" +
 		"budget-moves for platforms without location bids (Meta, TikTok); all prints each. Nothing is changed on any\n" +
 		"platform.",
@@ -159,6 +159,7 @@ type geoAnswer struct {
 	} `json:"totals"`
 	Unplaced struct {
 		Locations int         `json:"locations"`
+		Clicks    int         `json:"total_clicks"`
 		Cost      json.Number `json:"total_cost"`
 	} `json:"unplaced"`
 	Exports map[string]*string `json:"exports"`
@@ -223,7 +224,7 @@ func geoSummaryNote(a geoAnswer) string {
 		}
 	}
 	if a.Unplaced.Locations > 0 {
-		parts = append(parts, fmt.Sprintf("%d location(s) GeoIP could not place ($%s spend) are not judged.", a.Unplaced.Locations, geoDollars(a.Unplaced.Cost)))
+		parts = append(parts, fmt.Sprintf("Traffic GeoIP could not place (%d clicks, $%s spend) is not judged.", a.Unplaced.Clicks, geoDollars(a.Unplaced.Cost)))
 	}
 	return strings.Join(parts, " ")
 }

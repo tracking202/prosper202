@@ -4873,8 +4873,9 @@ paths:
 
         Cost, sales and income are the breakdown's for the same window and
         filters, spend-ledger cost included. A location with neither cost,
-        a sale nor income is left out. Locations GeoIP could not place
-        (Unknown country, region or city) are judged nowhere and summed under
+        a sale nor income is left out. Traffic GeoIP could not place (no
+        location recorded, an Unknown country, region or city, or a region or
+        city in no known country) is judged nowhere and summed under
         `unplaced`. A region or city's `location` names its country
         ("Ontario, Canada"), the way ad platforms list it, and `exports` holds
         the classes as text to paste: Google Ads and Microsoft Advertising
@@ -5060,9 +5061,11 @@ paths:
                     description: Locations, cost and sales per class, and the cost in pull and exclude
                   unplaced:
                     type: object
+                    description: Traffic GeoIP could not place, summed apart and judged nowhere
                     properties:
                       locations:
                         type: integer
+                        description: Unplaced locations, with every click that has no location row counted as one
                       total_clicks:
                         type: integer
                       total_cost:

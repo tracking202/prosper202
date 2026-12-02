@@ -19,7 +19,7 @@ use Prosper202\Report\Geo\GeoConfidence;
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
- * it installs the schema there and writes users 6131 to 6134's rows.
+ * it installs the schema there and writes users 6131 to 6135's rows.
  *
  * @group integration
  */
@@ -29,7 +29,8 @@ final class GeoConfidenceIntegrationTest extends TestCase
     private const OTHER = 6132;
     private const NO_SALES = 6133;
     private const NO_INCOME = 6134;
-    private const USERS = [self::USER, self::OTHER, self::NO_SALES, self::NO_INCOME];
+    private const UNPLACED = 6135;
+    private const USERS = [self::USER, self::OTHER, self::NO_SALES, self::NO_INCOME, self::UNPLACED];
 
     private const STRICT = "SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,"
         . "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'";
@@ -131,27 +132,32 @@ final class GeoConfidenceIntegrationTest extends TestCase
             self::q("INSERT INTO 202_locations_country SET country_code = '$code', country_name = '$name'");
             self::$countries[$code] = (int) self::$db->insert_id;
         }
-        foreach (['North' => 'G1', 'South' => 'G1', 'Unknown region' => 'G1'] as $name => $code) {
+        foreach (['North' => 'G1', 'South' => 'G1', 'Unknown region' => 'G1', 'Lostregion' => 'non'] as $name => $code) {
             self::q("INSERT INTO 202_locations_region SET main_country_id = " . self::$countries[$code] . ", region_name = '$name'");
             self::$regions[$name] = (int) self::$db->insert_id;
         }
         self::q("INSERT INTO 202_locations_city SET main_country_id = " . self::$countries['G1'] . ", city_name = 'Capital'");
         self::$cities['Capital'] = (int) self::$db->insert_id;
+        self::q("INSERT INTO 202_locations_city SET main_country_id = " . self::$countries['non'] . ", city_name = 'Lostcity'");
+        self::$cities['Lostcity'] = (int) self::$db->insert_id;
 
         $now = time() - 3600;
         $click = 0;
-        $row = static function (int $user, string $code, string $region, float $cost, int $leads, float $income)
+        $placedAt = static function (int $user, int $countryId, int $regionId, int $cityId, float $cost, int $leads, float $income)
             use (&$click, $now): void {
             $click++;
-            $regionId = self::$regions[$region] ?? 0;
-            $cityId = $region === 'North' ? self::$cities['Capital'] : 0;
             self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = " . (613100 + $click)
                 . ", click_time = $now, ppc_account_id = 1, keyword_id = 0, clicks = 10,"
-                . ' country_id = ' . self::$countries[$code] . ", region_id = $regionId, city_id = $cityId,"
+                . " country_id = $countryId, region_id = $regionId, city_id = $cityId,"
                 . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0,'
                 . ' utm_source_id = 0, rotator_id = 0, rule_id = 0,'
                 . " click_out = 1, leads = $leads, click_lead = 0, click_filtered = 0, click_bot = 0,"
                 . " payout = 0, income = $income, cost = $cost");
+        };
+        $row = static function (int $user, string $code, string $region, float $cost, int $leads, float $income)
+            use ($placedAt): void {
+            $cityId = $region === 'North' ? self::$cities['Capital'] : 0;
+            $placedAt($user, self::$countries[$code], self::$regions[$region] ?? 0, $cityId, $cost, $leads, $income);
         };
         // Geoland's two rows split over two regions; Lossland's sales are few.
         $row(self::USER, 'G1', 'North', 600.0, 40, 2000.0);
@@ -165,6 +171,12 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $row(self::OTHER, 'L1', '', 10.0, 500, 9000.0);
         $row(self::NO_SALES, 'G1', 'North', 100.0, 0, 0.0);
         $row(self::NO_INCOME, 'G1', 'North', 100.0, 3, 0.0);
+        // Unplaced three ways: no location at all (ids 0), a region and city
+        // GeoIP named in no known country, and a region row that is gone.
+        $row(self::UNPLACED, 'G1', 'North', 200.0, 10, 500.0);
+        $placedAt(self::UNPLACED, 0, 0, 0, 30.0, 1, 40.0);
+        $placedAt(self::UNPLACED, self::$countries['non'], self::$regions['Lostregion'], self::$cities['Lostcity'], 20.0, 1, 25.0);
+        $placedAt(self::UNPLACED, self::$countries['G1'], 987654321, 0, 5.0, 0, 0.0);
     }
 
     /** @return array<string, mixed> */
@@ -225,6 +237,25 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $cities = $this->geo(['level' => 'city']);
         self::assertSame(['Capital, Geoland'], array_column($cities['data'], 'location'));
         self::assertSame(40, $cities['data'][0]['total_leads']);
+    }
+
+    public function testTrafficGeoIpCouldNotPlaceIsSummedApartAtEveryLevel(): void
+    {
+        $countries = $this->geo([], self::UNPLACED);
+        self::assertSame(['Geoland'], array_column($countries['data'], 'location'));
+        self::assertSame(205.0, $countries['data'][0]['total_cost']);
+        self::assertSame(['locations' => 2, 'total_clicks' => 20, 'total_cost' => 50.0, 'total_leads' => 2, 'total_income' => 65.0],
+            $countries['unplaced'], 'clicks with no country row, and the unknown country');
+
+        foreach (['region' => 'North, Geoland', 'city' => 'Capital, Geoland'] as $level => $placed) {
+            $answer = $this->geo(['level' => $level], self::UNPLACED);
+            self::assertSame([$placed], array_column($answer['data'], 'location'), $level);
+            self::assertSame(
+                ['locations' => 2, 'total_clicks' => 30, 'total_cost' => 55.0, 'total_leads' => 2, 'total_income' => 65.0],
+                $answer['unplaced'],
+                "$level: one nameless row for every click with no $level row, and the named $level in no known country"
+            );
+        }
     }
 
     public function testRoasJudgesIncomeAgainstCost(): void

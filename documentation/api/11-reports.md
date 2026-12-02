@@ -288,9 +288,11 @@ and TikTok. A list with nothing in it is null.
  "exports": {"google_ads": "Location\tBid adjustment\nUnited States\t+25%", "exclusions": "United Kingdom"}}
 ```
 
-A location with neither cost, a sale nor income is left out. Locations GeoIP
-could not place (Unknown country, region or city) cannot be targeted, so they
-are judged nowhere and summed under `unplaced`. An account with no sales or
+A location with neither cost, a sale nor income is left out. Traffic GeoIP
+could not place (no location recorded, an Unknown country, region or city, or a
+region or city in no known country) cannot be targeted, so it is judged nowhere
+and summed under `unplaced`, where `locations` counts every click with no
+location row as one. An account with no sales or
 no cost in the window is listed with `judged: false` and the reason in
 `not_judged_because`; `metric=roas` with no income is a `422` on `metric`,
 and more than 5000 locations a `422` on `level` (narrow the window or the

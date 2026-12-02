@@ -1264,8 +1264,9 @@ class ReportsController
      * A location's cost, sales and income are the breakdown's for the same
      * window and filters, spend-ledger cost included. Locations with neither
      * cost nor a sale have nothing to judge and are left out; those GeoIP
-     * could not place (Unknown country, region or city) are judged nowhere
-     * and summed under `unplaced`, as the model leaves them out. A
+     * could not place (no location recorded, an Unknown country, region or
+     * city, or one in no known country) are judged nowhere and summed under
+     * `unplaced`, as the model leaves them out. A
      * region or city is named with its country, the way ad platforms list
      * them.
      *
@@ -1300,7 +1301,7 @@ class ReportsController
         $placed = [];
         $unplaced = ['locations' => 0, 'total_clicks' => 0, 'total_cost' => 0.0, 'total_leads' => 0, 'total_income' => 0.0];
         foreach ($rows as $i => $row) {
-            if (self::geoUnplaced($level, $row)) {
+            if (self::geoUnplaced($row)) {
                 $unplaced['locations']++;
                 foreach (['total_clicks', 'total_cost', 'total_leads', 'total_income'] as $field) {
                     $unplaced[$field] += $row[$field];
@@ -1428,14 +1429,18 @@ class ReportsController
         return (float) $text;
     }
 
-    /** A location GeoIP could not place: no ad platform can target it. */
-    private static function geoUnplaced(string $level, array $row): bool
+    /**
+     * A location GeoIP could not place, so no ad platform can target it: no
+     * location row, an unknown name, or (a region or city too) no known
+     * country.
+     */
+    private static function geoUnplaced(array $row): bool
     {
         if (in_array(trim((string) $row['name']), self::GEO_UNPLACED_NAMES, true)) {
             return true;
         }
 
-        return $level === 'country' && in_array(strtolower((string) $row['country_code']), ['', 'non'], true);
+        return in_array(strtolower((string) $row['country_code']), ['', 'non'], true);
     }
 
     /**
@@ -1443,7 +1448,9 @@ class ReportsController
      * name, country, the export name (`location`) and metricsSelect()'s
      * figures, typed, costliest first. Location rows are the install's, not
      * an account's (every account's clicks share them), so the join needs no
-     * account tie; the clicks are the account's by $where.
+     * account tie; the clicks are the account's by $where. The join is a
+     * LEFT JOIN so clicks with no location row (id 0, a row gone) come back
+     * as one nameless row, which geoUnplaced() counts.
      *
      * @param list<string> $where
      * @param list<int|string> $binds
@@ -1478,7 +1485,7 @@ class ReportsController
                 " . self::metricsSelect($sum) . "
             FROM 202_dataengine de
             {$ledger?->join}
-            INNER JOIN {$lv['table']} ref ON de.{$lv['id']} = ref.{$lv['id']}
+            LEFT JOIN {$lv['table']} ref ON de.{$lv['id']} = ref.{$lv['id']}
             $countryJoin
             WHERE " . implode(' AND ', $where) . "
             GROUP BY $group

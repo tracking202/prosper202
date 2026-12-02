@@ -120,7 +120,7 @@ func TestReportGeoTableSaysWhatToDo(t *testing.T) {
 	for _, want := range []string{
 		"Target: $24.89 per sale (the account's own). Scale 1 location(s) ($4200.00 spend); pull or exclude 3 ($2840.00 spend, $1084.60 of it not earning).",
 		"Lists to paste: add --export",
-		"1 location(s) GeoIP could not place ($50.00 spend) are not judged.",
+		"Traffic GeoIP could not place (10 clicks, $50.00 spend) is not judged.",
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want it to contain %q", stderr, want)

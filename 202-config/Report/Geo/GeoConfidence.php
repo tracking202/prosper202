@@ -131,6 +131,7 @@ final class GeoConfidence
         $a0 = 1.0 / (1.0 / self::strength($items) + 1.0 / $sales);
 
         $rows = [];
+        $unitQuantiles = [];
         foreach ($locations as $l) {
             $s = (float) $l['cost'];
             $c = (float) $l['sales'];
@@ -139,8 +140,10 @@ final class GeoConfidence
             $b = $s + $a0 / $rate;
             $locRate = $a / $b;
             $locAov = $metric === 'roas' ? ($v + self::VALUE_PRIOR_SALES * $aov) / ($c + self::VALUE_PRIOR_SALES) : $aov;
-            $lo = self::quantile(self::LOW, $a, $b);
-            $hi = self::quantile(self::HIGH, $a, $b);
+            // Locations with as many sales share a shape, so the bisection runs once a shape.
+            $unit = $unitQuantiles[sprintf('%.17g', $a)] ??= [self::quantile(self::LOW, $a, 1.0), self::quantile(self::HIGH, $a, 1.0)];
+            $lo = $unit[0] / $b;
+            $hi = $unit[1] / $b;
             // The rate of sales per unit of cost at which the location is exactly at target.
             $need = $metric === 'cpa' ? 1.0 / $target : $target / $locAov;
             $beat = 1.0 - GammaPoisson::lowerRegularized($a, $b * $need);
@@ -222,7 +225,8 @@ final class GeoConfidence
 
     /**
      * The quantile p of Gamma(shape a, rate b): bisection, 80 halvings of
-     * [0, max(1, a + 10√a + 10) / b].
+     * [0, max(1, a + 10√a + 10) / b]. b only scales it (the quantile at rate
+     * b is the one at rate 1 over b), which judge() leans on.
      */
     public static function quantile(float $p, float $a, float $b): float
     {
@@ -255,9 +259,11 @@ final class GeoConfidence
         for ($k = 0; $k <= self::GRID_STEPS; $k++) {
             $a = self::STRENGTH_MIN * (self::STRENGTH_MAX / self::STRENGTH_MIN) ** ($k / self::GRID_STEPS);
             $l = 0.0;
+            $lnGammaA = GammaPoisson::lnGamma($a);
+            $lnGammaCA = [];
             foreach ($items as $it) {
                 if ($it['E'] > 0.0) {
-                    $l += GammaPoisson::lnGamma($it['C'] + $a) - GammaPoisson::lnGamma($a)
+                    $l += ($lnGammaCA[sprintf('%.17g', $it['C'])] ??= GammaPoisson::lnGamma($it['C'] + $a)) - $lnGammaA
                         + $a * log($a / ($a + $it['E'])) + $it['C'] * log($it['E'] / ($a + $it['E']));
                 }
             }
