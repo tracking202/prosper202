@@ -205,6 +205,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/fatigue: each ad's trend, the odds it is
+                    // wearing out, the day it will cost more per sale than
+                    // the target and the day its replacement should be live
+                    // (access_to_campaign_data).
+                    'report_fatigue' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

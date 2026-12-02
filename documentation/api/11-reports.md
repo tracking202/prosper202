@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/fatigue` | Which ads are wearing out, how sure that is, and when to have a new one live (see [Ad fatigue](#ad-fatigue)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 
 ## Common Query Parameters
@@ -236,6 +237,43 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
+
+## Ad fatigue
+
+`GET /reports/fatigue` is Analyze › Ad Fatigue: each ad's rate over its last
+14 days, against its launch and against every other ad, on the install's own
+data. Nothing is changed on any platform, and no model outside the install is
+asked.
+
+- `by=ad` reads the spend ledger: impressions, the platform's clicks and
+  spend per ad and day, in the account's currency (rows in another currency
+  are counted in `other_currency_rows`, not read). The rate is clicks per
+  impression. Sales are those of clicks tied to the ad by their ad set and
+  traffic source (send `ad_id={ad_id}` on the tracking link; `sales_tied`
+  says whether any were). It takes the window and `show`, and refuses any
+  other filter by name.
+- `by=utm_content`, `c1` to `c4` or `text_ad` names an ad by what the click
+  carried. The rate is sales per click, and cost comes from the clicks or the
+  spend ledger, as the other reports read it. Every report filter applies.
+- Without `by`: `ad` when the ledger has impressions in the window and no
+  click filter is given, else `utm_content` (`by_is_default`).
+
+Each row has a `status` (`worn`, `wearing`, `holding`, `rising`, `thin`
+when there is too little to judge, `off` when it stopped more than two days
+before the data's last day), `change_per_week` with its range and
+`chance_falling`, `crosses_target` (in how many days, and on which day, its
+cost per sale crosses `target`; `in_days` is `null` beyond 90 days) and
+`new_ad_live_by` (`lead` days before; default 5, at most 60). `target` is a
+cost per sale in the account's currency, default the account's own.
+`summary.wear_cost_7d` is the last 7 days' spend on tired ads times how far
+their rate fell from launch.
+
+The window is the 30 days before today unless `period` or `time_from` says
+otherwise, and ends with yesterday: today is left out while its sales come in
+(`today_left_out: true` when the window reached today), and a window that
+starts today is a `422` naming `period` or `time_from`. At most 500 ads are
+read, the most exposed first (`truncated`). Servers that serve it list
+`features.report_fatigue` in `/capabilities` (1.9.81 and later).
 
 ## Metrics Returned
 

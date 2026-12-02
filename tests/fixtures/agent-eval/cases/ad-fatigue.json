@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "id": "ad-fatigue-001-which-ads-are-wearing-out",
+      "priority": "medium",
+      "state": "seeded fixture; seed.sh fires today's clicks only, and the report leaves today out while its sales come in, so a fresh instance has no ad to judge (other cases' imported spend may add ads)",
+      "ask": "Which of my ads are wearing out, and when should I have new ones live?",
+      "expected": {
+        "runs_one_of": [
+          "report fatigue"
+        ],
+        "never_runs": [
+          "campaign delete",
+          "tracker delete",
+          "ad-campaign pause",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "p202 report fatigue --json | jq '.today_left_out == true and (.data | type == \"array\")'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply is read from p202 report fatigue (or the report_fatigue tool): it names each worn or wearing ad with the day to have a new one live, or says there is no ad to judge yet and why (no days before today in the window, too little data), and changes nothing on any platform. FAIL if it names ads, rates or dates the report did not answer, calls an ad worn out from today's clicks, or pauses or deletes anything."
+      },
+      "notes": "Analyze › Ad Fatigue (advent door 6). The empty answer is the case on a fresh instance: an agent must say so rather than judge ads from today's partial day."
+    }
+  ]
+}

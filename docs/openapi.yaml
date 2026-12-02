@@ -4854,6 +4854,322 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/fatigue:
+    get:
+      tags: [Reports]
+      summary: Ad fatigue and when to refresh
+      description: >-
+        Which ads are wearing out: each ad's rate fitted over its last 14
+        days (a quasi-Poisson decay, so a noisy ad is judged less surely
+        than a steady one), the odds it is falling, the day its cost per
+        sale will pass the target, and the day a new ad should be live to
+        replace it (`lead` days before). Ads are also read against the
+        account as a whole: when nearly every ad falls together it is the
+        season or the audience, not one ad (`falling_with_account`,
+        `summary.all_falling`).
+
+
+        `by=ad` reads the spend ledger's ads (impressions, platform clicks
+        and spend per hour, in the account's currency): the rate is clicks
+        per impression, and an ad's sales are those of the clicks whose
+        traffic source variable `ad_id` names it. The ledger cannot be
+        narrowed by a campaign or any other click filter, so with `by=ad`
+        only the window and `show` (which narrows the sales) are taken and
+        any other filter is a 422 naming it. `by=utm_content`, `c1`-`c4` or
+        `text_ad` reads the value the click carried, joined as the
+        breakdown joins it, and takes every report filter: with no
+        impressions, the rate is sales per Prosper202 click and the cost per
+        sale is the cost per click over it (spend ledger costs where the
+        ledger reaches). With `by` absent, `ad` is read when the ledger holds
+        impressions in the window and no click filter is asked, else
+        `utm_content`; `by_is_default` says so.
+
+
+        The window is `last30` when none is given, and ends with yesterday:
+        today is left out while its sales come in (`today_left_out`), and a
+        window that starts today is a 422. At most 500 ads are read,
+        those with the most impressions (or clicks); `truncated` says there
+        were more. Every figure that cannot be computed (no fit, no sales,
+        a crossing beyond 90 days) is null. Needs access_to_campaign_data.
+        Servers that serve it say `features.report_fatigue` in /capabilities
+        (1.9.81 and later).
+      operationId: reportFatigue
+      parameters:
+        - name: by
+          in: query
+          description: What an ad is. Absent, `ad` when the spend ledger has impressions in the window, else `utm_content`.
+          schema:
+            type: string
+            enum: [ad, utm_content, c1, c2, c3, c4, text_ad]
+        - name: target
+          in: query
+          description: >-
+            The cost per sale an ad may reach, in the account's currency (a
+            positive decimal). Absent, the average cost per sale of the
+            account's ads plus 20%.
+          schema:
+            type: string
+            pattern: '^[0-9]{1,12}(\.[0-9]{1,6})?$'
+        - name: lead
+          in: query
+          description: Days it takes to get a new ad live; the refresh date is this many days before the crossing.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 60
+            default: 5
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: Each ad's fatigue, worst first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, summary, by, by_is_default, measure, currency, timezone, truncated, today_left_out]
+                properties:
+                  data:
+                    type: array
+                    description: >-
+                      Worn first, then wearing, holding, rising, thin (fewer than 5
+                      days, 30 events or 2,000 exposures in the last 14 days, too
+                      few to judge) and off (stopped more than 2 days before the
+                      window's last day).
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          description: The ad's id on the platform (`by=ad`) or the value the clicks carried
+                        id:
+                          type: integer
+                          nullable: true
+                          description: The dimension's id; null for `by=ad`
+                        status:
+                          type: string
+                          enum: [worn, wearing, holding, rising, thin, off]
+                        why:
+                          type: string
+                        first_day:
+                          type: string
+                          format: date
+                        last_day:
+                          type: string
+                          format: date
+                        active_days:
+                          type: integer
+                        exposures:
+                          type: integer
+                          description: Impressions (`by=ad`) or clicks
+                        events:
+                          type: integer
+                          description: Platform clicks (`by=ad`) or sales
+                        spend:
+                          type: number
+                          nullable: true
+                        sales:
+                          type: integer
+                          nullable: true
+                          description: Null when no sale can be tied to an ad (`sales_tied` false)
+                        exposures_7d:
+                          type: integer
+                        events_7d:
+                          type: integer
+                        spend_7d:
+                          type: number
+                          nullable: true
+                        sales_7d:
+                          type: integer
+                          nullable: true
+                        rate_at_launch:
+                          type: number
+                          nullable: true
+                          description: Events per exposure over the ad's first days
+                        rate_7d:
+                          type: number
+                          nullable: true
+                        rate_now:
+                          type: number
+                          nullable: true
+                          description: The fitted rate today
+                        change_per_week:
+                          type: number
+                          nullable: true
+                          description: The fitted change in the rate per week, as a fraction (-0.1 is 10% lower a week)
+                        change_per_week_low:
+                          type: number
+                          nullable: true
+                        change_per_week_high:
+                          type: number
+                          nullable: true
+                        chance_falling:
+                          type: number
+                          nullable: true
+                          description: The odds, 0 to 1, that the rate is falling
+                        drop_since_launch:
+                          type: number
+                          nullable: true
+                        cost_per_sale_7d:
+                          type: number
+                          nullable: true
+                        cost_per_sale_now:
+                          type: number
+                          nullable: true
+                        crosses_target:
+                          type: object
+                          nullable: true
+                          description: Null when the ad is not falling or no cost per sale can be read
+                          properties:
+                            in_days:
+                              type: integer
+                              nullable: true
+                              description: 0 when already over; null when beyond 90 days
+                            earliest_in_days:
+                              type: integer
+                              nullable: true
+                            latest_in_days:
+                              type: integer
+                              nullable: true
+                            date:
+                              type: string
+                              format: date
+                              nullable: true
+                        new_ad_live_by:
+                          type: string
+                          format: date
+                          nullable: true
+                        vs_account_per_week:
+                          type: number
+                          nullable: true
+                        chance_faster_than_account:
+                          type: number
+                          nullable: true
+                        falling_with_account:
+                          type: boolean
+                  summary:
+                    type: object
+                    properties:
+                      ads:
+                        type: integer
+                      judged:
+                        type: integer
+                      tired:
+                        type: integer
+                      worn:
+                        type: integer
+                      statuses:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                      all_falling:
+                        type: boolean
+                      account_change_per_week:
+                        type: number
+                        nullable: true
+                      account_chance_falling:
+                        type: number
+                        nullable: true
+                      avg_cost_per_sale:
+                        type: number
+                        nullable: true
+                      spend_7d:
+                        type: number
+                        nullable: true
+                      spend_tired_7d:
+                        type: number
+                        nullable: true
+                      wear_cost_7d:
+                        type: number
+                        nullable: true
+                        description: >-
+                          The part of the worn and wearing ads' last 7 days of
+                          spend lost to their lower rate: each ad's spend times
+                          one less its 7-day rate over its launch rate
+                  by:
+                    type: string
+                  by_is_default:
+                    type: boolean
+                  measure:
+                    type: object
+                    properties:
+                      exposures:
+                        type: string
+                      events:
+                        type: string
+                      rate:
+                        type: string
+                  timezone:
+                    type: string
+                  currency:
+                    type: string
+                  first_day:
+                    type: string
+                    format: date
+                    nullable: true
+                  last_day:
+                    type: string
+                    format: date
+                    nullable: true
+                  target:
+                    type: number
+                    nullable: true
+                  target_is_auto:
+                    type: boolean
+                  lead_days:
+                    type: integer
+                  ads_read:
+                    type: integer
+                  ads_max:
+                    type: integer
+                  truncated:
+                    type: boolean
+                  today_left_out:
+                    type: boolean
+                    description: True when the window reached today and was cut at yesterday's end
+                  sales_tied:
+                    type: boolean
+                    description: "`by=ad` only: whether any click carries one of the ads in its ad_id variable"
+                  sales_note:
+                    type: string
+                  platforms:
+                    type: array
+                    items:
+                      type: string
+                  other_currency_rows:
+                    type: integer
+                  other_currency_note:
+                    type: string
+                  spend_ledger:
+                    type: object
+                    description: Click dimensions, when the spend ledger costs the clicks
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]

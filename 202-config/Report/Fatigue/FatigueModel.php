@@ -1,0 +1,546 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Report\Fatigue;
+
+/**
+ * Which ads are wearing out, how fast, and when each crosses a target cost
+ * per sale: the advent calendar's door 6 engine (analyze(), fitDecay(),
+ * fitCommon() and the distributions under them), statement for statement,
+ * so the app and the door answer alike (FatigueModelParityTest runs the
+ * door's own engine under node and compares).
+ *
+ * The door reads one rate: clicks per impression. Here a day's "exposures"
+ * and "events" are whatever the report measures (FatigueReport): an ad
+ * platform's impressions and clicks, or Prosper202's clicks and sales. The
+ * door's names stay on the inputs (impr, clicks, spend, conv) so the two
+ * read side by side.
+ *
+ * Every division that JavaScript answers with Infinity or NaN is fdiv()
+ * here: PHP's `/` throws on zero, and the door never refuses.
+ */
+final class FatigueModel
+{
+    /** Days of each ad's own most recent data the trend is fitted on. */
+    public const int WINDOW = 14;
+
+    /** Days to get a new ad live when the caller names none. */
+    public const int DEFAULT_LEAD = 5;
+
+    /** The longest lead time read; a longer one is refused by the caller. */
+    public const int MAX_LEAD = 60;
+
+    /** Beyond this many days a crossing is "not in sight" (INF). */
+    public const int HORIZON = 90;
+
+    /** The status order the queue sorts by. */
+    public const array RANK = ['worn' => 0, 'wearing' => 1, 'holding' => 2, 'rising' => 3, 'thin' => 4, 'off' => 5];
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * @param array{ads: list<array{name: string, days: list<array{d: int, impr: float|int,
+     *     clicks: float|int, spend?: float|int, conv?: float|int}>}>,
+     *     has_spend: bool, has_conv: bool, first: int, last: int} $data
+     *     days are whole day numbers (days since 1970-01-01 of the account's calendar), each ad's in order
+     * @param array{target?: ?float, lead?: ?int, events?: string} $opts events: the word a thin ad's reason counts
+     *     its events in (the door's "clicks"; "sales" when the events are sales)
+     * @return array<string, mixed> the door's answer, in its own names
+     */
+    public static function analyze(array $data, array $opts = []): array
+    {
+        $leadIn = $opts['lead'] ?? null;
+        $lead = $leadIn !== null && is_finite((float) $leadIn) && $leadIn >= 0
+            ? (int) min(self::MAX_LEAD, round((float) $leadIn))
+            : self::DEFAULT_LEAD;
+        $tot = ['impr' => 0.0, 'clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0];
+        foreach ($data['ads'] as $ad) {
+            foreach ($ad['days'] as $r) {
+                $tot['impr'] += $r['impr'];
+                $tot['clicks'] += $r['clicks'];
+                $tot['spend'] += $r['spend'] ?? 0;
+                $tot['conv'] += $r['conv'] ?? 0;
+            }
+        }
+        $hasConv = $data['has_conv'];
+        $hasSpend = $data['has_spend'];
+        $pooledCvr = $hasConv && $tot['clicks'] > 0 ? $tot['conv'] / $tot['clicks'] : null;
+        $avgCpa = $hasConv && $hasSpend && $tot['conv'] > 0 ? $tot['spend'] / $tot['conv'] : null;
+        $targetIn = $opts['target'] ?? null;
+        $userTarget = $targetIn !== null && is_finite((float) $targetIn) && $targetIn > 0;
+        // Without a target of their own: 20% above the average cost per
+        // sale, so an ad that is merely average is not "over target".
+        $target = $hasConv && $hasSpend
+            ? ($userTarget ? (float) $targetIn : ($avgCpa !== null ? $avgCpa * 1.2 : null))
+            : null;
+
+        $ads = [];
+        foreach ($data['ads'] as $ad) {
+            $ads[] = self::readAd($ad, $data, $hasSpend, $hasConv, $pooledCvr, $target, $opts['events'] ?? 'clicks');
+        }
+
+        // The whole account's trend, so a seasonal or audience-wide slide
+        // is not blamed on each ad.
+        $mature = array_keys(array_filter($ads, static fn (array $a): bool => isset($a['fit'])));
+        $common = self::fitCommon(array_map(static fn (int $i): array => $ads[$i]['win'], $mature));
+        if ($common !== null) {
+            $common['week'] = exp(7 * $common['b']) - 1;
+            $common['pDown'] = self::tCdf(fdiv(-$common['b'], $common['se']), $common['df']);
+            foreach ($mature as $i) {
+                $fit = $ads[$i]['fit'];
+                $se = sqrt($fit['se'] * $fit['se'] + $common['se'] * $common['se']);
+                $ads[$i]['rel'] = $fit['b'] - $common['b'];
+                $ads[$i]['relWeek'] = exp(7 * $ads[$i]['rel']) - 1;
+                $ads[$i]['pFaster'] = self::tCdf(fdiv(-$ads[$i]['rel'], $se), $fit['df']);
+            }
+        }
+        $tired = array_values(array_filter(
+            $mature,
+            static fn (int $i): bool => in_array($ads[$i]['status'], ['worn', 'wearing'], true)
+        ));
+        $allFalling = count($mature) >= 3 && count($tired) / count($mature) >= 0.6 && $common !== null
+            && $common['pDown'] >= 0.9 && $common['week'] <= -0.05;
+        foreach ($tired as $i) {
+            $ads[$i]['withAccount'] = $allFalling && isset($ads[$i]['pFaster']) && $ads[$i]['pFaster'] < 0.8;
+        }
+
+        // The refresh queue: when the replacement should be live (the
+        // crossing less the lead time), most urgent first.
+        $today = $data['last'];
+        foreach ($ads as $i => $a) {
+            $ads[$i]['startBy'] = null;
+            if (($a['status'] !== 'worn' && $a['status'] !== 'wearing') || ($a['withAccount'] ?? false)) {
+                continue;
+            }
+            if ($a['status'] === 'worn' || $a['crossIn'] === 0) {
+                $by = $today + 1;
+            } elseif ($a['crossDate'] !== null) {
+                $by = max($today + 1, $a['crossDate'] - $lead);
+            } else {
+                // No target to cross: the new one ready before the rate
+                // falls another 20%.
+                $dt = $a['fit']['b'] < 0 ? log(0.8) / $a['fit']['b'] : 60;
+                $by = max($today + 1, (int) self::jsRound($a['last'] + min(60, $dt) - $lead));
+            }
+            $ads[$i]['startBy'] = $by;
+        }
+        usort($ads, static function (array $x, array $y): int {
+            return (self::RANK[$x['status']] <=> self::RANK[$y['status']])
+                ?: ((($x['withAccount'] ?? false) ? 1 : 0) <=> (($y['withAccount'] ?? false) ? 1 : 0))
+                ?: (($x['startBy'] ?: 1e9) <=> ($y['startBy'] ?: 1e9))
+                ?: (($y['spend7'] ?: $y['impr7']) <=> ($x['spend7'] ?: $x['impr7']));
+        });
+
+        $tiredAds = array_values(array_filter(
+            $ads,
+            static fn (array $a): bool => isset($a['fit']) && in_array($a['status'], ['worn', 'wearing'], true)
+        ));
+        $wearCost7 = null;
+        if ($hasSpend) {
+            $wearCost7 = 0.0;
+            foreach ($tiredAds as $a) {
+                if ($a['launchCtr'] && $a['ctr7'] && $a['ctr7'] < $a['launchCtr']) {
+                    $wearCost7 += ($a['spend7'] ?: 0) * (1 - $a['ctr7'] / $a['launchCtr']);
+                }
+            }
+        }
+
+        return [
+            'ads' => $ads,
+            'target' => $target,
+            'targetAuto' => !$userTarget && $target !== null,
+            'avgCpa' => $avgCpa,
+            'pooledCvr' => $pooledCvr,
+            'tot' => $tot,
+            'lead' => $lead,
+            'common' => $common,
+            'allFalling' => $allFalling,
+            'today' => $today,
+            'mature' => count($mature),
+            'tired' => count($tiredAds),
+            'worn' => count(array_filter($tiredAds, static fn (array $a): bool => $a['status'] === 'worn')),
+            'spendTired7' => array_sum(
+                array_map(static fn (array $a): float => (float) ($a['spend7'] ?: 0), $tiredAds)
+            ),
+            'spend7' => array_sum(array_map(static fn (array $a): float => (float) ($a['spend7'] ?: 0), $ads)),
+            // Last week's extra spend for the same clicks, because tired ads'
+            // rate is below where it started (assumes the same cost per exposure).
+            'wearCost7' => $wearCost7,
+        ];
+    }
+
+    /**
+     * One ad as the door's analyze() reads it, before the account's trend.
+     *
+     * @param array{name: string, days: list<array<string, int|float>>} $ad
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private static function readAd(
+        array $ad,
+        array $data,
+        bool $hasSpend,
+        bool $hasConv,
+        ?float $pooledCvr,
+        ?float $target,
+        string $events
+    ): array {
+        $act = [];
+        foreach ($ad['days'] as $r) {
+            if ($r['impr'] > 0) {
+                $act[] = [
+                    'd' => $r['d'], 'impr' => $r['impr'], 'clicks' => $r['clicks'],
+                    'spend' => $r['spend'] ?? 0, 'conv' => $r['conv'] ?? 0,
+                ];
+            }
+        }
+        $t0 = $act !== [] ? $act[0]['d'] : 0;
+        foreach ($act as $k => $r) {
+            $act[$k]['t'] = $r['d'] - $t0;
+            $act[$k]['x'] = $r['d'] - $data['first'];
+        }
+        $last = $act !== [] ? $act[count($act) - 1]['d'] : null;
+        $win = array_values(array_filter($act, static fn (array $r): bool => $r['d'] > $last - self::WINDOW));
+        $r7 = array_values(array_filter($act, static fn (array $r): bool => $r['d'] > $last - 7));
+        $o = [
+            'name' => $ad['name'], 'days' => $act, 'win' => $win, 'first' => $act !== [] ? $t0 : null, 'last' => $last,
+            'launched' => $act !== [] && $t0 > $data['first'],
+            'ageDays' => $act !== [] ? $last - $t0 + 1 : 0, 'activeDays' => count($act),
+            'stopped' => $last !== null && $last < $data['last'] - 2,
+            'impr' => self::sum($act, 'impr'), 'clicks' => self::sum($act, 'clicks'),
+            'spend' => self::sum($act, 'spend'), 'conv' => self::sum($act, 'conv'),
+            'spend7' => self::sum($r7, 'spend'), 'impr7' => self::sum($r7, 'impr'),
+            'clicks7' => self::sum($r7, 'clicks'), 'conv7' => self::sum($r7, 'conv'),
+            'status' => 'thin', 'why' => null,
+            'crossIn' => null, 'crossLo' => null, 'crossHi' => null, 'crossDate' => null,
+        ];
+        $early = array_slice($act, 0, 3);
+        $eI = self::sum($early, 'impr');
+        $o['launchCtr'] = $eI > 0 ? self::sum($early, 'clicks') / $eI : null;
+        $o['ctr7'] = $o['impr7'] > 0 ? $o['clicks7'] / $o['impr7'] : null;
+        $o['cpm7'] = $hasSpend && $o['impr7'] > 0 ? $o['spend7'] / $o['impr7'] * 1000 : null;
+        $o['cpa7'] = $hasSpend && $hasConv && $o['conv7'] > 0 ? $o['spend7'] / $o['conv7'] : null;
+        if ($act === []) {
+            $o['why'] = 'No exposures';
+
+            return $o;
+        }
+        if ($o['stopped']) {
+            $o['status'] = 'off';
+            $o['why'] = 'Stopped before the data ends';
+
+            return $o;
+        }
+        $wClicks = self::sum($win, 'clicks');
+        $wImpr = self::sum($win, 'impr');
+        if (count($win) < 5 || $wClicks < 30 || $wImpr < 2000) {
+            $o['why'] = count($win) < 5
+                ? 'Only ' . count($win) . ' day' . (count($win) === 1 ? '' : 's') . ' running'
+                : 'Only ' . self::jsRound($wClicks) . " $events in the last " . self::WINDOW . ' days';
+
+            return $o;
+        }
+        $f = self::fitDecay($win);
+        if ($f === null) {
+            $o['why'] = 'Nothing to read';
+
+            return $o;
+        }
+        $o['fit'] = $f;
+        $tl = $win[count($win) - 1]['t'];
+        $o['ctrNow'] = exp($f['a'] + $f['b'] * ($tl - $f['tc']));
+        $o['ctrFrom'] = exp($f['a'] + $f['b'] * ($win[0]['t'] - $f['tc']));
+        $o['week'] = exp(7 * $f['b']) - 1;
+        $o['weekLo'] = exp(7 * ($f['b'] - 1.2816 * $f['se'])) - 1;
+        $o['weekHi'] = exp(7 * ($f['b'] + 1.2816 * $f['se'])) - 1;
+        $o['pDown'] = self::tCdf(fdiv(-$f['b'], $f['se']), $f['df']);
+        $o['pUp'] = 1 - $o['pDown'];
+        $o['drop'] = $o['launchCtr'] ? 1 - $o['ctrNow'] / $o['launchCtr'] : null;
+        // The sale rate per event, pulled toward the account's with five
+        // sales' worth of weight.
+        $o['cvr'] = $pooledCvr ? ($o['conv'] + 5) / ($o['clicks'] + 5 / $pooledCvr) : null;
+        $o['cpaNow'] = $o['cpm7'] !== null && $o['cvr'] ? fdiv($o['cpm7'], 1000 * $o['ctrNow'] * $o['cvr']) : null;
+        $o['declining'] = $o['pDown'] >= 0.9 && $o['week'] <= -0.05;
+        if ($o['cpaNow'] !== null && $target) {
+            if ($o['cpaNow'] >= $target) {
+                $o['crossIn'] = 0;
+            } elseif ($o['declining']) {
+                $gap = log(fdiv($target, $o['cpaNow']));
+                $at = static fn (float $b): float => $b < 0 ? $gap / -$b : INF;
+                $cap = static fn (float $x): int|float => $x > self::HORIZON ? INF : (int) max(1, ceil($x));
+                $o['crossIn'] = $cap($at($f['b']));
+                $o['crossLo'] = $cap($at($f['b'] - 1.2816 * $f['se']));
+                $o['crossHi'] = $cap($at($f['b'] + 1.2816 * $f['se']));
+            }
+        }
+        $o['crossDate'] = $o['crossIn'] !== null && is_int($o['crossIn']) ? $last + $o['crossIn'] : null;
+        $worn = ($o['drop'] !== null && $o['drop'] >= 0.3) || $o['crossIn'] === 0;
+        if ($o['declining'] && $o['pDown'] >= 0.95 && $worn) {
+            $o['status'] = 'worn';
+        } elseif ($o['declining']) {
+            $o['status'] = 'wearing';
+        } elseif ($o['pUp'] >= 0.9 && $o['week'] >= 0.05) {
+            $o['status'] = 'rising';
+        } else {
+            $o['status'] = 'holding';
+            if ($o['crossIn'] === 0) {
+                $o['overNotTired'] = true;
+            }
+        }
+
+        return $o;
+    }
+
+    /**
+     * Quasi-Poisson regression of events on day with log(exposures) as the
+     * offset: log E[events] = log(exposures) + a + b (t - tc). The variance
+     * is scaled by the Pearson dispersion (phi), so day-to-day swings wider
+     * than Poisson widen the error instead of hiding.
+     *
+     * @param list<array<string, int|float>> $rows each with t, impr and clicks
+     * @return ?array{a: float, b: float, se: float, tc: float, phi: float, n: int, df: int}
+     */
+    public static function fitDecay(array $rows): ?array
+    {
+        $r = array_values(array_filter($rows, static fn (array $x): bool => $x['impr'] > 0));
+        $n = count($r);
+        if ($n < 3) {
+            return null;
+        }
+        $tc = self::sum($r, 't') / $n;
+        $y = self::sum($r, 'clicks');
+        $nn = self::sum($r, 'impr');
+        if ($y <= 0) {
+            return null;
+        }
+        $a = log($y / $nn);
+        $b = 0.0;
+        for ($it = 0; $it < 60; $it++) {
+            $s0 = $s1 = $s2 = $g0 = $g1 = 0.0;
+            foreach ($r as $row) {
+                $x = $row['t'] - $tc;
+                $mu = $row['impr'] * exp($a + $b * $x);
+                $s0 += $mu;
+                $s1 += $mu * $x;
+                $s2 += $mu * $x * $x;
+                $g0 += $row['clicks'] - $mu;
+                $g1 += ($row['clicks'] - $mu) * $x;
+            }
+            $det = $s0 * $s2 - $s1 * $s1;
+            if (!($det > 0)) {
+                break;
+            }
+            $da = ($s2 * $g0 - $s1 * $g1) / $det;
+            $db = ($s0 * $g1 - $s1 * $g0) / $det;
+            // Damp large steps, keeping the Newton direction.
+            $k = abs($db) > 0.3 ? 0.3 / abs($db) : 1;
+            $a += $da * $k;
+            $b += $db * $k;
+            if (abs($da) < 1e-10 && abs($db) < 1e-10) {
+                break;
+            }
+        }
+        $s0 = $s1 = $s2 = $chi = 0.0;
+        foreach ($r as $row) {
+            $x = $row['t'] - $tc;
+            $mu = $row['impr'] * exp($a + $b * $x);
+            $s0 += $mu;
+            $s1 += $mu * $x;
+            $s2 += $mu * $x * $x;
+            $chi += ($row['clicks'] - $mu) * ($row['clicks'] - $mu) / max($mu, 1e-9);
+        }
+        $det = $s0 * $s2 - $s1 * $s1;
+        $df = $n - 2;
+        $phi = $df > 0 ? max(1, $chi / $df) : 1;
+        $se = $det > 0 ? sqrt($s0 / $det * $phi) : INF;
+
+        return ['a' => $a, 'b' => $b, 'se' => $se, 'tc' => $tc, 'phi' => (float) $phi, 'n' => $n, 'df' => max(1, $df)];
+    }
+
+    /**
+     * The trend the ads share: each ad keeps its own level, all share one
+     * slope (fixed-effects Poisson, levels profiled out).
+     *
+     * @param list<list<array<string, int|float>>> $groups each row with x, impr and clicks
+     * @return ?array<string, float|int>
+     */
+    public static function fitCommon(array $groups): ?array
+    {
+        $g = [];
+        foreach ($groups as $group) {
+            $rows = array_values(array_filter($group, static fn (array $x): bool => $x['impr'] > 0));
+            if (count($rows) >= 3 && self::sum($rows, 'clicks') > 0) {
+                $g[] = $rows;
+            }
+        }
+        if (count($g) < 2) {
+            return null;
+        }
+        $b = 0.0;
+        $pass = static function () use (&$b, $g): array {
+            $score = $inf = $chi = 0.0;
+            $n = 0;
+            foreach ($g as $rows) {
+                $y = $e = 0.0;
+                foreach ($rows as $r) {
+                    $y += $r['clicks'];
+                    $e += $r['impr'] * exp($b * $r['x']);
+                }
+                $a = log($y / $e);
+                $m0 = $m1 = $m2 = 0.0;
+                foreach ($rows as $r) {
+                    $mu = $r['impr'] * exp($a + $b * $r['x']);
+                    $score += ($r['clicks'] - $mu) * $r['x'];
+                    $m0 += $mu;
+                    $m1 += $mu * $r['x'];
+                    $m2 += $mu * $r['x'] * $r['x'];
+                    $chi += ($r['clicks'] - $mu) * ($r['clicks'] - $mu) / max($mu, 1e-9);
+                    $n++;
+                }
+                $inf += $m2 - $m1 * $m1 / $m0;
+            }
+
+            return ['score' => $score, 'inf' => $inf, 'chi' => $chi, 'n' => $n];
+        };
+        for ($it = 0; $it < 60; $it++) {
+            $p = $pass();
+            if (!($p['inf'] > 0)) {
+                return null;
+            }
+            $db = max(-0.3, min(0.3, $p['score'] / $p['inf']));
+            $b += $db;
+            if (abs($db) < 1e-10) {
+                break;
+            }
+        }
+        $p = $pass();
+        if (!($p['inf'] > 0)) {
+            return null;
+        }
+        $df = max(1, $p['n'] - count($g) - 1);
+        $phi = max(1, $p['chi'] / $df);
+
+        return ['b' => $b, 'se' => sqrt($phi / $p['inf']), 'df' => $df, 'phi' => (float) $phi, 'ads' => count($g)];
+    }
+
+    /** The door's normal CDF (Abramowitz and Stegun 26.2.17). */
+    public static function normCdf(float $z): float
+    {
+        $t = 1 / (1 + 0.2316419 * abs($z));
+        $d = 0.3989423 * exp(-$z * $z / 2);
+        $p = $d * $t * (0.3193815 + $t * (-0.3565638 + $t * (1.781478 + $t * (-1.821256 + $t * 1.330274))));
+
+        return $z > 0 ? 1 - $p : $p;
+    }
+
+    /** Student's t cumulative probability, as the door computes it. */
+    public static function tCdf(float $t, float|int $df): float
+    {
+        if (!is_finite($t)) {
+            return $t > 0 ? 1.0 : 0.0;
+        }
+        if ($df > 200) {
+            return self::normCdf($t);
+        }
+        $p = 0.5 * self::ibeta($df / 2, 0.5, $df / ($df + $t * $t));
+
+        return $t > 0 ? 1 - $p : $p;
+    }
+
+    private static function lgamma(float $x): float
+    {
+        $c = [
+            76.18009172947146, -86.50532032941677, 24.01409824083091,
+            -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5,
+        ];
+        $y = $x;
+        $t = $x + 5.5;
+        $t -= ($x + 0.5) * log($t);
+        $s = 1.000000000190015;
+        foreach ($c as $k) {
+            $s += $k / ++$y;
+        }
+
+        return -$t + log(2.5066282746310005 * $s / $x);
+    }
+
+    private static function betacf(float $a, float $b, float $x): float
+    {
+        $qab = $a + $b;
+        $qap = $a + 1;
+        $qam = $a - 1;
+        $c = 1.0;
+        $d = 1 - $qab * $x / $qap;
+        if (abs($d) < 1e-30) {
+            $d = 1e-30;
+        }
+        $d = 1 / $d;
+        $h = $d;
+        for ($m = 1; $m <= 200; $m++) {
+            $m2 = 2 * $m;
+            $aa = $m * ($b - $m) * $x / (($qam + $m2) * ($a + $m2));
+            $d = 1 + $aa * $d;
+            if (abs($d) < 1e-30) {
+                $d = 1e-30;
+            }
+            $c = 1 + $aa / $c;
+            if (abs($c) < 1e-30) {
+                $c = 1e-30;
+            }
+            $d = 1 / $d;
+            $h *= $d * $c;
+            $aa = -($a + $m) * ($qab + $m) * $x / (($a + $m2) * ($qap + $m2));
+            $d = 1 + $aa * $d;
+            if (abs($d) < 1e-30) {
+                $d = 1e-30;
+            }
+            $c = 1 + $aa / $c;
+            if (abs($c) < 1e-30) {
+                $c = 1e-30;
+            }
+            $d = 1 / $d;
+            $del = $d * $c;
+            $h *= $del;
+            if (abs($del - 1) < 1e-10) {
+                break;
+            }
+        }
+
+        return $h;
+    }
+
+    private static function ibeta(float $a, float $b, float $x): float
+    {
+        if ($x <= 0) {
+            return 0.0;
+        }
+        if ($x >= 1) {
+            return 1.0;
+        }
+        $bt = exp(self::lgamma($a + $b) - self::lgamma($a) - self::lgamma($b) + $a * log($x) + $b * log(1 - $x));
+
+        return $x < ($a + 1) / ($a + $b + 2)
+            ? $bt * self::betacf($a, $b, $x) / $a
+            : 1 - $bt * self::betacf($b, $a, 1 - $x) / $b;
+    }
+
+    /** JavaScript's Math.round: halves go up, toward +Infinity. */
+    private static function jsRound(float $x): float
+    {
+        return floor($x + 0.5);
+    }
+
+    /** @param list<array<string, int|float>> $rows */
+    private static function sum(array $rows, string $key): float
+    {
+        $s = 0.0;
+        foreach ($rows as $r) {
+            $s += $r[$key] ?? 0;
+        }
+
+        return $s;
+    }
+}

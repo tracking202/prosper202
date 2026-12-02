@@ -1,0 +1,157 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report\Fatigue;
+
+/**
+ * Days of ads the fatigue tests share: whole numbers drawn from a seeded
+ * generator of their own (no mt_rand, whose sequence PHP versions have
+ * changed), so the door and the app read the very same figures.
+ */
+final class FatigueCases
+{
+    /** [t, degrees of freedom] pairs the parity test asks tCdf() about directly. */
+    public const array PROBES = [
+        [-1.5, 10], [0.0, 3], [2.2, 1], [-0.3, 12], [1.9, 40], [-2.6, 250], [3.0, 7], [-4.5, 2],
+    ];
+
+    /** The first day of every case: 2026-11-01 as days since 1970-01-01. */
+    public const int FIRST = 20393;
+
+    /**
+     * @return list<array{data: array<string, mixed>, options: array<string, mixed>}>
+     */
+    public static function all(): array
+    {
+        $rng = new FatigueRandom(20261206);
+        $mixed = [
+            self::ad($rng, 'Worn hero video', 28, 0, 40000, 0.030, -0.06, 0.0025, 0.4),
+            self::ad($rng, 'Wearing carousel', 28, 0, 25000, 0.020, -0.025, 0.0020, 0.4),
+            self::ad($rng, 'Holding static', 28, 0, 30000, 0.015, 0.0, 0.0030, 0.35),
+            self::ad($rng, 'Rising UGC', 28, 10, 20000, 0.012, 0.03, 0.0030, 0.35),
+            self::ad($rng, 'New test', 28, 25, 3000, 0.010, 0.0, 0.0020, 0.3),
+            self::ad($rng, 'Paused banner', 28, 0, 15000, 0.012, -0.02, 0.0020, 0.3, 0.15, 6),
+            self::ad($rng, 'Tiny audience', 28, 0, 300, 0.01, 0.0, 0.0, 0.3),
+        ];
+        $falling = [];
+        foreach (['A', 'B', 'C', 'D'] as $k => $name) {
+            $falling[] = self::ad(
+                $rng,
+                "Seasonal $name",
+                21,
+                0,
+                20000 + 4000 * $k,
+                0.02 + 0.002 * $k,
+                -0.03 - 0.004 * $k,
+                0.0025,
+                0.5
+            );
+        }
+        $falling[] = self::ad($rng, 'Seasonal fast', 21, 0, 22000, 0.025, -0.09, 0.0025, 0.5);
+        $noisy = [
+            self::ad($rng, 'Noisy one', 30, 0, 18000, 0.02, -0.02, 0.002, 0.4, 0.5),
+            self::ad($rng, 'Noisy two', 30, 0, 18000, 0.02, 0.01, 0.002, 0.4, 0.5),
+            self::ad($rng, 'Over target already', 30, 0, 18000, 0.004, -0.005, 0.0005, 0.6),
+        ];
+
+        $fading = [
+            self::ad($rng, 'Slow fade', 28, 7, 30000, 0.02, -0.01, 0.003, 0.3, 0.04),
+            self::ad($rng, 'Steady', 28, 0, 30000, 0.02, 0.0, 0.003, 0.3, 0.04),
+            self::ad($rng, 'Climbing', 28, 0, 30000, 0.02, 0.012, 0.003, 0.3, 0.04),
+        ];
+
+        return [
+            ['data' => self::data($fading, true, true), 'options' => ['target' => 90.0]],
+            ['data' => self::data($fading, false, false), 'options' => ['lead' => 4]],
+            ['data' => self::data($fading, true, true), 'options' => ['target' => 200.0, 'lead' => 70]],
+            ['data' => self::data($mixed, true, true), 'options' => []],
+            ['data' => self::data($mixed, true, true), 'options' => ['target' => 40.0, 'lead' => 9]],
+            ['data' => self::data($mixed, false, false), 'options' => ['lead' => 0]],
+            ['data' => self::data($mixed, true, false), 'options' => []],
+            ['data' => self::data($falling, true, true), 'options' => []],
+            ['data' => self::data($noisy, true, true), 'options' => ['target' => 25.0]],
+            ['data' => self::data([$mixed[0]], true, true), 'options' => ['target' => 1000.0, 'lead' => 3]],
+        ];
+    }
+
+    /**
+     * One ad: $days days from FIRST + $start (the last $stop days off), its
+     * daily exposures around $volume, a rate $rate falling (or rising) by
+     * $slope a day in log terms, sales at $cvr per event, cost $cpm per
+     * thousand exposures, and day-to-day swings $noise wider than Poisson.
+     *
+     * @return array{name: string, days: list<array<string, int|float>>}
+     */
+    public static function ad(
+        FatigueRandom $rng,
+        string $name,
+        int $days,
+        int $start,
+        int $volume,
+        float $rate,
+        float $slope,
+        float $cvr,
+        float $cpm,
+        float $noise = 0.15,
+        int $stop = 0
+    ): array {
+        $out = [];
+        for ($t = 0; $t < $days - $start - $stop; $t++) {
+            $impr = (int) round($volume * (0.8 + 0.4 * $rng->next()));
+            $swing = 1 + $noise * (2 * $rng->next() - 1);
+            $clicks = (int) round($impr * $rate * exp($slope * $t) * $swing);
+            $sales = (int) floor($clicks * $cvr * 2 * $rng->next() + $rng->next());
+            $out[] = [
+                'd' => self::FIRST + $start + $t,
+                'impr' => $impr,
+                'clicks' => $clicks,
+                'spend' => round($impr / 1000 * $cpm * 10, 2),
+                'conv' => $cvr > 0 ? $sales : 0,
+            ];
+        }
+
+        return ['name' => $name, 'days' => $out];
+    }
+
+    /**
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return array{ads: list<array<string, mixed>>, has_spend: bool, has_conv: bool, first: int, last: int}
+     */
+    public static function data(array $ads, bool $spend, bool $conv): array
+    {
+        $first = PHP_INT_MAX;
+        $last = PHP_INT_MIN;
+        foreach ($ads as $i => $ad) {
+            foreach ($ad['days'] as $j => $day) {
+                $first = min($first, $day['d']);
+                $last = max($last, $day['d']);
+                if (!$spend) {
+                    $ads[$i]['days'][$j]['spend'] = 0;
+                }
+                if (!$conv) {
+                    $ads[$i]['days'][$j]['conv'] = 0;
+                }
+            }
+        }
+
+        return ['ads' => $ads, 'has_spend' => $spend, 'has_conv' => $conv, 'first' => $first, 'last' => $last];
+    }
+
+    /**
+     * The door's names for the same data.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public static function forDoor(array $data): array
+    {
+        return [
+            'ads' => $data['ads'],
+            'hasSpend' => $data['has_spend'],
+            'hasConv' => $data['has_conv'],
+            'first' => $data['first'],
+            'last' => $data['last'],
+        ];
+    }
+}

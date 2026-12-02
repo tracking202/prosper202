@@ -1,0 +1,430 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Api\V3;
+
+use Api\V3\Controllers\FatigueController;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Database\SchemaInstaller;
+use Prosper202\Report\Fatigue\FatigueModel;
+use Prosper202\Spend\SpendLedger;
+
+/**
+ * GET /reports/fatigue on a real server (CLAUDE.md #9): the days the SQL
+ * builds are the days the model is handed, in the account's zone, of the
+ * account's own clicks and ads only, and the spend ledger's ads carry the
+ * sales of the clicks that name them.
+ *
+ * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
+ * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
+ * it installs the schema there and writes users 6401 and 6402's rows.
+ *
+ * @group integration
+ */
+final class FatigueReportIntegrationTest extends TestCase
+{
+    private const USER = 6401;
+    private const OTHER = 6402;
+    private const NETWORK = 6401;
+    private const ZONE = 'America/New_York';
+    private const DAYS = 21;
+
+    /** utm_content ids: a falling ad, a steady ad, and one only the other account's clicks carry. */
+    private const FALLING = 640101;
+    private const STEADY = 640102;
+    private const OTHERS = 640103;
+
+    /** Text ads: the account's, and the other account's that a click of this account names. */
+    private const OUR_AD = 64011;
+    private const THEIR_AD = 64012;
+
+    /** Local noon of the first day, and that day as days since 1970-01-01 in the account's zone. */
+    private static int $noon = 0;
+    private static int $firstDay = 0;
+
+    private static ?\mysqli $db = null;
+
+    public static function setUpBeforeClass(): void
+    {
+        $host = getenv('P202_TEST_DB_HOST');
+        if ($host === false || $host === '') {
+            return;
+        }
+        if (!function_exists('_mysqli_query')) {
+            eval('function _mysqli_query($dbOrSql, $sql = null) {'
+                . ' return $sql === null ? null : $dbOrSql->query($sql); }');
+        }
+        mysqli_report(MYSQLI_REPORT_STRICT);
+        try {
+            $db = @mysqli_connect(
+                $host,
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+        } catch (\Throwable) {
+            return;
+        }
+        if (!$db) {
+            return;
+        }
+        $db->query("SET SESSION sql_mode=''");
+        (new SchemaInstaller($db))->install();
+        $db->query("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,"
+            . "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
+        self::$db = $db;
+        $zone = new \DateTimeZone(self::ZONE);
+        $first = (new \DateTimeImmutable('today', $zone))->modify('-' . self::DAYS . ' days')->setTime(12, 0);
+        self::$noon = $first->getTimestamp();
+        self::$firstDay = intdiv($first->getTimestamp() + $first->getOffset(), 86400);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+        }
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        if (self::$db === null) {
+            self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
+        }
+        self::cleanUp();
+        self::seed();
+    }
+
+    private static function q(string $sql): void
+    {
+        if (self::$db->query($sql) === false) {
+            throw new \RuntimeException(self::$db->error . ' in ' . $sql);
+        }
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach ([self::USER, self::OTHER] as $u) {
+            self::q("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::q("DELETE FROM 202_spend_ledger WHERE user_id = $u");
+            self::q("DELETE FROM 202_users_pref WHERE user_id = $u");
+            self::q("DELETE FROM 202_users WHERE user_id = $u");
+            self::q("DELETE FROM 202_ppc_networks WHERE user_id = $u");
+            self::q("DELETE FROM 202_text_ads WHERE user_id = $u");
+        }
+        self::q('DELETE FROM 202_utm_content WHERE utm_content_id BETWEEN 640100 AND 640199');
+        self::q('DELETE FROM 202_ppc_network_variables WHERE ppc_network_id = ' . self::NETWORK);
+        self::q('DELETE FROM 202_custom_variables WHERE custom_variable_id BETWEEN 640100 AND 640199');
+        self::q('DELETE FROM 202_variable_sets2 WHERE variable_set_id BETWEEN 640100 AND 640199');
+    }
+
+    private static function seed(): void
+    {
+        foreach ([self::USER, self::OTHER] as $u) {
+            self::q("INSERT INTO 202_users SET user_id = $u, user_name = 'fat$u', user_email = 'fat$u@example.com',"
+                . " user_dash_email = '', user_pass = 'x', user_timezone = '" . self::ZONE . "',"
+                . " user_time_register = 0, install_hash = '', user_hash = ''");
+            self::q("INSERT INTO 202_users_pref SET user_id = $u, user_account_currency = 'USD'");
+        }
+        $names = [self::FALLING => 'spring-video', self::STEADY => 'static-banner', self::OTHERS => 'their-ad'];
+        foreach ($names as $id => $name) {
+            self::q("INSERT INTO 202_utm_content SET utm_content_id = $id, utm_content = '$name'");
+        }
+        foreach ([self::OUR_AD => self::USER, self::THEIR_AD => self::OTHER] as $id => $u) {
+            self::q("INSERT INTO 202_text_ads SET text_ad_id = $id, user_id = $u, aff_campaign_id = 1,"
+                . " landing_page_id = 0, text_ad_name = 'ad$id', text_ad_headline = '', text_ad_description = '',"
+                . " text_ad_display_url = '', text_ad_time = 0");
+        }
+    }
+
+    /**
+     * One row per ad and day, at local noon: $clicks clicks, $sales sales
+     * and $cost cost (a whole day in one row; the report sums).
+     */
+    private static function click(
+        int $user,
+        int $day,
+        int $utm,
+        int $textAd,
+        int $clicks,
+        int $sales,
+        float $cost,
+        int $set = 0,
+        int $at = 12 * 3600
+    ): void {
+        static $id = 6400000;
+        $id++;
+        $time = self::$noon - 12 * 3600 + $at + $day * 86400;
+        self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = $id, click_time = $time,"
+            . ' ppc_network_id = ' . ($set === 0 ? 0 : self::NETWORK)
+            . ", ppc_account_id = 1, aff_campaign_id = 1, landing_page_id = 0,"
+            . " keyword_id = 0, variable_set_id = '$set', utm_content_id = $utm, text_ad_id = $textAd,"
+            . " clicks = $clicks, click_out = $clicks, leads = $sales, click_lead = " . ($sales > 0 ? 1 : 0) . ','
+            . " click_filtered = 0, click_bot = 0, payout = 0, income = 0, cost = $cost");
+    }
+
+    /** The falling ad's sales on day $t: 24 falling 7% a day; the steady ad's 12. */
+    private static function fallingSales(int $t): int
+    {
+        return (int) round(24 * exp(-0.07 * $t));
+    }
+
+    private static function seedTrackedAds(): void
+    {
+        for ($t = 0; $t < self::DAYS; $t++) {
+            self::click(self::USER, $t, self::FALLING, self::OUR_AD, 400, self::fallingSales($t), 40.0);
+            self::click(self::USER, $t, self::STEADY, self::OUR_AD, 400, 12 + ($t % 3) - 1, 40.0);
+            // The other account's clicks: never in this account's report.
+            self::click(self::OTHER, $t, self::FALLING, self::THEIR_AD, 900, 1, 90.0);
+            self::click(self::OTHER, $t, self::OTHERS, self::THEIR_AD, 900, 1, 90.0);
+        }
+    }
+
+    /** @return array<string, string> */
+    private static function window(): array
+    {
+        return [
+            'time_from' => (string) (self::$noon - 12 * 3600),
+            'time_to' => (string) (self::$noon + self::DAYS * 86400),
+        ];
+    }
+
+    private static function report(array $params): array
+    {
+        return (new FatigueController(self::$db, self::USER))->fatigue($params);
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private static function byName(array $report): array
+    {
+        return array_column($report['data'], null, 'name');
+    }
+
+    public function testAClickDimensionReadsSalesPerClickOfTheAccountsOwnClicks(): void
+    {
+        self::seedTrackedAds();
+        $report = self::report(self::window() + ['by' => 'utm_content', 'target' => '6']);
+        self::assertSame('utm_content', $report['by']);
+        self::assertFalse($report['by_is_default']);
+        self::assertSame(
+            ['exposures' => 'clicks', 'events' => 'sales', 'rate' => 'sales_per_click'],
+            $report['measure']
+        );
+        self::assertSame(self::ZONE, $report['timezone']);
+        self::assertSame('USD', $report['currency']);
+        $rows = self::byName($report);
+        self::assertSame(['spring-video', 'static-banner'], array_keys($rows), 'the other account\'s ad is no row');
+
+        $falling = $rows['spring-video'];
+        self::assertSame(self::FALLING, $falling['id']);
+        self::assertSame(400 * self::DAYS, $falling['exposures'], 'only this account\'s clicks');
+        $sales = 0;
+        for ($t = 0; $t < self::DAYS; $t++) {
+            $sales += self::fallingSales($t);
+        }
+        self::assertSame($sales, $falling['events']);
+        self::assertSame($sales, $falling['sales']);
+        self::assertEqualsWithDelta(40.0 * self::DAYS, $falling['spend'], 1e-6);
+        self::assertSame(gmdate('Y-m-d', self::$firstDay * 86400), $falling['first_day']);
+        self::assertSame(self::DAYS, $falling['active_days']);
+        self::assertContains($falling['status'], ['worn', 'wearing']);
+        self::assertGreaterThan(0.99, $falling['chance_falling']);
+        self::assertEqualsWithDelta(exp(-0.49) - 1, $falling['change_per_week'], 0.05);
+        self::assertNotNull($falling['crosses_target']);
+        self::assertSame('holding', $rows['static-banner']['status']);
+        self::assertSame(6.0, $report['target']);
+        self::assertFalse($report['target_is_auto']);
+
+        // The report is the model on the days the SQL built: rebuild them by hand.
+        $days = static fn (callable $sales): array => array_map(static fn (int $t): array => [
+            'd' => self::$firstDay + $t, 'impr' => 400, 'clicks' => $sales($t), 'spend' => 40.0, 'conv' => $sales($t),
+        ], range(0, self::DAYS - 1));
+        $data = ['ads' => [
+            ['name' => 'spring-video', 'days' => $days(self::fallingSales(...))],
+            ['name' => 'static-banner', 'days' => $days(static fn (int $t): int => 12 + ($t % 3) - 1)],
+        ], 'has_spend' => true, 'has_conv' => true,
+            'first' => self::$firstDay, 'last' => self::$firstDay + self::DAYS - 1];
+        $model = FatigueModel::analyze($data, ['target' => 6.0, 'lead' => 5, 'events' => 'sales']);
+        $ids = ['spring-video' => self::FALLING, 'static-banner' => self::STEADY];
+        $expected = FatigueController::present($model, $data, $ids, 'utm_content');
+        self::assertSame(
+            json_encode($expected['data'], JSON_PRESERVE_ZERO_FRACTION),
+            json_encode($report['data'], JSON_PRESERVE_ZERO_FRACTION)
+        );
+        self::assertSame(json_encode($expected['summary']), json_encode($report['summary']));
+    }
+
+    /** A click at 23:30 local is that day's, though it is the next day in UTC (CLAUDE.md #29). */
+    public function testDaysAreTheAccountsDays(): void
+    {
+        self::click(self::USER, 0, self::STEADY, self::OUR_AD, 10, 0, 1.0, 0, 23 * 3600 + 1800);
+        $report = self::report(self::window() + ['by' => 'utm_content']);
+        $row = self::byName($report)['static-banner'];
+        self::assertSame(gmdate('Y-m-d', self::$firstDay * 86400), $row['first_day']);
+        self::assertSame($row['first_day'], $row['last_day']);
+        self::assertSame('thin', $row['status']);
+    }
+
+    /**
+     * Today's clicks are left out (their sales are still coming in), and a
+     * window that starts today is refused by name rather than read empty.
+     */
+    public function testTodayIsLeftOut(): void
+    {
+        self::click(self::USER, self::DAYS - 1, self::STEADY, self::OUR_AD, 10, 1, 1.0);
+        self::click(self::USER, self::DAYS, self::STEADY, self::OUR_AD, 99, 9, 9.0, 0, 60);
+        $report = self::report(self::window() + ['by' => 'utm_content']);
+        self::assertTrue($report['today_left_out']);
+        $row = self::byName($report)['static-banner'];
+        self::assertSame(10, $row['exposures'], 'today\'s 99 clicks are not read');
+        self::assertSame(gmdate('Y-m-d', (self::$firstDay + self::DAYS - 1) * 86400), $row['last_day']);
+        self::assertTrue(self::report(['period' => 'last7', 'by' => 'utm_content'])['today_left_out']);
+        self::assertFalse(self::report(['period' => 'yesterday', 'by' => 'utm_content'])['today_left_out']);
+        $startingToday = ['time_from' => (string) (self::$noon + self::DAYS * 86400 - 6 * 3600)];
+        foreach ([['period' => 'today'], $startingToday] as $params) {
+            try {
+                self::report($params + ['by' => 'utm_content']);
+                self::fail('a window starting today answered');
+            } catch (ValidationException $e) {
+                self::assertSame([array_key_first($params)], array_keys($e->getFieldErrors()));
+            }
+        }
+    }
+
+    /** A click naming another account's text ad names nothing (CLAUDE.md #27). */
+    public function testATextAdOfAnotherAccountIsNoRow(): void
+    {
+        self::click(self::USER, 0, self::STEADY, self::OUR_AD, 10, 1, 1.0);
+        self::click(self::USER, 0, self::STEADY, self::THEIR_AD, 50, 1, 1.0);
+        $rows = self::byName(self::report(self::window() + ['by' => 'text_ad']));
+        self::assertSame(['ad' . self::OUR_AD], array_keys($rows));
+        self::assertSame(10, $rows['ad' . self::OUR_AD]['exposures']);
+    }
+
+    public function testFiltersNarrowAClickDimension(): void
+    {
+        self::seedTrackedAds();
+        self::q('UPDATE 202_dataengine SET aff_campaign_id = 2 WHERE user_id = ' . self::USER
+            . ' AND utm_content_id = ' . self::STEADY);
+        $rows = self::byName(self::report(self::window() + ['by' => 'utm_content', 'aff_campaign_id' => '2']));
+        self::assertSame(['static-banner'], array_keys($rows));
+    }
+
+    private static function seedLedger(): void
+    {
+        self::q('INSERT INTO 202_ppc_networks SET ppc_network_id = ' . self::NETWORK . ', user_id = ' . self::USER
+            . ", ppc_network_name = 'Meta', ppc_network_time = 0");
+        self::q('INSERT INTO 202_ppc_network_variables SET ppc_variable_id = ' . self::NETWORK
+            . ', ppc_network_id = ' . self::NETWORK
+            . ", name = 'ad_id', parameter = 'ad_id', placeholder = '{ad_id}'");
+        foreach ([640101 => 'ad_FALL', 640102 => 'ad_FLAT'] as $id => $ref) {
+            self::q('INSERT INTO 202_custom_variables SET custom_variable_id = ' . $id
+                . ', ppc_variable_id = ' . self::NETWORK . ", variable = '$ref'");
+            self::q("INSERT INTO 202_variable_sets2 SET variable_set_id = $id, variables = '$id'");
+        }
+        $rows = [];
+        for ($t = 0; $t < self::DAYS; $t++) {
+            $hour = self::$noon + $t * 86400 - (self::$noon % 3600);
+            $rows[] = self::ledgerRow('ad_FALL', $hour, 20000, (int) round(400 * exp(-0.06 * $t)), '50.00');
+            $rows[] = self::ledgerRow('ad_FLAT', $hour, 20000, 300 + ($t % 2) * 10, '50.00');
+            // The clicks the platform's ads sent: their sales are the ads'.
+            self::click(self::USER, $t, 0, 0, 30, 3, 0.0, 640101);
+            self::click(self::USER, $t, 0, 0, 30, 2, 0.0, 640102);
+        }
+        $ledger = new SpendLedger(new Connection(self::$db));
+        [$parsed, $errors] = $ledger->parse(self::USER, $rows);
+        self::assertSame([], $errors);
+        $ledger->write(self::USER, $parsed);
+        // A row in another currency is counted aside, never read.
+        self::q('INSERT INTO 202_spend_ledger SET user_id = ' . self::USER
+            . ", platform = 'meta', account_ref = 'act_eur',"
+            . " ad_ref = 'ad_FALL', hour_start = " . ($rows[0]['hour_start']) . ", impressions = 99999, spend = 50,"
+            . " currency = 'EUR', created_at = 0, updated_at = 0");
+    }
+
+    /** @return array<string, mixed> */
+    private static function ledgerRow(string $ad, int $hourStart, int $impressions, int $clicks, string $spend): array
+    {
+        return ['platform' => 'meta', 'account_ref' => 'act_1', 'campaign_ref' => 'cmp_1', 'ad_group_ref' => null,
+            'ad_ref' => $ad, 'hour_start' => $hourStart, 'impressions' => $impressions, 'clicks' => $clicks,
+            'spend' => $spend, 'currency' => 'USD'];
+    }
+
+    public function testTheLedgersAdsAreReadByDefaultWithTheSalesOfTheirClicks(): void
+    {
+        self::seedLedger();
+        $report = self::report(self::window());
+        self::assertSame('ad', $report['by']);
+        self::assertTrue($report['by_is_default']);
+        self::assertSame(
+            ['exposures' => 'impressions', 'events' => 'clicks', 'rate' => 'click_rate'],
+            $report['measure']
+        );
+        self::assertTrue($report['sales_tied']);
+        self::assertSame(1, $report['other_currency_rows']);
+        self::assertSame(['meta'], $report['platforms']);
+        $rows = self::byName($report);
+        self::assertSame(['ad_FALL', 'ad_FLAT'], array_keys($rows));
+        self::assertSame(
+            20000 * self::DAYS,
+            $rows['ad_FALL']['exposures'],
+            'the other currency\'s impressions are not read'
+        );
+        self::assertSame(3 * self::DAYS, $rows['ad_FALL']['sales']);
+        self::assertSame(2 * self::DAYS, $rows['ad_FLAT']['sales']);
+        self::assertEqualsWithDelta(50.0 * self::DAYS, $rows['ad_FALL']['spend'], 1e-6);
+        self::assertNull($rows['ad_FALL']['id']);
+        self::assertContains($rows['ad_FALL']['status'], ['worn', 'wearing']);
+        self::assertSame('holding', $rows['ad_FLAT']['status']);
+
+        // A click dimension is still there to ask for.
+        self::assertSame('utm_content', self::report(self::window() + ['by' => 'utm_content'])['by']);
+        // And a click filter turns the default to it: the ledger cannot be narrowed by one.
+        $filtered = self::report(self::window() + ['aff_campaign_id' => '1']);
+        self::assertSame('utm_content', $filtered['by']);
+        self::assertTrue($filtered['by_is_default']);
+    }
+
+    public function testTheLedgersAdsRefuseAClickFilterByName(): void
+    {
+        self::seedLedger();
+        try {
+            self::report(self::window() + ['by' => 'ad', 'aff_campaign_id' => '1', 'keyword' => 'shoes']);
+            self::fail('by=ad with a click filter answered');
+        } catch (ValidationException $e) {
+            self::assertSame(['aff_campaign_id', 'keyword'], array_keys($e->getFieldErrors()));
+            self::assertStringContainsString('by=ad cannot filter by aff_campaign_id, keyword', $e->getMessage());
+        }
+    }
+
+    public function testWithNoClickNamingAnAdNoSaleIsTiedToOne(): void
+    {
+        self::seedLedger();
+        self::q('DELETE FROM 202_ppc_network_variables WHERE ppc_network_id = ' . self::NETWORK);
+        $report = self::report(self::window() + ['by' => 'ad']);
+        self::assertFalse($report['sales_tied']);
+        self::assertStringContainsString('ad_id={ad_id}', $report['sales_note']);
+        $row = self::byName($report)['ad_FALL'];
+        self::assertNull($row['sales']);
+        self::assertNull($row['cost_per_sale_7d']);
+        self::assertNull($row['crosses_target']);
+        self::assertContains($row['status'], ['worn', 'wearing'], 'the click rate is still judged');
+    }
+
+    public function testAnEmptyWindowAnswersNoAds(): void
+    {
+        $report = self::report(['period' => 'yesterday', 'by' => 'utm_content']);
+        self::assertSame([], $report['data']);
+        self::assertSame(0, $report['summary']['ads']);
+        self::assertNull($report['first_day']);
+        self::assertFalse($report['truncated']);
+        // No window asked is the last 30 days; nothing here either way.
+        self::assertSame([], self::report([])['data']);
+    }
+}

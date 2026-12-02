@@ -1,0 +1,165 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"p202/internal/api"
+	"p202/internal/output"
+)
+
+// fatigueBy is FatigueController::BY: ad reads the spend ledger's ads, the
+// rest name an ad by what the click carried.
+var fatigueBy = []string{"ad", "utm_content", "c1", "c2", "c3", "c4", "text_ad"}
+
+// fatigueMaxLead is FatigueModel::MAX_LEAD.
+const fatigueMaxLead = 60
+
+// fatigueTarget is the server's own spelling of a money amount for target.
+var fatigueTarget = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,6})?$`)
+
+// fatigueLead accepts only a plain whole number, as QueryInt does.
+var fatigueLead = regexp.MustCompile(`^[0-9]+$`)
+
+var reportFatigueColumns = []string{"name", "status", "change_per_week", "chance_falling", "rate_at_launch", "rate_7d", "cost_per_sale_now", "new_ad_live_by", "spend_7d"}
+
+var reportFatigueCmd = &cobra.Command{
+	Use:   "fatigue",
+	Short: "Which ads are wearing out, how sure that is, and when to have a new one live (Ad Fatigue)",
+	Long: "Analyze › Ad Fatigue: each ad's rate (clicks per impression from the spend ledger, or\n" +
+		"sales per click when an ad is named by utm_content, c1-c4 or a text ad) over its last 14\n" +
+		"days, against its launch and against every other ad. Each ad gets a status (worn, wearing,\n" +
+		"holding, rising, thin: too little data, off: stopped), the change per week with how sure\n" +
+		"that is, the day its cost per sale crosses the target, and the day to have a new ad live\n" +
+		"(--lead days before). Today is left out while its sales come in; the window is the 30 days\n" +
+		"before today unless --period or --time-from says otherwise.\n\n" +
+		"--by ad (the default when the spend ledger has impressions and no filter is given) reads the\n" +
+		"spend ledger and takes no click filter. The target is the account's own cost per sale unless\n" +
+		"--target says otherwise. Nothing is changed on any platform.\n\n" +
+		"  p202 report fatigue\n" +
+		"  p202 report fatigue --by utm_content --target 40 --lead 7 --period last90 --json",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		params, err := fatigueParams(cmd)
+		if err != nil {
+			return err
+		}
+		if err := rejectMultiProfile(cmd); err != nil {
+			return err
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Get("reports/fatigue", params)
+		if err != nil {
+			// The only 404 here is a server that predates the report.
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) && apiErr.Status == 404 {
+				return withHint(err, "This server has no GET /reports/fatigue (Prosper202 1.9.81 and later serve it); upgrade it.")
+			}
+			return err
+		}
+		opts := renderOpts()
+		if opts.JSON && !opts.NDJSON {
+			return render(data)
+		}
+		var resp struct {
+			Data    []map[string]interface{} `json:"data"`
+			Summary struct {
+				Worn     int `json:"worn"`
+				Statuses struct {
+					Wearing int `json:"wearing"`
+				} `json:"statuses"`
+				WearCost7d *float64 `json:"wear_cost_7d"`
+			} `json:"summary"`
+			Currency     string `json:"currency"`
+			Truncated    bool   `json:"truncated"`
+			TodayLeftOut bool   `json:"today_left_out"`
+			SalesNote    string `json:"sales_note"`
+		}
+		if err := json.Unmarshal(data, &resp); err != nil {
+			return fmt.Errorf("parsing the fatigue report: %w", err)
+		}
+		rows, err := json.Marshal(map[string]interface{}{"data": resp.Data})
+		if err != nil {
+			return fmt.Errorf("encoding %d ads: %w", len(resp.Data), err)
+		}
+		if len(opts.Fields) == 0 && !opts.NDJSON {
+			opts.Fields = reportFatigueColumns
+		}
+		output.RenderWith(rows, opts)
+		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, resp.SalesNote))
+		return nil
+	},
+}
+
+// fatigueParams reads and checks the flags before any request: a value the
+// server would refuse is refused here, naming the flag (CLAUDE.md #4).
+func fatigueParams(cmd *cobra.Command) (map[string]string, error) {
+	params := collectReportParams(cmd)
+	if by, _ := cmd.Flags().GetString("by"); by != "" {
+		if !containsString(fatigueBy, by) {
+			return nil, validationError("--by: %q is not one of %s", by, strings.Join(fatigueBy, ", "))
+		}
+		params["by"] = by
+		if by == "ad" {
+			for _, f := range reportFilterFlags {
+				if _, ok := params[f]; ok && f != "show" {
+					return nil, validationError("--by ad reads the spend ledger's ads and takes no click filter; --%s was given", f).
+						WithHint("Name ads by what the click carried (--by utm_content, c1-c4 or text_ad) to filter by --%s.", f)
+				}
+			}
+		}
+	}
+	if v, _ := cmd.Flags().GetString("target"); v != "" {
+		v = strings.TrimSpace(v)
+		f, err := strconv.ParseFloat(v, 64)
+		if !fatigueTarget.MatchString(v) || err != nil || f <= 0 {
+			return nil, validationError("--target must be a cost per sale above 0 in the account's currency, like 40 or 12.50; got %q", v)
+		}
+		params["target"] = v
+	}
+	if v, _ := cmd.Flags().GetString("lead"); v != "" {
+		v = strings.TrimSpace(v)
+		n, err := strconv.Atoi(v)
+		if !fatigueLead.MatchString(v) || err != nil || n > fatigueMaxLead {
+			return nil, validationError("--lead must be a whole number of days from 0 to %d; got %q", fatigueMaxLead, v).
+				WithHint("It is how many days a new ad takes to get live; the default is 5.")
+		}
+		params["lead"] = strconv.Itoa(n)
+	}
+	return params, nil
+}
+
+// fatigueNote is the line under the table: what is worn, what the wear cost,
+// and what the table cannot show.
+func fatigueNote(worn, wearing int, wearCost *float64, currency string, truncated bool, salesNote string) string {
+	parts := []string{fmt.Sprintf("%d worn out, %d wearing.", worn, wearing)}
+	if wearCost != nil && *wearCost > 0 {
+		parts = append(parts, fmt.Sprintf("Lost to wear in the last 7 days: %.2f %s.", *wearCost, currency))
+	}
+	if truncated {
+		parts = append(parts, "Only the 500 ads with the most exposures were read.")
+	}
+	if salesNote != "" {
+		parts = append(parts, salesNote)
+	}
+	parts = append(parts, "Today is left out while its sales come in.")
+	return strings.Join(parts, " ")
+}
+
+func init() {
+	// Not an enumFlag: search would fill in --by ad for every "ad" in a query.
+	reportFatigueCmd.Flags().String("by", "", "What names an ad: "+strings.Join(fatigueBy, ", ")+" (default ad when the spend ledger has impressions, else utm_content)")
+	reportFatigueCmd.Flags().String("target", "", "Target cost per sale in the account's currency (default: the account's own cost per sale)")
+	reportFatigueCmd.Flags().String("lead", "", "Days a new ad takes to get live, 0 to 60 (default 5)")
+	addReportFilters(reportFatigueCmd)
+	reportCmd.AddCommand(reportFatigueCmd)
+}

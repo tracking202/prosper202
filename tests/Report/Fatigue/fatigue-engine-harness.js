@@ -1,0 +1,27 @@
+// Runs door 6's engine on the cases in argv[2] (JSON: [{data, options}])
+// and prints what it answers, each ad in the order the door sorts them.
+'use strict';
+const engine = require('./door6-fatigue-engine.js');
+const num = v => (typeof v === 'number' && !isFinite(v)) ? (v > 0 ? 'INF' : '-INF') : v;
+const cases = JSON.parse(process.argv[2]);
+const out = cases.map(({ data, options }) => {
+  const r = engine.analyze(data, options);
+  const keys = ['name', 'status', 'first', 'last', 'activeDays', 'impr', 'clicks', 'spend', 'conv', 'spend7', 'impr7', 'clicks7', 'conv7',
+    'launchCtr', 'ctr7', 'cpm7', 'cpa7', 'ctrNow', 'ctrFrom', 'week', 'weekLo', 'weekHi', 'pDown', 'pUp', 'drop', 'cvr', 'cpaNow',
+    'declining', 'crossIn', 'crossLo', 'crossHi', 'crossDate', 'rel', 'relWeek', 'pFaster', 'withAccount', 'startBy', 'overNotTired'];
+  return {
+    ads: r.ads.map(a => {
+      const row = {};
+      for (const k of keys) row[k] = a[k] === undefined ? null : num(a[k]);
+      row.fit = a.fit ? { a: a.fit.a, b: a.fit.b, se: num(a.fit.se), tc: a.fit.tc, phi: a.fit.phi, n: a.fit.n, df: a.fit.df } : null;
+      return row;
+    }),
+    summary: {
+      target: r.target, targetAuto: r.targetAuto, avgCpa: r.avgCpa, pooledCvr: r.pooledCvr, lead: r.lead, allFalling: r.allFalling,
+      today: r.today, mature: r.mature, tired: r.tired, worn: r.worn, spendTired7: r.spendTired7, spend7: r.spend7, wearCost7: r.wearCost7,
+      common: r.common ? { b: r.common.b, se: r.common.se, df: r.common.df, phi: r.common.phi, ads: r.common.ads, week: r.common.week, pDown: r.common.pDown } : null,
+    },
+    tcdf: (options.probes || []).map(([t, df]) => engine.tCdf(t, df)),
+  };
+});
+process.stdout.write(JSON.stringify(out));
