@@ -1125,6 +1125,15 @@ func Suggest(in Input, C Config) (Output, error) {
 	// A cut that pays for a raise is made only when the two together gain
 	// with high probability; otherwise the source keeps its week and the
 	// raises get less, out of whatever the pool has idle first.
+	// A raise gives back down to last week's budget, or to the
+	// minimum when last week's was under it, except for a source
+	// whose floor is a week it ran under the minimum.
+	lbOf := func(o int) float64 {
+		if floor[o] > 0 && floor[o] == before[o] {
+			return before[o]
+		}
+		return math.Max(before[o], minLive)
+	}
 	for again := true; again; {
 		again = false
 		for si := range in.Sources {
@@ -1133,15 +1142,6 @@ func Suggest(in Input, C Config) (Output, error) {
 			}
 			if pc, pg := pair(si); pc >= C.ChangeConf && pg > 0 {
 				continue
-			}
-			// A raise gives back down to last week's budget, or to the
-			// minimum when last week's was under it, except for a source
-			// whose floor is a week it ran under the minimum.
-			lbOf := func(o int) float64 {
-				if floor[o] > 0 && floor[o] == before[o] {
-					return before[o]
-				}
-				return math.Max(before[o], minLive)
 			}
 			need := before[si] - final[si]
 			idle := math.Max(0, pool-sum(final))
@@ -1158,6 +1158,11 @@ func Suggest(in Input, C Config) (Output, error) {
 					break
 				}
 				take := math.Min(need-got, final[r]-give[r]-lbOf(r))
+				if lbOf(r) < minLive {
+					// Under the minimum only last week's own budget is a
+					// budget: give all of the raise back, the excess idle.
+					take = final[r] - give[r] - lbOf(r)
+				}
 				give[r] += take
 				got += take
 			}

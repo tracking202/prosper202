@@ -723,6 +723,11 @@ func TestACutPaysForARaiseOnlyWhenThePairGains(t *testing.T) {
 func ownLossUnpaired(t *testing.T, label string, in Input) {
 	t.Helper()
 	out := mustSuggest(t, in)
+	for _, m := range out.Moves {
+		if (m.Kind == "raise" || m.Kind == "cut" || m.Kind == "restart") && m.To > 0 && m.To < 100 && m.To != m.From {
+			t.Errorf("%s: %s %s %v→%v is a new budget under $100: %s", label, m.Kind, m.SourceName, m.From, m.To, m.Reason)
+		}
+	}
 	if out.Pool < spend(in)-1e-6 {
 		return
 	}
