@@ -14038,6 +14038,7 @@ paths:
                       discount_rate_pct: {type: number}
                       horizons: {type: array, items: {type: integer}, example: [12, 24, 36]}
                       revenue_months: {type: integer, description: "Months revenue per active customer-month is read over"}
+                      min_customers: {type: integer, description: "Below this a cohort or a source is marked few_customers"}
                       min_source_customers: {type: integer, description: "Below this a source is marked few_customers"}
                   truncated:
                     $ref: "#/components/schemas/PageTruncated"
@@ -20653,16 +20654,18 @@ components:
         retention: {type: array, items: {type: number}, description: "active over customers, 0 to 1"}
         revenue: {type: array, items: {type: number}, description: "Revenue each month since the first payment"}
         revenue_per_customer: {type: number}
+        few_customers: {type: boolean, description: "Fewer than settings.min_customers: the cohort is given no projection and is left out of total.trend, spread and recent"}
         projected_retention:
           type: array
           nullable: true
+          description: "null for a cohort with few_customers"
           items:
             type: object
             properties:
               month: {type: integer, description: "1, 3, 6, 12, 24 or 36"}
               retention: {type: number}
-        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}}
-        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "null with no revenue to price a month by"}
+        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "null for a cohort with few_customers"}
+        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "null for a cohort with few_customers, or with no revenue to price a month by"}
 
     LtvCohortCurveSourceRow:
       type: object
@@ -20708,7 +20711,7 @@ components:
         spread:
           type: array
           nullable: true
-          description: "The lowest and highest cohort among those with three or more months, when at least three have"
+          description: "The lowest and highest cohort among those with three or more months and settings.min_customers or more customers, when at least three have"
           items:
             type: object
             properties:
@@ -20720,7 +20723,7 @@ components:
         recent:
           type: object
           nullable: true
-          description: "The three newest cohorts with three or more months"
+          description: "The three newest cohorts with three or more months and settings.min_customers or more customers"
           properties:
             cohorts: {type: array, items: {type: string}}
             values:
@@ -20734,7 +20737,10 @@ components:
         trend:
           type: object
           nullable: true
-          description: "Whether newer cohorts keep customers better than older ones; null until four cohorts reach month 1"
+          description: >-
+            Whether newer cohorts keep customers better than older ones, compared across the cohorts with
+            settings.min_customers or more customers; null until four such cohorts reach month 1, and then
+            problems says when it is the customers that are too few
           properties:
             direction: {type: string, enum: [better, worse, flat]}
             month: {type: integer}

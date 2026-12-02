@@ -75,19 +75,29 @@ final class CohortCurves
      * worked out (`cohorts`, `spread` and `recent` are empty), for reading
      * many traffic sources at once.
      *
+     * A cohort that started with fewer than $minCustomers customers is fitted
+     * and given its curve, and left out of what compares cohorts with each
+     * other (`trend`, `verdict`, `spread`, `recent`): a handful of customers
+     * says more about the handful than about when they arrived. 0, the
+     * reference model's, leaves none out.
+     *
      * @param list<array{key: int, counts: list<int|float>}> $cohorts
      * @return ?array<string, mixed>
      */
-    public static function analyse(array $cohorts, float $annualDiscount, bool $perCohort = true): ?array
-    {
-        return (new self())->run($cohorts, $annualDiscount, $perCohort);
+    public static function analyse(
+        array $cohorts,
+        float $annualDiscount,
+        bool $perCohort = true,
+        int $minCustomers = 0
+    ): ?array {
+        return (new self())->run($cohorts, $annualDiscount, $perCohort, $minCustomers);
     }
 
     /**
      * @param list<array{key: int, counts: list<int|float>}> $input
      * @return ?array<string, mixed>
      */
-    private function run(array $input, float $annualDiscount, bool $perCohort): ?array
+    private function run(array $input, float $annualDiscount, bool $perCohort, int $minCustomers): ?array
     {
         usort($input, static fn (array $x, array $y): int => $x['key'] <=> $y['key']);
         $cs = [];
@@ -110,6 +120,7 @@ final class CohortCurves
                 'w' => $w,
                 'r' => array_map(static fn (float $v): float => $v / $base, $vals),
                 'wt' => min(self::WEIGHT_CAP, $base),
+                'compared' => $base >= $minCustomers,
             ];
         }
         $usable = array_values(array_filter($cs, static fn (array $c): bool => $c['T'] >= 1));
@@ -219,7 +230,8 @@ final class CohortCurves
             ];
         }
 
-        $trend = self::trend($cs);
+        $compared = array_values(array_filter($cs, static fn (array $c): bool => $c['compared']));
+        $trend = self::trend($compared);
         $out['pool'] = $pool;
         $out['curve'] = $curve;
         $out['blend'] = $blend;
@@ -230,7 +242,10 @@ final class CohortCurves
         $out['recentKeys'] = [];
         $out['cohorts'] = [];
         if ($perCohort) {
-            $seasoned = array_values(array_filter($cs, static fn (array $c): bool => $c['T'] >= self::SEASONED_MONTHS));
+            $seasoned = array_values(array_filter(
+                $compared,
+                static fn (array $c): bool => $c['T'] >= self::SEASONED_MONTHS
+            ));
             foreach (self::HORIZONS as $i => $h) {
                 if (count($seasoned) < 3) {
                     $out['spread'][] = null;

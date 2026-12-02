@@ -19,17 +19,24 @@ namespace Prosper202\Ltv\Cohort;
  * Figures are rounded for reading: fractions to 4 places, months and money
  * to 2.
  *
- * Read by traffic source, each source's cohorts get their own all-cohort
- * curve and revenue; a source with fewer than MIN_SOURCE_CUSTOMERS customers
- * is marked, since a curve from a handful says more about the handful.
+ * One bar, MIN_CUSTOMERS, says when customers are too few to read much into.
+ * A cohort that started with fewer is marked and given no projection of its
+ * own (its observed months are still shown), and is left out of the trend,
+ * the spread and the recent cohorts. Read by traffic source, each source's
+ * cohorts get their own all-cohort curve and revenue; a source with fewer
+ * customers is marked, since a curve from a handful says more about the
+ * handful.
  */
 final class CohortReport
 {
     /** Complete months the revenue per active customer-month is measured over. */
     public const int ARPA_MONTHS = 12;
 
+    /** Below this a cohort or a source is marked as resting on few customers. */
+    public const int MIN_CUSTOMERS = 30;
+
     /** Below this a source's curve is marked as resting on few customers. */
-    public const int MIN_SOURCE_CUSTOMERS = 30;
+    public const int MIN_SOURCE_CUSTOMERS = self::MIN_CUSTOMERS;
 
     /** Months whose fitted retention each row states. */
     public const array MILESTONES = [1, 3, 6, 12, 24, 36];
@@ -141,14 +148,17 @@ final class CohortReport
         $value = self::valuer($arpa, $settings['gross_margin']);
         $fit = $cohorts === [] ? null : CohortCurves::analyse(
             array_map(static fn (array $c): array => ['key' => $c['key'], 'counts' => $c['counts']], $cohorts),
-            $settings['discount_rate']
+            $settings['discount_rate'],
+            true,
+            self::MIN_CUSTOMERS
         );
         $customers = array_sum(array_map(static fn (array $c): int => $c['counts'][0], $cohorts));
 
         $rows = [];
         foreach ($cohorts as $i => $c) {
-            $own = $fit['cohorts'][$i] ?? null;
             $n = $c['counts'][0];
+            $few = $n < self::MIN_CUSTOMERS;
+            $own = $few ? null : ($fit['cohorts'][$i] ?? null);
             $rows[] = [
                 'cohort' => self::label($c['key']),
                 'customers' => $n,
@@ -157,6 +167,7 @@ final class CohortReport
                 'retention' => array_map(static fn (int $v): float => round($v / $n, 4), $c['counts']),
                 'revenue' => array_map(static fn (float $v): float => round($v, 2), $c['revenue']),
                 'revenue_per_customer' => round(array_sum($c['revenue']) / $n, 2),
+                'few_customers' => $few,
                 'projected_retention' => $own === null ? null : self::milestones($own['fit']),
                 'months_active' => $own === null ? null : self::ranges($own['months'], null),
                 'ltv' => $own === null || $value === null ? null : self::ranges($own['months'], $value),
@@ -179,9 +190,10 @@ final class CohortReport
                 'recent' => null,
             ]];
         }
+        $problems = [];
         if ($arpa === null) {
-            $total['problems'] = ['No revenue in the account\'s currency in the last ' . self::ARPA_MONTHS
-                . ' complete months, so months active are given without a lifetime value.'];
+            $problems[] = 'No revenue in the account\'s currency in the last ' . self::ARPA_MONTHS
+                . ' complete months, so months active are given without a lifetime value.';
         }
 
         $curve = [];
@@ -203,6 +215,14 @@ final class CohortReport
         $total['months_active'] = self::ranges($fit['blend'], null);
         $total['ltv'] = $value === null ? null : self::ranges($fit['blend'], $value);
         $total['trend'] = self::trend($fit['verdict'], $fit['trend'], $cohorts);
+        if ($total['trend'] === null && self::reachedMonthOne($cohorts) >= CohortCurves::TREND_MIN_COHORTS) {
+            $problems[] = 'Too few customers to compare newer cohorts with older ones: a comparison needs '
+                . self::MIN_CUSTOMERS . ' or more customers in each of at least ' . CohortCurves::TREND_MIN_COHORTS
+                . ' cohorts.';
+        }
+        if ($problems !== []) {
+            $total['problems'] = $problems;
+        }
         $total['spread'] = null;
         if (!in_array(null, $fit['spread'], true) && $fit['spread'] !== []) {
             $total['spread'] = [];
@@ -271,6 +291,16 @@ final class CohortReport
             'months_active' => $fit === null ? null : self::ranges($fit['blend'], null),
             'ltv' => $fit === null || $value === null ? null : self::ranges($fit['blend'], $value),
         ];
+    }
+
+    /**
+     * Cohorts with a month after their first, whatever their size.
+     *
+     * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
+     */
+    private static function reachedMonthOne(array $cohorts): int
+    {
+        return count(array_filter($cohorts, static fn (array $c): bool => count($c['counts']) > 1));
     }
 
     /** "2026-03" for a month key. */
@@ -359,7 +389,8 @@ final class CohortReport
     {
         $labels = [];
         foreach ($cohorts as $c) {
-            if ($c['key'] >= $ends[0] && $c['key'] <= $ends[1] && count($c['counts']) - 1 >= $month) {
+            $compared = $c['counts'][0] >= self::MIN_CUSTOMERS;
+            if ($compared && $c['key'] >= $ends[0] && $c['key'] <= $ends[1] && count($c['counts']) - 1 >= $month) {
                 $labels[] = self::label($c['key']);
             }
         }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Ltv\Cohort;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Ltv\Cohort\CohortCurves;
 use Prosper202\Ltv\Cohort\CohortReport;
 
 /**
@@ -148,5 +149,99 @@ final class CohortReportTest extends TestCase
         self::assertGreaterThanOrEqual(3, $third, 'a third with a middle cohort');
         self::assertSame(array_slice($reached, 0, $third), $trend['older_cohorts']);
         self::assertSame(array_slice($reached, -$third), $trend['newer_cohorts']);
+    }
+
+    public function testCohortsOfAFewCustomersGiveNoTrendAndNoProjection(): void
+    {
+        // One customer a month for six months; the first three paid again a month on.
+        $cohorts = [];
+        foreach (range(0, 5) as $i) {
+            $counts = array_fill(0, 6 - $i, 0);
+            $counts[0] = 1;
+            if ($i < 3) {
+                $counts[1] = 1;
+            }
+            $cohorts[] = ['key' => self::key('2026-06') + $i, 'counts' => $counts,
+                'revenue' => array_map(static fn (int $n): float => $n * 50.0, $counts)];
+        }
+        $answer = CohortReport::account($cohorts, self::key('2026-11'), 0, self::SETTINGS);
+        $total = $answer['total'];
+
+        self::assertNull($total['trend'], 'six customers say nothing about newer cohorts against older');
+        self::assertContains(
+            'Too few customers to compare newer cohorts with older ones: a comparison needs '
+                . CohortReport::MIN_CUSTOMERS . ' or more customers in each of at least '
+                . CohortCurves::TREND_MIN_COHORTS . ' cohorts.',
+            $total['problems']
+        );
+        self::assertNull($total['spread']);
+        self::assertNull($total['recent']);
+        foreach ($answer['rows'] as $row) {
+            self::assertTrue($row['few_customers'], $row['cohort']);
+            self::assertNull($row['projected_retention'], $row['cohort']);
+            self::assertNull($row['months_active'], $row['cohort']);
+            self::assertNull($row['ltv'], $row['cohort']);
+            // What the cohort did is still shown.
+            self::assertSame(1, $row['active'][0]);
+        }
+    }
+
+    /**
+     * Twelve cohorts of 50 to 200 customers, each newer one keeping fewer: a
+     * real decline, which the customer floor must still report.
+     *
+     * @return list<array{key: int, counts: list<int>, revenue: list<float>}>
+     */
+    private static function decliningCohorts(): array
+    {
+        $sizes = [180, 64, 132, 97, 155, 71, 200, 118, 86, 143, 59, 166];
+        $cohorts = [];
+        foreach ($sizes as $m => $n) {
+            $keep = 0.75 - 0.035 * $m;
+            $counts = [$n];
+            for ($k = 1; $k <= 11 - $m; $k++) {
+                $counts[] = (int) round($n * $keep ** $k);
+            }
+            $cohorts[] = ['key' => self::key('2025-12') + $m, 'counts' => $counts,
+                'revenue' => array_map(static fn (int $c): float => $c * 50.0, $counts)];
+        }
+
+        return $cohorts;
+    }
+
+    public function testARealDeclineIsStillReported(): void
+    {
+        $answer = CohortReport::account(self::decliningCohorts(), self::key('2026-11'), 0, self::SETTINGS);
+        $trend = $answer['total']['trend'];
+
+        self::assertIsArray($trend);
+        self::assertSame('worse', $trend['direction']);
+        self::assertSame(3, $trend['month']);
+        self::assertLessThan(-2, $trend['t_stat']);
+        self::assertArrayNotHasKey('problems', $answer['total']);
+        self::assertNotNull($answer['total']['spread']);
+        foreach ($answer['rows'] as $row) {
+            self::assertFalse($row['few_customers'], $row['cohort']);
+            self::assertNotNull($row['months_active'], $row['cohort']);
+        }
+    }
+
+    public function testASmallCohortIsLeftOutOfTheComparisonNotTheOthers(): void
+    {
+        $cohorts = self::decliningCohorts();
+        // The oldest cohort has only five customers.
+        $cohorts[0]['counts'] = array_map(static fn (int $c): int => (int) round($c * 5 / 180), $cohorts[0]['counts']);
+        $answer = CohortReport::account($cohorts, self::key('2026-11'), 0, self::SETTINGS);
+        $trend = $answer['total']['trend'];
+
+        self::assertIsArray($trend);
+        self::assertSame('worse', $trend['direction']);
+        self::assertNotContains('2025-12', $trend['older_cohorts'], 'a cohort left out is not named as compared');
+        self::assertSame('2026-01', $trend['older_cohorts'][0]);
+        $reached = array_filter($cohorts, static fn (array $c): bool => count($c['counts']) - 1 >= $trend['month']);
+        self::assertSame(count($reached) - 1, $trend['cohorts']);
+        self::assertTrue($answer['rows'][0]['few_customers']);
+        self::assertNull($answer['rows'][0]['months_active']);
+        self::assertFalse($answer['rows'][1]['few_customers']);
     }
 }

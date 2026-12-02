@@ -276,7 +276,8 @@ template_top('Cohort curves');
                 <span class="p202-panel__sub"><?php echo $e($sourceRows
                     ? 'the source of each customer\'s first click; fewer than ' . CohortReport::MIN_SOURCE_CUSTOMERS
                         . ' customers is too few to read much into'
-                    : 'observed through ' . $window['observed_through']); ?></span>
+                    : 'observed through ' . $window['observed_through'] . '; a cohort of fewer than '
+                        . CohortReport::MIN_CUSTOMERS . ' customers is shown as it happened, not projected'); ?></span>
             </div>
             <?php if ($answer['data'] === []) { ?>
                 <?php echo $empty('Nothing to show', 'No customers first paid in these months.'); ?>
@@ -305,7 +306,8 @@ template_top('Cohort curves');
                                     ? ' <span class="p202-pill p202-pill--warn">Few customers</span>' : '');
                                 $third = number_format((int) $row['cohorts']);
                             } else {
-                                $first = $e($row['cohort']);
+                                $first = $e($row['cohort']) . ($row['few_customers']
+                                    ? ' <span class="p202-pill p202-pill--warn">Few customers</span>' : '');
                                 $last = $row['retention'] === [] ? null : $row['retention'][count($row['retention']) - 1];
                                 $third = $e($pct($last));
                             }

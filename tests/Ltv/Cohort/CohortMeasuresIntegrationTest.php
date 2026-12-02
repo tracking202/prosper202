@@ -287,6 +287,39 @@ final class CohortMeasuresIntegrationTest extends TestCase
         }
     }
 
+    public function testAFewCustomersGiveNoTrendAndNoProjection(): void
+    {
+        // Three more one-customer cohorts beside the seeded ones (3 in July, 1
+        // in August): five cohorts reach month 1, with seven customers in all.
+        $this->exec("INSERT INTO 202_customers (customer_id, user_id, primary_ref, first_seen_time,
+                last_activity_time, created_at, updated_at) VALUES
+            (30, 1, 'c30', 0, 0, 0, 0), (31, 1, 'c31', 0, 0, 0, 0), (32, 1, 'c32', 0, 0, 0, 0)");
+        $events = [
+            [40, 30, 'purchase', '2026-06-10 12:00'], [41, 30, 'renewal', '2026-07-10 12:00'],
+            [42, 31, 'purchase', '2026-09-10 12:00'], [43, 31, 'renewal', '2026-10-10 12:00'],
+            [44, 32, 'purchase', '2026-10-10 12:00'],
+        ];
+        $rows = [];
+        foreach ($events as [$id, $customer, $type, $when]) {
+            $at = self::utc($when);
+            $rows[] = sprintf("(%d, 1, %d, '%s', 50, 'USD', %d, 'conversion', %d)", $id, $customer, $type, $at, $at);
+        }
+        $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, created_at) VALUES ' . implode(', ', $rows));
+
+        $answer = (new CohortCurvesController(self::$db, 1))->curves(['months' => '6'], self::utc('2026-12-15 12:00'));
+
+        self::assertSame(['2026-06', '2026-07', '2026-08', '2026-09', '2026-10'], array_column($answer['data'], 'cohort'));
+        self::assertNull($answer['total']['trend']);
+        self::assertStringStartsWith('Too few customers to compare', implode(' ', $answer['total']['problems']));
+        foreach ($answer['data'] as $row) {
+            self::assertTrue($row['few_customers'], $row['cohort']);
+            self::assertNull($row['projected_retention'], $row['cohort']);
+            self::assertNull($row['ltv'], $row['cohort']);
+        }
+        self::assertSame(30, $answer['settings']['min_customers']);
+    }
+
     public function testAPaymentTakenBackByADeletedConversionIsNotCounted(): void
     {
         $at = static fn (string $utc): int => self::utc($utc);

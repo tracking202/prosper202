@@ -192,6 +192,7 @@ class CohortCurvesController
                 'discount_rate_pct' => $discount,
                 'horizons' => CohortCurves::HORIZONS,
                 'revenue_months' => CohortReport::ARPA_MONTHS,
+                'min_customers' => CohortReport::MIN_CUSTOMERS,
                 'min_source_customers' => CohortReport::MIN_SOURCE_CUSTOMERS,
             ],
             'truncated' => $truncated,

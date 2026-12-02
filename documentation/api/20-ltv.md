@@ -199,10 +199,13 @@ A value off its list or range, or a number written any other way (`80abc`,
 
 A cohort row carries `customers`, `months_observed`, `active` and
 `retention` per month since the first payment (month 0 first), `revenue`
-per month, `revenue_per_customer`, `projected_retention` (months 1, 3, 6,
-12, 24 and 36), `months_active` and `ltv` (each `{months, expected, low,
-high}` for 12, 24 and 36 months; `ltv` is `null` with no revenue to price a
-month by). A
+per month, `revenue_per_customer`, `few_customers`, `projected_retention`
+(months 1, 3, 6, 12, 24 and 36), `months_active` and `ltv` (each `{months,
+expected, low, high}` for 12, 24 and 36 months; `ltv` is `null` with no
+revenue to price a month by). A cohort of fewer than 30 customers
+(`settings.min_customers`) has `few_customers` `true` and its three
+projections `null`: what it did is shown, and a curve fitted to a handful
+of customers would say more about the handful than about the cohort. A
 source row carries `customers`, `cohorts`, `few_customers` (`true` under 30
 customers: its own curve is mostly the account's), its
 `revenue_per_active_month` and the same three projections.
@@ -211,17 +214,21 @@ customers: its own curve is mostly the account's), its
 `revenue_per_active_month`, `other_currency_events`, `curve` (per month:
 `observed` retention across the cohorts that reached it, how many did,
 `fitted`, `low`, `high`), `months_active`, `ltv`, `spread` (the lowest and
-highest cohort among those with three or more months, when at least three
-have), `recent` (the three newest of those), and `trend`: whether newer
+highest cohort among those with three or more months and 30 or more
+customers, when at least three have), `recent` (the three newest of those),
+and `trend`: whether newer
 cohorts keep customers better, worse or the same (`direction` `better`,
 `worse` or `flat`), compared at `month`: month 3 when five or more cohorts
 reached it, else month 1, or a month up to 6 where the change is clear. It
 is `flat` unless the change across cohorts is at least twice its standard
-error, and `null` until four cohorts reach month 1. `older_cohorts` and
+error. Only cohorts of 30 or more customers are compared, and `trend` is
+`null` until four of them reach month 1; when more cohorts than that have
+reached it but too few have 30 customers, `problems` says so. `older_cohorts` and
 `newer_cohorts` list the cohorts of the oldest and newest third it compares,
 and `older_retention` and `newer_retention` are theirs. `problems` says why a part is missing: no first payment in
-the window, every cohort only in its first month, or no revenue in the
-account's currency (months active come without a lifetime value). The
+the window, every cohort only in its first month, no revenue in the
+account's currency (months active come without a lifetime value), or too
+few customers to compare newer cohorts with older ones. The
 answer also echoes `by`, `currency`, `window` (the first and last cohort and
 the unix range read) and `settings`.
 

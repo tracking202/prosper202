@@ -145,3 +145,22 @@ func TestLtvCurvesOnAnOlderServerNamesTheVersion(t *testing.T) {
 		t.Errorf("hint = %q, want it to name 1.9.81", hintFor(err))
 	}
 }
+
+func TestLtvCurvesMarksACohortOfFewCustomers(t *testing.T) {
+	answer := `{"data":[{"cohort":"2026-10","customers":1,"months_observed":1,"active":[1,0],"retention":[1,0],
+  "revenue":[50,0],"revenue_per_customer":50,"few_customers":true,"projected_retention":null,"months_active":null,"ltv":null}],
+ "total":{"customers":6,"cohorts":6,"trend":null,
+  "problems":["Too few customers to compare newer cohorts with older ones: a comparison needs 30 or more customers in each of at least 4 cohorts."]},
+ "by":"cohort","currency":"USD","truncated":false,"limit":60,"offset":0}`
+	newLtvServer(t, func(ltvRequest) (int, string) { return 200, answer })
+	stdout, stderr, err := executeCommand("ltv", "curves")
+	if err != nil {
+		t.Fatalf("ltv curves: %v", err)
+	}
+	if !strings.Contains(stdout, "few_customers") || !strings.Contains(stdout, "true") {
+		t.Errorf("table does not mark the cohort:\n%s", stdout)
+	}
+	if strings.Contains(stderr, "retain") || !strings.Contains(stderr, "Too few customers to compare") {
+		t.Errorf("stderr note = %q", stderr)
+	}
+}

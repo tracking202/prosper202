@@ -29,7 +29,7 @@ const (
 	ltvCurvesMaxMonths       = 60
 	ltvCurvesMaxCohortRows   = 60
 	ltvCurvesMaxSourceRows   = 50
-	ltvCurvesCohortTableCols = "cohort,customers,months_observed,retained_now,fitted_month_12,months_active_36,ltv_12,ltv_24,ltv_36"
+	ltvCurvesCohortTableCols = "cohort,customers,few_customers,months_observed,retained_now,fitted_month_12,months_active_36,ltv_12,ltv_24,ltv_36"
 	ltvCurvesSourceTableCols = "id,name,customers,cohorts,few_customers,fitted_month_12,months_active_36,ltv_12,ltv_24,ltv_36"
 )
 
@@ -40,7 +40,8 @@ var ltvCurvesCmd = &cobra.Command{
 		"retention curve fitted to them and extended to 36 months with ranges, and what a starting customer\n" +
 		"is worth over 12, 24 and 36 months (months active times revenue per active customer-month over the\n" +
 		"last 12 complete months, times your gross margin). A customer is active until the later of their last\n" +
-		"payment and the end of what their subscription covers; the month in progress is left out.\n\n" +
+		"payment and the end of what their subscription covers; the month in progress is left out. A cohort\n" +
+		"of fewer than 30 customers is marked few_customers and not projected, and is left out of the trend.\n\n" +
 		"--by ppc_network, ppc_account or campaign gives one row per traffic source of the customer's first\n" +
 		"click, each with its own curve; a source with fewer than 30 customers is marked few_customers.\n" +
 		"Without --gross-margin-pct lifetime value is revenue. The table shows each row's expected values; --json\n" +
@@ -213,6 +214,7 @@ func ltvCurvesTable(data []byte) ([]byte, []string, error) {
 		}
 		if resp.By == "" || resp.By == "cohort" {
 			row["cohort"] = r.Cohort
+			row["few_customers"] = r.FewCustomers
 			row["months_observed"] = r.MonthsObserved
 			row["retained_now"] = nil
 			if n := len(r.Retention); n > 0 {
