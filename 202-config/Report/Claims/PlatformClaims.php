@@ -1,0 +1,170 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Report\Claims;
+
+/**
+ * What each ad platform claims, beside what Prosper202 counted for that
+ * traffic source over the same window: the platform over-claim check (advent
+ * door 8) on the install's own data.
+ *
+ * The door could only guess each platform's share from the claims and one
+ * total. Prosper202 knows each source's own conversions, each credited to
+ * the one click it came from, its revenue and its cost, and how many sales
+ * came from sources nobody claimed. So
+ * `over_claim` is measured: counted claim / Prosper202's count. The door's
+ * modeled share (`likely_share` and its range, ClaimsEngine) stays beside it
+ * as the cross-check: a source whose own count is far below its likely
+ * share is worth checking for missing conversions.
+ *
+ * Pure: the controller reads the rows, this does the arithmetic.
+ */
+final class PlatformClaims
+{
+    /** Claims within 3% of the sales they cover read as matching them (the door's band). */
+    public const float BAND = 0.03;
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * @param list<array{id: int, conversions: float, revenue: ?float, view_through: ?float}> $claims
+     * @param array<int, array{name: string, conversions: int, revenue: float, cost: float}> $tracked
+     *     Prosper202's figures for each claimed source (a source with no
+     *     traffic in the window is 0s, never missing)
+     * @param array{conversions: int, revenue: float} $total every source's, the claimed ones included
+     * @return array{data: list<array<string, mixed>>, totals: array<string, mixed>, click_only: bool}
+     */
+    public static function compare(array $claims, array $tracked, array $total, bool $clickOnly): array
+    {
+        $rows = [];
+        $trackedConv = 0;
+        $trackedRev = 0.0;
+        $cost = 0.0;
+        foreach ($claims as $claim) {
+            if (!isset($tracked[$claim['id']])) {
+                throw new \InvalidArgumentException('No tracked figures for traffic source ' . $claim['id']);
+            }
+            $source = $tracked[$claim['id']];
+            $trackedConv += $source['conversions'];
+            $trackedRev += $source['revenue'];
+            $cost += $source['cost'];
+            $rows[] = [
+                'conv' => $claim['conversions'],
+                'rev' => $claim['revenue'],
+                'spend' => $source['cost'],
+                'view' => $claim['view_through'],
+            ];
+        }
+
+        $checked = ClaimsEngine::check($rows, [
+            'orders' => (float) $total['conversions'],
+            'revenue' => $total['revenue'],
+            'other' => (float) max(0, $total['conversions'] - $trackedConv),
+            'otherRev' => max(0.0, $total['revenue'] - $trackedRev),
+            'clickOnly' => $clickOnly,
+        ]);
+
+        $data = [];
+        $claimed = 0.0;
+        $claimedRev = 0.0;
+        $anyRevenue = false;
+        foreach ($claims as $n => $claim) {
+            $source = $tracked[$claim['id']];
+            $r = $checked['rows'][$n];
+            $platform = ClaimsEngine::platformOf($source['name']);
+            $counted = (float) $r['c'];
+            $claimed += $counted;
+            if ($r['revC'] !== null) {
+                $anyRevenue = true;
+                $claimedRev += $r['revC'];
+            }
+            $sc = $r['sc'];
+            $data[] = [
+                'ppc_network_id' => $claim['id'],
+                'name' => $source['name'],
+                'platform' => $platform['name'] ?? null,
+                'platform_window' => $platform['window'] ?? null,
+                'claimed_conversions' => self::count($claim['conversions']),
+                'view_through' => $claim['view_through'] === null ? null : self::count($claim['view_through']),
+                'counted_conversions' => self::count($counted),
+                'tracked_conversions' => $source['conversions'],
+                'extra_conversions' => self::count($counted - $source['conversions']),
+                'over_claim' => $source['conversions'] > 0 ? self::ratio($counted / $source['conversions']) : null,
+                'likely_share' => $sc === null ? null : self::count($sc['est']),
+                'likely_share_low' => $sc === null ? null : self::count($sc['lo']),
+                'likely_share_high' => $sc === null ? null : self::count($sc['hi']),
+                'claim_above_sales' => $sc === null ? null : $sc['capped'],
+                'claimed_revenue' => $claim['revenue'] === null ? null : self::money($claim['revenue']),
+                'counted_revenue' => $r['revC'] === null ? null : self::money($r['revC']),
+                'tracked_revenue' => self::money($source['revenue']),
+                'revenue_over_claim' => $r['revC'] !== null && $source['revenue'] > 0 ? self::ratio($r['revC'] / $source['revenue']) : null,
+                'cost' => self::money($source['cost']),
+                'cpa_claimed' => $source['cost'] > 0 && $counted > 0 ? self::money($source['cost'] / $counted) : null,
+                'cpa_tracked' => $source['cost'] > 0 && $source['conversions'] > 0 ? self::money($source['cost'] / $source['conversions']) : null,
+                'roas_claimed' => $source['cost'] > 0 && $r['revC'] !== null ? self::ratio($r['revC'] / $source['cost']) : null,
+                'roas_tracked' => $source['cost'] > 0 ? self::ratio($source['revenue'] / $source['cost']) : null,
+                'view_share' => $r['viewShare'] === null ? null : self::ratio($r['viewShare']),
+            ];
+        }
+
+        $conv = $checked['conv'];
+        $overClaim = $trackedConv > 0 ? $claimed / $trackedConv : null;
+
+        return [
+            'data' => $data,
+            'totals' => [
+                'conversions' => $total['conversions'],
+                'claimed_sources_conversions' => $trackedConv,
+                'other_conversions' => max(0, $total['conversions'] - $trackedConv),
+                'claimed' => self::count($claimed),
+                'extra_conversions' => self::count($claimed - $trackedConv),
+                'over_claim' => $overClaim === null ? null : self::ratio($overClaim),
+                'verdict' => self::verdict($claimed, $trackedConv),
+                'likely_unclaimed' => $conv === null ? null : self::count($conv['unclaimed']),
+                'revenue' => self::money($total['revenue']),
+                'claimed_sources_revenue' => self::money($trackedRev),
+                'claimed_revenue' => $anyRevenue ? self::money($claimedRev) : null,
+                'cost' => self::money($cost),
+            ],
+            'click_only' => $checked['clickOnly'],
+        ];
+    }
+
+    /**
+     * `over` when the claims add up to more than the sales of the sources
+     * that claim them, `under` when to fewer, `matches` within BAND; null
+     * with no sales to compare with.
+     */
+    public static function verdict(float $claimed, int $sales): ?string
+    {
+        if ($sales <= 0) {
+            return null;
+        }
+        if ($claimed > $sales * (1 + self::BAND)) {
+            return 'over';
+        }
+        if ($claimed < $sales * (1 - self::BAND)) {
+            return 'under';
+        }
+
+        return 'matches';
+    }
+
+    private static function count(float $v): float
+    {
+        return round($v, 2);
+    }
+
+    private static function money(float $v): float
+    {
+        return round($v, 2);
+    }
+
+    private static function ratio(float $v): float
+    {
+        return round($v, 4);
+    }
+}

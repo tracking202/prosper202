@@ -815,6 +815,13 @@ try {
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
         });
+        // What each ad platform claims beside each source's own conversions,
+        // revenue and cost: campaign data through and through, so asked for,
+        // not masked, as Analyze › Platform Claims is.
+        $router->get('/reports/claims', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PlatformClaimsController::class)->claims($queryParams);
+        });
 
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
         $router->group('/ltv', function (Router $r) use ($crud, $queryParams) {
@@ -1703,7 +1710,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|claims}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',

@@ -4854,6 +4854,241 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/claims:
+    get:
+      tags: [Reports]
+      summary: What each ad platform claims, beside your own conversions
+      description: >-
+        The platform over-claim check. The caller gives the conversions (and
+        optionally the revenue and view-through) each ad platform reports in
+        its own ads manager, against the traffic source that platform sends;
+        Prosper202 puts each claim beside that source's own conversions,
+        revenue and cost over the same window and filters, and the account's
+        total, so the conversions from sources nobody claimed are known.
+        Nothing is read from or sent to any ad platform.
+
+
+        `over_claim` is the claim divided by the source's own conversions
+        (null when it had none); `likely_share` is what the claims alone
+        suggest each platform drove if the sales two platforms both claim
+        were split evenly over the sources claimed, with
+        `likely_share_low` and `likely_share_high` its bounds (assuming the
+        claims overlap independently, fully nested, or spread out).
+        `totals.verdict` is `over` when the claims add up to more than 3%
+        past the claimed sources' conversions, `under` when more than 3%
+        below, `matches` within it, and null with no conversions at all.
+
+
+        Every id must be one of the account's traffic sources (a deleted one
+        included), or the answer is a 422 naming it. The report asks for
+        `access_to_campaign_data` (a 403 without it). Servers that serve it
+        say `features.report_claims` in /capabilities (1.9.81 and later).
+      operationId: reportClaims
+      parameters:
+        - name: claimed_conversions
+          in: query
+          required: true
+          description: >-
+            Each platform's claimed conversions against its traffic source, as
+            ID:NUMBER pairs separated by commas (3:480,5:260): a traffic
+            source id, a colon, and a number of 0 or more with up to 4
+            decimals and no thousands separators. At most 20 sources, each
+            once.
+          schema:
+            type: string
+            example: "3:480,5:260"
+        - name: claimed_revenue
+          in: query
+          description: The revenue each platform claims, in the same form, for sources in claimed_conversions only
+          schema:
+            type: string
+            example: "3:24000"
+        - name: claimed_view_through
+          in: query
+          description: >-
+            The part of each claim the platform credits to ad views, in the
+            same form, for sources in claimed_conversions only and at most
+            each source's claimed conversions
+          schema:
+            type: string
+            example: "3:120"
+        - name: click_only
+          in: query
+          description: >-
+            1 takes each claim's view-through out, and the same share of its
+            claimed revenue, before comparing; needs claimed_view_through for
+            at least one source
+          schema:
+            type: string
+            enum: ["0", "1", "true", "false"]
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: Each claim beside the source's own figures, and the totals
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, totals, click_only, currency, other_currencies, platforms]
+                properties:
+                  data:
+                    type: array
+                    description: One row per claimed source, in the order claimed
+                    items:
+                      type: object
+                      properties:
+                        ppc_network_id:
+                          type: integer
+                        name:
+                          type: string
+                          description: The traffic source's name
+                        platform:
+                          type: string
+                          nullable: true
+                          description: The ad platform the name reads as (Meta, Google, TikTok, LinkedIn, Microsoft), or null
+                        platform_window:
+                          type: string
+                          nullable: true
+                          description: That platform's default attribution window
+                        claimed_conversions:
+                          type: number
+                        view_through:
+                          type: number
+                          nullable: true
+                        counted_conversions:
+                          type: number
+                          description: The claim as compared, view-through taken out under click_only
+                        tracked_conversions:
+                          type: integer
+                          description: The conversions Prosper202 counted for the source
+                        extra_conversions:
+                          type: number
+                          description: counted_conversions minus tracked_conversions
+                        over_claim:
+                          type: number
+                          nullable: true
+                        likely_share:
+                          type: number
+                          nullable: true
+                        likely_share_low:
+                          type: number
+                          nullable: true
+                        likely_share_high:
+                          type: number
+                          nullable: true
+                        claim_above_sales:
+                          type: boolean
+                          description: The claim alone is more than the claimed sources' conversions
+                        claimed_revenue:
+                          type: number
+                          nullable: true
+                        counted_revenue:
+                          type: number
+                          nullable: true
+                        tracked_revenue:
+                          type: number
+                        revenue_over_claim:
+                          type: number
+                          nullable: true
+                        cost:
+                          type: number
+                        cpa_claimed:
+                          type: number
+                          nullable: true
+                        cpa_tracked:
+                          type: number
+                          nullable: true
+                        roas_claimed:
+                          type: number
+                          nullable: true
+                        roas_tracked:
+                          type: number
+                          nullable: true
+                        view_share:
+                          type: number
+                          nullable: true
+                  totals:
+                    type: object
+                    properties:
+                      conversions:
+                        type: integer
+                        description: Every source's conversions in the window
+                      claimed_sources_conversions:
+                        type: integer
+                      other_conversions:
+                        type: integer
+                        description: The conversions from sources not claimed
+                      claimed:
+                        type: number
+                      extra_conversions:
+                        type: number
+                      over_claim:
+                        type: number
+                        nullable: true
+                      verdict:
+                        type: string
+                        nullable: true
+                        enum: [over, under, matches, null]
+                      likely_unclaimed:
+                        type: number
+                        nullable: true
+                      revenue:
+                        type: number
+                      claimed_sources_revenue:
+                        type: number
+                      claimed_revenue:
+                        type: number
+                        nullable: true
+                      cost:
+                        type: number
+                  click_only:
+                    type: boolean
+                  currency:
+                    type: string
+                  other_currencies:
+                    type: array
+                    description: As GET /reports/summary's, the revenue the window recorded in other currencies
+                    items:
+                      type: object
+                  platforms:
+                    type: array
+                    description: The platforms a source name is read as, with each default window
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        window:
+                          type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]

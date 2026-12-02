@@ -204,6 +204,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Platform Claims: what each ad platform claims beside the sales Prosper202 counted from its source.
+	{Name: "report_claims", Command: []string{"report", "claims"}, Title: "Ad platform claims against your own conversions", Kind: mcpRead, Omit: append([]string{"ppc-network-id"}, rareFilters...),
+		Required: []string{"claimed-conversions"},
+		Note:     "The claims are the figures the user reads in each ads manager; ids are ppc_network_list's. Nothing is read from any ad platform.",
+		Words:    []string{"platform over-claiming", "attribution reality check", "ad platforms claim more conversions", "meta claims more sales", "google ads conversions vs real", "double counted conversions", "view-through conversions", "platform reported revenue"}},
 }
 
 func pixelAccountArg() mcpArg {

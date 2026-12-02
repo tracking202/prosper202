@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/claims` | What each ad platform claims beside the conversions Prosper202 counted from its traffic source (see [Platform claims](#platform-claims)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 
 ## Common Query Parameters
@@ -236,6 +237,52 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
+
+## Platform claims
+
+`GET /reports/claims?claimed_conversions=3:480,5:260&period=last30` puts the
+conversions each ad platform reports in its own ads manager beside what
+Prosper202 counted for the traffic source that platform sends, over the same
+window and filters. The caller types the claims; nothing is read from or sent
+to any ad platform.
+
+| Parameter | Description |
+| --------- | ----------- |
+| `claimed_conversions` | Required. `ID:NUMBER` pairs separated by commas: a traffic source id (from `GET /ppc-networks`), a colon, and a number of 0 or more with up to 4 decimals and no thousands separators. At most 20 sources, each once |
+| `claimed_revenue` | The revenue each platform claims, in the same form, for sources in `claimed_conversions` only |
+| `claimed_view_through` | The part of each claim the platform credits to ad views, in the same form, at most the source's claimed conversions |
+| `click_only` | `1` takes each claim's view-through out, and the same share of its claimed revenue, before comparing; needs `claimed_view_through` |
+
+Every report window and filter applies except `ppc_network_id`, which is a
+`422` (the claims name the sources, and the other sources are what they are
+compared with). An id that is not one of the account's traffic sources is a
+`422` naming it; a deleted source is accepted, since its clicks are still in
+the window. The route asks for `access_to_campaign_data` (a `403` without
+it).
+
+```json
+{"data": [{"ppc_network_id": 3, "name": "Facebook", "platform": "Meta",
+  "platform_window": "7-day click, 1-day engage-through, 1-day view",
+  "claimed_conversions": 480, "counted_conversions": 480, "tracked_conversions": 300,
+  "extra_conversions": 180, "over_claim": 1.6, "likely_share": 366.55,
+  "likely_share_low": 350, "likely_share_high": 366.55, "cpa_claimed": 12.5, "cpa_tracked": 20}],
+ "totals": {"conversions": 1000, "claimed_sources_conversions": 550, "other_conversions": 450,
+  "claimed": 740, "extra_conversions": 190, "over_claim": 1.3455, "verdict": "over"},
+ "click_only": false, "currency": "USD"}
+```
+
+`over_claim` is the claim divided by the source's own conversions (null when
+it had none). `likely_share` is what the claims alone suggest each platform
+drove if the sales two platforms both claim were split evenly over the sources
+claimed; `likely_share_low` and `likely_share_high` bound it (the claims
+overlapping fully nested, or spread out). A source whose own count is far
+below its likely share may be missing conversions in Prosper202.
+`totals.verdict` is `over` when the claims run more than 3% past the claimed
+sources' conversions, `under` when more than 3% below, `matches` within it,
+and null when there were no conversions. The rows also carry the claimed,
+counted and tracked revenue, `revenue_over_claim`, `cost`, ROAS on the claims
+and on Prosper202's revenue, and `view_share`. Servers that serve it list
+`features.report_claims` in `/capabilities` (1.9.81 and later).
 
 ## Metrics Returned
 
