@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\BotClickAnswer;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PreviousWindow;
@@ -15,10 +16,13 @@ use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
+use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\IpAddressSql;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Report\Bots\BotClickModel;
 use Prosper202\Report\LocalTime;
 use Prosper202\Spend\LedgerCost;
 use Prosper202\Rotator\RuleOrder;
@@ -27,6 +31,9 @@ class ReportsController
 {
     use StatementHelpers;
     use AccountTimezone;
+
+    /** Clicks GET /reports/bot-clicks scores at once; more is a 422 asking for a shorter window or a filter. */
+    public const int BOT_CLICKS_MAX = 200000;
 
     /**
      * Breakdown dimension => how its rows are read. A plain entry joins
@@ -306,6 +313,7 @@ class ReportsController
             'timeseries' => ['interval', 'group_by'],
             'daypart', 'weekpart' => ['sort', 'sort_dir'],
             'groups'     => self::GROUPS_PARAMS,
+            'bot_clicks' => BotClickAnswer::PARAMS,
             default      => throw new \InvalidArgumentException("No report named $report"),
         };
 
@@ -1135,6 +1143,211 @@ class ReportsController
             'data' => $rows,
             'timezone' => $timezone,
         ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * GET /reports/bot-clicks: every click in the window scored for how likely
+     * it is a bot (BotClickModel), what the likely ones cost, the addresses
+     * and placements to exclude, and a review request for one ad platform
+     * (BotClickAnswer). Without a window it reads the last 30 days.
+     *
+     * The clicks are read one address at a time, in time order, without
+     * buffering, so memory follows the flagged addresses, not the clicks;
+     * BOT_CLICKS_MAX bounds the read itself.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function botClicks(array $params): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('bot_clicks'));
+        $options = BotClickAnswer::options($params);
+        $scoped = BotClickAnswer::trafficSourceScoped($params);
+        foreach (BotClickAnswer::PARAMS as $name) {
+            unset($params[$name]);
+        }
+        $windowParam = null;
+        foreach (ReportFilter::WINDOW as $name) {
+            $given = array_key_exists($name, $params) && $params[$name] !== '' && $params[$name] !== null;
+            if ($windowParam === null && $given) {
+                $windowParam = $name;
+            }
+        }
+        if ($windowParam === null) {
+            $params['period'] = 'last30';
+        }
+
+        $timezone = $this->accountTimezone();
+        $currency = $this->accountCurrency();
+        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        $whereClause = 'WHERE ' . implode(' AND ', $where);
+
+        $stmt = $this->prepare("SELECT COUNT(*) AS clicks FROM 202_dataengine de $whereClause");
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Bot click count failed');
+        $counted = $this->fetchAll($stmt, 'Bot click count failed');
+        $count = $counted[0]['clicks'] ?? null;
+        if (!is_int($count) && !(is_string($count) && ctype_digit($count))) {
+            throw new DatabaseException('Bot click count failed');
+        }
+        if ((int) $count > self::BOT_CLICKS_MAX) {
+            throw new ValidationException('Too many clicks to score', [
+                $windowParam ?? 'period' => sprintf(
+                    '%d clicks in this window; at most %d are scored at once. Choose a shorter window, or narrow it'
+                    . ' with a filter such as ppc_account_id.',
+                    (int) $count,
+                    self::BOT_CLICKS_MAX
+                ),
+            ]);
+        }
+
+        $ledger = $this->ledger($params, $timezone);
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $place = $options['place_by'];
+        [$placeJoin, $placeName] = match ($place) {
+            'referer' => [
+                'LEFT JOIN 202_site_urls psu ON psu.site_url_id = de.click_referer_site_url_id'
+                . ' LEFT JOIN 202_site_domains pl ON pl.site_domain_id = psu.site_domain_id',
+                'pl.site_domain_host',
+            ],
+            'c1' => ['LEFT JOIN 202_tracking_c1 pl ON pl.c1_id = de.c1_id', 'pl.c1'],
+            'c2' => ['LEFT JOIN 202_tracking_c2 pl ON pl.c2_id = de.c2_id', 'pl.c2'],
+            'c3' => ['LEFT JOIN 202_tracking_c3 pl ON pl.c3_id = de.c3_id', 'pl.c3'],
+            'c4' => ['LEFT JOIN 202_tracking_c4 pl ON pl.c4_id = de.c4_id', 'pl.c4'],
+            'utm_source' => ['LEFT JOIN 202_utm_source pl ON pl.utm_source_id = de.utm_source_id', 'pl.utm_source'],
+            'utm_medium' => ['LEFT JOIN 202_utm_medium pl ON pl.utm_medium_id = de.utm_medium_id', 'pl.utm_medium'],
+            'utm_content' => [
+                'LEFT JOIN 202_utm_content pl ON pl.utm_content_id = de.utm_content_id',
+                'pl.utm_content',
+            ],
+            'utm_term' => ['LEFT JOIN 202_utm_term pl ON pl.utm_term_id = de.utm_term_id', 'pl.utm_term'],
+        };
+
+        // Clicks come one address at a time, in time order: by the address's
+        // text, since 202_ips can hold one address in more than one row.
+        // The ad click id index answers "did this click carry one", which the
+        // review request offers to share; the id itself stays hashed.
+        $sql = "SELECT
+                " . IpAddressSql::address('bip', 'bi6') . " AS address,
+                de.click_time,
+                " . LocalTime::secondsSql('de.click_time', $timezone) . " AS local_seconds,
+                de.leads,
+                $cost AS click_cost,
+                de.click_bot,
+                de.click_filtered,
+                de.landing_page_id,
+                de.click_out,
+                fr.filter_reason,
+                isp.isp_name,
+                co.country_code,
+                $placeName AS place,
+                uc.utm_campaign,
+                kw.keyword,
+                EXISTS (SELECT 1 FROM 202_clicks_ad_ids ai WHERE ai.click_id = de.click_id) AS has_click_id
+            FROM 202_dataengine de
+            {$ledger?->join}
+            LEFT JOIN 202_ips bip ON bip.ip_id = de.ip_id
+            " . IpAddressSql::join('bip', 'bi6') . "
+            LEFT JOIN 202_clicks_filter_reason fr ON fr.click_id = de.click_id
+            LEFT JOIN 202_locations_isp isp ON isp.isp_id = de.isp_id
+            LEFT JOIN 202_locations_country co ON co.country_id = de.country_id
+            $placeJoin
+            LEFT JOIN 202_utm_campaign uc ON uc.utm_campaign_id = de.utm_campaign_id
+            LEFT JOIN 202_keywords kw ON kw.keyword_id = de.keyword_id
+            $whereClause
+            ORDER BY address, de.click_time, de.click_id";
+
+        $model = new BotClickModel($options['targets'], $options['cpc']);
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Bot click query failed');
+        $address = $clickTime = $localSeconds = $leads = $clickCost = $bot = $filtered = null;
+        $landingPageId = $clickOut = $reason = $ispName = $countryCode = null;
+        $placeValue = $campaign = $keyword = $hasClickId = null;
+        $bound = $stmt->bind_result(
+            $address,
+            $clickTime,
+            $localSeconds,
+            $leads,
+            $clickCost,
+            $bot,
+            $filtered,
+            $landingPageId,
+            $clickOut,
+            $reason,
+            $ispName,
+            $countryCode,
+            $placeValue,
+            $campaign,
+            $keyword,
+            $hasClickId
+        );
+        if (!$bound) {
+            $stmt->close();
+            throw new DatabaseException('Bot click query failed');
+        }
+        $currentAddress = null;
+        while (true) {
+            $fetched = $stmt->fetch();
+            if ($fetched === null) {
+                break;
+            }
+            if ($fetched === false) {
+                $stmt->close();
+                throw new DatabaseException('Bot click query failed');
+            }
+            $text = is_string($address) ? $address : '';
+            if ($currentAddress !== $text) {
+                if ($currentAddress !== null) {
+                    $model->endAddress();
+                }
+                $currentAddress = $text;
+                $model->startAddress($text, $text !== '' && !BotClickModel::isMasked($text));
+            }
+            $costReadable = $clickCost === null || is_numeric($clickCost);
+            if (!is_numeric($localSeconds) || !is_numeric($clickTime) || !$costReadable) {
+                $stmt->close();
+                throw new DatabaseException('Bot click row is not readable');
+            }
+            if ($reason === ClickFilterVerdict::SIGN_IN_ADDRESS) {
+                $model->ownClick();
+
+                continue;
+            }
+            $local = (int) $localSeconds;
+            $onLanding = is_numeric($landingPageId) && (int) $landingPageId > 0;
+            $model->click([
+                't' => (int) $clickTime,
+                'day' => gmdate('Y-m-d', $local),
+                'hour' => (int) gmdate('G', $local),
+                'country' => is_string($countryCode) ? strtoupper($countryCode) : '',
+                'isp' => is_string($ispName) ? $ispName : '',
+                'place' => is_string($placeValue) ? $placeValue : '',
+                'conv' => is_numeric($leads) && (int) $leads > 0,
+                'cost' => $clickCost === null ? 0.0 : (float) $clickCost,
+                'bot' => (int) $bot === 1,
+                'listed' => $reason === ClickFilterVerdict::FILTER_LIST,
+                'crawler' => $reason === ClickFilterVerdict::CRAWLER_RANGE,
+                'clicked_out' => $onLanding ? (int) $clickOut > 0 : null,
+                'campaign' => is_string($campaign) ? $campaign : '',
+                'keyword' => is_string($keyword) ? $keyword : '',
+                'click_id' => (int) $hasClickId === 1,
+                'filtered' => (int) $filtered === 1,
+            ]);
+        }
+        $stmt->close();
+        if ($currentAddress !== null) {
+            $model->endAddress();
+        }
+
+        return BotClickAnswer::answer($model->result(), $options, $currency, $scoped) + [
+            'timezone' => $timezone,
+            'period_defaulted' => $windowParam === null,
+        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**
