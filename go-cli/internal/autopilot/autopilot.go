@@ -150,6 +150,9 @@ type Move struct {
 	Evidence     Evidence `json:"evidence"`
 	Reason       string   `json:"reason"`
 	Guardrail    string   `json:"guardrail,omitempty"`
+	// PairedWith names the sources whose raise a cut or pause pays for: the
+	// cut loses money on its own and is to be made only together with them.
+	PairedWith []string `json:"paired_with,omitempty"`
 }
 
 // Evidence is what a move rests on, in the window.
@@ -903,8 +906,18 @@ func Suggest(in Input, C Config) (Output, error) {
 		}
 		return s / float64(N)
 	}
+	chanceProfitable := func(P *posterior, b float64) float64 {
+		n := 0.0
+		for j := 0; j < N; j++ {
+			if P.profit(b, j) > 0 {
+				n++
+			}
+		}
+		return n / float64(N)
+	}
 	pool := in.Pool
-	if pool <= 0 {
+	defaultPool := pool <= 0
+	if defaultPool {
 		// Only what the plan moves: a skipped source keeps spending its own budget.
 		pool = 0
 		for si := range in.Sources {
@@ -929,12 +942,41 @@ func Suggest(in Input, C Config) (Output, error) {
 			capOf[si], guard[si] = floorStep(C.Restart), "a paused source restarts at "+money(C.Restart)+" a week at most"
 		}
 	}
-	alloc := make([]float64, S)
-	used := 0.0
+	// With no budget given the pool is last week's spend, and every dollar a
+	// raise gets is taken from another source. A source that is profitable
+	// with high probability keeps what it spent, less only a cut that pays
+	// for itself on its own (its price per click falls by more than its sales
+	// do): it is never paused or cut to feed another, since each line is made
+	// by hand, one at a time, and a cut made without its raise loses money.
+	floor := make([]float64, S)
+	if defaultPool {
+		for si := range in.Sources {
+			b0 := before[si]
+			if post[si] == nil || b0 <= 0 || chanceProfitable(post[si], b0) < C.ChangeConf {
+				continue
+			}
+			floor[si] = b0
+			for b := minLive; b < b0-1e-9; b += step {
+				if expProfit(post[si], b) > expProfit(post[si], floor[si]) {
+					floor[si] = b
+				}
+			}
+		}
+	}
+	alloc := append([]float64{}, floor...)
+	used := sum(floor)
+	for si := range in.Sources {
+		// A profitable source under the minimum is raised to it when the
+		// money not held by a floor covers it, and kept where it is otherwise.
+		if f := floor[si]; f > 0 && f < minLive && used+minLive-f <= pool+1e-6 && expProfit(post[si], minLive) > expProfit(post[si], f) {
+			alloc[si] = minLive
+			used += minLive - f
+		}
+	}
 	for {
 		best, bestGain := -1, 0.0
 		for si := range in.Sources {
-			if post[si] == nil || alloc[si]+step > capOf[si] {
+			if post[si] == nil || alloc[si]+step > capOf[si] || (floor[si] > 0 && alloc[si] < minLive) {
 				continue
 			}
 			g := expProfit(post[si], alloc[si]+step) - expProfit(post[si], alloc[si])
@@ -949,7 +991,7 @@ func Suggest(in Input, C Config) (Output, error) {
 		used += step
 	}
 	for si, b := range alloc {
-		if b > 0 && b < C.MinLive {
+		if b > 0 && b < C.MinLive && b != floor[si] {
 			used -= b
 			alloc[si] = 0
 		}
@@ -964,10 +1006,55 @@ func Suggest(in Input, C Config) (Output, error) {
 			continue
 		}
 		if used+(b0-b1) > pool+1e-6 {
+			// The pool is spent: the difference comes out of the largest
+			// raise that can spare it, rather than cutting a source by less
+			// than a step to fund one.
+			from := -1
+			for r := range in.Sources {
+				if r != si && final[r]-before[r] >= b0-b1 && final[r]-(b0-b1) >= minLive && (from < 0 || final[r]-before[r] > final[from]-before[from]) {
+					from = r
+				}
+			}
+			if b1 > b0 || from < 0 {
+				continue
+			}
+			final[from] -= b0 - b1
+			final[si] = b0
 			continue
 		}
 		used += b0 - b1
 		final[si] = b0
+	}
+
+	ownGain := func(si int) float64 {
+		g := 0.0
+		for j := 0; j < N; j++ {
+			g += post[si].profit(final[si], j) - post[si].profit(before[si], j)
+		}
+		return g / float64(N)
+	}
+	var receivers []int
+	raised, spent := 0.0, 0.0
+	for si := range in.Sources {
+		if post[si] != nil {
+			spent += before[si]
+		}
+	}
+	for si := range in.Sources {
+		if post[si] != nil && final[si] > before[si] {
+			receivers = append(receivers, si)
+			raised += final[si] - before[si]
+		}
+	}
+	if spent <= pool+1e-6 && len(receivers) == 0 {
+		// Nothing is raised and the pool holds last week's spend, so a cut
+		// that loses money on its own funds nothing: it was the steps'
+		// rounding, and the source keeps its week.
+		for si := range in.Sources {
+			if post[si] != nil && final[si] < before[si] && before[si] >= C.MinLive && ownGain(si) <= 0 {
+				final[si] = before[si]
+			}
+		}
 	}
 
 	budgetMoves := []Move{}
@@ -1004,7 +1091,54 @@ func Suggest(in Input, C Config) (Output, error) {
 		roi := mean(rois)
 		mv := Move{Source: s.ID, SourceName: s.Name, Where: "ad_platform", From: round2(b0), To: round2(b1),
 			ChanceOfGain: round3(pg), ExpectedGain: round2(mean(gains)), ROI: round3(roi), Evidence: ev(all[si])}
+		ownLoss := mean(gains)
 		switch {
+		case b1 == 0 && b0 < C.MinLive && ownLoss <= 0:
+			mv.Kind = "pause"
+			mv.Reason = "pause it: it ran at " + money(b0) + " a week, under the " + money(C.MinLive) +
+				" a source needs to run, and the model is not sure enough of it to raise it there: about " + pctSigned(roi) +
+				" ROI, " + pct(pPos) + " chance it's profitable, so on its own this costs about " + money(-ownLoss) + " a week"
+		case b1 < b0 && ownLoss <= 0:
+			// It loses money on its own: it is made for the pool's sake, to
+			// fit a budget under last week's spend or to pay for a raise.
+			what := "cut it to " + money(b1) + " a week"
+			mv.Kind = "cut"
+			if b1 == 0 {
+				what, mv.Kind = "pause it", "pause"
+			}
+			names := make([]string, 0, len(receivers))
+			for _, r := range receivers {
+				mv.PairedWith = append(mv.PairedWith, in.Sources[r].ID)
+				names = append(names, in.Sources[r].Name)
+			}
+			cost := "it makes about " + pctSigned(roi) + " ROI, so on its own this costs about " + money(-ownLoss) + " a week"
+			switch {
+			case spent > pool+1e-6 && len(receivers) == 0:
+				mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
+					" spend: " + cost + "; the plan cuts where cutting costs least"
+			case spent > pool+1e-6:
+				mv.Reason = what + " to keep within the " + money(pool) + " weekly budget, under last week's " + money(spent) +
+					" spend, and to pay for raising " + joinNames(names) + ", where the money earns more: " + cost +
+					"; make it together with that raise"
+			default:
+				// A pure reallocation: its chance and gain are the pair's,
+				// this cut with its share of the raises it pays for.
+				share := math.Min(1, (b0-b1)/raised)
+				pairPos, pairSum := 0.0, 0.0
+				for j := 0; j < N; j++ {
+					g := gains[j]
+					for _, r := range receivers {
+						g += share * (post[r].profit(final[r], j) - post[r].profit(before[r], j))
+					}
+					pairSum += g
+					if g > 0 {
+						pairPos++
+					}
+				}
+				mv.ChanceOfGain, mv.ExpectedGain = round3(pairPos/float64(N)), round2(pairSum/float64(N))
+				mv.Reason = what + " to move " + money(b0-b1) + " of the " + money(pool) + " weekly budget to " + joinNames(names) +
+					", where it earns more: " + cost + ". Make it only together with that raise; its chance of gain and expected gain count both moves"
+			}
 		case b1 == 0:
 			mv.Kind = "pause"
 			mv.Reason = "pause it: about " + pctSigned(roi) + " ROI once late sales are estimated, " + pct(1-pPos) + " chance it loses money"
@@ -1020,6 +1154,9 @@ func Suggest(in Input, C Config) (Output, error) {
 		default:
 			mv.Kind = "keep"
 			mv.Reason = "keep it at " + money(b1) + " a week: about " + pctSigned(roi) + " ROI"
+			if defaultPool && b1+step <= capOf[si] && expProfit(P, b1+step) > expProfit(P, b1) && chanceProfitable(P, b1+step) >= C.ChangeConf {
+				mv.Reason += "; a larger weekly budget would let the plan raise it"
+			}
 		}
 		if b1 > 0 && b1 >= capOf[si] && b1 > b0 {
 			mv.Guardrail = guard[si]
@@ -1062,6 +1199,9 @@ func check(in Input, C Config) error {
 	}
 	if !(in.Step > 0) || in.Step > C.MinLive {
 		return fmt.Errorf("the step is %v; it must be above 0 and at most the %s minimum budget", in.Step, money(C.MinLive))
+	}
+	if in.Pool > 0 && in.Pool < C.MinLive {
+		return fmt.Errorf("the weekly budget is %v; it must be at least the %s a source needs to run, or 0 for last week's spend", in.Pool, money(C.MinLive))
 	}
 	if math.IsNaN(in.ReadAge) || in.ReadAge < 0 {
 		return errors.New("the read age must be 0 or more days")

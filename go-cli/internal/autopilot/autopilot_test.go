@@ -378,6 +378,7 @@ func TestSuggestRefusesWhatItCannotPlan(t *testing.T) {
 		"a step over $100":   func(in *Input) { in.Step = 400 },
 		"a negative read":    func(in *Input) { in.ReadAge = -1 },
 		"a read age not a #": func(in *Input) { in.ReadAge = math.NaN() },
+		"a pool under $100":  func(in *Input) { in.Pool = 50 },
 	}
 	for name, mutate := range cases {
 		in := baseInput()
@@ -390,6 +391,11 @@ func TestSuggestRefusesWhatItCannotPlan(t *testing.T) {
 	in.Step = 100
 	if _, err := Suggest(in, Defaults()); err != nil {
 		t.Errorf("a $100 step: %v", err)
+	}
+	in = baseInput()
+	in.Pool = 100
+	if _, err := Suggest(in, Defaults()); err != nil {
+		t.Errorf("a $100 pool: %v", err)
 	}
 }
 
@@ -479,4 +485,172 @@ func TestAPickMovesOnlyThePagesItCompared(t *testing.T) {
 	if m3.ExpectedGain <= 0 || m3.ExpectedGain > m2.ExpectedGain*0.75 {
 		t.Errorf("gain with a third page %v, without %v: want about 0.7 of it", m3.ExpectedGain, m2.ExpectedGain)
 	}
+}
+
+// profitableSets are accounts whose every source is clearly profitable: on
+// the default pool (last week's spend) none of them may be paused, or cut for
+// another source's sake.
+func profitableSets() map[string][]Source {
+	return map[string][]Source{
+		"big and small": {
+			{ID: "1", Name: "Big", Days: weekly([]float64{700, 700, 700, 700}, 0.5, 0.05)},
+			{ID: "2", Name: "Small", Days: weekly([]float64{140, 140, 140, 140}, 0.5, 0.02)},
+		},
+		"three": {
+			{ID: "1", Name: "A", Days: weekly([]float64{500, 500, 500, 500}, 0.5, 0.06)},
+			{ID: "2", Name: "B", Days: weekly([]float64{210, 210, 210, 210}, 0.5, 0.045)},
+			{ID: "3", Name: "C", Days: weekly([]float64{140, 140, 140, 140}, 0.5, 0.03)},
+		},
+	}
+}
+
+func TestTheDefaultPoolNeverPausesOrCutsAProfitableSourceToFeedAnother(t *testing.T) {
+	for name, sources := range profitableSets() {
+		for _, seed := range []string{"a", "b", "c"} {
+			in := Input{Days: 28, Step: 25, Seed: seed, Payout: 30, Sources: sources}
+			out := mustSuggest(t, in)
+			for _, m := range out.Moves {
+				if m.Kind == "pause" {
+					t.Errorf("%s seed %s: paused %s (%v→%v, roi %v): %s", name, seed, m.SourceName, m.From, m.To, m.ROI, m.Reason)
+				}
+				if m.Kind == "cut" && (m.ExpectedGain <= 0 || m.ChanceOfGain < 0.5 || len(m.PairedWith) > 0) {
+					t.Errorf("%s seed %s: cut %s %v→%v for another source (gain %v, chance %v): %s", name, seed, m.SourceName, m.From, m.To, m.ExpectedGain, m.ChanceOfGain, m.Reason)
+				}
+			}
+		}
+	}
+}
+
+// TestACutSaysWhatItIs holds every cut and pause, on any pool, to one of two
+// shapes: it gains on its own (its chance and gain say so, its reason is the
+// source's ROI), or it loses on its own and is made for the pool's sake — to
+// fit a budget under last week's spend, or to pay for a raise, which it names,
+// with the pair's chance and gain when nothing else forces it.
+func TestACutSaysWhatItIs(t *testing.T) {
+	names := map[string]string{"1": "A", "2": "B", "3": "C"}
+	checked, paired := 0, 0
+	for _, pool := range []float64{0, 100, 400, 600, 850, 1200} {
+		for _, crB := range []float64{0.004, 0.012, 0.018, 0.03} {
+			for _, bC := range []float64{45, 140, 300} {
+				for _, seed := range []string{"a", "b"} {
+					in := Input{Days: 28, Step: 25, Seed: seed, Payout: 30, Pool: pool, Sources: []Source{
+						{ID: "1", Name: "A", Days: weekly([]float64{500, 500, 500, 500}, 0.5, 0.06)},
+						{ID: "2", Name: "B", Days: weekly([]float64{210, 210, 210, 210}, 0.5, crB)},
+						{ID: "3", Name: "C", Days: weekly([]float64{bC, bC, bC, bC}, 0.5, 0.03)},
+					}}
+					out := mustSuggest(t, in)
+					for _, m := range out.Moves {
+						if m.Kind != "cut" && m.Kind != "pause" {
+							continue
+						}
+						checked++
+						where := func(f string, a ...interface{}) {
+							t.Errorf("pool %v crB %v C %v seed %s, %s %s %v→%v (chance %v, gain %v, paired %v): "+f+"\n  %s",
+								append([]interface{}{pool, crB, bC, seed, m.Kind, m.SourceName, m.From, m.To, m.ChanceOfGain, m.ExpectedGain, m.PairedWith}, append(a, m.Reason)...)...)
+						}
+						forPool := strings.Contains(m.Reason, "weekly budget")
+						if strings.Contains(m.Reason, "needs to run") {
+							if m.Kind != "pause" || m.From >= 100 {
+								where("only a source that ran under $100 is paused for the minimum")
+							}
+							continue
+						}
+						if !forPool {
+							if m.ExpectedGain <= 0 || m.ChanceOfGain < 0.5 || len(m.PairedWith) > 0 {
+								where("a cut for its own sake must gain on its own")
+							}
+							if m.Kind == "pause" && m.ROI >= 0 {
+								where("a pause of a source that makes money must say what it is for")
+							}
+							continue
+						}
+						for _, id := range m.PairedWith {
+							paired++
+							if !strings.Contains(m.Reason, names[id]) || !strings.Contains(m.Reason, "together") {
+								where("the reason must name the raise %s it pays for and say to make them together", names[id])
+							}
+						}
+						if pool == 0 && crB == 0.03 && bC >= 140 {
+							where("on the default pool, A, B and C all make money with high probability")
+						}
+						if out.Pool >= spend(in) && (len(m.PairedWith) == 0 || m.ExpectedGain <= 0 || m.ChanceOfGain < 0.5) {
+							where("a reallocation within the pool must gain with its raise")
+						}
+						if strings.Contains(m.Reason, "chance it loses money") {
+							where("a cut for the pool's sake must not read as a loser's")
+						}
+					}
+				}
+			}
+		}
+	}
+	if checked < 20 || paired < 5 {
+		t.Fatalf("checked %d cuts, %d paired: the cases are not exercised", checked, paired)
+	}
+}
+
+func spend(in Input) float64 {
+	s := 0.0
+	for _, src := range in.Sources {
+		for _, d := range src.Days[len(src.Days)-7:] {
+			s += d.Cost
+		}
+	}
+	return s
+}
+
+// TestASmallUncertainSourceIsPausedForTheMinimumAndSaysSo: a source that ran
+// under $100 and that the model is not sure enough of to raise is paused for
+// the minimum, and says so; on the default pool nothing but a keep at last
+// week's spend is live under $100, and nothing that makes money is paused or
+// cut without saying what for.
+func TestASmallUncertainSourceIsPausedForTheMinimumAndSaysSo(t *testing.T) {
+	minimum := 0
+	for _, pool := range []float64{0, 1000} {
+		for _, b0 := range []float64{45, 90, 120} {
+			for _, perWeek := range []int{1, 2, 3, 4, 6} {
+				for _, withBig := range []bool{false, true} {
+					in := Input{Days: 28, Step: 25, Seed: "a", Payout: 30, Pool: pool,
+						Sources: []Source{{ID: "1", Name: "Small", Days: sparse(b0, perWeek)}}}
+					if withBig {
+						// Big at its cap already: it has no room to take Small's money.
+						in.Sources = append(in.Sources, Source{ID: "2", Name: "Big", Days: weekly([]float64{200, 200, 200, 600}, 0.5, 0.05)})
+					}
+					for _, m := range mustSuggest(t, in).Moves {
+						if !isBudget(m) {
+							continue
+						}
+						what := func(f string) {
+							t.Errorf("pool %v b0 %v sales %v big %v: %s %s %v→%v roi %v: %s\n  %s", pool, b0, perWeek, withBig, m.Kind, m.SourceName, m.From, m.To, m.ROI, f, m.Reason)
+						}
+						if pool == 0 && m.To > 0 && m.To < 100 && !(m.Kind == "keep" && m.To == m.From) {
+							what("only a keep at last week's spend may be under $100")
+						}
+						if (m.Kind == "pause" || m.Kind == "cut") && m.ROI > 0 && len(m.PairedWith) == 0 &&
+							!strings.Contains(m.Reason, "weekly budget") && !strings.Contains(m.Reason, "needs to run") {
+							what("a cut of a source that makes money must say what it is for")
+						}
+						if strings.Contains(m.Reason, "needs to run") {
+							minimum++
+						}
+					}
+				}
+			}
+		}
+	}
+	if minimum == 0 {
+		t.Fatal("no source was paused for the minimum: the case is not exercised")
+	}
+}
+
+// sparse is four weeks of b0 a week at $0.50 a click with perWeek $30 sales a week.
+func sparse(b0 float64, perWeek int) []Day {
+	out := make([]Day, 28)
+	for d := range out {
+		out[d] = Day{Clicks: math.Round(b0 / 7 / 0.5), Cost: b0 / 7}
+		if d%7 < perWeek {
+			out[d].Sales, out[d].Revenue = 1, 30
+		}
+	}
+	return out
 }
