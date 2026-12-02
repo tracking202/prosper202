@@ -137,6 +137,19 @@ final class WasteFixesTest extends TestCase
         self::assertSame("evil term [x]\tPause\n[]\tPause", $exact[2]['text']);
     }
 
+    /** A two-column list is pasted into a spreadsheet too: a visitor's formula is written as text, a bid as a number. */
+    public function testAFormulaInATwoColumnListIsWrittenAsText(): void
+    {
+        $rows = [
+            ['name' => '=HYPERLINK("http://x")', 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
+            ['name' => '@SUM(A1)', 'verdict' => 'waste', 'action' => 'bid_down', 'bid_adjust' => -40, 'overspend' => 2.0],
+        ];
+        $google = WasteFixes::forPlatforms('keyword', $rows, [], ['google'])['google']['lists'];
+        self::assertSame("'=HYPERLINK(\"http://x\")\tPause\n'@SUM(A1)\tBid -40%", $google[1]['text']);
+        $device = WasteFixes::forPlatforms('device_type', $rows, [], ['google'])['google']['lists'];
+        self::assertStringContainsString("\t-100%", $device[0]['text']);
+    }
+
     public function testOneLine(): void
     {
         self::assertSame('a b c', WasteFixes::oneLine(" a\t\tb\x00\u{2029}c "));

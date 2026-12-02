@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\Waste;
 
+use Prosper202\Report\TsvCell;
+
 /**
  * The waste rows of a breakdown as lists to paste into each ad platform:
  * Google Ads, Meta, TikTok and Microsoft Advertising. What a list is depends
@@ -261,7 +263,7 @@ final class WasteFixes
      *
      * @param list<array<string, mixed>> $rows
      * @param (callable(string): string)|null $name the line's text from the row's name
-     * @param (callable(array<string, mixed>): string)|null $action a tab and this after the name
+     * @param (callable(array<string, mixed>): string)|null $action a second cell after the name (TsvCell)
      * @return list<array{0: string, 1: float}>
      */
     private static function lines(array $rows, ?callable $name = null, ?callable $action = null): array
@@ -277,7 +279,8 @@ final class WasteFixes
                 continue;
             }
             if ($action !== null) {
-                $line .= "\t" . $action($row);
+                // Two cells a spreadsheet may read: a visitor's =HYPERLINK(...) is written as text.
+                $line = TsvCell::line([$line, $action($row)]);
             }
             $out[] = [$line, (float) $row['overspend']];
         }
