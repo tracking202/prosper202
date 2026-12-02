@@ -70,7 +70,7 @@ func geoAnswers(body string) func(string, url.Values) (int, string) {
 func TestReportGeoSendsItsFlagsAndPassesTheAnswerOn(t *testing.T) {
 	requests := geoServer(t, true, geoAnswers(geoBody))
 	stdout, stderr, err := executeCommand("report", "geo", "--level", "REGION", "--metric", "roas", "--target", "2.5",
-		"--max-increase", "100", "--period", "last30", "--aff_campaign_id", "7", "--json")
+		"--max-increase", "100", "--period", "last30", "--aff-campaign-id", "7", "--json")
 	if err != nil {
 		t.Fatalf("%v (stderr %q)", err, stderr)
 	}
