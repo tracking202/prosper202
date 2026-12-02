@@ -20943,7 +20943,12 @@ components:
         control, and days rounded up to whole weeks. The same method as the
         published test duration planner. Rates, lifts and power are
         fractions (0.032 is 3.2%). With uneven weights the version with the
-        fewest visitors sets the pace.
+        fewest visitors sets the pace. A plan longer than 520 weeks (ten
+        years) is refused with a 422 under `plan`. In a test's own plan
+        masked for a role without campaign data, every figure the test's
+        traffic can be read back from is null (counts, costs, exact days, and
+        the lift and power reached by a day); whole weeks, days and dates
+        stay.
       properties:
         variants: {type: integer, description: "Versions, counting the control"}
         baseline_rate: {type: number}
@@ -20952,7 +20957,7 @@ components:
         visitors_per_day: {type: number, nullable: true}
         visitors_per_variant_per_day: {type: number, nullable: true, description: "The slowest version's"}
         visitors_needed_per_variant: {type: integer}
-        exact_days: {type: number, description: "Days to the visitors needed, before rounding up to whole weeks"}
+        exact_days: {type: number, nullable: true, description: "Days to the visitors needed, before rounding up to whole weeks"}
         weeks: {type: integer}
         days: {type: integer, description: "weeks times 7: how long to run it"}
         visitors_needed: {type: integer}
@@ -20964,7 +20969,7 @@ components:
           type: object
           properties:
             detectable_lift: {type: number, nullable: true}
-            power: {type: number}
+            power: {type: number, nullable: true}
         status: {type: string, enum: [ok, warn, bad], description: "ok up to 4 weeks, warn up to 8, bad past 8"}
         shorter_than_a_week: {type: boolean}
         curve:
@@ -21015,7 +21020,7 @@ components:
             end: {type: string, format: date}
             days: {type: integer}
             visitors_per_variant: {type: integer, nullable: true}
-            power: {type: number}
+            power: {type: number, nullable: true}
             detectable_lift: {type: number, nullable: true}
             enough: {type: boolean, description: "power at least the power asked for"}
             whole_weeks: {type: boolean}
@@ -21025,7 +21030,7 @@ components:
           properties:
             visitors_per_variant: {type: integer, nullable: true}
             share_of_needed: {type: number, nullable: true}
-            power_now: {type: number}
+            power_now: {type: number, nullable: true}
             detectable_lift_now: {type: number, nullable: true}
             more_visitors_per_variant: {type: integer, nullable: true}
             more_days: {type: integer}
@@ -21034,7 +21039,7 @@ components:
       type: object
       properties:
         visitors_needed_per_variant: {type: integer}
-        exact_days: {type: number}
+        exact_days: {type: number, nullable: true}
         weeks: {type: integer}
     TestPlanForTest:
       type: object

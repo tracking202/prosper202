@@ -19,7 +19,8 @@ namespace Prosper202\Stats;
  * correction), Bonferroni across the challengers' comparisons with the
  * control. What the app adds is outside the planner's plan(): uneven weights
  * (the slowest version sets the pace), dates, a power check at a chosen end
- * date and a running test's progress.
+ * date, a running test's progress, and a refusal of a plan longer than
+ * MAX_WEEKS.
  *
  * The split test results' "visitors needed" (SplitTestAnalysis) sizes a test from the lift it
  * already shows with an unpooled formula; this sizes one before it starts,
@@ -30,6 +31,16 @@ final class TestSizing
 {
     public const WARN_WEEKS = 4;
     public const BAD_WEEKS = 8;
+
+    /**
+     * The longest plan made: ten years. Past it a test cannot finish at its
+     * traffic, and its counts and dates would pass what an int and a date
+     * hold; it is refused before either is made.
+     */
+    public const MAX_WEEKS = 520;
+
+    public const TOO_LONG = 'At this traffic the test needs more than 10 years to finish.'
+        . ' Look for a larger lift, or send it more visitors a day.';
 
     /**
      * @param array{k?: int, alpha?: float, power?: float, sides?: int, correction?: string} $o
@@ -120,7 +131,12 @@ final class TestSizing
 
     private static function weeks(float $n, float $perDay): int
     {
-        return (int) max(1, ceil($n / $perDay / 7 - 1e-9));
+        return (int) self::wholeWeeks($n, $perDay);
+    }
+
+    private static function wholeWeeks(float $n, float $perDay): float
+    {
+        return max(1, ceil($n / $perDay / 7 - 1e-9));
     }
 
     /**
@@ -213,6 +229,9 @@ final class TestSizing
         }
         $n = self::perVariant($base, $mde, $o);
         $rawDays = $n / $perDay;
+        if (!is_finite($rawDays) || self::wholeWeeks($n, $perDay) > self::MAX_WEEKS) {
+            return ['problems' => [self::TOO_LONG]];
+        }
         $weeks = self::weeks($n, $perDay);
         $days = $weeks * 7;
         $needed = $minShare === null ? $n * $k : ceil($n / $minShare);

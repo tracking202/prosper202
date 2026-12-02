@@ -236,7 +236,8 @@ final class TestPlanIntegrationTest extends TestCase
     public function testARotatorRulesPlanTakesItsWeights(): void
     {
         $i = self::$ids;
-        $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window())['data'];
+        // A lift of 50%: at 4 visitors a day, 10% would take more than ten years.
+        $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window(['mde' => '50']))['data'];
         $plan = $data['plan'];
         self::assertEqualsWithDelta(1 / 4, $plan['baseline_rate'], 1e-12);
         // The 30% destination sets the pace: 30% of the day's visitors each.
@@ -281,6 +282,21 @@ final class TestPlanIntegrationTest extends TestCase
                 self::fail("$what was planned");
             } catch (NotFoundException) {
                 self::addToAssertionCount(1);
+            }
+        }
+        $tooLongs = [
+            fn () => $this->controller()->landingPage(
+                $i['lp'],
+                self::window(['baseline' => '0.01', 'mde' => '0.01', 'visitors_per_day' => '1'])
+            ),
+            fn () => $this->controller()->landingPage($i['lp'], self::window(['mde' => '0.01'])),
+        ];
+        foreach ($tooLongs as $n => $tooLong) {
+            try {
+                $tooLong();
+                self::fail("case $n: a test that cannot finish was planned");
+            } catch (ValidationException $e) {
+                self::assertSame(['plan' => \Prosper202\Stats\TestSizing::TOO_LONG], $e->getFieldErrors(), "case $n");
             }
         }
         foreach ([['weights' => '50,50'], ['variants' => '3'], ['mde' => '10abc'], ['confidence' => '100']] as $bad) {

@@ -227,7 +227,8 @@ final class TestPlannerPageIntegrationTest extends TestCase
 
     public function testAPlanIsReadFromOneOfTheirTests(): void
     {
-        $html = self::page(['plan' => '1', 'test' => 'lp:' . self::$ids['lp']]);
+        // A lift of 50%: at 2 visitors a day, 10% would take more than ten years.
+        $html = self::page(['plan' => '1', 'test' => 'lp:' . self::$ids['lp'], 'mde' => '50']);
         $text = self::text($html);
         self::assertStringContainsString("From Spring sale page's real clicks", $text);
         self::assertStringContainsString('a rate of 30.00% (measured)', $text);
@@ -246,6 +247,10 @@ final class TestPlannerPageIntegrationTest extends TestCase
             'no traffic' => [['baseline' => '3.2'], 'Visitors a day: Required'],
             'a flag that is not one' => [['baseline' => '3.2', 'visitors_per_day' => '4000', 'one_sided' => 'maybe'], 'One-sided:'],
             'a version too few' => [['baseline' => '3.2', 'visitors_per_day' => '4000', 'weights' => '100'], 'Weights:'],
+            'a test that cannot finish' => [
+                ['baseline' => '0.01', 'mde' => '0.01', 'visitors_per_day' => '1'],
+                'Plan: At this traffic the test needs more than 10 years',
+            ],
         ] as $what => [$get, $said]) {
             $html = self::page(['plan' => '1'] + $get);
             self::assertStringContainsString('p202-flash', $html, $what);

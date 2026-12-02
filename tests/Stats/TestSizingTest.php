@@ -80,6 +80,47 @@ final class TestSizingTest extends TestCase
         self::assertSame('2026-12-05', $plan['progress']['enough_visitors_on']);
     }
 
+    /** A plan longer than TestSizing::MAX_WEEKS is refused before any count is made a whole number or a date. */
+    public function testAPlanPastTenYearsIsRefusedAndOneAtTheBoundIsPlanned(): void
+    {
+        $n = TestSizing::perVariant(0.032, 0.1);
+        $atBound = TestSizing::plan(
+            ['variants' => 2, 'base' => 0.032, 'mde' => 0.1, 'daily' => 2 * $n / (TestSizing::MAX_WEEKS * 7)]
+        );
+        self::assertArrayNotHasKey('problems', $atBound);
+        self::assertSame(TestSizing::MAX_WEEKS, $atBound['weeks']);
+
+        $past = TestSizing::plan(
+            ['variants' => 2, 'base' => 0.032, 'mde' => 0.1, 'daily' => 2 * $n / (TestSizing::MAX_WEEKS * 7 + 1)]
+        );
+        self::assertSame([TestSizing::TOO_LONG], $past['problems'] ?? null);
+
+        $start = ['variants' => 2, 'start' => '2026-12-01'];
+        $tooLong = [
+            $start + ['base' => 0.0001, 'mde' => 0.0001, 'daily' => 1, 'weights' => [999999, 1]],
+            $start + ['base' => 0.0001, 'mde' => 0.0001, 'daily' => 1],
+            $start + ['base' => 0.01, 'mde' => 1.0, 'daily' => 1, 'weights' => [999999, 1]],
+            $start + ['base' => 0.000001, 'mde' => 0.01, 'daily' => 1.5, 'weights' => [1, 999999],
+                'today' => '2026-12-05', 'visitors_so_far' => [3, 4000000]],
+        ];
+        foreach ($tooLong as $i => $in) {
+            self::assertSame([TestSizing::TOO_LONG], TestSizing::plan($in)['problems'] ?? null, "case $i");
+        }
+    }
+
+    public function testEveryFasterOptionOfAPlanAtTheBoundStaysWithinIt(): void
+    {
+        $n = TestSizing::perVariant(0.01, 0.1, ['k' => 4]);
+        $plan = TestSizing::plan([
+            'variants' => 4, 'base' => 0.01, 'mde' => 0.1, 'daily' => $n / 0.1 / (TestSizing::MAX_WEEKS * 7),
+            'weights' => [70, 10, 10, 10], 'upstream' => 0.2, 'start' => '2026-12-01',
+        ]);
+        self::assertSame(TestSizing::MAX_WEEKS, $plan['weeks']);
+        foreach (['two_variants', 'upstream', 'looser'] as $option) {
+            self::assertLessThanOrEqual(TestSizing::MAX_WEEKS, $plan['faster'][$option]['weeks'], $option);
+        }
+    }
+
     /**
      * @param array<string, mixed> $in
      * @dataProvider refused

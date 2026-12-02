@@ -145,6 +145,13 @@ What it says:
 | `power_check` | Given an `end`: its chance of catching the lift by then, the smallest lift it can catch by then, and whether that is enough |
 | `progress` | For a test that has run: the visitors the version furthest behind has, its chance of catching the lift now, and how many more days it needs |
 
+A test that would need more than 10 years (520 weeks) at its traffic is not
+planned: the answer says so, and that a larger lift or more traffic is the
+way to a plan. A role without campaign data reads a test's own plan with the
+traffic and every figure it can be read back from as null (the counts and
+costs, the exact days, and the lift and power reached by a given day); the
+rate, the visitors a version needs, and the whole weeks and dates stay.
+
 Stopping early, on the first day a version looks ahead, gives false winners:
 run it the weeks it says. A Maxx experiment shifts its traffic toward the
 version that is winning, so its plan, which assumes the split stays as it is,

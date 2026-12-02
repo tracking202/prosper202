@@ -38,12 +38,20 @@ final class CampaignFigures
     /**
      * A test plan's figures read from the test's own traffic
      * (TestPlansController), beside SPLIT_TEST's: the visitors a day and
-     * every count and cost made from them. The rates, lifts, power, the
-     * visitors a version needs (made from the rate alone) and the days stay.
+     * every figure the visitors a day or a version's visitors so far can be
+     * read back from. That is each count and cost, the exact days, and the
+     * lift and power reached by a day (the curve, the planned end, the end
+     * date checked, 2 and 4 weeks, so far), since each is the visitors by
+     * then put through the plan's own settings. The rates, the lift asked
+     * for, the settings and the visitors a version needs (made from the rate
+     * alone) stay, and so do the whole weeks, days and dates, which place
+     * the traffic within a week's width, not on a number.
      */
     public const array TEST_PLAN = [
         'visitors_per_variant_per_day', 'visitors_planned', 'cost_needed', 'cost_planned',
         'visitors_per_variant', 'more_visitors_per_variant', 'share_of_needed',
+        'exact_days', 'detectable_lift', 'detectable_lift_in_2_weeks', 'detectable_lift_in_4_weeks',
+        'at_planned_end.power', 'power_check.power', 'power_now', 'detectable_lift_now',
     ];
 
     /** GET /reports/payout's money: the campaign's default payout. */
@@ -117,7 +125,9 @@ final class CampaignFigures
 
     /**
      * $response with every $keys entry, at any depth, set to null, and
-     * `masked: true` beside its data.
+     * `masked: true` beside its data. An entry written `parent.key` is the
+     * key only inside an object under that name (a plan's `power` reached by
+     * a day, not the `power` its settings ask for).
      *
      * @param array<mixed> $response
      * @param list<string> $keys
@@ -125,11 +135,11 @@ final class CampaignFigures
      */
     public static function mask(array $response, array $keys): array
     {
-        $walk = static function (array $node) use (&$walk, $keys): array {
+        $walk = static function (array $node, string $parent = '') use (&$walk, $keys): array {
             foreach ($node as $key => $value) {
                 if (is_array($value)) {
-                    $node[$key] = $walk($value);
-                } elseif (is_string($key) && in_array($key, $keys, true)) {
+                    $node[$key] = $walk($value, (string) $key);
+                } elseif (is_string($key) && (in_array($key, $keys, true) || in_array("$parent.$key", $keys, true))) {
                     $node[$key] = null;
                 }
             }
