@@ -264,4 +264,120 @@ final class MaxxControllerTest extends TestCase
             self::assertSame('GET', $method, 'a preview wrote to Maxx');
         }
     }
+
+    /**
+     * @param list<array<string, mixed>> $sections
+     * @return array{0: int, 1: string}
+     */
+    private static function config(array $sections, string $field = 'sections'): array
+    {
+        return self::ok(['experiment' => ['key' => self::EXP, 'name' => 'Hero', 'status' => 'running', 'version' => 3, $field => $sections]]);
+    }
+
+    /** @return array<string, mixed> */
+    private static function statsRow(string $date, string $section, string $variant, int $assignments, int $conversions): array
+    {
+        return ['date' => $date, 'section_key' => $section, 'variant_key' => $variant, 'assignments' => $assignments, 'conversions' => $conversions];
+    }
+
+    public function testAPlanIsReadFromTheLiveSectionsStats(): void
+    {
+        $live = [['key' => 'headline', 'variants' => [['key' => 'a', 'control' => true], ['key' => 'b']]]];
+        $draft = [['key' => 'draft_only', 'variants' => [['key' => 'x'], ['key' => 'y']]]];
+        $rows = [];
+        // Ten days, 2026-03-01 to 03-10: 100 visitors a day to each variant,
+        // 3 conversions for a and 4 for b.
+        for ($d = 1; $d <= 10; $d++) {
+            $date = sprintf('2026-03-%02d', $d);
+            $rows[] = self::statsRow($date, 'headline', 'a', 100, 3);
+            $rows[] = self::statsRow($date, 'headline', 'b', $d === 10 ? 50 : 100, 4);
+        }
+        $rows[] = self::statsRow('2026-02-20', 'headline', 'retired', 900, 90); // a variant since removed
+        $rows[] = self::statsRow('2026-02-20', 'other', 'a', 900, 90);          // another section
+        $rows[] = self::statsRow('2026-02-21', 'headline', 'a', 0, 0);          // a day with nobody
+        $answer = $this->controller(
+            self::ok(['experiment' => ['key' => self::EXP, 'name' => 'Hero', 'status' => 'running', 'sections' => $live, 'sections_draft' => $draft]]),
+            self::ok(['rows' => $rows])
+        )->testPlan(self::EXP, [], '2026-03-10')['data'];
+
+        self::assertSame(['GET', MaxxClient::PATH . '/experiments/' . self::EXP . '/config'], array_slice($this->sent[0], 0, 2));
+        self::assertSame(['GET', MaxxClient::PATH . '/experiments/' . self::EXP . '/stats?days=180'], array_slice($this->sent[1], 0, 2));
+        self::assertSame('headline', $answer['test']['section'], 'the one live section, not the draft');
+        self::assertSame('adaptive', $answer['test']['allocation']);
+        self::assertSame([['key' => 'a', 'control' => true, 'visitors' => 1000, 'conversions' => 30], ['key' => 'b', 'control' => false, 'visitors' => 950, 'conversions' => 40]], $answer['versions']);
+        self::assertSame('2026-03-01', $answer['measured']['first_day'], 'the empty day and the removed variant do not start it');
+        self::assertSame(10, $answer['measured']['days']);
+        self::assertEqualsWithDelta(70 / 1950, $answer['measured']['baseline_rate'], 1e-12);
+        self::assertEqualsWithDelta((6 * 200 + 150) / 7, $answer['measured']['visitors_per_day'], 1e-9, 'a week or more: the last 7 days');
+        self::assertSame(['baseline' => 'measured', 'visitors_per_day' => 'measured'], $answer['source']);
+        self::assertSame('2026-03-01', $answer['plan']['start']);
+        self::assertSame(2, $answer['plan']['variants']);
+        self::assertSame(950, $answer['plan']['progress']['visitors_per_variant'], 'the variant furthest behind');
+    }
+
+    public function testAnExperimentWithSeveralSectionsIsToldWhichToPlan(): void
+    {
+        $sections = [
+            ['key' => 'headline', 'variants' => [['key' => 'a'], ['key' => 'b']]],
+            ['key' => 'button', 'variants' => [['key' => 'red'], ['key' => 'green'], ['key' => 'blue']]],
+        ];
+        foreach ([[], ['section' => 'footer']] as $params) {
+            try {
+                $this->controller(self::config($sections))->testPlan(self::EXP, $params, '2026-03-10');
+                self::fail('planned without knowing which section');
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey('section', $e->getFieldErrors());
+                self::assertStringContainsString('headline, button', $e->getFieldErrors()['section']);
+            }
+        }
+        $this->sent = [];
+        $answer = $this->controller(self::config($sections), self::ok(['rows' => [self::statsRow('2026-03-09', 'headline', 'a', 500, 5)]]))
+            ->testPlan(self::EXP, ['section' => 'button', 'baseline' => '2', 'visitors_per_day' => '900'], '2026-03-10')['data'];
+        self::assertSame('button', $answer['test']['section']);
+        self::assertSame(3, $answer['plan']['variants']);
+        self::assertSame([0, 0, 0], array_column($answer['versions'], 'visitors'), "the other section's rows are not this one's");
+    }
+
+    public function testADraftWithNoStatsIsPlannedFromTheFiguresGiven(): void
+    {
+        $draft = [['key' => 'hero', 'variants' => [['key' => 'a'], ['key' => 'b']]]];
+        try {
+            $this->controller(self::config($draft, 'sections_draft'), self::ok(['rows' => []]))->testPlan(self::EXP, [], '2026-03-10');
+            self::fail('planned with nothing to plan from');
+        } catch (ValidationException $e) {
+            self::assertSame(['baseline', 'visitors_per_day'], array_keys($e->getFieldErrors()));
+        }
+
+        $answer = $this->controller(self::config($draft, 'sections_draft'), self::ok(['rows' => []]))
+            ->testPlan(self::EXP, ['baseline' => '3.2', 'visitors_per_day' => '4000'], '2026-03-10')['data'];
+        self::assertSame(['baseline' => 'given', 'visitors_per_day' => 'given'], $answer['source']);
+        self::assertSame('hero', $answer['test']['section']);
+        self::assertSame('2026-03-10', $answer['plan']['start'], 'no stats yet: it starts today');
+        self::assertNull($answer['measured']['first_day']);
+        self::assertArrayNotHasKey('progress', $answer['plan'], 'nobody has seen it yet');
+        self::assertEqualsWithDelta(0.032, $answer['plan']['baseline_rate'], 1e-12);
+    }
+
+    /** @return iterable<string, array{0: list<array{0: int, 1: string}>, 1: class-string<\Throwable>}> */
+    public static function plansMaxxCannotAnswer(): iterable
+    {
+        $section = [['key' => 'hero', 'variants' => [['key' => 'a'], ['key' => 'b']]]];
+        yield 'a stats row with a count that is not a whole number' => [[self::config($section), self::ok(['rows' => [self::statsRow('2026-03-09', 'hero', 'a', 10, 1), ['date' => '2026-03-09', 'section_key' => 'hero', 'variant_key' => 'b', 'assignments' => '10', 'conversions' => 1]]])], UpstreamUnavailableException::class];
+        yield 'a stats row with no date' => [[self::config($section), self::ok(['rows' => [['section_key' => 'hero', 'variant_key' => 'a', 'assignments' => 10, 'conversions' => 1]]])], UpstreamUnavailableException::class];
+        yield 'stats with no rows list' => [[self::config($section), self::ok(['days' => 180])], UpstreamUnavailableException::class];
+        yield 'a section with no variants list' => [[self::config([['key' => 'hero']])], UpstreamUnavailableException::class];
+        yield 'a section with one variant' => [[self::config([['key' => 'hero', 'variants' => [['key' => 'a']]]])], ConflictException::class];
+        yield 'an experiment with no sections' => [[self::config([])], ConflictException::class];
+    }
+
+    /**
+     * @dataProvider plansMaxxCannotAnswer
+     * @param list<array{0: int, 1: string}> $answers
+     * @param class-string<\Throwable> $class
+     */
+    public function testAPlanMaxxCannotAnswerIsRefusedNotGuessed(array $answers, string $class): void
+    {
+        $this->expectException($class);
+        $this->controller(...$answers)->testPlan(self::EXP, ['baseline' => '3', 'visitors_per_day' => '100'], '2026-03-10');
+    }
 }

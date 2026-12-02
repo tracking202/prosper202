@@ -25,7 +25,7 @@ use Prosper202\Database\Schema\TableRegistry;
  *    /rotators/{id}/rules/{ruleId}/test-plan size a split test from its own
  *    clicks (SplitTestsController reads them, with the reports' window and
  *    filters, real clicks unless asked): the baseline is the rate of all its
- *    tested versions' clicks, the traffic its clicks of the last 7 days of
+ *    tested versions' clicks, the traffic their clicks of the last 7 days of
  *    the window (of every day, when it has run less than a week), the
  *    versions and weights its own, the start its first click; and its
  *    progress is the version furthest behind. Any of them can be given
@@ -158,7 +158,7 @@ final class TestPlansController
     }
 
     /**
-     * @param array{test: array<string, mixed>, versions: list<array<string, mixed>>, scope: array{0: list<string>, 1: list<int|string>, 2: string}} $read
+     * @param array{test: array<string, mixed>, versions: list<array<string, mixed>>, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}} $read
      * @param array<string, mixed> $in
      * @param array<string, mixed> $params
      * @return array<string, mixed>
@@ -175,7 +175,8 @@ final class TestPlansController
         if (count($tested) > 10) {
             throw new ConflictException('The test sends visitors to ' . count($tested) . ' versions: a plan covers 2 to 10.');
         }
-        [$first, $end, $recent] = $tests->span(...[...$read['scope'], $params]);
+        [$where, $binds, $types, $from] = $read['tested_scope'];
+        [$first, $end, $recent] = $tests->span($where, $binds, $types, $params, $from);
         $visitors = array_sum(array_column($tested, 'visitors'));
         $conversions = array_sum(array_column($tested, 'conversions'));
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);

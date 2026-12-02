@@ -72,7 +72,7 @@ final class TestPlanIntegrationTest extends TestCase
             self::$db->query("DELETE FROM 202_landing_pages WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
         }
-        self::$db->query("DELETE FROM 202_tracking_c4 WHERE c4 IN ('tpShort', 'tpLong')");
+        self::$db->query("DELETE FROM 202_tracking_c4 WHERE c4 IN ('tpShort', 'tpLong', 'tpStray')");
     }
 
     private static function page(int $user, string $name, int $deleted = 0): int
@@ -107,6 +107,7 @@ final class TestPlanIntegrationTest extends TestCase
         self::splitTest($i['lpOther'], self::OTHER, $fifty);
         $i['c4short'] = self::insert("INSERT INTO 202_tracking_c4 SET c4 = 'tpShort'");
         $i['c4long'] = self::insert("INSERT INTO 202_tracking_c4 SET c4 = 'tpLong'");
+        $i['c4stray'] = self::insert("INSERT INTO 202_tracking_c4 SET c4 = 'tpStray'");
 
         $i['rot'] = self::insert('INSERT INTO 202_rotators SET public_id = 0, user_id = ' . self::USER . ", name = 'tp rotator'");
         $i['rotOther'] = self::insert('INSERT INTO 202_rotators SET public_id = 0, user_id = ' . self::OTHER . ", name = 'tp other'");
@@ -118,6 +119,7 @@ final class TestPlanIntegrationTest extends TestCase
             . $rule . ', name = ' . self::str($name) . ', weight = ' . self::str($weight) . ", redirect_url = 'https://example.com/d'");
         $i['dA'] = $dest($i['rule'], 'A', '70');
         $i['dB'] = $dest($i['rule'], 'B', '30');
+        $i['dOff'] = $dest($i['rule'], 'Paused', '0');
         // Two destinations, one sent nobody: listed, and refused when planned.
         $dest($i['ruleUnnamed'], 'Only', '100');
         $dest($i['ruleUnnamed'], 'Off', '0');
@@ -156,6 +158,11 @@ final class TestPlanIntegrationTest extends TestCase
         $click($lp + $lead, $i['c4long'], null);
         $click($lp, $i['c4long'], null);
         $click($lp, $i['c4long'], null);
+        // Clicks on the page that went to no version of the test, one before
+        // its first: not the test's traffic, so neither its start nor its pace.
+        $click($lp + ['click_time' => self::$first - 1800], $i['c4stray'], null);
+        $click($lp, $i['c4stray'], null);
+        $click($lp, $i['c4stray'], null);
         // Another account's clicks on this page, with leads, earlier still.
         $click(['user_id' => self::OTHER, 'landing_page_id' => $i['lp'], 'click_time' => self::$first - 86400] + $lead, $i['c4long'], null);
 
@@ -165,6 +172,9 @@ final class TestPlanIntegrationTest extends TestCase
         $click(['rotator_id' => $i['rot']], null, $through($i['dA']));
         $click(['rotator_id' => $i['rot']], null, $through($i['dA']));
         $click(['rotator_id' => $i['rot']], null, $through($i['dB']));
+        // The destination weighted 0 had clicks, one before the others.
+        $click(['rotator_id' => $i['rot'], 'click_time' => self::$first - 1800], null, $through($i['dOff']));
+        $click(['rotator_id' => $i['rot']], null, $through($i['dOff']));
 
         self::q(ClickRollupSql::insertSelect('202_dataengine', '2c.user_id IN (' . self::USER . ', ' . self::OTHER . ')'));
     }
@@ -226,11 +236,17 @@ final class TestPlanIntegrationTest extends TestCase
     public function testARotatorRulesPlanTakesItsWeights(): void
     {
         $i = self::$ids;
-        $plan = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window())['data']['plan'];
+        $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window())['data'];
+        $plan = $data['plan'];
         self::assertEqualsWithDelta(1 / 4, $plan['baseline_rate'], 1e-12);
         // The 30% destination sets the pace: 30% of the day's visitors each.
         self::assertEqualsWithDelta($plan['visitors_per_day'] * 0.3, $plan['visitors_per_variant_per_day'], 1e-9);
         self::assertSame(1, $plan['progress']['visitors_per_variant']);
+        // Under a week, the 4 tested visitors over the day since the first of
+        // theirs; the paused destination's earlier click is not the start.
+        self::assertSame(4.0, (float) $plan['visitors_per_day'], "the paused destination's clicks are not the test's traffic");
+        self::assertGreaterThan(time() - 3600, $data['measured']['first_click_at'], 'the first tested click starts the test');
+        self::assertSame([true, true, false], array_column($data['versions'], 'tested'));
     }
 
     public function testATestThatCannotBePlannedSaysWhy(): void

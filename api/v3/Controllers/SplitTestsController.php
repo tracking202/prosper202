@@ -82,7 +82,7 @@ final class SplitTestsController
      * the WHERE that selects the page's clicks (for span()).
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, scope: array{0: list<string>, 1: list<int|string>, 2: string}}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, scope: array{0: list<string>, 1: list<int|string>, 2: string}, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}}
      */
     public function landingPageVersions(int $landingPageId, array $params, string $metric): array
     {
@@ -139,6 +139,15 @@ final class SplitTestsController
             'versions' => $versions,
             'outside' => $outside,
             'scope' => [$where, $binds, $types],
+            'tested_scope' => self::testedScope(
+                '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
+                'LOWER(c4.c4)',
+                array_map(static fn (array $v): string => strtolower($v['name']), self::tested($versions)),
+                's',
+                $where,
+                $binds,
+                $types
+            ),
         ];
     }
 
@@ -163,7 +172,7 @@ final class SplitTestsController
      * with the WHERE that selects the rule's clicks (for span()).
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, scope: array{0: list<string>, 1: list<int|string>, 2: string}}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, scope: array{0: list<string>, 1: list<int|string>, 2: string}, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}}
      */
     public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params): array
     {
@@ -249,6 +258,15 @@ final class SplitTestsController
             ],
             'versions' => $versions,
             'scope' => [$where, $binds, $types],
+            'tested_scope' => self::testedScope(
+                '202_dataengine de',
+                'de.rule_redirect_id',
+                array_map(static fn (array $v): int => $v['id'], self::tested($versions)),
+                'i',
+                $where,
+                $binds,
+                $types
+            ),
         ];
     }
 
@@ -395,13 +413,13 @@ final class SplitTestsController
      * @param array<string, mixed> $params
      * @return array{0: ?int, 1: int, 2: int}
      */
-    public function span(array $where, array $binds, string $types, array $params): array
+    public function span(array $where, array $binds, string $types, array $params, string $from = '202_dataengine de'): array
     {
         [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
         $end = min(time(), $to ?? PHP_INT_MAX);
         $stmt = $this->prepare(
             'SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
-               FROM 202_dataengine de WHERE ' . implode(' AND ', $where)
+               FROM ' . $from . ' WHERE ' . implode(' AND ', $where)
         );
         $this->bind($stmt, 'i' . $types, $end - 7 * 86400, ...$binds);
         $this->execute($stmt, 'Split test query failed');
@@ -433,6 +451,41 @@ final class SplitTestsController
         ReportFilter::apply($params, fn (): string => $this->accountTimezone(), $where, $binds, $types);
 
         return [$where, $binds, $types];
+    }
+
+    /**
+     * The versions a test sends visitors to (a weight above 0).
+     *
+     * @param list<array<string, mixed>> $versions
+     * @return list<array<string, mixed>>
+     */
+    private static function tested(array $versions): array
+    {
+        return array_values(array_filter($versions, static fn (array $v): bool => $v['weight'] > 0));
+    }
+
+    /**
+     * The test's scope narrowed to its tested versions' clicks, for span():
+     * a click on the page or rule that went to no tested version (an unknown
+     * variant, a destination weighted 0) is not the test's traffic.
+     *
+     * @param list<int|string> $keys
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: string}
+     */
+    private static function testedScope(string $from, string $column, array $keys, string $keyType, array $where, array $binds, string $types): array
+    {
+        if ($keys === []) {
+            return [[...$where, '0 = 1'], $binds, $types, $from];
+        }
+
+        return [
+            [...$where, $column . ' IN (' . implode(', ', array_fill(0, count($keys), '?')) . ')'],
+            [...$binds, ...$keys],
+            $types . str_repeat($keyType, count($keys)),
+            $from,
+        ];
     }
 
     /** @return array{visitors: int, conversions: int, revenue: float, revenue_squares: float} */
