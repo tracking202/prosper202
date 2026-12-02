@@ -36,7 +36,7 @@ var wasteTableFields = []string{"name", "verdict", "sure", "action", "bid_adjust
 
 var reportWasteCmd = &cobra.Command{
 	Use:   "waste",
-	Short: "Wasted ad spend: the odds each row costs more than its target, and lists to paste into ad platforms",
+	Short: "Wasted ad spend: how sure each row is over its target, and fix lists to paste",
 	Long: "Judges each row of a breakdown on this install's own conversions and revenue, late sales too: the odds\n" +
 		"its true cost per conversion is above the target (sure_over_target), what to do about it (cut, or bid down by\n" +
 		"bid_adjust percent), how sure the model is of that (sure), and a verdict: waste (90% sure or more and\n" +

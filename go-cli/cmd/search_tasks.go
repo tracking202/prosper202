@@ -279,8 +279,14 @@ var searchTasks = []searchTask{
 		Phrases: []string{"clickbank url", "jvzoo url", "instant notification url", "shopify webhook url"}},
 	{Run: "p202 system integrations record-held",
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
-	// The CLI's own setting: the docs call it the install's base URL.
+	// The CLI's own setting: the docs call it the install's base URL, and
+	// its summary the URL the API is reached at.
 	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url"}},
+	{Run: "p202 skill install", Pages: []string{"AI Skills"},
+		Phrases: []string{"media buyer skills", "install skills for claude", "claude code skills", "ad account audit skill",
+			"weekly performance review", "search terms cleanup", "creative fatigue check"}},
+	{Run: "p202 skill check",
+		Phrases: []string{"check a skill file", "validate skill.md"}},
 	{Run: "p202 user list", Pages: []string{"User Management"},
 		Phrases: []string{"team members"}},
 	{Run: "p202 attribution breakdown", Pages: []string{"Attribution"},

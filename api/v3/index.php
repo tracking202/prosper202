@@ -825,6 +825,17 @@ try {
             });
         });
 
+        // The media buyer skills: instructions for an AI assistant, written
+        // for the settings sent and the account's currency. They hold no
+        // figure from the account's data (the assistant reads that through
+        // its own connection), so they ask for no permission and mask nothing.
+        $router->group('/reports/skills', function (Router $r) use ($crud, $queryParams, $payload) {
+            $cls = \Api\V3\Controllers\SkillsController::class;
+            $r->get('', fn() => $crud($cls)->list($queryParams));
+            $r->post('/check', fn() => $crud($cls)->check($payload));
+            $r->get('/{id}', fn($ctx) => $crud($cls)->show((string) $ctx['id'], $queryParams));
+        });
+
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
         $router->group('/ltv', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\LtvController::class;
@@ -1713,7 +1724,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|waste}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|waste|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
@@ -2121,6 +2132,12 @@ try {
             // override: verify?staged=1 stays a read, so a read-scoped key
             // reaches the staging branch's "staged is not supported here"
             // 422 instead of a baffling 403 about stage scope.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/reports/skills/check') {
+            // Checking a SKILL.md computes over the body and stores nothing:
+            // a read that arrives as POST because the text is its input.
+            // After the staged override, as /apps/verify is.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate')) {

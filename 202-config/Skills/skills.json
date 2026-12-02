@@ -1,0 +1,96 @@
+{
+  "skills": [
+    {
+      "id": "ad-account-audit",
+      "title": "Ad account audit",
+      "summary": "Tracking first, then wasted spend, structure and room to grow, ranked by the money each fix moves a month.",
+      "description": "Audits a paid ads account (Google Ads, Meta, Microsoft Advertising, TikTok, LinkedIn) from pasted exports or Prosper202 tracking data. Checks tracking first, then wasted spend, structure and room to scale, and returns a fix list ranked by the money each item moves a month. Use when asked for an ad account audit, account review, health check, or where the ad budget is being wasted.",
+      "asks": [
+        "Audit this account. Here are the campaign by day export for the last 60 days and the search terms report.",
+        "Use Prosper202 to audit last month's campaigns on tracked sales, leaving out filtered clicks."
+      ],
+      "calls": [
+        {"tool": "report_summary", "args": {"period": "last30", "show": "all"}, "then": {"show": ["real"]},
+         "why": "The gap between the two answers is the share of clicks Prosper202 filtered."},
+        {"tool": "report_breakdown", "args": {"period": "last30", "breakdown": "campaign", "sort": "cost", "show": "real"},
+         "then": {"breakdown": ["ppc_account", "keyword", "country", "device", "landing_page"]},
+         "why": "Spend, conversions and revenue by campaign, traffic source account, keyword, country, device and landing page."},
+        {"tool": "report_losers", "args": {"period": "last30", "breakdown": "keyword", "show": "real", "min_clicks": 30},
+         "then": {"breakdown": ["country"]},
+         "why": "Rows to cut. A row marked TEST starts sales that a later click closes: test changes there rather than cutting it.",
+         "store": "Pass the average order value as `payout`."},
+        {"tool": "report_winners", "args": {"period": "last30", "breakdown": "keyword", "show": "real", "min_clicks": 30},
+         "then": {"breakdown": ["country"]},
+         "why": "Rows with room to scale.",
+         "store": "Pass the average order value as `payout`."},
+        {"tool": "report_timeseries", "args": {"period": "last90", "show": "real"},
+         "why": "The daily trend, for runs of days with spend and no sales."},
+        {"tool": "attribution_breakdown", "args": {"period": "last30", "group_by": "campaign", "cohort": "click"},
+         "then": {"cohort": ["conversion"]},
+         "why": "How much credit moves between campaigns when sales land days after the click."}
+      ]
+    },
+    {
+      "id": "weekly-performance-review",
+      "title": "Weekly performance review",
+      "summary": "Last week against the week before and the four-week average, with why it moved and three actions.",
+      "description": "Writes the weekly paid ads review from ad platform exports or Prosper202 data. Compares last week with the week before and with the four-week average, explains what moved and why (click prices, click-through rate, conversion rate), checks pacing, flags odd days and conversions still to arrive, and ends with three actions. Use for a weekly review, weekly report, Monday check-in, or how the ads did last week.",
+      "asks": [
+        "Write my weekly review from this export. The monthly budget is 40,000.",
+        "Weekly review from Prosper202: last week against the week before, by traffic source, with a forecast for this week."
+      ],
+      "calls": [
+        {"tool": "report_summary", "args": {"show": "real"}, "set": {"time_from": "the first day of last week", "time_to": "its last day"},
+         "why": "Then the same for the week before, and for the four weeks before that."},
+        {"tool": "report_timeseries", "args": {"show": "real"}, "set": {"time_from": "35 days ago", "time_to": "yesterday"},
+         "why": "The daily trend, for odd days."},
+        {"tool": "report_breakdown", "args": {"breakdown": "ppc_account", "sort": "cost", "show": "real"}, "then": {"breakdown": ["campaign"]},
+         "set": {"time_from": "the first day of each of the two weeks", "time_to": "its last day"},
+         "why": "What moved the totals."},
+        {"tool": "report_weekpart", "args": {"period": "last90", "show": "real"},
+         "why": "The usual weekday pattern, before calling a weekday odd."},
+        {"tool": "forecast", "args": {"metric": "total_cost", "history": "last90", "horizon": 7, "seasonal": true},
+         "then": {"metric": ["total_leads", "total_income"]},
+         "why": "This week's projection, with its range."},
+        {"tool": "attribution_breakdown", "args": {"period": "last14", "group_by": "day", "cohort": "click"},
+         "then": {"cohort": ["conversion"]},
+         "why": "How many sales from last week's clicks are still to arrive."}
+      ]
+    },
+    {
+      "id": "search-terms-cleanup",
+      "title": "Search terms cleanup",
+      "summary": "Negative keywords that are safe to add, with match type and level, and the queries to add as keywords.",
+      "description": "Cleans up a Google Ads or Microsoft Advertising search terms report, or Prosper202 keyword data. Finds queries and repeated words that spend without converting, proposes negative keywords with match type and level, checks that no negative would block a query that converted, and lists converting queries to add as keywords. Use for search terms, search query reports, negative keywords or wasted search spend.",
+      "asks": [
+        "Clean up this search terms report.",
+        "Which keywords in Prosper202 spent the most in the last 90 days with no tracked sales? Draft the negatives, don't add anything."
+      ],
+      "calls": [
+        {"tool": "report_breakdown", "args": {"period": "last90", "breakdown": "keyword", "sort": "cost", "show": "real"},
+         "why": "Every keyword with its spend and sales."},
+        {"tool": "report_breakdown", "args": {"period": "last90", "breakdown": "keyword", "sort": "cost", "show": "real", "zero_leads": true},
+         "why": "Only the keywords with spend and no sales at all."},
+        {"tool": "report_losers", "args": {"period": "last90", "breakdown": "keyword", "show": "real", "min_clicks": 30},
+         "why": "Rows marked TEST start sales that a later click closes: keep them out of the negatives.",
+         "store": "Pass the average order value as `payout`."}
+      ]
+    },
+    {
+      "id": "creative-fatigue-check",
+      "title": "Creative fatigue check",
+      "summary": "Which ads are wearing out, how soon each needs replacing, and a brief for the next ones.",
+      "description": "Finds the ads that are wearing out, from a daily ad-level export (Meta, TikTok, Google, LinkedIn) or Prosper202 data by creative. Compares each ad's click-through and conversion rates with its own best week and with frequency, separates real decline from noise, estimates when each ad needs replacing, and writes a brief for new ads from what the winners share. Use for creative fatigue, ad fatigue, refreshing ads or rising frequency.",
+      "asks": [
+        "Which of these ads are wearing out? The daily ad-level export is attached.",
+        "Using Prosper202, compare cost per sale by utm_content for each of the last 4 weeks, then check fatigue against this Meta export."
+      ],
+      "calls": [
+        {"tool": "report_breakdown", "args": {"breakdown": "text_ad", "sort": "cost", "show": "real"},
+         "then": {"breakdown": ["utm_content", "c1", "c2", "c3", "c4"]},
+         "set": {"time_from": "the first day of each of the last 4 to 6 weeks", "time_to": "its last day"},
+         "why": "Conversion rate and cost per sale by creative, a week at a time, from whichever dimension carries the ad."}
+      ]
+    }
+  ]
+}
