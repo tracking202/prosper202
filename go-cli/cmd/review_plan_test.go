@@ -196,6 +196,12 @@ func TestReviewPlanRefusesBadInputBeforeAnyRequest(t *testing.T) {
 		{[]string{"review-plan", "suggest", "--name", "X"}, "--save"},
 		{[]string{"review-plan", "suggest", "--problems", "waste,boredom"}, "--problems"},
 		{[]string{"review-plan", "suggest", "--year", "next"}, "--year must be a whole number"},
+		{[]string{"review-plan", "suggest", "--year", "2101"}, "--year must be a whole number from 2000 to 2100"},
+		{[]string{"review-plan", "suggest", "--year", "1999"}, "--year must be a whole number from 2000 to 2100"},
+		{[]string{"review-plan", "suggest", "--other-channels", "51"}, "--other-channels must be a whole number from 0 to 50"},
+		{[]string{"review-plan", "suggest", "--other-channels", "-1"}, "--other-channels must be a whole number from 0 to 50"},
+		{[]string{"review-plan", "runs", "3", "--limit", "501"}, "--limit must be a whole number from 1 to 500"},
+		{[]string{"review-plan", "runs", "3", "--limit", "0"}, "--limit must be a whole number from 1 to 500"},
 		{[]string{"review-plan", "get"}, "accepts 1 arg"},
 	}
 	for _, c := range cases {

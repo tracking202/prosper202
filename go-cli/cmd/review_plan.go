@@ -333,13 +333,17 @@ var reviewPlanSuggestCmd = &cobra.Command{
 				params[param] = enumValue(cmd, flag)
 			}
 		}
-		for flag, param := range map[string]string{"other-channels": "other_channels", "year": "year"} {
-			if cmd.Flags().Changed(flag) {
-				v, _ := cmd.Flags().GetString(flag)
-				if _, err := strconv.Atoi(strings.TrimSpace(v)); err != nil {
-					return validationError("--%s must be a whole number, got %q", flag, v)
+		for _, w := range []struct {
+			flag, param string
+			min, max    int
+		}{{"other-channels", "other_channels", 0, 50}, {"year", "year", 2000, 2100}} {
+			if cmd.Flags().Changed(w.flag) {
+				v, _ := cmd.Flags().GetString(w.flag)
+				n, err := strconv.Atoi(strings.TrimSpace(v))
+				if err != nil || n < w.min || n > w.max {
+					return validationError("--%s must be a whole number from %d to %d, got %q", w.flag, w.min, w.max, v)
 				}
-				params[param] = strings.TrimSpace(v)
+				params[w.param] = strconv.Itoa(n)
 			}
 		}
 		if cmd.Flags().Changed("currency") {
@@ -588,15 +592,21 @@ var reviewPlanRunsCmd = &cobra.Command{
 			return err
 		}
 		params := map[string]string{}
-		for flag, param := range map[string]string{"check-id": "check_id", "limit": "limit"} {
-			if cmd.Flags().Changed(flag) {
-				v, _ := cmd.Flags().GetString(flag)
-				n, err := strconv.Atoi(strings.TrimSpace(v))
-				if err != nil || n < 1 {
-					return validationError("--%s must be a whole number of at least 1, got %q", flag, v)
-				}
-				params[param] = strconv.Itoa(n)
+		if cmd.Flags().Changed("check-id") {
+			v, _ := cmd.Flags().GetString("check-id")
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || n < 1 {
+				return validationError("--check-id must be a whole number of at least 1, got %q", v)
 			}
+			params["check_id"] = strconv.Itoa(n)
+		}
+		if cmd.Flags().Changed("limit") {
+			v, _ := cmd.Flags().GetString("limit")
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || n < 1 || n > 500 {
+				return validationError("--limit must be a whole number from 1 to 500, got %q", v)
+			}
+			params["limit"] = strconv.Itoa(n)
 		}
 		c, err := api.NewFromConfig()
 		if err != nil {
