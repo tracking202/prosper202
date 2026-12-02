@@ -1050,6 +1050,7 @@ try {
             $r->post('/experiments/{key}/archive', fn($ctx) => $crud($cls)->setStatus((string) $ctx['key'], 'archive', $payload, writeDryRunRequested($queryParams)));
             $r->get('/experiments/{key}/changes', fn($ctx) => $crud($cls)->changes((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/stats', fn($ctx) => $crud($cls)->stats((string) $ctx['key'], $queryParams));
+            $r->get('/experiments/{key}/sources', fn($ctx) => $crud($cls)->sources((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/insights', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'insights'));
             $r->get('/experiments/{key}/live', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'live'));
             $r->post('/experiments/{key}/edit-link', fn($ctx) => $crud($cls)->editLink((string) $ctx['key'], $payload));
@@ -1720,7 +1721,7 @@ try {
                 'goals'         => '/goals/{id|validate|evaluate}',
                 'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
-                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/insights|/live|/edit-link]]}',
+                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
                 'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
