@@ -1,0 +1,2 @@
+-- Fixed: Personal Settings' usage data box said nothing is sent until you tick it. Usage data is not, but the support chat box identifies your account so it can open; the box now says "no usage data"; its Full details page names what the chat sends.
+app: Fixed: The usage data box in Personal Settings now says only usage data waits for your yes.
