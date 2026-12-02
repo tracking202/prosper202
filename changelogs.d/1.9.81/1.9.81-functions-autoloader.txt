@@ -1,0 +1,1 @@
+-- Changed: 202-config/functions.php loads the Composer autoloader itself, so the pages that load it without connect.php (the setup wizard, setup.php, index.php's PHP check, 202-Mobile/) can use the PSR-4 classes, and they say the vendor/ folder is missing when it is rather than failing on the first class (FunctionsLoadsItsOwnClassesTest).
