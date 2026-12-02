@@ -223,8 +223,8 @@ request for the owner to send the platform, stating what the tracking shows
 and leaving the account and name to fill in; its conversions are those on
 the likely clicks themselves (`summary.likely_conversions`), and each address
 it lists says how many of its clicks scored likely. The request calls the
-clicks the platform's, so unless `ppc_account_id` or `ppc_network_id` (other
-than `none`) narrows them to a traffic source, `request.all_traffic_sources`
+clicks the platform's, so unless `ppc_account_id` or `ppc_network_id` (without
+`none`) narrows them to a traffic source, `request.all_traffic_sources`
 is true and the text opens with a bracketed note, and `ip_note` says, that
 the figures cover every traffic source. Nothing is sent and nothing is
 changed on any platform. The route needs `access_to_campaign_data`; servers

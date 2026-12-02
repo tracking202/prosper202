@@ -136,29 +136,41 @@ final class BotClickAnswer
 
     /**
      * Whether the report's filters narrow the clicks to a traffic source:
-     * a traffic source account, or a traffic source other than "none". The
-     * review request calls the clicks the platform's, which only such a
-     * filter can make true.
+     * a traffic source account, or traffic sources that leave out "none"
+     * (whose clicks are no platform's). The review request calls the clicks
+     * the platform's, which only such a filter can make true.
      *
      * @param array<string, mixed> $params the report's parameters
      */
     public static function trafficSourceScoped(array $params): bool
     {
+        $scoped = false;
         foreach (['ppc_account_id', 'ppc_network_id'] as $name) {
             $value = $params[$name] ?? null;
             if (!is_string($value) && !is_int($value)) {
                 continue;
             }
+            $items = [];
             foreach (explode(',', (string) $value) as $item) {
                 $item = trim($item);
-                $none = $name === 'ppc_network_id' && ($item === 'none' || $item === ReportFilter::NO_TRAFFIC_SOURCE);
-                if ($item !== '' && $item !== '0' && !$none) {
-                    return true;
+                if ($item !== '' && $item !== '0') {
+                    $items[] = $item;
                 }
             }
+            if ($items === []) {
+                continue;
+            }
+            if (
+                $name === 'ppc_network_id'
+                && (in_array('none', $items, true) || in_array(ReportFilter::NO_TRAFFIC_SOURCE, $items, true))
+            ) {
+                // the clicks with no traffic source are in, so the figures are not one platform's
+                return false;
+            }
+            $scoped = true;
         }
 
-        return false;
+        return $scoped;
     }
 
     /**

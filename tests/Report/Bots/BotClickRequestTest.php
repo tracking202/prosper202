@@ -119,11 +119,12 @@ final class BotClickRequestTest extends TestCase
     public function testOnlyATrafficSourceFilterScopesTheRequest(): void
     {
         foreach ([[], ['ppc_network_id' => 'none'], ['ppc_network_id' => '16777215'], ['ppc_account_id' => '0'],
-            ['ppc_account_id' => ''], ['aff_campaign_id' => '4']] as $params) {
+            ['ppc_account_id' => ''], ['aff_campaign_id' => '4'], ['ppc_network_id' => 'none,3'],
+            ['ppc_network_id' => '3,16777215'], ['ppc_account_id' => '7', 'ppc_network_id' => 'none']] as $params) {
             self::assertFalse(BotClickAnswer::trafficSourceScoped($params), json_encode($params));
         }
-        foreach ([['ppc_account_id' => '7'], ['ppc_network_id' => '3'], ['ppc_network_id' => 'none,3'],
-            ['ppc_account_id' => 7]] as $params) {
+        foreach ([['ppc_account_id' => '7'], ['ppc_network_id' => '3'], ['ppc_network_id' => '3,4'],
+            ['ppc_account_id' => 7], ['ppc_account_id' => '7', 'ppc_network_id' => '3']] as $params) {
             self::assertTrue(BotClickAnswer::trafficSourceScoped($params), json_encode($params));
         }
     }
