@@ -1,0 +1,146 @@
+# Visitor consent
+
+Prosper202's landing page script asks before it links a visitor whom the
+account's privacy setting holds back, and takes the answer from a built-in
+banner, from the page's own consent tool, or from one line of JavaScript.
+This page is the page's side; the account's settings are in
+[Users › Visitor consent](../api/14-users.md#visitor-consent).
+
+This is a description of what the software does, not legal advice. Whether
+it is enough for your traffic, your wording and your consent tool is a
+question for your own counsel.
+
+## Who is asked
+
+The privacy setting ([`user_pref_privacy`](../api/14-users.md#privacy-user_pref_privacy))
+decides. Under `eu`, where a new account starts, every visitor GeoIP does
+not place outside Europe is asked; under `all`, everyone; under `disabled`,
+no one (they are tracked unless they refuse).
+
+Until a visitor who is asked says yes:
+
+- the page keeps no landing-page id (`p202lpid`) in `localStorage` and sends
+  none, and leaves a signed customer id (`cust`, `cust_sig`) out of the
+  pageview;
+- the tracker links nothing to them on that click, even when a request does
+  carry an id;
+- no PurLink click-out is issued and no deferred pixel fires.
+
+The click itself is still recorded, with the address masked and no tracking
+cookie, as the privacy setting already did. Having said nothing is not a
+refusal: the click is not held back for good, and a yes later on the same
+page links it.
+
+Global Privacy Control (`Sec-GPC: 1` on a request, `navigator.globalPrivacyControl`
+on the page) is a refusal for every visitor under every setting. A yes, from
+any source, does not override it.
+
+## How the answer is given
+
+In order of precedence:
+
+1. **A refusal on the URL.** `?p202_consent=0` (any value but `1`) refuses,
+   as it always has. `?p202_consent=1` on the page's URL is not taken as the
+   visitor's yes: a link anyone can copy is not their answer.
+2. **The page's own call.** `p202.consent(true)` or `p202.consent(false)`
+   from any script, or `window.p202 = {consent: true}` (or `false`) set
+   before the snippet loads.
+3. **The page's consent tool**, when the account's
+   `user_pref_consent_tools` is on:
+   - IAB TCF v2 (`__tcfapi`): a yes is consent to purpose 1 (store and
+     access information on a device) and purpose 7 (measure advertising
+     performance), given to the publisher or to the purposes generally. Any
+     other decision is a refusal. A TC string saying GDPR does not apply
+     decides nothing.
+   - Google Consent Mode (`gtag('consent', 'update', ...)` in `dataLayer`):
+     `ad_storage: 'granted'` is a yes, `'denied'` a refusal. A `'default'`
+     decides nothing.
+4. **The built-in banner**, when the account's `user_pref_consent_banner` is
+   on and the page has no consent tool: a bar at the foot of the page with
+   the account's title, text, privacy policy link, and Accept and Reject
+   buttons of equal weight.
+
+A yes is kept in the visitor's browser for 13 months (395 days) and then
+asked again. A refusal is kept until the visitor changes it.
+
+## Changing a choice
+
+`p202.consentSettings()` opens the banner again. Any element marked
+`data-p202-consent-settings` opens it when clicked:
+
+```html
+<a href="#" data-p202-consent-settings>Privacy choices</a>
+```
+
+A page with no such element gets a small button in the corner, after the
+visitor has answered, that does the same.
+
+Withdrawing (a refusal after a yes) removes the landing-page id, holds the
+click back for good, and takes back the browser marks of its requests.
+
+## Wiring a consent tool
+
+A tool that speaks IAB TCF v2 or Google Consent Mode needs nothing: leave
+"Use my consent tool's answer" on. A tool that speaks neither calls
+`p202.consent()` with its answer and tells the script not to show its own
+banner by setting `consentTool` before the snippet:
+
+```html
+<script>window.p202 = {consentTool: true};</script>
+<!-- the Prosper202 landing page snippet -->
+```
+
+Cookiebot:
+
+```js
+window.addEventListener('CookiebotOnConsentReady', function () {
+  p202.consent(Cookiebot.consent.marketing === true);
+});
+```
+
+OneTrust (the targeting category is `C0004` in most setups; check yours):
+
+```js
+function OptanonWrapper() {
+  p202.consent((',' + window.OnetrustActiveGroups + ',').indexOf(',C0004,') !== -1);
+}
+```
+
+Usercentrics (name the service your setup uses):
+
+```js
+window.addEventListener('ucEvent', function (e) {
+  if (e.detail && e.detail.event === 'consent_status') {
+    p202.consent(e.detail['Prosper202'] === true);
+  }
+});
+```
+
+`p202.consentState()` answers `granted`, `refused`, `implied` (no answer,
+and none is needed) or `pending` (no answer, and one is needed). Each change
+dispatches a `p202:consent` event on `document` with `{state, source}`.
+
+## The record
+
+Each choice made on a page is sent to the tracker
+(`tracking202/static/consent.php`) with a proof the pageview's own record
+request issued, so it can be sent only for that click, and is recorded in
+`202_consent_records`: the account, the click, the landing page, the choice
+(`granted`, `refused`, `withdrawn`), its source (`banner`, `page`, `tcf`,
+`consent_mode`) and the time. A banner choice also names the wording it was
+made under, kept once in `202_consent_notices`. Personal settings shows the
+last 30 days' counts. Records are deleted with their click.
+
+## For your counsel to check
+
+- The click is recorded before any answer: a masked address and the ad's
+  own parameters (gclid, subid and the like) that arrived in the URL.
+- Postbacks and pixels to your traffic sources for a visitor who never
+  answered are sent as before; only a refusal stops them.
+- Records live as long as their click (the click retention setting).
+- The default banner wording, and any wording you set.
+- Global Privacy Control is honoured on the landing page and on links into
+  the tracker; server-to-server postbacks carry no browser signal to read.
+- A `p202_consent=1` on a direct tracking link (not a landing page) is
+  taken as the yes it has always been.
+- Which TCF purposes and Consent Mode signals count as a yes, above.

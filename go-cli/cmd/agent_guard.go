@@ -66,7 +66,7 @@ var agentGuardCmd = &cobra.Command{
 
 var agentGuardShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "AI agent limits, kill switch and spend against the caps",
+	Short: "Limits, kill switch and spend against the caps",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -83,7 +83,7 @@ var agentGuardShowCmd = &cobra.Command{
 
 var agentGuardSetCmd = &cobra.Command{
 	Use:   "set",
-	Short: "Change the AI agent limits: on or off, mode, caps, steps",
+	Short: "Change the limits: on/off, mode, caps, steps",
 	Long: "Changes only what is given; the rest keep their values (the starting limits on first use).\n" +
 		"--policy-file replaces the whole policy (JSON, or - for stdin) before the other flags apply.\n" +
 		"The limits are in the policy's currency, the account's unless --currency names another.",
@@ -118,7 +118,7 @@ var agentGuardSetCmd = &cobra.Command{
 
 var agentGuardKillCmd = &cobra.Command{
 	Use:   "kill",
-	Short: "Turn the kill switch on: held keys may only pause",
+	Short: "Kill switch on: held keys may only pause",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return agentGuardSwitch(cmd, "agent-guard/kill")
@@ -127,7 +127,7 @@ var agentGuardKillCmd = &cobra.Command{
 
 var agentGuardResetCmd = &cobra.Command{
 	Use:   "reset",
-	Short: "Reset the kill switch",
+	Short: "Kill switch off",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return agentGuardSwitch(cmd, "agent-guard/reset")
@@ -136,7 +136,7 @@ var agentGuardResetCmd = &cobra.Command{
 
 var agentGuardLogCmd = &cobra.Command{
 	Use:   "log",
-	Short: "The AI agent limits' decisions, newest first, with why",
+	Short: "Decisions, newest first, with why",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		params := map[string]string{}
@@ -179,7 +179,7 @@ var agentGuardLogCmd = &cobra.Command{
 
 var agentGuardCheckCmd = &cobra.Command{
 	Use:   "check",
-	Short: "Ask the AI agent limits before changing a budget or bid elsewhere",
+	Short: "Check a budget or bid change against the limits",
 	Long: "Checks one call against the limits and the account's spend now, and logs the decision. Name the tool as\n" +
 		"the policy lists it and give its arguments; for a budget or bid change, give the current budgets or bids\n" +
 		"read from the platform, by campaign id, so the size of the step can be checked. Under a daily, monthly or\n" +

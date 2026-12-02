@@ -93,9 +93,17 @@ The privacy setting ([`user_pref_privacy`](../api/14-users.md#privacy-user_pref_
 withholds the `p202vid` cookie too: a visitor it holds back is neither given
 one nor read for one, as they are given no click cookie. A new account starts
 at `eu` (since 1.9.79), so while it is there its visitors from Europe, and
-every visitor GeoIP cannot place, get none. The landing-page id
-and a signed customer id still link that visitor's clicks. `p202.track()` ([web events](../api/23-events.md)) finds
+every visitor GeoIP cannot place, get none. Nor do the landing-page id and a
+signed customer id link such a visitor until they say yes on the page
+(`p202.consent(true)`, the consent banner or the page's consent tool;
+[Consent](consent.md)): until then the page keeps and sends no id, and a
+click's request that carries one is not linked. `p202.track()` ([web events](../api/23-events.md)) finds
 the visitor's click by the landing-page id alone, so it sends nothing either.
+
+Global Privacy Control (the `Sec-GPC: 1` header, `navigator.globalPrivacyControl`)
+is read as `p202_consent=0` on every click, landing page and link into the
+tracker, whatever the privacy setting: a refusal, which a yes does not
+override.
 
 A visitor given no `p202vid`, held back by the privacy setting or by any
 switch above, is not matched to a click by IP address either: a conversion

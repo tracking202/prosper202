@@ -249,6 +249,8 @@ var mcpToolSpecs = []mcpToolSpec{
 	{Name: "report_breakeven", Command: []string{"report", "breakeven"}, Title: "Break-even CPC", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"}},
 	{Name: "forecast", Command: []string{"forecast"}, Title: "Forecast performance", Kind: mcpRead, Required: []string{"metric"}},
 	{Name: "attribution_breakdown", Command: []string{"attribution", "breakdown"}, Title: "Attributed conversions by dimension", Kind: mcpRead},
+	{Name: "autopilot_suggest", Command: []string{"autopilot", "suggest"}, Title: "Suggest next week's moves", Kind: mcpRead,
+		Omit: []string{"seed", "step"}, Note: "Any ad network. Check each move with the report tools; budget and segment moves are made on the ad platform."},
 
 	// Campaigns
 	{Name: "campaign_list", Command: []string{"campaign", "list"}, Title: "List campaigns", Kind: mcpRead, HostedOmit: mcpEveryPage},
