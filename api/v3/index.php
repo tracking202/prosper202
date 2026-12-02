@@ -802,7 +802,9 @@ try {
             $campaignFigures,
             $reportFigures,
             $summaryFigures,
-            $payoutFigures
+            $payoutFigures,
+            $auth,
+            $db
         ) {
             $cls = \Api\V3\Controllers\ReportsController::class;
             $r->get('/summary',    fn() => $campaignFigures($crud($cls)->summary($queryParams), $summaryFigures));
@@ -814,6 +816,13 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // The wasted money and the rows to cut are campaign data through
+            // and through (a masked answer would still name every loser and
+            // its odds): asked for, not masked, as Analyze › Wasted Spend is.
+            $r->get('/waste', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->waste($queryParams);
+            });
         });
 
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
@@ -1703,7 +1712,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|waste}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',

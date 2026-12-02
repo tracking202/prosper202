@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report\Waste;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Report\Waste\WasteFixes;
+
+final class WasteFixesTest extends TestCase
+{
+    /** Scored rows as WasteScorer::score() gives them; only the fields the lists read. */
+    private static function scored(): array
+    {
+        return [
+            ['name' => 'free stuff', 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 300.0],
+            ['name' => 'cheap flights', 'verdict' => 'waste', 'action' => 'bid_down', 'bid_adjust' => -40, 'overspend' => 120.5],
+            ['name' => 'maybe', 'verdict' => 'watch', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 30.0],
+            ['name' => 'great', 'verdict' => 'winner', 'action' => 'bid_down', 'bid_adjust' => -10, 'overspend' => 0.0],
+        ];
+    }
+
+    public function testKinds(): void
+    {
+        self::assertSame('search', WasteFixes::kindOf('keyword'));
+        self::assertSame('placement', WasteFixes::kindOf('c2'));
+        self::assertSame('geo', WasteFixes::kindOf('country'));
+        self::assertSame('device', WasteFixes::kindOf('browser'));
+        self::assertSame('ip', WasteFixes::kindOf('ip'));
+        self::assertSame('source', WasteFixes::kindOf('utm_source'));
+        self::assertSame('other', WasteFixes::kindOf('landing_page'));
+    }
+
+    public function testSearchTermsBecomeNegativesOnSearchPlatformsOnly(): void
+    {
+        $drains = [['phrase' => 'free', 'overspend' => 310.0]];
+        $fixes = WasteFixes::forPlatforms('keyword', self::scored(), $drains);
+        self::assertSame(WasteFixes::PLATFORMS, array_keys($fixes));
+
+        $google = $fixes['google'];
+        self::assertSame('Google Ads', $google['name']);
+        self::assertNull($google['note']);
+        self::assertSame(
+            ['Negative keywords, exact match', 'Negative keywords, phrase match (words that drain spend)', 'Keywords to pause or bid down'],
+            array_column($google['lists'], 'title')
+        );
+        // Only the cuts become negatives: a keyword worth bidding down still sells.
+        self::assertSame('[free stuff]', $google['lists'][0]['text']);
+        self::assertSame(300.0, $google['lists'][0]['saves']);
+        self::assertSame('"free"', $google['lists'][1]['text']);
+        self::assertTrue($google['lists'][1]['overlaps']);
+        self::assertSame("free stuff\tPause\ncheap flights\tBid -40%", $google['lists'][2]['text']);
+        self::assertSame(420.5, $google['lists'][2]['saves']);
+        self::assertSame(2, $google['lists'][2]['count']);
+
+        self::assertStringStartsWith('Microsoft Advertising', $fixes['microsoft']['lists'][0]['where']);
+        foreach (['meta', 'tiktok'] as $p) {
+            self::assertSame([], $fixes[$p]['lists']);
+            self::assertStringContainsString('no keyword targeting', (string) $fixes[$p]['note']);
+        }
+    }
+
+    public function testPlacements(): void
+    {
+        $fixes = WasteFixes::forPlatforms('c1', self::scored(), []);
+        self::assertSame('Placement exclusion list', $fixes['google']['lists'][0]['title']);
+        self::assertSame('free stuff', $fixes['google']['lists'][0]['text']);
+        self::assertSame("cheap flights\tBid -40%", $fixes['google']['lists'][1]['text']);
+        self::assertSame('Placements to turn off', $fixes['meta']['lists'][0]['title']);
+        self::assertStringStartsWith('Ads Manager', $fixes['meta']['lists'][0]['where']);
+    }
+
+    public function testTargetingLinesNameWhatTheyTarget(): void
+    {
+        $rows = self::scored();
+        self::assertSame(
+            "Country: free stuff\tExclude\nCountry: cheap flights\tBid -40%",
+            WasteFixes::forPlatforms('country', $rows, [], ['google'])['google']['lists'][0]['text']
+        );
+        self::assertSame(
+            "Device: free stuff\t-100%\nDevice: cheap flights\tBid -40%",
+            WasteFixes::forPlatforms('device_type', $rows, [], ['microsoft'])['microsoft']['lists'][0]['text']
+        );
+    }
+
+    public function testIpExclusionsAreForSearchPlatforms(): void
+    {
+        $fixes = WasteFixes::forPlatforms('ip', self::scored(), []);
+        self::assertSame('IP exclusions', $fixes['google']['lists'][0]['title']);
+        self::assertSame([], $fixes['tiktok']['lists']);
+        self::assertStringContainsString('no IP exclusions', (string) $fixes['tiktok']['note']);
+    }
+
+    public function testSourcesAndAdsArePausedOrCutBack(): void
+    {
+        self::assertSame(
+            "free stuff\tPause\ncheap flights\tCut budget 40%",
+            WasteFixes::forPlatforms('utm_source', self::scored(), [], ['meta'])['meta']['lists'][0]['text']
+        );
+        self::assertSame('Campaigns to pause or cut back', WasteFixes::forPlatforms('utm_campaign', self::scored(), [], ['tiktok'])['tiktok']['lists'][0]['title']);
+        self::assertSame('Rows to cut or bid down', WasteFixes::forPlatforms('landing_page', self::scored(), [], ['google'])['google']['lists'][0]['title']);
+    }
+
+    public function testOnlyTheAskedPlatforms(): void
+    {
+        self::assertSame(['tiktok', 'google'], array_keys(WasteFixes::forPlatforms('keyword', self::scored(), [], ['tiktok', 'google'])));
+    }
+
+    public function testNothingSureEnoughSaysSo(): void
+    {
+        $rows = array_values(array_filter(self::scored(), static fn (array $r): bool => $r['verdict'] !== 'waste'));
+        $fixes = WasteFixes::forPlatforms('c1', $rows, []);
+        self::assertSame([], $fixes['google']['lists']);
+        self::assertSame('Nothing here is 90% sure to be wasting money yet.', $fixes['google']['note']);
+    }
+
+    public function testWasteWithNoNameToPasteSaysSo(): void
+    {
+        $rows = [['name' => '', 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 142.0]];
+        $fixes = WasteFixes::forPlatforms('country', $rows, [], ['google']);
+        self::assertSame([], $fixes['google']['lists']);
+        self::assertStringContainsString('no name to paste', (string) $fixes['google']['note']);
+    }
+
+    public function testANameCannotRunIntoTheNextLine(): void
+    {
+        $rows = [
+            ['name' => "evil\nterm\t[x]", 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
+            ['name' => "\r\n", 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
+            ['name' => '[]', 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
+            ['name' => null, 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => 5.0],
+        ];
+        $exact = WasteFixes::forPlatforms('keyword', $rows, [['phrase' => "a\"b\u{2028}c", 'overspend' => 1.0]], ['google'])['google']['lists'];
+        self::assertSame('[evil term x]', $exact[0]['text']);
+        self::assertSame(1, $exact[0]['count']);
+        self::assertSame('"ab c"', $exact[1]['text']);
+        self::assertSame("evil term [x]\tPause\n[]\tPause", $exact[2]['text']);
+    }
+
+    public function testOneLine(): void
+    {
+        self::assertSame('a b c', WasteFixes::oneLine(" a\t\tb\x00\u{2029}c "));
+        self::assertSame('ok ok', WasteFixes::oneLine("ok\xffok"));
+    }
+}

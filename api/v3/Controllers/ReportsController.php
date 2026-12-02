@@ -20,6 +20,10 @@ use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\Report\LocalTime;
+use Prosper202\Report\Waste\WasteFixes;
+use Prosper202\Report\Waste\WasteModel;
+use Prosper202\Report\Waste\WasteModelException;
+use Prosper202\Report\Waste\WasteScorer;
 use Prosper202\Spend\LedgerCost;
 use Prosper202\Rotator\RuleOrder;
 
@@ -200,6 +204,16 @@ class ReportsController
         'campaign', 'aff_network', 'ppc_account', 'ppc_network', 'landing_page', 'text_ad', 'rotator',
     ];
 
+    /** What a waste report takes besides the window and the filters. */
+    private const array WASTE_PARAMS = ['breakdown', 'target_cpa', 'target_roas', 'payout', 'verdict', 'platform', 'limit'];
+
+    /**
+     * The breakdown rows a waste report judges, the costliest first. Past
+     * this the answer says `truncated` and judges these: the rows left out
+     * spent the least.
+     */
+    public const int WASTE_MAX_ROWS = 5000;
+
     /** What a group report takes besides the window and the filters. */
     private const array GROUPS_PARAMS = ['by', 'sort', 'sort_dir'];
 
@@ -306,6 +320,7 @@ class ReportsController
             'timeseries' => ['interval', 'group_by'],
             'daypart', 'weekpart' => ['sort', 'sort_dir'],
             'groups'     => self::GROUPS_PARAMS,
+            'waste'      => self::WASTE_PARAMS,
             default      => throw new \InvalidArgumentException("No report named $report"),
         };
 
@@ -580,7 +595,6 @@ class ReportsController
             );
         }
 
-        $bd = self::BREAKDOWNS[$breakdownType];
         $limit = self::wholeNumber($params, 'limit', 50, 1, self::BREAKDOWN_MAX_LIMIT, 'page with offset for more');
         $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX, 'the number of rows to skip');
         $sortBy = self::sortField($params, 'total_clicks', self::ALLOWED_SORTS);
@@ -588,6 +602,213 @@ class ReportsController
 
         [$where, $binds, $types] = $this->filtered($params);
         $ledger = $this->ledger($params);
+        $rows = $this->dimensionRows(
+            $breakdownType,
+            $where,
+            $binds,
+            $types,
+            $ledger,
+            "$sortBy $sortDir",
+            // One row past the page says whether rows remain (`truncated`).
+            PageRows::fetchLimit($limit),
+            $offset
+        );
+
+        [$rows, $truncated] = PageRows::cut($rows, $limit);
+
+        return [
+            'data' => $rows,
+            'breakdown' => $breakdownType,
+            'available_breakdowns' => array_keys(self::BREAKDOWNS),
+            'truncated' => $truncated,
+            'limit' => $limit,
+            'offset' => $offset,
+        ] + $this->money($params) + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * GET /reports/waste: the odds that each row of a breakdown is losing
+     * money, the money the sure ones waste, and lists of them to paste into
+     * Google Ads, Meta, TikTok and Microsoft Advertising.
+     *
+     * Rows are judged on this install's own clicks, conversions and revenue
+     * (late sales and repeat sales included: a click's income is all it has
+     * earned so far), by Prosper202\Report\Waste\WasteScorer, against the
+     * account's own totals over the same window and filters. The costliest
+     * WASTE_MAX_ROWS rows are judged; `data` is the first `limit` of them,
+     * waste first, or only the verdicts `verdict` names. The totals and the
+     * lists cover every row judged.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function waste(array $params): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('waste'));
+
+        $breakdownType = $params['breakdown'] ?? '';
+        if ($breakdownType === '') {
+            $breakdownType = 'keyword';
+        }
+        if (!is_string($breakdownType) || !isset(self::BREAKDOWNS[$breakdownType])) {
+            throw new ValidationException(
+                'Invalid breakdown type',
+                ['breakdown' => 'Valid values: ' . implode(', ', array_keys(self::BREAKDOWNS))]
+            );
+        }
+        $limit = self::wholeNumber($params, 'limit', 50, 1, self::BREAKDOWN_MAX_LIMIT, 'the rows to list; the totals and fix lists cover every row judged');
+        $targetCpa = self::positiveAmount($params, 'target_cpa', 'the most a conversion may cost');
+        $targetRoas = self::positiveAmount($params, 'target_roas', 'revenue per unit of cost a row must earn; 1 is break-even');
+        $payout = self::positiveAmount($params, 'payout', 'what one conversion is worth, in place of the recorded revenue');
+        $verdicts = self::listParam($params, 'verdict', WasteScorer::VERDICTS);
+        $platforms = self::listParam($params, 'platform', WasteFixes::PLATFORMS);
+        if ($targetCpa !== null && ($targetRoas !== null || $payout !== null)) {
+            throw new ValidationException('The rows cannot be judged as asked', [
+                'target_cpa' => 'judges rows by cost per conversion alone, so it takes neither target_roas nor payout',
+            ]);
+        }
+
+        [$where, $binds, $types] = $this->filtered($params);
+        $ledger = $this->ledger($params);
+
+        // The account's totals over the same clicks: the prior every row
+        // starts from, and what a conversion is worth on average.
+        $sum = self::summed($ledger);
+        $totalSql = "SELECT
+                " . self::metricsSelect($sum) . "
+            FROM 202_dataengine de
+            {$ledger?->join}
+            WHERE " . implode(' AND ', $where);
+        $stmt = $this->prepare($totalSql);
+        $this->bind($stmt, ($ledger?->types ?? '') . $types, ...[...($ledger?->binds ?? []), ...$binds]);
+        $this->execute($stmt, 'Waste totals query failed');
+        $account = self::typedMetrics($this->fetchAll($stmt, 'Waste totals query failed')[0] ?? []);
+
+        $model = null;
+        $rows = [];
+        $truncated = false;
+        $scored = [];
+        $drains = [];
+        // No spend in the window: nothing can be wasted, and there is no
+        // model to settle, so the answer lists nothing.
+        if ((float) $account['total_cost'] > 0.0) {
+            try {
+                $model = WasteModel::settle(
+                    $targetCpa,
+                    $targetRoas,
+                    $payout,
+                    (float) $account['total_cost'],
+                    (float) $account['total_leads'],
+                    (float) $account['total_income']
+                );
+            } catch (WasteModelException $e) {
+                throw new ValidationException('The rows cannot be judged as asked', [$e->field => $e->reason]);
+            }
+
+            $rows = $this->dimensionRows(
+                $breakdownType,
+                $where,
+                $binds,
+                $types,
+                $ledger,
+                'total_cost DESC',
+                PageRows::fetchLimit(self::WASTE_MAX_ROWS),
+                0
+            );
+            [$rows, $truncated] = PageRows::cut($rows, self::WASTE_MAX_ROWS);
+
+            $scorer = new WasteScorer($model);
+            $scored = $scorer->score($rows);
+            $drains = WasteFixes::kindOf($breakdownType) === 'search' ? $scorer->wordDrains($rows) : [];
+        }
+        $listed = $verdicts === null
+            ? $scored
+            : array_values(array_filter($scored, static fn (array $r): bool => in_array($r['verdict'], $verdicts, true)));
+
+        return [
+            'data' => array_slice($listed, 0, $limit),
+            'breakdown' => $breakdownType,
+            'totals' => WasteScorer::totals($scored),
+            'account' => [
+                'total_cost' => $account['total_cost'],
+                'total_leads' => $account['total_leads'],
+                'total_income' => $account['total_income'],
+            ],
+            'model' => $model?->describe(),
+            'word_drains' => $drains,
+            'fixes' => WasteFixes::forPlatforms($breakdownType, $scored, $drains, $platforms),
+            'listed' => min($limit, count($listed)),
+            'matching' => count($listed),
+            'limit' => $limit,
+            'truncated' => $truncated,
+            'rows_judged' => count($scored),
+        ] + $this->money($params) + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * $name as an amount above 0, to six decimals; absent or '' is null.
+     * Anything else is a 422 naming it: `target_cpa=abc` was never a target
+     * of 0 (CLAUDE.md #4).
+     *
+     * @param array<string, mixed> $params
+     */
+    private static function positiveAmount(array $params, string $name, string $what): ?float
+    {
+        if (!array_key_exists($name, $params) || $params[$name] === '' || $params[$name] === null) {
+            return null;
+        }
+        $text = is_string($params[$name]) ? trim($params[$name]) : (is_int($params[$name]) || is_float($params[$name]) ? (string) $params[$name] : '');
+        if (preg_match('/^[0-9]{1,12}(\.[0-9]{1,6})?$/D', $text) !== 1 || (float) $text <= 0.0) {
+            throw new ValidationException('Invalid ' . $name, [$name => "A number above 0, like 25 or 1.5: $what"]);
+        }
+
+        return (float) $text;
+    }
+
+    /**
+     * $name as a comma-separated list from $allowed; absent or '' is null
+     * (all of them). An unknown entry is a 422 naming the valid ones.
+     *
+     * @param array<string, mixed> $params
+     * @param list<string> $allowed
+     * @return list<string>|null
+     */
+    private static function listParam(array $params, string $name, array $allowed): ?array
+    {
+        if (!array_key_exists($name, $params) || $params[$name] === '' || $params[$name] === null) {
+            return null;
+        }
+        $value = $params[$name];
+        $entries = is_string($value) ? array_map('trim', explode(',', $value)) : [];
+        $entries = array_values(array_unique($entries));
+        if ($entries === [] || array_diff($entries, $allowed) !== []) {
+            throw new ValidationException('Invalid ' . $name, [$name => 'One or more of ' . implode(', ', $allowed) . ', comma separated']);
+        }
+
+        return array_values(array_intersect($allowed, $entries));
+    }
+
+    /**
+     * A breakdown's rows: one per stored value of the dimension, with
+     * metricsSelect()'s figures, typed, and a visitor's text cleaned. The id
+     * breaks ties after $orderBy, so offset paging neither skips nor repeats
+     * a row between pages.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return list<array<string, mixed>>
+     */
+    private function dimensionRows(
+        string $breakdownType,
+        array $where,
+        array $binds,
+        string $types,
+        ?LedgerCost $ledger,
+        string $orderBy,
+        int $fetch,
+        int $offset
+    ): array {
+        $bd = self::BREAKDOWNS[$breakdownType];
         $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -606,8 +827,6 @@ class ReportsController
             $group .= ", $expr";
         }
 
-        // The id breaks sort ties (many rows share 0 clicks), so offset
-        // paging neither skips nor repeats a row between pages.
         $sql = "SELECT
                 $idSql as id,
                 $nameSql as name,$extraSelect
@@ -617,11 +836,10 @@ class ReportsController
             $join
             $whereClause
             GROUP BY $group
-            ORDER BY $sortBy $sortDir, $idSql ASC
+            ORDER BY $orderBy, $idSql ASC
             LIMIT ? OFFSET ?";
 
-        // One row past the page says whether rows remain (`truncated`).
-        $binds[] = PageRows::fetchLimit($limit);
+        $binds[] = $fetch;
         $types .= 'i';
         $binds[] = $offset;
         $types .= 'i';
@@ -647,16 +865,7 @@ class ReportsController
         }
         $stmt->close();
 
-        [$rows, $truncated] = PageRows::cut($rows, $limit);
-
-        return [
-            'data' => $rows,
-            'breakdown' => $breakdownType,
-            'available_breakdowns' => array_keys(self::BREAKDOWNS),
-            'truncated' => $truncated,
-            'limit' => $limit,
-            'offset' => $offset,
-        ] + $this->money($params) + $this->ledgerMeta($ledger);
+        return $rows;
     }
 
     /**

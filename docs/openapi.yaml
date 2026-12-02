@@ -4854,6 +4854,291 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/waste:
+    get:
+      tags: [Reports]
+      summary: Wasted spend, with the odds per row and lists to paste into ad platforms
+      description: >-
+        The odds that each row of a breakdown is losing money, the money the
+        sure ones waste, and lists of them to paste into Google Ads, Meta,
+        TikTok and Microsoft Advertising. Rows are judged on this install's
+        own clicks, conversions and revenue, late and repeat sales included,
+        against the account's own totals over the same window and filters
+        (a Gamma-Poisson model whose prior is one conversion at the
+        account's cost per conversion).
+
+
+        By default a row pays its way when its revenue covers its cost
+        times `target_roas` (1, break-even). `payout` values every
+        conversion at that amount instead of the recorded revenue.
+        `target_cpa` judges by cost per conversion alone and takes neither.
+        With no recorded revenue and neither `payout` nor `target_cpa`, the
+        answer is a 422 naming `target_cpa`.
+
+
+        Each row carries `sure_over_target` (the chance, in whole percent up
+        to 99, that its true cost per conversion is above the target), an
+        `action` (`cut` when it has no conversions or earns under 30% of its
+        target, else `bid_down` by `bid_adjust`), `sure` (the odds the
+        action rests on: a bid-down is judged against the target plus 25%),
+        a `verdict` (`waste` at 90% sure and overspent, `watch` at 70%,
+        `winner`, `ok`), its `overspend` and `spend_to_be_sure`.
+        `totals.wasted` adds the overspend of the waste rows only.
+
+
+        The costliest 5000 rows are judged (`truncated` says more exist);
+        `data` lists the first `limit`, waste first. Requires
+        access_to_campaign_data. Servers that serve it say
+        `features.report_waste` in /capabilities (1.9.81 and later).
+      operationId: reportWaste
+      parameters:
+        - name: breakdown
+          in: query
+          description: >-
+            Dimension to judge, as /reports/breakdown takes it. keyword and
+            utm_term give negative keywords; c1-c4 and referer placements;
+            country, region, city and the device dimensions targeting
+            changes; ip IP exclusions; the rest rows to pause or cut back.
+          schema:
+            type: string
+            default: keyword
+        - name: target_roas
+          in: query
+          description: Revenue per unit of cost a row must earn; 1 is break-even.
+          schema:
+            type: number
+            exclusiveMinimum: 0
+            default: 1
+        - name: payout
+          in: query
+          description: What one conversion is worth, in place of the recorded revenue.
+          schema:
+            type: number
+            exclusiveMinimum: 0
+        - name: target_cpa
+          in: query
+          description: The most a conversion may cost. Takes neither target_roas nor payout.
+          schema:
+            type: number
+            exclusiveMinimum: 0
+        - name: verdict
+          in: query
+          description: List only these verdicts, comma separated (waste, watch, winner, ok). The totals and lists still cover every row.
+          schema:
+            type: string
+        - name: platform
+          in: query
+          description: Fix lists for only these platforms, comma separated (google, meta, tiktok, microsoft).
+          schema:
+            type: string
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: The rows judged, the wasted total and the fix lists
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, breakdown, totals, account, model, word_drains, fixes, truncated, rows_judged]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                              nullable: true
+                            verdict:
+                              type: string
+                              enum: [waste, watch, winner, ok]
+                            sure:
+                              type: integer
+                              description: Whole percent, 0 to 99, that the action is right.
+                            sure_over_target:
+                              type: integer
+                              description: Whole percent, 0 to 99, that the row's cost per conversion is above the target.
+                            action:
+                              type: string
+                              enum: [cut, bid_down]
+                            bid_adjust:
+                              type: integer
+                              description: -100 for a cut, else -10 to -90 in fives.
+                            overspend:
+                              type: number
+                              description: What it spent beyond what its sales allow at the target.
+                            est_cpa:
+                              type: number
+                            target_cpa:
+                              type: number
+                              description: The most a conversion of this row may cost.
+                            spend_to_be_sure:
+                              type: number
+                              description: What it would have to spend with its conversions so far for the model to be 90% sure.
+                        - $ref: "#/components/schemas/ReportMetrics"
+                  breakdown:
+                    type: string
+                  totals:
+                    type: object
+                    properties:
+                      wasted:
+                        type: number
+                        description: The overspend of the rows 90% sure or more to be wasting money.
+                      wasted_rows:
+                        type: integer
+                      cut:
+                        type: number
+                      bid_down:
+                        type: number
+                      watch:
+                        type: number
+                        description: The overspend of rows 70-89% sure, not in `wasted`.
+                      watch_rows:
+                        type: integer
+                      spend:
+                        type: number
+                      rows:
+                        type: integer
+                  account:
+                    type: object
+                    properties:
+                      total_cost:
+                        type: number
+                      total_leads:
+                        type: number
+                      total_income:
+                        type: number
+                  model:
+                    type: object
+                    nullable: true
+                    description: Null when the window has no spend.
+                    properties:
+                      mode:
+                        type: string
+                        enum: [roas, cpa]
+                      target_cpa:
+                        type: number
+                        nullable: true
+                      target_roas:
+                        type: number
+                        nullable: true
+                      payout:
+                        type: number
+                        nullable: true
+                      value_per_conversion:
+                        type: number
+                        nullable: true
+                      prior_cpa:
+                        type: number
+                      prior_conversions:
+                        type: number
+                      waste_sureness:
+                        type: number
+                      watch_sureness:
+                        type: number
+                      bid_margin:
+                        type: number
+                  word_drains:
+                    type: array
+                    description: >-
+                      Search breakdowns only: words and pairs in three or more
+                      rows that together earn under a quarter of their cost
+                      and are 90% sure to lose money. Their overspend overlaps
+                      the rows' own.
+                    items:
+                      type: object
+                      properties:
+                        phrase:
+                          type: string
+                        rows:
+                          type: integer
+                        total_cost:
+                          type: number
+                        total_leads:
+                          type: number
+                        total_income:
+                          type: number
+                        overspend:
+                          type: number
+                        sure:
+                          type: integer
+                        examples:
+                          type: array
+                          items:
+                            type: string
+                  fixes:
+                    type: object
+                    description: Keyed by platform (google, meta, tiktok, microsoft).
+                    additionalProperties:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        note:
+                          type: string
+                          nullable: true
+                          description: Why the platform has no lists, when it has none.
+                        lists:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              title:
+                                type: string
+                              where:
+                                type: string
+                              text:
+                                type: string
+                                description: One row a line, ready to paste.
+                              count:
+                                type: integer
+                              saves:
+                                type: number
+                              overlaps:
+                                type: boolean
+                                description: True when other lists cover the same rows, so its saving is not added to theirs.
+                  listed:
+                    type: integer
+                  matching:
+                    type: integer
+                  limit:
+                    type: integer
+                  truncated:
+                    type: boolean
+                  rows_judged:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/breakdown:
     get:
       tags: [Reports]

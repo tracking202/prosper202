@@ -1,0 +1,310 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Report\Waste;
+
+/**
+ * The waste rows of a breakdown as lists to paste into each ad platform:
+ * Google Ads, Meta, TikTok and Microsoft Advertising. What a list is depends
+ * on what the breakdown's rows are (kindOf()): search terms become negative
+ * keywords, placements an exclusion list, locations and devices targeting
+ * changes, IPs an IP exclusion list, and the rest rows to pause or bid down.
+ * Only rows the model is 90% sure are wasting money are listed (waste).
+ *
+ * A row's name is the visitor's or the platform's text: every line is one
+ * line, with no tab or control character in it, so a pasted list cannot run
+ * one row into the next.
+ */
+final class WasteFixes
+{
+    public const array PLATFORMS = ['google', 'meta', 'tiktok', 'microsoft'];
+
+    public const array PLATFORM_NAMES = [
+        'google' => 'Google Ads',
+        'meta' => 'Meta Ads',
+        'tiktok' => 'TikTok Ads',
+        'microsoft' => 'Microsoft Advertising',
+    ];
+
+    /** Breakdown dimension => what its rows are; a dimension not listed is `other`. */
+    private const array KINDS = [
+        'keyword' => 'search', 'utm_term' => 'search',
+        'c1' => 'placement', 'c2' => 'placement', 'c3' => 'placement', 'c4' => 'placement',
+        'referer' => 'placement', 'referer_url' => 'placement',
+        'country' => 'geo', 'region' => 'geo', 'city' => 'geo',
+        'device_type' => 'device', 'device' => 'device', 'platform' => 'device', 'browser' => 'device',
+        'text_ad' => 'ad', 'utm_content' => 'ad',
+        'utm_campaign' => 'ad_campaign',
+        'ip' => 'ip',
+        'ppc_account' => 'source', 'ppc_network' => 'source', 'utm_source' => 'source', 'utm_medium' => 'source',
+        'publisher' => 'source', 'publisher_link' => 'source',
+    ];
+
+    private const array TARGETING_LABELS = [
+        'country' => 'Country', 'region' => 'Region', 'city' => 'City',
+        'device_type' => 'Device', 'device' => 'Device model', 'platform' => 'Operating system', 'browser' => 'Browser',
+    ];
+
+    private function __construct()
+    {
+    }
+
+    public static function kindOf(string $dimension): string
+    {
+        return self::KINDS[$dimension] ?? 'other';
+    }
+
+    /**
+     * Each platform's lists, in PLATFORMS order (or only $only's): a list is
+     * a title, where to paste it, its text (one row a line), how many rows,
+     * and the overspend they account for. `overlaps` marks a list whose
+     * rows other lists also cover (phrase negatives), so its saving is not
+     * added to theirs. A platform that takes nothing from this breakdown
+     * has no lists and a note saying why.
+     *
+     * @param list<array<string, mixed>> $scored WasteScorer::score()'s rows
+     * @param list<array<string, mixed>> $drains WasteScorer::wordDrains()'s phrases
+     * @param list<string>|null $only
+     * @return array<string, array{name: string, lists: list<array<string, mixed>>, note: ?string}>
+     */
+    public static function forPlatforms(string $dimension, array $scored, array $drains, ?array $only = null): array
+    {
+        $waste = array_values(array_filter($scored, static fn (array $r): bool => $r['verdict'] === WasteScorer::VERDICT_WASTE));
+        $cuts = array_values(array_filter($waste, static fn (array $r): bool => $r['action'] === WasteScorer::ACTION_CUT));
+        $out = [];
+        foreach ($only ?? self::PLATFORMS as $platform) {
+            [$lists, $note] = self::listsFor($platform, $dimension, $waste, $cuts, $drains);
+            $out[$platform] = ['name' => self::PLATFORM_NAMES[$platform], 'lists' => $lists, 'note' => $note];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $waste
+     * @param list<array<string, mixed>> $cuts
+     * @param list<array<string, mixed>> $drains
+     * @return array{0: list<array<string, mixed>>, 1: ?string}
+     */
+    private static function listsFor(string $platform, string $dimension, array $waste, array $cuts, array $drains): array
+    {
+        $searchPlatform = $platform === 'google' || $platform === 'microsoft';
+        $google = $platform === 'google';
+        $lists = [];
+        $note = null;
+
+        switch (self::kindOf($dimension)) {
+            case 'search':
+                if (!$searchPlatform) {
+                    return [[], self::PLATFORM_NAMES[$platform] . ' has no keyword targeting to paste these into: they are for Google Ads and Microsoft Advertising.'];
+                }
+                $exact = self::lines($cuts, static function (string $n): string {
+                    $term = trim(str_replace(['[', ']', '"'], '', $n));
+
+                    return $term === '' ? '' : '[' . $term . ']';
+                });
+                $lists[] = self::listOf(
+                    'Negative keywords, exact match',
+                    $google
+                        ? 'Google Ads: Keywords › Negative keywords › + › Add to a negative keyword list, then paste'
+                        : 'Microsoft Advertising: Keywords › Negative keywords › Add, then paste',
+                    $exact
+                );
+                if ($drains !== []) {
+                    $phrases = [];
+                    foreach ($drains as $d) {
+                        $p = self::oneLine(str_replace('"', '', (string) $d['phrase']));
+                        if ($p !== '') {
+                            $phrases[] = ['"' . $p . '"', (float) $d['overspend']];
+                        }
+                    }
+                    $lists[] = [
+                        'title' => 'Negative keywords, phrase match (words that drain spend)',
+                        'where' => 'Add to the same negative keyword list. Each blocks every search containing it.',
+                        'text' => implode("\n", array_column($phrases, 0)),
+                        'count' => count($phrases),
+                        'saves' => round(array_sum(array_column($phrases, 1)), 2),
+                        'overlaps' => true,
+                    ];
+                }
+                $lists[] = self::listOf(
+                    'Keywords to pause or bid down',
+                    $google
+                        ? 'Google Ads: Keywords view. If this column holds your keywords (not search terms), pause the cuts and lower the bids on the rest.'
+                        : 'Microsoft Advertising: Keywords view. If this column holds your keywords (not search terms), pause the cuts and lower the bids on the rest.',
+                    self::lines($waste, null, static fn (array $r): string => self::actionText($r, 'Pause'))
+                );
+                break;
+
+            case 'placement':
+                if ($searchPlatform) {
+                    $lists[] = self::listOf(
+                        'Placement exclusion list',
+                        $google
+                            ? 'Google Ads: Tools › Shared library › Exclusion lists › + › Placements, then paste'
+                            : 'Microsoft Advertising: Tools › Exclusion lists, then paste',
+                        self::lines($cuts)
+                    );
+                } else {
+                    $lists[] = self::listOf(
+                        'Placements to turn off',
+                        $platform === 'meta'
+                            ? 'Ads Manager: Ad set › Placements › Manual placements, then untick these'
+                            : 'TikTok Ads Manager: Ad group › Placements › Select placement, then untick these',
+                        self::lines($cuts)
+                    );
+                }
+                $bids = array_values(array_filter($waste, static fn (array $r): bool => $r['action'] === WasteScorer::ACTION_BID_DOWN));
+                if ($bids !== []) {
+                    $lists[] = self::listOf(
+                        'Placements to bid down',
+                        $searchPlatform ? 'Placements view: set the bid adjustment shown' : 'Move these to an ad set or ad group of their own with a lower bid or budget',
+                        self::lines($bids, null, static fn (array $r): string => self::actionText($r, 'Exclude'))
+                    );
+                }
+                break;
+
+            case 'geo':
+            case 'device':
+                $label = self::TARGETING_LABELS[$dimension] ?? 'Target';
+                $exclude = $dimension === 'device_type' ? '-100%' : 'Exclude';
+                $lists[] = self::listOf(
+                    'Targeting and bid adjustments',
+                    match (true) {
+                        $google => 'Google Ads: set them in Locations, Devices and Ad schedule. -100% means exclude.',
+                        $platform === 'microsoft' => 'Microsoft Advertising: set them in Locations and Devices. -100% means exclude.',
+                        $platform === 'meta' => 'Ads Manager: edit the targeting in each ad set. Meta takes no bid adjustment: exclude the cuts and move the rest to a lower budget.',
+                        default => 'TikTok Ads Manager: edit the targeting in each ad group. TikTok takes no bid adjustment: exclude the cuts and move the rest to a lower budget.',
+                    },
+                    self::lines(
+                        $waste,
+                        static fn (string $n): string => $label . ': ' . $n,
+                        static fn (array $r): string => self::actionText($r, $exclude)
+                    )
+                );
+                break;
+
+            case 'ip':
+                if (!$searchPlatform) {
+                    return [[], self::PLATFORM_NAMES[$platform] . ' takes no IP exclusions: these are for Google Ads and Microsoft Advertising.'];
+                }
+                $lists[] = self::listOf(
+                    'IP exclusions',
+                    $google
+                        ? 'Google Ads: Campaign › Settings › Additional settings › IP exclusions, then paste (500 a campaign at most)'
+                        : 'Microsoft Advertising: Campaign › Settings › Advanced settings › IP exclusions, then paste',
+                    self::lines($cuts)
+                );
+                break;
+
+            case 'ad':
+            case 'ad_campaign':
+                $isCampaign = self::kindOf($dimension) === 'ad_campaign';
+                $lists[] = self::listOf(
+                    $isCampaign ? 'Campaigns to pause or cut back' : 'Ads to pause or cut back',
+                    match ($platform) {
+                        'meta' => $isCampaign ? 'Ads Manager: Campaigns tab' : 'Ads Manager: Ads tab',
+                        'tiktok' => $isCampaign ? 'TikTok Ads Manager: Campaign tab' : 'TikTok Ads Manager: Ad tab',
+                        'microsoft' => $isCampaign ? 'Microsoft Advertising: Campaigns view' : 'Microsoft Advertising: Ads view',
+                        default => $isCampaign ? 'Google Ads: Campaigns view' : 'Google Ads: Ads view',
+                    },
+                    self::lines($waste, null, static fn (array $r): string => self::budgetText($r))
+                );
+                break;
+
+            case 'source':
+                $lists[] = self::listOf(
+                    'Sources to pause or cut back',
+                    'These are traffic sources, not one platform\'s settings: pause the cuts and lower the budget of the rest where you buy them.',
+                    self::lines($waste, null, static fn (array $r): string => self::budgetText($r))
+                );
+                break;
+
+            default:
+                $lists[] = self::listOf(
+                    'Rows to cut or bid down',
+                    'Where the traffic to these is bought: pause the cuts and lower the bids or budget of the rest.',
+                    self::lines($waste, null, static fn (array $r): string => self::budgetText($r))
+                );
+        }
+
+        $lists = array_values(array_filter($lists, static fn (array $l): bool => $l['count'] > 0));
+        if ($lists === [] && $note === null) {
+            $note = $waste === []
+                ? 'Nothing here is 90% sure to be wasting money yet.'
+                : 'The rows wasting money have no name to paste: their clicks recorded none for this breakdown.';
+        }
+
+        return [$lists, $note];
+    }
+
+    /**
+     * @param list<array{0: string, 1: float}> $lines
+     * @return array<string, mixed>
+     */
+    private static function listOf(string $title, string $where, array $lines): array
+    {
+        return [
+            'title' => $title,
+            'where' => $where,
+            'text' => implode("\n", array_column($lines, 0)),
+            'count' => count($lines),
+            'saves' => round(array_sum(array_column($lines, 1)), 2),
+            'overlaps' => false,
+        ];
+    }
+
+    /**
+     * One pasted line per row with a usable name, with the overspend it
+     * accounts for.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param (callable(string): string)|null $name the line's text from the row's name
+     * @param (callable(array<string, mixed>): string)|null $action a tab and this after the name
+     * @return list<array{0: string, 1: float}>
+     */
+    private static function lines(array $rows, ?callable $name = null, ?callable $action = null): array
+    {
+        $out = [];
+        foreach ($rows as $row) {
+            $text = self::oneLine(is_scalar($row['name'] ?? null) ? (string) $row['name'] : '');
+            if ($text === '') {
+                continue;
+            }
+            $line = $name === null ? $text : self::oneLine($name($text));
+            if ($line === '') {
+                continue;
+            }
+            if ($action !== null) {
+                $line .= "\t" . $action($row);
+            }
+            $out[] = [$line, (float) $row['overspend']];
+        }
+
+        return $out;
+    }
+
+    /** A row's bid change for a list that also cuts: $cut for a cut, else the adjustment. */
+    private static function actionText(array $row, string $cut): string
+    {
+        return $row['action'] === WasteScorer::ACTION_CUT ? $cut : 'Bid ' . (int) $row['bid_adjust'] . '%';
+    }
+
+    private static function budgetText(array $row): string
+    {
+        return $row['action'] === WasteScorer::ACTION_CUT ? 'Pause' : 'Cut budget ' . abs((int) $row['bid_adjust']) . '%';
+    }
+
+    /** Text as one pasted line: no tab, newline or other control character, spaces collapsed. */
+    public static function oneLine(string $text): string
+    {
+        $clean = preg_replace('/[\p{Cc}\p{Zl}\p{Zp}]+/u', ' ', $text);
+        if ($clean === null) {
+            // Not valid UTF-8: keep the printable ASCII.
+            $clean = (string) preg_replace('/[^\x20-\x7E]+/', ' ', $text);
+        }
+
+        return trim((string) preg_replace('/ {2,}/', ' ', $clean));
+    }
+}

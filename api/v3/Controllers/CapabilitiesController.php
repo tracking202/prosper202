@@ -205,6 +205,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/waste: each breakdown row's odds of losing
+                    // money, the wasted total, and lists to paste into each
+                    // ad platform. `report losers` reads its odds (`sure`)
+                    // from it where the server has it.
+                    'report_waste' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the
