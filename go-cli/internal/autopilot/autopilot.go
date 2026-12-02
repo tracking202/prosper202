@@ -1058,19 +1058,20 @@ func Suggest(in Input, C Config) (Output, error) {
 			continue
 		}
 		if used+(b0-b1) > pool+1e-6 {
-			// The pool is spent: the difference comes out of the largest
-			// raise that can spare it, rather than cutting a source by less
-			// than a step to fund one.
+			// The pool is spent: a whole step comes out of the largest raise
+			// that can spare one, rather than cutting a source by less than
+			// a step to fund it; what the step holds over stays idle.
 			from := -1
 			for r := range in.Sources {
-				if r != si && final[r]-before[r] >= b0-b1 && final[r]-(b0-b1) >= minLive && (from < 0 || final[r]-before[r] > final[from]-before[from]) {
+				if r != si && final[r]-before[r] >= step-1e-9 && final[r]-step >= minLive && (from < 0 || final[r]-before[r] > final[from]-before[from]) {
 					from = r
 				}
 			}
 			if b1 > b0 || from < 0 {
 				continue
 			}
-			final[from] -= b0 - b1
+			final[from] -= step
+			used -= step - (b0 - b1)
 			final[si] = b0
 			continue
 		}
@@ -1157,7 +1158,8 @@ func Suggest(in Input, C Config) (Output, error) {
 				if r < 0 {
 					break
 				}
-				take := math.Min(need-got, final[r]-give[r]-lbOf(r))
+				// Whole steps only, so the raise still ends on its grid.
+				take := math.Min(math.Ceil((need-got)/step-1e-9)*step, final[r]-give[r]-lbOf(r))
 				if lbOf(r) < minLive {
 					// Under the minimum only last week's own budget is a
 					// budget: give all of the raise back, the excess idle.

@@ -727,6 +727,13 @@ func ownLossUnpaired(t *testing.T, label string, in Input) {
 		if (m.Kind == "raise" || m.Kind == "cut" || m.Kind == "restart") && m.To > 0 && m.To < 100 && m.To != m.From {
 			t.Errorf("%s: %s %s %v→%v is a new budget under $100: %s", label, m.Kind, m.SourceName, m.From, m.To, m.Reason)
 		}
+		if (m.Kind == "raise" || m.Kind == "cut" || m.Kind == "restart") && m.To > 0 && m.To != 100 {
+			// The grid runs from last week, or from the minimum for a
+			// source that ran under it.
+			if k := (m.To - math.Max(m.From, 100)) / in.Step; math.Abs(k-math.Round(k)) > 1e-6 {
+				t.Errorf("%s: %s %s %v→%v is off the $%v step grid: %s", label, m.Kind, m.SourceName, m.From, m.To, in.Step, m.Reason)
+			}
+		}
 	}
 	if out.Pool < spend(in)-1e-6 {
 		return
