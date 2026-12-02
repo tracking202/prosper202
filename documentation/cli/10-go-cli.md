@@ -129,7 +129,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 campaign delete <id>` | Delete a campaign |
 | `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
 | `p202 campaign check-urls` | Find dead offer URLs without sending clicks: once per unique host, a DNS lookup, a TCP connect and, for https, a verified TLS handshake, with no HTTP bytes sent. One row per URL slot with `status` (`ok`, `invalid_url`, `dns_failed`, `connect_failed`, `timeout`, `tls_failed`) and `detail`. `--url-contains`, `--slot`, `--ids` and `--aff-network-id` narrow it; `--timeout` is per host (default 5s). `--http` also sends a HEAD (a GET on 405) and reports `http_status`/`location`, after a click warning and a confirmation (`--force` skips it). Exits 5 when any status is not `ok` |
-| `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click); stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
+| `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click), and a P&L verdict: PROFITABLE only when revenue exceeds a recorded cost, BREAK-EVEN, LOSING, NO COST RECORDED when no cost is recorded for the clicks, NO DATA when the window holds nothing; stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
 | `p202 aff-network list` | List affiliate networks (alias: `category`) |
 | `p202 ppc-network list` | List PPC/traffic networks (alias: `traffic-network`) |
 | `p202 ppc-network add-chatgpt-ads` | Setup > Traffic Sources' Add ChatGPT Ads: the source, an account and the `campaign_id`/`ad_id` variables; run again, it adds only what is missing. `tracker get-url` then answers `chatgpt_ads` (destination URL and tracking template) for a tracker on it |
@@ -176,6 +176,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 report losers` / `report winners` | Breakdown rows to cut (`CUT`: spend with no conversion, or a CPC above break-even) or to scale (`SCALE`: profitable and converting), checked against the attribution report: every row is classified, read 500 a request up to the 5000 with the most clicks. `total_clicks`, `total_leads`, `total_cost`, `total_net` and `avg_cpc` are the breakdown's, as `report breakdown` shows them (only the table rounds); `--payout` adds `payout` and `payout_net` (sales × payout − `total_cost`, what the rows are classified and sorted on) and leaves `total_net` the breakdown's. `--json` always has `truncated`, `true` when the answer covers only those 5000 (a table's note says so) |
 | `p202 report crosstab` | One `--metric` across two dimensions (`--rows`, `--cols`): the `--limit-rows` (default 20) row values with the highest `--metric`, ranked by the server over every row, each with every column value up to 5000. Each cell is the breakdown's figure for that row and column, as the server sent it; `truncated: true` (and a note) when rows or columns were left out |
 | `p202 report timeseries` | Performance over time (`--interval hour\|day\|week\|month`), oldest bucket first, at most 2000 buckets. A series the server cut has `truncated: true` and `limit` in `--json`, and stderr warns with the last bucket returned and a hint to narrow `--time-from`/`--time-to` or use a coarser `--interval`; 2000 buckets from a server that predates the flag get the same warning as "may be missing". `--group-by campaign\|aff_network\|ppc_network\|ppc_account\|landing_page\|country` answers a series per value, each row carrying `group_id` and `group_name` (null for clicks with none, so a period's rows add up to it ungrouped); each group's row counts against the 2000, and a cut leaves out its last period whole |
+| `p202 autopilot suggest` | Next week's moves per traffic source account, for any ad network, from the reports, the spend ledger and the conversion ledger; it changes nothing and calls no AI (see [Autopilot](#autopilot-suggest-next-weeks-moves)) |
 | `p202 report breakeven\|losers\|winners` | Each breakdown row priced against a break-even CPC: `--max-cpc`, or a payout × the row's conversions per click, the payout being `--payout` (losers and winners) or that of the campaign `--aff-campaign-id` names, read from `GET /reports/payout` where the server lists `features.report_payout` (1.9.81 and later), so a Campaign optimizer, which has campaign data but not Setup, runs these and `campaign optimize`; an older server answers it only from the Setup record (`GET /campaigns/{id}`), and the refusal's hint names the upgrade and `--payout`. A campaign payout that cannot be read (a 5xx, a refused key or role, no such campaign, an unreachable server, an answer without `aff_campaign_payout`) fails the command with its category, exit code and hint before any row is read; it never reads as 0. Rows JSON cannot carry (a figure too large to compute with) fail the command, exit 4, with nothing printed |
 | `p202 attribution model list` | List attribution models |
 | `p202 attribution export create` | Queue a multi-touch export: every group of a breakdown as CSV, now or at `--run-at`, optionally POSTed to an https `--webhook-url` (signed; public addresses only, pinned, no redirects). `export list`, `get`, `download <id> --output file`, `retry`, `delete` |
@@ -388,6 +389,72 @@ Key behaviors, each detailed in the guide:
   `--anomaly-cycles`).
 - **`--events` / `--event-tag`** fold in stored
   [forecast events](../api/18-forecast-events.md) (day interval only).
+
+## Autopilot (Suggest Next Week's Moves)
+
+`p202 autopilot suggest` (MCP tool `autopilot_suggest`) reads the last
+`--weeks` whole weeks (4 by default, 2 to 12, ending yesterday in the
+account's timezone or on `--end`) for each traffic source account with clicks,
+the ones with the most cost first (`--max-sources`, 10 by default, up to 15;
+`--ppc-network-id` narrows them to one traffic source, `--aff-campaign-id` to
+one campaign's clicks). It is the Beat the AI autopilot's model
+(`autopilot-1.0`) on your data, for you or your own Claude to review: it reads
+only, never calls an AI, and the same data, window and `--seed` give the same
+answer.
+
+```bash
+p202 autopilot suggest
+p202 autopilot suggest --ppc-network-id 3 --weeks 6
+p202 autopilot suggest --dims country,device_type,keyword --weekly-budget 2500 --json
+```
+
+Each move in `data` has a `kind`, its amount (`from`, `to`), `chance_of_gain`,
+`expected_weekly_gain`, the `roi` the model expects, and `evidence` (clicks,
+sales, cost, revenue, bot share), with `where` it is made:
+
+- **raise, cut, keep, pause, restart**: a weekly budget. `from` is last
+  week's spend, since Prosper202 does not see the ad platform's budgets. The
+  budgets share `--weekly-budget` (by default, last week's spend on the sources
+  it plans; a skipped source keeps its own) in
+  `--step` amounts (25 by default, at most 100, the minimum budget), and add
+  up to `weekly_planned`, never more than the pool. A source the model would
+  move less than one step from a live week of $100 or more is kept there.
+- **block, bid_up**: a segment of one of the `--dims` (country, device_type,
+  browser, hour and weekday by default; at most 6). Prosper202 does not see
+  the platform's targeting or bids, so these assume nothing is excluded or bid
+  up now. The rows past the first 15 of a dimension are summed as one row that
+  is never moved.
+- **pick_page, split_test**: the source's two landing pages with the most
+  clicks. Other pages are not compared and keep their traffic: a pick's
+  `from` and `to` are the winner's share of all the source's page clicks. On pages that run Maxx's snippet the test is a Maxx experiment
+  (`p202 maxx experiment`), and Maxx picks the page for each visitor. Without
+  Maxx, a pick is a rotator's weights when a Prosper202 rotator splits the
+  pages (`p202 rotator set-rules`, or staged with `p202 --staged`), otherwise
+  the ads' landing pages. `learned.share_of_sales_landed_by_day` says how long
+  a Maxx experiment's `--attribution-window-hours` must be to count most late
+  sales: entry a is the share of a day's clicks' sales in by the end of the
+  a-th calendar day after it, in the account's timezone, up to day 30, when
+  every sale is taken as in.
+
+The guardrails: at most 2x a source's weekly budget (a source that spent under
+$50 can still be raised to $100, the least a source runs on), a paused source
+restarts at $300 a week at most, no budget under $100, and at most 2 exclusions
+and 2 bid-ups per source a week. A source the plan pauses gets no segment or
+page move. `skipped` lists the accounts with no recorded cost or no sale value
+to plan with, each with why, and `not_modelled` the spend the plan leaves out,
+each with `why`: clicks that name no traffic source account, an account with
+cost and no clicks, and the accounts past `--max-sources`. A segment row past
+the bot clicks read (the 30 with the most) is given its source's bot share,
+held to the fewest bot clicks read, and `notes` says so. `learned` is the model: how late sales come (learned from the
+conversion ledger's payable sales of the window's clicks, by the account's
+calendar days, every traffic source together, since a conversion does not
+name its account; the latest days are read as of now, so a sale still to come
+for yesterday's clicks is counted as expected; a key without the conversions
+scope gets the generic curve, and `notes` says so), how a source's price per click
+rises with its spend, and the value of a sale (each account's revenue per sale,
+shrunk toward the account's; `--payout` sets it). Reversed sales are counted as
+the reports count them. Budget staging is not part of it: budgets live on the
+ad platform.
 
 ## Bulk Operations
 
@@ -655,6 +722,7 @@ p202 maxx experiment create --site-key p202_abcdefgh1234 --name "Banner position
 p202 maxx experiment get exp_abcdefgh1234       # shows its version
 p202 maxx experiment publish exp_abcdefgh1234 --expected-version 3
 p202 maxx experiment stats exp_abcdefgh1234 --days 14
+p202 maxx experiment sources exp_abcdefgh1234 --days 14   # by traffic source account
 p202 maxx experiment pause exp_abcdefgh1234
 ```
 

@@ -313,7 +313,7 @@ func reviewPlanID(raw string) (string, error) {
 
 var reviewPlanSuggestCmd = &cobra.Command{
 	Use:   "suggest",
-	Short: "Suggest a plan (--from-data reads gaps from the last 30 days)",
+	Short: "Suggest a plan",
 	Long: "Answers the checks a plan for your answers holds, how often each runs and why, where this\n" +
 		"install does each, and data.draft: the body `create` saves. --save saves the draft at once.",
 	Args: cobra.NoArgs,
@@ -395,7 +395,7 @@ var reviewPlanSuggestCmd = &cobra.Command{
 
 var reviewPlanListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List review plans",
+	Short: "List plans",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -412,7 +412,7 @@ var reviewPlanListCmd = &cobra.Command{
 
 var reviewPlanGetCmd = &cobra.Command{
 	Use:   "get <id>",
-	Short: "Get a review plan and its checks",
+	Short: "Get a review plan",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		id, err := reviewPlanID(args[0])
@@ -433,7 +433,7 @@ var reviewPlanGetCmd = &cobra.Command{
 
 var reviewPlanCreateCmd = &cobra.Command{
 	Use:   "create",
-	Short: "Save a review plan",
+	Short: "Save a plan",
 	Long: "Build the plan from the quick flags, or pass it as JSON with --plan/--file (- for stdin);\n" +
 		"quick flags given with the JSON replace their part of it. Each --check is <check>:<cadence>.",
 	Args: cobra.NoArgs,
@@ -480,7 +480,7 @@ var reviewPlanCreateCmd = &cobra.Command{
 
 var reviewPlanUpdateCmd = &cobra.Command{
 	Use:   "update <id>",
-	Short: "Change a review plan",
+	Short: "Change a plan",
 	Long: "The quick flags read the plan and change only their part: --check adds a check or changes\n" +
 		"its cadence, --remove-check drops one (with its runs). --plan/--file replace the plan whole:\n" +
 		"a check sent with its id keeps its runs and schedule, one left out is deleted.",
@@ -537,7 +537,7 @@ var reviewPlanUpdateCmd = &cobra.Command{
 
 var reviewPlanDeleteCmd = &cobra.Command{
 	Use:   "delete [id]",
-	Short: "Delete a review plan and its runs",
+	Short: "Delete a review plan",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runBulkOrSingleDelete(cmd, cmd.Flags().Args(), deleteSpec{
@@ -550,7 +550,7 @@ var reviewPlanDeleteCmd = &cobra.Command{
 
 var reviewPlanRunCmd = &cobra.Command{
 	Use:   "run <id>",
-	Short: "Run a plan's checks now",
+	Short: "Run a plan now",
 	Long: "Runs the checks on the account's own data now, records each run beside the scheduled ones\n" +
 		"and answers them: the window read, the status (flagged, clear, failed or due) and the rows\n" +
 		"flagged to cut or scale. The schedule is left as it was.",
@@ -584,7 +584,7 @@ var reviewPlanRunCmd = &cobra.Command{
 
 var reviewPlanRunsCmd = &cobra.Command{
 	Use:   "runs <id>",
-	Short: "A plan's past runs and the rows they flagged",
+	Short: "Past runs",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		id, err := reviewPlanID(args[0])
@@ -620,14 +620,14 @@ var reviewPlanRunsCmd = &cobra.Command{
 	},
 }
 
-// reviewPlanJSON is the plan's schema for the MCP tools' plan argument.
+// reviewPlanJSON is the plan's schema for review_plan_create's plan
+// argument; review_plan_update's (reviewPlanUpdateJSON) points at
+// review_plan_get's answer instead, to keep the deferred tools in budget.
 func reviewPlanJSON() map[string]mcpProperty {
-	open := true
 	check := mcpProperty{Type: "object", Required: []string{"check", "cadence"}, Properties: map[string]mcpProperty{
-		"id":      {Type: "integer", Description: "Keeps the check's runs (update)."},
-		"check":   {Type: "string", Description: "e.g. wasted_spend"},
+		"check":   {Type: "string"},
 		"cadence": {Type: "string", Enum: reviewCadences},
-	}, AdditionalProperties: &open}
+	}}
 	return map[string]mcpProperty{"plan": {Type: "object", Required: []string{"name", "target_mode", "target", "checks"},
 		Description: "The whole plan; review_plan_suggest's data.draft is one.",
 		Properties: map[string]mcpProperty{
@@ -639,6 +639,11 @@ func reviewPlanJSON() map[string]mcpProperty {
 		}}}
 }
 
+func reviewPlanUpdateJSON() map[string]mcpProperty {
+	return map[string]mcpProperty{"plan": {Type: "object",
+		Description: "The whole plan, in review_plan_get's shape; a check keeps its runs by keeping its id."}}
+}
+
 func registerReviewPlanFlags(cmd *cobra.Command) {
 	cmd.Flags().String("plan", "", "The whole plan as JSON")
 	cmd.Flags().StringP("file", "F", "", "Read the plan JSON from a file (- for stdin)")
@@ -646,11 +651,11 @@ func registerReviewPlanFlags(cmd *cobra.Command) {
 	cmd.Flags().String("target-mode", "", "What the target is")
 	enumFlag(cmd, "target-mode", newEnum([]string{"cpa", "roas"},
 		enumHint("cpa: the target is a cost per conversion; roas: a return on ad spend as a multiple (3 for 300%).")))
-	cmd.Flags().String("target", "", "The target rows are judged against, e.g. 40 (cpa) or 3 (roas)")
+	cmd.Flags().String("target", "", "The target, e.g. 40 (cpa) or 3 (roas)")
 	cmd.Flags().String("monthly-budget", "", "Monthly ad budget (the pacing check needs one)")
 	cmd.Flags().Bool("no-monthly-budget", false, "Remove the monthly budget")
 	cmd.Flags().StringArray("check", nil, "<check>:<cadence>, repeat for several; cadences: "+strings.Join(reviewCadences, ", "))
-	cmd.Flags().StringSlice("remove-check", nil, "Drop these checks by name, comma-separated (update)")
+	cmd.Flags().StringSlice("remove-check", nil, "Checks to drop, by name")
 }
 
 func init() {
@@ -678,7 +683,7 @@ func init() {
 	registerReviewPlanFlags(reviewPlanUpdateCmd)
 	registerDeleteFlags(reviewPlanDeleteCmd, "review plan")
 
-	reviewPlanRunCmd.Flags().String("check-id", "", "Run only this check (an id from `p202 review-plan get`)")
+	reviewPlanRunCmd.Flags().String("check-id", "", "Only this check (id from `p202 review-plan get`)")
 	reviewPlanRunsCmd.Flags().String("check-id", "", "Only this check's runs")
 	reviewPlanRunsCmd.Flags().String("limit", "", "Runs to answer (default 50, at most 500)")
 

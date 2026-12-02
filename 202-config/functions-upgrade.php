@@ -1356,6 +1356,59 @@ if (!function_exists('_upgrade_same_ip_fallback')) {
     }
 }
 
+if (!function_exists('_upgrade_consent_banner')) {
+    /**
+     * 202_users_pref.user_pref_consent_banner (Prosper202\Consent\
+     * BannerSettings): whether the landing page script shows its built-in
+     * consent banner. Its DEFAULT, on, is an account made from 1.9.81 on;
+     * an account already here has pages whose look must not change with an
+     * upgrade (it may run a consent tool of its own), so the column arrives
+     * off for each, in the one statement that adds it, and then takes the
+     * installer's DEFAULT, as _upgrade_same_ip_fallback() does. Probed
+     * first, so a re-run keeps every value the column holds.
+     */
+    function _upgrade_consent_banner(): bool
+    {
+        $table = _upgrade_query("SHOW TABLES LIKE '202\\_users\\_pref'");
+        if (!$table instanceof \mysqli_result) {
+            _upgrade_note('could not read whether 202_users_pref exists; the consent banner'
+                . ' setting will be added on the next run.');
+            return false;
+        }
+        $exists = $table->num_rows > 0;
+        $table->free();
+        if (!$exists) {
+            return true;
+        }
+        $defaults = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_users_pref`', 'Field', 'Default');
+        if ($defaults === null) {
+            _upgrade_note('could not read the columns of 202_users_pref; the consent banner'
+                . ' setting will be added on the next run.');
+            return false;
+        }
+        if (!array_key_exists('user_pref_consent_banner', $defaults)) {
+            $add = "ALTER TABLE `202_users_pref` ADD COLUMN `user_pref_consent_banner` tinyint(1) NOT NULL DEFAULT '0'"
+                . ' AFTER `user_pref_privacy`';
+            if (_upgrade_query($add) === false) {
+                _upgrade_note('failed to add 202_users_pref.user_pref_consent_banner; it will be'
+                    . ' added on the next run.');
+                return false;
+            }
+            $defaults['user_pref_consent_banner'] = '0';
+        }
+        if ($defaults['user_pref_consent_banner'] !== '1') {
+            $on = "ALTER TABLE `202_users_pref` ALTER COLUMN `user_pref_consent_banner` SET DEFAULT '1'";
+            if (_upgrade_query($on) === false) {
+                _upgrade_note('failed to make the consent banner on for new accounts'
+                    . ' (202_users_pref.user_pref_consent_banner); the next run retries.');
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_1956_baseline')) {
     /**
      * The schema the free 1.9.55 -> 1.9.56 step brings: user_data_feedback and
@@ -1509,6 +1562,18 @@ if (!function_exists('_upgrade_measurement_tables')) {
         foreach ($definitions as $definition) {
             if ($definition->tableName === \Prosper202\Database\Schema\TableRegistry::USERS_PREF) {
                 if (!_upgrade_same_ip_fallback()) {
+                    return false;
+                }
+                break;
+            }
+        }
+
+        // The consent banner arrives off for the accounts already there,
+        // before the reconciler would add it on for them
+        // (_upgrade_consent_banner()).
+        foreach ($definitions as $definition) {
+            if ($definition->tableName === \Prosper202\Database\Schema\TableRegistry::USERS_PREF) {
+                if (!_upgrade_consent_banner()) {
                     return false;
                 }
                 break;
@@ -5827,6 +5892,13 @@ class UPGRADE
                 // The sealed integration secrets store and its record of changes (0H6C).
                 \Prosper202\Database\Tables\SecretTables::integrationSecrets(),
                 \Prosper202\Database\Tables\SecretTables::integrationSecretEvents(),
+                // Consent: the banner's settings, off for the accounts already
+                // here (_upgrade_consent_banner()), and the record of each
+                // visitor's choice with the wording it was made under
+                // (Prosper202\Consent).
+                \Prosper202\Database\Tables\UserTables::usersPref(),
+                \Prosper202\Database\Tables\ClickTables::consentRecords(),
+                \Prosper202\Database\Tables\ClickTables::consentNotices(),
                 // Review plans: saved checks of chosen reports, run on a schedule.
                 \Prosper202\Database\Tables\MiscTables::reviewPlans(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),
