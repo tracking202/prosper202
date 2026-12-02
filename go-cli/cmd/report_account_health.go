@@ -1,0 +1,284 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"p202/internal/api"
+
+	"github.com/spf13/cobra"
+)
+
+const (
+	// accountHealthMaxBytes is AccountHealthController::MAX_EXPORT_BYTES.
+	accountHealthMaxBytes = 4_194_304
+	// ppc_network_id and ppc_account_id are MEDIUMINT UNSIGNED columns.
+	accountHealthMaxID = 16_777_215
+)
+
+// accountHealthCheck is the part of POST /reports/account-health's answer the text output prints.
+type accountHealthCheck struct {
+	Data struct {
+		Score      *int    `json:"score"`
+		RawScore   *int    `json:"raw_score"`
+		Grade      *string `json:"grade"`
+		MinChecks  int     `json:"min_checks"`
+		Checked    int     `json:"checked"`
+		Total      int     `json:"total"`
+		Pass       int     `json:"pass"`
+		Review     int     `json:"review"`
+		Fix        int     `json:"fix"`
+		NotChecked int     `json:"not_checked"`
+		Currency   string  `json:"currency"`
+		Totals     struct {
+			Cost              *json.Number `json:"cost"`
+			Conversions       *json.Number `json:"conversions"`
+			CostPerConversion *json.Number `json:"cost_per_conversion"`
+			From              *string      `json:"from"`
+		} `json:"totals"`
+		Skipped []struct {
+			What  string `json:"what"`
+			Count int    `json:"count"`
+		} `json:"skipped"`
+		Tracked *struct {
+			TrafficSource struct {
+				Name string `json:"name"`
+			} `json:"traffic_source"`
+			Keywords struct {
+				Matched         int  `json:"matched"`
+				InSeveralPlaces int  `json:"in_several_places"`
+				NotFound        int  `json:"not_found"`
+				Truncated       bool `json:"truncated"`
+			} `json:"keywords"`
+			Campaigns struct {
+				ByUtm      int `json:"matched_by_utm_campaign"`
+				ByKeywords int `json:"matched_by_keywords"`
+				NotMatched int `json:"not_matched"`
+			} `json:"campaigns"`
+			Conversions struct {
+				Google *json.Number `json:"google"`
+				Used   *json.Number `json:"used"`
+			} `json:"conversions"`
+		} `json:"tracked"`
+		FixList *string `json:"fix_list"`
+	} `json:"data"`
+}
+
+// accountHealthBody builds the request from the flags, refusing what the server would refuse before any request is
+// made. The report defaults in the config are not read: a default traffic source would quietly change whose sales
+// the waste is judged on.
+func accountHealthBody(cmd *cobra.Command) (map[string]interface{}, error) {
+	file, _ := cmd.Flags().GetString("file")
+	export, _ := cmd.Flags().GetString("export")
+	fileSet, exportSet := cmd.Flags().Changed("file"), cmd.Flags().Changed("export")
+	if fileSet && exportSet {
+		return nil, validationError("--file and --export both give the export: pass one").
+			WithHint("Use --file for a saved export and --export for its text.")
+	}
+	if !exportSet && strings.TrimSpace(file) == "" {
+		return nil, validationError("--file is required: the Google Ads export to check").
+			WithHint("Download the campaign, keyword, negative keyword, ad and search terms reports from Google Ads (or one Google Ads Editor export) and pass --file export.csv, - to read it from stdin, or --export with its text.")
+	}
+	body := map[string]interface{}{}
+	ids := map[string]int{}
+	for _, f := range []struct{ name, what string }{
+		{"ppc_network_id", "a traffic source id, from `p202 ppc-network list`"},
+		{"ppc_account_id", "a traffic source account id, from `p202 ppc-account list`"},
+	} {
+		raw, _ := cmd.Flags().GetString(f.name)
+		if !cmd.Flags().Changed(f.name) {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || n < 1 || n > accountHealthMaxID {
+			return nil, validationError("--%s %q is not %s (1 to %d)", healthFlag(f.name), raw, f.what, accountHealthMaxID).
+				WithHint("Give the id as a whole number, such as --%s 3.", healthFlag(f.name))
+		}
+		ids[f.name] = n
+		body[f.name] = n
+	}
+	if _, ok := ids["ppc_network_id"]; !ok {
+		if _, acct := ids["ppc_account_id"]; acct {
+			return nil, validationError("--ppc-account-id needs --ppc-network-id, the traffic source the account belongs to").
+				WithHint("Find the source with `p202 ppc-account list`, then pass both.")
+		}
+		for _, w := range reportWindowFlags {
+			if cmd.Flags().Changed(w) {
+				return nil, validationError("--%s applies with --ppc-network-id only: the dates Prosper202 reads that traffic source's sales for", healthFlag(w)).
+					WithHint("Name the traffic source the export's clicks were sent through with --ppc-network-id, or drop --%s.", healthFlag(w))
+			}
+		}
+	}
+	for _, w := range reportWindowFlags {
+		v, _ := cmd.Flags().GetString(w)
+		if cmd.Flags().Changed(w) {
+			if strings.TrimSpace(v) == "" {
+				return nil, validationError("--%s is empty", healthFlag(w)).WithHint("Give a date such as 2026-11-01, or a period such as last30.")
+			}
+			body[w] = v
+		}
+	}
+
+	var data []byte
+	var err error
+	if exportSet {
+		if strings.TrimSpace(export) == "" {
+			return nil, validationError("--export is empty: give the export's text").
+				WithHint("Paste the Google Ads reports as CSV or tab-separated text, or pass --file with the saved export.")
+		}
+		file, data = "--export", []byte(export)
+	} else if file == "-" {
+		if isTerminal(os.Stdin) {
+			return nil, validationError("--file - reads the export from stdin, and stdin is not a pipe or a file").
+				WithHint("Pipe the export in (`cat export.csv | p202 report account-health --file -`), or pass its path.")
+		}
+		data, err = io.ReadAll(io.LimitReader(os.Stdin, accountHealthMaxBytes+1))
+	} else {
+		var f *os.File
+		if f, err = os.Open(file); err == nil {
+			data, err = io.ReadAll(io.LimitReader(f, accountHealthMaxBytes+1))
+			_ = f.Close()
+		}
+	}
+	if err != nil {
+		return nil, validationError("reading %s: %v", file, err).
+			WithHint("Give a readable CSV or tab-separated export, or - to read it from stdin.")
+	}
+	if len(data) > accountHealthMaxBytes {
+		return nil, validationError("%s is over %d bytes", file, accountHealthMaxBytes).
+			WithHint("Export a shorter date range, or leave out the reports with the most rows (search terms) and check them separately.")
+	}
+	if !utf8.Valid(data) {
+		return nil, validationError("%s is not UTF-8 text", file).
+			WithHint("Save the export as UTF-8: Google Ads offers CSV and TSV downloads in UTF-8, and Excel offers \"CSV UTF-8\".")
+	}
+	body["export"] = string(data)
+	return body, nil
+}
+
+// healthFlag is a flag as text shows it: kebab-case.
+func healthFlag(name string) string {
+	return strings.ReplaceAll(name, "_", "-")
+}
+
+var reportAccountHealthCmd = &cobra.Command{
+	Use:   "account-health",
+	Short: "Check a Google Ads account export for wasted spend and setup problems (Analyze > Account Health)",
+	Long: "Reads a Google Ads export (the campaign, keyword, negative keyword, ad and search terms reports,\n" +
+		"or one Google Ads Editor export) and runs 55 checks on conversion tracking, budgets and bidding,\n" +
+		"campaign settings, match types, search terms and negatives, ads and structure. Each check passes,\n" +
+		"needs a review, needs a fix, or could not be checked from what the export holds; the answer\n" +
+		"scores the account from 0 to 100 once 8 checks could run, and lists the fixes biggest first.\n\n" +
+		"With --ppc-network-id, the traffic source the account's clicks were sent through, the waste\n" +
+		"checks judge spend on the sales Prosper202 tracked from that source, not on Google's conversion\n" +
+		"count: a keyword takes the sales of Prosper202's keyword of the same text, and a campaign those\n" +
+		"of the utm_campaign of the same name, or of its keywords when every one that spent was matched.\n" +
+		"The dates are the export's own, or --time-from and --time-to (or --period). tracked in the\n" +
+		"answer says what was matched; each check's judged_on says whose count it used.\n\n" +
+		"Nothing is stored and nothing is changed in Google Ads, and no AI model is asked: the checks are\n" +
+		"rules. The command exits 0 whatever was found. Needs a role with access_to_campaign_data; a\n" +
+		"read-only key may run it.",
+	Example: "  p202 report account-health --file account-export.csv\n" +
+		"  p202 report account-health --file export.tsv --ppc-network-id 3 --json\n" +
+		"  p202 report account-health --file export.csv --ppc-network-id 3 --time-from 2026-11-01 --time-to 2026-11-30\n" +
+		"  pbpaste | p202 report account-health --file -",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		body, err := accountHealthBody(cmd)
+		if err != nil {
+			return err
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		if err := rejectMultiProfile(cmd); err != nil {
+			return err
+		}
+		data, err := c.Post("reports/account-health", body)
+		if err != nil {
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "account_health") && c.CapabilitiesError() == nil {
+				return withHint(err, "This server has no account health check (capabilities features.account_health): upgrade Prosper202 to 1.9.81 or later.")
+			}
+			return err
+		}
+		if jsonOutput || ndjsonOutput || quietOutput {
+			return render(data)
+		}
+		return printAccountHealth(cmd, data)
+	},
+}
+
+// printAccountHealth prints the score, what the waste was judged on, and the fix list.
+func printAccountHealth(cmd *cobra.Command, data []byte) error {
+	var check accountHealthCheck
+	if err := json.Unmarshal(data, &check); err != nil || check.Data.FixList == nil {
+		if err == nil {
+			err = errors.New("no fix_list")
+		}
+		return &CLIError{Category: "server", ExitCode: ExitServer, Cause: err,
+			Message: fmt.Sprintf("the server's answer is not an account health check (%v)", err),
+			Hint:    "Check the server with `p202 system health`; rerun with --json to see what it sent."}
+	}
+	d := check.Data
+	out := cmd.OutOrStdout()
+	if d.Score != nil && d.Grade != nil {
+		_, _ = fmt.Fprintf(out, "Score %d/100: %s\n", *d.Score, *d.Grade)
+	} else {
+		_, _ = fmt.Fprintf(out, "No score: %d checks could run, %d are needed\n", d.Checked, d.MinChecks)
+	}
+	_, _ = fmt.Fprintf(out, "%d of %d checks ran: %d pass, %d to review, %d to fix; %d need data the export does not hold\n",
+		d.Checked, d.Total, d.Pass, d.Review, d.Fix, d.NotChecked)
+	if d.Totals.Cost != nil {
+		line := fmt.Sprintf("Spend %s %s", d.Totals.Cost.String(), d.Currency)
+		if d.Totals.Conversions != nil {
+			line += ", " + d.Totals.Conversions.String() + " conversions"
+		}
+		if d.Totals.CostPerConversion != nil {
+			line += ", " + d.Totals.CostPerConversion.String() + " each"
+		}
+		if d.Totals.From != nil {
+			line += " (from the " + strings.ReplaceAll(*d.Totals.From, "_", " ") + ")"
+		}
+		_, _ = fmt.Fprintln(out, line)
+	}
+	if t := d.Tracked; t != nil {
+		google, used := "?", "?"
+		if t.Conversions.Google != nil {
+			google = t.Conversions.Google.String()
+		}
+		if t.Conversions.Used != nil {
+			used = t.Conversions.Used.String()
+		}
+		_, _ = fmt.Fprintf(out, "Judged on %s's tracked sales: %s conversions in place of Google's %s; keywords %d matched, %d in several places, %d not found; campaigns %d by utm_campaign, %d by keywords, %d not matched\n",
+			t.TrafficSource.Name, used, google, t.Keywords.Matched, t.Keywords.InSeveralPlaces, t.Keywords.NotFound,
+			t.Campaigns.ByUtm, t.Campaigns.ByKeywords, t.Campaigns.NotMatched)
+		if t.Keywords.Truncated {
+			_, _ = fmt.Fprintln(out, "Prosper202's keyword report had more rows than were read; keywords past them keep Google's count")
+		}
+	}
+	for _, s := range d.Skipped {
+		_, _ = fmt.Fprintf(out, "Skipped: %s (%d)\n", s.What, s.Count)
+	}
+	_, _ = fmt.Fprintf(out, "\n%s\n", strings.TrimRight(*d.FixList, "\n"))
+	return nil
+}
+
+func init() {
+	reportAccountHealthCmd.Flags().String("file", "", "The Google Ads export to check, CSV or tab-separated (- for stdin)")
+	reportAccountHealthCmd.Flags().String("export", "", "The export's text itself, in place of --file")
+	reportAccountHealthCmd.Flags().String("ppc_network_id", "", "Judge waste on the sales Prosper202 tracked from this traffic source (from `p202 ppc-network list`)")
+	reportAccountHealthCmd.Flags().String("ppc_account_id", "", "Only that source's account (from `p202 ppc-account list`); needs --ppc-network-id")
+	reportAccountHealthCmd.Flags().StringP("period", "p", "", "With --ppc-network-id: the period to read sales for, in place of the export's dates")
+	enumFlag(reportAccountHealthCmd, "period", newEnum(reportPeriods))
+	reportAccountHealthCmd.Flags().String("time_from", "", "With --ppc-network-id: "+timeFromHelp)
+	reportAccountHealthCmd.Flags().String("time_to", "", "With --ppc-network-id: "+timeToHelp)
+	reportCmd.AddCommand(reportAccountHealthCmd)
+}

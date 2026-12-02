@@ -565,6 +565,36 @@ class ReportsController
         ];
     }
 
+    /**
+     * Up to $pages pages of breakdown() over the same parameters, and whether
+     * rows were left after the last page read.
+     *
+     * @param array<string, string> $params a breakdown's, without limit or offset
+     * @return array{0: list<array<string, mixed>>, 1: bool}
+     */
+    public function breakdownPages(array $params, int $pages): array
+    {
+        if ($pages < 1 || array_key_exists('limit', $params) || array_key_exists('offset', $params)) {
+            throw new \InvalidArgumentException('breakdownPages() sets limit and offset itself, over at least one page');
+        }
+        $rows = [];
+        for ($page = 0; $page < $pages; $page++) {
+            $answer = $this->breakdown($params + [
+                'limit' => (string) self::BREAKDOWN_MAX_LIMIT,
+                'offset' => (string) ($page * self::BREAKDOWN_MAX_LIMIT),
+            ]);
+            if (!is_array($answer['data'] ?? null) || !is_bool($answer['truncated'] ?? null)) {
+                throw new DatabaseException('The ' . ($params['breakdown'] ?? '') . ' breakdown answered no rows list');
+            }
+            array_push($rows, ...$answer['data']);
+            if (!$answer['truncated']) {
+                return [$rows, false];
+            }
+        }
+
+        return [$rows, true];
+    }
+
     public function breakdown(array $params): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('breakdown'));

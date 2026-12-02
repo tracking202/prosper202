@@ -204,6 +204,12 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Account Health: rules only, nothing stored. --file is the CLI's: a tool call passes the export itself.
+	{Name: "report_account_health", Command: []string{"report", "account-health"}, Title: "Check a Google Ads account export for waste and setup problems", Kind: mcpRead,
+		Omit:     []string{"file"},
+		Required: []string{"export"},
+		Note:     "Pass the export's text. With ppc_network_id (ppc_network_list's) the waste checks use the sales Prosper202 tracked from that source; tracked says what was matched. Each check answers status pass, review, fix, not_checked or not_applicable; fix_list lists the fixes biggest first.",
+		Words:    []string{"account audit", "google ads audit", "account health", "audit my ad account", "wasted ad spend", "negative keywords", "match types", "quality score", "search terms", "ad account settings"}},
 }
 
 func pixelAccountArg() mcpArg {

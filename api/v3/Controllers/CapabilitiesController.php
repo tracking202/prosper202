@@ -205,6 +205,12 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // POST /reports/account-health: a Google Ads export
+                    // checked against the account health rules, its waste
+                    // judged on a traffic source's tracked sales when one is
+                    // named. Stores nothing (reports:read), behind
+                    // access_to_campaign_data. Not stageable.
+                    'account_health' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

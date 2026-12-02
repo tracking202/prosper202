@@ -143,11 +143,13 @@ if ($path === '/offline-conversions' || str_starts_with($path, '/offline-convers
 
 $payload = [];
 if (in_array($method, ['POST', 'PUT', 'PATCH'])) {
-    // 1 MB, except for a revenue report upload, whose body carries the
-    // report itself (UpdateController::UPLOAD_MAX_BYTES).
-    $maxBody = $method === 'POST' && $path === '/conversions/uploads'
-        ? \Api\V3\Controllers\UpdateController::UPLOAD_MAX_BYTES
-        : 1_048_576;
+    // 1 MB, except for a revenue report upload and an account health
+    // check, whose bodies carry the report or the ad account export itself.
+    $maxBody = match (true) {
+        $method === 'POST' && $path === '/conversions/uploads' => \Api\V3\Controllers\UpdateController::UPLOAD_MAX_BYTES,
+        $method === 'POST' && $path === '/reports/account-health' => \Api\V3\Controllers\AccountHealthController::MAX_BODY_BYTES,
+        default => 1_048_576,
+    };
     $raw = file_get_contents('php://input', false, null, 0, $maxBody + 1);
     if ($raw !== false && strlen($raw) > $maxBody) {
         Bootstrap::errorResponse('Request body too large', 413, ['max_bytes' => $maxBody]);
@@ -814,6 +816,14 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+        });
+        // Analyze › Account Health: a Google Ads export checked against the
+        // health rules, its waste judged on a traffic source's tracked sales
+        // when one is named. Campaign data, so asked for, not masked. Stores
+        // nothing (a read scope suffices, below); no preview, nothing to stage.
+        $router->post('/reports/account-health', function () use ($crud, $payload, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\AccountHealthController::class)->check($payload);
         });
 
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
@@ -1703,7 +1713,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|account-health}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
@@ -2118,6 +2128,12 @@ try {
             // events compute over the body and store nothing: reads that
             // arrive as POST because the definitions are their input. After
             // the staged override for the same reason as /apps/verify.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/reports/account-health') {
+            // An account health check computes over the export in the body
+            // (and reads the account's reports) and stores nothing. After the
+            // staged override, as /apps/verify is.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && preg_match('#^/landing-pages/[^/]+/check$#', $path) === 1) {

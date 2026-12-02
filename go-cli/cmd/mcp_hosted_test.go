@@ -178,7 +178,8 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 					outside = outside || !readAreas[area]
 					continue
 				}
-				if method == "GET" {
+				// A read tool's POST that changes no setup is asked a read scope (mcpReadToolPosts).
+				if method == "GET" || mcpReadToolPosts[hit] == s.Name {
 					usedRead[area] = true
 					if !readAreas[area] {
 						t.Errorf("%s (staged %v) reads %s, outside AiConnect::READ_AREAS: %s", s.Name, staged, area, hit)

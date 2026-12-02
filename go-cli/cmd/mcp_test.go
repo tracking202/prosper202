@@ -282,11 +282,12 @@ func mcpExecute(t *testing.T, args ...string) (string, string, error) {
 // mcpReadToolRequired are the arguments a read tool needs before it sends a
 // request, beyond its ids.
 var mcpReadToolRequired = map[string]map[string]string{
-	"report_groups":     {"by": "campaign"},
-	"report_crosstab":   {"rows": "country", "cols": "ppc_account"},
-	"report_breakeven":  {"aff_campaign_id": "1"},
-	"forecast":          {"metric": "clicks"},
-	"click_filter_test": {"ip": "203.0.113.7"},
+	"report_groups":         {"by": "campaign"},
+	"report_crosstab":       {"rows": "country", "cols": "ppc_account"},
+	"report_breakeven":      {"aff_campaign_id": "1"},
+	"report_account_health": {"export": "Campaign,Cost\nBrand,10"},
+	"forecast":              {"metric": "clicks"},
+	"click_filter_test":     {"ip": "203.0.113.7"},
 	// Maxx's keys go into the request path, so "1" is refused before any request.
 	"maxx_site_seen":           {"site_key": "p202_abcdefgh1234"},
 	"maxx_experiment_get":      {"key": "exp_abcdefgh1234"},
@@ -301,6 +302,9 @@ var mcpReadToolPosts = map[string]string{
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",
+	// The server checks the export it is sent and keeps nothing; it asks a
+	// read scope.
+	"POST /api/v3/reports/account-health": "report_account_health",
 }
 
 // Every read tool, run with placeholder arguments, asks the install for data

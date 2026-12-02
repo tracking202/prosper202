@@ -237,6 +237,49 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
 
+## Account health
+
+`POST /reports/account-health` checks a Google Ads account export against 55
+rules and answers what to fix, biggest first. The body is the export as text
+(the campaign, keyword, negative keyword, ad and search terms reports as CSV
+or tab-separated, one after another, or one Google Ads Editor export; at most
+4,194,304 bytes of UTF-8), and optionally the traffic source its clicks were
+sent through:
+
+```json
+{"export": "Keyword report\n\"November 1, 2026 - November 30, 2026\"\nCampaign,Ad group,Keyword,Match type,Cost,Conversions\n...", "ppc_network_id": 3}
+```
+
+Each entry of `data.checks` has an `id`, its `area`, a `status` (`pass`,
+`review`, `fix`, `not_checked` when the export lacks what it reads, with
+`needs` saying what, or `not_applicable`), the `evidence`, the `items` found,
+the spend at stake (`money`, with `money_kind`) and the `fix`. `score` (0 to
+100) and `grade` are null until `min_checks` checks could run; `fix_list` is
+the fixes as plain text. Money is in `currency`, the one the export's headers
+name or else the account's.
+
+With `ppc_network_id`, the checks that read conversions (no conversions
+anywhere, campaigns with none, cost per conversion, budgets, bidding volume,
+keywords and search terms spending with none) judge spend on the sales
+Prosper202 tracked from that source, not on Google's count. A keyword takes
+the sales of Prosper202's keyword of the same text when that text is on one
+row of the export (a text in several ad groups keeps Google's count); a
+campaign takes those of the `utm_campaign` of the same name, or the sum of its
+keywords when every keyword that spent was matched. Search terms keep Google's
+count. The sales are read over the dates in the export's report titles, or
+`time_from` and `time_to` (or `period`); `ppc_account_id` narrows them to one
+of the source's accounts. `data.tracked` says what was matched, and each
+scored check's `judged_on` (`google`, `prosper202` or `mixed`) whose count it
+used.
+
+The route asks the `reports` read scope and `access_to_campaign_data`, stores
+nothing and changes nothing in Google Ads; it is not stageable and takes no
+`dry_run`. A malformed field, an unknown key, a source or account that is not
+the account's, an export with no Conversions column when a source is named, or
+an export with no dates and none given is a `422` naming the field. Servers
+that serve it list `features.account_health` in `/capabilities` (1.9.81 and
+later).
+
 ## Metrics Returned
 
 All report endpoints return these aggregate metrics, as JSON numbers: the

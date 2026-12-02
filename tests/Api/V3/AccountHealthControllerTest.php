@@ -1,0 +1,116 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Api\V3;
+
+use Api\V3\Controllers\AccountHealthController;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+use Tests\Support\FakeMysqliConnection;
+
+/**
+ * POST /reports/account-health refuses what it cannot read, naming the
+ * field, before it reads anything (CLAUDE.md #4): an id coerced from "3" or
+ * a window dropped would judge the waste on some other traffic source's
+ * sales, or on none, and read as an answer.
+ */
+final class AccountHealthControllerTest extends TestCase
+{
+    private const string EXPORT = "Keyword report\n\"November 1, 2026 - November 30, 2026\"\nCampaign,Ad group,Keyword,Cost (EUR),Conversions\nRoof,Leak,[roof leak],50.00,4\n";
+
+    /** @return iterable<string, array{array<string, mixed>, string, string}> */
+    public static function refusals(): iterable
+    {
+        yield 'no export' => [[], 'export', 'Required'];
+        yield 'export not text' => [['export' => ['a']], 'export', 'must be text'];
+        yield 'export too long' => [['export' => str_repeat('a', AccountHealthController::MAX_EXPORT_BYTES + 1)], 'export', 'at most 4194304 bytes'];
+        yield 'export not UTF-8' => [['export' => "Campaign,Cost\n\xff,1\n"], 'export', 'is not UTF-8'];
+        yield 'export empty' => [['export' => ''], 'export', ''];
+        yield 'export with no header' => [['export' => "just some words\nand more\n"], 'export', ''];
+        yield 'source as a string' => [['export' => self::EXPORT, 'ppc_network_id' => '3'], 'ppc_network_id', 'a whole number'];
+        yield 'source as a float' => [['export' => self::EXPORT, 'ppc_network_id' => 3.0], 'ppc_network_id', 'a whole number'];
+        yield 'source zero' => [['export' => self::EXPORT, 'ppc_network_id' => 0], 'ppc_network_id', 'from 1 to 16777215'];
+        yield 'source too large' => [['export' => self::EXPORT, 'ppc_network_id' => 16777216], 'ppc_network_id', 'from 1 to 16777215'];
+        yield 'source as true' => [['export' => self::EXPORT, 'ppc_network_id' => true], 'ppc_network_id', 'a whole number'];
+        yield 'account without a source' => [['export' => self::EXPORT, 'ppc_account_id' => 9], 'ppc_account_id', 'needs ppc_network_id'];
+        yield 'account as a string' => [['export' => self::EXPORT, 'ppc_network_id' => 3, 'ppc_account_id' => '9'], 'ppc_account_id', 'a whole number'];
+        yield 'dates without a source' => [['export' => self::EXPORT, 'time_from' => '2026-11-01'], 'time_from', 'applies with ppc_network_id only'];
+        yield 'period without a source' => [['export' => self::EXPORT, 'period' => 'last30'], 'period', 'applies with ppc_network_id only'];
+        yield 'empty date' => [['export' => self::EXPORT, 'ppc_network_id' => 3, 'time_to' => ''], 'time_to', 'YYYY-MM-DD'];
+        yield 'date as a number' => [['export' => self::EXPORT, 'ppc_network_id' => 3, 'time_from' => 20261101], 'time_from', 'YYYY-MM-DD'];
+        yield 'unknown key' => [['export' => self::EXPORT, 'traffic_source' => 3], 'traffic_source', ''];
+        yield 'source with no conversions column' => [['export' => "Keyword report\nCampaign,Keyword,Cost\nRoof,leak,5\n", 'ppc_network_id' => 3], 'export', 'no Conversions column'];
+        yield 'source with no dates anywhere' => [['export' => "Keyword report\nCampaign,Keyword,Cost,Conversions\nRoof,leak,5,1\n", 'ppc_network_id' => 3], 'time_from', 'names no date range'];
+    }
+
+    /**
+     * @dataProvider refusals
+     * @param array<string, mixed> $payload
+     */
+    public function testRefusesNamingTheFieldBeforeAnyRead(array $payload, string $field, string $says): void
+    {
+        $db = new FakeMysqliConnection();
+        try {
+            (new AccountHealthController($db, 1))->check($payload);
+            self::fail('accepted ' . substr((string) json_encode(array_keys($payload)), 0, 200));
+        } catch (ValidationException $e) {
+            $errors = $e->getFieldErrors();
+            self::assertArrayHasKey($field, $errors, $e->getMessage());
+            self::assertStringContainsString($says, $errors[$field]);
+            self::assertSame(422, $e->getCode());
+        }
+        self::assertSame([], $db->preparedSql, 'a refused body reads nothing');
+    }
+
+    /** With no source and a currency in the export's headers, the check reads nothing from the database. */
+    public function testAnExportAloneIsCheckedWithoutAnyRead(): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check(['export' => self::EXPORT])['data'];
+
+        self::assertSame([], $db->preparedSql);
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame('export', $answer['currency_from']);
+        self::assertNull($answer['tracked']);
+        self::assertSame(['from' => '2026-11-01', 'to' => '2026-11-30', 'days' => 30], $answer['range']);
+        self::assertSame(55, $answer['total']);
+        self::assertSame(1, $answer['read']['keywords']);
+        self::assertSame(50.0, $answer['totals']['cost']);
+        self::assertIsString($answer['fix_list']);
+        foreach ($answer['checks'] as $check) {
+            self::assertContains($check['status'], ['pass', 'review', 'fix', 'not_checked', 'not_applicable'], $check['id']);
+            self::assertContains($check['judged_on'], [null, 'google'], 'with no source named, a check reads Google\'s count or none');
+            self::assertIsBool($check['threshold_is_rule_of_thumb']);
+        }
+    }
+
+    /** A source that is not the account's is refused naming it, after the one lookup. */
+    public function testASourceOfAnotherAccountIsRefused(): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows('FROM 202_ppc_networks', []);
+        try {
+            (new AccountHealthController($db, 1))->check(['export' => self::EXPORT, 'ppc_network_id' => 3]);
+            self::fail('accepted another account\'s traffic source');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('No traffic source 3 in this account', $e->getFieldErrors()['ppc_network_id'] ?? '');
+        }
+        self::assertCount(1, $db->preparedSql);
+        self::assertStringContainsString('WHERE user_id = ? AND ppc_network_id = ?', $db->preparedSql[0]);
+    }
+
+    /** An account under another source is refused naming both. */
+    public function testAnAccountUnderAnotherSourceIsRefused(): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows('FROM 202_ppc_networks', [['ppc_network_name' => 'Google Ads']]);
+        $db->whenQueryContainsReturnRows('FROM 202_ppc_accounts', [['ppc_account_name' => 'Brand', 'ppc_network_id' => 5]]);
+        try {
+            (new AccountHealthController($db, 1))->check(['export' => self::EXPORT, 'ppc_network_id' => 3, 'ppc_account_id' => 9]);
+            self::fail('accepted an account of another source');
+        } catch (ValidationException $e) {
+            self::assertSame('Traffic source account 9 belongs to traffic source 5, not 3', $e->getFieldErrors()['ppc_account_id'] ?? null);
+        }
+    }
+}

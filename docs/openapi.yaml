@@ -5240,6 +5240,84 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/account-health:
+    post:
+      tags: [Reports]
+      summary: Check a Google Ads account export for waste and setup problems
+      description: >-
+        Reads a Google Ads export (the campaign, keyword, negative keyword, ad
+        and search terms reports, as CSV or tab-separated text one after
+        another, or one Google Ads Editor export) and runs 55 checks on
+        conversion tracking, budgets and bidding, campaign settings, match
+        types, search terms and negatives, ads and structure. Each check
+        answers `pass`, `review`, `fix`, `not_checked` (the export lacks
+        what it reads; `needs` says what) or `not_applicable`; the account
+        is scored from 0 to 100 once `min_checks` checks could run. Rules
+        only: no model is asked, nothing is stored and nothing is changed in
+        Google Ads, so a key with `reports:read` may call it; role
+        permission `access_to_campaign_data`. Not stageable, no dry run.
+        With `ppc_network_id`, the traffic source the account's clicks were
+        sent through, the checks that read conversions judge spend on the
+        sales Prosper202 tracked from that source instead of Google's count:
+        a keyword takes the sales of Prosper202's keyword of the same text
+        (one export row of that text only; a text in several places keeps
+        Google's count), and a campaign those of the utm_campaign of the
+        same name, or the sum of its keywords when every keyword that spent
+        was matched. The sales are read over the export's own dates, or
+        `time_from` and `time_to` (or `period`). `tracked` says what was
+        matched, and each scored check's `judged_on` whose count it used.
+        Money is in `currency`: the one the export's headers name, else the
+        account's. Present when `features.account_health` is in
+        /capabilities (1.9.81 and later).
+      operationId: checkAccountHealth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [export]
+              properties:
+                export:
+                  type: string
+                  maxLength: 4194304
+                  description: The Google Ads export as UTF-8 text, up to 4,194,304 bytes
+                ppc_network_id:
+                  type: integer
+                  minimum: 1
+                  maximum: 16777215
+                  description: The traffic source whose tracked sales the waste is judged on
+                ppc_account_id:
+                  type: integer
+                  minimum: 1
+                  maximum: 16777215
+                  description: Only this account of the traffic source; needs ppc_network_id
+                time_from:
+                  type: string
+                  description: With ppc_network_id, the first day of sales to read (YYYY-MM-DD) in place of the export's dates
+                time_to:
+                  type: string
+                  description: With ppc_network_id, the last day of sales to read (YYYY-MM-DD)
+                period:
+                  type: string
+                  description: With ppc_network_id, a report period (last30, lastmonth, ...) in place of the export's dates
+      responses:
+        "200":
+          description: The checks, the score and the fixes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AccountHealthCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   # ─── Rotators ────────────────────────────────────────────────────────
 
   /rotators:
@@ -16933,6 +17011,180 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    AccountHealthCheckItem:
+      type: object
+      properties:
+        id: {type: string, description: "The check's id, such as kw-waste or neg-conflict"}
+        area: {type: string}
+        weight: {type: integer, description: How much the check counts in the score, 1 to 3}
+        title: {type: string}
+        status:
+          type: string
+          enum: [pass, review, fix, not_checked, not_applicable]
+        evidence: {type: string, nullable: true}
+        items:
+          type: array
+          items: {type: string}
+          description: What the check found, such as the keywords spending with no sales
+        money:
+          type: number
+          nullable: true
+          description: The spend at stake, in the answer's currency
+        money_kind:
+          type: string
+          nullable: true
+          enum: [no_conversions, above_average_cost, spend_affected, budget_room]
+          description: >-
+            What money is: spend with no conversions, spend above the average
+            cost per conversion, spend the problem touches, or budget a
+            campaign could still use; null with no money
+        fix: {type: string, nullable: true}
+        needs: {type: string, nullable: true, description: "What a not_checked check needs from the export"}
+        why: {type: string, nullable: true}
+        threshold_is_rule_of_thumb: {type: boolean}
+        copy: {type: string, nullable: true, description: "Text to paste into Google Ads, such as negative keywords"}
+        copy_label: {type: string, nullable: true}
+        judged_on:
+          type: string
+          nullable: true
+          enum: [google, prosper202, mixed]
+          description: For a scored check that reads conversions, whose count it used; null otherwise
+    AccountHealthCheck:
+      type: object
+      properties:
+        read:
+          type: object
+          description: How many reports and rows of each kind were read
+          properties:
+            reports: {type: integer}
+            campaigns: {type: integer}
+            ad_groups: {type: integer}
+            keywords: {type: integer}
+            negatives: {type: integer}
+            ads: {type: integer}
+            search_terms: {type: integer}
+        skipped:
+          type: array
+          items:
+            type: object
+            properties:
+              what: {type: string}
+              count: {type: integer}
+        range:
+          type: object
+          nullable: true
+          description: The dates the export's report titles name
+          properties:
+            from: {type: string}
+            to: {type: string}
+            days: {type: integer}
+        currency: {type: string}
+        currency_from: {type: string, enum: [export, account]}
+        totals:
+          type: object
+          properties:
+            cost: {type: number, nullable: true}
+            conversions: {type: number, nullable: true}
+            cost_per_conversion: {type: number, nullable: true}
+            from: {type: string, nullable: true, enum: [campaigns, keywords, search_terms, null]}
+        score: {type: integer, nullable: true, description: "0 to 100; null when fewer than min_checks checks could run"}
+        raw_score: {type: integer, nullable: true}
+        grade: {type: string, nullable: true}
+        min_checks: {type: integer}
+        checked: {type: integer}
+        total: {type: integer}
+        pass: {type: integer}
+        review: {type: integer}
+        fix: {type: integer}
+        not_checked: {type: integer}
+        not_applicable: {type: integer}
+        biggest_leak:
+          type: object
+          nullable: true
+          properties:
+            id: {type: string}
+            title: {type: string}
+            leak: {type: string}
+            money: {type: number, nullable: true}
+            money_kind: {type: string}
+        areas:
+          type: array
+          items:
+            type: object
+            properties:
+              area: {type: string}
+              score: {type: integer, nullable: true}
+              checked: {type: integer}
+              total: {type: integer}
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccountHealthCheckItem"
+        issues:
+          type: array
+          items: {type: string}
+          description: The ids of the checks to review or fix, biggest first
+        tracked:
+          type: object
+          nullable: true
+          description: With ppc_network_id, what was matched to the traffic source's tracked sales
+          properties:
+            traffic_source:
+              type: object
+              properties:
+                id: {type: integer}
+                name: {type: string}
+            ppc_account:
+              type: object
+              nullable: true
+              properties:
+                id: {type: integer}
+                name: {type: string}
+            window:
+              type: object
+              properties:
+                time_from: {type: string, nullable: true}
+                time_to: {type: string, nullable: true}
+                period: {type: string, nullable: true}
+                from_export: {type: boolean}
+            keywords:
+              type: object
+              properties:
+                matched: {type: integer}
+                in_several_places: {type: integer}
+                not_found: {type: integer}
+                matched_spend_share: {type: number}
+                not_found_by_spend:
+                  type: array
+                  items: {type: string}
+                  description: The spending keywords Prosper202 saw no click on, most spend first, at most 10
+                prosper202_rows: {type: integer}
+                truncated: {type: boolean}
+            campaigns:
+              type: object
+              properties:
+                matched_by_utm_campaign: {type: integer}
+                matched_by_keywords: {type: integer}
+                not_matched: {type: integer}
+                prosper202_rows: {type: integer}
+                truncated: {type: boolean}
+            conversions:
+              type: object
+              properties:
+                google: {type: number, nullable: true}
+                used: {type: number, nullable: true}
+                prosper202_total: {type: integer}
+                prosper202_revenue: {type: number}
+                revenue_currency: {type: string}
+            search_terms: {type: string, enum: [google]}
+            judged_on:
+              type: object
+              properties:
+                account: {type: string, enum: [google, prosper202, mixed]}
+                campaigns: {type: string, enum: [google, prosper202, mixed]}
+                keywords: {type: string, enum: [google, prosper202, mixed]}
+                search_terms: {type: string, enum: [google]}
+        fix_list: {type: string, description: "The fixes as plain text, biggest first, to paste into a ticket"}
     UpstreamFailure:
       allOf:
         - $ref: "#/components/schemas/Error"
