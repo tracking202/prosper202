@@ -767,6 +767,8 @@ var readOnlyPost = map[string]bool{
 	"goals/validate":       true, // a goal definition
 	"goals/evaluate":       true, // definitions against events
 	"trackers/check-links": true, // links, checked against the account's trackers
+	// a SKILL.md's format
+	"reports/skills/check": true,
 }
 
 // A landing page's code check fetches the page's saved URL and keeps what

@@ -104,7 +104,7 @@ func trackingLinkCheckAnswers(check trackingLinkCheck, links []string) bool {
 func newTrackerCheckLinksCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "check-links [link...]",
-		Short: "Check tracking links before they go into an ad platform (Setup > Check Links)",
+		Short: "Check tracking links before they go into an ad platform",
 		Long: "Checks each link, tracking template ({lpurl}?...) or final URL suffix (a=1&b=2) the way\n" +
 			"Google Ads, Microsoft Ads, Meta, TikTok or LinkedIn will be handed it: invisible characters\n" +
 			"from copying, a second ?, parameters after #, an unencoded link inside a parameter, a click id\n" +

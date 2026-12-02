@@ -203,6 +203,11 @@ class CapabilitiesController
                     // together. A sync writes a redirector this way when
                     // the target advertises it.
                     'rotator_with_rules' => true,
+                    // GET /reports/skills[/{id}] and POST /reports/skills/check:
+                    // the media buyer skills (SKILL.md for an AI assistant)
+                    // written for the settings sent, and the format check
+                    // (`p202 skill`, the connector's skill_list and skill_show).
+                    'report_skills' => true,
                     // GET /reports/payout?aff_campaign_id=: a campaign's
                     // default payout under the reports' rules (reports:read,
                     // masked for a role without access_to_campaign_data), so
