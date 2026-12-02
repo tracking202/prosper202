@@ -252,6 +252,11 @@ tags:
     description: App measurement — the app registry (iOS and Android), Apple's SKAdNetwork and AdAttributionKit postback receivers, SKAN encodings, the report, and the runtime schema
   - name: Goals
     description: Goals — versioned, data-only definitions of what counts as a conversion, owned by a campaign, an app registration or the account; the campaigns that pay for them; their outcomes; validation, evaluation and re-evaluation. Role permission `access_to_setup_section` on every route, and `manage_attribution_models` as well to write an app's or the account's goal (Setup › Mobile Apps' rule); money is null with `masked` for a role without `access_to_campaign_data`
+  - name: Review Plans
+    description: >-
+      Saved plans of which reports to check and how often, with action points
+      set from the account's target; the hourly cron runs each check when due
+      and records the rows past them.
   - name: Forecast Events
     description: Calendar events (holidays, promotions) that event-aware forecasting shifts predictions around
   - name: LTV
@@ -4849,6 +4854,300 @@ paths:
                     type: boolean
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/review-plans/suggest:
+    get:
+      tags: [Review Plans]
+      summary: Suggest a review plan
+      description: >-
+        Which checks to run and how often for a few answers about the
+        account, ranked by the problems named, with a body POST
+        /reports/review-plans saves (`draft`, null without a target).
+        `from_data=1` reads the monthly budget, sales and order value left
+        out from the account's last 30 days of real (bot-filtered) traffic.
+        Needs access_to_campaign_data. Nothing is saved.
+      operationId: suggestReviewPlan
+      parameters:
+        - {name: type, in: query, schema: {type: string, enum: [ecom, saas, lead, app, agent]}, description: The kind of business (default ecom)}
+        - {name: mode, in: query, schema: {type: string, enum: [cpa, roas]}, description: How the target is set (default cpa)}
+        - {name: target, in: query, schema: {type: number, exclusiveMinimum: true, minimum: 0}, description: The target cost per conversion, or the target ROAS as a multiple}
+        - {name: budget, in: query, schema: {type: number, exclusiveMinimum: true, minimum: 0}, description: The monthly ad budget; required unless from_data fills it}
+        - {name: aov, in: query, schema: {type: number, exclusiveMinimum: true, minimum: 0}, description: The average order value (roas mode)}
+        - {name: channels, in: query, schema: {type: string}, description: Comma-separated ad channels (google, meta, tiktok, microsoft, linkedin)}
+        - {name: other_channels, in: query, schema: {type: integer, minimum: 0, maximum: 50}, description: How many other channels besides those named}
+        - {name: problems, in: query, schema: {type: string}, description: Comma-separated problems to weigh the plan toward; an unknown one is a 422 naming the accepted ones}
+        - {name: currency, in: query, schema: {type: string, pattern: "^[A-Z]{3}$"}, description: The currency amounts are written in}
+        - {name: year, in: query, schema: {type: integer}, description: The year the calendar covers (default this year)}
+        - {name: from_data, in: query, schema: {type: integer, enum: [0, 1]}, description: Fill what was left out from the last 30 days}
+      responses:
+        "200":
+          description: The suggested plan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      groups: {type: array, items: {type: object}}
+                      start: {type: array, items: {type: object}, description: The checks to set up first}
+                      checks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key: {type: string}
+                            title: {type: string}
+                            kind: {type: string, enum: [rows, pacing, page]}
+                            every: {type: string, nullable: true}
+                            score: {type: number}
+                            why: {type: string}
+                            act: {type: string}
+                            where:
+                              type: object
+                              nullable: true
+                              properties:
+                                page: {type: string, nullable: true}
+                                path: {type: string, nullable: true}
+                                command: {type: string}
+                      skipped: {type: array, items: {type: string}}
+                      calendar: {type: array, items: {type: object}}
+                      draft:
+                        nullable: true
+                        allOf:
+                          - $ref: "#/components/schemas/ReviewPlanBody"
+                      filled_from_data:
+                        type: object
+                        nullable: true
+                        description: What from_data read, and the window it read
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/review-plans:
+    get:
+      tags: [Review Plans]
+      summary: List review plans
+      description: >-
+        The account's saved review plans with their checks, each check's
+        next and last run, and where the check is done. Needs
+        access_to_campaign_data. Takes no parameters.
+      operationId: listReviewPlans
+      responses:
+        "200":
+          description: The plans
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReviewPlan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Review Plans]
+      summary: Save a review plan
+      description: >-
+        A named plan of checks with the account's target. Each check runs
+        on its cadence from the hourly cron (Mondays at 06:00 in the
+        account's time zone: weekly, the first Monday of the month, of a
+        quarter, or of March and September), or once, or only when run by
+        hand (launch). A rows check flags rows whose cost per conversion
+        passes target x cut_multiple (default 1.5) as cuts and, where the
+        check scales, rows under target x scale_multiple (default 0.8) with
+        min_conversions as ones to scale. Honors Idempotency-Key.
+      operationId: createReviewPlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewPlanBody"
+      responses:
+        "201":
+          description: The saved plan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReviewPlan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/review-plans/{id}:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Review Plans]
+      summary: Get a review plan
+      operationId: getReviewPlan
+      responses:
+        "200":
+          description: The plan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReviewPlan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Review Plans]
+      summary: Replace a review plan
+      description: >-
+        Every field and the whole list of checks. A check sent with its id
+        keeps its runs, and its schedule unless its cadence changed; a check
+        left out is deleted with its runs; one without an id is new. PATCH
+        is served the same way and also needs the whole body.
+      operationId: replaceReviewPlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewPlanBody"
+      responses:
+        "200":
+          description: The plan as saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReviewPlan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      parameters:
+        - $ref: "#/components/parameters/dryRun"
+      tags: [Review Plans]
+      summary: Delete a review plan
+      description: Hard delete of the plan, its checks and their runs.
+      operationId: deleteReviewPlan
+      responses:
+        "200":
+          description: >-
+            Dry-run preview (`dry_run=1`): the delete was not performed. Its
+            `cascade` counts the plan's checks and recorded runs.
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /reports/review-plans/{id}/run:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    post:
+      tags: [Review Plans]
+      summary: Run a review plan now
+      description: >-
+        Runs every check of the plan, or the one `check_id` names, and
+        records each run beside the scheduled ones. The schedule is left as
+        it was; a one-time check that has run has no next run. A check that
+        cannot run is answered and recorded as failed.
+      operationId: runReviewPlan
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                check_id: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: One run per check, in the plan's order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReviewPlanRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/review-plans/{id}/runs:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Review Plans]
+      summary: A review plan's recorded runs
+      description: Newest first; the 12 newest are kept per check.
+      operationId: listReviewPlanRuns
+      parameters:
+        - {name: check_id, in: query, schema: {type: integer, minimum: 1}, description: Only this check's runs}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
+      responses:
+        "200":
+          description: The runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReviewPlanRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -17315,6 +17614,106 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    # ── Review plans ───────────────────────────────────────────────────
+
+    ReviewPlanBody:
+      type: object
+      additionalProperties: false
+      required: [name, target_mode, target, checks]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        target_mode: {type: string, enum: [cpa, roas]}
+        target:
+          type: number
+          description: A cost per conversion (cpa), or a return on ad spend as a multiple, 100 at most (roas)
+        monthly_budget:
+          type: number
+          nullable: true
+          description: The monthly ad budget; the pacing check needs it
+        checks:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [check, cadence]
+            properties:
+              id: {type: integer, minimum: 1, description: An existing check's id (PUT only), keeping its runs}
+              check:
+                type: string
+                enum: [wasted_spend, split_tests, breakeven_bids, late_sales, tracking_links, ad_fatigue, budget_moves, platform_claims, test_sizing, payback, hours_of_day, countries, pacing, weekly_review, cohort_retention]
+                description: A check this server can do; a check whose page this version lacks is a 422
+              cadence: {type: string, enum: [once, weekly, monthly, quarterly, half, launch]}
+              lookback_days: {type: integer, minimum: 1, maximum: 400, nullable: true, description: Rows checks only}
+              skip_recent_days: {type: integer, minimum: 0, maximum: 60, nullable: true, description: Most recent days left out for sales still to come; rows checks only}
+              cut_multiple: {type: number, nullable: true, description: Above 1 and at most 10; rows checks only}
+              scale_multiple: {type: number, nullable: true, description: Between 0 and 1; rows checks that scale only}
+              min_cost: {type: number, nullable: true, description: The spend a row needs before it is judged; rows checks only}
+              min_conversions: {type: integer, minimum: 1, maximum: 10000, nullable: true, description: Conversions a row needs before it is scaled; rows checks only}
+              pace_tolerance_pct: {type: number, nullable: true, description: Above 0 and at most 100; pacing only}
+
+    ReviewPlan:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        target_mode: {type: string, enum: [cpa, roas]}
+        target: {type: number}
+        monthly_budget: {type: number, nullable: true}
+        created_at: {type: integer}
+        updated_at: {type: integer}
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: integer}
+              check: {type: string}
+              title: {type: string}
+              kind: {type: string, enum: [rows, pacing, page], nullable: true}
+              cadence: {type: string}
+              position: {type: integer}
+              lookback_days: {type: integer, nullable: true}
+              lookback_days_default: {type: integer, description: Present for a rows check without its own lookback_days}
+              skip_recent_days: {type: integer, nullable: true}
+              cut_multiple: {type: number, nullable: true}
+              scale_multiple: {type: number, nullable: true}
+              min_cost: {type: number, nullable: true}
+              min_conversions: {type: integer, nullable: true}
+              pace_tolerance_pct: {type: number, nullable: true}
+              next_run_at: {type: integer, nullable: true, description: Null for a launch check or a one-time check that has run}
+              last_run_at: {type: integer, nullable: true}
+              where:
+                type: object
+                nullable: true
+                properties:
+                  page: {type: string, nullable: true}
+                  path: {type: string, nullable: true}
+                  command: {type: string}
+
+    ReviewPlanRun:
+      type: object
+      properties:
+        id: {type: integer, description: Present in the recorded list}
+        check_id: {type: integer}
+        check: {type: string}
+        ran_at: {type: integer}
+        window_from: {type: integer, nullable: true}
+        window_to: {type: integer, nullable: true}
+        status:
+          type: string
+          enum: [flagged, clear, due, failed, unavailable]
+          description: >-
+            flagged: rows past an action point; clear: none; due: a check
+            done on a page, now due; failed: it could not run;
+            unavailable: this server lacks what it needs
+        flagged_rows: {type: integer}
+        result:
+          type: object
+          nullable: true
+          description: What the check read (action points, rows to cut or scale, pacing figures)
+        result_unreadable: {type: boolean, description: Present in the recorded list}
+
     SkillSettings:
       type: object
       description: The settings a skill was written for, defaults filled in
