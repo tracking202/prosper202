@@ -1,9 +1,9 @@
-// Runs door 7's engine on the cases in the file argv[2] (JSON: [{groups, last,
+// Runs the reference engine (budget-reference-engine.js) on the cases in the file argv[2] (JSON: [{groups, last,
 // has_revenue, options}]) and prints its plans in BudgetPlanner's shape.
 // Non-finite numbers are printed as strings, which JSON cannot carry.
 'use strict';
 const fs = require('fs');
-const engine = require('./door7-budget-engine.js');
+const engine = require('./budget-reference-engine.js');
 const num = x => (typeof x === 'number' && !isFinite(x) ? String(x) : x);
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, num(o[k])]));
 const cases = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));

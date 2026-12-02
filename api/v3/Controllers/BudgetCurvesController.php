@@ -13,8 +13,8 @@ use Prosper202\Report\Budget\BudgetPlanner;
 /**
  * GET /reports/budget-curves: for each traffic source account (or campaign,
  * or traffic source), what a day's spend brings back, and today's total
- * budget moved to where the next dollar earns most (BudgetPlanner, the
- * advent calendar's door 7 on this install's own numbers).
+ * budget moved to where the next dollar earns most (BudgetPlanner, on this
+ * install's own numbers).
  *
  * The days are the reports' own: GET /reports/breakdown picks the sources
  * that spent most in the window, and GET /reports/timeseries gives each its

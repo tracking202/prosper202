@@ -148,7 +148,7 @@ final class BudgetCurvesControllerTest extends TestCase
         return new BudgetCurvesController($db, 1, $this->reports($groups, $extraCost, $truncated), self::NOW, 'UTC');
     }
 
-    public function testItPlansTheReportsDaysAsTheDoorWould(): void
+    public function testItPlansTheReportsDaysAsTheReferenceEngineWould(): void
     {
         $groups = self::shoes();
         $answer = $this->controller($groups)->curves([]);

@@ -1,4 +1,4 @@
-/* Door 7 engine: fit a diminishing-returns curve per campaign and move the same budget to where the next dollar earns most. Pure math, no DOM. */
+/* Budget returns reference engine: fit a diminishing-returns curve per campaign and move the same budget to where the next dollar earns most. Pure math, no DOM. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.BudgetEngine = factory();

@@ -8,11 +8,11 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Report\Budget\BudgetPlanner;
 
 /**
- * The budget returns curves exist twice: the advent calendar's door 7 runs
- * them in the visitor's browser (door7-budget-engine.js, its engine as
- * published), and BudgetPlanner runs them on Prosper202's own spend and sales.
+ * The budget returns curves exist twice: a JavaScript reference engine runs
+ * them in a browser (budget-reference-engine.js, the engine as published),
+ * and BudgetPlanner runs them on Prosper202's own spend and sales.
  * Two implementations of one answer drift unless something compares them
- * (CLAUDE.md #24), so this runs the door's engine under node on the same days
+ * (CLAUDE.md #24), so this runs the reference engine under node on the same days
  * and requires the same plan: every fit, budget, range and gain, the seeded
  * draws included, to within what the two runtimes' maths libraries allow.
  */
@@ -82,14 +82,14 @@ final class BudgetPlannerParityTest extends TestCase
         ];
     }
 
-    public function testTheAppPlansWhatDoorSevenPlans(): void
+    public function testTheAppPlansWhatTheReferenceEnginePlans(): void
     {
         $node = trim((string) shell_exec('command -v node 2>/dev/null'));
         if ($node === '') {
-            self::markTestSkipped('node is not installed; the door\'s engine cannot be run here');
+            self::markTestSkipped('node is not installed; the reference engine cannot be run here');
         }
         $cases = self::cases();
-        $input = tempnam(sys_get_temp_dir(), 'p202-door7-');
+        $input = tempnam(sys_get_temp_dir(), 'p202-budget-');
         self::assertIsString($input);
         try {
             $json = json_encode($cases, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
@@ -101,16 +101,16 @@ final class BudgetPlannerParityTest extends TestCase
             @unlink($input);
         }
         $out = implode("\n", $lines);
-        self::assertSame(0, $status, "door 7's engine ran under node: $out");
-        $door = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($door);
-        self::assertCount(count($cases), $door);
+        self::assertSame(0, $status, "the reference engine ran under node: $out");
+        $reference = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($reference);
+        self::assertCount(count($cases), $reference);
 
         $states = [];
         foreach ($cases as $i => $case) {
             $plan = BudgetPlanner::plan($case['groups'], $case['last'], $case['has_revenue'], $case['options']);
             $ours = self::shape($plan);
-            self::compare($door[$i], $ours, "case $i");
+            self::compare($reference[$i], $ours, "case $i");
             foreach ($ours['camps'] as $camp) {
                 $states[$camp['state']] = true;
             }
@@ -170,23 +170,28 @@ final class BudgetPlannerParityTest extends TestCase
         return $out;
     }
 
-    private static function compare(mixed $door, mixed $ours, string $path): void
+    private static function compare(mixed $reference, mixed $ours, string $path): void
     {
-        if (is_array($door)) {
+        if (is_array($reference)) {
             self::assertIsArray($ours, $path);
-            self::assertSame(array_keys($door), array_keys($ours), "$path: the same fields");
-            foreach ($door as $k => $v) {
+            self::assertSame(array_keys($reference), array_keys($ours), "$path: the same fields");
+            foreach ($reference as $k => $v) {
                 self::compare($v, $ours[$k], "$path.$k");
             }
 
             return;
         }
-        if ((is_int($door) || is_float($door)) && (is_int($ours) || is_float($ours))) {
-            $tolerance = 1e-9 * max(1.0, abs((float) $door));
-            self::assertEqualsWithDelta((float) $door, (float) $ours, $tolerance, "$path: door $door, app $ours");
+        if ((is_int($reference) || is_float($reference)) && (is_int($ours) || is_float($ours))) {
+            $tolerance = 1e-9 * max(1.0, abs((float) $reference));
+            self::assertEqualsWithDelta(
+                (float) $reference,
+                (float) $ours,
+                $tolerance,
+                "$path: reference $reference, app $ours"
+            );
 
             return;
         }
-        self::assertSame($door, $ours, $path);
+        self::assertSame($reference, $ours, $path);
     }
 }

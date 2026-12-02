@@ -8,9 +8,10 @@ namespace Prosper202\Report\Budget;
  * Budget returns curves: for each source, what a day's spend brings back, and
  * the same total budget moved to where the next dollar earns most.
  *
- * This is the advent calendar's door 7 engine (07a-budget-engine.js), ported
- * line for line so the two give the same answer on the same days
- * (BudgetPlannerParityTest runs the door's own JS on the same input):
+ * This is a line-for-line port of the JavaScript reference engine
+ * (tests/Report/Budget/budget-reference-engine.js), so the two give the same
+ * answer on the same days (BudgetPlannerParityTest runs that JS on the same
+ * input):
  *
  * - outcome a day = A * spend^b, fitted as a quasi-Poisson regression on the
  *   log of daily spend, with a prior on b that assumes today's split is about
@@ -23,7 +24,7 @@ namespace Prosper202\Report\Budget;
  *   taken off every gain.
  *
  * Divisions go through fdiv() and min/max through jsMin()/jsMax(), so an
- * infinity or NaN travels as it does in the door's JavaScript instead of
+ * infinity or NaN travels as it does in the reference engine's JavaScript instead of
  * throwing or being dropped by PHP's comparison rules.
  */
 final class BudgetPlanner
@@ -186,7 +187,7 @@ final class BudgetPlanner
 
     /**
      * The 10th to 90th percentile of the curve at a spend, from the fit's
-     * error, as the door draws its band.
+     * error, as the reference engine draws its band.
      *
      * @param array{a: float, m: float, cov: array{0: array{0: float, 1: float}, 1: array{0: float, 1: float}}} $fit
      * @param array{A: float, b: float} $curve
@@ -543,7 +544,7 @@ final class BudgetPlanner
     }
 
     /**
-     * The door's own test for a move worth making: two curves or more, 75%
+     * The reference engine's test for a move worth making: two curves or more, 75%
      * sure it beats today's split, a gain over 1%, and at least 2% of the
      * budget moved.
      *
@@ -557,13 +558,13 @@ final class BudgetPlanner
             && $plan['moved'] >= $plan['budget'] * 0.02;
     }
 
-    /** How fast returns fall off, in the door's words. */
+    /** How fast returns fall off, in the reference engine's words. */
     public static function bendLabel(float $b): string
     {
         return $b < 0.45 ? 'fast' : ($b < 0.7 ? 'steadily' : 'slowly');
     }
 
-    /** @return \Closure(): float the door's LCG, the same numbers for the same seed */
+    /** @return \Closure(): float the reference engine's LCG, the same numbers for the same seed */
     private static function random(int $seed): \Closure
     {
         $x = $seed & 0xFFFFFFFF;
