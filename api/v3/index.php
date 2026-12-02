@@ -539,6 +539,13 @@ try {
             );
         }, [$setupSection]);
 
+        // Setup › Check Ad Copy: pasted copy or saved text ads checked against
+        // the platforms' limits and rules. Stores nothing (a read scope suffices,
+        // below), no preview and nothing to stage.
+        $router->group('/text-ads', function (Router $r) use ($crud, $payload) {
+            $r->post('/check-copy', fn() => $crud(\Api\V3\Controllers\TextAdsController::class)->checkCopy($payload));
+        }, [$setupSection]);
+
         // Tracker sub-resource: Setup › Get Links' link.
         $router->group('/trackers', function (Router $r) use ($crud, $queryParams) {
             $r->get('/{id}/url', fn($ctx) => $crud(\Api\V3\Controllers\TrackersController::class)->getTrackingUrl(PathId::of($ctx), $queryParams));
@@ -1748,7 +1755,7 @@ try {
                 'trackers'      => '/trackers',
                 'landing_pages' => '/landing-pages',
                 'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
-                'text_ads'      => '/text-ads',
+                'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
@@ -2181,6 +2188,12 @@ try {
             // An account health check computes over the export in the body
             // (and reads the account's reports) and stores nothing. After the
             // staged override, as /apps/verify is.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/text-ads/check-copy') {
+            // Checking ad copy computes over the body (or reads the account's
+            // text ads) and stores nothing. After the staged override, as
+            // /apps/verify is.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && preg_match('#^/landing-pages/[^/]+/check$#', $path) === 1) {

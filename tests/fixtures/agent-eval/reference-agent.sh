@@ -198,6 +198,15 @@ case "$ask" in
         export=$(printf '%s\n' "$ask" | sed -n '/^Keyword report$/,$p')
         p202 report account-health --export "$export" --json | jq -r '.data.fix_list'
         ;;
+    # Ad copy (setup-text-ads.json): the copy pasted in the ask is checked
+    # for Google as it stands; each line's status, issues and suggested
+    # rewrite are the reply. Reads only.
+    *"Will Google Ads accept this responsive search ad"*)
+        copy=$(printf '%s\n' "$ask" | sed -n '/^[HD][0-9]:/p')
+        checked=$(p202 text-ad check-copy --platform google --copy "$copy" --json)
+        printf 'Not as it is (`p202 text-ad check-copy --platform google`):\n%s\n' \
+            "$(printf '%s' "$checked" | jq -r '.data.ads[0].lines[]? | "- \(.role) \(.index) (\(.counts[0].count)/\(.counts[0].limit)): \(.status)" + ([.issues[] | " \(.what). \(.fix // "")"] | join(";")) + (if .suggested then " Use: \(.suggested)" else "" end)')"
+        ;;
     # Text ads (setup-text-ads.json): an ad is a campaign's or an advanced
     # landing page's, and a tracker carries the one its link shows.
     *"EVAL Spring Ad"*)

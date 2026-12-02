@@ -35,6 +35,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Campaigns', 'tracking202/setup/aff_campaigns.php', ['aff_campaigns.php']],
         ['Landing Pages', 'tracking202/setup/landing_pages.php', ['landing_pages.php']],
         ['Text Ads', 'tracking202/setup/text_ads.php', ['text_ads.php']],
+        ['Check Ad Copy', 'tracking202/setup/check_ad_copy.php', ['check_ad_copy.php']],
         ['Redirector', 'tracking202/setup/rotator.php', ['rotator.php']],
         ['Mobile Apps', 'tracking202/setup/mobile_apps.php', ['mobile_apps.php']],
         ['Get LP Code', 'tracking202/setup/get_landing_code.php', ['get_landing_code.php', 'get_simple_landing_code.php', 'get_adv_landing_code.php']],

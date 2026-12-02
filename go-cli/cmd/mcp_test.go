@@ -296,6 +296,8 @@ var mcpReadToolRequired = map[string]map[string]string{
 	"maxx_experiment_sources":  {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_insights": {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_live":     {"key": "exp_abcdefgh1234"},
+	// It needs one source of copy; pasted copy is the one with no ids.
+	"text_ad_check_copy": {"copy": "H1: Spring sale on boots"},
 }
 
 // A read tool's POST that changes no setup (api.isReadOnlyPost), with why.
@@ -306,6 +308,9 @@ var mcpReadToolPosts = map[string]string{
 	// The server checks the export it is sent and keeps nothing; it asks a
 	// read scope.
 	"POST /api/v3/reports/account-health": "report_account_health",
+	// The server checks the copy it is sent, or the account's saved text ads,
+	// and keeps nothing; it asks a read scope.
+	"POST /api/v3/text-ads/check-copy": "text_ad_check_copy",
 }
 
 // Every read tool, run with placeholder arguments, asks the install for data
