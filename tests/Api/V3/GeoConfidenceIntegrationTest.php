@@ -229,6 +229,8 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertSame('early', $rows['Tinyland']['class']);
         self::assertContains($rows['Lossland']['class'], ['pull', 'exclude']);
         self::assertEqualsWithDelta($want['model']['target'], $answer['model']['target'], 1e-6);
+        self::assertSame(92.0, $answer['model']['account_sales'], 'the page says how many of the sales it needs');
+        self::assertSame(GeoConfidence::MIN_ACCOUNT_SALES, $answer['model']['min_account_sales']);
         self::assertSame(['locations' => 1, 'total_clicks' => 10, 'total_cost' => 50.0, 'total_leads' => 1, 'total_income' => 50.0], $answer['unplaced']);
         self::assertStringContainsString("Geoland\t+", (string) $answer['exports']['google_ads']);
     }

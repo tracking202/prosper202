@@ -87,7 +87,18 @@ $unplacedLine = static function (array $unplaced) use ($money): string {
         . $money((float) $unplaced['total_cost']) . ' spend, ' . number_format($sales) . ($sales === 1 ? ' sale' : ' sales')
         . ') is left out: no ad platform can target it.';
 };
-$percent = static fn (float $fraction): string => number_format($fraction * 100) . '%';
+// Rounded toward 50%: a chance short of a verdict's 80% (or past its 20%)
+// never shows as reaching it.
+$percent = static fn (float $fraction): string => number_format(
+    $fraction >= 0.5 ? floor($fraction * 100 + 1e-9) : ceil($fraction * 100 - 1e-9)
+) . '%';
+$floorsNote = 'Nothing is called before your account has 10 sales'
+    . ($metric === 'roas'
+        ? ', and a location needs 10 sales of its own to be scaled on return: until then'
+            . ' one large sale is not read as its sale value, and its sales count in your'
+            . ' target at your average'
+        : '')
+    . '.';
 $figure = static fn (?float $v): string => $v === null ? '' : ($metric === 'cpa' ? $money($v) : number_format($v, 2) . 'x');
 
 $filters = [
@@ -260,7 +271,19 @@ template_top('Geo Confidence');
             </tbody>
         </table>
     </div>
-    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more; Exclude is 90% sure with enough seen.<?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
+    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more; Exclude is 90% sure with enough seen. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
+
+    <?php
+    $accountSales = $report['judged'] ? (float) $report['model']['account_sales'] : 0.0;
+    $salesNeeded = $report['judged'] ? (int) $report['model']['min_account_sales'] : 0;
+    if ($accountSales < $salesNeeded) {
+        ?>
+        <p class="form-text">Every location is Too early: your account has
+            <?php echo $e(number_format($accountSales)); ?> of the
+            <?php echo $salesNeeded; ?> sales it needs before any is called.</p>
+        <?php
+    }
+    ?>
 
     <?php if ($report['judged'] && (int) $report['totals']['no_cost']['locations'] > 0) { ?>
         <p class="form-text">A location with no cost recorded is Too early: nothing says what a sale costs

@@ -224,6 +224,123 @@ final class GeoConfidenceTest extends TestCase
         }
     }
 
+    /**
+     * @param list<array{0: string, 1: float, 2: float, 3: float}> $rows key, cost, sales, income
+     * @return list<array{key: string, cost: float, sales: float, income: float}>
+     */
+    private static function locations(array $rows): array
+    {
+        return array_map(static fn (array $r): array => [
+            'key' => $r[0], 'cost' => (float) $r[1], 'sales' => (float) $r[2], 'income' => (float) $r[3],
+        ], $rows);
+    }
+
+    /**
+     * Under roas one sale worth 400 on a cost of 2 is a sale value of one
+     * sale, which the chance cannot carry: it is not a winner, and it does
+     * not raise the account's target until the mature locations read as
+     * missing it.
+     */
+    public function testOneLuckySaleUnderRoasIsNotAWinnerAndDoesNotMoveTheTarget(): void
+    {
+        $got = GeoConfidence::judge(self::locations([
+            ['US', 50000, 5000, 250000], ['CA', 5000, 500, 25000], ['Town', 2, 1, 400],
+        ]), 'roas', null, 0.5);
+        self::assertSame('early', $got['rows']['Town']['class'], 'one sale is not a winner');
+        self::assertSame(0.0, $got['rows']['Town']['bid_adjustment']);
+        self::assertSame('keep', $got['rows']['US']['class']);
+        self::assertSame('keep', $got['rows']['CA']['class']);
+        self::assertSame(0, $got['totals']['classes']['scale']['locations']);
+
+        $got = GeoConfidence::judge(self::locations([['US', 1000, 100, 5000], ['X', 1, 1, 1000]]), 'roas', null, 0.5);
+        $what = 'X counts at the sale value of the rest';
+        self::assertEqualsWithDelta((5000.0 + 50.0) / 1001.0, $got['model']['target'], 1e-9, $what);
+        $what = 'the mature location at its own return is not pulled back';
+        self::assertSame('keep', $got['rows']['US']['class'], $what);
+        self::assertSame('early', $got['rows']['X']['class']);
+    }
+
+    /**
+     * The other side of that floor: a location with few sales is judged at
+     * the higher of its sale value and the account's, so few big sales, or
+     * few small ones on little spend, are not pulled back, few small ones on
+     * a lot of spend still are, and one with enough sales can be a winner on
+     * its own value.
+     */
+    public function testFewSalesUnderRoasAreJudgedAtTheHigherSaleValue(): void
+    {
+        $b = static fn (array $b): string => GeoConfidence::judge(
+            self::locations([['US', 10000, 1000, 50000], ['B', ...$b]]),
+            'roas',
+            null,
+            0.5
+        )['rows']['B']['class'];
+        self::assertSame('early', $b([300, 3, 3000]));
+        self::assertSame('keep', $b([30, 9, 45]), 'nine small sales on little spend are not sure to miss');
+        self::assertContains($b([300, 3, 30]), ['pull', 'exclude']);
+        self::assertSame('exclude', $b([100, 0, 0]), 'ten targets of spend with no sale');
+        self::assertSame('scale', $b([1000, 100, 10000]));
+    }
+
+    /**
+     * On one or two sales in the whole account nothing is sure: no location
+     * is scaled, pulled back or excluded, whatever its own figures.
+     */
+    public function testAYoungAccountHasEveryLocationEarly(): void
+    {
+        $cases = [
+            'one sale' => [['A', 0.01, 1, 0], ['B', 100, 0, 0]],
+            'two sales' => [['A', 0.10, 2, 0], ['B', 100, 0, 0]],
+            'one short of the minimum' => [['A', 0.10, 2, 0], ['B', 1000, 0, 0], ['C', 70, 7, 0]],
+        ];
+        foreach ($cases as $what => $rows) {
+            $got = GeoConfidence::judge(self::locations($rows), 'cpa', null, 0.5);
+            foreach ($got['rows'] as $key => $row) {
+                self::assertSame('early', $row['class'], "$what: $key");
+                self::assertSame(0.0, $row['bid_adjustment'], "$what: $key");
+                self::assertNotNull($row['chance_beats_target'], "$what: $key keeps its odds");
+            }
+            self::assertSame(GeoConfidence::MIN_ACCOUNT_SALES, $got['model']['min_account_sales']);
+            $set = GeoConfidence::judge(self::locations($rows), 'cpa', 5.0, 0.5);
+            $classes = array_column($set['rows'], 'class');
+            self::assertSame([], array_diff($classes, ['early']), "$what, a target set");
+        }
+        $atMinimum = self::locations([['A', 0.10, 2, 0], ['B', 1000, 0, 0], ['C', 80, 8, 0]]);
+        $got = GeoConfidence::judge($atMinimum, 'cpa', null, 0.5);
+        self::assertContains($got['rows']['B']['class'], ['pull', 'exclude'], 'at the minimum, judged');
+    }
+
+    /**
+     * An account whose locations spread widely fits the weakest prior (1
+     * sale), and the ported model then calls 2 sales on $0.05 a sure winner
+     * and no sale on one target's spend a pull back. judge() holds the prior
+     * to MIN_PRIOR_SALES.
+     */
+    public function testADiverseAccountsPriorIsWorthAtLeastFiveSales(): void
+    {
+        $diverse = [];
+        foreach ([30, 1, 20, 0, 15, 2, 10, 0, 25, 3] as $i => $sales) {
+            $diverse[] = ["L$i", 100, $sales, 50 * $sales];
+        }
+        $rate = 106 / 1000;
+        $items = array_map(static fn (array $r): array => ['C' => (float) $r[2], 'E' => $r[1] * $rate], $diverse);
+        $what = 'the weakest prior is the fitted one';
+        self::assertSame(GeoConfidence::STRENGTH_MIN, GeoConfidence::strength($items), $what);
+
+        $city = self::locations([...$diverse, ['City', 0.05, 2, 100]]);
+        self::assertSame('scale', GeoConfidence::model($city, 'cpa', null, 0.5)['rows']['City']['class'], 'as ported');
+        $got = GeoConfidence::judge($city, 'cpa', null, 0.5);
+        self::assertSame(GeoConfidence::MIN_PRIOR_SALES, $got['model']['prior_sales']);
+        self::assertNotSame('scale', $got['rows']['City']['class']);
+        self::assertLessThan(GeoConfidence::SURE, $got['rows']['City']['chance_beats_target']);
+
+        $zero = self::locations([...$diverse, ['Zero', 1000 / 106, 0, 0]]);
+        self::assertSame('pull', GeoConfidence::model($zero, 'cpa', null, 0.5)['rows']['Zero']['class'], 'as ported');
+        $what = 'no sale on one target of spend happens 37% of the time at the target';
+        $class = GeoConfidence::judge($zero, 'cpa', null, 0.5)['rows']['Zero']['class'];
+        self::assertNotContains($class, ['pull', 'exclude'], $what);
+    }
+
     /** The quantile inverts the gamma CDF the chances come from. */
     public function testQuantileInvertsTheDistribution(): void
     {

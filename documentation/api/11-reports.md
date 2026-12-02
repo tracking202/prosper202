@@ -263,6 +263,19 @@ window and filters, spend-ledger cost included) plus:
   80% sure it misses), `exclude` (at least 90% sure it misses, with enough
   seen), `early` (too little seen to judge, or no cost recorded) or `keep`.
   Rows come in that order, costliest first within a class.
+
+Three floors keep a small or lucky figure from being called. Below 10 sales
+in the account (`model.min_account_sales`) every location is `early`: the
+account's own rate, which each location is shrunk toward, is itself unsure
+by more than ±30%. The prior is worth at least 5 sales (`model.prior_sales`),
+so a location with no sale is not pulled back until it has spent about 1.7
+times the account's cost per sale, nor excluded before 5 times. Under `roas`
+a location's sale value is only its income over its sales, with nothing to
+say how far one sale can stray, so a location with fewer than 10 sales is
+never `scale`: it is judged at the higher of its own sale value and the
+account's (a `pull` or `exclude` holds even if its sales are worth what they
+seemed), and it counts in the account's default target at the others'
+average sale value, so one large sale moves neither.
 - `bid_adjustment`: 0.25 is +25%, -0.3 is -30%, rounded to 5 points; 0 for
   `keep`, `early` and `exclude`. An increase is capped at `max_increase`, a
   cut at 90%.
@@ -291,7 +304,8 @@ and TikTok. A list with nothing in it is null.
   "total_cost": 4200, "total_leads": 210, "cpa": 20, "class": "scale", "bid_adjustment": 0.25,
   "chance_beats_target": 0.9986, "estimate": 20.0966, "estimate_low": 18.4627, "estimate_high": 21.9995}],
  "level": "country", "judged": true, "not_judged_because": null,
- "model": {"max_increase": 50, "metric": "cpa", "target": 24.885993, "target_set": false, "prior_sales": 4.234011},
+ "model": {"max_increase": 50, "metric": "cpa", "target": 24.885993, "target_set": false, "prior_sales": 6.234011,
+   "account_sales": 210, "min_account_sales": 10},
  "unplaced": {"locations": 0, "total_clicks": 0, "total_cost": 0, "total_leads": 0, "total_income": 0},
  "exports": {"google_ads": "Location\tBid adjustment\nUnited States\t+25%", "exclusions": "United Kingdom"}}
 ```

@@ -33,9 +33,23 @@ use Prosper202\Statistics\GammaPoisson;
  * needs impression share, which no click carries, so every sure winner here
  * is 'scale'.
  *
- * Pure arithmetic with no I/O. It is a port of a JavaScript model and, for
- * the same inputs, answers what that model answers (GeoConfidenceTest holds
- * it to the model's own output).
+ * model() is a port of a JavaScript model and, for the same inputs, answers
+ * what that model answers (GeoConfidenceTest holds it to the model's own
+ * output). judge(), which a report calls, adds what the model did not have
+ * and which no location's figures can override (each threshold says what it
+ * guarantees where it is defined):
+ *  - an account with fewer than MIN_ACCOUNT_SALES sales has every location
+ *    early: the centre every location is shrunk to is itself unsure;
+ *  - the prior is worth at least MIN_PRIOR_SALES sales, so a young or
+ *    diverse account does not leave a gamma with its mass piled at 0;
+ *  - under roas a location's sale value is a point (the inputs are sums, so
+ *    nothing says how its sales vary), so one with fewer than VALUE_SALES
+ *    sales is never scaled, is judged at the higher of its own sale value
+ *    and the account's (a pull back or exclusion then holds even if its few
+ *    sales are worth what they seemed), and counts in the account's default
+ *    target and average sale value at that average, not at its own.
+ *
+ * Pure arithmetic with no I/O.
  */
 final class GeoConfidence
 {
@@ -56,6 +70,37 @@ final class GeoConfidence
 
     /** Sales' worth of the account's average sale value each location's own leans on (ROAS). */
     public const float VALUE_PRIOR_SALES = 5.0;
+
+    /**
+     * judge(): below this many sales in the account every location is early.
+     * The account's rate is the centre each location is shrunk to and the
+     * default target; on fewer than 10 sales it is unsure by more than ±30%
+     * (1/√10), three times the smallest bid change, and one location's luck
+     * is most of the account's figure. A target set by hand does not lift
+     * it, since the centre is the account's either way.
+     */
+    public const int MIN_ACCOUNT_SALES = 10;
+
+    /**
+     * judge(): the least the prior is worth, in sales. The fitted strength
+     * can be 1 (a diverse account) and the account rate's own doubt lowers
+     * it further (to 0.5 on one sale), and a gamma of shape under 1 puts its
+     * mass near 0: a location at the target cost with no sale read as 92%
+     * sure to miss, though no sale on that spend happens 37% of the time at
+     * the target. With 5, at the account's own cost per sale a location with
+     * no sale is pulled back only after about 1.7 targets of spend (no sale
+     * there 18% of the time at the target) and excluded only after 5 (0.7%);
+     * and 2 sales on next to no cost are not a sure winner (76%).
+     */
+    public const float MIN_PRIOR_SALES = 5.0;
+
+    /**
+     * judge(), roas: the sales a location needs before its own sale value
+     * can make it a winner or set the account's default target; twice the
+     * VALUE_PRIOR_SALES it leans on, so its own sales outweigh the account's
+     * two to one and a single sale is at most a tenth of them.
+     */
+    public const float VALUE_SALES = 10.0;
 
     /** The prior strengths searched, in sales: a log grid of GRID_STEPS + 1 points. */
     public const float STRENGTH_MIN = 1.0;
@@ -122,7 +167,7 @@ final class GeoConfidence
                 . ' costs: record cost (Update › CPC or the spend ledger) or pick another window.');
         }
         try {
-            $judged = self::model($paid, $metric, $target, $maxIncrease);
+            $judged = self::run($paid, $metric, $target, $maxIncrease, true);
         } catch (GeoConfidenceException $e) {
             throw $e;
         } catch (\RuntimeException $e) {
@@ -175,7 +220,8 @@ final class GeoConfidence
     /**
      * The JavaScript model as it runs, on locations that all carry cost,
      * sales and income at or above 0 (GeoConfidenceTest holds it to the
-     * model's own output). judge() is what a report calls.
+     * model's own output). judge() is what a report calls: it adds the
+     * floors in the class's docblock, which this leaves out.
      *
      * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
      *     every placed location, with cost, sales and income at or above 0
@@ -191,6 +237,27 @@ final class GeoConfidence
      */
     public static function model(array $locations, string $metric, ?float $target, float $maxIncrease): array
     {
+        return self::run($locations, $metric, $target, $maxIncrease, false);
+    }
+
+    /**
+     * The model, with judge()'s floors ($floors) or as ported.
+     *
+     * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
+     * @return array{
+     *     model: array<string, mixed>,
+     *     rows: array<string, array<string, mixed>>,
+     *     totals: array<string, mixed>
+     * }
+     * @throws GeoConfidenceException when the locations cannot be judged
+     */
+    private static function run(
+        array $locations,
+        string $metric,
+        ?float $target,
+        float $maxIncrease,
+        bool $floors
+    ): array {
         if (!in_array($metric, self::METRICS, true)) {
             throw new \InvalidArgumentException("No metric named $metric");
         }
@@ -200,7 +267,7 @@ final class GeoConfidence
         if ($target !== null && (!is_finite($target) || $target <= 0.0)) {
             throw new \InvalidArgumentException("The target must be above 0; got $target");
         }
-        $spend = $sales = $value = 0.0;
+        $spend = $sales = $value = $valueSales = $valueIncome = 0.0;
         foreach ($locations as $l) {
             foreach (['cost', 'sales', 'income'] as $field) {
                 if (!is_finite((float) $l[$field]) || $l[$field] < 0) {
@@ -210,6 +277,10 @@ final class GeoConfidence
             $spend += $l['cost'];
             $sales += $l['sales'];
             $value += $l['income'];
+            if ($l['sales'] >= self::VALUE_SALES) {
+                $valueSales += $l['sales'];
+                $valueIncome += $l['income'];
+            }
         }
         if (!($sales > 0.0)) {
             throw new GeoConfidenceException(null, 'There are no sales in these locations, so every one looks the same: pick a longer window.');
@@ -222,14 +293,30 @@ final class GeoConfidence
         }
 
         $rate = $sales / $spend;
-        $aov = $value / $sales;
         $accountCpa = $spend / $sales;
         $accountRoas = $value / $spend;
+        $aov = $value / $sales;
+        $targetRoas = $accountRoas;
+        if ($floors && $valueSales > 0.0 && $valueIncome > 0.0) {
+            // The sale value of the locations with enough sales to have one;
+            // the rest count at it, cost and sales kept.
+            $aov = $valueIncome / $valueSales;
+            $targetRoas = 0.0;
+            foreach ($locations as $l) {
+                $mature = $l['sales'] >= self::VALUE_SALES;
+                $targetRoas += $mature ? $l['income'] : $l['sales'] * $aov;
+            }
+            $targetRoas /= $spend;
+        }
         $targetSet = $target !== null;
-        $target ??= $metric === 'cpa' ? $accountCpa : $accountRoas;
+        $target ??= $metric === 'cpa' ? $accountCpa : $targetRoas;
 
         $items = array_map(static fn (array $l): array => ['C' => (float) $l['sales'], 'E' => $l['cost'] * $rate], $locations);
         $a0 = 1.0 / (1.0 / self::strength($items) + 1.0 / $sales);
+        if ($floors) {
+            $a0 = max(self::MIN_PRIOR_SALES, $a0);
+        }
+        $young = $floors && $sales < self::MIN_ACCOUNT_SALES;
 
         $rows = [];
         $unitQuantiles = [];
@@ -241,6 +328,10 @@ final class GeoConfidence
             $b = $s + $a0 / $rate;
             $locRate = $a / $b;
             $locAov = $metric === 'roas' ? ($v + self::VALUE_PRIOR_SALES * $aov) / ($c + self::VALUE_PRIOR_SALES) : $aov;
+            $fewSales = $floors && $metric === 'roas' && $c < self::VALUE_SALES;
+            if ($fewSales) {
+                $locAov = max($locAov, $aov);
+            }
             // Locations with as many sales share a shape, so the bisection runs once a shape.
             $unit = $unitQuantiles[sprintf('%.17g', $a)] ??= [self::quantile(self::LOW, $a, 1.0), self::quantile(self::HIGH, $a, 1.0)];
             $lo = $unit[0] / $b;
@@ -270,7 +361,9 @@ final class GeoConfidence
             }
 
             $adjustment = 0.0;
-            if ($beat >= self::SURE) {
+            if ($young || ($fewSales && $beat >= self::SURE)) {
+                $class = 'early';
+            } elseif ($beat >= self::SURE) {
                 $class = 'scale';
                 $adjustment = max(self::MIN_CHANGE, min($maxIncrease, self::round5($performance - 1.0)));
             } elseif ($miss >= self::SURE_TO_EXCLUDE && $deep) {
@@ -317,6 +410,8 @@ final class GeoConfidence
                 'average_sale_value' => $aov,
                 'prior_sales' => $a0,
                 'max_increase' => $maxIncrease,
+                'min_account_sales' => $floors ? self::MIN_ACCOUNT_SALES : null,
+                'account_sales' => $sales,
                 'range' => ['low' => self::LOW, 'high' => self::HIGH],
             ],
             'rows' => $rows,

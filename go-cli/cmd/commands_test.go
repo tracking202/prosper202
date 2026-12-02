@@ -143,7 +143,7 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // the summaries are where to cut. Raised to 34,000 for `p202 maxx`'s 21
 // commands (1,425 bytes at their shortest), which arrived with the catalog
 // 4 bytes under the old budget. Raised to 34,100 when `p202 report geo` and
-// `p202 skill`'s four commands met in 1.9.81 (34,065 bytes after cutting geo's
+// `p202 skill`'s four commands met in 1.9.81 (34,073 bytes after cutting geo's
 // summary).
 const briefCatalogBudget = 34100
 

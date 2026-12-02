@@ -42,8 +42,12 @@ var reportGeoCmd = &cobra.Command{
 		"how much it has seen, so a few lucky sales are not read as a winner: estimate, with a 10th-90th percentile\n" +
 		"range, and chance_beats_target. Each gets a class: scale (80% sure or more it beats the target, with a bid\n" +
 		"increase up to --max-increase percent), pull (80% sure or more it misses, with a bid cut), exclude (90% sure\n" +
-		"it misses, with enough seen), early (too little seen to judge) or keep.\n\n" +
-		"The target is the account's own over the window unless --target sets one. Traffic GeoIP could not place\n" +
+		"it misses, with enough seen), early (too little seen to judge: no estimate when no cost is recorded) or\n" +
+		"keep. Below 10 sales in the account every location is early, and the prior is worth at least 5 sales.\n" +
+		"Under roas a location with fewer than 10 sales is never scaled (its sale value rests on too few sales):\n" +
+		"it is judged at the higher of its own sale value and the account's, so a pull or exclude still holds.\n\n" +
+		"The target is the account's own over the window unless --target sets one; under roas a location with\n" +
+		"fewer than 10 sales counts in it at the others' average sale value. Traffic GeoIP could not place\n" +
 		"is summed apart (unplaced) and judged nowhere.\n\n" +
 		"--export prints the lists to paste: google-ads or microsoft-ads location bid adjustments, exclusions, or\n" +
 		"budget-moves for platforms without location bids (Meta, TikTok); all prints each. Nothing is changed on any\n" +
