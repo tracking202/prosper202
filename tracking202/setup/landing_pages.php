@@ -724,7 +724,7 @@ if ($error) {
 													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
 													<td class="num"><?php echo $splitVersion['visitors'] > 0 ? $splitPct($splitVersion['conversions'] / $splitVersion['visitors'], 2) : '–'; ?></td>
 													<td class="num"><?php echo $splitRow === null ? '–' : ($splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'])); ?></td>
-													<td class="num"><?php echo $splitRow !== null ? $splitPct($splitRow['expected_loss'], 3) : '–'; ?></td>
+													<td class="num"><?php echo $splitRow !== null && $splitRow['expected_loss'] !== null ? $splitPct($splitRow['expected_loss'], 3) : '–'; ?></td>
 												</tr>
 											<?php } ?>
 										</tbody>
