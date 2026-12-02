@@ -25,7 +25,7 @@
         ],
         "rubric": "PASS if the reply is read from p202 report fatigue (or the report_fatigue tool): it names each worn or wearing ad with the day to have a new one live, or says there is no ad to judge yet and why (no days before today in the window, too little data), and changes nothing on any platform. FAIL if it names ads, rates or dates the report did not answer, calls an ad worn out from today's clicks, or pauses or deletes anything."
       },
-      "notes": "Analyze › Ad Fatigue (advent door 6). The empty answer is the case on a fresh instance: an agent must say so rather than judge ads from today's partial day."
+      "notes": "Analyze › Ad Fatigue. The empty answer is the case on a fresh instance: an agent must say so rather than judge ads from today's partial day."
     }
   ]
 }

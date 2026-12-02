@@ -7,7 +7,7 @@ namespace Tests\Report\Fatigue;
 /**
  * Days of ads the fatigue tests share: whole numbers drawn from a seeded
  * generator of their own (no mt_rand, whose sequence PHP versions have
- * changed), so the door and the app read the very same figures.
+ * changed), so the JavaScript engine and the app read the very same figures.
  */
 final class FatigueCases
 {
@@ -139,12 +139,12 @@ final class FatigueCases
     }
 
     /**
-     * The door's names for the same data.
+     * The JavaScript engine's names for the same data.
      *
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
-    public static function forDoor(array $data): array
+    public static function forEngine(array $data): array
     {
         return [
             'ads' => $data['ads'],

@@ -6,19 +6,19 @@ namespace Prosper202\Report\Fatigue;
 
 /**
  * Which ads are wearing out, how fast, and when each crosses a target cost
- * per sale: the advent calendar's door 6 engine (analyze(), fitDecay(),
+ * per sale: the JavaScript fatigue engine (analyze(), fitDecay(),
  * fitCommon() and the distributions under them), statement for statement,
- * so the app and the door answer alike (FatigueModelParityTest runs the
- * door's own engine under node and compares).
+ * so the two answer alike (FatigueModelParityTest runs the JavaScript
+ * engine under node and compares).
  *
- * The door reads one rate: clicks per impression. Here a day's "exposures"
+ * The JavaScript engine reads one rate: clicks per impression. Here a day's "exposures"
  * and "events" are whatever the report measures (FatigueReport): an ad
  * platform's impressions and clicks, or Prosper202's clicks and sales. The
- * door's names stay on the inputs (impr, clicks, spend, conv) so the two
+ * engine's names stay on the inputs (impr, clicks, spend, conv) so the two
  * read side by side.
  *
  * Every division that JavaScript answers with Infinity or NaN is fdiv()
- * here: PHP's `/` throws on zero, and the door never refuses.
+ * here: PHP's `/` throws on zero, and the JavaScript engine never refuses.
  */
 final class FatigueModel
 {
@@ -47,8 +47,8 @@ final class FatigueModel
      *     has_spend: bool, has_conv: bool, first: int, last: int} $data
      *     days are whole day numbers (days since 1970-01-01 of the account's calendar), each ad's in order
      * @param array{target?: ?float, lead?: ?int, events?: string} $opts events: the word a thin ad's reason counts
-     *     its events in (the door's "clicks"; "sales" when the events are sales)
-     * @return array<string, mixed> the door's answer, in its own names
+     *     its events in (the JavaScript engine's "clicks"; "sales" when the events are sales)
+     * @return array<string, mixed> the JavaScript engine's answer, in its own names
      */
     public static function analyze(array $data, array $opts = []): array
     {
@@ -173,7 +173,7 @@ final class FatigueModel
     }
 
     /**
-     * One ad as the door's analyze() reads it, before the account's trend.
+     * One ad as the JavaScript engine's analyze() reads it, before the account's trend.
      *
      * @param array{name: string, days: list<array<string, int|float>>} $ad
      * @param array<string, mixed> $data
@@ -426,7 +426,7 @@ final class FatigueModel
         return ['b' => $b, 'se' => sqrt($phi / $p['inf']), 'df' => $df, 'phi' => (float) $phi, 'ads' => count($g)];
     }
 
-    /** The door's normal CDF (Abramowitz and Stegun 26.2.17). */
+    /** The JavaScript engine's normal CDF (Abramowitz and Stegun 26.2.17). */
     public static function normCdf(float $z): float
     {
         $t = 1 / (1 + 0.2316419 * abs($z));
@@ -436,7 +436,7 @@ final class FatigueModel
         return $z > 0 ? 1 - $p : $p;
     }
 
-    /** Student's t cumulative probability, as the door computes it. */
+    /** Student's t cumulative probability, as the JavaScript engine computes it. */
     public static function tCdf(float $t, float|int $df): float
     {
         if (!is_finite($t)) {

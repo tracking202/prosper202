@@ -19,13 +19,12 @@ use Prosper202\Spend\LedgerCost;
 /**
  * GET /reports/fatigue: which ads are wearing out, how fast, when each will
  * cost more per sale than the target, and when its replacement should be
- * live (the advent calendar's door 6, on the install's own data:
- * FatigueModel).
+ * live (FatigueModel, on the install's own data).
  *
  * An ad is read one of two ways (`by`):
  *  - `ad`: the spend ledger's ads (202_spend_ledger), whose platform reports
  *    impressions, clicks and spend per hour. The rate is clicks per
- *    impression, as in the door, and an ad's sales are the conversions of
+ *    impression, as in FatigueModel, and an ad's sales are the conversions of
  *    the clicks whose traffic source variable `ad_id` names it (LedgerCost::
  *    sets(), the tie the reports cost clicks by). The ledger's rows cannot be
  *    narrowed by a campaign or any other click filter, so only the window

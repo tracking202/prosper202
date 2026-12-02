@@ -1,4 +1,4 @@
-/* Door 6 engine: which ads are wearing out, how fast, and when each one crosses your target cost per sale. Pure math, no DOM. */
+/* Fatigue engine: which ads are wearing out, how fast, and when each one crosses your target cost per sale. Pure math, no DOM. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.FatigueEngine = factory();

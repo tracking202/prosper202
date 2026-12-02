@@ -1,7 +1,7 @@
-// Runs door 6's engine on the cases in argv[2] (JSON: [{data, options}])
-// and prints what it answers, each ad in the order the door sorts them.
+// Runs the fatigue engine on the cases in argv[2] (JSON: [{data, options}])
+// and prints what it answers, each ad in the order the engine sorts them.
 'use strict';
-const engine = require('./door6-fatigue-engine.js');
+const engine = require('./fatigue-engine.js');
 const num = v => (typeof v === 'number' && !isFinite(v)) ? (v > 0 ? 'INF' : '-INF') : v;
 const cases = JSON.parse(process.argv[2]);
 const out = cases.map(({ data, options }) => {
