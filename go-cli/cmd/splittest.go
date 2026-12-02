@@ -86,7 +86,7 @@ func splitTestParams(cmd *cobra.Command) (map[string]string, error) {
 func newLandingPageSplitTestCmd(entity crudEntity) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "split-test <id>",
-		Short: "Read a landing page's split test: which variant is ahead, how sure, and how much longer it needs",
+		Short: "Read a landing page's split test",
 		Long: "A landing page's split test (Setup > Landing Pages > Split test), read from its clicks by the variant\n" +
 			"each visitor was shown (the click's C4), from GET /landing-pages/{id}/split-test.\n\n" +
 			splitTestLong + "\n\n--metric click_throughs compares clicks out to the offer instead of conversions.\n" +
@@ -136,7 +136,7 @@ func newLandingPageSplitTestCmd(entity crudEntity) *cobra.Command {
 
 var rotatorSplitTestCmd = &cobra.Command{
 	Use:   "split-test <rotator_id> <rule_id>",
-	Short: "Read a rotator rule's split test: which destination is ahead, how sure, and how much longer it needs",
+	Short: "Read a rotator rule's split test",
 	Long: "A rotator rule with two destinations or more picks one per click by weight. This reads that split\n" +
 		"test from the clicks (the destination each one went to), from GET /rotators/{id}/rules/{ruleId}/split-test.\n" +
 		"`p202 rotator get <id>` lists the rules and their destinations' ids.\n\n" +

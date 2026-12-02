@@ -155,7 +155,7 @@ func testPlanFailure(err error, splitTest string) error {
 
 var reportTestPlanCmd = &cobra.Command{
 	Use:   "test-plan",
-	Short: "Size a new split test",
+	Short: "Size a split test",
 	Long: "Sizes a test that does not exist yet from the figures given, from GET /reports/test-plan. To plan a\n" +
 		"running test from its own clicks, use `p202 landing-page test-plan`, `p202 rotator test-plan` or\n" +
 		"`p202 maxx experiment test-plan`.\n\n" +
@@ -292,7 +292,7 @@ func newLandingPageTestPlanCmd(entity crudEntity) *cobra.Command {
 
 var rotatorTestPlanCmd = &cobra.Command{
 	Use:   "test-plan <rotator_id> <rule_id>",
-	Short: "Size a rotator rule's test",
+	Short: "Size a rotator test",
 	Long: "A rotator rule with two destinations or more, sized from its own clicks, from\n" +
 		"GET /rotators/{id}/rules/{ruleId}/test-plan: the baseline is the destinations' conversion rate, the\n" +
 		"traffic their clicks of the last 7 days of the window, the weights the rule's own, the start its first\n" +
