@@ -21,11 +21,13 @@ use Prosper202\Statistics\GammaPoisson;
  *
  * Each location is then sorted by the chance its true cost per sale (or
  * return on spend) beats the target:
- *  - scale: 80% sure or more; a bid increase of how far it beats the target,
- *    from 10% up to the largest increase allowed;
+ *  - scale: 80% sure or more (in judge(), that it beats the target by at
+ *    least EDGE); a bid increase of how far it beats the target, from 10% up
+ *    to the largest increase allowed;
  *  - exclude: 90% sure it misses, and its estimate at least twice the target
  *    cost (or half the target return);
- *  - pull: 80% sure it misses; a bid cut of how far it misses, 10% to 90%;
+ *  - pull: 80% sure it misses (in judge(), by at least EDGE); a bid cut of
+ *    how far it misses, 10% to 90%;
  *  - early: less spend than one sale at the target (or no cost recorded at
  *    all, judge()), so too soon to say;
  *  - keep: the rest.
@@ -44,13 +46,18 @@ use Prosper202\Statistics\GammaPoisson;
  *    diverse account does not leave a gamma with its mass piled at 0;
  *  - under roas a location's sale value is a point (the inputs are sums, so
  *    nothing says how its sales vary), so one with fewer than VALUE_SALES
- *    sales is never scaled (where it would be, it is early with no chance,
+ *    sales is never scaled (where it is 80% sure to beat the target at all,
+ *    it is early with no chance,
  *    estimate or range, as they rest on that value), is judged at the
  *    higher of its own sale value and the account's (a pull back or
  *    exclusion then holds even if its few sales are worth what they
  *    seemed), and counts in the account's default target and average sale
  *    value at that average, not at its own. A location past VALUE_SALES
- *    with one large sale among them still counts at its own value.
+ *    with one large sale among them still counts at its own value;
+ *  - a location is scaled or pulled back only when 80% sure it beats or
+ *    misses the target by EDGE, not merely at all (chance_beats_target
+ *    stays the chance of beating it at all, so a keep can show 80% or
+ *    more: likely ahead, by less than a bid change is worth).
  *
  * Pure arithmetic with no I/O.
  */
@@ -104,6 +111,24 @@ final class GeoConfidence
      * two to one and a single sale is at most a tenth of them.
      */
     public const float VALUE_SALES = 10.0;
+
+    /**
+     * judge(): how far past the target a location has to be, 80% sure, to
+     * be scaled or pulled back: half the smallest bid change, the edge from
+     * which that change is closer to right than leaving the bid alone. Each
+     * location is tested on its own against a prior capped at STRENGTH_MAX,
+     * so where the locations are in truth alike many come out 80% sure to
+     * beat or miss the target by chance: on 50 alike locations over 20
+     * draws 14% were told to move their bid 10%, half of them the wrong
+     * way; with this edge 0.3% are. Raising the cap instead lets the many
+     * alike locations shrink away the one that really differs (measured on
+     * random sales: with the cap at 1,000, a location half as dear again on
+     * 67 sales was called in 0 of 20 draws, against 16 here), and a larger
+     * edge does too (0 of 20 at the full MIN_CHANGE). GeoConfidenceTest
+     * holds the alike locations to almost no calls and, on fixed sales, the
+     * one that differs to its call in every draw.
+     */
+    public const float EDGE = self::MIN_CHANGE / 2.0;
 
     /** The prior strengths searched, in sales: a log grid of GRID_STEPS + 1 points. */
     public const float STRENGTH_MIN = 1.0;
@@ -343,6 +368,8 @@ final class GeoConfidence
             $need = $metric === 'cpa' ? 1.0 / $target : $target / $locAov;
             $beat = 1.0 - GammaPoisson::lowerRegularized($a, $b * $need);
             $miss = 1.0 - $beat;
+            $beatBy = $floors ? 1.0 - GammaPoisson::lowerRegularized($a, $b * $need * (1.0 + self::EDGE)) : $beat;
+            $missBy = $floors ? GammaPoisson::lowerRegularized($a, $b * $need * (1.0 - self::EDGE)) : $miss;
             if ($metric === 'cpa') {
                 $estimate = 1.0 / $locRate;
                 $estimateLow = 1.0 / $hi;
@@ -372,12 +399,12 @@ final class GeoConfidence
             }
             if ($young || $heldBack) {
                 $class = 'early';
-            } elseif ($beat >= self::SURE) {
+            } elseif ($beatBy >= self::SURE) {
                 $class = 'scale';
                 $adjustment = max(self::MIN_CHANGE, min($maxIncrease, self::round5($performance - 1.0)));
             } elseif ($miss >= self::SURE_TO_EXCLUDE && $deep) {
                 $class = 'exclude';
-            } elseif ($miss >= self::SURE) {
+            } elseif ($missBy >= self::SURE) {
                 $class = 'pull';
                 $adjustment = min(-self::MIN_CHANGE, max(-self::MAX_CUT, self::round5($performance - 1.0)));
             } elseif ($early) {

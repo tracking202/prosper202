@@ -194,7 +194,7 @@ template_top('Geo Confidence');
     'id' => 'geo',
     'range' => $rangeSpec,
     'filters' => $filters,
-    'note' => 'Judged against your account\'s own cost per sale unless you set a target. A location is called only when it is 80% sure or more.',
+    'note' => 'Judged against your account\'s own cost per sale unless you set a target. A location is called only when it is 80% sure or more to beat or miss it by 5%.',
 ]); ?>
 
 <?php if ($fieldErrors === [] && $report === null) { ?>
@@ -223,7 +223,7 @@ template_top('Geo Confidence');
             <div class="p202-tile<?php echo $classes['scale']['locations'] > 0 ? ' is-good' : ''; ?>">
                 <div class="p202-tile__label">Scale</div>
                 <div class="p202-tile__value"><?php echo number_format((int) $classes['scale']['locations']); ?></div>
-                <div class="p202-tile__sub"><?php echo $money((float) $classes['scale']['cost']); ?> spend, each 80% sure or more</div>
+                <div class="p202-tile__sub"><?php echo $money((float) $classes['scale']['cost']); ?> spend, each 80% sure or more to beat the target by 5%</div>
             </div>
             <div class="p202-tile<?php echo $report['totals']['pull_and_exclude_cost'] > 0 ? ' is-bad' : ''; ?>">
                 <div class="p202-tile__label">Pull back or exclude</div>
@@ -271,7 +271,7 @@ template_top('Geo Confidence');
             </tbody>
         </table>
     </div>
-    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more; Exclude is 90% sure with enough seen. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
+    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more to beat or miss the target by 5%, half the smallest bid change, so a Keep can show 80% or more: likely ahead, by less than a bid change is worth. Exclude is 90% sure with enough seen. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
 
     <?php
     $accountSales = $report['judged'] ? (float) $report['model']['account_sales'] : 0.0;

@@ -40,8 +40,9 @@ var reportGeoCmd = &cobra.Command{
 	Long: "Judges each country, region or city with cost or a sale in the window against a target cost per sale\n" +
 		"(--metric cpa) or return on spend (--metric roas). A location's own figure is shrunk toward the account's by\n" +
 		"how much it has seen, so a few lucky sales are not read as a winner: estimate, with a 10th-90th percentile\n" +
-		"range, and chance_beats_target. Each gets a class: scale (80% sure or more it beats the target, with a bid\n" +
-		"increase up to --max-increase percent), pull (80% sure or more it misses, with a bid cut), exclude (90% sure\n" +
+		"range, and chance_beats_target. Each gets a class: scale (80% sure or more it beats the target by 5% or more,\n" +
+		"with a bid increase up to --max-increase percent), pull (80% sure or more it misses by 5% or more, with a\n" +
+		"bid cut; 5% is half the smallest bid change, so a keep can show a chance of 80% or more), exclude (90% sure\n" +
 		"it misses, with enough seen), early (too little seen to judge: no estimate when no cost is recorded) or\n" +
 		"keep. Below 10 sales in the account every location is early, and the prior is worth at least 5 sales.\n" +
 		"Under roas a location with fewer than 10 sales is never scaled (its sale value rests on too few sales):\n" +

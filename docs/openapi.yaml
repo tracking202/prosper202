@@ -4869,8 +4869,10 @@ paths:
         figure shrunk toward the account's by how much the location has
         seen (empirical-Bayes gamma-Poisson), a 10th-90th percentile range,
         the chance it beats the target, a class and a bid change. `scale`:
-        at least 80% sure it beats the target, with a bid increase up to
-        `max_increase`; `pull`: at least 80% sure it misses, with a bid cut;
+        at least 80% sure it beats the target by 5% or more, with a bid
+        increase up to `max_increase`; `pull`: at least 80% sure it misses by
+        5% or more, with a bid cut (5% is half the smallest bid change, so a
+        `keep` can show a chance of 0.8 or more);
         `exclude`: at least 90% sure it misses with enough seen to say so;
         `early`: too little seen to judge; `keep`: the rest. Rows come in
         that order, costliest first within a class. Below 10 sales in the

@@ -357,6 +357,118 @@ final class GeoConfidenceTest extends TestCase
         self::assertNotContains($class, ['pull', 'exclude'], $what);
     }
 
+    /**
+     * Sales drawn at random (seeded) for locations whose true cost per sale
+     * spreads by at most ±$spread around 10, each judged against the
+     * account's own target: how many are called (scale, pull back or
+     * exclude) and how many of those calls point the wrong way.
+     *
+     * @return array{locations: int, calls: int, wrong: int}
+     */
+    private static function calls(float $spread, int $count, int $seeds): array
+    {
+        $poisson = static function (float $mean): float {
+            if ($mean > 500.0) {
+                $u = max(1e-300, mt_rand() / mt_getrandmax());
+                $v = mt_rand() / mt_getrandmax();
+
+                return max(0.0, round($mean + sqrt($mean) * sqrt(-2.0 * log($u)) * cos(2.0 * M_PI * $v)));
+            }
+            $floor = exp(-$mean);
+            $k = 0;
+            $p = 1.0;
+            do {
+                $k++;
+                $p *= mt_rand() / mt_getrandmax();
+            } while ($p > $floor);
+
+            return (float) ($k - 1);
+        };
+        $out = ['locations' => 0, 'calls' => 0, 'wrong' => 0];
+        for ($seed = 0; $seed < $seeds; $seed++) {
+            mt_srand(1000 + $seed);
+            $locations = $truth = [];
+            for ($i = 0; $i < $count; $i++) {
+                $cost = 10.0 * exp(mt_rand() / mt_getrandmax() * 8.0);
+                $truth["L$i"] = 10.0 * exp($spread * (mt_rand() / mt_getrandmax() * 2.0 - 1.0));
+                $sales = $poisson($cost / $truth["L$i"]);
+                $locations[] = ['key' => "L$i", 'cost' => $cost, 'sales' => $sales, 'income' => 50.0 * $sales];
+            }
+            $got = GeoConfidence::judge($locations, 'cpa', null, 0.5);
+            $target = $got['model']['target'];
+            foreach ($got['rows'] as $key => $row) {
+                $out['locations']++;
+                if (!in_array($row['class'], ['scale', 'pull', 'exclude'], true)) {
+                    continue;
+                }
+                $out['calls']++;
+                $right = $row['class'] === 'scale' ? $truth[$key] < $target : $truth[$key] > $target;
+                $out['wrong'] += $right ? 0 : 1;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * "80% sure" has to hold across many locations at once. Where the
+     * locations are alike (no spread, or ±2%), almost none is called, where
+     * enough are called to count, at most 1 in 5 points the wrong way, and a
+     * spread that is real (±30%) is still called. Before the margin, 14% of
+     * identical locations were told to move their bid 10%, half of them the
+     * wrong way.
+     */
+    public function testSureCallsAreRightFourTimesInFiveAcrossManyLocations(): void
+    {
+        foreach ([0.0, 0.02] as $spread) {
+            $got = self::calls($spread, 50, 20);
+            self::assertLessThanOrEqual(
+                0.01 * $got['locations'],
+                $got['calls'],
+                "spread ±$spread: {$got['calls']} of {$got['locations']} alike locations called"
+            );
+        }
+        foreach ([0.05, 0.1, 0.3] as $spread) {
+            $got = self::calls($spread, 50, 20);
+            if ($got['calls'] >= 20) {
+                self::assertLessThanOrEqual(
+                    0.2 * $got['calls'],
+                    $got['wrong'],
+                    "spread ±$spread: {$got['wrong']} of {$got['calls']} calls the wrong way"
+                );
+            }
+        }
+        $real = self::calls(0.3, 50, 20);
+        self::assertGreaterThanOrEqual(0.2 * $real['locations'], $real['calls'], 'a real spread is still called');
+    }
+
+    /**
+     * One location that really differs among many alike keeps its call:
+     * the prior is not let grow so strong that it shrinks the one away.
+     */
+    public function testOneLocationThatReallyDiffersIsStillCalled(): void
+    {
+        $cases = [
+            'a third cheaper on 430 sales' => [7.0, 3000.0, 'scale'],
+            'half as dear again on 67 sales' => [15.0, 1000.0, 'pull'],
+        ];
+        foreach ($cases as $what => [$cpa, $cost, $class]) {
+            $called = 0;
+            for ($seed = 0; $seed < 20; $seed++) {
+                mt_srand(5000 + $seed);
+                $locations = [];
+                for ($i = 0; $i < 49; $i++) {
+                    $c = 10.0 * exp(mt_rand() / mt_getrandmax() * 8.0);
+                    $locations[] = ['key' => "L$i", 'cost' => $c, 'sales' => round($c / 10.0), 'income' => 0.0];
+                }
+                $locations[] = ['key' => 'X', 'cost' => $cost, 'sales' => round($cost / $cpa), 'income' => 0.0];
+                $row = GeoConfidence::judge($locations, 'cpa', null, 0.5)['rows']['X'];
+                $called += in_array($row['class'], $class === 'scale' ? ['scale'] : ['pull', 'exclude'], true) ? 1 : 0;
+            }
+            self::assertSame(20, $called, $what);
+        }
+    }
+
     /** The quantile inverts the gamma CDF the chances come from. */
     public function testQuantileInvertsTheDistribution(): void
     {

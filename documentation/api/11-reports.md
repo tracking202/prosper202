@@ -260,10 +260,15 @@ It also takes the window and every report filter.
 Each row is a breakdown row (its sums are `/reports/breakdown`'s for the same
 window and filters, spend-ledger cost included) plus:
 
-- `class`: `scale` (at least 80% sure it beats the target), `pull` (at least
-  80% sure it misses), `exclude` (at least 90% sure it misses, with enough
-  seen), `early` (too little seen to judge, or no cost recorded) or `keep`.
-  Rows come in that order, costliest first within a class.
+- `class`: `scale` (at least 80% sure it beats the target by 5% or more),
+  `pull` (at least 80% sure it misses by 5% or more), `exclude` (at least 90%
+  sure it misses, with enough seen), `early` (too little seen to judge, or no
+  cost recorded) or `keep`. Rows come in that order, costliest first within a
+  class. 5% is half the smallest bid change, the edge from which that change
+  is closer to right than none; it also keeps many locations that are in
+  truth alike from being called by chance. So a `keep` can carry a
+  `chance_beats_target` of 0.8 or more: likely ahead, by less than a bid
+  change is worth.
 
 Three floors keep a small or lucky figure from being called. Below 10 sales
 in the account (`model.min_account_sales`) every location is `early`: the
