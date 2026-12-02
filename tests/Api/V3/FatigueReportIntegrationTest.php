@@ -417,6 +417,30 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertContains($row['status'], ['worn', 'wearing'], 'the click rate is still judged');
     }
 
+    public function testAnAdNoClickIsTiedToIsNotJudgedOnSalesNorCountedInTheAverage(): void
+    {
+        self::seedLedger();
+        // ad_FALL's clicks still come in, but nothing names the ad any more.
+        self::q('DELETE FROM 202_custom_variables WHERE custom_variable_id = 640101');
+        $report = self::report(self::window() + ['by' => 'ad']);
+        self::assertTrue($report['sales_tied']);
+        self::assertSame(1, $report['ads_without_sales']);
+        $rows = self::byName($report);
+        $untied = $rows['ad_FALL'];
+        self::assertNull($untied['sales']);
+        self::assertNull($untied['sales_7d']);
+        self::assertNull($untied['cost_per_sale_7d']);
+        self::assertNull($untied['cost_per_sale_now']);
+        self::assertNull($untied['crosses_target'], 'a zero that is not a zero crosses no target');
+        self::assertContains($untied['status'], ['worn', 'wearing'], 'the click rate is still judged');
+        self::assertSame(2 * self::DAYS, $rows['ad_FLAT']['sales']);
+        self::assertNotNull($rows['ad_FLAT']['cost_per_sale_now']);
+        // The average and the target are ad_FLAT's alone: 50 a day over 2 sales a day.
+        self::assertEqualsWithDelta(25.0, $report['summary']['avg_cost_per_sale'], 1e-9);
+        self::assertEqualsWithDelta(30.0, $report['target'], 1e-9);
+        self::assertTrue($report['target_is_auto']);
+    }
+
     public function testAnEmptyWindowAnswersNoAds(): void
     {
         $report = self::report(['period' => 'yesterday', 'by' => 'utm_content']);

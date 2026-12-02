@@ -250,7 +250,10 @@ asked.
   are counted in `other_currency_rows`, not read). The rate is clicks per
   impression. Sales are those of clicks tied to the ad by their ad set and
   traffic source (send `ad_id={ad_id}` on the tracking link; `sales_tied`
-  says whether any were). It takes the window and `show`, and refuses any
+  says whether any were). An ad no click is tied to has `sales`,
+  `cost_per_sale_now` and `crosses_target` null and is left out of the
+  average cost per sale and the default target (`ads_without_sales` counts
+  them). It takes the window and `show`, and refuses any
   other filter by name.
 - `by=utm_content`, `c1` to `c4` or `text_ad` names an ad by what the click
   carried. The rate is sales per click, and cost comes from the clicks or the
@@ -264,7 +267,8 @@ before the data's last day), `change_per_week` with its range and
 `chance_falling`, `crosses_target` (in how many days, and on which day, its
 cost per sale crosses `target`; `in_days` is `null` beyond 90 days) and
 `new_ad_live_by` (`lead` days before; default 5, at most 60). `target` is a
-cost per sale in the account's currency, default the account's own.
+cost per sale in the account's currency, default the account's average
+cost per sale plus 20% (`target_is_auto: true`).
 `summary.wear_cost_7d` is the last 7 days' spend on tired ads times how far
 their rate fell from launch.
 

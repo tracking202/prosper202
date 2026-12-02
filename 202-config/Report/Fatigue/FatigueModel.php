@@ -19,6 +19,13 @@ namespace Prosper202\Report\Fatigue;
  *
  * Every division that JavaScript answers with Infinity or NaN is fdiv()
  * here: PHP's `/` throws on zero, and the JavaScript engine never refuses.
+ *
+ * One input the JavaScript engine does not have: an ad marked has_conv
+ * false is one whose sales cannot be counted (none of its events is tied
+ * to it). It gets no sale rate, cost per sale or crossing, and its events,
+ * spend and zero sales stay out of the account's sale rate and cost per
+ * sale, so they neither judge it nor move the target. Unmarked ads answer
+ * as the JavaScript engine does.
  */
 final class FatigueModel
 {
@@ -42,7 +49,7 @@ final class FatigueModel
     }
 
     /**
-     * @param array{ads: list<array{name: string, days: list<array{d: int, impr: float|int,
+     * @param array{ads: list<array{name: string, has_conv?: bool, days: list<array{d: int, impr: float|int,
      *     clicks: float|int, spend?: float|int, conv?: float|int}>}>,
      *     has_spend: bool, has_conv: bool, first: int, last: int} $data
      *     days are whole day numbers (days since 1970-01-01 of the account's calendar), each ad's in order
@@ -57,18 +64,26 @@ final class FatigueModel
             ? (int) min(self::MAX_LEAD, round((float) $leadIn))
             : self::DEFAULT_LEAD;
         $tot = ['impr' => 0.0, 'clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0];
+        // The same sums over the ads whose sales are counted: all of them unless marked.
+        $sold = ['clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0];
         foreach ($data['ads'] as $ad) {
+            $counted = $ad['has_conv'] ?? true;
             foreach ($ad['days'] as $r) {
                 $tot['impr'] += $r['impr'];
                 $tot['clicks'] += $r['clicks'];
                 $tot['spend'] += $r['spend'] ?? 0;
                 $tot['conv'] += $r['conv'] ?? 0;
+                if ($counted) {
+                    $sold['clicks'] += $r['clicks'];
+                    $sold['spend'] += $r['spend'] ?? 0;
+                    $sold['conv'] += $r['conv'] ?? 0;
+                }
             }
         }
         $hasConv = $data['has_conv'];
         $hasSpend = $data['has_spend'];
-        $pooledCvr = $hasConv && $tot['clicks'] > 0 ? $tot['conv'] / $tot['clicks'] : null;
-        $avgCpa = $hasConv && $hasSpend && $tot['conv'] > 0 ? $tot['spend'] / $tot['conv'] : null;
+        $pooledCvr = $hasConv && $sold['clicks'] > 0 ? $sold['conv'] / $sold['clicks'] : null;
+        $avgCpa = $hasConv && $hasSpend && $sold['conv'] > 0 ? $sold['spend'] / $sold['conv'] : null;
         $targetIn = $opts['target'] ?? null;
         $userTarget = $targetIn !== null && is_finite((float) $targetIn) && $targetIn > 0;
         // Without a target of their own: 20% above the average cost per
@@ -79,7 +94,16 @@ final class FatigueModel
 
         $ads = [];
         foreach ($data['ads'] as $ad) {
-            $ads[] = self::readAd($ad, $data, $hasSpend, $hasConv, $pooledCvr, $target, $opts['events'] ?? 'clicks');
+            $counted = $hasConv && ($ad['has_conv'] ?? true);
+            $ads[] = self::readAd(
+                $ad,
+                $data,
+                $hasSpend,
+                $counted,
+                $counted ? $pooledCvr : null,
+                $target,
+                $opts['events'] ?? 'clicks'
+            );
         }
 
         // The whole account's trend, so a seasonal or audience-wide slide
@@ -175,7 +199,8 @@ final class FatigueModel
     /**
      * One ad as the JavaScript engine's analyze() reads it, before the account's trend.
      *
-     * @param array{name: string, days: list<array<string, int|float>>} $ad
+     * @param array{name: string, has_conv?: bool, days: list<array<string, int|float>>} $ad
+     * @param bool $hasConv whether this ad's sales are counted
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
@@ -214,7 +239,7 @@ final class FatigueModel
             'spend' => self::sum($act, 'spend'), 'conv' => self::sum($act, 'conv'),
             'spend7' => self::sum($r7, 'spend'), 'impr7' => self::sum($r7, 'impr'),
             'clicks7' => self::sum($r7, 'clicks'), 'conv7' => self::sum($r7, 'conv'),
-            'status' => 'thin', 'why' => null,
+            'status' => 'thin', 'why' => null, 'hasConv' => $hasConv,
             'crossIn' => null, 'crossLo' => null, 'crossHi' => null, 'crossDate' => null,
         ];
         $early = array_slice($act, 0, 3);

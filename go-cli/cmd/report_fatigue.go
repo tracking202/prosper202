@@ -40,8 +40,8 @@ var reportFatigueCmd = &cobra.Command{
 		"(--lead days before). Today is left out while its sales come in; the window is the 30 days\n" +
 		"before today unless --period or --time-from says otherwise.\n\n" +
 		"--by ad (the default when the spend ledger has impressions and no filter is given) reads the\n" +
-		"spend ledger and takes no click filter. The target is the account's own cost per sale unless\n" +
-		"--target says otherwise. Nothing is changed on any platform.\n\n" +
+		"spend ledger and takes no click filter. The target is the account's average cost per sale plus\n" +
+		"20% unless --target says otherwise. Nothing is changed on any platform.\n\n" +
 		"  p202 report fatigue\n" +
 		"  p202 report fatigue --by utm_content --target 40 --lead 7 --period last90 --json",
 	Args: cobra.NoArgs,
@@ -83,6 +83,7 @@ var reportFatigueCmd = &cobra.Command{
 			Truncated    bool   `json:"truncated"`
 			TodayLeftOut bool   `json:"today_left_out"`
 			SalesNote    string `json:"sales_note"`
+			UntiedNote   string `json:"ads_without_sales_note"`
 		}
 		if err := json.Unmarshal(data, &resp); err != nil {
 			return fmt.Errorf("parsing the fatigue report: %w", err)
@@ -95,7 +96,7 @@ var reportFatigueCmd = &cobra.Command{
 			opts.Fields = reportFatigueColumns
 		}
 		output.RenderWith(rows, opts)
-		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, resp.SalesNote))
+		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote)))
 		return nil
 	},
 }
@@ -158,7 +159,7 @@ func fatigueNote(worn, wearing int, wearCost *float64, currency string, truncate
 func init() {
 	// Not an enumFlag: search would fill in --by ad for every "ad" in a query.
 	reportFatigueCmd.Flags().String("by", "", "What names an ad: "+strings.Join(fatigueBy, ", ")+" (default ad when the spend ledger has impressions, else utm_content)")
-	reportFatigueCmd.Flags().String("target", "", "Target cost per sale in the account's currency (default: the account's own cost per sale)")
+	reportFatigueCmd.Flags().String("target", "", "Target cost per sale in the account's currency (default: the account's average cost per sale plus 20%)")
 	reportFatigueCmd.Flags().String("lead", "", "Days a new ad takes to get live, 0 to 60 (default 5)")
 	addReportFilters(reportFatigueCmd)
 	reportCmd.AddCommand(reportFatigueCmd)

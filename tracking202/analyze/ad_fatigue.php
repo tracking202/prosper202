@@ -52,8 +52,17 @@ $byOptions = [
         'c1' => 'c1', 'c2' => 'c2', 'c3' => 'c3', 'c4' => 'c4',
     ],
 ];
-$text = static fn (string $name): string => isset($_GET[$name]) && is_string($_GET[$name]) ? trim($_GET[$name]) : '';
-$asked = ['by' => $text('by'), 'target' => $text('target'), 'lead' => $text('lead')];
+// A field sent as a list (?target[]=40) is refused by name, never read as absent (CLAUDE.md #4).
+$asked = [];
+$askedErrors = [];
+foreach (['by', 'target', 'lead'] as $name) {
+    $value = $_GET[$name] ?? '';
+    if (!is_string($value)) {
+        $askedErrors[$name] = 'One value, not a list';
+        $value = '';
+    }
+    $asked[$name] = trim($value);
+}
 
 $base = rtrim(get_absolute_url(), '/');
 $self = $base . '/tracking202/analyze/ad_fatigue.php';
@@ -61,12 +70,14 @@ $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
 
 $accountId = (int) ($_SESSION['user_own_id'] ?? 0);
 $report = null;
-$fieldErrors = [];
+$fieldErrors = $askedErrors;
 try {
-    $report = (new FatigueController($db, $accountId))->fatigue(array_filter([
-        'time_from' => (string) $time['from'],
-        'time_to' => (string) $time['to'],
-    ] + $asked, static fn (string $v): bool => $v !== ''));
+    if ($askedErrors === []) {
+        $report = (new FatigueController($db, $accountId))->fatigue(array_filter([
+            'time_from' => (string) $time['from'],
+            'time_to' => (string) $time['to'],
+        ] + $asked, static fn (string $v): bool => $v !== ''));
+    }
 } catch (ValidationException $invalid) {
     $fieldErrors = $invalid->getFieldErrors() ?: ['by' => $invalid->getMessage()];
 } catch (\Throwable $failure) {
@@ -199,6 +210,11 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
     <?php } ?>
     <?php if (($report['sales_tied'] ?? true) === false) {
         echo p202_flash('info', (string) $report['sales_note']);
+    } elseif (isset($report['ads_without_sales'])) {
+        $untied = (int) $report['ads_without_sales'];
+        echo p202_flash('info', number_format($untied) . ($untied === 1 ? ' ad is' : ' ads are')
+            . ' not carried by any click\'s ad_id, so ' . ($untied === 1 ? 'its' : 'their')
+            . ' sales and cost per sale are not judged.');
     } ?>
     <?php if ($s['all_falling']) {
         echo p202_flash('info', 'Nearly every ad is falling together. That points to the season or the audience'

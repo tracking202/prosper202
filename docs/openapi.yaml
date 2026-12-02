@@ -4991,7 +4991,7 @@ paths:
                         sales:
                           type: integer
                           nullable: true
-                          description: Null when no sale can be tied to an ad (`sales_tied` false)
+                          description: Null when no sale can be tied to this ad (`by=ad`, no click carries it in its ad_id variable)
                         exposures_7d:
                           type: integer
                         events_7d:
@@ -5151,6 +5151,13 @@ paths:
                     type: boolean
                     description: "`by=ad` only: whether any click carries one of the ads in its ad_id variable"
                   sales_note:
+                    type: string
+                  ads_without_sales:
+                    type: integer
+                    description: >-
+                      `by=ad`, when some ads are tied and some not: how many no click carries in its
+                      ad_id variable (their sales, cost per sale and crossing are null)
+                  ads_without_sales_note:
                     type: string
                   platforms:
                     type: array

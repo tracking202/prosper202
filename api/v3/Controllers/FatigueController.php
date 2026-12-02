@@ -364,14 +364,18 @@ final class FatigueController
             }
         }
 
+        // An ad no set carries has no sales that can be counted: its zero is not a zero.
+        $tied = array_flip(array_values($adOfSet));
         $ads = [];
         $ids = [];
+        $untied = 0;
         foreach ($refs as $ref) {
             if (!isset($byAd[$ref])) {
                 continue;
             }
-            $ads[] = ['name' => $ref, 'days' => array_values($byAd[$ref])];
+            $ads[] = ['name' => $ref, 'has_conv' => isset($tied[$ref]), 'days' => array_values($byAd[$ref])];
             $ids[$ref] = null;
+            $untied += isset($tied[$ref]) ? 0 : 1;
         }
         $meta = [
             'sales_tied' => $adOfSet !== [],
@@ -382,6 +386,11 @@ final class FatigueController
                     . ' Add ad_id={ad_id} to the traffic source\'s tracking template.',
             'platforms' => array_values(array_unique(array_values($platform))),
         ];
+        if ($adOfSet !== [] && $untied > 0) {
+            $meta['ads_without_sales'] = $untied;
+            $meta['ads_without_sales_note'] = 'No click carries these ads in its ad_id variable: their sales,'
+                . ' cost per sale and crossing are null, and they are left out of the average cost per sale.';
+        }
         if ((int) $other['n'] > 0) {
             $meta['other_currency_rows'] = (int) $other['n'];
             $meta['other_currency_note'] = 'Ledger rows in a currency other than the account\'s are not read.';
@@ -589,11 +598,11 @@ final class FatigueController
                 'exposures' => (int) $a['impr'],
                 'events' => (int) $a['clicks'],
                 'spend' => $hasSpend ? $num($a['spend']) : null,
-                'sales' => $hasConv ? (int) $a['conv'] : null,
+                'sales' => $hasConv && ($a['hasConv'] ?? true) ? (int) $a['conv'] : null,
                 'exposures_7d' => (int) $a['impr7'],
                 'events_7d' => (int) $a['clicks7'],
                 'spend_7d' => $hasSpend ? $num($a['spend7']) : null,
-                'sales_7d' => $hasConv ? (int) $a['conv7'] : null,
+                'sales_7d' => $hasConv && ($a['hasConv'] ?? true) ? (int) $a['conv7'] : null,
                 'rate_at_launch' => $num($a['launchCtr']),
                 'rate_7d' => $num($a['ctr7']),
                 'rate_now' => $num($a['ctrNow'] ?? null),
