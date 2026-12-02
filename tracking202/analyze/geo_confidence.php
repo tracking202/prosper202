@@ -262,6 +262,11 @@ template_top('Geo Confidence');
     </div>
     <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more; Exclude is 90% sure with enough seen.<?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
 
+    <?php if ($report['judged'] && (int) $report['totals']['no_cost']['locations'] > 0) { ?>
+        <p class="form-text">A location with no cost recorded is Too early: nothing says what a sale costs
+            there, so it is left out of your average too.</p>
+    <?php } ?>
+
     <?php $lists = array_filter($report['exports'], static fn (?string $t): bool => $t !== null);
     if ($lists !== []) { ?>
         <h2 class="h5 mt-4">Paste into your ad platforms</h2>

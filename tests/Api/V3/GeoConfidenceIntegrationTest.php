@@ -19,7 +19,7 @@ use Prosper202\Report\Geo\GeoConfidence;
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
- * it installs the schema there and writes users 6131 to 6135's rows.
+ * it installs the schema there and writes users 6131 to 6136's rows.
  *
  * @group integration
  */
@@ -30,7 +30,8 @@ final class GeoConfidenceIntegrationTest extends TestCase
     private const NO_SALES = 6133;
     private const NO_INCOME = 6134;
     private const UNPLACED = 6135;
-    private const USERS = [self::USER, self::OTHER, self::NO_SALES, self::NO_INCOME, self::UNPLACED];
+    private const CORRECTED = 6136;
+    private const USERS = [self::USER, self::OTHER, self::NO_SALES, self::NO_INCOME, self::UNPLACED, self::CORRECTED];
 
     private const STRICT = "SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,"
         . "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'";
@@ -177,6 +178,12 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $placedAt(self::UNPLACED, 0, 0, 0, 30.0, 1, 40.0);
         $placedAt(self::UNPLACED, self::$countries['non'], self::$regions['Lostregion'], self::$cities['Lostcity'], 20.0, 1, 25.0);
         $placedAt(self::UNPLACED, self::$countries['G1'], 987654321, 0, 5.0, 0, 0.0);
+        // A correction larger than Lossland's sale leaves its income below 0,
+        // and Zeroland's sales carry no cost.
+        $row(self::CORRECTED, 'G1', 'North', 600.0, 40, 2000.0);
+        $row(self::CORRECTED, 'M1', '', 500.0, 20, 1000.0);
+        $row(self::CORRECTED, 'L1', '', 300.0, 1, -20.0);
+        $row(self::CORRECTED, 'Z1', '', 0.0, 5, 60.0);
     }
 
     /** @return array<string, mixed> */
@@ -265,6 +272,39 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertSame('roas', $answer['model']['metric']);
         self::assertSame(2.5, $answer['model']['target']);
         self::assertSame(100, $answer['model']['max_increase'], 'the cap as asked, in percent');
+    }
+
+    /**
+     * A location whose income is below 0, and one whose sales carry no cost,
+     * are judged with the rest under every metric and level: neither fails
+     * the report.
+     */
+    public function testIncomeBelowZeroAndSalesWithoutCostAreJudgedNotRefused(): void
+    {
+        foreach (['cpa', 'roas'] as $metric) {
+            $answer = $this->geo(['metric' => $metric], self::CORRECTED);
+            $rows = self::byLocation($answer);
+            self::assertTrue($answer['judged'], $metric);
+            self::assertSame(['Geoland', 'Lossland', 'Midland', 'Zeroland'], self::sorted(array_keys($rows)), $metric);
+            self::assertSame(-20.0, $rows['Lossland']['total_income'], $metric);
+            self::assertNotNull($rows['Lossland']['class'], $metric);
+            self::assertNotNull($rows['Lossland']['chance_beats_target'], $metric);
+            self::assertSame('early', $rows['Zeroland']['class'], $metric);
+            self::assertNull($rows['Zeroland']['chance_beats_target'], $metric);
+            self::assertSame(['locations' => 1, 'sales' => 5.0], $answer['totals']['no_cost'], $metric);
+            foreach ($answer['exports'] as $list) {
+                self::assertStringNotContainsString('Zeroland', (string) $list, $metric);
+            }
+        }
+        $roas = self::byLocation($this->geo(['metric' => 'roas'], self::CORRECTED));
+        self::assertEqualsWithDelta(-20.0 / 300.0, $roas['Lossland']['seen'], 1e-4);
+        $cpa = $this->geo([], self::CORRECTED);
+        $what = 'the sales with no cost are not in the target';
+        self::assertEqualsWithDelta(1400.0 / 61.0, $cpa['model']['target'], 1e-4, $what);
+
+        $cities = $this->geo(['level' => 'city', 'metric' => 'roas'], self::CORRECTED);
+        self::assertTrue($cities['judged']);
+        self::assertSame(['Capital, Geoland'], array_column($cities['data'], 'location'));
     }
 
     public function testAnAccountWithoutSalesIsListedNotJudged(): void

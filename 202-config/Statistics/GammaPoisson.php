@@ -23,7 +23,11 @@ final class GammaPoisson
         1.5056327351493116e-7,
     ];
 
-    private const int MAX_ITERATIONS = 500;
+    // Both methods need terms in proportion to sqrt(shape) near the mean
+    // (about 9 sqrt(a) for the series, measured to a = 1e6); the cap is past
+    // that, and a loop that reaches it throws rather than answer.
+    private const int MIN_ITERATIONS = 500;
+    private const float ITERATIONS_PER_ROOT = 20.0;
     private const float EPSILON = 1e-12;
     private const float TINY = 1e-300;
 
@@ -52,7 +56,10 @@ final class GammaPoisson
 
     /**
      * The regularized lower incomplete gamma P(a, x), in [0, 1]: a series
-     * below x = a + 1, Lentz's continued fraction above it.
+     * below x = a + 1, Lentz's continued fraction above it, each run to
+     * convergence.
+     *
+     * @throws \RuntimeException when a method does not converge within its cap
      */
     public static function lowerRegularized(float $a, float $x): float
     {
@@ -69,26 +76,27 @@ final class GammaPoisson
             return 1.0;
         }
         $front = -$x + $a * log($x) - self::lnGamma($a);
+        $cap = self::MIN_ITERATIONS + (int) ceil(self::ITERATIONS_PER_ROOT * sqrt($a));
         if ($x < $a + 1.0) {
             $sum = 1.0 / $a;
             $del = $sum;
             $ap = $a;
-            for ($n = 0; $n < self::MAX_ITERATIONS; $n++) {
+            for ($n = 0; $n < $cap; $n++) {
                 $ap += 1.0;
                 $del *= $x / $ap;
                 $sum += $del;
                 if (abs($del) < abs($sum) * self::EPSILON) {
-                    break;
+                    return min(1.0, $sum * exp($front));
                 }
             }
 
-            return min(1.0, $sum * exp($front));
+            throw new \RuntimeException("The incomplete gamma series did not converge for P($a, $x)");
         }
         $b = $x + 1.0 - $a;
         $c = 1.0 / self::TINY;
         $d = 1.0 / $b;
         $h = $d;
-        for ($i = 1; $i < self::MAX_ITERATIONS; $i++) {
+        for ($i = 1; $i < $cap; $i++) {
             $an = -$i * ($i - $a);
             $b += 2.0;
             $d = $an * $d + $b;
@@ -103,11 +111,11 @@ final class GammaPoisson
             $del = $d * $c;
             $h *= $del;
             if (abs($del - 1.0) < self::EPSILON) {
-                break;
+                return max(0.0, 1.0 - exp($front) * $h);
             }
         }
 
-        return max(0.0, 1.0 - exp($front) * $h);
+        throw new \RuntimeException("The incomplete gamma continued fraction did not converge for P($a, $x)");
     }
 
     /**
@@ -140,9 +148,10 @@ final class GammaPoisson
 
     /**
      * The spend at which a row with $conversions would first be $sureness
-     * sure its cost per conversion is above $targetCost: a bisection to a
-     * part in 2^40 of 50 targets. A row that would need more than that is
-     * answered with the bound (50 targets).
+     * sure its cost per conversion is above $targetCost: the bound doubles
+     * from 50 targets until it is that sure, then a bisection to a part in
+     * 2^40 of the bound. The chance rises to 1 as spend grows, so a bound
+     * is always found.
      */
     public static function spendToBeSure(
         float $conversions,
@@ -156,6 +165,13 @@ final class GammaPoisson
         }
         $lo = 0.0;
         $hi = $targetCost * 50.0;
+        while (self::chanceCostAbove($conversions, $hi, $targetCost, $priorConversions, $priorSpend) < $sureness) {
+            $lo = $hi;
+            $hi *= 2.0;
+            if (!is_finite($hi)) {
+                throw new \RuntimeException("No spend makes $conversions conversions $sureness sure to cost above $targetCost");
+            }
+        }
         for ($i = 0; $i < 40; $i++) {
             $mid = ($lo + $hi) / 2.0;
             if (self::chanceCostAbove($conversions, $mid, $targetCost, $priorConversions, $priorSpend) >= $sureness) {

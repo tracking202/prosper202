@@ -26,7 +26,8 @@ use Prosper202\Statistics\GammaPoisson;
  *  - exclude: 90% sure it misses, and its estimate at least twice the target
  *    cost (or half the target return);
  *  - pull: 80% sure it misses; a bid cut of how far it misses, 10% to 90%;
- *  - early: less spend than one sale at the target, so too soon to say;
+ *  - early: less spend than one sale at the target (or no cost recorded at
+ *    all, judge()), so too soon to say;
  *  - keep: the rest.
  * The engine's 'win' (beats the target but already shown for most searches)
  * needs impression share, which no click carries, so every sure winner here
@@ -76,6 +77,106 @@ final class GeoConfidence
     }
 
     /**
+     * Every placed location judged, none refused for its own figures: a
+     * location with no cost (or a cost below 0, a credit larger than its
+     * charges) says nothing about what a sale costs there, so it is set
+     * aside as early, with no chance, estimate or bid, and left out of the
+     * account's rate and target; a location whose income is below 0 (its
+     * corrections larger than its sales) is judged as earning none, and its
+     * seen return shows the figure as it is. The rest go to model().
+     *
+     * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
+     * @param string $metric cpa (cost per sale) or roas (income per unit of cost)
+     * @param ?float $target the cost per sale or return to beat; the account's own when null
+     * @param float $maxIncrease the largest bid increase, 0.1 = +10%
+     * @return array{
+     *     model: array<string, mixed>,
+     *     rows: array<string, array<string, mixed>>,
+     *     totals: array<string, mixed>
+     * } rows keyed by the location's key, in sort order
+     * @throws GeoConfidenceException when the locations cannot be judged
+     */
+    public static function judge(array $locations, string $metric, ?float $target, float $maxIncrease): array
+    {
+        $paid = $noCost = [];
+        $sales = 0.0;
+        foreach ($locations as $l) {
+            foreach (['cost', 'sales', 'income'] as $field) {
+                if (!is_finite((float) $l[$field])) {
+                    throw new \InvalidArgumentException("A location's $field must be finite");
+                }
+            }
+            $sales += max(0.0, (float) $l['sales']);
+            if (!($l['cost'] > 0.0) || $l['sales'] < 0.0) {
+                $noCost[] = $l;
+                continue;
+            }
+            $paid[] = ['income' => max(0.0, (float) $l['income'])] + $l;
+        }
+        if ($paid !== [] && $sales > 0.0 && array_sum(array_column($paid, 'sales')) <= 0.0) {
+            throw new GeoConfidenceException(null, 'Only locations with no cost recorded have sales, so nothing says'
+                . ' what a sale costs: record cost (Update › CPC or the spend ledger) or pick another window.');
+        }
+        if ($paid === [] && $sales > 0.0) {
+            throw new GeoConfidenceException(null, 'There is no cost in these locations, so nothing says what a sale'
+                . ' costs: record cost (Update › CPC or the spend ledger) or pick another window.');
+        }
+        try {
+            $judged = self::model($paid, $metric, $target, $maxIncrease);
+        } catch (GeoConfidenceException $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            throw new GeoConfidenceException(
+                null,
+                'The odds could not be worked out for these figures, so the locations are listed without them.',
+                $e
+            );
+        }
+
+        $rows = $judged['rows'];
+        $noCostSales = 0.0;
+        foreach ($noCost as $l) {
+            $lSales = max(0.0, (float) $l['sales']);
+            $noCostSales += $lSales;
+            $rows[$l['key']] = [
+                'class' => 'early',
+                'bid_adjustment' => 0.0,
+                'chance_beats_target' => null,
+                'estimate' => null,
+                'estimate_low' => null,
+                'estimate_high' => null,
+                'seen' => null,
+                'performance' => null,
+                'spend_not_earning' => 0.0,
+                'share_of_spend' => null,
+                'sale_value' => null,
+            ];
+            $judged['totals']['classes']['early']['locations']++;
+            $judged['totals']['classes']['early']['cost'] += (float) $l['cost'];
+            $judged['totals']['classes']['early']['sales'] += $lSales;
+        }
+        foreach ($locations as $l) {
+            if ($metric === 'roas' && $l['income'] < 0.0 && isset($judged['rows'][$l['key']])) {
+                $rows[$l['key']]['seen'] = $l['income'] / $l['cost'];
+            }
+        }
+        $order = array_flip(self::CLASSES);
+        $costs = array_column($locations, 'cost', 'key');
+        uksort($rows, static fn (string|int $p, string|int $q): int =>
+            ($order[$rows[$p]['class']] <=> $order[$rows[$q]['class']])
+            ?: ($costs[$q] <=> $costs[$p])
+            ?: strcmp((string) $p, (string) $q));
+        $judged['rows'] = $rows;
+        $judged['totals']['no_cost'] = ['locations' => count($noCost), 'sales' => $noCostSales];
+
+        return $judged;
+    }
+
+    /**
+     * The JavaScript model as it runs, on locations that all carry cost,
+     * sales and income at or above 0 (GeoConfidenceTest holds it to the
+     * model's own output). judge() is what a report calls.
+     *
      * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
      *     every placed location, with cost, sales and income at or above 0
      * @param string $metric cpa (cost per sale) or roas (income per unit of cost)
@@ -88,7 +189,7 @@ final class GeoConfidence
      * } rows keyed by the location's key, in sort order
      * @throws GeoConfidenceException when the locations cannot be judged
      */
-    public static function judge(array $locations, string $metric, ?float $target, float $maxIncrease): array
+    public static function model(array $locations, string $metric, ?float $target, float $maxIncrease): array
     {
         if (!in_array($metric, self::METRICS, true)) {
             throw new \InvalidArgumentException("No metric named $metric");

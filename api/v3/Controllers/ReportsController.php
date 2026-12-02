@@ -1266,7 +1266,8 @@ class ReportsController
      * cost nor a sale have nothing to judge and are left out; those GeoIP
      * could not place (no location recorded, an Unknown country, region or
      * city, or one in no known country) are judged nowhere and summed under
-     * `unplaced`, as the model leaves them out. A
+     * `unplaced`, as the model leaves them out. A location with sales and
+     * no cost is set aside as early (GeoConfidence::judge()). A
      * region or city is named with its country, the way ad platforms list
      * them.
      *
@@ -1326,6 +1327,10 @@ class ReportsController
                 GeoConfidence::fraction($maxIncrease)
             );
         } catch (GeoConfidenceException $e) {
+            if ($e->getPrevious() !== null) {
+                error_log('GET /reports/geo: the locations were listed without odds: '
+                    . $e->getPrevious()->getMessage());
+            }
             if ($e->field !== null) {
                 throw new ValidationException('The locations cannot be judged as asked', [$e->field => $e->reason]);
             }

@@ -139,6 +139,37 @@ final class GammaPoissonTest extends TestCase
         self::assertEqualsWithDelta(50.0 * log(10.0) - 50.0, GammaPoisson::spendToBeSure(0.0, 50.0, 1.0, 50.0, 0.9), 1e-4);
     }
 
+    /**
+     * A busy row's shape runs to thousands: the series needs about
+     * 9 sqrt(a) terms near the mean, past any fixed cap.
+     */
+    public function testLargeShapesMatchThePoissonSum(): void
+    {
+        $a = 10000;
+        foreach ([9800.0, 10000.0, 10200.0] as $x) {
+            $below = 0.0;
+            for ($k = 0; $k < $a; $k++) {
+                $below += exp(-$x + $k * log($x) - GammaPoisson::lnGamma($k + 1.0));
+            }
+            self::assertEqualsWithDelta(1.0 - $below, GammaPoisson::lowerRegularized((float) $a, $x), 1e-9, "P($a, $x)");
+        }
+    }
+
+    public function testLargeShapesAtTheMeanAreJustOverAHalf(): void
+    {
+        // The median is about a - 1/3, so P(a, a) = 1/2 + 1/(3 sqrt(2 pi a)) + O(a^-1.5).
+        foreach ([1e4, 1e5, 1e6] as $a) {
+            self::assertEqualsWithDelta(0.5 + 1.0 / (3.0 * sqrt(2.0 * M_PI * $a)), GammaPoisson::lowerRegularized($a, $a), 1e-5, "P($a, $a)");
+        }
+    }
+
+    public function testSpendToBeSureReachesTheSurenessPastFiftyTargets(): void
+    {
+        $spend = GammaPoisson::spendToBeSure(10000.0, 50.0, 1.0, 50.0, 0.9);
+        self::assertGreaterThan(50.0 * 50.0, $spend);
+        self::assertEqualsWithDelta(0.9, GammaPoisson::chanceCostAbove(10000.0, $spend, 50.0, 1.0, 50.0), 1e-6);
+    }
+
     public function testSpendToBeSureRefusesASurenessOutsideZeroToOne(): void
     {
         $this->expectException(\InvalidArgumentException::class);

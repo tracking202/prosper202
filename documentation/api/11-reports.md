@@ -261,8 +261,8 @@ window and filters, spend-ledger cost included) plus:
 
 - `class`: `scale` (at least 80% sure it beats the target), `pull` (at least
   80% sure it misses), `exclude` (at least 90% sure it misses, with enough
-  seen), `early` (too little seen to judge) or `keep`. Rows come in that
-  order, costliest first within a class.
+  seen), `early` (too little seen to judge, or no cost recorded) or `keep`.
+  Rows come in that order, costliest first within a class.
 - `bid_adjustment`: 0.25 is +25%, -0.3 is -30%, rounded to 5 points; 0 for
   `keep`, `early` and `exclude`. An increase is capped at `max_increase`, a
   cut at 90%.
@@ -270,6 +270,14 @@ window and filters, spend-ledger cost included) plus:
   10th and 90th percentiles), `seen` (the location's own figure, null with no
   sale or no cost), `performance` (above 1 beats the target),
   `spend_not_earning` and `share_of_spend`.
+
+A location with no cost recorded (or a cost below 0) says nothing about what
+a sale costs there: it is `early`, with those figures null and no bid, and
+it is left out of the account's cost per sale, return and target;
+`totals.no_cost` counts its locations and sales. A location whose income is
+below 0 (corrections larger than its sales) is judged under `roas` as
+earning none, and its `seen` shows the negative return; under `cpa` its
+income is not read.
 
 `location` is the name an ad platform takes: a region or city carries its
 country ("Ontario, Canada"). `exports` holds the classes as text to paste:

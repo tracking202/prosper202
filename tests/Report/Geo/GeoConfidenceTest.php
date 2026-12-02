@@ -44,7 +44,7 @@ final class GeoConfidenceTest extends TestCase
                 'sales' => (float) $l['sales'],
                 'income' => (float) $l['income'],
             ], $case['locs']);
-            $got = GeoConfidence::judge(
+            $got = GeoConfidence::model(
                 $locations,
                 $case['metric'],
                 $case['target'] === null ? null : (float) $case['target'],
@@ -131,7 +131,97 @@ final class GeoConfidenceTest extends TestCase
     public function testRefusesAMalformedLocation(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        GeoConfidence::judge([['key' => 'a', 'cost' => -1.0, 'sales' => 3.0, 'income' => 0.0]], 'cpa', null, 0.5);
+        GeoConfidence::judge([['key' => 'a', 'cost' => NAN, 'sales' => 3.0, 'income' => 0.0]], 'cpa', null, 0.5);
+    }
+
+    /**
+     * A location with sales and no cost says nothing about what a sale
+     * costs: it is early with no odds, out of the exports' classes and out
+     * of the account's target, under both metrics.
+     */
+    public function testALocationWithNoCostIsSetAsideAndLeftOutOfTheTarget(): void
+    {
+        $locations = [
+            ['key' => 'US', 'cost' => 1000.0, 'sales' => 100.0, 'income' => 5000.0],
+            ['key' => 'MX', 'cost' => 0.0, 'sales' => 20.0, 'income' => 40.0],
+            ['key' => 'CA', 'cost' => -5.0, 'sales' => 1.0, 'income' => 10.0],
+        ];
+        foreach (['cpa' => 10.0, 'roas' => 5.0] as $metric => $target) {
+            $got = GeoConfidence::judge($locations, $metric, null, 0.5);
+            $what = "$metric: the target is the paid location's own";
+            self::assertEqualsWithDelta($target, $got['model']['target'], 1e-9, $what);
+            foreach (['MX', 'CA'] as $key) {
+                $row = $got['rows'][$key];
+                self::assertSame('early', $row['class'], "$metric $key");
+                self::assertSame(0.0, $row['bid_adjustment'], "$metric $key");
+                self::assertNull($row['chance_beats_target'], "$metric $key");
+                self::assertNull($row['estimate'], "$metric $key");
+                self::assertNull($row['seen'], "$metric $key");
+            }
+            $what = "$metric: the only paid location is at its own target";
+            self::assertSame('keep', $got['rows']['US']['class'], $what);
+            self::assertSame(['locations' => 2, 'sales' => 21.0], $got['totals']['no_cost'], $metric);
+            self::assertSame(2, $got['totals']['classes']['early']['locations'], $metric);
+            self::assertSame(['US', 'MX', 'CA'], array_map('strval', array_keys($got['rows'])), $metric);
+        }
+    }
+
+    public function testSalesOnlyWhereNoCostIsRecordedAreNotJudgedAndSaySo(): void
+    {
+        try {
+            GeoConfidence::judge([
+                ['key' => 'US', 'cost' => 100.0, 'sales' => 0.0, 'income' => 0.0],
+                ['key' => 'MX', 'cost' => 0.0, 'sales' => 4.0, 'income' => 40.0],
+            ], 'cpa', null, 0.5);
+            self::fail('judged');
+        } catch (GeoConfidenceException $e) {
+            self::assertNull($e->field);
+            self::assertStringContainsString('no cost', $e->reason);
+        }
+    }
+
+    /**
+     * A correction larger than a location's sales leaves its income below
+     * 0: it is judged as earning none under roas, its seen return is the
+     * negative one, and cpa does not read income at all.
+     */
+    public function testALocationWithIncomeBelowZeroIsJudged(): void
+    {
+        $locations = [
+            ['key' => 'US', 'cost' => 1000.0, 'sales' => 100.0, 'income' => 5000.0],
+            ['key' => 'GB', 'cost' => 300.0, 'sales' => 1.0, 'income' => -20.0],
+        ];
+        $asNone = [$locations[0], ['income' => 0.0] + $locations[1]];
+
+        $roas = GeoConfidence::judge($locations, 'roas', null, 0.5);
+        $none = GeoConfidence::judge($asNone, 'roas', null, 0.5);
+        self::assertSame($none['rows']['GB']['class'], $roas['rows']['GB']['class']);
+        self::assertContains($roas['rows']['GB']['class'], ['pull', 'exclude']);
+        self::assertEqualsWithDelta(-20.0 / 300.0, $roas['rows']['GB']['seen'], 1e-12);
+        self::assertSame($none['rows']['GB']['chance_beats_target'], $roas['rows']['GB']['chance_beats_target']);
+
+        self::assertEquals(
+            GeoConfidence::judge($asNone, 'cpa', null, 0.5),
+            GeoConfidence::judge($locations, 'cpa', null, 0.5)
+        );
+    }
+
+    /**
+     * Two locations of 2e5 sales each at exactly the account's rate are a
+     * coin toss: the series under P(a, x) has to run past any fixed cap.
+     */
+    public function testBusyLocationsAtTheTargetAreACoinToss(): void
+    {
+        $got = GeoConfidence::judge([
+            ['key' => 'US', 'cost' => 2.0e6, 'sales' => 2.0e5, 'income' => 0.0],
+            ['key' => 'GB', 'cost' => 1.0e7, 'sales' => 1.0e6, 'income' => 0.0],
+        ], 'cpa', null, 0.5);
+        foreach (['US', 'GB'] as $key) {
+            self::assertEqualsWithDelta(0.5, $got['rows'][$key]['chance_beats_target'], 0.005, $key);
+            self::assertSame('keep', $got['rows'][$key]['class'], $key);
+            $middle = ($got['rows'][$key]['estimate_low'] + $got['rows'][$key]['estimate_high']) / 2.0;
+            self::assertEqualsWithDelta(10.0, $middle, 0.01, $key);
+        }
     }
 
     /** The quantile inverts the gamma CDF the chances come from. */

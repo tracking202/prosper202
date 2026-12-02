@@ -11,8 +11,11 @@ namespace Prosper202\Report\Geo;
  */
 final class GeoConfidenceException extends \RuntimeException
 {
-    public function __construct(public readonly ?string $field, public readonly string $reason)
-    {
-        parent::__construct($reason);
+    public function __construct(
+        public readonly ?string $field,
+        public readonly string $reason,
+        ?\Throwable $previous = null
+    ) {
+        parent::__construct($reason, 0, $previous);
     }
 }

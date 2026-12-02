@@ -5058,7 +5058,10 @@ paths:
                   totals:
                     type: object
                     nullable: true
-                    description: Locations, cost and sales per class, and the cost in pull and exclude
+                    description: >-
+                      Locations, cost and sales per class, the cost in pull and
+                      exclude, and `no_cost` (locations with no cost recorded, set
+                      aside as early: their count and sales)
                   unplaced:
                     type: object
                     description: Traffic GeoIP could not place, summed apart and judged nowhere
