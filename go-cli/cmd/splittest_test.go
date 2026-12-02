@@ -88,7 +88,7 @@ func TestSplitTestNotFoundSaysWhatToDo(t *testing.T) {
 		message, hint string
 	}{
 		{[]string{"landing-page", "split-test", "12"}, "Landing page 12 has no split test. Set one up under Setup › Landing Pages (Split test).", "Setup > Landing Pages"},
-		{[]string{"rotator", "split-test", "3", "7"}, "Rule 7 sends every visitor to one destination: a rule split-tests when it has two destinations or more.", "second destination"},
+		{[]string{"rotator", "split-test", "3", "7"}, "Rule 7 sends every visitor to one destination: a rule split-tests when it has two destinations or more.", "p202 rotator rule-update 3 7"},
 		{[]string{"rotator", "split-test", "3", "8"}, "Rotator rule not found", "p202 rotator get 3"},
 		{[]string{"rotator", "split-test", "3", "9"}, "Not found", "upgrade it"},
 	} {
