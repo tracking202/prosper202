@@ -185,6 +185,9 @@ final class ForwardedIpHeaderReadTest extends TestCase
         yield 'a piece split at a word boundary' => ['<?php $k = \'HTTP_X_\' . \'FORWARDED_FOR\';'];
         yield 'a hex escape in a double-quoted key' => ['<?php $ip = $_SERVER["HTTP_X_FORWARDED\x5fFOR"];'];
         yield '$GLOBALS spelling' => ['<?php $ip = $GLOBALS[\'_SERVER\'][\'HTTP_X_FORWARDED_FOR\'];'];
+        yield 'Client-IP-Address as a header key' => ['<?php $ip = $_SERVER[\'HTTP_CLIENT_IP_ADDRESS\'];'];
+        yield 'Client-IP-Address in header form' => ['<?php $ip = $headers[\'client-ip-address\'];'];
+        yield 'a header beside the body field' => ['<?php $s = \'client_ip_address from HTTP_X_REAL_IP\';'];
     }
 
     /** @dataProvider spellings */
@@ -208,6 +211,9 @@ final class ForwardedIpHeaderReadTest extends TestCase
         yield 'REMOTE_ADDR' => ['<?php $ip = $_SERVER[\'REMOTE_ADDR\'];'];
         yield 'the Forwarded parser\'s pair names' => ['<?php $p = $pairs[\'proto\'] ?? $pairs[\'for\'] ?? \'\';'];
         yield 'a word that contains Forwarded' => ['<?php $s = \'Forwarded for review\'; $t = \'X_FORWARDED_PROTO\';'];
+        yield 'Meta\'s client_ip_address body field' => [
+            '<?php $u[\'client_ip_address\'] = $ip; $w = \'user_data.client_ip_address\';',
+        ];
     }
 
     /** @dataProvider nonReads */
@@ -260,6 +266,10 @@ final class ForwardedIpHeaderReadTest extends TestCase
 
     private static function namesForwardingHeader(string $text): bool
     {
+        // Meta's Conversions API body field, in its own lower case: a key
+        // the server writes, never a header (a header is HTTP_… upper case,
+        // or hyphenated in header form, and both are still seen).
+        $text = (string) preg_replace('/(?<![A-Za-z0-9_])client_ip_address(?![A-Za-z0-9_])/', '', $text);
         $n = strtoupper(str_replace('-', '_', $text));
         // The stems, between word boundaries: X_FORWARDED_FOR, X_ORIGINAL_
         // FORWARDED_FOR, CF_CONNECTING_IP, X_REAL_IP, CLIENT_IP, X_CLIENT_IP,
