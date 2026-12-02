@@ -790,6 +790,21 @@ func TestNoUnpairedOwnLossCutOnAPoolThatHoldsLastWeek(t *testing.T) {
 	}
 }
 
+// A restart gives its money back, down to not restarting, before a cut at
+// a source's own loss pays for it; on the default pool too.
+func TestARestartIsNotFundedByAnUnpairedCut(t *testing.T) {
+	steady := func(id, name string) Source {
+		return Source{ID: id, Name: name, Days: weekly([]float64{210, 210, 210, 210}, 0.5, 0.016)}
+	}
+	for _, seed := range []string{"2776", "a", "b"} {
+		paused := Source{ID: "1", Name: "A", Days: weekly([]float64{900, 900, 900, 0}, 0.5, 0.02)}
+		ownLossUnpaired(t, "two steady, seed "+seed, Input{Days: 28, Step: 25, Seed: seed, Payout: 30,
+			Sources: []Source{paused, steady("2", "B"), steady("3", "C")}})
+		ownLossUnpaired(t, "one steady, seed "+seed, Input{Days: 28, Step: 25, Seed: seed, Payout: 30,
+			Sources: []Source{paused, steady("2", "B")}})
+	}
+}
+
 // threeSources is A and C at cr 0.03 beside B, which ran $200 a week for three
 // weeks and nothing last week; the pool is mult × last week's spend.
 func threeSources(a, acr, c, mult float64, bDays []Day) Input {

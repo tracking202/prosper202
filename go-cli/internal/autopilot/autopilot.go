@@ -1130,7 +1130,8 @@ func Suggest(in Input, C Config) (Output, error) {
 	// minimum when last week's was under it, except for a source
 	// whose floor is a week it ran under the minimum.
 	lbOf := func(o int) float64 {
-		if floor[o] > 0 && floor[o] == before[o] {
+		if before[o] == 0 || floor[o] > 0 && floor[o] == before[o] {
+			// A restart gives back to not restarting at all.
 			return before[o]
 		}
 		return math.Max(before[o], minLive)
@@ -1138,7 +1139,7 @@ func Suggest(in Input, C Config) (Output, error) {
 	for again := true; again; {
 		again = false
 		for si := range in.Sources {
-			if post[si] == nil || final[si] >= before[si] || len(receivers) == 0 || ownGain(si) > 0 {
+			if post[si] == nil || final[si] >= before[si] || ownGain(si) > 0 {
 				continue
 			}
 			if pc, pg := pair(si); pc >= C.ChangeConf && pg > 0 {
@@ -1151,7 +1152,7 @@ func Suggest(in Input, C Config) (Output, error) {
 			for got < need-1e-9 {
 				r := -1
 				for _, o := range receivers {
-					if lb := lbOf(o); before[o] > 0 && final[o]-give[o] > lb+1e-9 && (r < 0 || final[o]-give[o]-lb > final[r]-give[r]-lbOf(r)) {
+					if lb := lbOf(o); final[o]-give[o] > lb+1e-9 && (r < 0 || final[o]-give[o]-lb > final[r]-give[r]-lbOf(r)) {
 						r = o
 					}
 				}
