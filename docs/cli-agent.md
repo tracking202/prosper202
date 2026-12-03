@@ -345,7 +345,7 @@ One bucket per `period`, oldest first, at most 2000 per response. When the windo
 ### Compare before and after a date
 
 ```bash
-p202 analytics --group-by country --split-at 2026-09-04 --json
+p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --json
 ```
 
 One row per value with `clicks_before`, `clicks_after`, `clicks_change`, `clicks_change_pct`,

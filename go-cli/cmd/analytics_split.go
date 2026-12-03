@@ -114,7 +114,7 @@ func parseSplitAt(raw string) (int64, error) {
 		return n, nil
 	}
 	return 0, validationError("invalid --split-at %q: pass a date YYYY-MM-DD (read as 00:00 UTC) or unix seconds", raw).
-		WithHint("Example: --split-at 2026-09-04 or --split-at 1788480000.")
+		WithHint("Use --split-at YYYY-MM-DD (00:00 UTC) or --split-at <unix-seconds>; choose a point inside the window (default --days 90).")
 }
 
 // splitWindowFromFlags resolves the analytics window flags (via
@@ -186,7 +186,7 @@ func parseUnixFlag(flag, raw string) (int64, error) {
 	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 	if err != nil || n < 0 {
 		return 0, validationError("%s must be unix seconds with --split-at, got %q", flag, raw).
-			WithHint("Pass unix seconds (2026-06-01 00:00 UTC is 1780272000), or use --days N.")
+			WithHint("Pass --time-from/--time-to as unix seconds, or choose a relative window with --days N.")
 	}
 	return n, nil
 }

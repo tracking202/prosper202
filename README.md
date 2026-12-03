@@ -444,8 +444,8 @@ Housekeeping that used to take a script:
                                                     # bulk-rewrite destination URLs; a real run saves an undo manifest
 ./p202 conversion import orders-export.csv --dry-run
                                                     # record an exported conversion file against its clicks, re-runnable
-./p202 analytics --group-by country --split-at 2026-09-04
-                                                    # what changed before vs. after a date, per country
+./p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))"
+                                                    # compare countries before vs. after 30 days ago
 ./p202 system health                                # API reachability and the TLS certificate's expiry
 ```
 

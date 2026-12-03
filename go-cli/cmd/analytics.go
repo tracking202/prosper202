@@ -59,7 +59,7 @@ var analyticsCmd = &cobra.Command{
 		"sides, the change, and the daily rate on each side, so two windows of different\n" +
 		"lengths compare fairly.",
 	Example: "  p202 analytics --group-by country --period last30\n" +
-		"  p202 analytics --group-by country --split-at 2026-09-04",
+		"  p202 analytics --group-by country --split-at \"$(($(date -u +%s) - 30 * 86400))\"",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if !envFlagEnabled("CLI_ENABLE_ANALYTICS_SHORTHAND", true) {
 			return validationError("analytics shorthand is disabled").WithHint("Set CLI_ENABLE_ANALYTICS_SHORTHAND=1 in the environment, or use `p202 report breakdown` directly.")
