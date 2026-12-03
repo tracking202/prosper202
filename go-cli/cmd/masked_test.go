@@ -54,7 +54,8 @@ func TestCommandsThatComputeRefuseAMaskedAnswer(t *testing.T) {
 		{"campaign", "optimize", "3"},
 		{"report", "losers", "--breakdown", "ppc_account"},
 		{"forecast", "--metric", "clicks"},
-		{"analytics", "--group-by", "country", "--split-at", "2026-09-04"},
+		// A fixed window: the default --days 90 ends before 2026-09-04 from 2026-12-03 on.
+		append([]string{"analytics", "--group-by", "country", "--split-at", "2026-09-04"}, splitWindowArgs...),
 	} {
 		stdout, _, err := executeCommand(append(args, "--json")...)
 		if err == nil {

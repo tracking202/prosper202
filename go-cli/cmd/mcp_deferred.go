@@ -212,6 +212,15 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_pacing", Command: []string{"report", "pacing"}, Title: "Monthly spend pacing", Kind: mcpRead, Omit: append([]string{"schedule"}, rareFilters...),
 		Note:  "This month's spend, conversions and cost per sale so far and at month end if nothing changes (low to high holds 8 times in 10), from the account's own last 63 days. With budget: verdict, the chance of passing it, and plan, whose daily_budget is the average daily budget to set for the days left (today included) and whose flags warn about it. With target_cpa: target, whose state says whether it binds. The caller gives the budget, the target, the daily budget set now and the platform; nothing is read from an ad platform.",
 		Words: []string{"spend pacing", "budget pacing", "monthly budget", "month end spend", "spend forecast", "on track for budget", "over budget", "underspend", "daily budget to set", "target cost per sale"}},
+	// Setup › Check Ad Copy: rules only, nothing stored. --file is the CLI's: a tool call passes the copy itself.
+	{Name: "text_ad_check_copy", Command: []string{"text-ad", "check-copy"}, Title: "Check ad copy against the platforms' limits and rules", Kind: mcpRead,
+		Omit:  []string{"file"},
+		Note:  "Pass copy (labelled lines or an export), text_ad_id, or all. Each line answers status fix, check or fits, with issues and a suggested rewrite.",
+		Words: []string{"check ad copy", "character limits", "headline too long", "ad policy", "editorial policy", "responsive search ad", "text ads", "pins", "ad copy"}},
+	// Analyze › Bot Clicks: each click scored for bot likelihood, with exclusions and a review request to send.
+	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
+		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
+		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
 	// account's settings, holding none of its figures (reports/skills).

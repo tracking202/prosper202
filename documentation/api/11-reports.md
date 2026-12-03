@@ -14,6 +14,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
 | `GET` | `/reports/pacing` | Where this month's spend lands at today's pace, and the average daily budget that lands it on a budget or a target cost per sale (see [Monthly spend pacing](#monthly-spend-pacing)) |
+| `GET` | `/reports/bot-clicks` | Every click scored for bot likelihood, with what the likely ones cost, the addresses and placements to exclude, and a review request for the ad platform (see [Bot clicks](#bot-clicks)) |
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 
@@ -150,6 +151,94 @@ Hours and weekdays are the account's (`timezone` in the response). The Day Parti
 | `sort_dir` | string | `ASC` | Sort direction (`ASC` or `DESC`; anything else is a `422`) |
 
 **Sort options:** `hour_of_day` (or `day_of_week`), `total_clicks`, `total_click_throughs`, `total_leads`, `total_income`, `total_cost`, `total_net`, `epc`, `avg_cpc`, `conv_rate`, `roi`, `cpa`.
+
+## Bot clicks
+
+`GET /reports/bot-clicks` is Analyze › Bot Clicks: every click in the
+window scored for how likely it is to be a bot, from what the install
+recorded. Without a window it reads the last 30 days (`period_defaulted:
+true`); more than 200,000 clicks in the window is a 422 naming it, so
+narrow the window or filter by campaign. It takes the filters above and
+these:
+
+| Parameter | Type | Default | Description |
+| --------- | ---- | ------- | ----------- |
+| `targets` | string | none | The countries you buy traffic for, two-letter codes separated by commas (at most 100); without it the country check is skipped |
+| `cpc` | number | none | A cost per click for clicks with no cost recorded, in the account's currency |
+| `place_by` | string | `referer` | What a placement is read from: `referer` (the referring domain), `c1`-`c4`, `utm_source`, `utm_medium`, `utm_content` or `utm_term` |
+| `platform` | string | `google` | The ad platform the exclusions and the request are for: `google`, `microsoft`, `meta`, `tiktok` or `other` |
+| `account` | string | a placeholder | The ad account's ID or name as the request should give it, one line of up to 64 characters |
+| `limit` | integer | `50` | The addresses and placements listed, 1 to 500; the totals and exclusions cover every click |
+
+Each signal adds its weight to a click's score:
+
+| Signal | Weight | What it is |
+| ------ | ------ | ---------- |
+| `botua` | 5 | Flagged by Prosper202's bot check |
+| `listed` | 5 | From an address on the always-filtered list |
+| `dc` | 4 | A data-centre, hosting, proxy or VPN network by its ISP name, or a crawler range |
+| `fast` | 3 | Another click from the same address within a minute |
+| `repeat` | 3 | Three or more clicks from the address in one day |
+| `geo` | 2 | A country outside `targets` |
+| `hour` | 1 | Between 1 and 5 AM in the account's timezone |
+| `noact` | 1 | A landing page visit that did not go on to the offer |
+
+A click scoring 5 or more is `likely` a bot, 3 or 4 `suspect`. A click that
+converted loses 3, unless the bot check flagged it. A masked address
+(privacy settings) skips the `fast` and `repeat` checks and is never
+excluded. Costs are the clicks' own, or `cpc` for clicks with none;
+`cost_known` is false when there is neither, and the request then names no
+amount.
+
+```json
+{
+  "data": [
+    {"address": "203.0.113.7", "masked": false, "clicks": 6, "likely": 6, "suspect": 0, "cost": 12.0, "likely_cost": 12.0,
+     "conversions": 0, "isp": "Hetzner Online GmbH", "countries": ["DE"], "signals": {"dc": 6, "fast": 5}, "exclude": true}
+  ],
+  "placements": [{"placement": "games.example", "clicks": 6, "likely": 6, "suspect": 0, "cost": 12.0, "likely_cost": 12.0, "conversions": 0, "exclude": true}],
+  "summary": {"clicks": 40, "likely": 6, "suspect": 2, "likely_cost": 12.0, "suspect_cost": 2.0, "total_cost": 60.0, "cost_known": true,
+              "conversions": 3, "likely_conversions": 0, "likely_already_filtered": 1, "likely_with_click_id": 1, "addresses": 20, "flagged_addresses": 3,
+              "flagged_placements": 1, "masked_clicks": 2},
+  "signals": [{"signal": "dc", "clicks": 8}],
+  "not_checked": ["..."],
+  "exclusions": {"platform": "google", "ip_list_total": 2, "placements_total": 1, "wildcards_total": 0, "wildcards": [], "ips": ["203.0.113.7", "2001:db8::9"],
+                 "ip_max": 500, "over_limit": false, "ip_note": "...", "placements": ["games.example"], "placement_note": "..."},
+  "request": {"platform": "google", "platform_name": "Google Ads", "where": "...", "what": "...", "all_traffic_sources": false, "text": "Subject: ..."},
+  "window": {"first_click_day": "2026-06-01", "last_click_day": "2026-06-07"},
+  "limit": 50, "truncated": false, "timezone": "America/New_York", "period_defaulted": false, "currency": "USD"
+}
+```
+
+`data` lists the addresses with likely or suspect clicks, `placements` the
+placements, the costliest likely ones first; `truncated` is true when more
+were flagged than `limit`. `not_checked` says in words what the data could
+not show (no landing page clicks, masked addresses, no `targets`).
+`exclusions` lists every address to exclude, three or more IPv4 addresses in
+one /24 as one wildcard first (only when every address read in that /24 is
+excluded, so a wildcard never covers one that converted, was not flagged or
+is masked), IPv4 only for Microsoft Advertising. An address is excluded
+only when 3 or more of its clicks scored likely, at least half of them did,
+and none converted, unless Prosper202's bot check, the always-filtered list
+or the crawler ranges flagged one of them; one or two clicks that only look
+odd do not block an address. Clicks from an address a user of the install
+signed in from are your own and are not scored (`not_checked` counts them).
+`wildcards` lists up to 5,000 blocks and `wildcards_total` counts them all,
+and the request names the first 10. `ip_max`
+is what the platform takes (0 where it takes no address list, with
+`ip_note` saying so) and `over_limit` whether the list is longer. Addresses
+and placements that converted are not excluded. `request.text` is a review
+request for the owner to send the platform, stating what the tracking shows
+and leaving the account and name to fill in; its conversions are those on
+the likely clicks themselves (`summary.likely_conversions`), and each address
+it lists says how many of its clicks scored likely. The request calls the
+clicks the platform's, so unless `ppc_account_id` or `ppc_network_id` (without
+`none`) narrows them to a traffic source, `request.all_traffic_sources`
+is true and the text opens with a bracketed note, and `ip_note` says, that
+the figures cover every traffic source. Nothing is sent and nothing is
+changed on any platform. The route needs `access_to_campaign_data`; servers
+that serve it list `features.report_bot_clicks` in `/capabilities` (1.9.81
+and later).
 
 ## Group Overview
 
