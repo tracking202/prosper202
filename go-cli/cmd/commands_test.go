@@ -143,9 +143,11 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // the summaries are where to cut. Raised to 34,000 for `p202 maxx`'s 21
 // commands (1,425 bytes at their shortest), which arrived with the catalog
 // 4 bytes under the old budget. Raised to 34,400 for `p202 review-plan`'s 8
-// commands (362 bytes), which met the catalog 37 bytes under 34,000. Raised
-// to 34,600 for `p202 report claims`, which put the merged catalog at 34,537.
-const briefCatalogBudget = 34600
+// commands (362 bytes), which met the catalog 37 bytes under 34,000, and to
+// 34,500 when `p202 report bot-clicks` (126 bytes) joined it at 34,451, and
+// to 34,600 for `p202 text-ad check-copy` (131 bytes), which met it at 34,451.
+// Raised to 34,800 for `p202 report claims`, which met it at 34,794.
+const briefCatalogBudget = 34800
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

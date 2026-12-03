@@ -200,6 +200,9 @@ func TestSearchNormalisesPluralsAndSynonyms(t *testing.T) {
 	if got := searchQueryTerms([]string{"Clicks", "per", "the", "CAMPAIGNS", "entries"}); !reflect.DeepEqual(got, []string{"click", "campaign", "entry"}) {
 		t.Errorf("terms = %v", got)
 	}
+	if got, want := searchQueryTerms([]string{"addresses", "address", "class"}), []string{"address", "class"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("terms = %v, want %v: a plural in -sses is its singular", got, want)
+	}
 	if !containsString(searchSynonyms["referrer"], "referer") || !containsString(searchSynonyms["undo"], "revert") || !containsString(searchSynonyms["link"], "url") {
 		t.Error("synonym groups are not symmetric")
 	}

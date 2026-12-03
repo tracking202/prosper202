@@ -115,14 +115,16 @@ var searchCompounds = map[[2]string]string{
 }
 
 // stemWord folds the plural forms a query and a description may disagree
-// on: links -> link, entries -> entry, ips -> ip. Three letters is long
-// enough: "IPs" and "ads" are plurals, and a short word that is not one
-// ("ios", "sms") folds the same way on both sides, so it still matches
-// itself.
+// on: links -> link, entries -> entry, ips -> ip, addresses -> address
+// (which "addresse" never matched). Three letters is long enough: "IPs" and
+// "ads" are plurals, and a short word that is not one ("ios", "sms") folds
+// the same way on both sides, so it still matches itself.
 func stemWord(w string) string {
 	switch {
 	case len(w) > 4 && strings.HasSuffix(w, "ies"):
 		return w[:len(w)-3] + "y"
+	case len(w) > 4 && strings.HasSuffix(w, "sses"):
+		return w[:len(w)-2]
 	case len(w) >= 3 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss"):
 		return w[:len(w)-1]
 	}

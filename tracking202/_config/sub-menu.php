@@ -35,6 +35,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Campaigns', 'tracking202/setup/aff_campaigns.php', ['aff_campaigns.php']],
         ['Landing Pages', 'tracking202/setup/landing_pages.php', ['landing_pages.php']],
         ['Text Ads', 'tracking202/setup/text_ads.php', ['text_ads.php']],
+        ['Check Ad Copy', 'tracking202/setup/check_ad_copy.php', ['check_ad_copy.php']],
         ['Redirector', 'tracking202/setup/rotator.php', ['rotator.php']],
         ['Mobile Apps', 'tracking202/setup/mobile_apps.php', ['mobile_apps.php']],
         ['Get LP Code', 'tracking202/setup/get_landing_code.php', ['get_landing_code.php', 'get_simple_landing_code.php', 'get_adv_landing_code.php']],
@@ -75,6 +76,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         $p202StripItems[] = ['Customer LTV', 'tracking202/analyze/ltv.php', ['ltv.php']];
         $p202StripItems[] = ['Publishers', 'tracking202/analyze/publishers.php', ['publishers.php']];
         $p202StripItems[] = ['Platform Claims', 'tracking202/analyze/platform_claims.php', ['platform_claims.php']];
+        $p202StripItems[] = ['Bot Clicks', 'tracking202/analyze/bot_clicks.php', ['bot_clicks.php']];
         $p202StripItems[] = ['Review Plans', 'tracking202/analyze/review_plans.php', ['review_plans.php']];
     }
     // Gated like every other attribution link (202-config/template.php) and
