@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"p202/internal/output"
 )
@@ -54,7 +55,7 @@ func TestCommandsThatComputeRefuseAMaskedAnswer(t *testing.T) {
 		{"campaign", "optimize", "3"},
 		{"report", "losers", "--breakdown", "ppc_account"},
 		{"forecast", "--metric", "clicks"},
-		{"analytics", "--group-by", "country", "--split-at", "2026-09-04"},
+		{"analytics", "--group-by", "country", "--split-at", time.Now().UTC().AddDate(0, 0, -30).Format("2006-01-02")},
 	} {
 		stdout, _, err := executeCommand(append(args, "--json")...)
 		if err == nil {
