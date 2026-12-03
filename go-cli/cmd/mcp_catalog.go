@@ -410,7 +410,7 @@ func rotatorRulesSchema() mcpProperty {
 }
 
 // mcpInstructions is the server's instructions to the model.
-const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for affiliate and paid-traffic marketing. " +
+const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for paid traffic and marketing campaigns. " +
 	"These tools read and change this user's own Prosper202 install through its API; the user's role there, and this connection's access, decide what is allowed.\n" +
 	"- Find ids with the list tools (campaign_list, tracker_list, ppc_account_list, ...) before a get, update or delete.\n" +
 	"- Report tools take period (today, yesterday, last7, last30, thismonth, ...) or time_from and time_to, and filters such as aff_campaign_id or ppc_account_id.\n" +

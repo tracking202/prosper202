@@ -702,7 +702,7 @@ final class SubidBatch
         $rawCampaign = trim($rawCampaign);
 
         if ($rawNetwork === '' || $rawNetwork === '0') {
-            $errors['aff_network_id'] = 'You have to at least select an affiliate network to clear out.';
+            $errors['aff_network_id'] = 'You have to at least select a category to clear out.';
             $problems['aff_network_id'] = 'missing';
         } elseif (!ctype_digit($rawNetwork) || strlen($rawNetwork) > 18
             || ($network = OwnedRow::find($this->conn, '202_aff_networks', 'aff_network_id', (int) $rawNetwork, $userId)) === null) {

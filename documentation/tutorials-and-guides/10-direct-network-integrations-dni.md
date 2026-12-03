@@ -15,6 +15,6 @@ You can also read our blog post on how to set up DNI if you're interested in pro
 
 To see the current full list of DNI Networks available, please check out our section on **[DNI Networks](../partnering-with-us/02-dni-networks.md)**.
 
-If you'd like to see other networks of your choice do implement a DNI with Prosper202, we highly recommend you voice this to your network contacts and affiliate manager so that we can expedite the negotiation process and get this done for your convenience.
+If you'd like to see other networks of your choice do implement a DNI with Prosper202, we highly recommend you voice this to your network contacts and account manager so that we can expedite the negotiation process and get this done for your convenience.
 
 If you have any general questions about DNI, please feel free to reach out and ask.
