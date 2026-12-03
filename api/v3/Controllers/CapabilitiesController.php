@@ -210,6 +210,10 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/late-sales: the recent days' sales still
+                    // to come by traffic source, from each source's measured
+                    // click-to-sale delay (`p202 report late-sales`).
+                    'report_late_sales' => true,
                     // POST /text-ads/check-copy: pasted ad copy, or the
                     // account's saved text ads, checked against each ad
                     // platform's limits and its style and policy rules.
