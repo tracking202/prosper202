@@ -6,6 +6,7 @@ namespace Api\V3\Controllers;
 
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\SplitTestVersions;
@@ -60,6 +61,51 @@ final class PriceTestsController
         private readonly \mysqli $db,
         private readonly int $userId
     ) {
+    }
+
+    /**
+     * The answer as a role reads it: one without campaign data ($figures
+     * false) gets the analysis and its segments PriceTestAnalysis::masked()
+     * leaves (nothing read from the counts while the prices are short of the
+     * buyers a call waits for), each version's price to the cent, and the
+     * counts nulled (CampaignFigures::PRICE_TEST). The Setup page asks this
+     * too.
+     *
+     * @param array{data: array<string, mixed>} $answer
+     * @return array{data: array<string, mixed>}
+     */
+    public static function asSeenBy(array $answer, bool $figures): array
+    {
+        if ($figures) {
+            return $answer;
+        }
+        $data = $answer['data'];
+        foreach ($data['versions'] ?? [] as $i => $v) {
+            if (isset($v['price'])) {
+                $data['versions'][$i]['price'] = round((float) $v['price'], 2);
+            }
+        }
+        $analysis = $data['analysis'] ?? null;
+        $testShort = true;
+        $priceOf = [];
+        $tolerance = PriceTestAnalysis::DEFAULT_TOLERANCE;
+        if (is_array($analysis) && !isset($analysis['problems'])) {
+            $testShort = PriceTestAnalysis::shortOfBuyers(array_map(static fn (array $p): int => (int) $p['buyers'], $analysis['prices']));
+            foreach ($analysis['prices'] as $p) {
+                $priceOf[$p['name']] = round((float) $p['price'], 2);
+            }
+            $tolerance = (float) $analysis['settings']['tolerance'];
+            $data['analysis'] = PriceTestAnalysis::masked($analysis);
+        }
+        if (is_array($data['segments']['rows'] ?? null)) {
+            foreach ($data['segments']['rows'] as $i => $row) {
+                $data['segments']['rows'][$i] = PriceTestAnalysis::maskedSegment($row, $priceOf, $testShort, $tolerance);
+            }
+        }
+        $answer['data'] = $data;
+
+        /** @var array{data: array<string, mixed>} */
+        return CampaignFigures::mask($answer, CampaignFigures::PRICE_TEST);
     }
 
     /** @return list<string> */

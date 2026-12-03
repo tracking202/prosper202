@@ -265,6 +265,172 @@ final class PriceTestAnalysis
     }
 
     /**
+     * Whether the prices have fewer buyers between them than a call waits
+     * for when the counts are hidden: the split test's floor
+     * (SplitTestAnalysis::shortOfConversions(), 30 for each price).
+     *
+     * @param list<int> $buyers one per price
+     */
+    public static function shortOfBuyers(array $buyers): bool
+    {
+        return SplitTestAnalysis::shortOfConversions($buyers);
+    }
+
+    /**
+     * The analysis as a role without campaign data reads it, as
+     * SplitTestAnalysis::masked() reads a split test: no count, nothing a
+     * count can be worked back from (a rate, a share or an amount that is an
+     * exact fraction of one is rounded, the money a month and the traffic
+     * still needed are left out), and nothing read from the counts at all
+     * while the prices are short of the floor (shortOfBuyers()).
+     *
+     * @param array<string, mixed> $a an analysis, before CampaignFigures::mask()
+     * @return array<string, mixed>
+     */
+    public static function masked(array $a): array
+    {
+        if (isset($a['problems'])) {
+            return $a;
+        }
+        $short = self::shortOfBuyers(array_map(static fn (array $p): int => (int) $p['buyers'], $a['prices']));
+        foreach ($a['prices'] as &$p) {
+            $p = self::maskedPrice($p, $short);
+            foreach (['visitors', 'buyers', 'refunds', 'loss_per_month'] as $key) {
+                $p[$key] = null;
+            }
+            if (is_array($p['vs_previous'])) {
+                $p['vs_previous'] = [
+                    'price_change' => round($p['vs_previous']['price_change'], 2),
+                    'buyer_rate_change' => $short ? null : self::places($p['vs_previous']['buyer_rate_change'], 2),
+                ];
+            }
+        }
+        unset($p);
+        // Which prices are short of 10 buyers says how many they have.
+        $a['few_sales'] = [];
+        $a['warnings'] = array_values(array_diff($a['warnings'], ['few_sales']));
+        $a['settings']['monthly_visitors'] = null;
+        $a['settings']['visitors_per_day'] = null;
+        if ($short) {
+            $a['verdict'] = self::tooEarly();
+            $a['more'] = null;
+
+            return $a;
+        }
+        $a['verdict']['price'] = round($a['verdict']['price'], 2);
+        if (is_array($a['more'])) {
+            $a['more']['more_visitors'] = null;
+            $a['more']['more_visitors_per_price'] = null;
+            if (isset($a['more']['more_days'])) {
+                $a['more']['more_days'] = (int) self::figures((float) $a['more']['more_days'], 1);
+            }
+        }
+        $a['verdict']['summary'] = self::summary($a);
+
+        return $a;
+    }
+
+    /**
+     * A segment's row of a price test (PriceTestsController's segments) as a
+     * role without campaign data reads it: as masked() reads the whole test,
+     * with nothing read from the counts while the segment or the whole test
+     * is short of the floor.
+     *
+     * @param array<string, mixed> $row a row, before CampaignFigures::mask()
+     * @param array<string, float> $priceOf each price's price, by name
+     * @return array<string, mixed>
+     */
+    public static function maskedSegment(array $row, array $priceOf, bool $testShort, float $tolerance): array
+    {
+        if ($row['problems'] !== [] || !is_array($row['verdict'])) {
+            return $row;
+        }
+        $short = $testShort || self::shortOfBuyers(array_map(static fn (array $v): int => (int) $v['buyers'], $row['versions']));
+        foreach ($row['prices'] as &$p) {
+            $p = self::maskedPrice($p, $short);
+        }
+        unset($p);
+        if ($short) {
+            $row['verdict'] = self::tooEarly();
+            $row['differs'] = false;
+
+            return $row;
+        }
+        $row['verdict']['price'] = round($row['verdict']['price'], 2);
+        $row['verdict']['summary'] = self::summary([
+            'prices' => array_map(static fn (array $p): array => $p + ['price' => $priceOf[$p['name']] ?? 0.0], $row['prices']),
+            'verdict' => $row['verdict'],
+            'more' => null,
+            'settings' => ['tolerance' => $tolerance],
+        ]);
+
+        return $row;
+    }
+
+    /**
+     * One price's figures rounded to what the role needs, or left out when
+     * the test is short of the floor. A price and what a refund gave back
+     * are amounts the role reads, kept to the cent.
+     *
+     * @param array<string, mixed> $p
+     * @return array<string, mixed>
+     */
+    private static function maskedPrice(array $p, bool $short): array
+    {
+        foreach (['price', 'refund_each'] as $key) {
+            if (array_key_exists($key, $p)) {
+                $p[$key] = self::places($p[$key], 2);
+            }
+        }
+        $rules = [
+            'buyer_rate' => [4, null], 'buyer_rate_low' => [4, null], 'buyer_rate_high' => [4, null],
+            'refund_share' => [2, null], 'per_sale' => [2, null],
+            'revenue_per_visitor' => [null, 2], 'revenue_per_visitor_low' => [null, 2], 'revenue_per_visitor_high' => [null, 2],
+            'revenue_per_visitor_seen' => [null, 2], 'expected_loss' => [null, 2],
+        ];
+        foreach ($rules as $key => [$places, $figures]) {
+            if (!array_key_exists($key, $p)) {
+                continue;
+            }
+            $x = $p[$key] === null ? null : (float) $p[$key];
+            $p[$key] = $short || $x === null ? null
+                : ($places !== null ? round($x, $places) : self::figures($x, (int) $figures));
+        }
+        if (array_key_exists('chance_best', $p)) {
+            $x = $p['chance_best'];
+            // A chance short of certain is never rounded up to it.
+            $p['chance_best'] = $short || $x === null ? null : ($x < 1 ? min(0.99, round($x, 2)) : 1.0);
+        }
+
+        return $p;
+    }
+
+    /** @return array{kind: string, pick: null, price: null, summary: string} */
+    private static function tooEarly(): array
+    {
+        return [
+            'kind' => 'open',
+            'pick' => null,
+            'price' => null,
+            'summary' => 'Too early to call: the test needs more buyers before it can say which price earns the most per visitor.',
+        ];
+    }
+
+    private static function places(mixed $x, int $places): ?float
+    {
+        return $x === null ? null : round((float) $x, $places);
+    }
+
+    private static function figures(float $x, int $sig): float
+    {
+        if ($x == 0.0) {
+            return $x;
+        }
+
+        return round($x, $sig - 1 - (int) floor(log10(abs($x))));
+    }
+
+    /**
      * What one sale brings in after refunds and its cost: the calculator's
      * price x (1 - share) - cost, or, with a known refund amount,
      * price - share x refund_each - cost.

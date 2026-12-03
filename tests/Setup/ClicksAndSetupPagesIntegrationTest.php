@@ -318,6 +318,80 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
     }
 
     /**
+     * The page's price test, read by this role (no access to campaign data):
+     * no buyer count, and nothing read from the counts until the prices have
+     * 30 buyers each between them; from there, figures rounded to what the
+     * role needs (PriceTestsController::asSeenBy()).
+     */
+    public function testAPriceTestShowsThisRoleNoCounts(): void
+    {
+        $u = self::USER;
+        $lp = self::insert("INSERT INTO 202_landing_pages SET user_id = $u, aff_campaign_id = 0,"
+            . " landing_page_nickname = 'Price page', landing_page_url = 'https://lp.example.com/price',"
+            . ' landing_page_id_public = 7127, landing_page_time = 0, landing_page_type = 1');
+        self::row('202_landing_page_split_tests', [
+            'landing_page_id' => $lp, 'user_id' => $u, 'split_status' => 1, 'split_overwrite_c4' => 0,
+            'split_variants' => '[{"name":"pgCheap","weight":50},{"name":"pgDear","weight":50}]', 'split_updated_at' => time(),
+        ]);
+        $c4 = [];
+        foreach (['pgCheap', 'pgDear'] as $name) {
+            $c4[$name] = self::insert('INSERT INTO 202_tracking_c4 SET c4 = ' . self::str($name));
+        }
+        $first = 99047200;
+        $n = 0;
+        $clicks = static function (string $name, int $visitors, int $buyers, float $price) use ($u, $lp, $c4, $first, &$n): void {
+            for ($k = 0; $k < $visitors; $k++) {
+                $n++;
+                $sale = $k < $buyers;
+                self::row('202_dataengine', [
+                    'user_id' => $u, 'click_id' => $first + $n, 'click_time' => time() - 3600, 'ppc_account_id' => 0,
+                    'landing_page_id' => $lp, 'c4_id' => $c4[$name], 'click_lead' => $sale ? 1 : 0, 'click_filtered' => 0,
+                    'click_bot' => 0, 'clicks' => 1, 'click_out' => 1, 'leads' => $sale ? 1 : 0, 'payout' => 0,
+                    'income' => $sale ? $price : 0, 'cost' => 0,
+                ]);
+            }
+        };
+        $lpPage = 'tracking202/setup/landing_pages.php';
+        $edit = ['edit_landing_page_id' => (string) $lp];
+        try {
+            $clicks('pgCheap', 300, 9, 29.0);
+            $clicks('pgDear', 310, 3, 49.0);
+            $early = self::page($lpPage, $edit);
+            self::assertStringContainsString('>Which price wins</h3>', $early);
+            self::assertStringContainsString('Too early to call: the test needs more buyers before it can say which price earns the most per visitor.', $early);
+            self::assertStringContainsString('once the test has the buyers to call it.', $early);
+            $table = self::priceTable($early);
+            self::assertSame(2, substr_count($table, '<td class="num">?</td>'), 'no buyer count');
+            self::assertStringNotContainsString('<td class="num">9</td>', $table);
+            self::assertSame(6, substr_count($table, '<td class="num">–</td>'), 'no figure read from the counts');
+
+            $clicks('pgCheap', 1700, 51, 29.0);
+            $clicks('pgDear', 1690, 40, 49.0);
+            $read = self::page($lpPage, $edit);
+            self::assertStringNotContainsString('the test needs more buyers', $read);
+            self::assertMatchesRegularExpression('~>Which price wins</h3>\s*<p class="mb-2">Too early to call: pgDear \(49\) leads with an? \d{1,2}% chance~', $read);
+            self::assertStringNotContainsString('once the test has the buyers to call it.', $read);
+            $table = self::priceTable($read);
+            self::assertSame(2, substr_count($table, '<td class="num">?</td>'), 'still no buyer count');
+            self::assertStringNotContainsString('<td class="num">60</td>', $table);
+            self::assertSame(0, substr_count($table, '<td class="num">–</td>'), 'the rounded figures show');
+        } finally {
+            self::q("DELETE FROM 202_dataengine WHERE click_id BETWEEN $first AND " . ($first + $n));
+            self::q("DELETE FROM 202_landing_page_split_tests WHERE landing_page_id = $lp");
+            self::q("DELETE FROM 202_landing_pages WHERE landing_page_id = $lp");
+            self::q('DELETE FROM 202_tracking_c4 WHERE c4_id IN (' . implode(', ', $c4) . ')');
+        }
+    }
+
+    private static function priceTable(string $page): string
+    {
+        $found = preg_match('~aria-describedby="price-results">(.*?)</table>~s', $page, $m);
+        self::assertSame(1, $found, 'the page shows the price table');
+
+        return $m[1];
+    }
+
+    /**
      * An advanced page is not made simple while text ads of type 1 or
      * trackers name it: Get Links offers those ads only on an advanced page,
      * and the trackers' links were built for one, so the save left them

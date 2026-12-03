@@ -5893,8 +5893,9 @@ paths:
         reads a page's variants, by the destination each click was sent to
         (its rule_redirect_id). Destinations with weight 0 are listed and
         not compared. Needs read scope on `rotators` and on `reports`; a
-        role without campaign data gets the counts as null and `masked:
-        true`.
+        role without campaign data reads it as the page's test is read
+        (counts null, `masked: true`, nothing read from the counts until
+        the destinations have 30 buyers each between them).
       operationId: rotatorRulePriceTest
       parameters:
         - $ref: "#/components/parameters/period"
@@ -15883,7 +15884,9 @@ paths:
         answer's `analysis` is null and `problems` says which have none.
         `show` is `real` unless sent. Needs read scope on `landing_pages`
         and on `reports`; a role without campaign data gets the counts as
-        null and `masked: true`.
+        null and `masked: true`, the rates, chances and money rounded, and
+        nothing read from the counts (no pick, rate or chance) until the
+        prices have 30 buyers each between them.
       operationId: landingPagePriceTest
       parameters:
         - $ref: "#/components/parameters/period"
@@ -21247,20 +21250,20 @@ components:
                 properties:
                   name: {type: string}
                   price: {type: number}
-                  buyer_rate: {type: number}
-                  per_sale: {type: number, description: "What a sale is worth once refunds and the cost per sale come off"}
-                  revenue_per_visitor: {type: number}
-                  revenue_per_visitor_low: {type: number}
-                  revenue_per_visitor_high: {type: number}
-                  chance_best: {type: number}
-                  expected_loss: {type: number, description: "Revenue per visitor given up, on average, by keeping this price if it is not the best"}
+                  buyer_rate: {type: number, nullable: true}
+                  per_sale: {type: number, nullable: true, description: "What a sale is worth once refunds and the cost per sale come off"}
+                  revenue_per_visitor: {type: number, nullable: true}
+                  revenue_per_visitor_low: {type: number, nullable: true}
+                  revenue_per_visitor_high: {type: number, nullable: true}
+                  chance_best: {type: number, nullable: true}
+                  expected_loss: {type: number, nullable: true, description: "Revenue per visitor given up, on average, by keeping this price if it is not the best"}
                   loss_per_month: {type: number, nullable: true}
             verdict:
               type: object
               properties:
                 kind: {type: string, enum: [clear, safe, open]}
-                pick: {type: string}
-                price: {type: number}
+                pick: {type: string, nullable: true, description: "Null only for a role without campaign data while the prices are short of 30 buyers each between them"}
+                price: {type: number, nullable: true}
                 summary: {type: string}
             more:
               type: object

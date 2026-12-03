@@ -169,9 +169,17 @@ until it sells or `prices` states one. With `segment` (`country`, `region`,
 answer adds `segments`: the same verdict for each of the biggest groups of
 the test's clicks (10 unless `segment_limit` says up to 25), at each
 version's overall price, with `differs` where a settled pick is not the
-test's. A role without access to campaign data sees the verdict, prices,
-chances and revenue per visitor without the visitors, buyers, revenue and
-refunds.
+test's.
+
+A role without access to campaign data reads a price test as it reads a
+split test: no visitors, buyers, revenue or refunds, and nothing those
+counts can be worked back from. Until the prices have 30 buyers each
+between them, the verdict is `open` with no `pick`, and a rate, a chance or
+a revenue per visitor shows as null (on Setup › Landing Pages, as a dash).
+From there the rates show to 4 places, chances and shares to 2, revenue per
+visitor and expected loss to 2 significant figures, prices and what a
+refund gave back to the cent, and the traffic still needed and the money a
+month are left out.
 
 The numbers are the same, to 1e-9, as the price test checker's
 (`tests/Stats/PriceTestAnalysisParityTest.php` runs both).

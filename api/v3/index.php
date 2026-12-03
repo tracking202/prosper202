@@ -1210,13 +1210,16 @@ try {
         // The same test read as a price test (PriceTestsController): which
         // price earns the most per visitor once refunds and the cost of a
         // sale are taken off, how sure that is, and by segment.
-        $router->get('/landing-pages/{id}/price-test', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $priceTestFigures) {
+        // asSeenBy() leaves out of the analysis what the counts can be read back from.
+        $router->get('/landing-pages/{id}/price-test', function ($ctx) use ($crud, $auth, $db, $queryParams, $campaignFigures, $priceTestFigures) {
             $auth->requireScope('reports:read');
-            return $campaignFigures($crud(\Api\V3\Controllers\PriceTestsController::class)->landingPage(PathId::of($ctx), $queryParams), $priceTestFigures);
+            $price = \Api\V3\Controllers\PriceTestsController::class;
+            return $campaignFigures($price::asSeenBy($crud($price)->landingPage(PathId::of($ctx), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $priceTestFigures);
         });
-        $router->get('/rotators/{id}/rules/{ruleId}/price-test', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $priceTestFigures) {
+        $router->get('/rotators/{id}/rules/{ruleId}/price-test', function ($ctx) use ($crud, $auth, $db, $queryParams, $campaignFigures, $priceTestFigures) {
             $auth->requireScope('reports:read');
-            return $campaignFigures($crud(\Api\V3\Controllers\PriceTestsController::class)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $priceTestFigures);
+            $price = \Api\V3\Controllers\PriceTestsController::class;
+            return $campaignFigures($price::asSeenBy($crud($price)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $priceTestFigures);
         });
 
         // ── Multi-touch attribution ──────────────────────────────────────
