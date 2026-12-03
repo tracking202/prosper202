@@ -212,6 +212,19 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_fatigue", Command: []string{"report", "fatigue"}, Title: "Ads wearing out and when to replace them", Kind: mcpRead, Omit: rareFilters,
 		Note:  "Each ad's status (worn, wearing, holding, rising, thin, off), how sure it is falling, and the day to have a new ad live. Nothing is changed on any platform.",
 		Words: []string{"ad fatigue", "creative fatigue", "ads wearing out", "creative refresh", "refresh dates", "when to replace an ad", "ad worn out", "ctr dropping", "new creative"}},
+	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
+	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
+		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",
+		Words: []string{"sales still to come", "late conversions", "conversion lag", "delayed sales", "time to convert", "expected cpa", "true roi of recent days", "conversions not in yet"}},
+	// Setup › Check Ad Copy: rules only, nothing stored. --file is the CLI's: a tool call passes the copy itself.
+	{Name: "text_ad_check_copy", Command: []string{"text-ad", "check-copy"}, Title: "Check ad copy against the platforms' limits and rules", Kind: mcpRead,
+		Omit:  []string{"file"},
+		Note:  "Pass copy (labelled lines or an export), text_ad_id, or all. Each line answers status fix, check or fits, with issues and a suggested rewrite.",
+		Words: []string{"check ad copy", "character limits", "headline too long", "ad policy", "editorial policy", "responsive search ad", "text ads", "pins", "ad copy"}},
+	// Analyze › Bot Clicks: each click scored for bot likelihood, with exclusions and a review request to send.
+	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
+		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
+		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
 	// account's settings, holding none of its figures (reports/skills).
@@ -223,6 +236,34 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Omit:  []string{"markdown"},
 		Note:  "Written for the settings given; save skill_md as <skill>/SKILL.md, or follow it now.",
 		Words: skillWords("skill text", "ad account audit", "weekly performance review", "search terms cleanup", "creative fatigue check")},
+
+	// Review plans (Analyze › Review Plans): checks the hourly cron runs on the account's own data. The
+	// writes need reports:write, which an AI connection's key does not hold, and are not stageable.
+	{Name: "review_plan_suggest", Command: []string{"review-plan", "suggest"}, Title: "Suggest a review plan", Kind: mcpRead,
+		Omit: []string{"save", "name", "currency", "year", "other-channels"}, Note: "Its draft is a plan review_plan_create saves.",
+		Words: []string{"review plan", "what should I check every week", "reporting cadence", "suggest a review schedule", "action points"}},
+	{Name: "review_plan_list", Command: []string{"review-plan", "list"}, Title: "Review plans", Kind: mcpRead,
+		Words: []string{"review plans", "saved review plans", "scheduled report checks", "action points"}},
+	{Name: "review_plan_get", Command: []string{"review-plan", "get"}, Title: "A review plan", Kind: mcpRead,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Words: []string{"review plan checks", "review plan schedule", "review plans"}},
+	{Name: "review_plan_runs", Command: []string{"review-plan", "runs"}, Title: "A review plan's runs", Kind: mcpRead,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Words: []string{"review plan results", "what did my review plan flag", "rows to cut or scale", "review plans"}},
+	{Name: "review_plan_create", Command: []string{"review-plan", "create"}, Title: "Save a review plan", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Omit: []string{"file", "remove-check", "no-monthly-budget"}, JSON: reviewPlanJSON(),
+		Words: []string{"save review plan", "schedule a weekly report check", "flag rows over target on a schedule", "review plans"}},
+	{Name: "review_plan_update", Command: []string{"review-plan", "update"}, Title: "Change a review plan", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Args: []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)}, Omit: []string{"file"}, JSON: reviewPlanUpdateJSON(),
+		Words: []string{"change review plan", "add a check to my review plan", "change review target", "review plans"}},
+	{Name: "review_plan_run", Command: []string{"review-plan", "run"}, Title: "Run a review plan now", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list).", true)},
+		Note:  "Leaves the schedule as it was.",
+		Words: []string{"run review plan now", "check my review plan now", "review plans"}},
+	{Name: "review_plan_delete", Command: []string{"review-plan", "delete"}, Title: "Delete a review plan", Kind: mcpDelete, NotHosted: true, NotStaged: true,
+		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list); or give ids for several.", false)},
+		Note:  deleteNote,
+		Words: []string{"delete review plan", "remove review plan", "review plans"}},
 }
 
 func skillArg() mcpArg {

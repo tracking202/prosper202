@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\BotClickAnswer;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PreviousWindow;
@@ -15,10 +16,15 @@ use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
+use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\IpAddressSql;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Report\LateSales\LagCurve;
+use Prosper202\Report\LateSales\LateSalesEstimate;
+use Prosper202\Report\Bots\BotClickModel;
 use Prosper202\Report\LocalTime;
 use Prosper202\Spend\LedgerCost;
 use Prosper202\Rotator\RuleOrder;
@@ -27,6 +33,9 @@ class ReportsController
 {
     use StatementHelpers;
     use AccountTimezone;
+
+    /** Clicks GET /reports/bot-clicks scores at once; more is a 422 asking for a shorter window or a filter. */
+    public const int BOT_CLICKS_MAX = 200000;
 
     /**
      * Breakdown dimension => how its rows are read. A plain entry joins
@@ -248,6 +257,12 @@ class ReportsController
         'campaign', 'aff_network', 'ppc_network', 'ppc_account', 'landing_page', 'country',
     ];
 
+    /** What GET /reports/late-sales takes besides the filters. */
+    private const array LATE_SALES_PARAMS = ['days', 'horizon', 'history', 'fallback_curve'];
+
+    /** The recent days late-sales projects, at most. Days × traffic sources over TIMESERIES_MAX_ROWS is refused. */
+    public const int LATE_SALES_MAX_DAYS = 60;
+
     private const array DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     private const array METRIC_FIELDS = [
         'total_clicks',
@@ -306,8 +321,14 @@ class ReportsController
             'timeseries' => ['interval', 'group_by'],
             'daypart', 'weekpart' => ['sort', 'sort_dir'],
             'groups'     => self::GROUPS_PARAMS,
+            // Its window is its own (days, history): the filters only.
+            'late-sales' => [...ReportFilter::filterNames(), ...self::LATE_SALES_PARAMS],
+            'bot_clicks' => BotClickAnswer::PARAMS,
             default      => throw new \InvalidArgumentException("No report named $report"),
         };
+        if ($report === 'late-sales') {
+            return $own;
+        }
 
         return [...ReportFilter::params(), ...$own];
     }
@@ -1016,6 +1037,250 @@ class ReportsController
         ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
     }
 
+    /**
+     * GET /reports/late-sales: the sales still to come for the last `days`
+     * days, by traffic source, so a recent day's cost per sale and ROI read
+     * as seen so far and as expected once its clicks have had `horizon`
+     * days to convert (Prosper202\Report\LateSales\LateSalesEstimate).
+     *
+     * The delay curve is measured on the clicks of the `history` days
+     * before the last `horizon` days (each old enough to have had the
+     * horizon): the time from the click to its first counted sale. A day's
+     * figures are timeseries()'s, so clicks, sales, income and cost are the
+     * reports' own, the spend ledger's cost included.
+     *
+     * @param array<string, mixed> $params
+     * @param ?int $now the moment the estimate is for; now by default
+     * @return array<string, mixed>
+     */
+    public function lateSales(array $params, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('late-sales'));
+        $days = QueryInt::param($params, 'days', 14, 1, self::LATE_SALES_MAX_DAYS, 'how many recent days, today included');
+        $horizon = QueryInt::param($params, 'horizon', 30, LagCurve::HOURLY_DAYS + 1, 120, 'the days a click has to convert to count as final');
+        $history = QueryInt::param($params, 'history', 90, 7, 365, 'the days of older clicks the delay curve is measured on');
+        $fallback = $params['fallback_curve'] ?? '';
+        if ($fallback === '') {
+            $fallback = 'days';
+        }
+        if (!is_string($fallback) || !isset(LagCurve::PRESETS[$fallback])) {
+            throw new ValidationException('Invalid fallback_curve', ['fallback_curve' => 'Valid values: '
+                . implode(', ', array_keys(LagCurve::PRESETS)) . ' (the delay assumed where too few sales were measured)']);
+        }
+        $filters = array_diff_key($params, array_flip(self::LATE_SALES_PARAMS));
+        $now ??= time();
+        $timezone = $this->accountTimezone();
+
+        // Dates are counted on the calendar and the first one's midnight
+        // taken in the account's zone (#26): a midnight that daylight saving
+        // skips is that day's alone.
+        $zone = new \DateTimeZone($timezone);
+        $calendar = new \DateTimeImmutable((new \DateTimeImmutable('@' . $now))->setTimezone($zone)->format('Y-m-d'), new \DateTimeZone('UTC'));
+        $dates = [];
+        for ($i = $days - 1; $i >= 0; $i--) {
+            $dates[] = $calendar->modify("-$i days")->format('Y-m-d');
+        }
+        $first = \DateTimeImmutable::createFromFormat('!Y-m-d', $dates[0], $zone);
+        if ($first === false) {
+            throw new \RuntimeException('Late sales could not read the first day ' . $dates[0] . ' in ' . $timezone);
+        }
+        $from = $first->getTimestamp();
+
+        $series = $this->timeseries([
+            'interval' => 'day',
+            'group_by' => 'ppc_network',
+            'time_from' => (string) $from,
+            'time_to' => (string) $now,
+        ] + $filters);
+        if ($series['truncated']) {
+            throw new ValidationException('Too many traffic sources', ['days' => 'Days × traffic sources is more than '
+                . self::TIMESERIES_MAX_ROWS . ': ask for fewer days, or filter by ppc_network_id']);
+        }
+
+        $sources = [];
+        $source = static function (?int $id, ?string $name) use (&$sources): string {
+            $key = $id === null ? 'none' : (string) $id;
+            $sources[$key] ??= ['id' => $id, 'name' => $name, 'days' => [], 'hours' => [], 'lags' => [], 'after_horizon' => 0,
+                'history_clicks' => 0, 'history_sales' => 0, 'history_income' => 0.0];
+
+            return $key;
+        };
+        foreach ($series['data'] as $row) {
+            $key = $source($row['group_id'], $row['group_id'] === null ? null : (string) $row['group_name']);
+            $sources[$key]['days'][(string) $row['period']] = [
+                'clicks' => $row['total_clicks'],
+                'cost' => $row['total_cost'],
+                'income' => $row['total_income'],
+                'sales' => $row['total_leads'],
+            ];
+        }
+        foreach ($this->lateSalesHours($filters, $from, $now, $timezone) as $row) {
+            $sources[$source($row['id'], $row['name'])]['hours'][$row['day']][] = [$row['hour'] * 3600, $row['clicks']];
+        }
+        $cohortTo = $now - $horizon * 86400;
+        $cohortFrom = $cohortTo - $history * 86400;
+        foreach ($this->lateSalesHistoryClicks($filters, $cohortFrom, $cohortTo) as $row) {
+            $key = $source($row['id'], $row['name']);
+            $sources[$key]['history_clicks'] = $row['clicks'];
+            $sources[$key]['history_sales'] = $row['sales'];
+            $sources[$key]['history_income'] = $row['income'];
+        }
+        foreach ($this->lateSalesLags($filters, $cohortFrom, $cohortTo, $horizon) as $row) {
+            $key = $source($row['id'], $row['name']);
+            if ($row['bucket'] < 0) {
+                $sources[$key]['after_horizon'] += $row['sales'];
+            } else {
+                $sources[$key]['lags'][$row['bucket']] = $row['sales'];
+            }
+        }
+
+        return [
+            'data' => LateSalesEstimate::build($dates, $sources, $now, $horizon, $fallback),
+            'as_of' => $now,
+            'window_days' => $days,
+            'horizon_days' => $horizon,
+            'history_days' => $history,
+            'history_window' => ['from' => $cohortFrom, 'to' => $cohortTo],
+            'fallback_curve' => $fallback,
+            'range' => ['low' => LateSalesEstimate::LOW, 'high' => LateSalesEstimate::HIGH],
+            'timezone' => $timezone,
+            'currency' => $series['currency'],
+            'other_currencies' => $series['other_currencies'],
+        ] + (isset($series['spend_ledger']) ? ['spend_ledger' => $series['spend_ledger']] : []);
+    }
+
+    /**
+     * The clicks of [$from, $to] by traffic source, account day and UTC
+     * hour: when in each day they came, which is how much of their sales
+     * can be in.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, day: string, hour: int, clicks: int}>
+     */
+    private function lateSalesHours(array $filters, int $from, int $to, string $timezone): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters, $timezone);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time <= ?';
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+        $local = LocalTime::datetimeSql('de.click_time', $timezone, $to);
+
+        // dimensionJoin('ppc_network') as a LEFT JOIN, written out so the
+        // account tie is read where it stands (AccountScopedJoinTest).
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                DATE_FORMAT($local, '%Y-%m-%d') AS day, FLOOR(de.click_time / 3600) AS hour, SUM(de.clicks) AS clicks
+            FROM 202_dataengine de
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY source_id, source_name, day, hour');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales clicks query failed');
+
+        return array_map(static fn (array $r): array => [
+            'id' => $r['source_id'] === null ? null : (int) $r['source_id'],
+            'name' => $r['source_id'] === null ? null : (string) $r['source_name'],
+            'day' => (string) $r['day'],
+            'hour' => (int) $r['hour'],
+            'clicks' => (int) $r['clicks'],
+        ], $this->fetchAll($stmt, 'Late sales clicks query failed'));
+    }
+
+    /**
+     * The clicks, sales and income of [$from, $to) by traffic source: what
+     * the sales the delay curves are measured on came from, so a source's
+     * sales per click and income per sale.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, clicks: int, sales: int, income: float}>
+     */
+    private function lateSalesHistoryClicks(array $filters, int $from, int $to): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time < ?';
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                SUM(de.clicks) AS clicks, SUM(de.leads) AS sales, SUM(de.income) AS income
+            FROM 202_dataengine de
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY source_id, source_name');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales history clicks query failed');
+
+        return array_map(static fn (array $r): array => [
+            'id' => $r['source_id'] === null ? null : (int) $r['source_id'],
+            'name' => $r['source_id'] === null ? null : (string) $r['source_name'],
+            'clicks' => (int) $r['clicks'],
+            'sales' => (int) $r['sales'],
+            'income' => (float) $r['income'],
+        ], $this->fetchAll($stmt, 'Late sales history clicks query failed'));
+    }
+
+    /**
+     * The delay from click to first counted sale of the clicks of
+     * [$from, $to) that converted, by traffic source and LagCurve bucket;
+     * bucket -1 holds the sales later than the horizon. A click is one sale
+     * here as in every report (de.leads), and its delay is from its visit
+     * the reports count it at, never below 0.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, bucket: int, sales: int}>
+     */
+    private function lateSalesLags(array $filters, int $from, int $to, int $horizon): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time < ?';
+        $where[] = 'de.leads > 0';
+        $where[] = LedgerReportSql::countedPredicate('cl');
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+        // One row per converted click, at one level so the account tie and
+        // the filters are read where they stand (AccountScopedJoinTest), and
+        // read unbuffered: the history window can hold many clicks, and only
+        // the counts by source and bucket are kept.
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag_seconds
+            FROM 202_dataengine de
+            INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
+                AND cl.reverses_conv_id IS NULL
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY de.click_id, de.click_time, ref.ppc_network_id, ref.ppc_network_name');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales delay query failed');
+
+        $sourceId = $sourceName = $lag = null;
+        if (!$stmt->bind_result($sourceId, $sourceName, $lag)) {
+            $stmt->close();
+            throw new DatabaseException('Late sales delay query failed');
+        }
+        $counts = [];
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Late sales delay query failed');
+                }
+                $bucket = LagCurve::bucketOf((int) $lag, $horizon);
+                $id = $sourceId === null ? null : (int) $sourceId;
+                $key = ($id === null ? 'none' : (string) $id) . ':' . $bucket;
+                if (!isset($counts[$key])) {
+                    $counts[$key] = ['id' => $id, 'name' => $id === null ? null : (string) $sourceName, 'bucket' => $bucket, 'sales' => 0];
+                }
+                $counts[$key]['sales']++;
+            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
+        }
+
+        return array_values($counts);
+    }
+
     public function daypart(array $params): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('daypart'));
@@ -1135,6 +1400,211 @@ class ReportsController
             'data' => $rows,
             'timezone' => $timezone,
         ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * GET /reports/bot-clicks: every click in the window scored for how likely
+     * it is a bot (BotClickModel), what the likely ones cost, the addresses
+     * and placements to exclude, and a review request for one ad platform
+     * (BotClickAnswer). Without a window it reads the last 30 days.
+     *
+     * The clicks are read one address at a time, in time order, without
+     * buffering, so memory follows the flagged addresses, not the clicks;
+     * BOT_CLICKS_MAX bounds the read itself.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function botClicks(array $params): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('bot_clicks'));
+        $options = BotClickAnswer::options($params);
+        $scoped = BotClickAnswer::trafficSourceScoped($params);
+        foreach (BotClickAnswer::PARAMS as $name) {
+            unset($params[$name]);
+        }
+        $windowParam = null;
+        foreach (ReportFilter::WINDOW as $name) {
+            $given = array_key_exists($name, $params) && $params[$name] !== '' && $params[$name] !== null;
+            if ($windowParam === null && $given) {
+                $windowParam = $name;
+            }
+        }
+        if ($windowParam === null) {
+            $params['period'] = 'last30';
+        }
+
+        $timezone = $this->accountTimezone();
+        $currency = $this->accountCurrency();
+        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        $whereClause = 'WHERE ' . implode(' AND ', $where);
+
+        $stmt = $this->prepare("SELECT COUNT(*) AS clicks FROM 202_dataengine de $whereClause");
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Bot click count failed');
+        $counted = $this->fetchAll($stmt, 'Bot click count failed');
+        $count = $counted[0]['clicks'] ?? null;
+        if (!is_int($count) && !(is_string($count) && ctype_digit($count))) {
+            throw new DatabaseException('Bot click count failed');
+        }
+        if ((int) $count > self::BOT_CLICKS_MAX) {
+            throw new ValidationException('Too many clicks to score', [
+                $windowParam ?? 'period' => sprintf(
+                    '%d clicks in this window; at most %d are scored at once. Choose a shorter window, or narrow it'
+                    . ' with a filter such as ppc_account_id.',
+                    (int) $count,
+                    self::BOT_CLICKS_MAX
+                ),
+            ]);
+        }
+
+        $ledger = $this->ledger($params, $timezone);
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $place = $options['place_by'];
+        [$placeJoin, $placeName] = match ($place) {
+            'referer' => [
+                'LEFT JOIN 202_site_urls psu ON psu.site_url_id = de.click_referer_site_url_id'
+                . ' LEFT JOIN 202_site_domains pl ON pl.site_domain_id = psu.site_domain_id',
+                'pl.site_domain_host',
+            ],
+            'c1' => ['LEFT JOIN 202_tracking_c1 pl ON pl.c1_id = de.c1_id', 'pl.c1'],
+            'c2' => ['LEFT JOIN 202_tracking_c2 pl ON pl.c2_id = de.c2_id', 'pl.c2'],
+            'c3' => ['LEFT JOIN 202_tracking_c3 pl ON pl.c3_id = de.c3_id', 'pl.c3'],
+            'c4' => ['LEFT JOIN 202_tracking_c4 pl ON pl.c4_id = de.c4_id', 'pl.c4'],
+            'utm_source' => ['LEFT JOIN 202_utm_source pl ON pl.utm_source_id = de.utm_source_id', 'pl.utm_source'],
+            'utm_medium' => ['LEFT JOIN 202_utm_medium pl ON pl.utm_medium_id = de.utm_medium_id', 'pl.utm_medium'],
+            'utm_content' => [
+                'LEFT JOIN 202_utm_content pl ON pl.utm_content_id = de.utm_content_id',
+                'pl.utm_content',
+            ],
+            'utm_term' => ['LEFT JOIN 202_utm_term pl ON pl.utm_term_id = de.utm_term_id', 'pl.utm_term'],
+        };
+
+        // Clicks come one address at a time, in time order: by the address's
+        // text, since 202_ips can hold one address in more than one row.
+        // The ad click id index answers "did this click carry one", which the
+        // review request offers to share; the id itself stays hashed.
+        $sql = "SELECT
+                " . IpAddressSql::address('bip', 'bi6') . " AS address,
+                de.click_time,
+                " . LocalTime::secondsSql('de.click_time', $timezone) . " AS local_seconds,
+                de.leads,
+                $cost AS click_cost,
+                de.click_bot,
+                de.click_filtered,
+                de.landing_page_id,
+                de.click_out,
+                fr.filter_reason,
+                isp.isp_name,
+                co.country_code,
+                $placeName AS place,
+                uc.utm_campaign,
+                kw.keyword,
+                EXISTS (SELECT 1 FROM 202_clicks_ad_ids ai WHERE ai.click_id = de.click_id) AS has_click_id
+            FROM 202_dataengine de
+            {$ledger?->join}
+            LEFT JOIN 202_ips bip ON bip.ip_id = de.ip_id
+            " . IpAddressSql::join('bip', 'bi6') . "
+            LEFT JOIN 202_clicks_filter_reason fr ON fr.click_id = de.click_id
+            LEFT JOIN 202_locations_isp isp ON isp.isp_id = de.isp_id
+            LEFT JOIN 202_locations_country co ON co.country_id = de.country_id
+            $placeJoin
+            LEFT JOIN 202_utm_campaign uc ON uc.utm_campaign_id = de.utm_campaign_id
+            LEFT JOIN 202_keywords kw ON kw.keyword_id = de.keyword_id
+            $whereClause
+            ORDER BY address, de.click_time, de.click_id";
+
+        $model = new BotClickModel($options['targets'], $options['cpc']);
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Bot click query failed');
+        $address = $clickTime = $localSeconds = $leads = $clickCost = $bot = $filtered = null;
+        $landingPageId = $clickOut = $reason = $ispName = $countryCode = null;
+        $placeValue = $campaign = $keyword = $hasClickId = null;
+        $bound = $stmt->bind_result(
+            $address,
+            $clickTime,
+            $localSeconds,
+            $leads,
+            $clickCost,
+            $bot,
+            $filtered,
+            $landingPageId,
+            $clickOut,
+            $reason,
+            $ispName,
+            $countryCode,
+            $placeValue,
+            $campaign,
+            $keyword,
+            $hasClickId
+        );
+        if (!$bound) {
+            $stmt->close();
+            throw new DatabaseException('Bot click query failed');
+        }
+        $currentAddress = null;
+        while (true) {
+            $fetched = $stmt->fetch();
+            if ($fetched === null) {
+                break;
+            }
+            if ($fetched === false) {
+                $stmt->close();
+                throw new DatabaseException('Bot click query failed');
+            }
+            $text = is_string($address) ? $address : '';
+            if ($currentAddress !== $text) {
+                if ($currentAddress !== null) {
+                    $model->endAddress();
+                }
+                $currentAddress = $text;
+                $model->startAddress($text, $text !== '' && !BotClickModel::isMasked($text));
+            }
+            $costReadable = $clickCost === null || is_numeric($clickCost);
+            if (!is_numeric($localSeconds) || !is_numeric($clickTime) || !$costReadable) {
+                $stmt->close();
+                throw new DatabaseException('Bot click row is not readable');
+            }
+            if ($reason === ClickFilterVerdict::SIGN_IN_ADDRESS) {
+                $model->ownClick();
+
+                continue;
+            }
+            $local = (int) $localSeconds;
+            $onLanding = is_numeric($landingPageId) && (int) $landingPageId > 0;
+            $model->click([
+                't' => (int) $clickTime,
+                'day' => gmdate('Y-m-d', $local),
+                'hour' => (int) gmdate('G', $local),
+                'country' => is_string($countryCode) ? strtoupper($countryCode) : '',
+                'isp' => is_string($ispName) ? $ispName : '',
+                'place' => is_string($placeValue) ? $placeValue : '',
+                'conv' => is_numeric($leads) && (int) $leads > 0,
+                'cost' => $clickCost === null ? 0.0 : (float) $clickCost,
+                'bot' => (int) $bot === 1,
+                'listed' => $reason === ClickFilterVerdict::FILTER_LIST,
+                'crawler' => $reason === ClickFilterVerdict::CRAWLER_RANGE,
+                'clicked_out' => $onLanding ? (int) $clickOut > 0 : null,
+                'campaign' => is_string($campaign) ? $campaign : '',
+                'keyword' => is_string($keyword) ? $keyword : '',
+                'click_id' => (int) $hasClickId === 1,
+                'filtered' => (int) $filtered === 1,
+            ]);
+        }
+        $stmt->close();
+        if ($currentAddress !== null) {
+            $model->endAddress();
+        }
+
+        return BotClickAnswer::answer($model->result(), $options, $currency, $scoped) + [
+            'timezone' => $timezone,
+            'period_defaulted' => $windowParam === null,
+        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**

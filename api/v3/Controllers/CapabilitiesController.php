@@ -215,6 +215,24 @@ class CapabilitiesController
                     // the target and the day its replacement should be live
                     // (access_to_campaign_data).
                     'report_fatigue' => true,
+                    // GET /reports/late-sales: the recent days' sales still
+                    // to come by traffic source, from each source's measured
+                    // click-to-sale delay (`p202 report late-sales`).
+                    'report_late_sales' => true,
+                    // POST /text-ads/check-copy: pasted ad copy, or the
+                    // account's saved text ads, checked against each ad
+                    // platform's limits and its style and policy rules.
+                    // Stores nothing (text-ads:read), behind
+                    // access_to_setup_section. Not stageable.
+                    'ad_copy_check' => true,
+                    // GET /reports/bot-clicks: each click scored for bot
+                    // likelihood, what the likely ones cost, a review request
+                    // for one ad platform and the addresses and placements
+                    // to exclude there.
+                    'report_bot_clicks' => true,
+                    // /reports/review-plans: saved checks with action points,
+                    // run hourly when due and on POST /{id}/run.
+                    'review_plans' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

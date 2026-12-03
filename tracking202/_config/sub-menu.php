@@ -35,6 +35,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Campaigns', 'tracking202/setup/aff_campaigns.php', ['aff_campaigns.php']],
         ['Landing Pages', 'tracking202/setup/landing_pages.php', ['landing_pages.php']],
         ['Text Ads', 'tracking202/setup/text_ads.php', ['text_ads.php']],
+        ['Check Ad Copy', 'tracking202/setup/check_ad_copy.php', ['check_ad_copy.php']],
         ['Redirector', 'tracking202/setup/rotator.php', ['rotator.php']],
         ['Mobile Apps', 'tracking202/setup/mobile_apps.php', ['mobile_apps.php']],
         ['Get LP Code', 'tracking202/setup/get_landing_code.php', ['get_landing_code.php', 'get_simple_landing_code.php', 'get_adv_landing_code.php']],
@@ -53,6 +54,10 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Week Parting', 'tracking202/overview/week-parting.php', ['week-parting.php']],
         ['Group Overview', 'tracking202/overview/group-overview.php', ['group-overview.php']],
     ];
+    // Late Sales is counts and money throughout, so it needs campaign data.
+    if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
+        $p202StripItems[] = ['Late Sales', 'tracking202/overview/late-sales.php', ['late-sales.php']];
+    }
 } elseif ($p202Nav2 === 'analyze') {
     $p202StripLabel = 'Analyze reports';
     $p202StripItems = [
@@ -75,6 +80,8 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         $p202StripItems[] = ['Customer LTV', 'tracking202/analyze/ltv.php', ['ltv.php']];
         $p202StripItems[] = ['Publishers', 'tracking202/analyze/publishers.php', ['publishers.php']];
         $p202StripItems[] = ['Ad Fatigue', 'tracking202/analyze/ad_fatigue.php', ['ad_fatigue.php']];
+        $p202StripItems[] = ['Bot Clicks', 'tracking202/analyze/bot_clicks.php', ['bot_clicks.php']];
+        $p202StripItems[] = ['Review Plans', 'tracking202/analyze/review_plans.php', ['review_plans.php']];
     }
     // Gated like every other attribution link (202-config/template.php) and
     // like Delete Subids below: the page itself redirects anyone without the
