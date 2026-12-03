@@ -368,72 +368,71 @@ func TestSkillCallsAreCatalogueCalls(t *testing.T) {
 	}
 }
 
-
 func TestWeeklyReviewModelsFollowDeferredAvailability(t *testing.T) {
-    src, err := os.ReadFile(repoPath("202-config", "Skills", "skills.json"))
-    if err != nil {
-        t.Fatal(err)
-    }
+	src, err := os.ReadFile(repoPath("202-config", "Skills", "skills.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
-    var bundle struct {
-        Skills []struct {
-            ID string `json:"id"`
-            Calls []struct {
-                Tool string `json:"tool"`
-                Args map[string]interface{} `json:"args"`
-            } `json:"calls"`
-        } `json:"skills"`
-    }
-    if err := json.Unmarshal(src, &bundle); err != nil {
-        t.Fatal(err)
-    }
+	var bundle struct {
+		Skills []struct {
+			ID    string `json:"id"`
+			Calls []struct {
+				Tool string                 `json:"tool"`
+				Args map[string]interface{} `json:"args"`
+			} `json:"calls"`
+		} `json:"skills"`
+	}
+	if err := json.Unmarshal(src, &bundle); err != nil {
+		t.Fatal(err)
+	}
 
-    for _, skill := range bundle.Skills {
-        if skill.ID != "weekly-performance-review" {
-            continue
-        }
+	for _, skill := range bundle.Skills {
+		if skill.ID != "weekly-performance-review" {
+			continue
+		}
 
-        positions := map[string]int{}
-        for i, call := range skill.Calls {
-            if _, exists := positions[call.Tool]; exists {
-                t.Fatalf("weekly review registers %s more than once", call.Tool)
-            }
-            positions[call.Tool] = i
-            if call.Tool == "report_late_sales" || call.Tool == "report_pacing" {
-                for _, key := range []string{"period", "time_from", "time_to"} {
-                    if _, present := call.Args[key]; present {
-                        t.Errorf("%s must not pass %s", call.Tool, key)
-                    }
-                }
-            }
-        }
+		positions := map[string]int{}
+		for i, call := range skill.Calls {
+			if _, exists := positions[call.Tool]; exists {
+				t.Fatalf("weekly review registers %s more than once", call.Tool)
+			}
+			positions[call.Tool] = i
+			if call.Tool == "report_late_sales" || call.Tool == "report_pacing" {
+				for _, key := range []string{"period", "time_from", "time_to"} {
+					if _, present := call.Args[key]; present {
+						t.Errorf("%s must not pass %s", call.Tool, key)
+					}
+				}
+			}
+		}
 
-        late, hasLate := positions["report_late_sales"]
-        attribution, hasAttribution := positions["attribution_breakdown"]
-        if !hasLate || !hasAttribution || late >= attribution {
-            t.Fatal("report_late_sales must precede attribution_breakdown")
-        }
-        lateSpec, lateAvailable := findMCPDeferredSpec("report_late_sales")
-        if !lateAvailable || lateSpec.Kind != mcpRead {
-            t.Fatal("report_late_sales must be a deferred read tool")
-        }
+		late, hasLate := positions["report_late_sales"]
+		attribution, hasAttribution := positions["attribution_breakdown"]
+		if !hasLate || !hasAttribution || late >= attribution {
+			t.Fatal("report_late_sales must precede attribution_breakdown")
+		}
+		lateSpec, lateAvailable := findMCPDeferredSpec("report_late_sales")
+		if !lateAvailable || lateSpec.Kind != mcpRead {
+			t.Fatal("report_late_sales must be a deferred read tool")
+		}
 
-        paceSpec, paceAvailable := findMCPDeferredSpec("report_pacing")
-        pace, paceRegistered := positions["report_pacing"]
-        if paceAvailable != paceRegistered {
-            t.Fatalf("pacing availability=%v but skill registered=%v", paceAvailable, paceRegistered)
-        }
-        if paceAvailable {
-            if paceSpec.Kind != mcpRead {
-                t.Fatal("report_pacing must be a read-only deferred tool")
-            }
-            if pace <= late || pace >= attribution {
-                t.Fatal("report_pacing must follow late sales and precede attribution fallback")
-            }
-        }
-        return
-    }
-    t.Fatal("weekly-performance-review missing")
+		paceSpec, paceAvailable := findMCPDeferredSpec("report_pacing")
+		pace, paceRegistered := positions["report_pacing"]
+		if paceAvailable != paceRegistered {
+			t.Fatalf("pacing availability=%v but skill registered=%v", paceAvailable, paceRegistered)
+		}
+		if paceAvailable {
+			if paceSpec.Kind != mcpRead {
+				t.Fatal("report_pacing must be a read-only deferred tool")
+			}
+			if pace <= late || pace >= attribution {
+				t.Fatal("report_pacing must follow late sales and precede attribution fallback")
+			}
+		}
+		return
+	}
+	t.Fatal("weekly-performance-review missing")
 }
 
 func skillArgNames(m map[string]interface{}) []string {
