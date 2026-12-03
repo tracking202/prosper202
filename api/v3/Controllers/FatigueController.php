@@ -224,9 +224,9 @@ final class FatigueController
         $lag = self::DEFAULT_LAG;
         $measured = $n >= self::LAG_SAMPLE_MIN;
         if ($measured) {
-            $stmt = $this->prepare('SELECT conv_time - click_time AS lag FROM 202_conversion_logs'
+            $stmt = $this->prepare('SELECT conv_time - click_time AS lag_seconds FROM 202_conversion_logs'
                 . ' WHERE user_id = ? AND deleted = 0 AND reverses_conv_id IS NULL AND conv_time >= ? AND conv_time < ? AND conv_time >= click_time'
-                . ' ORDER BY lag LIMIT 1 OFFSET ' . (int) floor(0.9 * ($n - 1)));
+                . ' ORDER BY lag_seconds LIMIT 1 OFFSET ' . (int) floor(0.9 * ($n - 1)));
             $this->bind($stmt, 'iii', $this->userId, $since, $now);
             $this->execute($stmt, 'Measuring the account\'s sale lag failed');
             $row = $this->resultOf($stmt, 'Measuring the account\'s sale lag failed')->fetch_assoc();
@@ -234,7 +234,7 @@ final class FatigueController
             if ($row === null) {
                 throw new DatabaseException('Measuring the account\'s sale lag answered no row');
             }
-            $lag = (int) $row['lag'];
+            $lag = (int) $row['lag_seconds'];
         }
         $lag = min(self::MAX_LAG, max(0, $lag));
         // Today's day number; yesterday ends at $todayStart, each day before a day earlier.
