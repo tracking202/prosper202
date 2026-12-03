@@ -42,6 +42,10 @@ final class PaybackReport
      * @param list<array<string, mixed>> $movement PaybackMeasures::revenueMovement()['rows']
      * @param array{gross_margin: float, annual_discount: float, horizon_months: int, other_spend: float,
      *     currency?: string} $settings
+     * @param int $offset the first row to work out, in the rows' order (spend, then new customers)
+     * @param ?int $take how many rows to work out from $offset (null: every one). Only these get a
+     *     model: the total needs every source's spend and customers, not every source's model, and an
+     *     account with tens of thousands of sources would not fit a request's memory otherwise.
      * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>}
      */
     public static function build(
@@ -50,8 +54,13 @@ final class PaybackReport
         array $newCustomers,
         array $subscriptions,
         array $movement,
-        array $settings
+        array $settings,
+        int $offset = 0,
+        ?int $take = null
     ): array {
+        if ($offset < 0 || ($take !== null && $take < 0)) {
+            throw new \LogicException('PaybackReport: offset and take are counts');
+        }
         $sources = [];
         $named = static function (array &$sources, ?int $id, ?string $name): void {
             if ($id !== null && !isset($sources[$id])) {
@@ -87,14 +96,21 @@ final class PaybackReport
         }
         $currency = $settings['currency'] ?? null;
 
-        $rows = [];
         $paidCustomers = 0;
         $sourcedSpend = 0.0;
-        foreach ($sources as $id => $source) {
+        foreach ($sources as $source) {
             $sourcedSpend += $source['spend'];
             if ($source['spend'] > 0) {
                 $paidCustomers += $source['new_customers'];
             }
+        }
+        $sources = array_values($sources);
+        usort($sources, static fn (array $a, array $b): int => [$b['spend'], $b['new_customers'], $a['id']]
+            <=> [$a['spend'], $a['new_customers'], $b['id']]);
+
+        $rows = [];
+        foreach (array_slice($sources, $offset, $take) as $source) {
+            $id = $source['id'];
             $own = self::measured($subsById[$id] ?? null, $moveById[$id] ?? null);
             $measured = $own;
             if ($own['paying_customers'] < self::MIN_PAYING_CUSTOMERS) {
@@ -118,8 +134,6 @@ final class PaybackReport
                 'new_customers' => $source['new_customers'],
             ] + self::verdict($model, 'paid') + ['measured' => $measured];
         }
-        usort($rows, static fn (array $a, array $b): int => [$b['spend'], $b['new_customers'], $a['id']]
-            <=> [$a['spend'], $a['new_customers'], $b['id']]);
 
         $model = self::explained(PaybackEngine::calc(self::inputs($account, $settings) + [
             'paid_spend' => $totalSpend,

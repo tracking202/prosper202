@@ -140,13 +140,11 @@ class PaybackController
             'horizon_months' => $horizon,
             'other_spend' => $otherSpend,
             'currency' => $currency,
-        ]);
-        // The rows are worked out whole (each needs every source's spend); the
-        // page is the slice, read one past its end so `truncated` is a fact.
-        [$page, $truncated] = PageRows::cut(
-            array_slice($report['rows'], $offset, PageRows::fetchLimit($limit)),
-            $limit
-        );
+        ], $offset, PageRows::fetchLimit($limit));
+        // Only the page's rows are worked out (the total needs every source's
+        // spend, not every source's model), one past its end so `truncated`
+        // is a fact.
+        [$page, $truncated] = PageRows::cut($report['rows'], $limit);
 
         return [
             'data' => $page,

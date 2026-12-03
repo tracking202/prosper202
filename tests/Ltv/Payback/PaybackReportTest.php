@@ -259,4 +259,56 @@ final class PaybackReportTest extends TestCase
         self::assertStringContainsString('paid nothing the next', $problem);
         self::assertStringNotContainsString('has to be', $problem);
     }
+
+    public function testAPageIsTheSameRowsAsTheWholeReportsSlice(): void
+    {
+        $spend = [];
+        $new = [];
+        $subs = [];
+        $move = [];
+        for ($id = 1; $id <= 30; $id++) {
+            if ($id % 3 !== 0) {
+                $spend[] = ['id' => $id, 'name' => "Source $id", 'cost' => (float) (($id * 37) % 11) * 100.0];
+            }
+            $new[] = ['id' => $id, 'name' => "Source $id", 'new_customers' => ($id * 7) % 5];
+            $subs[] = self::subs($id, $id, 50.0 * $id, $id, 0, $id % 4);
+            $move[] = self::move($id, 50.0 * $id, 2.0 * $id, 0.0, 1.0 * $id);
+        }
+        $whole = PaybackReport::build($spend, 9000.0, $new, $subs, $move, self::SETTINGS);
+        self::assertCount(30, $whole['rows']);
+        foreach ([[0, 7], [7, 7], [25, 7], [30, 7], [40, 1]] as [$offset, $take]) {
+            $page = PaybackReport::build($spend, 9000.0, $new, $subs, $move, self::SETTINGS, $offset, $take);
+            self::assertSame(array_slice($whole['rows'], $offset, $take), $page['rows'], "offset $offset");
+            self::assertSame($whole['total'], $page['total'], 'the total does not depend on the page');
+        }
+    }
+
+    /**
+     * An account with 10,000 paid and 30,000 free sources (by=campaign): a
+     * model per source did not fit 128M (PaybackReport ran out of memory),
+     * a page's models do.
+     */
+    public function testAPageOfManySourcesFitsARequestsMemory(): void
+    {
+        $spend = [];
+        $new = [];
+        $subs = [];
+        $move = [];
+        for ($id = 1; $id <= 40000; $id++) {
+            if ($id <= 10000) {
+                $spend[] = ['id' => $id, 'name' => "Source $id", 'cost' => 100.0 + $id];
+            }
+            $new[] = ['id' => $id, 'name' => "Source $id", 'new_customers' => 1 + $id % 3];
+            $subs[] = self::subs($id, 25, 1250.0, 25, 0, 1);
+            $move[] = self::move($id, 1250.0, 25.0, 0.0, 10.0);
+        }
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $page = PaybackReport::build($spend, 1e6, $new, $subs, $move, self::SETTINGS, 0, 51);
+        $used = memory_get_peak_usage() - $before;
+        self::assertCount(51, $page['rows']);
+        self::assertSame(10000, $page['rows'][0]['id'], 'the most spend first');
+        self::assertSame(array_sum(array_column($new, 'new_customers')), $page['total']['new_customers']);
+        self::assertLessThan(48 * 1024 * 1024, $used, 'a page of 51 rows over 40,000 sources');
+    }
 }
