@@ -8,6 +8,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Report\Budget\BreakEven;
 use Prosper202\Report\Budget\BudgetPlanner;
 
 /**
@@ -26,6 +27,13 @@ use Prosper202\Report\Budget\BudgetPlanner;
  * The window is whole days in the account's timezone, ending yesterday at
  * the latest (today is not over, so its spend would read as a cut): 42 days
  * by default, 14 to 90 when asked.
+ *
+ * Each source with a curve is also held to a break-even (BreakEven): the
+ * spend a day where its next dollar stops paying, and scale, hold or cut.
+ * The break-even is revenue back per dollar (break_even, 1 by default) or
+ * the most a conversion may cost (max_cpa; none by default, since the next
+ * conversion always costs more than the average one). advice is the one
+ * thing to do first.
  */
 final class BudgetCurvesController
 {
@@ -50,7 +58,13 @@ final class BudgetCurvesController
         'ppc_network' => 'ppc_network_id',
     ];
     public const array GOALS = ['revenue' => 'rev', 'conversions' => 'conv'];
-    private const array OWN_PARAMS = ['group_by', 'goal', 'step', 'budget'];
+    private const array OWN_PARAMS = ['group_by', 'goal', 'step', 'budget', 'break_even', 'max_cpa'];
+    /** Revenue back per dollar at which the next dollar pays for itself when none is asked: revenue all profit. */
+    public const float DEFAULT_BREAK_EVEN = 1.0;
+    /** advice, in the order they are tried. */
+    public const array ADVICE = [
+        'no_spend', 'wait', 'not_enough', 'spend_less', 'move', 'adjust', 'vary_spend', 'needs_max_cpa', 'keep',
+    ];
 
     public function __construct(
         private readonly \mysqli $db,
@@ -93,6 +107,35 @@ final class BudgetCurvesController
             1e9,
             'the total to spend a day across the sources planned; today\'s total when absent'
         );
+        $breakEven = self::decimal(
+            $params,
+            'break_even',
+            null,
+            0.01,
+            1000.0,
+            'the revenue a dollar of spend has to bring back to pay for itself: 1 when revenue is all profit,'
+                . ' 2.5 at a 40% margin'
+        );
+        $maxCpa = self::decimal(
+            $params,
+            'max_cpa',
+            null,
+            0.01,
+            1e9,
+            'the most a conversion may cost, for goal conversions; without it no source is scaled or cut'
+        );
+        if ($breakEven !== null && $goalAsked !== 'revenue') {
+            throw new ValidationException('Invalid break_even', [
+                'break_even' => 'break_even is for goal revenue; with goal conversions give max_cpa,'
+                    . ' the most a conversion may cost',
+            ]);
+        }
+        if ($maxCpa !== null && $goalAsked !== 'conversions') {
+            throw new ValidationException('Invalid max_cpa', [
+                'max_cpa' => 'max_cpa is for goal conversions; with goal revenue give break_even,'
+                    . ' the revenue a dollar has to bring back',
+            ]);
+        }
 
         $timezone = $this->timezone ?? $this->accountTimezone();
         [$first, $last] = $this->window($params, $timezone);
@@ -170,6 +213,9 @@ final class BudgetCurvesController
             'left_out' => $leftOut,
             'with_drawing' => $withDrawing,
             'budget_asked' => $budget,
+            'break_even_asked' => $breakEven,
+            'max_cpa_asked' => $maxCpa,
+            'any_source' => $picked !== [],
         ]) + $meta;
     }
 
@@ -270,13 +316,25 @@ final class BudgetCurvesController
      *     days: int,
      *     left_out: array{groups: int, spend: float, more: bool},
      *     with_drawing: bool,
-     *     budget_asked: ?float
+     *     budget_asked: ?float,
+     *     break_even_asked: ?float,
+     *     max_cpa_asked: ?float,
+     *     any_source: bool
      * } $ctx
      * @return array<string, mixed>
      */
     private function answer(array $plan, array $groups, array $ctx): array
     {
-        $goal = $plan['goal'] === 'rev' ? 'revenue' : 'conversions';
+        // With no source at all there was nothing to read revenue from, so
+        // the goal asked stands.
+        $goal = !$ctx['any_source'] ? $ctx['goal_asked'] : ($plan['goal'] === 'rev' ? 'revenue' : 'conversions');
+        $breakEven = $this->breakEven($goal, $ctx);
+        // The curve's unit per dollar: revenue back, or conversions (1 / cost).
+        $threshold = match (true) {
+            $breakEven['value'] === null => null,
+            $goal === 'revenue' => $breakEven['value'],
+            default => 1 / $breakEven['value'],
+        };
         $live = array_values(array_filter($plan['camps'], static fn (array $c): bool => $c['cur'] > 0));
         $worth = BudgetPlanner::worthMoving($plan);
         $up = array_values(array_filter($live, static fn (array $c): bool => $c['next'] > $c['base'] * 1.005));
@@ -295,13 +353,18 @@ final class BudgetCurvesController
         // the headline does not make.
         $rows = [];
         foreach ($plan['camps'] as $i => $c) {
-            $rows[] = $this->row($c, $groups[$i], $plan['goal'], $ctx['with_drawing'], $verdict === 'move');
+            $rows[] = $this->row($c, $groups[$i], $plan['goal'], $ctx['with_drawing'], $verdict === 'move', $threshold);
         }
         usort($rows, static fn (array $a, array $b): int => ($b['new'] - $b['today']) <=> ($a['new'] - $a['today']));
 
         $names = static fn (array $list): array => array_map(static fn (array $c): string => $c['name'], $list);
+        [$advice, $readyIn, $varyOf] = self::advice($verdict, $rows, $threshold !== null);
 
         return [
+            'advice' => $advice,
+            'ready_in_days' => $readyIn,
+            'vary_spend_of' => $varyOf,
+            'break_even' => $breakEven,
             'verdict' => $verdict,
             'goal' => $goal,
             'goal_asked' => $ctx['goal_asked'],
@@ -343,7 +406,7 @@ final class BudgetCurvesController
      * @param array{id: int, name: string, days: list<array{d: int, spend: float, conv: float, rev: float}>} $group
      * @return array<string, mixed>
      */
-    private function row(array $c, array $group, string $goal, bool $withDrawing, bool $move): array
+    private function row(array $c, array $group, string $goal, bool $withDrawing, bool $move, ?float $threshold): array
     {
         $note = $c['why'];
         if ($c['state'] === BudgetPlanner::STATE_FIT) {
@@ -373,13 +436,54 @@ final class BudgetCurvesController
             'range_low' => isset($c['fit']) ? self::finite($c['lo']) : null,
             'range_high' => isset($c['fit']) ? self::finite($c['hi']) : null,
             'best_split' => isset($c['end']) ? self::finite($c['end']) : null,
+            // What each dollar brought over the window, in the curve's unit.
+            'average' => $c['spend'] > 0 ? self::finite($c['y'] / $c['spend']) : null,
+            'ready_in_days' => $c['state'] === BudgetPlanner::STATE_HELD && $c['why'] === 'few_spend_days'
+                ? BudgetPlanner::MIN_SPEND_DAYS - $spendDays
+                : null,
         ];
         if (!isset($c['curve'])) {
+            // Spend on 7 days or more and nothing back: no dollar of it paid.
+            $nothingBack = $c['state'] === BudgetPlanner::STATE_NONE && $threshold !== null && $c['cur'] > 0;
             return $row
+                + [
+                    'action' => $nothingBack ? BreakEven::CUT : null,
+                    'action_to' => $nothingBack
+                        ? self::finite(BreakEven::target(BreakEven::CUT, $c['cur'], null))
+                        : null,
+                    'break_even_spend' => null,
+                    'break_even_seen' => null,
+                    'chance_pays' => $nothingBack ? 0.0 : null,
+                ]
                 + ['marginal' => null, 'bend' => null, 'falls_off' => null, 'own_data_share' => null, 'returns' => []]
                 + ($withDrawing ? ['days' => self::days($group['days'], $goal), 'points' => []] : []);
         }
         $curve = $c['curve'];
+        $evenAt = $threshold === null || $note === 'spend_barely_moved' ? null : BreakEven::spend($curve, $threshold);
+        if ($note === 'spend_barely_moved') {
+            // Its own days cannot show how returns change with spend, so its
+            // break-even is not read off the curve. The next dollar brings no
+            // more than the average one (b < 1), so a source whose average
+            // dollar is below break-even is cut; any other waits for a change.
+            $chance = null;
+            $action = $threshold !== null && $row['average'] !== null && $row['average'] < $threshold
+                ? BreakEven::CUT
+                : null;
+        } else {
+            $chance = $threshold === null ? null : BreakEven::chancePays($c['fit'], $c['cur'], $threshold);
+            $action = $chance === null ? null : BreakEven::action($chance);
+        }
+        $row += [
+            'action' => $action,
+            'action_to' => $action === null ? null : self::finite(BreakEven::target($action, $c['cur'], $evenAt)),
+            'break_even_spend' => $evenAt === null ? null : self::finite($evenAt),
+            'break_even_seen' => $evenAt === null ? null : match (true) {
+                $evenAt > $c['fit']['sMax'] * 1.15 => 'above',
+                $evenAt < $c['fit']['sMin'] * 0.85 => 'below',
+                default => 'within',
+            },
+            'chance_pays' => $chance,
+        ];
         $returns = [];
         if ($c['cur'] > 0) {
             foreach (self::RETURNS_AT as $change) {
@@ -418,6 +522,86 @@ final class BudgetCurvesController
         }
 
         return $row + ['days' => self::days($group['days'], $goal), 'points' => $points];
+    }
+
+    /**
+     * The break-even every source is held to: the one asked for, or 1 back
+     * per dollar for revenue. Conversions have none unless max_cpa is given.
+     *
+     * @param array{break_even_asked: ?float, max_cpa_asked: ?float} $ctx
+     * @return array{basis: string, value: ?float, source: string}
+     */
+    private function breakEven(string $goal, array $ctx): array
+    {
+        if ($goal === 'revenue') {
+            return $ctx['break_even_asked'] !== null
+                ? ['basis' => 'return', 'value' => $ctx['break_even_asked'], 'source' => 'asked']
+                : ['basis' => 'return', 'value' => self::DEFAULT_BREAK_EVEN, 'source' => 'default'];
+        }
+
+        // No default: the next conversion always costs more than the average
+        // one, so holding sources to their own average would cut every one.
+        return [
+            'basis' => 'cost_per_conversion',
+            'value' => $ctx['max_cpa_asked'],
+            'source' => $ctx['max_cpa_asked'] !== null ? 'asked' : 'none',
+        ];
+    }
+
+    /**
+     * The one thing to do first, from the verdict and each source's action;
+     * with when a source waiting for days will be ready, and which source to
+     * vary when no curve can be read for lack of changes in spend.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array{0: string, 1: ?int, 2: ?string}
+     */
+    private static function advice(string $verdict, array $rows, bool $judged): array
+    {
+        if ($verdict === 'no_spend') {
+            return ['no_spend', null, null];
+        }
+        $actions = array_values(array_filter(array_column($rows, 'action'), static fn ($a): bool => $a !== null));
+        $spending = array_values(array_filter($rows, static fn (array $r): bool => $r['today'] > 0));
+        $notCut = array_filter($spending, static fn (array $r): bool => $r['action'] !== BreakEven::CUT);
+        $allCut = $spending !== [] && $notCut === [];
+        if ($allCut) {
+            return ['spend_less', null, null];
+        }
+        // A move that would give budget to a source the break-even cuts, or
+        // take it from one it raises, gives way to the actions.
+        $against = array_filter(
+            $rows,
+            static fn (array $r): bool => ($r['action'] === BreakEven::CUT && $r['new'] > $r['today'] * 1.005)
+                || ($r['action'] === BreakEven::SCALE && $r['new'] < $r['today'] * 0.995)
+        );
+        if ($verdict === 'move' && $against === []) {
+            return ['move', null, null];
+        }
+        if (array_filter($actions, static fn (string $a): bool => $a !== BreakEven::HOLD) !== []) {
+            return ['adjust', null, null];
+        }
+        $flat = array_values(array_filter(
+            $rows,
+            static fn (array $r): bool => $r['note'] === 'spend_barely_moved' && $r['action'] === null
+        ));
+        if ($flat !== []) {
+            usort($flat, static fn (array $a, array $b): int => $b['today'] <=> $a['today']);
+            return ['vary_spend', null, (string) $flat[0]['name']];
+        }
+        $fit = array_filter($rows, static fn (array $r): bool => $r['state'] === BudgetPlanner::STATE_FIT);
+        if (!$judged && $fit !== []) {
+            return ['needs_max_cpa', null, null];
+        }
+        if ($actions === []) {
+            $waits = array_values(array_filter(
+                array_column($rows, 'ready_in_days'),
+                static fn ($d): bool => $d !== null
+            ));
+            return $waits !== [] ? ['wait', max(1, min($waits)), null] : ['not_enough', null, null];
+        }
+
+        return ['keep', null, null];
     }
 
     /**

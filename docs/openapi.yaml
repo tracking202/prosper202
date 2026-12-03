@@ -5716,6 +5716,26 @@ paths:
         at most `step` of it per step, and takes none.
 
 
+        Each source is also held to a break-even: the revenue a dollar has
+        to bring back (`break_even`, 1 by default), or with goal conversions
+        the most a conversion may cost (`max_cpa`, no default, since the
+        next conversion always costs more than the average one).
+        `break_even_spend` is the spend a day at which its next dollar brings
+        exactly that, and `action` is `scale` when the next dollar at today's
+        spend very likely pays for itself (in at least 80% of 400 draws of
+        the curve, `chance_pays`), `cut` when it very likely does not (at
+        most 20%), `hold` otherwise; `action_to` is the budget a day to go
+        to, never more than half of today away. A source whose spend barely
+        moved has no curve to judge it by and no action unless its average
+        is below the break-even. `advice` is the one thing to do first:
+        `spend_less` (every source with spend is cut), `move`, `adjust` (act
+        on each row's `action`, including when a move would give budget to
+        a source the break-even cuts), `vary_spend` (change
+        `vary_spend_of`'s budget by about 20% for a week so its curve can be
+        read), `wait` (`ready_in_days` more days of spend), `needs_max_cpa`,
+        `not_enough`, `keep` or `no_spend`.
+
+
         The window is whole days of the account's zone ending yesterday:
         the last 42 by default, 14 to 90 with `period` or
         `time_from`/`time_to` (a window outside that is a 422 naming the
@@ -5755,6 +5775,24 @@ paths:
           schema:
             type: number
             minimum: 0.01
+        - name: break_even
+          in: query
+          description: >-
+            For goal revenue only (a 422 otherwise): the revenue a dollar of
+            spend has to bring back to pay for itself; 2.5 at a 40% margin.
+          schema:
+            type: number
+            minimum: 0.01
+            maximum: 1000
+            default: 1
+        - name: max_cpa
+          in: query
+          description: >-
+            For goal conversions only (a 422 otherwise): the most a
+            conversion may cost. Without it no source is scaled or cut.
+          schema:
+            type: number
+            minimum: 0.01
         - $ref: "#/components/parameters/period"
         - $ref: "#/components/parameters/windowFrom"
         - $ref: "#/components/parameters/windowTo"
@@ -5784,11 +5822,39 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [verdict, goal, goal_asked, group_by, window, step, budget, current_budget, held_budget, moved, move_from, move_to, gain, gain_low, gain_high, chance_better, curves_fitted, data, left_out]
+                required: [advice, break_even, verdict, goal, goal_asked, group_by, window, step, budget, current_budget, held_budget, moved, move_from, move_to, gain, gain_low, gain_high, chance_better, curves_fitted, data, left_out]
                 properties:
+                  advice:
+                    type: string
+                    enum: [no_spend, wait, not_enough, spend_less, move, adjust, vary_spend, needs_max_cpa, keep]
+                    description: The one thing to do first; see the description above.
+                  ready_in_days:
+                    type: integer
+                    nullable: true
+                    description: With advice wait, the fewest more days of spend a source needs for a curve.
+                  vary_spend_of:
+                    type: string
+                    nullable: true
+                    description: With advice vary_spend, the costliest source whose spend barely moved.
+                  break_even:
+                    type: object
+                    required: [basis, value, source]
+                    properties:
+                      basis:
+                        type: string
+                        enum: [return, cost_per_conversion]
+                        description: return is revenue back per dollar; cost_per_conversion is the most a conversion may cost.
+                      value:
+                        type: number
+                        nullable: true
+                        description: Null with goal conversions and no max_cpa.
+                      source:
+                        type: string
+                        enum: [asked, default, none]
                   verdict:
                     type: string
                     enum: [move, keep, not_enough, no_spend]
+                    description: What the move alone says; advice weighs it with each source's action.
                   goal:
                     type: string
                     enum: [revenue, conversions]
@@ -5913,6 +5979,41 @@ paths:
                           type: number
                           nullable: true
                           description: new against today, as a share.
+                        average:
+                          type: number
+                          nullable: true
+                          description: What each unit of spend brought on average over the window (outcome / spend).
+                        action:
+                          type: string
+                          nullable: true
+                          enum: [scale, hold, cut, null]
+                          description: >-
+                            Null when there is no break-even (goal conversions
+                            without max_cpa) or nothing to judge by.
+                        action_to:
+                          type: number
+                          nullable: true
+                          description: The budget a day the action goes to; today for hold.
+                        break_even_spend:
+                          type: number
+                          nullable: true
+                          description: The spend a day at which the next unit of spend brings exactly the break-even.
+                        break_even_seen:
+                          type: string
+                          nullable: true
+                          enum: [within, above, below, null]
+                          description: >-
+                            Where break_even_spend falls against the spend its
+                            days have shown: above or below means the curve is
+                            a guess there.
+                        chance_pays:
+                          type: number
+                          nullable: true
+                          description: The chance (0 to 1) the next unit of spend at today's budget pays for itself.
+                        ready_in_days:
+                          type: integer
+                          nullable: true
+                          description: With note few_spend_days, the more days of spend it needs.
                         range_low:
                           type: number
                           nullable: true

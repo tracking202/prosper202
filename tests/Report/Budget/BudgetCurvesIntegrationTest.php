@@ -7,6 +7,7 @@ namespace Tests\Report\Budget;
 use Api\V3\Controllers\BudgetCurvesController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Report\Budget\BreakEven;
 use Prosper202\Report\Budget\BudgetPlanner;
 
 /**
@@ -209,7 +210,14 @@ final class BudgetCurvesIntegrationTest extends TestCase
             self::assertEqualsWithDelta($c['base'], $row['at_budget'], 1e-6);
             // only a move changes a source's budget
             self::assertEqualsWithDelta(BudgetPlanner::worthMoving($plan) ? $c['next'] : $c['base'], $row['new'], 1e-6);
+            // held to the default break-even, revenue back per dollar of 1
+            $even = BreakEven::spend($c['curve'], 1.0);
+            self::assertEqualsWithDelta($even, $row['break_even_spend'], $even * 1e-9, $c['name']);
+            $chance = BreakEven::chancePays($c['fit'], $c['cur'], 1.0);
+            self::assertSame(BreakEven::action($chance), $row['action'], $c['name']);
         }
+        self::assertSame(['basis' => 'return', 'value' => 1.0, 'source' => 'default'], $answer['break_even']);
+        self::assertContains($answer['advice'], BudgetCurvesController::ADVICE);
         self::assertEqualsWithDelta($plan['gain'], $answer['gain'], 1e-6);
         self::assertSame(BudgetPlanner::worthMoving($plan) ? 'move' : 'keep', $answer['verdict']);
         json_encode($answer, JSON_THROW_ON_ERROR);

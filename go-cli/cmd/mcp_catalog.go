@@ -251,6 +251,10 @@ var mcpToolSpecs = []mcpToolSpec{
 	{Name: "attribution_breakdown", Command: []string{"attribution", "breakdown"}, Title: "Attributed conversions by dimension", Kind: mcpRead},
 	{Name: "autopilot_suggest", Command: []string{"autopilot", "suggest"}, Title: "Suggest next week's moves", Kind: mcpRead,
 		Omit: []string{"seed", "step"}, Note: "Any ad network. Check each move with the report tools; budget and segment moves are made on the ad platform."},
+	// Analyze › Budget Curves: each source's spend-to-return curve, where it stops paying for itself, and what to do.
+	{Name: "report_budget_curves", Command: []string{"report", "budget"}, Title: "Budget curves: scale, hold or cut each source", Kind: mcpRead,
+		Omit: append([]string{"show", "step", "keyword", "landing-page-id", "aff-network-id"}, rareFilters...),
+		Note: "Act on advice: adjust or spend_less, each row's action to action_to; move, each row's new; vary_spend, wait or needs_max_cpa, as named. break_even_spend is where the next dollar stops paying for itself. Nothing changes on any ad platform."},
 
 	// Campaigns
 	{Name: "campaign_list", Command: []string{"campaign", "list"}, Title: "List campaigns", Kind: mcpRead, HostedOmit: mcpEveryPage},

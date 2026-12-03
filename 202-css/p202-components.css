@@ -1246,3 +1246,14 @@ a.p202-sort:hover {
     fill: var(--bs-secondary-color);
     font-size: 11px;
 }
+
+.p202-curve__tick {
+    fill: var(--bs-secondary-color);
+    font-size: 10px;
+}
+
+.p202-curve__even {
+    stroke: var(--p202-bad, var(--bs-danger));
+    stroke-width: 1.5;
+    stroke-dasharray: 1 3;
+}

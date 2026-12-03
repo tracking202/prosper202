@@ -8,6 +8,7 @@ use Api\V3\Controllers\BudgetCurvesController;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Report\Budget\BreakEven;
 use Prosper202\Report\Budget\BudgetPlanner;
 
 /**
@@ -472,5 +473,289 @@ final class BudgetCurvesControllerTest extends TestCase
             self::assertEqualsWithDelta($whole['gainLo'] / 1000, $cents['gainLo'], abs($whole['gainLo'] / 1000) * 0.1 + 1e-4);
             self::assertEqualsWithDelta($whole['gainHi'] / 1000, $cents['gainHi'], abs($whole['gainHi'] / 1000) * 0.1 + 1e-4);
         }
+    }
+
+    /**
+     * Steady budgets: each day within a percent of the source's usual spend,
+     * and sales that wobble on their own, so its own days cannot show a bend.
+     *
+     * @return list<array{name: string, days: list<array{d: int, spend: float, conv: float, rev: float}>}>
+     */
+    private static function steady(): array
+    {
+        $groups = [];
+        foreach ([['Steady brand', 450.0, 30.0], ['Steady search', 380.0, 12.0]] as $i => [$name, $spend, $sales]) {
+            $days = [];
+            for ($j = 0; $j < 42; $j++) {
+                $s = round($spend * (1 + 0.01 * sin($j * 1.3 + $i)), 2);
+                $conv = (float) max(0, round($sales + 3 * sin($j * 1.7)));
+                $days[] = ['d' => self::yesterday() - 41 + $j, 'spend' => $s, 'conv' => $conv, 'rev' => $conv * 95.0];
+            }
+            $groups[] = ['name' => $name, 'days' => $days];
+        }
+
+        return $groups;
+    }
+
+    /** Where the next dollar is above the break-even, today is below the break-even spend, and the action agrees with how sure that is. */
+    public function testEachSourceIsHeldToTheBreakEven(): void
+    {
+        foreach ([[[], 1.0], [['break_even' => '2.5'], 2.5], [['break_even' => '0.4'], 0.4]] as [$params, $threshold]) {
+            $answer = $this->controller(self::shoes())->curves($params);
+            self::assertSame(
+                ['basis' => 'return', 'value' => $threshold, 'source' => $params === [] ? 'default' : 'asked'],
+                $answer['break_even']
+            );
+            foreach ($answer['data'] as $row) {
+                $at = "{$row['name']} at $threshold";
+                if ($row['state'] !== 'fit' || $row['note'] === 'spend_barely_moved') {
+                    continue;
+                }
+                self::assertNotNull($row['break_even_spend'], $at);
+                self::assertSame($row['marginal'] >= $threshold, $row['today'] <= $row['break_even_spend'], $at);
+                self::assertNotNull($row['chance_pays'], $at);
+                self::assertSame(BreakEven::action($row['chance_pays']), $row['action'], $at);
+                self::assertEqualsWithDelta(
+                    BreakEven::target($row['action'], $row['today'], $row['break_even_spend']),
+                    $row['action_to'],
+                    1e-9,
+                    $at
+                );
+                $lessThanAverage = $row['marginal'] - $row['average'];
+                self::assertLessThan(0, $lessThanAverage, "$at: the next dollar brings less than the average one");
+            }
+        }
+    }
+
+    public function testAHigherBreakEvenNeverRaisesASourceItCutsAtALowerOne(): void
+    {
+        $rank = [BreakEven::CUT => 0, BreakEven::HOLD => 1, BreakEven::SCALE => 2];
+        $low = array_column($this->controller(self::shoes())->curves(['break_even' => '0.8'])['data'], null, 'name');
+        $high = array_column($this->controller(self::shoes())->curves(['break_even' => '3'])['data'], null, 'name');
+        foreach ($high as $name => $row) {
+            if ($row['action'] === null) {
+                continue;
+            }
+            self::assertLessThanOrEqual($rank[$low[$name]['action']], $rank[$row['action']], $name);
+            self::assertLessThan($low[$name]['break_even_spend'], $row['break_even_spend'], $name);
+        }
+    }
+
+    public function testWhenNoSourcePaysForItselfTheAdviceIsToSpendLess(): void
+    {
+        $answer = $this->controller(self::shoes())->curves(['break_even' => '1000']);
+        self::assertSame('spend_less', $answer['advice']);
+        foreach ($answer['data'] as $row) {
+            if ($row['today'] > 0) {
+                self::assertSame(BreakEven::CUT, $row['action'], $row['name']);
+                self::assertEqualsWithDelta($row['today'] * 0.5, $row['action_to'], 1e-9, 'one step cuts at most half');
+            }
+        }
+    }
+
+    public function testConversionsHaveNoBreakEvenUntilOneIsGiven(): void
+    {
+        $answer = $this->controller(self::shoes())->curves(['goal' => 'conversions']);
+        $none = ['basis' => 'cost_per_conversion', 'value' => null, 'source' => 'none'];
+        self::assertSame($none, $answer['break_even']);
+        foreach ($answer['data'] as $row) {
+            self::assertNull($row['action'], $row['name']);
+            self::assertNull($row['break_even_spend'], $row['name']);
+        }
+        self::assertContains($answer['advice'], ['move', 'needs_max_cpa'], 'never a cut it cannot know');
+
+        $limited = $this->controller(self::shoes())->curves(['goal' => 'conversions', 'max_cpa' => '40']);
+        $asked = ['basis' => 'cost_per_conversion', 'value' => 40.0, 'source' => 'asked'];
+        self::assertSame($asked, $limited['break_even']);
+        foreach ($limited['data'] as $row) {
+            if ($row['state'] === 'fit' && $row['note'] !== 'spend_barely_moved') {
+                self::assertSame($row['marginal'] >= 1 / 40, $row['today'] <= $row['break_even_spend'], $row['name']);
+            }
+        }
+    }
+
+    public function testWithoutAMoveOrABreakEvenTheAdviceAsksForTheMostAConversionMayCost(): void
+    {
+        $groups = (new BudgetDays(1))->make(self::EVEN, 42, self::yesterday() - 41);
+        $answer = $this->controller($groups)->curves(['goal' => 'conversions']);
+        self::assertSame('keep', $answer['verdict']);
+        self::assertSame('needs_max_cpa', $answer['advice']);
+    }
+
+    /** @return iterable<string, array{array<string, string>, string}> */
+    public static function breakEvenRefusals(): iterable
+    {
+        yield 'break_even with conversions' => [['goal' => 'conversions', 'break_even' => '2'], 'break_even'];
+        yield 'max_cpa with the default goal' => [['max_cpa' => '40'], 'max_cpa'];
+        yield 'max_cpa with revenue' => [['goal' => 'revenue', 'max_cpa' => '40'], 'max_cpa'];
+        yield 'break_even with a unit' => [['break_even' => '2x'], 'break_even'];
+        yield 'break_even zero' => [['break_even' => '0'], 'break_even'];
+        yield 'break_even past 1000' => [['break_even' => '1000.5'], 'break_even'];
+        yield 'max_cpa with a sign' => [['goal' => 'conversions', 'max_cpa' => '$40'], 'max_cpa'];
+        yield 'max_cpa negative' => [['goal' => 'conversions', 'max_cpa' => '-40'], 'max_cpa'];
+    }
+
+    /**
+     * @dataProvider breakEvenRefusals
+     * @param array<string, string> $params
+     */
+    public function testABreakEvenForTheOtherGoalOrUnreadableIsRefusedByName(array $params, string $field): void
+    {
+        $this->testMalformedRequestsAreRefusedByName($params, $field);
+    }
+
+    public function testANewAccountSaysHowManyMoreDaysItNeeds(): void
+    {
+        $sources = [];
+        foreach (self::SHOES as $i => $src) {
+            $sources[] = ['from' => 42 - 4 - $i % 2] + $src;
+        }
+        $groups = (new BudgetDays(6))->make($sources, 42, self::yesterday() - 41);
+        $answer = $this->controller($groups)->curves([]);
+        self::assertSame('wait', $answer['advice']);
+        self::assertSame(2, $answer['ready_in_days'], 'the nearest source: 5 days of spend, 2 to go');
+        foreach ($answer['data'] as $row) {
+            self::assertSame('few_spend_days', $row['note']);
+            self::assertSame(7 - $row['spend_days'], $row['ready_in_days'], $row['name']);
+            self::assertNull($row['action'], 'nothing to judge it by');
+        }
+    }
+
+    public function testSteadyBudgetsAskForAChangeInSpend(): void
+    {
+        $answer = $this->controller(self::steady())->curves([]);
+        self::assertSame('vary_spend', $answer['advice'], json_encode(array_column($answer['data'], 'note', 'name')));
+        self::assertSame('Steady brand', $answer['vary_spend_of'], 'the costliest one');
+        foreach ($answer['data'] as $row) {
+            self::assertSame('spend_barely_moved', $row['note']);
+            self::assertNull($row['break_even_spend'], 'no break-even off a curve its days cannot show');
+            self::assertNull($row['action'], 'its average is above break-even, so it waits for a change');
+        }
+        $cut = $this->controller(self::steady())->curves(['break_even' => '1000']);
+        self::assertSame('spend_less', $cut['advice'], 'an average below break-even is cut even without a curve');
+    }
+
+    public function testOneSourceStillGetsABreakEvenAndAnAction(): void
+    {
+        $groups = (new BudgetDays(6))->make([self::SHOES[0]], 42, self::yesterday() - 41);
+        $answer = $this->controller($groups)->curves([]);
+        self::assertSame('not_enough', $answer['verdict'], 'nothing to move between');
+        $row = $answer['data'][0];
+        self::assertNotNull($row['break_even_spend']);
+        self::assertNotNull($row['action']);
+        self::assertNotSame('not_enough', $answer['advice']);
+    }
+
+    public function testNoSpendKeepsTheGoalAsked(): void
+    {
+        $answer = $this->controller([])->curves([]);
+        self::assertSame('no_spend', $answer['advice']);
+        self::assertSame('revenue', $answer['goal']);
+    }
+
+    /** A move is never the advice when it gives budget to a source the break-even cuts, or takes it from one it raises. */
+    public function testAMoveNeverFeedsASourceTheBreakEvenCuts(): void
+    {
+        $seen = [];
+        foreach ([1, 2, 3, 4, 5, 6] as $seed) {
+            foreach ([self::SHOES, self::APART] as $set) {
+                $groups = (new BudgetDays($seed))->make($set, 42, self::yesterday() - 41);
+                foreach (['0.5', '1', '2', '4'] as $even) {
+                    $answer = $this->controller($groups)->curves(['break_even' => $even]);
+                    $seen[$answer['verdict'] . '/' . $answer['advice']] = true;
+                    if ($answer['advice'] !== 'move') {
+                        continue;
+                    }
+                    foreach ($answer['data'] as $row) {
+                        $at = "seed $seed, break-even $even, {$row['name']}";
+                        $feedsCut = $row['action'] === BreakEven::CUT && $row['new'] > $row['today'] * 1.005;
+                        $starvesRaise = $row['action'] === BreakEven::SCALE && $row['new'] < $row['today'] * 0.995;
+                        self::assertFalse($feedsCut, $at);
+                        self::assertFalse($starvesRaise, $at);
+                    }
+                }
+            }
+        }
+        $cases = implode(', ', array_keys($seen));
+        self::assertArrayHasKey('move/adjust', $seen, 'a move the actions disagree with is among the cases: ' . $cases);
+        self::assertArrayHasKey('move/move', $seen);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function rows(array ...$rows): array
+    {
+        $out = [];
+        foreach ($rows as $i => $r) {
+            $out[] = $r + ['name' => "S$i", 'state' => 'fit', 'note' => null, 'today' => 100.0, 'new' => 100.0,
+                'action' => null, 'ready_in_days' => null];
+        }
+
+        return $out;
+    }
+
+    private static function advice(string $verdict, array $rows, bool $judged = true): array
+    {
+        $advice = new \ReflectionMethod(BudgetCurvesController::class, 'advice');
+
+        return $advice->invoke(null, $verdict, $rows, $judged);
+    }
+
+    /**
+     * @return array<string, array{
+     *     0: array{0: string, 1: ?int, 2: ?string}, 1: string, 2: list<array<string, mixed>>, 3?: bool
+     * }>
+     */
+    public static function adviceCases(): array
+    {
+        $cut = ['action' => 'cut'];
+        $hold = ['action' => 'hold'];
+        $flat = ['note' => 'spend_barely_moved'];
+
+        return [
+            'no spend first' => [['no_spend', null, null], 'no_spend', [$cut]],
+            'every spending source cut' => [['spend_less', null, null], 'move', [$cut, $cut, ['today' => 0.0]]],
+            'a move the actions agree with' => [
+                ['move', null, null], 'move',
+                [['action' => 'cut', 'new' => 80.0], ['action' => 'scale', 'new' => 120.0]],
+            ],
+            'a move among holds' => [
+                ['move', null, null], 'move',
+                [['action' => 'hold', 'new' => 80.0], ['action' => 'hold', 'new' => 120.0]],
+            ],
+            'a move feeding a cut' => [
+                ['adjust', null, null], 'move',
+                [['action' => 'hold', 'new' => 80.0], ['action' => 'cut', 'new' => 120.0]],
+            ],
+            'a move starving a raise' => [
+                ['adjust', null, null], 'move',
+                [['action' => 'scale', 'new' => 80.0], ['action' => 'hold', 'new' => 120.0]],
+            ],
+            'a raise with nothing to move' => [['adjust', null, null], 'keep', [$hold, ['action' => 'scale']]],
+            'the costliest flat source' => [
+                ['vary_spend', null, 'S1'], 'keep',
+                [$hold, $flat + ['today' => 300.0], $flat + ['today' => 200.0]],
+            ],
+            'curves but no limit' => [['needs_max_cpa', null, null], 'keep', [[], []], false],
+            'the nearest wait' => [
+                ['wait', 2, null], 'not_enough',
+                [['state' => 'held', 'ready_in_days' => 5], ['state' => 'held', 'ready_in_days' => 2]], false,
+            ],
+            'nothing to wait for' => [['not_enough', null, null], 'not_enough', [['state' => 'held']]],
+            'all holds' => [['keep', null, null], 'keep', [$hold, $hold]],
+        ];
+    }
+
+    /**
+     * @dataProvider adviceCases
+     * @param array{0: string, 1: ?int, 2: ?string} $expected
+     * @param list<array<string, mixed>> $rows
+     */
+    public function testTheAdviceIsTheOneThingToDoFirst(
+        array $expected,
+        string $verdict,
+        array $rows,
+        bool $judged = true
+    ): void {
+        self::assertSame($expected, self::advice($verdict, self::rows(...$rows), $judged));
     }
 }

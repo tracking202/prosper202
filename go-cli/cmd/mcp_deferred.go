@@ -221,10 +221,6 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
 		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
 		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
-	// Analyze › Budget Curves: a spend-to-return curve per source and where today's budget brings more.
-	{Name: "report_budget_curves", Command: []string{"report", "budget"}, Title: "Budget returns curves and moves", Kind: mcpRead, Omit: rareFilters,
-		Note:  "Each row's new is the suggested daily budget, its at_budget unless the verdict is move, and returns what other budgets are likely to bring; nothing is changed on any ad platform.",
-		Words: []string{"budget", "reallocate budget", "move budget", "returns curve", "diminishing returns", "where to spend", "marginal return", "spend more", "budget split"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
 	// account's settings, holding none of its figures (reports/skills).
