@@ -51,13 +51,14 @@ traffic source. When it is missing or answers `status: unavailable`, read
 `maxx_experiment_stats` and `maxx_experiment_insights` instead, as section 2
 says, and tell the user the source-by-source check could not be made.
 
-`maxx_experiment_sources` is the #590 read API; its presence does not prove
-the installed landing-page scripts include #616's direct-page click context.
-Verify the deployed code (or a consent-eligible direct-page test for the
-`tracking202ctx` cookie) before relying on direct-visit source attribution;
-a `1.9.81` version label alone does not establish it. If you cannot verify
-the change, flag direct attribution as uncertain rather than assuming it
-works or that all direct visits are `~none`.
+The `maxx_experiment_sources` tool reports by source, but its presence
+does not prove that this install attributes visits that bypass the rotator.
+Before relying on direct-visit attribution, verify that a paired install's
+simple or advanced landing-page recorder mints `tracking202ctx` for an
+eligible tracked visit and that the Maxx loader sends it. A version label
+alone does not prove this path works. If it cannot be verified, state that
+direct-visit attribution is uncertain; do not assume all direct visits
+are `~none`.
 
 ## 1. Ask for the suggestions
 
@@ -116,14 +117,15 @@ the same window (`time_from` and `time_to` from the answer's `window`):
   instead of cutting. Read what it could not count:
   - `~none` is Maxx-counted traffic with no usable signed Prosper202
     click context identifying a traffic source account, not necessarily
-    traffic that skipped a rotator. With #616 installed and active Maxx
-    pairing, the simple/advanced landing-page script can mint
-    `tracking202ctx` for a direct visit; the rotator's default landing page
-    can also receive `t202ctx`. On older installs these paths may still be
-    unattributed. Even with #616, missing pairing or signing key, withheld
-    tracking, consent refusal or Global Privacy Control, or a mint failure
-    can leave no context. Check `~none`, `~other` and `skipped` before
-    treating an account's missing `key` as zero visitors; state the limit.
+    traffic that skipped a rotator. Where the installed simple/advanced
+    landing-page scripts mint `tracking202ctx` for an actively paired
+    Maxx account, direct visits can carry the source; a rotator's default
+    landing page can receive `t202ctx` on installs supporting that path.
+    Older installations may not attribute those visits. Missing pairing
+    or signing key, withheld tracking, consent refusal or Global Privacy
+    Control, or a mint failure can also leave no context. Check `~none`,
+    `~other` and `skipped` before treating an account's missing `key`
+    as zero visitors; state the limit.
   - `~other` holds the accounts past the first 24 seen in a day.
   - `skipped` lists days left out: `shape` (the sections changed) or
     `before_sources` (before Maxx counted by source).
@@ -206,7 +208,7 @@ Two things the autopilot learned bear on Maxx:
      type `p202_source`, by account, with each group's accounts named by id,
      which Maxx matches by account ID in signed Prosper202 click context
      (a rotator's `t202ctx` URL token, or a direct simple/advanced landing
-     page's `tracking202ctx` cookie where #616 is installed), regardless
+     page's `tracking202ctx` cookie on installs that mint it), regardless
      of the account's display name:
 
      ```json
@@ -220,8 +222,9 @@ Two things the autopilot learned bear on Maxx:
      a group to its accounts (`id:` and the `ppc_account_id`, up to 16 a
      group), and `fallback` is the index of the group for everything else,
      including traffic with no usable source account or no matching rule.
-     With #616, a direct landing-page visit can match a source rule when
-     `tracking202ctx` is present; otherwise it falls back.
+     On installs that mint `tracking202ctx`, direct landing-page visits
+     with usable source context can match a source rule; otherwise they
+     fall back.
      `"by": "network"` with
      `id:<ppc_network_id>` groups by ad network instead, but only once Maxx
      has the install's account names (`maxx_experiment_sources` answers
@@ -238,12 +241,13 @@ Two things the autopilot learned bear on Maxx:
   A `p202_source` split requires signed click context containing an account
   ID, not necessarily a rotator. Check whether the ads use a rotator
   (`rotator_list`) or land directly on a Prosper202 simple/advanced landing
-  page. For direct pages, verify #616's recorder is deployed, Maxx is paired,
-  and the visitor can be tracked; a rotator's default landing page also
-  receives `t202ctx` with #616. Without a usable token, traffic goes to the
-  fallback group, making the split ineffective for that traffic. On older
-  or unverified installations, do not promise source-specific segmentation
-  for direct visits; state that attribution is unverified.
+  page. For direct pages, verify that the installed recorder mints
+  `tracking202ctx`, Maxx is paired, and the visitor can be tracked. Also
+  check whether the rotator passes `t202ctx` to its default landing page.
+  Without usable source context, traffic goes to the fallback group,
+  making the split ineffective for that traffic. On older or unverified
+  installations, do not promise source-specific segmentation for direct
+  visits; state that attribution is unverified.
 
 Maxx Starter reads tests and cannot change them. A dry run still works, but
 the real call answers 409 with UPGRADE_REQUIRED or PERMISSION_DENIED. Then
