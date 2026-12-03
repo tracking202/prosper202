@@ -1,0 +1,294 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Api\V3\Support;
+
+use Api\V3\Exception\DatabaseException;
+use Api\V3\Exception\NotFoundException;
+use Api\V3\Exception\ValidationException;
+use Prosper202\Database\Connection;
+use Prosper202\Setup\LandingPageSplitTest;
+
+/**
+ * A test's versions and where its clicks record which one a visitor got,
+ * for every answer that reads a test from its clicks (the split test, the
+ * price test). Two kinds of test run in Prosper202:
+ *
+ *  - a landing page's split test (Setup › Landing Pages): the variant a
+ *    visitor was shown is the click's C4, compared case-folded as the C4
+ *    lookup compares, on the clicks of that page;
+ *  - a redirector rule with more than one destination: rtr.php and
+ *    offrtr.php pick one by weight (getSplitTestValue()), and the click
+ *    records it as its rule_redirect_id.
+ *
+ * Each answer is the test (`test`), its versions in Setup's order (`name`,
+ * `weight`, a rule's destinations their `id`, and `key`, the value `group`
+ * reads for it), and the SQL that reads them from 202_dataengine `de`:
+ * `from`, the test's own clicks (`where`, `binds`, `types`) and the
+ * narrowing to clicks that reached a version (`in`), whose figures are
+ * grouped by `group`, a version's `key` bound as `key_type`. clicks() and
+ * span() read the window and filters as every such answer reads them.
+ *
+ * @phpstan-type Version array{id?: int, name: string, weight: int, key: string}
+ * @phpstan-type Sql array{where: list<string>, binds: list<int|string>, types: string}
+ * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, key_type: 'i'|'s', from: string, where: list<string>, binds: list<int|string>, types: string, in: Sql}
+ */
+final class SplitTestVersions
+{
+    use StatementHelpers;
+    use AccountTimezone;
+
+    public function __construct(
+        private readonly \mysqli $db,
+        private readonly int $userId
+    ) {
+    }
+
+    /**
+     * A landing page's split test: its variants, by the click's C4.
+     *
+     * @return Test
+     */
+    public function landingPage(int $landingPageId): array
+    {
+        $stmt = $this->prepare(
+            'SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages
+              WHERE landing_page_id = ? AND user_id = ? AND landing_page_deleted = 0 LIMIT 1'
+        );
+        $this->bind($stmt, 'ii', $landingPageId, $this->userId);
+        $this->execute($stmt, 'Landing page lookup failed');
+        $page = $this->resultOf($stmt, 'Landing page lookup failed')->fetch_assoc();
+        $stmt->close();
+        if (!is_array($page)) {
+            throw new NotFoundException('Landing page not found');
+        }
+        $test = (new LandingPageSplitTest(new Connection($this->db)))->load($this->userId, $landingPageId);
+        if ($test === null || $test['variants'] === []) {
+            throw new NotFoundException(
+                "Landing page $landingPageId has no split test. Set one up under Setup › Landing Pages (Split test)."
+            );
+        }
+        $versions = array_map(static fn (array $v): array => [
+            'name' => $v['name'],
+            'weight' => $v['weight'],
+            'key' => strtolower($v['name']),
+        ], $test['variants']);
+        $names = array_column($versions, 'key');
+
+        // 202_tracking_c4 is shared by every account; its rows are names,
+        // and the click (de.user_id) is what is the account's.
+        return [
+            'test' => [
+                'kind' => 'landing_page',
+                'landing_page_id' => $landingPageId,
+                'name' => (string) $page['landing_page_nickname'],
+                'running' => $test['status'] === 1,
+            ],
+            'versions' => $versions,
+            'group' => 'LOWER(c4.c4)',
+            'key_type' => 's',
+            'from' => '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
+            'where' => ['de.landing_page_id = ?'],
+            'binds' => [$landingPageId],
+            'types' => 'i',
+            'in' => [
+                'where' => ['LOWER(c4.c4) IN (' . implode(', ', array_fill(0, count($names), '?')) . ')'],
+                'binds' => $names,
+                'types' => str_repeat('s', count($names)),
+            ],
+        ];
+    }
+
+    /**
+     * A redirector rule's destinations, by the click's rule_redirect_id.
+     *
+     * @return Test
+     */
+    public function rotatorRule(int $rotatorId, int $ruleId): array
+    {
+        $stmt = $this->prepare(
+            'SELECT ro.id, ro.name, ru.rule_name FROM 202_rotators AS ro
+               JOIN 202_rotator_rules AS ru ON ru.rotator_id = ro.id
+              WHERE ro.id = ? AND ro.user_id = ? AND ru.id = ? LIMIT 1'
+        );
+        $this->bind($stmt, 'iii', $rotatorId, $this->userId, $ruleId);
+        $this->execute($stmt, 'Rotator rule lookup failed');
+        $rule = $this->resultOf($stmt, 'Rotator rule lookup failed')->fetch_assoc();
+        $stmt->close();
+        if (!is_array($rule)) {
+            throw new NotFoundException('Rotator rule not found');
+        }
+
+        // The destinations, named as Setup › Redirector names them: the
+        // destination's own name, else its campaign's or page's (the
+        // account's only), else its URL.
+        $stmt = $this->prepare(
+            'SELECT rr.id, rr.weight, rr.name, rr.redirect_url, rr.auto_monetizer,
+                    ca.aff_campaign_name, lp.landing_page_nickname
+               FROM 202_rotator_rules_redirects AS rr
+               LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rr.redirect_campaign AND ca.user_id = ?
+               LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rr.redirect_lp AND lp.user_id = ?
+              WHERE rr.rule_id = ?
+              ORDER BY rr.id'
+        );
+        $this->bind($stmt, 'iii', $this->userId, $this->userId, $ruleId);
+        $this->execute($stmt, 'Rotator rule destinations lookup failed');
+        $result = $this->resultOf($stmt, 'Rotator rule destinations lookup failed');
+        $destinations = [];
+        while ($row = $result->fetch_assoc()) {
+            $destinations[] = $row;
+        }
+        $stmt->close();
+        if (count($destinations) < 2) {
+            throw new NotFoundException(
+                "Rule $ruleId sends every visitor to " . ($destinations === [] ? 'no destination' : 'one destination')
+                . ': a rule split-tests when it has two destinations or more.'
+            );
+        }
+
+        $versions = [];
+        $taken = [];
+        foreach ($destinations as $d) {
+            $id = (int) $d['id'];
+            $name = '';
+            foreach (['name', 'aff_campaign_name', 'landing_page_nickname', 'redirect_url'] as $field) {
+                $name = trim((string) ($d[$field] ?? ''));
+                if ($name !== '') {
+                    break;
+                }
+            }
+            if ($name === '' && $d['auto_monetizer'] !== null) {
+                $name = 'Auto monetizer';
+            }
+            $name = $name === '' ? "Destination $id" : mb_substr($name, 0, 80);
+            if (isset($taken[$name])) {
+                $name .= " (#$id)";
+            }
+            $taken[$name] = true;
+            // A weight is read as getSplitTestValue() reads it: a number, else 0.
+            $weight = is_numeric($d['weight']) ? (int) $d['weight'] : 0;
+            $versions[] = ['id' => $id, 'name' => $name, 'weight' => max(0, $weight), 'key' => (string) $id];
+        }
+
+        return [
+            'test' => [
+                'kind' => 'rotator_rule',
+                'rotator_id' => $rotatorId,
+                'rule_id' => $ruleId,
+                'name' => (string) $rule['name'] . ' › ' . (string) $rule['rule_name'],
+            ],
+            'versions' => $versions,
+            'group' => 'de.rule_redirect_id',
+            'key_type' => 'i',
+            'from' => '202_dataengine de',
+            'where' => ['de.rotator_id = ?', 'de.rule_id = ?'],
+            'binds' => [$rotatorId, $ruleId],
+            'types' => 'ii',
+            'in' => ['where' => [], 'binds' => [], 'types' => ''],
+        ];
+    }
+
+    /**
+     * The account's clicks, narrowed by the window and the reports' filters
+     * (ReportFilter), `show` being `real` unless asked, since a filtered or
+     * bot click is no visitor a version won or lost. $own are the answer's
+     * own parameters, which are no filter.
+     *
+     * @param array<string, mixed> $params already through rejectUnknown()
+     * @param list<string> $own
+     * @return array{0: list<string>, 1: list<int|string>, 2: string}
+     */
+    public function clicks(array $params, array $own): array
+    {
+        $params = array_diff_key($params, array_flip($own));
+        if (!array_key_exists('show', $params)) {
+            $params['show'] = 'real';
+        }
+        $where = ['de.user_id = ?'];
+        $binds = [$this->userId];
+        $types = 'i';
+        ReportFilter::apply($params, fn (): string => $this->accountTimezone(), $where, $binds, $types);
+
+        return [$where, $binds, $types];
+    }
+
+    /**
+     * The test's clicks narrowed to the versions keyed $keys: the FROM,
+     * WHERE, binds and types span() reads.
+     *
+     * @param Test $t
+     * @param list<string> $where the test's clicks, clicks()'s narrowed by the test's own `where`
+     * @param list<int|string> $binds
+     * @param list<string> $keys never none
+     * @return array{0: string, 1: list<string>, 2: list<int|string>, 3: string}
+     */
+    public function testedClicks(array $t, array $where, array $binds, string $types, array $keys): array
+    {
+        if ($keys === []) {
+            throw new \LogicException('No version to narrow the clicks to');
+        }
+        $values = $t['key_type'] === 'i' ? array_map('intval', $keys) : $keys;
+
+        return [
+            $t['from'],
+            [...$where, $t['group'] . ' IN (' . implode(', ', array_fill(0, count($keys), '?')) . ')'],
+            [...$binds, ...$values],
+            $types . str_repeat($t['key_type'], count($keys)),
+        ];
+    }
+
+    /**
+     * When the clicks' first click in the window came, when the window ends
+     * (now, at the latest), and how many of them came in its last 7 days.
+     * The clicks are testedClicks()'s, the versions under test only: a
+     * click outside the test or on a version at weight 0 is no visitor the
+     * test still needs.
+     *
+     * @param array{0: string, 1: list<string>, 2: list<int|string>, 3: string}|null $clicks none when no version is tested
+     * @param array<string, mixed> $params
+     * @return array{0: ?int, 1: int, 2: int}
+     */
+    public function span(?array $clicks, array $params): array
+    {
+        [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
+        $end = min(time(), $to ?? PHP_INT_MAX);
+        if ($clicks === null) {
+            return [null, $end, 0];
+        }
+        [$from, $where, $binds, $types] = $clicks;
+        $stmt = $this->prepare(
+            "SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
+               FROM $from WHERE " . implode(' AND ', $where)
+        );
+        $this->bind($stmt, 'i' . $types, $end - 7 * 86400, ...$binds);
+        $this->execute($stmt, 'Split test query failed');
+        $row = $this->resultOf($stmt, 'Split test query failed')->fetch_assoc();
+        $stmt->close();
+        if (!is_array($row) || !is_numeric($row['recent'])) {
+            throw new DatabaseException('Split test query failed');
+        }
+
+        return [$row['first_click'] === null ? null : (int) $row['first_click'], $end, (int) $row['recent']];
+    }
+
+    /**
+     * A percent parameter: digits with at most two decimals, $default when
+     * absent or empty; anything else is refused naming the parameter.
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function percent(array $params, string $name, float $default, string $what): float
+    {
+        if (!array_key_exists($name, $params) || $params[$name] === '') {
+            return $default;
+        }
+        $value = $params[$name];
+        $text = is_int($value) || is_float($value) ? (string) $value : (is_string($value) ? $value : '');
+        if (preg_match('/^[0-9]{1,4}(\.[0-9]{1,2})?$/D', $text) !== 1) {
+            throw new ValidationException("Invalid $name", [$name => ucfirst($what)]);
+        }
+
+        return (float) $text;
+    }
+}

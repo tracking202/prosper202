@@ -1,0 +1,408 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report;
+
+use Api\V3\Controllers\PriceTestsController;
+use Api\V3\Exception\NotFoundException;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * GET /landing-pages/{id}/price-test over 202_dataengine rows and the
+ * conversion ledger: each variant's visitors, buyers, net revenue, the
+ * counted refunds on its clicks and what they gave back, the price a buyer
+ * paid on average, and the verdict by segment. Another account's click on
+ * the same page and its ledger rows on this account's click sit beside
+ * them. Which variant a click got (C4, case-folded) is the split test's
+ * reading, held with the rollup by SplitTestResultsIntegrationTest.
+ *
+ * @group integration
+ */
+final class PriceTestResultsIntegrationTest extends TestCase
+{
+    use ScratchReportDatabase;
+
+    private const USER = 5731;
+    private const OTHER = 5732;
+    private const FIRST_CLICK = 57310000;
+    private const COUNTRIES = ['Y8' => 'pt Land', 'Y9' => 'pt Isle'];
+
+    /** @var array<string, int> */
+    private static array $ids = [];
+
+    private static int $now = 0;
+
+    public static function setUpBeforeClass(): void
+    {
+        if (!self::connectScratch()) {
+            return;
+        }
+        self::cleanUp();
+        self::seed();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+        }
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        self::requireScratch();
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach ([self::USER, self::OTHER] as $u) {
+            foreach (['202_dataengine', '202_conversion_logs', '202_landing_page_split_tests', '202_landing_pages', '202_users'] as $t) {
+                self::q("DELETE FROM $t WHERE user_id = $u");
+            }
+            self::q("DELETE rr FROM 202_rotator_rules_redirects rr INNER JOIN 202_rotator_rules ru ON ru.id = rr.rule_id"
+                . " INNER JOIN 202_rotators ro ON ro.id = ru.rotator_id WHERE ro.user_id = $u");
+            self::q("DELETE ru FROM 202_rotator_rules ru INNER JOIN 202_rotators ro ON ro.id = ru.rotator_id WHERE ro.user_id = $u");
+            self::q("DELETE FROM 202_rotators WHERE user_id = $u");
+        }
+        self::q("DELETE FROM 202_tracking_c4 WHERE c4 IN ('ptcheap', 'PTDEAR', 'ptOff', 'ptQuietA', 'ptQuietB')");
+        self::q("DELETE FROM 202_locations_country WHERE country_code IN ('Y8', 'Y9')");
+        self::$ids = [];
+    }
+
+    private static function page(int $user, string $name, string $variants): int
+    {
+        $id = self::insert("INSERT INTO 202_landing_pages SET user_id = $user, aff_campaign_id = 0,"
+            . ' landing_page_nickname = ' . self::str($name) . ", landing_page_url = 'https://example.com/lp',"
+            . ' landing_page_time = ' . time());
+        self::row('202_landing_page_split_tests', [
+            'landing_page_id' => $id, 'user_id' => $user, 'split_status' => 1, 'split_overwrite_c4' => 0,
+            'split_variants' => $variants, 'split_updated_at' => time(),
+        ]);
+
+        return $id;
+    }
+
+    private static function seed(): void
+    {
+        self::user(self::USER);
+        self::user(self::OTHER);
+        $i = &self::$ids;
+        $i['lp'] = self::page(self::USER, 'pt page', '[{"name":"ptCheap","weight":50},{"name":"ptDear","weight":50},{"name":"ptOff","weight":0}]');
+        $i['quiet'] = self::page(self::USER, 'pt quiet', '[{"name":"ptQuietA","weight":50},{"name":"ptQuietB","weight":50}]');
+        $i['lpOther'] = self::page(self::OTHER, 'pt their page', '[{"name":"ptCheap","weight":50},{"name":"ptDear","weight":50}]');
+        foreach (['cheap' => 'ptcheap', 'dear' => 'PTDEAR', 'off' => 'ptOff', 'qa' => 'ptQuietA', 'qb' => 'ptQuietB'] as $k => $c4) {
+            $i["c4$k"] = self::insert('INSERT INTO 202_tracking_c4 SET c4 = ' . self::str($c4));
+        }
+        foreach (self::COUNTRIES as $code => $name) {
+            $i["country$code"] = self::insert('INSERT INTO 202_locations_country SET country_code = ' . self::str($code)
+                . ', country_name = ' . self::str($name));
+        }
+
+        self::$now = time() - 600;
+        $n = 0;
+        $click = static function (int $page, int $c4, float $income = -1.0, array $more = []) use (&$n): int {
+            $n++;
+            $id = self::FIRST_CLICK + $n;
+            $sale = $income >= 0;
+            self::row('202_dataengine', $more + [
+                'user_id' => self::USER, 'click_id' => $id, 'click_time' => self::$now, 'ppc_account_id' => 0,
+                'landing_page_id' => $page, 'c4_id' => $c4, 'country_id' => self::$ids['countryY8'],
+                'click_lead' => $sale ? 1 : 0, 'click_filtered' => 0, 'click_bot' => 0, 'clicks' => 1,
+                'click_out' => 1, 'leads' => $sale ? 1 : 0, 'payout' => 0, 'income' => $sale ? $income : 0, 'cost' => 0,
+            ]);
+
+            return $id;
+        };
+        $conversion = static function (int $click, string $amount, array $more = [], int $user = self::USER): int {
+            static $seq = 0;
+            $seq++;
+
+            return self::insert('INSERT INTO 202_conversion_logs SET ' . implode(', ', array_map(
+                static fn (string $k, mixed $v): string => "`$k` = " . ($v === null ? 'NULL' : (is_string($v) ? self::str($v) : $v)),
+                array_keys($row = $more + [
+                    'click_id' => $click, 'user_id' => $user, 'campaign_id' => 0, 'click_payout' => $amount,
+                    'click_time' => self::$now, 'conv_time' => self::$now, 'time_difference' => '', 'pixel_type' => 0,
+                    'user_agent' => '', 'source' => 'postback', 'dedupe_key' => "pt:$seq", 'payable' => 1, 'deleted' => 0,
+                    'currency' => 'USD',
+                ]),
+                $row
+            )));
+        };
+        $lp = $i['lp'];
+        $y9 = ['country_id' => $i['countryY9']];
+
+        // ptCheap at 29: 40 visitors (10 of them in pt Isle), 8 buyers; one
+        // refunded in full, so its click earned nothing net.
+        for ($k = 0; $k < 7; $k++) {
+            $click($lp, $i['c4cheap'], 29.0, $k < 2 ? $y9 : []);
+        }
+        $refunded = $click($lp, $i['c4cheap'], 0.0);
+        $sale = $conversion($refunded, '29.00000');
+        $conversion($refunded, '-29.00000', ['reverses_conv_id' => $sale]);
+        for ($k = 0; $k < 32; $k++) {
+            $click($lp, $i['c4cheap'], -1.0, $k < 8 ? $y9 : []);
+        }
+        // ptDear at 49: 40 visitors (10 in pt Isle), 5 buyers; one refunded
+        // 10 of 49, and one whose refund was deleted (not counted).
+        for ($k = 0; $k < 3; $k++) {
+            $click($lp, $i['c4dear'], 49.0, $k < 1 ? $y9 : []);
+        }
+        $partial = $click($lp, $i['c4dear'], 39.0);
+        $sale = $conversion($partial, '49.00000');
+        $conversion($partial, '-10.00000', ['reverses_conv_id' => $sale]);
+        $undone = $click($lp, $i['c4dear'], 49.0);
+        $sale = $conversion($undone, '49.00000');
+        $conversion($undone, '-49.00000', ['reverses_conv_id' => $sale, 'deleted' => 1]);
+        // The other account's ledger rows naming this account's click.
+        $foreign = $conversion($undone, '49.00000', [], self::OTHER);
+        $conversion($undone, '-49.00000', ['reverses_conv_id' => $foreign], self::OTHER);
+        for ($k = 0; $k < 35; $k++) {
+            $click($lp, $i['c4dear'], -1.0, $k < 9 ? $y9 : []);
+        }
+        // ptOff (weight 0): listed, not compared. A filtered buyer, a click
+        // outside the window, and the other account's buyer on this page.
+        $click($lp, $i['c4off']);
+        $click($lp, $i['c4off']);
+        $click($lp, $i['c4cheap'], 29.0, ['click_filtered' => 1]);
+        $click($lp, $i['c4cheap'], 29.0, ['click_time' => self::$now - 86400 * 400]);
+        $click($lp, $i['c4dear'], 99.0, ['user_id' => self::OTHER]);
+
+        // A redirector rule's two destinations: 19 and 24.
+        $i['rot'] = self::insert('INSERT INTO 202_rotators SET public_id = 0, user_id = ' . self::USER . ", name = 'pt rotator'");
+        $i['rule'] = self::insert("INSERT INTO 202_rotator_rules SET rotator_id = {$i['rot']}, rule_name = 'pt prices', status = 1");
+        foreach (['dLow' => 'Nineteen', 'dHigh' => 'Twenty-four'] as $k => $name) {
+            $i[$k] = self::insert("INSERT INTO 202_rotator_rules_redirects SET rule_id = {$i['rule']}, name = "
+                . self::str($name) . ", weight = '50', redirect_url = 'https://example.com/" . $k . "'");
+        }
+        $through = static fn (string $d): array => ['rotator_id' => $i['rot'], 'rule_id' => $i['rule'], 'rule_redirect_id' => $i[$d]];
+        for ($k = 0; $k < 20; $k++) {
+            $click(0, 0, $k < 4 ? 19.0 : -1.0, $through('dLow'));
+            $click(0, 0, $k < 3 ? 24.0 : -1.0, $through('dHigh'));
+        }
+
+        // A test with no sale yet.
+        for ($k = 0; $k < 5; $k++) {
+            $click($i['quiet'], $i['c4qa']);
+            $click($i['quiet'], $i['c4qb']);
+        }
+    }
+
+    /** @return array<string, string> */
+    private static function window(array $more = []): array
+    {
+        return ['time_from' => (string) (self::$now - 3600), 'time_to' => (string) (self::$now + 3600)] + $more;
+    }
+
+    private function controller(int $user = self::USER): PriceTestsController
+    {
+        return new PriceTestsController(self::$db, $user);
+    }
+
+    public function testEachVariantIsCountedWithItsRefundsAndItsAverageSale(): void
+    {
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window())['data'];
+
+        $seen = [];
+        foreach ($data['versions'] as $v) {
+            $seen[$v['name']] = [$v['tested'], $v['visitors'], $v['buyers'], round($v['revenue'], 5),
+                $v['refunds'], round($v['refunded'], 5), $v['price'], $v['price_from']];
+        }
+        self::assertSame([
+            'ptCheap' => [true, 40, 8, 203.0, 1, 29.0, 29.0, 'average_sale'],
+            'ptDear' => [true, 40, 5, 235.0, 1, 10.0, 49.0, 'average_sale'],
+            'ptOff' => [false, 2, 0, 0.0, 0, 0.0, null, null],
+        ], $seen);
+        self::assertTrue($data['refunds_tracked']);
+        self::assertSame([], $data['problems']);
+        self::assertSame('USD', $data['currency']);
+        self::assertSame([], $data['other_currencies'], 'every row is in the account\'s currency');
+        self::assertSame(self::$now, $data['first_click_at']);
+        self::assertSame(['kind' => 'landing_page', 'landing_page_id' => self::$ids['lp'], 'name' => 'pt page', 'running' => true], $data['test']);
+
+        $a = $data['analysis'];
+        self::assertSame(['ptCheap', 'ptDear'], array_column($a['prices'], 'name'), 'only tested versions are compared');
+        self::assertSame([1, 1], array_column($a['prices'], 'refunds'));
+        self::assertSame([29.0, 10.0], array_column($a['prices'], 'refund_each'), 'a refund costs what it gave back');
+        self::assertContains($a['verdict']['kind'], ['clear', 'safe', 'open']);
+        self::assertNull($a['settings']['visitors_per_day'], 'under a week of clicks gives no daily traffic');
+        self::assertArrayNotHasKey('segments', $data);
+    }
+
+    public function testRevenueInAnotherCurrencyIsSaid(): void
+    {
+        $id = self::insert('INSERT INTO 202_conversion_logs SET click_id = ' . (self::FIRST_CLICK + 900) . ', user_id = ' . self::USER
+            . ", campaign_id = 0, click_payout = '12.5000', click_time = " . self::$now . ', conv_time = ' . self::$now
+            . ", time_difference = '', pixel_type = 0, user_agent = '', source = 'postback', dedupe_key = 'pt:eur', payable = 1,"
+            . " deleted = 0, currency = 'EUR'");
+        try {
+            $data = $this->controller()->landingPage(self::$ids['lp'], self::window())['data'];
+        } finally {
+            self::q("DELETE FROM 202_conversion_logs WHERE conv_id = $id");
+        }
+        self::assertSame([['currency' => 'EUR', 'conversions' => 1, 'amount' => 12.5]], $data['other_currencies']);
+    }
+
+    public function testStatedPricesAndACostAreUsed(): void
+    {
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,49.5', 'cost_per_sale' => '4.25', 'confidence' => '90']))['data'];
+        self::assertSame([29.0, 49.5, null], array_column($data['versions'], 'price'));
+        self::assertSame(['stated', 'stated', null], array_column($data['versions'], 'price_from'));
+        self::assertSame(4.25, $data['analysis']['settings']['cost_per_sale']);
+        self::assertSame(0.9, $data['analysis']['settings']['confidence']);
+        self::assertEqualsWithDelta(49.5 - 0.2 * 10 - 4.25, $data['analysis']['prices'][1]['per_sale'], 1e-9);
+    }
+
+    public function testSegmentsJudgeEachGroupAtTheTestsPrices(): void
+    {
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['segment' => 'country']))['data'];
+        $s = $data['segments'];
+        self::assertSame('country', $s['by']);
+        self::assertSame(0, $s['more']);
+        self::assertSame(['pt Land', 'pt Isle'], array_column($s['rows'], 'name'), 'biggest first');
+        self::assertSame([60, 20], array_column($s['rows'], 'visitors'));
+        self::assertSame([
+            ['name' => 'ptCheap', 'visitors' => 10, 'buyers' => 2, 'refunds' => 0],
+            ['name' => 'ptDear', 'visitors' => 10, 'buyers' => 1, 'refunds' => 0],
+        ], $s['rows'][1]['versions']);
+        foreach ($s['rows'] as $row) {
+            self::assertSame([], $row['problems']);
+            self::assertNotNull($row['verdict']);
+            self::assertSame(['ptCheap', 'ptDear'], array_column($row['prices'], 'name'));
+        }
+
+        $one = $this->controller()->landingPage(self::$ids['lp'], self::window(['segment' => 'country', 'segment_limit' => '1']))['data']['segments'];
+        self::assertCount(1, $one['rows']);
+        self::assertSame(1, $one['more']);
+    }
+
+    public function testARotatorRuleIsReadByTheDestinationItsClicksRecord(): void
+    {
+        $i = self::$ids;
+        $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window())['data'];
+        self::assertSame([$i['dLow'], $i['dHigh']], array_column($data['versions'], 'id'));
+        self::assertSame([20, 20], array_column($data['versions'], 'visitors'));
+        self::assertSame([4, 3], array_column($data['versions'], 'buyers'));
+        self::assertSame([19.0, 24.0], array_column($data['versions'], 'price'));
+        self::assertFalse($data['refunds_tracked']);
+        self::assertSame([null, null], array_column($data['analysis']['prices'], 'refunds'));
+        self::assertSame('pt rotator › pt prices', $data['test']['name']);
+    }
+
+    public function testARefundOnADestinationNoLongerInTheRuleChangesNothing(): void
+    {
+        $i = self::$ids;
+        $click = self::FIRST_CLICK + 901;
+        self::row('202_dataengine', [
+            'user_id' => self::USER, 'click_id' => $click, 'click_time' => self::$now, 'ppc_account_id' => 0,
+            'landing_page_id' => 0, 'c4_id' => 0, 'country_id' => $i['countryY8'], 'rotator_id' => $i['rot'],
+            'rule_id' => $i['rule'], 'rule_redirect_id' => $i['dHigh'] + 1000, 'click_lead' => 1, 'click_filtered' => 0,
+            'click_bot' => 0, 'clicks' => 1, 'click_out' => 1, 'leads' => 1, 'payout' => 0, 'income' => 0, 'cost' => 0,
+        ]);
+        $ledger = static fn (string $amount, string $more, int $seq): int => self::insert(
+            "INSERT INTO 202_conversion_logs SET click_id = $click, user_id = " . self::USER . ", campaign_id = 0,"
+            . " click_payout = '$amount', click_time = " . self::$now . ', conv_time = ' . self::$now . ", time_difference = '',"
+            . " pixel_type = 0, user_agent = '', source = 'postback', dedupe_key = 'pt:gone$seq', payable = 1, deleted = 0,"
+            . " currency = 'USD'$more"
+        );
+        $sale = $ledger('19.00000', '', 1);
+        $refund = $ledger('-19.00000', ", reverses_conv_id = $sale", 2);
+        try {
+            $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window())['data'];
+        } finally {
+            self::q("DELETE FROM 202_conversion_logs WHERE conv_id IN ($sale, $refund)");
+            self::q("DELETE FROM 202_dataengine WHERE click_id = $click AND user_id = " . self::USER);
+        }
+        self::assertFalse($data['refunds_tracked']);
+        self::assertSame([0, 0], array_column($data['versions'], 'refunds'));
+        self::assertSame([null, null], array_column($data['analysis']['prices'], 'refunds'));
+    }
+
+    /**
+     * The pace (first click, visitors a day) is the tested versions' own: a
+     * version at weight 0, a click on no version and a destination no longer
+     * in the rule move neither the start nor the last 7 days' count.
+     */
+    public function testThePaceCountsOnlyTheTestedVersions(): void
+    {
+        $i = self::$ids;
+        $old = static fn (int $id, int $days, array $more): array => $more + [
+            'user_id' => self::USER, 'click_id' => self::FIRST_CLICK + $id, 'click_time' => self::$now - 86400 * $days,
+            'ppc_account_id' => 0, 'landing_page_id' => 0, 'c4_id' => 0, 'country_id' => $i['countryY8'],
+            'click_lead' => 0, 'click_filtered' => 0, 'click_bot' => 0, 'clicks' => 1, 'click_out' => 1, 'leads' => 0,
+            'payout' => 0, 'income' => 0, 'cost' => 0,
+        ];
+        $page = ['landing_page_id' => $i['lp']];
+        $rule = ['rotator_id' => $i['rot'], 'rule_id' => $i['rule']];
+        $rows = [
+            $old(910, 20, $page + ['c4_id' => $i['c4cheap']]),
+            $old(911, 25, $page + ['c4_id' => $i['c4off']]),
+            $old(912, 25, $page + ['c4_id' => $i['c4qa']]),
+            $old(913, 20, $rule + ['rule_redirect_id' => $i['dLow']]),
+            $old(914, 25, $rule + ['rule_redirect_id' => $i['dHigh'] + 1000]),
+        ];
+        foreach ($rows as $row) {
+            self::row('202_dataengine', $row);
+        }
+        $month = ['time_from' => (string) (self::$now - 86400 * 30), 'time_to' => (string) (self::$now + 3600)];
+        try {
+            $answers = [
+                // ptCheap 40 and ptDear 40 in the last 7 days.
+                'landing page' => [$this->controller()->landingPage($i['lp'], $month)['data'], 80],
+                // Nineteen 20 and Twenty-four 20.
+                'rotator rule' => [$this->controller()->rotatorRule($i['rot'], $i['rule'], $month)['data'], 40],
+            ];
+        } finally {
+            self::q('DELETE FROM 202_dataengine WHERE user_id = ' . self::USER . ' AND click_id BETWEEN '
+                . (self::FIRST_CLICK + 910) . ' AND ' . (self::FIRST_CLICK + 914));
+        }
+        foreach ($answers as $what => [$data, $recent]) {
+            self::assertSame(self::$now - 86400 * 20, $data['first_click_at'], $what);
+            self::assertEqualsWithDelta($recent / 7, $data['analysis']['settings']['visitors_per_day'], 1e-9, $what);
+        }
+    }
+
+    public function testATestWithNoSaleAsksForItsPrices(): void
+    {
+        $data = $this->controller()->landingPage(self::$ids['quiet'], self::window())['data'];
+        self::assertNull($data['analysis']);
+        self::assertSame(['ptQuietA, ptQuietB have no sale yet, so its price is unknown: state each version\'s price with prices.'], $data['problems']);
+        self::assertFalse($data['refunds_tracked']);
+
+        $stated = $this->controller()->landingPage(self::$ids['quiet'], self::window(['prices' => '10,12']))['data'];
+        self::assertSame(['No price has a sale yet, so none can be compared on revenue.'], $stated['problems']);
+    }
+
+    public function testAnotherAccountsPageIsNotFound(): void
+    {
+        foreach ([[self::USER, self::$ids['lpOther']], [self::OTHER, self::$ids['lp']]] as [$user, $page]) {
+            try {
+                $this->controller($user)->landingPage($page, []);
+                self::fail("page $page was answered for $user");
+            } catch (NotFoundException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testMalformedSettingsAreRefusedByName(): void
+    {
+        $cases = [
+            ['confidence' => '50'], ['confidence' => '95abc'], ['cost_per_sale' => '-1'], ['cost_per_sale' => '4,50'],
+            ['prices' => '29'], ['prices' => '29,0'], ['prices' => '29,abc'], ['prices' => '29,39,49'],
+            ['segment' => 'keyword'], ['segment_limit' => '3'], ['segment' => 'country', 'segment_limit' => '0'],
+            ['segment' => 'country', 'segment_limit' => '26'], ['metric' => 'conversions'],
+        ];
+        foreach ($cases as $bad) {
+            try {
+                $this->controller()->landingPage(self::$ids['lp'], self::window($bad));
+                self::fail('answered ' . json_encode($bad));
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey(array_key_last($bad), $e->getFieldErrors(), json_encode($bad));
+            }
+        }
+    }
+}

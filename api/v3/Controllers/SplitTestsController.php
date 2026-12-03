@@ -5,14 +5,11 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Exception\DatabaseException;
-use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
-use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\ReportFilter;
+use Api\V3\Support\SplitTestVersions;
 use Api\V3\Support\StatementHelpers;
-use Prosper202\Database\Connection;
-use Prosper202\Setup\LandingPageSplitTest;
 use Prosper202\Stats\SplitTestAnalysis;
 
 /**
@@ -40,7 +37,6 @@ use Prosper202\Stats\SplitTestAnalysis;
 final class SplitTestsController
 {
     use StatementHelpers;
-    use AccountTimezone;
 
     /** The test's own parameters, beside the reports' window and filters. */
     public const OWN_PARAMS = ['confidence', 'mde', 'control'];
@@ -56,6 +52,11 @@ final class SplitTestsController
     public static function params(bool $landingPage): array
     {
         return [...ReportFilter::params(), ...self::OWN_PARAMS, ...($landingPage ? ['metric'] : [])];
+    }
+
+    private function versions(): SplitTestVersions
+    {
+        return new SplitTestVersions($this->db, $this->userId);
     }
 
     /**
@@ -111,63 +112,38 @@ final class SplitTestsController
         $metric = self::choice($params, 'metric', self::METRICS, 'conversions');
         $settings = self::settings($params);
 
-        $stmt = $this->prepare(
-            'SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages
-              WHERE landing_page_id = ? AND user_id = ? AND landing_page_deleted = 0 LIMIT 1'
-        );
-        $this->bind($stmt, 'ii', $landingPageId, $this->userId);
-        $this->execute($stmt, 'Landing page lookup failed');
-        $page = $this->resultOf($stmt, 'Landing page lookup failed')->fetch_assoc();
-        $stmt->close();
-        if (!is_array($page)) {
-            throw new NotFoundException('Landing page not found');
-        }
-        $test = (new LandingPageSplitTest(new Connection($this->db)))->load($this->userId, $landingPageId);
-        if ($test === null || $test['variants'] === []) {
-            throw new NotFoundException(
-                "Landing page $landingPageId has no split test. Set one up under Setup › Landing Pages (Split test)."
-            );
-        }
-
-        $names = array_map(static fn (array $v): string => strtolower($v['name']), $test['variants']);
-        [$where, $binds, $types] = $this->filtered($params);
-        $where[] = 'de.landing_page_id = ?';
-        $binds[] = $landingPageId;
-        $types .= 'i';
+        $t = $this->versions()->landingPage($landingPageId);
+        [$where, $binds, $types] = $this->versions()->clicks($params, [...self::OWN_PARAMS, 'metric']);
+        $where = [...$where, ...$t['where']];
+        $binds = [...$binds, ...$t['binds']];
+        $types .= $t['types'];
         $converted = $metric === 'conversions' ? 'de.leads > 0' : 'de.click_out > 0';
-        // 202_tracking_c4 is shared by every account; its rows are names,
-        // and the click (de.user_id above) is what is the account's.
         $rows = $this->versionRows(
-            'LOWER(c4.c4)',
-            '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
-            [...$where, 'LOWER(c4.c4) IN (' . implode(', ', array_fill(0, count($names), '?')) . ')'],
-            [...$binds, ...$names],
-            $types . str_repeat('s', count($names)),
+            $t['group'],
+            $t['from'],
+            [...$where, ...$t['in']['where']],
+            [...$binds, ...$t['in']['binds']],
+            $types . $t['in']['types'],
             $converted
         );
         $outside = $this->count('202_dataengine de', $where, $binds, $types) - array_sum(array_column($rows, 'visitors'));
 
         $versions = [];
-        foreach ($test['variants'] as $variant) {
-            $versions[] = ['name' => $variant['name'], 'weight' => $variant['weight']]
-                + ($rows[strtolower($variant['name'])] ?? self::noClicks());
+        foreach ($t['versions'] as $variant) {
+            $versions[] = ['name' => $variant['name'], 'weight' => $variant['weight'], 'key' => $variant['key']]
+                + ($rows[$variant['key']] ?? self::noClicks());
         }
 
         return ['data' => [
-            'test' => [
-                'kind' => 'landing_page',
-                'landing_page_id' => $landingPageId,
-                'name' => (string) $page['landing_page_nickname'],
-                'running' => $test['status'] === 1,
-                'metric' => $metric,
-            ],
+            'test' => $t['test'] + ['metric' => $metric],
             'clicks_outside_test' => $outside,
-        ] + $this->analysis($versions, $params, $settings, static fn (array $tested): array => [
-            '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
-            [...$where, 'LOWER(c4.c4) IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
-            [...$binds, ...array_map(static fn (array $v): string => strtolower($v['name']), $tested)],
-            $types . str_repeat('s', count($tested)),
-        ])];
+        ] + $this->analysis($versions, $params, $settings, fn (array $tested): array => $this->versions()->testedClicks(
+            $t,
+            $where,
+            $binds,
+            $types,
+            array_column($tested, 'key')
+        ))];
     }
 
     /**
@@ -182,92 +158,28 @@ final class SplitTestsController
         ReportFilter::rejectUnknown($params, self::params(false));
         $settings = self::settings($params);
 
-        $stmt = $this->prepare(
-            'SELECT ro.id, ro.name, ru.rule_name FROM 202_rotators AS ro
-               JOIN 202_rotator_rules AS ru ON ru.rotator_id = ro.id
-              WHERE ro.id = ? AND ro.user_id = ? AND ru.id = ? LIMIT 1'
-        );
-        $this->bind($stmt, 'iii', $rotatorId, $this->userId, $ruleId);
-        $this->execute($stmt, 'Rotator rule lookup failed');
-        $rule = $this->resultOf($stmt, 'Rotator rule lookup failed')->fetch_assoc();
-        $stmt->close();
-        if (!is_array($rule)) {
-            throw new NotFoundException('Rotator rule not found');
-        }
-
-        // The destinations, named as Setup › Redirector names them: the
-        // destination's own name, else its campaign's or page's (the
-        // account's only), else its URL.
-        $stmt = $this->prepare(
-            'SELECT rr.id, rr.weight, rr.name, rr.redirect_url, rr.auto_monetizer,
-                    ca.aff_campaign_name, lp.landing_page_nickname
-               FROM 202_rotator_rules_redirects AS rr
-               LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rr.redirect_campaign AND ca.user_id = ?
-               LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rr.redirect_lp AND lp.user_id = ?
-              WHERE rr.rule_id = ?
-              ORDER BY rr.id'
-        );
-        $this->bind($stmt, 'iii', $this->userId, $this->userId, $ruleId);
-        $this->execute($stmt, 'Rotator rule destinations lookup failed');
-        $result = $this->resultOf($stmt, 'Rotator rule destinations lookup failed');
-        $destinations = [];
-        while ($row = $result->fetch_assoc()) {
-            $destinations[] = $row;
-        }
-        $stmt->close();
-        if (count($destinations) < 2) {
-            throw new NotFoundException(
-                "Rule $ruleId sends every visitor to " . ($destinations === [] ? 'no destination' : 'one destination')
-                . ': a rule split-tests when it has two destinations or more.'
-            );
-        }
-
-        [$where, $binds, $types] = $this->filtered($params);
-        $where[] = 'de.rotator_id = ?';
-        $where[] = 'de.rule_id = ?';
-        $binds[] = $rotatorId;
-        $binds[] = $ruleId;
-        $types .= 'ii';
-        $rows = $this->versionRows('de.rule_redirect_id', '202_dataengine de', $where, $binds, $types, 'de.leads > 0');
+        $t = $this->versions()->rotatorRule($rotatorId, $ruleId);
+        [$where, $binds, $types] = $this->versions()->clicks($params, [...self::OWN_PARAMS, 'metric']);
+        $where = [...$where, ...$t['where']];
+        $binds = [...$binds, ...$t['binds']];
+        $types .= $t['types'];
+        $rows = $this->versionRows($t['group'], $t['from'], $where, $binds, $types, 'de.leads > 0');
 
         $versions = [];
-        $taken = [];
-        foreach ($destinations as $d) {
-            $id = (int) $d['id'];
-            $name = '';
-            foreach (['name', 'aff_campaign_name', 'landing_page_nickname', 'redirect_url'] as $field) {
-                $name = trim((string) ($d[$field] ?? ''));
-                if ($name !== '') {
-                    break;
-                }
-            }
-            if ($name === '' && $d['auto_monetizer'] !== null) {
-                $name = 'Auto monetizer';
-            }
-            $name = $name === '' ? "Destination $id" : mb_substr($name, 0, 80);
-            if (isset($taken[$name])) {
-                $name .= " (#$id)";
-            }
-            $taken[$name] = true;
-            // A weight is read as getSplitTestValue() reads it: a number, else 0.
-            $weight = is_numeric($d['weight']) ? (int) $d['weight'] : 0;
-            $versions[] = ['id' => $id, 'name' => $name, 'weight' => max(0, $weight)] + ($rows[(string) $id] ?? self::noClicks());
+        foreach ($t['versions'] as $d) {
+            $versions[] = [...array_intersect_key($d, ['id' => 1]), 'name' => $d['name'], 'weight' => $d['weight'], 'key' => $d['key']]
+                + ($rows[$d['key']] ?? self::noClicks());
         }
 
         return ['data' => [
-            'test' => [
-                'kind' => 'rotator_rule',
-                'rotator_id' => $rotatorId,
-                'rule_id' => $ruleId,
-                'name' => (string) $rule['name'] . ' › ' . (string) $rule['rule_name'],
-                'metric' => 'conversions',
-            ],
-        ] + $this->analysis($versions, $params, $settings, static fn (array $tested): array => [
-            '202_dataengine de',
-            [...$where, 'de.rule_redirect_id IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
-            [...$binds, ...array_map(static fn (array $v): int => $v['id'], $tested)],
-            $types . str_repeat('i', count($tested)),
-        ])];
+            'test' => $t['test'] + ['metric' => 'conversions'],
+        ] + $this->analysis($versions, $params, $settings, fn (array $tested): array => $this->versions()->testedClicks(
+            $t,
+            $where,
+            $binds,
+            $types,
+            array_column($tested, 'key')
+        ))];
     }
 
     /**
@@ -362,7 +274,7 @@ final class SplitTestsController
 
         // The pace is the tested versions' own: clicks outside the test or on a
         // version at weight 0 are no visitors the test still needs.
-        [$first, $end, $recent] = $this->span($tested === [] ? null : $clicksOf($tested), $params);
+        [$first, $end, $recent] = $this->versions()->span($tested === [] ? null : $clicksOf($tested), $params);
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days === null ? null : ($days >= 7 ? $recent / 7 : null);
 
@@ -406,59 +318,6 @@ final class SplitTestsController
         return $answer + ['analysis' => $result, 'problems' => []];
     }
 
-    /**
-     * When the tested versions' first click in the window came, when the
-     * window ends (now, at the latest), and how many of their clicks came in
-     * its last 7 days.
-     *
-     * @param array{0: string, 1: list<string>, 2: list<int|string>, 3: string}|null $clicks none when no version is tested
-     * @param array<string, mixed> $params
-     * @return array{0: ?int, 1: int, 2: int}
-     */
-    private function span(?array $clicks, array $params): array
-    {
-        [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
-        $end = min(time(), $to ?? PHP_INT_MAX);
-        if ($clicks === null) {
-            return [null, $end, 0];
-        }
-        [$from, $where, $binds, $types] = $clicks;
-        $stmt = $this->prepare(
-            "SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
-               FROM $from WHERE " . implode(' AND ', $where)
-        );
-        $this->bind($stmt, 'i' . $types, $end - 7 * 86400, ...$binds);
-        $this->execute($stmt, 'Split test query failed');
-        $row = $this->resultOf($stmt, 'Split test query failed')->fetch_assoc();
-        $stmt->close();
-        if (!is_array($row) || !is_numeric($row['recent'])) {
-            throw new DatabaseException('Split test query failed');
-        }
-
-        return [$row['first_click'] === null ? null : (int) $row['first_click'], $end, (int) $row['recent']];
-    }
-
-    /**
-     * The account's clicks, narrowed by the window and the filters, `show`
-     * being `real` unless asked.
-     *
-     * @param array<string, mixed> $params
-     * @return array{0: list<string>, 1: list<int|string>, 2: string}
-     */
-    private function filtered(array $params): array
-    {
-        $params = array_diff_key($params, array_flip([...self::OWN_PARAMS, 'metric']));
-        if (!array_key_exists('show', $params)) {
-            $params['show'] = 'real';
-        }
-        $where = ['de.user_id = ?'];
-        $binds = [$this->userId];
-        $types = 'i';
-        ReportFilter::apply($params, fn (): string => $this->accountTimezone(), $where, $binds, $types);
-
-        return [$where, $binds, $types];
-    }
-
     /** @return array{visitors: int, conversions: int, revenue: float, revenue_squares: float} */
     private static function noClicks(): array
     {
@@ -475,31 +334,16 @@ final class SplitTestsController
      */
     private static function settings(array $params): array
     {
-        $confidence = self::percent($params, 'confidence', 95.0, 'a percent above 50 and below 100, such as 90, 95 or 99');
+        $confidence = SplitTestVersions::percent($params, 'confidence', 95.0, 'a percent above 50 and below 100, such as 90, 95 or 99');
         if (!($confidence > 50 && $confidence < 100)) {
             throw new ValidationException('Invalid confidence', ['confidence' => 'A percent above 50 and below 100, such as 90, 95 or 99']);
         }
-        $mde = self::percent($params, 'mde', 10.0, 'a percent above 0 and at most 1000, such as 5 for a 5% difference');
+        $mde = SplitTestVersions::percent($params, 'mde', 10.0, 'a percent above 0 and at most 1000, such as 5 for a 5% difference');
         if (!($mde > 0 && $mde <= 1000)) {
             throw new ValidationException('Invalid mde', ['mde' => 'A percent above 0 and at most 1000, such as 5 for a 5% difference']);
         }
 
         return ['confidence' => $confidence / 100, 'mde' => $mde / 100];
-    }
-
-    /** @param array<string, mixed> $params */
-    private static function percent(array $params, string $name, float $default, string $what): float
-    {
-        if (!array_key_exists($name, $params) || $params[$name] === '') {
-            return $default;
-        }
-        $value = $params[$name];
-        $text = is_int($value) || is_float($value) ? (string) $value : (is_string($value) ? $value : '');
-        if (preg_match('/^[0-9]{1,4}(\.[0-9]{1,2})?$/D', $text) !== 1) {
-            throw new ValidationException("Invalid $name", [$name => ucfirst($what)]);
-        }
-
-        return (float) $text;
     }
 
     /**

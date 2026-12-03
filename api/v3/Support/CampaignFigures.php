@@ -37,6 +37,17 @@ final class CampaignFigures
         'visitors_per_day',
     ];
 
+    /**
+     * A price test's absolute figures (PriceTestsController): each
+     * version's visitors, buyers, refunds and money, the traffic they came
+     * in, the traffic still needed and the loss a month that traffic puts a
+     * price at. The prices, rates, chances and revenue per visitor stay.
+     */
+    public const array PRICE_TEST = [
+        'visitors', 'buyers', 'revenue', 'refunds', 'refunded', 'more_visitors', 'more_visitors_per_price',
+        'visitors_per_day', 'monthly_visitors', 'loss_per_month',
+    ];
+
     /** GET /reports/payout's money: the campaign's default payout. */
     public const array PAYOUT = ['aff_campaign_payout'];
 

@@ -145,8 +145,9 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // 4 bytes under the old budget.
 // Raised to 34,300 for `p202 skill`'s commands, which arrived beside the
 // split-test commands: each fit its budget alone, and together the catalog
-// was 34,222 bytes.
-const briefCatalogBudget = 34300
+// was 34,222 bytes. Raised again for the two price-test commands
+// (249 bytes) beside them: 34,463 together.
+const briefCatalogBudget = 34500
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

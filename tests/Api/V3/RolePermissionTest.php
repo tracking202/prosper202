@@ -55,6 +55,8 @@ final class RolePermissionTest extends TestCase
         'GET /rotators/{id}/stats' => '$reportFigures',
         'GET /rotators/{id}/rules/{ruleId}/split-test' => '$splitTestFigures',
         'GET /landing-pages/{id}/split-test' => '$splitTestFigures',
+        'GET /rotators/{id}/rules/{ruleId}/price-test' => '$priceTestFigures',
+        'GET /landing-pages/{id}/price-test' => '$priceTestFigures',
         'GET /spend-ledger' => '$spendFigures',
         'GET /spend-ledger/conversions' => '$platformConversionFigures',
     ];

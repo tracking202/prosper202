@@ -542,7 +542,7 @@ class ReportsController
      * @param string|null $currency the account's, when the caller has read it
      * @return array{currency: string, other_currencies: list<array{currency: ?string, conversions: int, amount: float}>}
      */
-    private function money(array $params, ?string $currency = null): array
+    public function money(array $params, ?string $currency = null): array
     {
         $currency ??= $this->accountCurrency();
         $timezone = fn (): string => $this->accountTimezone();
@@ -839,6 +839,28 @@ class ReportsController
         }
 
         return "INNER JOIN {$bd['table']} ref ON $on";
+    }
+
+    /**
+     * A breakdown as another answer groups 202_dataengine `de` by it: the
+     * join the breakdown report makes (dimensionJoin(), so its account
+     * scope is the report's), the group's id and its name, both over the
+     * alias `ref`. Null for a name the reports do not break down by.
+     *
+     * @return array{join: string, id: string, name: string}|null
+     */
+    public static function breakdownSql(string $dimension): ?array
+    {
+        if (!isset(self::BREAKDOWNS[$dimension])) {
+            return null;
+        }
+        $bd = self::BREAKDOWNS[$dimension];
+
+        return [
+            'join' => self::dimensionJoin($dimension),
+            'id' => "ref.{$bd['id']}",
+            'name' => $bd['name_sql'] ?? "ref.{$bd['name']}",
+        ];
     }
 
     /**
