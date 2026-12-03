@@ -389,3 +389,16 @@ func TestSearchNamesAGroupOnlyWordForWord(t *testing.T) {
 		}
 	}
 }
+
+// "addresses" and "address" are one word: the -s rule alone left the query's
+// "addresse", which matched no task or page saying "ip address".
+func TestStemWordFoldsPlurals(t *testing.T) {
+	for in, want := range map[string]string{
+		"addresses": "address", "address": "address", "ips": "ip", "entries": "entry",
+		"links": "link", "processes": "process", "sms": "sm", "pass": "pass",
+	} {
+		if got := stemWord(in); got != want {
+			t.Errorf("stemWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

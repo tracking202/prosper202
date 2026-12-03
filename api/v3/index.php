@@ -537,6 +537,13 @@ try {
             );
         }, [$setupSection]);
 
+        // Setup › Check Ad Copy: pasted copy or saved text ads checked against
+        // the platforms' limits and rules. Stores nothing (a read scope suffices,
+        // below), no preview and nothing to stage.
+        $router->group('/text-ads', function (Router $r) use ($crud, $payload) {
+            $r->post('/check-copy', fn() => $crud(\Api\V3\Controllers\TextAdsController::class)->checkCopy($payload));
+        }, [$setupSection]);
+
         // Tracker sub-resource: Setup › Get Links' link.
         $router->group('/trackers', function (Router $r) use ($crud, $queryParams) {
             $r->get('/{id}/url', fn($ctx) => $crud(\Api\V3\Controllers\TrackersController::class)->getTrackingUrl(PathId::of($ctx), $queryParams));
@@ -821,6 +828,14 @@ try {
             $r->get('/budget-curves', function () use ($auth, $db, $crud, $queryParams) {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud(\Api\V3\Controllers\BudgetCurvesController::class)->curves($queryParams);
+            });
+            // Each flagged address with its clicks and what they cost, the
+            // review request and the exclusion lists: the visitors' addresses
+            // and the money would still say what masked figures hide, so it
+            // is asked for, as Analyze › Bot Clicks is.
+            $r->get('/bot-clicks', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->botClicks($queryParams);
             });
         });
 
@@ -1736,13 +1751,13 @@ try {
                 'trackers'      => '/trackers',
                 'landing_pages' => '/landing-pages',
                 'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
-                'text_ads'      => '/text-ads',
+                'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|payout|'
-                    . 'budget-curves|skills[/{id}|/check]}',
+                    . 'bot-clicks|budget-curves|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
@@ -2164,6 +2179,12 @@ try {
             // events compute over the body and store nothing: reads that
             // arrive as POST because the definitions are their input. After
             // the staged override for the same reason as /apps/verify.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/text-ads/check-copy') {
+            // Checking ad copy computes over the body (or reads the account's
+            // text ads) and stores nothing. After the staged override, as
+            // /apps/verify is.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && preg_match('#^/landing-pages/[^/]+/check$#', $path) === 1) {
