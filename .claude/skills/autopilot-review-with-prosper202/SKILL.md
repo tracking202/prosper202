@@ -10,9 +10,9 @@ description: >-
   autopilot". Calls the Prosper202 MCP's `autopilot_suggest`, checks every
   suggestion against the report tools, accepts or overrides each with a
   stated reason, and hands the user the list of moves to make on each ad
-  platform. Only a landing-page move can be carried out from Prosper202: a
-  Maxx experiment where the pages run Maxx, otherwise a rotator's weights,
-  on the user's yes (a proposal they apply on a staged connector).
+  platform. Prosper202 can preview supported Maxx content experiments and
+  rotator routing changes, but not ad-platform moves; apply them only on the
+  user's yes (or propose them on a staged connector).
 ---
 
 # Autopilot review with Prosper202
@@ -26,45 +26,47 @@ check each move against the reports, say plainly which you accept and which
 you override and why, and give the user a list they can act on.
 
 Nothing in this skill changes an ad platform. Budgets, pauses, exclusions and
-bids are made by the user on the platform the source runs on. A landing-page
-move is the one Prosper202 can carry, through Maxx or a rotator, and only on
-the user's yes.
+bids are made by the user on the platform the source runs on. A supported
+landing-page content test can be set up in Maxx; switching destination page
+URLs belongs to a rotator or the ad platform. Require the user's approval
+before any Prosper202 write.
 
-Where the pages run Maxx, Maxx owns which page each visitor sees and the
-autopilot owns how much each source gets. Never override Maxx's choices
-visitor by visitor: on Maxx you set up a test (its pages, variants and
-attribution window), promote a segment Maxx suggests, publish, pause or
-archive, and nothing else.
+Maxx assigns section or content variants to visitors on page URLs matched by
+an experiment's `url_rules`. These rules do not themselves redirect visitors
+between different landing-page URLs. Never override Maxx visitor by visitor.
 
 ## 0. Check the connector
 
 Prosper202's tools (the Tracking202 connector, or `p202 mcp` on the user's
-computer): `whoami`, `autopilot_suggest`, `report_breakdown`,
-`report_timeseries`, `ppc_account_list`, `rotator_get`, and Maxx's
-`maxx_site_list`, `maxx_experiment_list`, `maxx_experiment_sources` and the
-other `maxx_experiment_*` tools. Call `whoami` once. If `autopilot_suggest`
-or the Maxx tools are not listed, call `get_more_tools` with the task; if `autopilot_suggest` is still
-missing, the install is older than 1.9.81: say so and stop. Without Maxx's
-tools, skip what this skill says about Maxx. `maxx_experiment_sources` is the
-newest of them: it needs Prosper202 1.9.81 and a Maxx server that counts by
-traffic source. When it is missing or answers `status: unavailable`, read
-`maxx_experiment_stats` and `maxx_experiment_insights` instead, as section 2
-says, and tell the user the source-by-source check could not be made.
+computer) include `whoami`, `autopilot_suggest`, `report_breakdown`,
+`report_timeseries`, `ppc_account_list` and rotator tools. Maxx tools such as
+`maxx_site_list`, `maxx_experiment_list`, `maxx_experiment_sources`,
+`maxx_experiment_stats` and `maxx_experiment_insights` may be deferred.
+Call `whoami` once. Check whether `autopilot_suggest` is available; if not,
+use `get_more_tools` when offered. If it remains unavailable, say this
+connection cannot run Autopilot and stop; do not infer an installation
+version from tool visibility or an access error.
 
-The `maxx_experiment_sources` tool reports by source, but its presence
-does not prove that this install attributes visits that bypass the rotator.
-Before relying on direct-visit attribution, verify that a paired install's
-simple or advanced landing-page recorder mints `tracking202ctx` for an
-eligible tracked visit and that the Maxx loader sends it. A version label
-alone does not prove this path works. If it cannot be verified, state that
-direct-visit attribution is uncertain; do not assume all direct visits
-are `~none`.
+Discover Maxx tools with `get_more_tools` where available, checking each
+capability separately. Without Maxx tools, skip the Maxx-specific checks
+and keep the report review. If `maxx_experiment_sources` is missing or
+returns `status: unavailable`, use available `maxx_experiment_stats` and
+`maxx_experiment_insights` instead, and say that no source-by-source Maxx
+check was possible. Treat permission errors, unreadable responses and
+upstream failures as unavailable evidence, not as zero visitors.
+
+Source reporting alone does not establish direct-landing-page attribution.
+Before relying on that attribution, verify that an active Maxx pairing and
+the installed simple/advanced landing-page recorder produce `tracking202ctx`
+for an eligible tracked visit and that the loader forwards the context.
+If that cannot be checked, report the uncertainty without assuming all
+direct visits belong to `~none`.
 
 ## 1. Ask for the suggestions
 
-Call `autopilot_suggest` with no arguments for the last four whole weeks of
-every traffic source account, the ten with the most cost. Narrow it only when
-the user did:
+Call `autopilot_suggest` with no arguments for the last four whole weeks,
+planning up to ten traffic source accounts with the most cost. Check
+`not_modelled` for omitted accounts. Narrow the request when the user did:
 
 - `ppc_network_id`: one traffic source (one ad network's accounts), from
   `ppc_network_list`.
@@ -85,8 +87,12 @@ accounts past the ten).
 
 ## 2. Check every move against the reports
 
-For each move, look before you accept. One or two report calls per move, for
-the same window (`time_from` and `time_to` from the answer's `window`):
+For each move, look before you accept. Use the same review window
+(`time_from` and `time_to` from the answer's `window`) when supported.
+Check each response's `truncated` flag, pagination, date coverage and
+unavailable or masked figures before comparing it with the model. Fetch
+missing pages or narrow the query where possible; otherwise state the
+coverage limitation and never equate absent rows with zero traffic:
 
 - **Budget moves** (raise, cut, keep, pause, restart): `report_timeseries`
   with `ppc_account_id` (one row a day). Is the trend the model learned
@@ -100,21 +106,19 @@ the same window (`time_from` and `time_to` from the answer's `window`):
 - **Page moves** (pick_page, split_test): `report_breakdown` with
   `breakdown: landing_page`. Did both pages run over the same days? A page
   added last week has not had its sales lag yet.
-- **Before a cut or a pause, ask Maxx.** When the source's clicks land on a
-  page a Maxx experiment covers (its `url_rules`, from `maxx_experiment_get`),
-  read `maxx_experiment_sources` with the same number of `days` as the
-  window. Maxx counts those days in UTC and through today so far, while the
-  window is whole days in the account's zone ending with its last day, so the
-  two never cover exactly the same hours: compare rates (sales per visitor,
-  payout per visitor), not totals, and do not read a small gap between the
-  counts as missing traffic. Each entry of `sources` is one traffic source account (`key` is
-  its `ppc_account_id`, with `account` and `network` names when Maxx has
-  them) with visitors (`imp`), sales (`conv`) and payout micros (`rev`) per
-  section and variant. Find the entry whose `key` is this source's
-  `ppc_account_id`. If one variant does far better for this source, or its
-  counts are still small, the source may need that variant rather than less
-  money: say so and propose splitting the experiment by source (section 4)
-  instead of cutting. Read what it could not count:
+- **Before a cut or a pause, ask Maxx when available.** If the source's
+  clicks reach a page covered by a Maxx experiment (`url_rules`, from
+  `maxx_experiment_get`), request `maxx_experiment_sources` over a supported
+  trailing `days` window (1 to 180) close to the Autopilot window. Its
+  trailing-day period may not coincide with the review's whole days in the
+  account's timezone. Compare rates cautiously rather than equating totals;
+  inspect returned dates or timezone when available, and do not interpret
+  small count gaps as missing visitors. Each account's `sources` entry has
+  `key` (`ppc_account_id`), optional `account` and `network` names, and
+  per-section/variant `imp` (visitors), `conv` (conversions) and `rev`
+  (payout micros). Compare the entry matching the source account's ID. If
+  variants differ materially or counts are thin, consider a source-specific
+  test before cutting; read the report's unattributed and omitted data:
   - `~none` is Maxx-counted traffic with no usable signed Prosper202
     click context identifying a traffic source account, not necessarily
     traffic that skipped a rotator. Where the installed simple/advanced
@@ -133,6 +137,14 @@ the same window (`time_from` and `time_to` from the answer's `window`):
     cannot answer by source yet. Fall back to `maxx_experiment_stats` (by
     variant, not by source) and `maxx_experiment_insights`, whose suggestions
     can name a split by traffic source.
+- **Cuts funding other moves:** check whether a cut or pause is independently
+  beneficial or relies on reallocating spend to a raise. Assess the combined
+  expected gain and the practicality of making both moves; do not describe
+  an individually harmful cut as a standalone improvement. Use explicit
+  dependencies when the answer provides them, but do not assume the model
+  supplies a particular paired-move field. For a profitable source, require
+  stronger evidence before approving a cut, especially with no user-specified
+  lower budget.
 - **Sales still to come:** the model counts late sales (`learned`); a source
   whose sales arrive days after the click looks worse in the last week than it
   is. Do not override a move only because the last few days look thin.
@@ -145,59 +157,71 @@ figure: quote the report's.
 
 ## 3. Hold the guardrails
 
-Whatever you accept or change, per traffic source account and week:
+Use the answer's `guardrails` values for every accepted move or override,
+per traffic source account and week, in the account's currency:
 
-- A weekly budget at most **2x** last week's, except that a source that spent
-  under $50 may be raised to **$100**, the least a source runs on.
-- A paused source restarts at **$300** a week or less.
-- No live budget under **$100** a week; under that, pause it or raise it to
-  $100.
-- At most **2 exclusions** and **2 bid-ups**.
+- A raise must respect `max_up` (normally 2 times last week's spend). The
+  minimum viable budget may allow an increase to `min_budget` when the
+  growth cap would otherwise keep the source below that minimum.
+- A previously paused source restarts at no more than `restart_at_most`
+  (normally 300 units of the account's currency).
+- Do not introduce a nonzero weekly budget below `min_budget` (normally 100).
+  Check an existing subminimum budget against the actual plan rather than
+  treating a general threshold as an instruction to pause a profitable source.
+- Allow at most `max_blocks` exclusions and `max_bid_ups` bid-ups
+  (normally 2 of each).
 
-The model already holds these; an override must too. If the user asks for
-more, say which guardrail it breaks and let them decide.
+These are account-currency amounts, not necessarily US dollars. The model
+normally enforces its guardrails; an override must too. If the user requests
+an exception, name the guardrail and let the user decide.
 
 ## 4. What Prosper202 can carry: landing pages
 
-First find out whether the pages run Maxx: `maxx_site_list` (each site's
-domain) and `maxx_experiment_list`, then `maxx_experiment_get` for the
-experiments on that site, whose `url_rules` name the pages they run on.
-`maxx_site_seen` says whether the snippet is on the site.
+First identify what the page move changes. Use Maxx for supported section
+and variant experiments on page URLs matched by `url_rules`; use a
+Prosper202 rotator for URL-level routing between different landing pages
+when it controls those redirects. A site can run Maxx and still need a
+rotator for destination changes.
 
-### Pages that run Maxx
+Check `maxx_site_list` and `maxx_experiment_list` when available, then
+`maxx_experiment_get` for matching URL rules and versions. `maxx_site_seen`
+shows last observed assignment/event activity; it does not prove that
+the snippet is currently installed or functioning on a particular page.
+Confirm current page behavior before promising a Maxx change.
 
-A split test there becomes a Maxx experiment, not rotator weights:
+### Maxx section and variant experiments
 
-1. A new test: `maxx_experiment_create` with the site key, the pages' URL
-   rules and the sections and variants. It is a draft until published.
-2. A change to a test that exists: read its `version` with
-   `maxx_experiment_get` and send it as `expected_version` on
-   `maxx_experiment_update`, `maxx_experiment_publish` and the rest. Read
-   `maxx_experiment_changes` first when someone else works on it.
-3. A suggested segment: `maxx_experiment_update` with the insight's
-   `segments` and its `warm_from` as `segments_warm_from`.
-4. Every write: call it with `dry_run: true` first and show the user what
-   would be sent; then, on their yes, without it. On a staged connector it
-   becomes a proposal the user applies with `p202 change apply`.
+A supported content split test becomes a Maxx experiment, not rotator weights:
+
+1. A new test: `maxx_experiment_create` needs `site_key` and `name`; supply
+   `url_rules` and `sections` with variants before publishing. A new test
+   starts as a draft.
+2. For updates, read `version` with `maxx_experiment_get` and pass it as
+   `expected_version` to operations that require it, including update,
+   set-sections, set-goal and publish. Check `maxx_experiment_changes`
+   when the test may have been edited elsewhere. Read back after a change.
+3. For an insight-backed segment change, send the returned `segments`
+   and, only if supplied, the matching `warm_from` as `segments_warm_from`.
+4. Preview every supported write with `dry_run: true` and show the change.
+   Only after the user's explicit yes submit the real change; on a staged
+   connector, hand the proposal to the user to apply with `p202 change apply`.
+   Never retry a write reported as possibly committed without reading
+   the current record first.
 
 Two things the autopilot learned bear on Maxx:
 
-- **Late sales.** Maxx counts a visit as a loss when no sale arrives within
-  the experiment's `attribution_window_hours`: 1 to 720 (30 days), 168 (a
-  week) by default, the same for every kind of goal. There is no shorter
-  limit for sales that do not come from Prosper202 conversions. In
-  `learned.share_of_sales_landed_by_day`, entry a is the share of a day's
-  clicks' sales in by the end of the a-th day after it, counted in calendar
-  days in the account's zone (0 is the click's own day), up to the day every
-  sale is taken as in. Find the first entry
-  at 0.95 or more and suggest a window of (a+1)×24 hours, no more than 720.
-  Where an experiment's window is shorter, say what share of sales lands
-  after it (1 minus the entry its window reaches). With
-  `learned.lag_mostly_prior` true the curve is the generic prior: say so.
-  Only a plan with Maxx's Pro controls sets the window; on any other plan
-  Maxx keeps 168 whatever is sent and does not say so, so read the
-  experiment back with `maxx_experiment_get` after the change and tell the
-  user the window it has.
+- **Late sales.** Use `learned.share_of_sales_landed_by_day`: entry `a`
+  estimates the share of a click day's sales received by the end of its
+  `a`-th calendar day afterward, in the account's timezone. Where the
+  evidence supports it, find the first entry at or above 0.95 and propose
+  about `(a+1)×24` hours as an attribution window, subject to limits and
+  permissions the active Maxx API actually accepts. If
+  `learned.lag_mostly_prior` is true, label the curve a generic prior.
+  Preview before requesting a window change. After an approved change,
+  read `maxx_experiment_get` and report the effective
+  `attribution_window_hours`; do not assume that every plan, goal type
+  or conversion source follows an undocumented window rule. If Maxx
+  refuses the requested window, leave it unchanged and explain why.
 - **Traffic mix.** The autopilot's budget moves change who reaches the page.
   When it moves the budgets of the sources feeding an experiment, suggest
   segmenting that experiment by traffic source. Three ways, best first:
@@ -225,19 +249,20 @@ Two things the autopilot learned bear on Maxx:
      On installs that mint `tracking202ctx`, direct landing-page visits
      with usable source context can match a source rule; otherwise they
      fall back.
-     `"by": "network"` with
-     `id:<ppc_network_id>` groups by ad network instead, but only once Maxx
-     has the install's account names (`maxx_experiment_sources` answers
-     `names_synced: true`), since the click names the account and not its
-     network; by account works without them. A
-     rule value without `id:` matches the account or network name, which
-     breaks when two share a name or one is renamed: prefer ids.
+     `"by": "network"` with `id:<ppc_network_id>` is an alternative only
+     when the live Maxx response establishes that the account-to-network
+     mapping is synchronized (for example, `names_synced: true` when present).
+     If the mapping cannot be verified, prefer account-ID rules rather than
+     inferring a network from the account name. A rule without `id:` matches
+     a display name that can collide or change: prefer ids, and validate
+     the configuration through `dry_run`.
   3. `segments: {"type":"auto"}` so Maxx can find a split itself.
 
-  Any change to `segments` restarts what the experiment has learned; only an
-  insight's `warm_from` carries it over, so a split by hand starts fresh. Say
-  so before suggesting one. Maxx promotes an automatic split only when it
-  clears its own bar.
+  Segment changes may reset or alter what the experiment has learned. Use
+  an insight's `warm_from` only if Maxx returns one with the matching
+  segments; do not promise it preserves history without verification.
+  Preview the change and read back the experiment after approval. Maxx
+  decides whether an automatic split clears its promotion criteria.
   A `p202_source` split requires signed click context containing an account
   ID, not necessarily a rotator. Check whether the ads use a rotator
   (`rotator_list`) or land directly on a Prosper202 simple/advanced landing
@@ -249,16 +274,17 @@ Two things the autopilot learned bear on Maxx:
   installations, do not promise source-specific segmentation for direct
   visits; state that attribution is unverified.
 
-Maxx Starter reads tests and cannot change them. A dry run still works, but
-the real call answers 409 with UPGRADE_REQUIRED or PERMISSION_DENIED. Then
-stop: give the user what would have been sent, to make in Maxx themselves or
-after moving to a plan that writes (Maxx Pro, Scale, Agency or Prosper202
-Pro), and carry on with the rest of the list.
+If the current Maxx plan or permissions allow reads but refuse writes,
+stop at the preview and report the restriction. A real write may answer
+`UPGRADE_REQUIRED` or `PERMISSION_DENIED`; do not imply that making the same
+change manually in the Maxx dashboard bypasses the restriction. Carry on
+with the other review recommendations.
 
-### Pages without Maxx: a rotator
+### URL-level landing-page routing: a rotator
 
-When a Prosper202 rotator splits the pages (`rotator_list`, then
-`rotator_get`: its rules redirect to the two pages with weights):
+When a Prosper202 rotator controls routing between destination pages
+(`rotator_list`, then `rotator_get`: its rules redirect to pages with
+weights), use it for that change even if those pages also run Maxx:
 
 1. Read the rotator's rules with `rotator_get`.
 2. Change the weights in that one rule (the picked page 100, the other 0, or
@@ -288,9 +314,9 @@ source (`ppc_account_list` names each account's network) and give, for each:
 - the one-sentence reason, and the evidence it rests on.
 
 Then list the moves you overrode, each with its reason, so the user can
-overrule you. For a Google Ads source, the google-ads-with-prosper202 skill
-reads what Google billed against what Prosper202 tracked, when the two
-disagree.
+overrule you. For a Google Ads source, use the google-ads-with-prosper202
+skill to compare billed and tracked amounts when that skill is available;
+otherwise state that the platform comparison remains unverified.
 
 ## Rules
 
