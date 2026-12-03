@@ -769,6 +769,7 @@ var readOnlyPost = map[string]bool{
 	"trackers/check-links": true, // links, checked against the account's trackers
 	// a SKILL.md's format
 	"reports/skills/check": true,
+	"text-ads/check-copy":  true, // ad copy against the platforms' limits
 }
 
 // A landing page's code check fetches the page's saved URL and keeps what

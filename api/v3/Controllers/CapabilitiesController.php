@@ -214,6 +214,17 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // POST /text-ads/check-copy: pasted ad copy, or the
+                    // account's saved text ads, checked against each ad
+                    // platform's limits and its style and policy rules.
+                    // Stores nothing (text-ads:read), behind
+                    // access_to_setup_section. Not stageable.
+                    'ad_copy_check' => true,
+                    // GET /reports/bot-clicks: each click scored for bot
+                    // likelihood, what the likely ones cost, a review request
+                    // for one ad platform and the addresses and placements
+                    // to exclude there.
+                    'report_bot_clicks' => true,
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,

@@ -1493,6 +1493,8 @@ func init() {
 			cmd.AddCommand(newPpcNetworkChatGptAdsCmd())
 		case "ppc-account":
 			cmd.AddCommand(newPpcAccountPixelCmd())
+		case "text-ad":
+			cmd.AddCommand(newTextAdCheckCopyCmd())
 		}
 		if e.Name == "tracker" {
 			trackerCmd = cmd
