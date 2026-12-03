@@ -42,10 +42,14 @@ computer) include `whoami`, `autopilot_suggest`, `report_breakdown`,
 `report_timeseries`, `ppc_account_list` and rotator tools. Maxx tools such as
 `maxx_site_list`, `maxx_experiment_list`, `maxx_experiment_sources`,
 `maxx_experiment_stats` and `maxx_experiment_insights` may be deferred.
-Call `whoami` once. Check whether `autopilot_suggest` is available; if not,
-use `get_more_tools` when offered. If it remains unavailable, say this
-connection cannot run Autopilot and stop; do not infer an installation
-version from tool visibility or an access error.
+Follow each tool's advertised input schema. Supply required fields, including
+a short, non-sensitive required `context` on hosted connections that ask for
+it; omit fields the tool does not expose. Call `whoami` once with the required
+arguments. `autopilot_suggest` is a core tool, not a deferred Maxx tool;
+`get_more_tools` does not restore a core tool the connection cannot access.
+If `autopilot_suggest` is unavailable, say this connection cannot run Autopilot
+and stop. Do not infer an installation version from tool visibility or an
+access error.
 
 Discover Maxx tools with `get_more_tools` where available, checking each
 capability separately. Without Maxx tools, skip the Maxx-specific checks
@@ -64,9 +68,13 @@ direct visits belong to `~none`.
 
 ## 1. Ask for the suggestions
 
-Call `autopilot_suggest` with no arguments for the last four whole weeks,
-planning up to ten traffic source accounts with the most cost. Check
-`not_modelled` for omitted accounts. Narrow the request when the user did:
+Call `autopilot_suggest` with optional filters omitted, supplying any
+schema-required metadata, to plan the last four whole weeks for up to ten
+traffic source accounts with the most cost. Check `not_modelled` for omitted
+accounts. When customizing the call, pass integer `weeks` and `max_sources`,
+a comma-separated `dims` string, numeric strings for `weekly_budget` and
+`payout`, string IDs for `ppc_network_id` and `aff_campaign_id`, and a
+`YYYY-MM-DD` string for `end`. Narrow the request when the user did:
 
 - `ppc_network_id`: one traffic source (one ad network's accounts), from
   `ppc_network_list`.
@@ -99,10 +107,15 @@ coverage limitation and never equate absent rows with zero traffic:
   still the trend this week? A source that sold well for three weeks and not
   at all for the last four days may be broken (tracking, an offer cap, a
   disapproved ad) rather than bad; say so instead of pausing it.
-- **Segment moves** (block, bid_up): `report_breakdown` with the move's
-  `dimension` as `breakdown` and the source's `ppc_account_id`, then the same
-  with `show: filtered_bot`. Is the segment's loss real traffic or bots the
-  platform will refund or already filters? Is it one day's spike?
+- **Segment moves** (block, bid_up): For `hour`, use `report_daypart`
+  (`hour_of_day`); for `weekday`, use `report_weekpart` (`day_of_week` and
+  `day_name`). For other dimensions, use `report_breakdown` with the move's
+  `dimension` as `breakdown`, if the connector accepts that dimension. In all
+  cases filter by `ppc_account_id`, use the review window, and repeat with
+  `show: filtered_bot` where available. If a dimension is unsupported by the
+  connection, report that the segment cannot be checked; do not submit an
+  invalid `breakdown`. Is the loss real traffic or bots the platform will
+  refund or already filters? Is it one day's spike?
 - **Page moves** (pick_page, split_test): `report_breakdown` with
   `breakdown: landing_page`. Did both pages run over the same days? A page
   added last week has not had its sales lag yet.
@@ -284,7 +297,10 @@ with the other review recommendations.
 
 When a Prosper202 rotator controls routing between destination pages
 (`rotator_list`, then `rotator_get`: its rules redirect to pages with
-weights), use it for that change even if those pages also run Maxx:
+weights), use it for that change even if those pages also run Maxx.
+If `rotator_set_rules` is unavailable or the connection cannot write, give
+the user a manual routing proposal and do not claim the change was made.
+When that tool is available and authorized:
 
 1. Read the rotator's rules with `rotator_get`.
 2. Change the weights in that one rule (the picked page 100, the other 0, or
@@ -306,7 +322,9 @@ moves.
 Budgets, pauses, restarts, exclusions and bid-ups are made on the ad platform.
 Prosper202 does not change them, and staging a budget change is not part of
 this: the budgets live on the platform. Group the accepted moves by traffic
-source (`ppc_account_list` names each account's network) and give, for each:
+source (call `ppc_account_list` with `resolve_names: true` when the schema
+supports it; otherwise join each account's `ppc_network_id` to the names
+from `ppc_network_list`, or label unresolved IDs) and give, for each:
 
 - the account and the move, in the platform's words where you know them (a
   daily budget is the weekly figure ÷ 7);
