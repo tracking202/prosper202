@@ -51,6 +51,47 @@ final class SkillBundleTest extends TestCase
         }
     }
 
+
+    public function testWeeklyReviewDocumentsObservedAndProjectedFallbacks(): void
+    {
+        $markdown = SkillBundle::load()->render(
+            'weekly-performance-review',
+            SkillSettings::read(['late_days' => '7'], 'USD')
+        );
+
+        foreach ([
+            'report_late_sales',
+            'report_pacing',
+            'get_more_tools',
+            'estimate_known',
+            'curve.basis',
+            'sales_seen',
+            'sales_to_come',
+            'sales_expected',
+            'sales_low',
+            'sales_high',
+            'straight-line',
+            '10th',
+            'attribution_breakdown',
+        ] as $required) {
+            self::assertStringContainsString($required, $markdown);
+        }
+
+        self::assertStringNotContainsString('Pacing: {spend so far}', $markdown);
+        self::assertSame([], SkillFormat::problems($markdown, 'weekly-performance-review'));
+    }
+
+    public function testWeeklyReviewPreservesSameDaySalesAssumption(): void
+    {
+        $markdown = SkillBundle::load()->render(
+            'weekly-performance-review',
+            SkillSettings::read(['late_days' => '0'], 'USD')
+        );
+
+        self::assertStringContainsString('With `late_days: 0`', $markdown);
+        self::assertStringContainsString('Conversions are recorded on the day of the click', $markdown);
+    }
+
     public function testTheSettingsReachTheText(): void
     {
         $bundle = SkillBundle::load();
