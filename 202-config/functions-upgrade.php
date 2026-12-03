@@ -5902,6 +5902,10 @@ class UPGRADE
                 \Prosper202\Database\Tables\UserTables::usersPref(),
                 \Prosper202\Database\Tables\ClickTables::consentRecords(),
                 \Prosper202\Database\Tables\ClickTables::consentNotices(),
+                // Review plans: saved checks of chosen reports, run on a schedule.
+                \Prosper202\Database\Tables\MiscTables::reviewPlans(),
+                \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),
+                \Prosper202\Database\Tables\MiscTables::reviewPlanRuns(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before
