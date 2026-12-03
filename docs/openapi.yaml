@@ -4934,6 +4934,207 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/late-sales:
+    get:
+      tags: [Reports]
+      summary: Sales still to come for recent days
+      description: >-
+        For each of the last `days` days (today included, in the account's
+        days), the sales seen so far and the sales expected once the day's
+        clicks have had `horizon` days to convert, with a range, so cost per
+        sale and ROI read both as seen and as expected. A day whose clicks
+        are young has most of its sales still to come; reading its cost per
+        sale as final makes a good traffic source look bad.
+
+        Each traffic source's delay curve is the time from its clicks to
+        their first counted sale (the ledger's counted rows, as the reports
+        count them), over the clicks of the `history` days before the last
+        `horizon` days. A source with few measured sales leans on the
+        account's curve, by 20 sales' worth of weight, and the account's
+        leans the same way on `fallback_curve`, which is all there is when
+        no sale was measured; each curve's `basis` says which (`measured`,
+        `blended`, `account`, `preset`). The rate of sales per click is
+        pooled over a source's days, so a young day leans on it rather than
+        on its own few sales. The pooled rate leans on the source's sales per
+        click over the history window (itself leaning on the account's by 20
+        sales' worth) by 3 sales' worth, so one sale on clicks too young for
+        any to be in is not read as a rate of thousands, and a source with no
+        sale yet in the days is projected at about that rate, each sale worth
+        its income per sale there, so a slow source's first days do not read
+        as final. With no history rate, a source's own rate is used only once
+        a tenth of its clicks' sales can be in; before that its estimate is
+        not known, and every row it adds to has `estimate_known` false and
+        null expected figures; once known, a run with no sale reads its rate as
+        half a sale over the clicks that are in, not 0. A click is one sale
+        at most, so no row expects
+        more sales than it has clicks. A day's range is the 10th to 90th
+        percentile of a negative binomial; the totals add the sources' means
+        and variances. Sales later than the horizon are not expected, and the
+        measured ones are counted in `sales_after_horizon`.
+
+        Takes the filters of the other reports but not the window: the days
+        end now. Prosper202 computes this itself; nothing is sent anywhere.
+        Servers that serve it list `features.report_late_sales` in
+        /capabilities (1.9.81 and later).
+      operationId: reportLateSales
+      parameters:
+        - name: days
+          in: query
+          description: The recent days to project, today included
+          schema:
+            type: integer
+            default: 14
+            minimum: 1
+            maximum: 60
+        - name: horizon
+          in: query
+          description: The days a click has to convert for its sales to count as final
+          schema:
+            type: integer
+            default: 30
+            minimum: 3
+            maximum: 120
+        - name: history
+          in: query
+          description: The days of older clicks (ending `horizon` days ago) the delay curves are measured on
+          schema:
+            type: integer
+            default: 90
+            minimum: 7
+            maximum: 365
+        - name: fallback_curve
+          in: query
+          description: >-
+            The delay assumed where too few sales were measured: `fast`
+            (mostly the same day), `days` (within a few days), `trial`
+            (trial to paid, about two weeks) or `long` (a long sales cycle,
+            about four weeks)
+          schema:
+            type: string
+            default: days
+            enum: [fast, days, trial, long]
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: The recent days, each traffic source, and the delay curves
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, as_of, window_days, horizon_days, history_days, fallback_curve, timezone]
+                properties:
+                  data:
+                    type: object
+                    required: [days, sources, totals, curve]
+                    properties:
+                      days:
+                        type: array
+                        description: One row per day, oldest first, every source added up
+                        items:
+                          allOf:
+                            - type: object
+                              properties:
+                                date:
+                                  type: string
+                                  format: date
+                            - $ref: "#/components/schemas/LateSalesFigures"
+                      sources:
+                        type: array
+                        description: >-
+                          Each traffic source with clicks or sales in the
+                          days, most sales still to come first; clicks with
+                          no source of the account's are the row whose
+                          `ppc_network_id` is null
+                        items:
+                          type: object
+                          properties:
+                            ppc_network_id:
+                              type: integer
+                              nullable: true
+                            ppc_network_name:
+                              type: string
+                              nullable: true
+                            curve:
+                              $ref: "#/components/schemas/LateSalesCurve"
+                            totals:
+                              $ref: "#/components/schemas/LateSalesFigures"
+                            days:
+                              type: array
+                              items:
+                                allOf:
+                                  - type: object
+                                    properties:
+                                      date:
+                                        type: string
+                                        format: date
+                                  - $ref: "#/components/schemas/LateSalesFigures"
+                      totals:
+                        $ref: "#/components/schemas/LateSalesFigures"
+                      curve:
+                        $ref: "#/components/schemas/LateSalesCurve"
+                  as_of:
+                    type: integer
+                    description: The Unix time the projection is for
+                  window_days:
+                    type: integer
+                  horizon_days:
+                    type: integer
+                  history_days:
+                    type: integer
+                  history_window:
+                    type: object
+                    description: The click times (Unix, `to` excluded) the curves were measured on
+                    properties:
+                      from:
+                        type: integer
+                      to:
+                        type: integer
+                  fallback_curve:
+                    type: string
+                  range:
+                    type: object
+                    description: The quantiles `sales_low` and `sales_high` are
+                    properties:
+                      low:
+                        type: number
+                        example: 0.1
+                      high:
+                        type: number
+                        example: 0.9
+                  timezone:
+                    type: string
+                    description: The zone the days are in
+                  currency:
+                    type: string
+                  other_currencies:
+                    type: array
+                    items:
+                      type: string
+                  masked:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/review-plans/suggest:
     get:
       tags: [Review Plans]
@@ -18058,6 +18259,113 @@ components:
           description: Things to say to the assistant that start the skill
           items:
             type: string
+    LateSalesFigures:
+      type: object
+      description: >-
+        One row of GET /reports/late-sales: clicks, cost and income as the
+        reports count them, the sales seen, and the sales expected once the
+        clicks have had the horizon to convert. `income_expected` adds each
+        sale still to come at the source's income per sale in the window. A
+        cost per sale or ROI with nothing to divide by is null.
+      properties:
+        total_clicks:
+          type: integer
+        total_cost:
+          type: number
+        total_income:
+          type: number
+        sales_seen:
+          type: integer
+        estimate_known:
+          type: boolean
+          description: >-
+            false when a source in the row has no history rate (none, or one
+            on fewer than 3 sales or a tenth of the days' clicks) and clicks too
+            young to measure its own; the expected figures are then null, not 0
+        sales_to_come:
+          type: number
+          nullable: true
+        sales_expected:
+          type: number
+          nullable: true
+          description: sales_seen plus sales_to_come; at most total_clicks
+        sales_low:
+          type: integer
+          nullable: true
+          description: sales_seen plus the range's low quantile of the sales to come
+        sales_high:
+          type: integer
+          nullable: true
+          description: At most total_clicks
+        share_arrived:
+          type: number
+          nullable: true
+          description: sales_seen over sales_expected (1 when none are expected)
+        income_expected:
+          type: number
+          nullable: true
+        cpa_seen:
+          type: number
+          nullable: true
+        cpa_expected:
+          type: number
+          nullable: true
+          description: Null under one sale expected
+        roi_seen:
+          type: number
+          nullable: true
+          description: Percent
+        roi_expected:
+          type: number
+          nullable: true
+    LateSalesCurve:
+      type: object
+      description: How a click's sales arrive over the days after it, as GET /reports/late-sales measured it
+      properties:
+        basis:
+          type: string
+          enum: [measured, blended, account, preset]
+          description: >-
+            `measured`: its own sales (at least 80% of the weight);
+            `blended`: its own sales leaning on the broader curve; `account`:
+            no sales of its own, the account's curve; `preset`: no sale
+            measured anywhere, the fallback curve
+        own_weight:
+          type: number
+          description: The weight of its own sales, sales / (sales + 20); null when masked, since it gives the sales back
+        sales_measured:
+          type: integer
+          description: Sales within the horizon the curve was measured on
+        sales_after_horizon:
+          type: integer
+          description: Measured sales that came later than the horizon, which no day expects
+        median_days:
+          type: number
+          description: Days after the click by which half the sales are in, to the tenth above
+        days_to_80:
+          type: number
+        days_to_90:
+          type: number
+        history_clicks:
+          type: integer
+          description: The clicks of the history window the curve was measured on
+        history_sales_per_click:
+          type: number
+          nullable: true
+          description: >-
+            Sales within the horizon per history click, leaning on the
+            account's by 20 sales' worth; the rate a source with no sale yet
+            in the days is projected at. Null when the history is no rate: no
+            click, fewer than 3 sales, or fewer than a tenth of the days' clicks
+        arrived_by:
+          type: array
+          items:
+            type: object
+            properties:
+              days:
+                type: integer
+              share:
+                type: number
     UpstreamFailure:
       allOf:
         - $ref: "#/components/schemas/Error"
