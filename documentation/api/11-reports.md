@@ -14,6 +14,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
 | `GET` | `/reports/pacing` | Where this month's spend lands at today's pace, and the average daily budget that lands it on a budget or a target cost per sale (see [Monthly spend pacing](#monthly-spend-pacing)) |
+| `GET` | `/reports/late-sales` | The recent days' sales still to come, by traffic source, and cost per sale and ROI as expected once they arrive (see [Sales still to come](#sales-still-to-come)) |
 | `GET` | `/reports/bot-clicks` | Every click scored for bot likelihood, with what the likely ones cost, the addresses and placements to exclude, and a review request for the ad platform (see [Bot clicks](#bot-clicks)) |
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
@@ -434,6 +435,121 @@ gives the budget, the target, the daily budget and the platform. It asks for
 Pacing is). Servers that serve it list `features.report_pacing` in
 `/capabilities` (1.9.81 and later). In the CLI: `p202 report pacing`; in the
 Claude connector: `report_pacing`; in the app: Overview › Pacing.
+
+## Sales still to come
+
+`GET /reports/late-sales` answers how many sales the recent days will end up
+with. A click today may buy next week, so the last few days' cost per sale
+reads too high and their ROI too low until their sales are in; a traffic
+source that sells slowly looks worse than it is. For each of the last `days`
+days, today included, in the account's days, the answer gives the sales seen
+so far, the sales still to come with a range, and cost per sale and ROI both
+as seen and as expected.
+
+```json
+{
+  "data": {
+    "days": [
+      {"date": "2026-12-01", "total_clicks": 1200, "total_cost": 300, "total_income": 420,
+       "sales_seen": 14, "sales_to_come": 6.8, "sales_expected": 20.8, "sales_low": 17, "sales_high": 25,
+       "share_arrived": 0.6731, "income_expected": 624, "cpa_seen": 21.43, "cpa_expected": 14.42,
+       "roi_seen": 40, "roi_expected": 108, "...": "..."}
+    ],
+    "sources": [
+      {"ppc_network_id": 3, "ppc_network_name": "Facebook",
+       "curve": {"basis": "measured", "own_weight": 0.952, "sales_measured": 400, "sales_after_horizon": 6,
+                 "median_days": 1.3, "days_to_80": 5.1, "days_to_90": 9, "history_clicks": 21000,
+                 "history_sales_per_click": 0.0191, "arrived_by": [{"days": 1, "share": 0.44}, "..."]},
+       "totals": {"...": "..."}, "days": ["..."]}
+    ],
+    "totals": {"...": "..."},
+    "curve": {"basis": "measured", "...": "..."}
+  },
+  "as_of": 1796212800, "window_days": 14, "horizon_days": 30, "history_days": 90,
+  "history_window": {"from": 1785844800, "to": 1793620800},
+  "fallback_curve": "days", "range": {"low": 0.1, "high": 0.9},
+  "timezone": "America/New_York", "currency": "USD", "other_currencies": []
+}
+```
+
+| Parameter | Type | Default | Description |
+| --------- | ---- | ------- | ----------- |
+| `days` | integer | `14` | The recent days, today included (1 to 60) |
+| `horizon` | integer | `30` | The days a click has to convert for its sales to count as final (3 to 120) |
+| `history` | integer | `90` | The days of older clicks the delay curves are measured on (7 to 365), ending `horizon` days ago |
+| `fallback_curve` | string | `days` | The delay assumed where too few sales were measured: `fast` (mostly the same day), `days` (within a few days), `trial` (trial to paid, about two weeks), `long` (a long sales cycle, about four weeks) |
+
+It takes the filters of [Common Query Parameters](#common-query-parameters)
+but not the window (`period`, `time_from`, `time_to` are a `422`): the days
+end now. A day's clicks, cost, income and sales seen are the day's figures in
+`GET /reports/timeseries?interval=day&group_by=ppc_network`, spend-ledger cost
+included.
+
+How it is worked out:
+
+- **The delay curve.** For each traffic source, the time from a click to its
+  first counted sale (the ledger's counted rows, as every report counts
+  them), over the clicks of the `history` days before the last `horizon`
+  days, whose sales have all had time to arrive. Hourly for the first two
+  days, daily after.
+- **Few sales.** A source's own curve carries `sales / (sales + 20)` of the
+  weight and the account's curve the rest, so a source with 20 measured
+  sales is half its own. The account's curve leans on `fallback_curve` the
+  same way, and is that curve alone when no sale was measured. `basis` says
+  which: `measured` (its own, at least 80%), `blended`, `account` (no sales
+  of its own) or `preset` (none measured anywhere). Clicks with no traffic
+  source of the account's are a source of their own (`ppc_network_id`
+  null).
+- **A day's share in.** The curve at the age of each hour's clicks,
+  weighted by the clicks, so a day whose clicks came late has less in.
+- **Sales still to come.** The rate of sales per click is pooled over a
+  source's days, so a young day leans on it rather than on its own few
+  sales (each day's rate is gamma with 3 sales' worth of the pooled rate);
+  its unseen sales are then negative binomial, and `sales_low` and
+  `sales_high` are its 10th and 90th percentiles. The days and the totals
+  add the sources' means and variances; a total's range also covers not
+  knowing the pooled rate itself.
+- **The history rate.** The pooled rate leans on the source's sales per
+  click over the history window (the curve's `history_sales_per_click`,
+  itself leaning on the account's by 20 sales' worth) by 3 sales' worth. One
+  sale on clicks too young for any to be in is then not read as a rate of
+  thousands, and a source with no sale yet in the days is projected at about
+  that rate, so a slow source's first days do not read as final. A history
+  is a rate only on at least 3 sales within the horizon and at least a tenth
+  as many clicks as the recent days hold (the account's for its rate, the
+  source's for its own), so the 3 sales' worth it is given is never more
+  than it was measured on: a test click and its test sale are not a rate of
+  one in two. A thinner history has no rate (`history_sales_per_click`
+  null).
+- **At most one sale a click.** No row expects more sales than it has
+  clicks, its range included.
+- **Not known yet.** With no history rate (a new account, one whose older
+  clicks are all outside the window, or a history too thin to be a rate), a
+  source's own rate is used only once a tenth of its clicks' sales can be in. Before that its estimate is not known:
+  each row it adds to has `estimate_known: false`, its sales so far, and null
+  for `sales_to_come`, `sales_expected`, `sales_low`, `sales_high`,
+  `share_arrived`, `income_expected`, `cpa_expected` and `roi_expected`. It is
+  never a 0 that reads as final. Once enough is in, a run with no sale reads
+  its rate as half a sale over the clicks that are in, not as 0, so some
+  sales are still expected.
+- **Cost per sale.** `cpa_expected` is null under one sale expected, where it
+  would be more than the whole spend.
+- **After the horizon.** A sale later than `horizon` days is not expected by
+  any day. The measured ones are counted in the curve's
+  `sales_after_horizon`; if that is large, ask with a longer `horizon`.
+- **Income.** `income_expected` adds each sale still to come at the source's
+  income per sale over the days, or over the history window when the days
+  have no sale.
+
+The method is a gamma-Poisson projection with the account's own clicks as
+the exposure and a curve measured per source. Prosper202 computes it
+itself and sends nothing anywhere. For a role without
+`access_to_campaign_data` the counts and money are null and the ratios
+(cost per sale, ROI, share arrived) stay, with `masked: true`, as in the
+other reports.
+Servers that serve it list `features.report_late_sales` in `/capabilities`
+(1.9.81 and later). In the CLI: `p202 report late-sales`; in the Claude
+connector: `report_late_sales`; in the app: Overview › Late Sales.
 
 ## Media buyer skills
 

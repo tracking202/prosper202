@@ -136,6 +136,7 @@ get "Analyze: variables download" "tracking202/analyze/variables_download.php"
 get "Visitors page (filter menus)" "tracking202/visitors/" "A Account"
 get "Group Overview page (filter menus)" "tracking202/overview/group-overview.php" "A Account"
 get "Pacing page (sources, the month so far)" "tracking202/overview/pacing.php?budget=5000" "Pacing"
+get "Late Sales page (sources, by day and by source)" "tracking202/overview/late-sales.php?days=60" "Late sales"
 
 say "Setup and Get Links (A's links, category, account and pages name B's records)"
 get "Get Links: the links list" "tracking202/setup/get_trackers.php" "970039"
