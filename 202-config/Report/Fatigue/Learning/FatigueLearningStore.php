@@ -60,35 +60,120 @@ final class FatigueLearningStore
     }
 
     /**
-     * Every other account's observation (FatigueLearner::observe()) from its
-     * latest learning of this version, for the install's pool
-     * (FatigueInstallPool): the newest POOL_MAX, by account. This reads
-     * across accounts on purpose, and takes only the observation, which
-     * holds estimates and graded forecasts as numbers: no ad name, count or
-     * figure of another account's reaches this one's answer except through
-     * the pooled prior and range.
+     * Every other active, undeleted account's observation
+     * (FatigueLearner::observe()) from its latest learning of this version,
+     * for the install's pool (FatigueInstallPool): the newest POOL_MAX, by
+     * account. This reads across accounts on purpose, and takes only the
+     * observation, which holds estimates and graded forecasts as numbers: no
+     * ad name, count or figure of another account's reaches this one's
+     * answer except through the pooled prior and range.
+     *
+     * Another account's malformed row is left out of the pool and logged
+     * (its account and the field, no values), since this account cannot
+     * repair it; the account's own row is read strictly by find().
      *
      * @return array<int, array{raw: ?array<string, mixed>, forecasts: list<array{0: float, 1: float, 2: float}>}>
      */
     public function observations(string $source, int $exceptUserId): array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT user_id, result FROM ' . TableRegistry::FATIGUE_LEARNING
-            . ' WHERE source = ? AND learner_version = ? AND user_id <> ? ORDER BY learned_at DESC, user_id LIMIT ?'
+            // Table names written out so AccountScopedJoinTest reads the tie.
+            'SELECT f.user_id, f.result FROM 202_fatigue_learning f'
+            . ' JOIN 202_users u ON u.user_id = f.user_id AND u.user_active = 1 AND u.user_deleted = 0'
+            . ' WHERE f.source = ? AND f.learner_version = ? AND f.user_id <> ?'
+            . ' ORDER BY f.learned_at DESC, f.user_id LIMIT ?'
         );
         $this->conn->bind($stmt, 'siii', [$source, FatigueLearner::VERSION, $exceptUserId, self::POOL_MAX]);
         $out = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $userId = (int) $row['user_id'];
-            $learned = self::decode((string) $row['result'], $userId);
-            $seen = $learned['observation'] ?? null;
-            if (!is_array($seen) || !array_key_exists('raw', $seen) || !is_array($seen['forecasts'] ?? null)) {
-                throw new \UnexpectedValueException("The fatigue learning stored for account $userId holds no observation");
+            [$seen, $fault] = self::foreignObservation((string) $row['result']);
+            if ($seen === null) {
+                error_log('p202 fatigue learning: account ' . $userId . '\'s stored learning is left out of the'
+                    . ' install\'s pool: its ' . $fault . ' is malformed');
+                continue;
             }
             $out[$userId] = $seen;
         }
 
         return $out;
+    }
+
+    /**
+     * Another account's stored answer read for its observation alone, or the
+     * first field that cannot be read as FatigueInstallPool reads it.
+     *
+     * @return array{0: ?array{raw: ?array<string, mixed>, forecasts: list<array{0: float, 1: float, 2: float}>}, 1: ?string}
+     */
+    public static function foreignObservation(string $json): array
+    {
+        try {
+            $learned = self::decode($json, 0);
+        } catch (\UnexpectedValueException) {
+            return [null, 'result'];
+        }
+        $seen = $learned['observation'] ?? null;
+        if (!is_array($seen)) {
+            return [null, 'observation'];
+        }
+        $raw = array_key_exists('raw', $seen) ? $seen['raw'] : false;
+        if ($raw !== null) {
+            if (!is_array($raw)) {
+                return [null, 'observation.raw'];
+            }
+            if (!is_int($raw['samples'] ?? null) || $raw['samples'] < 0) {
+                return [null, 'observation.raw.samples'];
+            }
+            foreach (['lphi', 'tau2'] as $k) {
+                if (!self::finitePair($raw[$k] ?? null)) {
+                    return [null, 'observation.raw.' . $k];
+                }
+            }
+            if (!self::isNumber($raw['phi_weight'] ?? null) || !is_finite((float) $raw['phi_weight'])) {
+                return [null, 'observation.raw.phi_weight'];
+            }
+            $weekday = array_key_exists('weekday', $raw) ? $raw['weekday'] : false;
+            if ($weekday !== null && !(is_array($weekday) && array_is_list($weekday) && count($weekday) === 2
+                && self::finiteList($weekday[0], 7) && self::finiteList($weekday[1], 7))) {
+                return [null, 'observation.raw.weekday'];
+            }
+        }
+        $forecasts = $seen['forecasts'] ?? null;
+        if (!is_array($forecasts) || !array_is_list($forecasts)) {
+            return [null, 'observation.forecasts'];
+        }
+        foreach ($forecasts as $f) {
+            if (!is_array($f) || !array_is_list($f) || count($f) !== 3 || !self::isNumber($f[0])
+                || !self::isNumber($f[1]) || !self::isNumber($f[2])) {
+                return [null, 'observation.forecasts'];
+            }
+        }
+
+        return [['raw' => $raw, 'forecasts' => $forecasts], null];
+    }
+
+    private static function isNumber(mixed $v): bool
+    {
+        return is_int($v) || is_float($v);
+    }
+
+    private static function finitePair(mixed $v): bool
+    {
+        return self::finiteList($v, 2);
+    }
+
+    private static function finiteList(mixed $v, int $n): bool
+    {
+        if (!is_array($v) || !array_is_list($v) || count($v) !== $n) {
+            return false;
+        }
+        foreach ($v as $x) {
+            if (!self::isNumber($x) || !is_finite((float) $x)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @param array<string, mixed> $learned FatigueLearner::conclude()'s answer */

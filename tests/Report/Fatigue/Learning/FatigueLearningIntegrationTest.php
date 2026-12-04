@@ -31,6 +31,11 @@ final class FatigueLearningIntegrationTest extends TestCase
 {
     private const int USER = 6501;
     private const int OTHER = 6502;
+
+    /** Accounts with only a stored learning: one malformed, one deleted, one switched off. */
+    private const int BROKEN = 6503;
+    private const int DELETED = 6504;
+    private const int INACTIVE = 6505;
     private const string ZONE = 'America/New_York';
     private const int HISTORY = 120;
 
@@ -132,14 +137,57 @@ final class FatigueLearningIntegrationTest extends TestCase
         self::assertSame(2, $mine['prior']['accounts']);
         self::assertStringNotContainsString('their_ad', (string) json_encode(self::normal($mine)));
         self::assertSame([self::USER], array_keys($store->observations(FatigueLearningStore::LEDGER, self::OTHER)));
+    }
 
-        // A stored learning of this version without an observation is a broken row, not an account with none.
-        self::q("UPDATE 202_fatigue_learning SET result = '{\"version\": " . FatigueLearner::VERSION . "}' WHERE user_id = " . self::OTHER);
+    public function testAnotherAccountsMalformedRowIsLeftOutAndLoggedAndADeletedOrSwitchedOffAccountIsNotPooled(): void
+    {
+        $store = self::store();
+        $good = [
+            'raw' => ['samples' => 60, 'lphi' => [log(4.0), 0.002], 'tau2' => [0.0009, 1e-7], 'weekday' => null, 'phi_weight' => 12.0],
+            'forecasts' => [[3.0, 9.0, 5.0]],
+        ];
+        foreach ([self::BROKEN, self::DELETED, self::INACTIVE] as $u) {
+            self::q("INSERT INTO 202_users SET user_id = $u, user_name = 'lrn$u', user_email = 'lrn$u@example.com',"
+                . " user_dash_email = '', user_pass = 'x', user_timezone = '" . self::ZONE . "',"
+                . " user_time_register = 0, install_hash = '', user_hash = '',"
+                . ' user_active = ' . ($u === self::INACTIVE ? 0 : 1) . ', user_deleted = ' . ($u === self::DELETED ? 1 : 0));
+        }
+        foreach ([self::OTHER, self::BROKEN, self::DELETED, self::INACTIVE] as $u) {
+            $store->save($u, FatigueLearningStore::LEDGER, ['version' => FatigueLearner::VERSION, 'basis' => 'default',
+                'observation' => $good], 10, 20, time());
+        }
+        // A stored learning of this version whose forecasts are not numbers.
+        self::q("UPDATE 202_fatigue_learning SET result = JSON_SET(result, '$.observation.forecasts[0][2]', 'soon')"
+            . ' WHERE user_id = ' . self::BROKEN);
+
+        $log = tempnam(sys_get_temp_dir(), 'fatigue-pool-log-');
+        $previous = ini_set('error_log', $log);
         try {
-            $store->observations(FatigueLearningStore::LEDGER, self::USER);
-            self::fail('a row without an observation was pooled as none');
+            $pool = $store->observations(FatigueLearningStore::LEDGER, self::USER);
+            $logged = (string) file_get_contents($log);
+            // The account's own learning pools the good row, and logs the malformed one once more.
+            self::assertTrue((new FatigueController(self::$db, self::USER))->learnInto($store, time()));
+            $loggedByLearning = substr((string) file_get_contents($log), strlen($logged));
+        } finally {
+            ini_set('error_log', (string) $previous);
+            unlink($log);
+        }
+        self::assertSame([self::OTHER], array_keys($pool), 'the good row alone: not the malformed, deleted or switched-off');
+        self::assertSame(self::normal($good), self::normal($pool[self::OTHER]));
+        self::assertSame(1, substr_count($logged, 'p202 fatigue learning:'), $logged);
+        self::assertStringContainsString('account ' . self::BROKEN . '\'s stored learning is left out', $logged);
+        self::assertStringContainsString('its observation.forecasts is malformed', $logged);
+        self::assertStringNotContainsString('soon', $logged, 'the field, never its value');
+
+        self::assertSame(1, substr_count($loggedByLearning, 'account ' . self::BROKEN . '\'s stored learning is left out'));
+        self::assertSame(2, $store->find(self::USER, FatigueLearningStore::LEDGER)['learned']['prior']['accounts']);
+        // The account's own malformed row is still refused: that one its owner can have learned again.
+        self::q("UPDATE 202_fatigue_learning SET result = '{not json' WHERE user_id = " . self::USER);
+        try {
+            $store->find(self::USER, FatigueLearningStore::LEDGER);
+            self::fail('the account\'s own broken row was read as no learning');
         } catch (\UnexpectedValueException $e) {
-            self::assertStringContainsString('account ' . self::OTHER . ' holds no observation', $e->getMessage());
+            self::assertStringContainsString('not JSON', $e->getMessage());
         }
     }
 
@@ -284,7 +332,7 @@ final class FatigueLearningIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach ([self::USER, self::OTHER] as $u) {
+        foreach ([self::USER, self::OTHER, self::BROKEN, self::DELETED, self::INACTIVE] as $u) {
             self::q("DELETE FROM 202_fatigue_learning WHERE user_id = $u");
             self::q("DELETE FROM 202_spend_ledger WHERE user_id = $u");
             self::q("DELETE FROM 202_users_pref WHERE user_id = $u");

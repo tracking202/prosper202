@@ -483,7 +483,9 @@ three in five ad-days are unclear, against two in five before.
   `learning.bar` says which, with the bound.
 - **The prior.** The account's dispersion, the spread of its ads' trends
   and its weekday cycle are estimated from the replay and pooled with the
-  latest learning of every other account on the install (up to 200):
+  latest learning of every other active, undeleted account on the
+  install (up to 200; another account's stored learning that cannot be
+  read is left out and logged with its account and field):
   each is drawn toward the install's value by its own error beside the
   spread between accounts (credibility weighting, the spread estimated
   by DerSimonian and Laird), or, with no other account, toward the
@@ -529,12 +531,13 @@ differences paired account by account.
 | 180 days | +0.0 [+0.0, +0.0] | +0.1 [+0.0, +0.2] of 1723 | +0.0 [+0.0, +0.0] |
 
 Learning was to stay on only if it was no worse than the model's own on
-all three at 120 and 180 days and not worse at 30 and 60; it is no worse
-because it almost never changes a flag. No account's bar moved; the
-pooled prior passed its test for one account in 320, at 180 days (on its
-replay, four fewer false alarms and one fewer catch; read after, one flag
-fewer). What learning
-changes is the range beside a crossing date:
+all three at 120 and 180 days and not worse at 30 and 60. It passed, and
+stays on, but plainly because it changes almost nothing the three read: on
+the sealed holdout, learning changed no flag at 30, 60 or 120 days, and at
+180 days one flag of one account in 320. No account's bar moved; the
+pooled prior passed its test for that one account alone (on its replay,
+four fewer false alarms and one fewer catch). Its one visible effect is
+the install-pooled range beside a crossing date:
 
 | History learned from | Accounts shown an install range | Its check on the install's past forecasts | Crossings inside the range shown, at read | The model's own 80% range, at read |
 |---|---|---|---|---|
@@ -542,10 +545,12 @@ changes is the range beside a crossing date:
 | 120 days | 256 | 1656 of 2026 (81.7%) | 299 of 378 (79.1%) | 40.4% of 151 |
 | 180 days | 271 | 2805 of 3423 (81.9%) | 328 of 421 (77.9%) | 40.0% of 80 |
 
-By kind, at 180 days the range shown held from 67% (mostly steady ads,
-14 of 21) to 93% (few ads, 14 of 15) of crossings. Nearly every install
-range is open at its later end (33 of the 34 installs whose range held at
-180 days): it says how early an ad may cross, not how late. No account's
+By kind, at 180 days the range shown held from 67% of crossings (mostly
+steady ads, 14 of 21) to 93% (few ads, 14 of 15): baseline 75%, fast wear
+74%, slow wear 68%, wear by exposure 85%, weekday cycle 82%, holidays 79%,
+account-wide slides 72%, noisy days 89%. The range is usually open at its
+later end (33 of the 34 installs whose range held at 180 days): it says
+how early an ad may cross, not how late. No account's
 own range was shown: none had 30 forecasts checked within 5 points of
 80%. Accounts alone on their install read exactly as the model's own.
 Learning an account takes about 7 seconds (at most 31) on 180 days, six
