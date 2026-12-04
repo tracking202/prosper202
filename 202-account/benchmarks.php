@@ -108,7 +108,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $result = (new BenchmarkDeletes($conn, $db, $registry, $client))->request($userId, $tool, time());
         } catch (\Throwable $failed) {
             error_log('Shared benchmarks: the delete of ' . $tool . ' for account ' . $userId . ' failed: ' . $failed->getMessage());
-            p202_account_flash('bad', 'The delete of ' . $what . ' could not be recorded just now, so nothing changed. Try again.');
+            p202_account_flash('bad', 'The delete of ' . $what . ' could not be finished just now. If it shows as pending below, it is tried again every hour; if not, nothing was recorded, so try again.');
             p202_account_redirect($self . '#delete');
         }
         if ($result['state'] === 'deleted') {
