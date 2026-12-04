@@ -384,6 +384,19 @@ final class BenchmarkStore
         return $this->conn->fetchAll($stmt);
     }
 
+    /** @return list<array<string, mixed>> the account's queued contributions that wait on the install or its key */
+    public function waitingContributions(int $userId): array
+    {
+        $errors = array_keys(InstallRefusal::WAITING);
+        $stmt = $this->conn->prepareRead(
+            'SELECT * FROM 202_benchmark_sends WHERE user_id = ? AND status = ? AND kind = ? AND error IN ('
+                . implode(', ', array_fill(0, count($errors), '?')) . ') ORDER BY send_id'
+        );
+        $this->conn->bind($stmt, 'iss' . str_repeat('s', count($errors)), [$userId, self::QUEUED, self::KIND_CONTRIBUTE, ...$errors]);
+
+        return $this->conn->fetchAll($stmt);
+    }
+
     /** @return list<array<string, mixed>> the account's queued deletes */
     public function queuedDeletes(int $userId): array
     {

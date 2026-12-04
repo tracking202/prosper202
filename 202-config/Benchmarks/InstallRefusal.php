@@ -28,6 +28,13 @@ final class InstallRefusal
     public const NEEDS_INSTALL_KEY = 'The service refused every licence key held by an active account of this install.'
         . ' It is tried again on every run, and goes once an active account holds the licence key this install was registered with.';
 
+    /**
+     * A contribution goes only under its own account's key: under another it
+     * would count toward that customer's vote and privacy budget.
+     */
+    public const NEEDS_OWN_KEY = 'The service did not accept this account\'s licence key for this install, so its contribution is not sent.'
+        . ' It is waiting for this account\'s licence key to be accepted, and goes on the first run after that.';
+
     public const BLOCKED = 'The benchmarks service has blocked this install, so nothing can be sent or deleted for now.'
         . ' Nothing is lost: it is tried again on every run, and goes once the block is lifted.';
 
@@ -37,6 +44,7 @@ final class InstallRefusal
     /** The errors a row waits on the install with, each with what an admin can do. */
     public const WAITING = [
         self::NEEDS_INSTALL_KEY => 'Put the licence key this install was registered with on an active account (Account › Personal Settings).',
+        self::NEEDS_OWN_KEY => 'Put the licence key this install was registered with on the account (Account › Personal Settings).',
         self::BLOCKED => 'Contact Prosper202 support and ask them to lift the block on this install.',
         self::HASH_INVALID => 'Contact Prosper202 support about this install\'s install hash.',
     ];

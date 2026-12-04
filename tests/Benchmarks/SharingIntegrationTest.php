@@ -585,45 +585,47 @@ final class SharingIntegrationTest extends TestCase
         $this->assertSame([], $this->store()->waitingOnTheInstall());
     }
 
-    public function testASendRefusedAsBoundElsewhereWaitsAndIsNeverSentOrRefused(): void
+    public function testASendRefusedForItsOwnKeyIsNeverPostedUnderAnotherKey(): void
     {
         [$live, $contributor] = $this->sharedThenKeyMoved();
-        $this->refusing(['BENCHMARKS_STANDIN_UNBOUND_KEYS' => 'key-elsewhere,key-admin']);
+        $this->refusing(['BENCHMARKS_STANDIN_UNBOUND_KEYS' => 'key-elsewhere']);
 
         $this->assertSame(['sent' => 0, 'queued' => 1, 'refused' => 0], array_intersect_key($this->sender($live)->run(time(), time() + 60), ['sent' => 1, 'queued' => 1, 'refused' => 1]));
-        $this->assertSame(['key-elsewhere', 'key-admin'], array_slice($this->keysTo('contribute'), 2));
+        $this->assertSame(['key-elsewhere'], array_slice($this->keysTo('contribute'), 2), 'One call, under the account\'s own key; key-admin is accepted and never used.');
         $latest = $this->latest(self::OWNER);
         $this->assertSame(BenchmarkStore::QUEUED, $latest['status'], 'Neither sent nor refused for good.');
-        $this->assertSame(InstallRefusal::NEEDS_INSTALL_KEY, $latest['error']);
-        $this->assertSame(['contribute'], $this->waitingKinds(InstallRefusal::NEEDS_INSTALL_KEY));
+        $this->assertSame(InstallRefusal::NEEDS_OWN_KEY, $latest['error']);
+        $this->assertSame(['contribute'], $this->waitingKinds(InstallRefusal::NEEDS_OWN_KEY));
+        $this->assertCount(1, $this->store()->waitingContributions(self::OWNER));
+        $this->sender($live)->run(time(), time() + 60);
+        $this->assertSame(['key-elsewhere', 'key-elsewhere'], array_slice($this->keysTo('contribute'), 2), 'One call per attempt.');
 
-        $this->refusing(['BENCHMARKS_STANDIN_UNBOUND_KEYS' => 'key-elsewhere']);
-        $this->assertSame(1, $this->sender($live)->run(time(), time() + 60)['sent'], 'The same contribution goes with the install\'s next key.');
-        $this->assertSame(['key-elsewhere', 'key-admin', 'key-elsewhere', 'key-admin'], array_slice($this->keysTo('contribute'), 2));
+        // A delete for the same account still moves on to the install's next key.
+        $result = $this->deletes($live)->request(self::OWNER, PaybackLifetime::TOOL, time());
+        $this->assertSame('deleted', $result['state'], $result['error']);
+        $this->assertSame(['key-elsewhere', 'key-admin'], $this->keysTo('delete'));
+        $this->assertSame(0, $this->heldOf($contributor, PaybackLifetime::TOOL));
+
+        // Once the account's own key is accepted, the same contribution goes under it.
+        $this->refusing([]);
+        $this->assertSame(1, $this->sender($live)->run(time(), time() + 60)['sent']);
+        $this->assertSame(['key-elsewhere', 'key-elsewhere', 'key-elsewhere'], array_slice($this->keysTo('contribute'), 2));
         $this->assertSame('replaced', $this->latest(self::OWNER)['status']);
-        $this->assertSame(1, $this->heldOf($contributor, FatigueWear::TOOL));
         $this->assertSame([], $this->store()->waitingOnTheInstall());
     }
 
-    public function testAKeyTheServiceDoesNotKnowIsFollowedByTheInstallsNextKey(): void
+    public function testAKeyTheServiceDoesNotKnowIsFollowedByTheInstallsNextKeyForADeleteOnly(): void
     {
         [$live, $contributor] = $this->sharedThenKeyMoved();
         $this->refusing(['BENCHMARKS_STANDIN_INVALID_KEYS' => 'key-elsewhere']);
 
-        $this->assertSame(1, $this->sender($live)->run(time(), time() + 60)['sent']);
-        $this->assertSame(['key-elsewhere', 'key-admin'], array_slice($this->keysTo('contribute'), 2));
-        $this->assertSame('replaced', $this->latest(self::OWNER)['status']);
+        $this->assertSame(1, $this->sender($live)->run(time(), time() + 60)['queued']);
+        $this->assertSame(['key-elsewhere'], array_slice($this->keysTo('contribute'), 2));
+        $this->assertSame(InstallRefusal::NEEDS_OWN_KEY, $this->latest(self::OWNER)['error']);
         $result = $this->deletes($live)->request(self::OWNER, BenchmarkStore::EVERY_TOOL, time());
         $this->assertSame('deleted', $result['state'], $result['error']);
         $this->assertSame(['key-elsewhere', 'key-admin'], $this->keysTo('delete'));
         $this->assertSame(0, $this->heldOf($contributor));
-
-        // Every key unknown: kept, and shown as needing the install's key.
-        $this->optIn(self::OWNER, [PaybackLifetime::TOOL => true]);
-        $this->refusing(['BENCHMARKS_STANDIN_INVALID_KEYS' => 'key-elsewhere,key-admin']);
-        $this->sender($live)->run(time(), time() + 60);
-        $this->assertSame(BenchmarkStore::QUEUED, $this->latest(self::OWNER, PaybackLifetime::TOOL)['status']);
-        $this->assertSame(['contribute'], $this->waitingKinds(InstallRefusal::NEEDS_INSTALL_KEY));
     }
 
     public function testADeleteEveryKeyIsRefusedForStaysQueuedAndIsShownToTheAdmin(): void
@@ -713,8 +715,9 @@ final class SharingIntegrationTest extends TestCase
         [$live, $contributor] = $this->sharedThenKeyMoved();
         $this->refusing(['BENCHMARKS_STANDIN_NO_CODES' => '1', 'BENCHMARKS_STANDIN_UNBOUND_KEYS' => 'key-elsewhere']);
 
-        $this->assertSame(1, $this->sender($live)->run(time(), time() + 60)['sent']);
-        $this->assertSame(['key-elsewhere', 'key-admin'], array_slice($this->keysTo('contribute'), 2));
+        $this->assertSame(1, $this->sender($live)->run(time(), time() + 60)['queued']);
+        $this->assertSame(['key-elsewhere'], array_slice($this->keysTo('contribute'), 2), 'A contribution never moves on.');
+        $this->assertSame(InstallRefusal::NEEDS_OWN_KEY, $this->latest(self::OWNER)['error']);
         $result = $this->deletes($live)->request(self::OWNER, BenchmarkStore::EVERY_TOOL, time());
         $this->assertSame('deleted', $result['state'], $result['error']);
         $this->assertSame(['key-elsewhere', 'key-admin'], $this->keysTo('delete'));

@@ -76,23 +76,29 @@ words):
 
 | code | status | what the install does |
 |---|---|---|
-| `install_bound_elsewhere` | 403 | sends it again with the install's next licence key |
-| `key_invalid` | 401 | sends it again with the install's next licence key |
+| `install_bound_elsewhere` | 403 | a delete or read: sends it again with the install's next licence key; a contribution: keeps it queued |
+| `key_invalid` | 401 | as `install_bound_elsewhere` |
 | `install_blocked` | 403 | keeps it queued and shows the admin |
 | `install_hash_invalid` | 401 | keeps it queued and shows the admin |
 | `auth_unavailable` | 503 | keeps it queued, like an unreachable service |
 
-The install's next keys are each other distinct licence key held by an
-active account of the install, by user id; the first answer that is not a
-key refusal decides. When every key is refused, the contribution or delete
+A contribution goes only under its own account's licence key: under another
+customer's key it would count toward that customer's vote and privacy
+budget. When that key is refused, the contribution stays queued, never sent
+and never refused, and the account and the admin are shown that it waits for
+the account's licence key to be accepted. A delete or a read moves on to the
+install's next keys, each other distinct licence key held by an active
+account of the install, by user id; the first answer that is not a key
+refusal decides. A delete under any accepted key is safe, since the service
+deletes by install and contributor id. When every key is refused, the delete
 stays queued as needing the licence key the install was registered with.
 Every row waiting on the install is listed for an admin at the top of the
 sharing page, with what to do: put that licence key on an active account, or
 contact Prosper202 support about a blocked install or its install hash. Such
 rows are tried again on every run (deletes hourly, contributions daily) and
 are never marked sent or refused. A service from before the codes refused a
-key with a 403 that names neither a code nor a field; a contribution or
-delete still moves on to the next key on that. A read moves on only on a
+key with a 403 that names neither a code nor a field; that is still read as
+a key refusal by a contribution or delete. A read moves on only on a
 code, because /read answers such a 403 of its own (contribute to read), and
 a refusal of the key or the install is never kept as a read's answer. Any
 other refusal (one that names a field, or a code about the request's body)

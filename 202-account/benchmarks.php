@@ -151,6 +151,7 @@ foreach ($pendingDeletes as $row) {
         $pendingWaiting = $row['error'];
     }
 }
+$ownWaiting = array_values(array_unique(array_map(static fn (array $row): string => (string) $row['error'], $store->waitingContributions($userId))));
 $waitingOnInstall = [];
 foreach ($isAdmin ? $store->waitingOnTheInstall() : [] as $row) {
     $waitingOnInstall[(string) $row['error']][] = $row;
@@ -232,6 +233,16 @@ template_top('Shared benchmarks');  ?>
 </div>
 
 <?php echo p202_account_render_flashes(); ?>
+
+<?php if ($ownWaiting !== []) { ?>
+<section class="p202-panel mb-4" id="contributions-waiting">
+    <div class="p202-panel__body">
+        <?php foreach ($ownWaiting as $error) { ?>
+        <p><span class="p202-pill p202-pill--warn">Contribution waiting</span> <?php echo $e($error . ' ' . InstallRefusal::WAITING[$error]); ?></p>
+        <?php } ?>
+    </div>
+</section>
+<?php } ?>
 
 <?php if ($waitingOnInstall !== []) { ?>
 <section class="p202-panel mb-4" id="waiting-on-install">

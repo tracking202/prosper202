@@ -116,14 +116,13 @@ final class ContributionSender
 
             return 'queued';
         }
-        $answer = InstallRefusal::firstAccepted(BenchmarkIdentity::inTurn($this->db, $userId, $identity['install_hash']),
-            function (array $each) use ($payloadJson): ServiceAnswer {
-                try {
-                    return ($this->client)()->contribute(PayloadBuilder::body($each, $payloadJson));
-                } catch (\RuntimeException | \LengthException $e) {
-                    return ServiceAnswer::unreachable($e->getMessage());
-                }
-            });
+        // Only ever under the account's own key: under another customer's it
+        // would count toward that customer's vote and privacy budget.
+        try {
+            $answer = ($this->client)()->contribute(PayloadBuilder::body($identity, $payloadJson));
+        } catch (\RuntimeException | \LengthException $e) {
+            $answer = ServiceAnswer::unreachable($e->getMessage());
+        }
         if ($answer->ok()) {
             $status = is_string($answer->json['status'] ?? null) ? $answer->json['status'] : '';
             if (!in_array($status, BenchmarkStore::ACKNOWLEDGED, true)) {
@@ -138,7 +137,7 @@ final class ContributionSender
 
             return 'sent';
         }
-        $waiting = InstallRefusal::waitingError($answer);
+        $waiting = $answer->keyRefused() ? InstallRefusal::NEEDS_OWN_KEY : InstallRefusal::waitingError($answer);
         if ($waiting !== null) {
             // Not sent and not refused: the same bytes go on the next run.
             $store->recordAttempt($userId, $sendId, BenchmarkStore::QUEUED, null, null, $waiting, $now);

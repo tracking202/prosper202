@@ -33,7 +33,8 @@ final class BenchmarkIdentity
     }
 
     /**
-     * Every identity a request may be sent under, in the order they are
+     * Every identity a delete or a read may be sent under (a contribution
+     * goes only under its account's own), in the order they are
      * tried while the service refuses the key (InstallRefusal::firstAccepted()):
      * the account's own while it is active, then one for each other distinct
      * licence key held by an active account of $installHash, by user id. An
