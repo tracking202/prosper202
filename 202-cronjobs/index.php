@@ -288,6 +288,10 @@ function RunHourlyCronJob()
         // asked again until it confirms them.
         RetrySharedBenchmarkDeletes();
 
+        // Ad fatigue: each account's fatigue settings learned again from its
+        // ledger once a week (FatigueLearningStore::REFRESH_DAYS).
+        RunFatigueLearning();
+
         // LTV subscriptions that stopped renewing (trials and pauses too):
         // past_due once their period and grace are over, canceled 30 days
         // later, which MRR, churn and the customers' rollups read. Last,
@@ -431,6 +435,46 @@ function RetrySharedBenchmarkDeletes(): void
         }
     } catch (\Throwable $e) {
         error_log('Shared benchmark deletes failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The accounts whose fatigue learning is due (Prosper202\Report\Fatigue\
+ * Learning\FatigueLearningStore::due()), learned one at a time while two
+ * minutes have not passed; a learning is bounded by its replay's reads
+ * (FatigueLearner::MAX_AD_READS), so one may run past them. An account that
+ * fails is logged and the rest go on; it is due again next hour. An
+ * account another session is learning (the account's lock,
+ * FatigueLearningLock) is skipped.
+ */
+function RunFatigueLearning(): void
+{
+    try {
+        $db = getDatabaseConnection();
+        $conn = new \Prosper202\Database\Connection($db);
+        $store = new \Prosper202\Report\Fatigue\Learning\FatigueLearningStore($conn);
+        $start = time();
+        $learned = 0;
+        foreach ($store->due($start, 20) as $userId) {
+            if (time() - $start >= 120) {
+                break;
+            }
+            try {
+                // An account another session is learning (POST /reports/fatigue/learn) is left to it.
+                $run = (new \Api\V3\Controllers\FatigueController($db, $userId))->learnExclusive($conn, $store, time());
+                if ($run['ran'] === true && $run['result'] === true) {
+                    $learned++;
+                }
+            } catch (\Throwable $e) {
+                error_log("Fatigue learning failed for account $userId: " . $e->getMessage());
+            }
+        }
+        if ($learned > 0) {
+            echo 'Ad fatigue: ' . $learned . ' accounts learned<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Fatigue learning failed: ' . $e->getMessage());
     }
 }
 

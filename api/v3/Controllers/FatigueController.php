@@ -4,15 +4,22 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Database\Connection;
 use Prosper202\Report\Fatigue\FatigueModel;
+use Prosper202\Report\Fatigue\Learning\FatigueLearner;
+use Prosper202\Report\Fatigue\Learning\FatigueLearning;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningLock;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
+use Prosper202\Report\Fatigue\Learning\FatigueReplay;
 use Prosper202\Report\LocalTime;
 use Prosper202\Spend\LedgerCost;
 
@@ -174,19 +181,27 @@ final class FatigueController
             $read['meta'] += self::settledMeta($lag, $read['data']['last'], true);
         }
 
+        // What the account's own history taught the report: learned from
+        // the ledger's ads (clicks per impression), so applied to them alone.
+        $stored = $by === 'ad'
+            ? (new FatigueLearningStore(new Connection($this->db)))->find($this->userId, FatigueLearningStore::LEDGER)
+            : null;
+        $learned = $stored['learned'] ?? null;
+
         // The ledger's events are its clicks, all in on the day: only the
         // sales of the newest days are still to come.
         $settledDay = $read['meta']['settled_day'] ?? null;
-        $model = FatigueModel::analyze($read['data'], [
+        $model = FatigueLearning::annotate(FatigueModel::analyze($read['data'], FatigueLearning::options($learned) + [
             'target' => $target,
             'lead' => $lead,
             'events' => $by === 'ad' ? 'clicks' : 'sales',
             'settled' => $by === 'ad' ? null : $settledDay,
             'salesSettled' => $settledDay,
-        ]);
+        ]), $learned);
         unset($read['meta']['settled_day']);
 
         return self::present($model, $read['data'], $read['ids'], $by) + [
+            'learning' => FatigueLearningView::block($by === 'ad', $stored),
             'by' => $by,
             'by_is_default' => $byIsDefault,
             'measure' => $by === 'ad'
@@ -199,6 +214,78 @@ final class FatigueController
             'truncated' => $read['truncated'],
             'today_left_out' => $todayLeftOut,
         ] + $read['meta'];
+    }
+
+    /** Days of the ledger a learning reads: the days it replays and the window each read covers. */
+    public const int LEARNING_DAYS = FatigueLearner::HISTORY_DAYS + FatigueReplay::WINDOW;
+
+    /**
+     * POST /reports/fatigue/learn: learn the account's fatigue settings from
+     * its ledger now (the hourly cron does so weekly), and answer the
+     * `learning` block GET /reports/fatigue then shows. One learning per
+     * account runs at a time: while another holds the account's lock, 409
+     * names it.
+     *
+     * @param array<string, mixed> $payload nothing is taken
+     * @return array<string, mixed>
+     */
+    public function learn(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, [], 'the fatigue learning');
+        $conn = new Connection($this->db);
+        $store = new FatigueLearningStore($conn);
+        $run = $this->learnExclusive($conn, $store, time());
+        if ($run['ran'] === false) {
+            throw new ConflictException(
+                'A fatigue learning for this account is already running (lock ' . $run['lock']
+                . ($run['holder'] === null ? '' : ', held by database connection ' . $run['holder'])
+                . '); try again once it ends, in up to a few minutes.',
+                ['job' => 'fatigue_learning', 'lock' => $run['lock'], 'holder_connection_id' => $run['holder']]
+            );
+        }
+
+        return ['learning' => FatigueLearningView::block(true, $store->find($this->userId, FatigueLearningStore::LEDGER))];
+    }
+
+    /**
+     * learnInto() under the account's lock (FatigueLearningLock), so the API
+     * and the cron job never learn one account at once.
+     *
+     * @return array{ran: true, result: bool}|array{ran: false, lock: string, holder: ?int}
+     */
+    public function learnExclusive(Connection $conn, FatigueLearningStore $store, int $now): array
+    {
+        return FatigueLearningLock::run($conn, $this->userId, fn (): bool => $this->learnInto($store, $now));
+    }
+
+    /**
+     * Learn from the ledger's ads over the LEARNING_DAYS before today,
+     * pooled with the install's other accounts' latest observations
+     * (FatigueLearningStore::observations()), and store the answer; false
+     * when the ledger holds no ad with impressions then (nothing is stored).
+     */
+    public function learnInto(FatigueLearningStore $store, int $now): bool
+    {
+        $timezone = $this->accountTimezone();
+        $todayStart = self::todayStart($timezone);
+        $zone = new \DateTimeZone($timezone);
+        $from = (new \DateTimeImmutable('@' . $todayStart))->setTimezone($zone)
+            ->modify('-' . self::LEARNING_DAYS . ' days')->getTimestamp();
+        $params = ['time_from' => (string) $from, 'time_to' => (string) ($todayStart - 1)];
+        $currency = (new ReportsController($this->db, $this->userId))->accountCurrency();
+        $read = $this->ledgerAds($params, $timezone, $currency, $from, $todayStart - 1);
+        $data = $read['data'];
+        if ($data['ads'] === []) {
+            return false;
+        }
+        // The forecasts are graded against the target the report takes when none is given.
+        $target = FatigueModel::reads($data)['target'];
+        // Pooled with the install's other accounts' latest observations (FatigueInstallPool).
+        $seen = FatigueLearner::observe($data, $target);
+        $learned = FatigueLearner::conclude($seen, $store->observations(FatigueLearningStore::LEDGER, $this->userId), $this->userId);
+        $store->save($this->userId, FatigueLearningStore::LEDGER, $learned, $data['first'], $data['last'], $now);
+
+        return true;
     }
 
     /** Sales a lag is measured from at the least; fewer, and DEFAULT_LAG stands. */
@@ -810,6 +897,12 @@ final class FatigueController
                     'earliest_in_days' => $days($a['crossLo']),
                     'latest_in_days' => $days($a['crossHi']),
                     'date' => $date($a['crossDate']),
+                    // The range the account's own past forecasts call for (learning), beside the model's.
+                    'learned' => isset($a['warn']) ? [
+                        'in_days' => (int) $a['warn']['in'],
+                        'earliest_in_days' => (int) $a['warn']['lo'],
+                        'latest_in_days' => $days($a['warn']['hi']),
+                    ] : null,
                 ];
             }
             $why = $a['why'];
