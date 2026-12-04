@@ -1,0 +1,263 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Report\Fatigue\Learning;
+
+use Api\V3\Controllers\FatigueController;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Database\SchemaInstaller;
+use Prosper202\Report\Fatigue\Learning\FatigueLearner;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
+use Prosper202\Spend\SpendLedger;
+
+/**
+ * Learning on a real server (CLAUDE.md #9, #10): a simulated account's days,
+ * written to the spend ledger, are read back as the days the learner is
+ * handed, learned and stored for the account alone, and GET
+ * /reports/fatigue reads with what was learned.
+ *
+ * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
+ * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
+ * it installs the schema there and writes users 6501 and 6502's rows.
+ *
+ * @group integration
+ */
+final class FatigueLearningIntegrationTest extends TestCase
+{
+    private const int USER = 6501;
+    private const int OTHER = 6502;
+    private const string ZONE = 'America/New_York';
+    private const int HISTORY = 120;
+
+    private static ?\mysqli $db = null;
+
+    /** The simulated account's history as written, shifted to end yesterday. */
+    private static array $history = [];
+
+    public static function setUpBeforeClass(): void
+    {
+        $host = getenv('P202_TEST_DB_HOST');
+        if ($host === false || $host === '') {
+            return;
+        }
+        if (!function_exists('_mysqli_query')) {
+            eval('function _mysqli_query($dbOrSql, $sql = null) {'
+                . ' return $sql === null ? null : $dbOrSql->query($sql); }');
+        }
+        mysqli_report(MYSQLI_REPORT_STRICT);
+        try {
+            $db = @mysqli_connect(
+                $host,
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+        } catch (\Throwable) {
+            return;
+        }
+        if (!$db) {
+            return;
+        }
+        $db->query("SET SESSION sql_mode=''");
+        (new SchemaInstaller($db))->install();
+        $db->query("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,"
+            . "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
+        self::$db = $db;
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+        }
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        if (self::$db === null) {
+            self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
+        }
+        self::cleanUp();
+        self::seed();
+    }
+
+    public function testTheLedgersDaysAreLearnedAsTheLearnerWouldLearnThemAndStoredForTheAccount(): void
+    {
+        $store = self::store();
+        // Both accounts showed impressions this month and neither has learned.
+        self::assertSame([self::USER, self::OTHER], array_values(array_intersect($store->due(time(), 1000), [self::USER, self::OTHER])));
+        $controller = new FatigueController(self::$db, self::USER);
+        $now = time();
+        self::assertTrue($controller->learnInto($store, $now));
+
+        $stored = $store->find(self::USER, FatigueLearningStore::LEDGER);
+        self::assertNotNull($stored);
+        self::assertSame($now, $stored['learned_at']);
+        self::assertSame([self::$history['first'], self::$history['last']], [$stored['history_from'], $stored['history_to']]);
+        // The SQL hands the learner the days written: the same answer as learning them directly.
+        $direct = FatigueLearner::learn(self::$history, null);
+        self::assertSame(self::normal($direct), self::normal($stored['learned']));
+        self::assertNull($store->find(self::OTHER, FatigueLearningStore::LEDGER), 'the other account learned nothing');
+        self::assertNotContains(self::USER, $store->due($now, 1000), 'learned this week');
+        self::q('UPDATE 202_fatigue_learning SET learned_at = ' . ($now - 8 * 86400) . ' WHERE user_id = ' . self::USER);
+        self::assertContains(self::USER, $store->due($now, 1000), 'due again after a week');
+    }
+
+    public function testTheReportReadsWithWhatWasLearned(): void
+    {
+        $before = (new FatigueController(self::$db, self::USER))->fatigue([]);
+        self::assertSame('ad', $before['by']);
+        self::assertSame(['applies' => true, 'status' => 'not_learned'], array_slice($before['learning'], 0, 2));
+
+        $answer = (new FatigueController(self::$db, self::USER))->learn([]);
+        self::assertSame('learned', $answer['learning']['status']);
+        $after = (new FatigueController(self::$db, self::USER))->fatigue([]);
+        self::assertSame($answer['learning'], $after['learning']);
+        self::assertContains($after['learning']['basis'], ['default', 'account']);
+        self::assertSame(
+            array_column($before['data'], 'name'),
+            array_column($after['data'], 'name'),
+            'learning changes how ads are judged, not which are read'
+        );
+        foreach ($after['data'] as $row) {
+            if ($row['crosses_target'] !== null) {
+                self::assertArrayHasKey('learned', $row['crosses_target']);
+            }
+        }
+        // A click dimension is not what was learned.
+        $byUtm = (new FatigueController(self::$db, self::USER))->fatigue(['by' => 'utm_content']);
+        self::assertSame(['applies' => false, 'status' => 'not_applicable'], array_slice($byUtm['learning'], 0, 2));
+        // The other account has no learning of its own, and is shown none.
+        $other = (new FatigueController(self::$db, self::OTHER))->fatigue([]);
+        self::assertSame('not_learned', $other['learning']['status']);
+    }
+
+    public function testTheStoreKeepsInfinitiesAndRefusesAnotherVersionOrABrokenRow(): void
+    {
+        $store = self::store();
+        $learned = ['version' => FatigueLearner::VERSION, 'basis' => 'default',
+            'warnings' => ['calibrated' => ['lo' => -INF, 'hi' => INF, 'bias' => 0.25]]];
+        $store->save(self::OTHER, FatigueLearningStore::LEDGER, $learned, 10, 20, 1000);
+        $back = $store->find(self::OTHER, FatigueLearningStore::LEDGER);
+        self::assertSame(-INF, $back['learned']['warnings']['calibrated']['lo']);
+        self::assertSame(INF, $back['learned']['warnings']['calibrated']['hi']);
+        self::assertSame(0.25, $back['learned']['warnings']['calibrated']['bias']);
+
+        self::q('UPDATE 202_fatigue_learning SET learner_version = learner_version + 1 WHERE user_id = ' . self::OTHER);
+        self::assertNull($store->find(self::OTHER, FatigueLearningStore::LEDGER), 'another version is learned again');
+        self::q('UPDATE 202_fatigue_learning SET learner_version = ' . FatigueLearner::VERSION
+            . ", result = '{not json' WHERE user_id = " . self::OTHER);
+        try {
+            $store->find(self::OTHER, FatigueLearningStore::LEDGER);
+            self::fail('a broken row was read as no learning');
+        } catch (\UnexpectedValueException $e) {
+            self::assertStringContainsString('not JSON', $e->getMessage());
+        }
+        try {
+            $store->save(self::OTHER, FatigueLearningStore::LEDGER, ['version' => 2, 'basis' => 'default', 'x' => NAN], 1, 2, 3);
+            self::fail('a NAN was stored');
+        } catch (\UnexpectedValueException $e) {
+            self::assertStringContainsString('not a number', $e->getMessage());
+        }
+    }
+
+    private static function store(): FatigueLearningStore
+    {
+        return new FatigueLearningStore(new Connection(self::$db));
+    }
+
+    /** INF as a string, so answers compare. */
+    private static function normal(array $learned): array
+    {
+        array_walk_recursive($learned, static function (mixed &$v): void {
+            if (is_float($v) && !is_finite($v)) {
+                $v = $v > 0 ? 'INF' : '-INF';
+            }
+        });
+
+        return $learned;
+    }
+
+    private static function q(string $sql): void
+    {
+        if (self::$db->query($sql) === false) {
+            throw new \RuntimeException(self::$db->error . ' in ' . $sql);
+        }
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach ([self::USER, self::OTHER] as $u) {
+            self::q("DELETE FROM 202_fatigue_learning WHERE user_id = $u");
+            self::q("DELETE FROM 202_spend_ledger WHERE user_id = $u");
+            self::q("DELETE FROM 202_users_pref WHERE user_id = $u");
+            self::q("DELETE FROM 202_users WHERE user_id = $u");
+        }
+    }
+
+    /**
+     * Both accounts; the first with a simulated account's last HISTORY days
+     * in its ledger, each ad's day at local noon, ending yesterday; the
+     * second with one ad's day, so it is read but has nothing learned.
+     */
+    private static function seed(): void
+    {
+        foreach ([self::USER, self::OTHER] as $u) {
+            self::q("INSERT INTO 202_users SET user_id = $u, user_name = 'lrn$u', user_email = 'lrn$u@example.com',"
+                . " user_dash_email = '', user_pass = 'x', user_timezone = '" . self::ZONE . "',"
+                . " user_time_register = 0, install_hash = '', user_hash = '', user_active = 1, user_deleted = 0");
+            self::q("INSERT INTO 202_users_pref SET user_id = $u, user_account_currency = 'USD'");
+        }
+        $zone = new \DateTimeZone(self::ZONE);
+        $yesterday = (new \DateTimeImmutable('today', $zone))->modify('-1 day');
+        $lastDay = intdiv(\DateTimeImmutable::createFromFormat('!Y-m-d', $yesterday->format('Y-m-d'), new \DateTimeZone('UTC'))
+            ->getTimestamp(), 86400);
+        $account = FatigueSimulator::account('steady', 433243);
+        $sim = FatigueEvaluation::history($account, self::HISTORY);
+        $shift = $lastDay - $sim['last'];
+        $noonOf = static function (int $day) use ($zone): int {
+            $date = gmdate('Y-m-d', $day * 86400);
+            $noon = \DateTimeImmutable::createFromFormat('!Y-m-d H:i', "$date 12:00", $zone);
+
+            return $noon->getTimestamp();
+        };
+        $rows = [];
+        $ads = [];
+        foreach ($sim['ads'] as $ad) {
+            $days = [];
+            foreach ($ad['days'] as $r) {
+                $d = $r['d'] + $shift;
+                $rows[] = ['platform' => 'meta', 'account_ref' => 'act_1', 'campaign_ref' => 'cmp_1', 'ad_group_ref' => null,
+                    'ad_ref' => $ad['name'], 'hour_start' => $noonOf($d), 'impressions' => (int) $r['impr'],
+                    'clicks' => (int) $r['clicks'], 'spend' => number_format((float) $r['spend'], 2, '.', ''),
+                    'currency' => 'USD'];
+                $days[] = ['d' => $d, 'impr' => (int) $r['impr'], 'clicks' => (int) $r['clicks'],
+                    'spend' => round((float) $r['spend'], 2), 'conv' => 0, 'revenue' => 0.0];
+            }
+            if ($days !== []) {
+                $ads[] = ['name' => $ad['name'], 'days' => $days];
+            }
+        }
+        $ledger = new SpendLedger(new Connection(self::$db));
+        foreach (array_chunk($rows, 2000) as $chunk) {
+            [$parsed, $errors] = $ledger->parse(self::USER, $chunk);
+            self::assertSame([], $errors);
+            $ledger->write(self::USER, $parsed);
+        }
+        [$parsed, $errors] = $ledger->parse(self::OTHER, [['platform' => 'meta', 'account_ref' => 'act_2',
+            'campaign_ref' => 'cmp_2', 'ad_group_ref' => null, 'ad_ref' => 'their_ad', 'hour_start' => $noonOf($lastDay),
+            'impressions' => 1000, 'clicks' => 10, 'spend' => '5.00', 'currency' => 'USD']]);
+        self::assertSame([], $errors);
+        $ledger->write(self::OTHER, $parsed);
+        // The ledger reads its ads by impressions, most first, then by name.
+        $impr = static fn (array $a): int => array_sum(array_column($a['days'], 'impr'));
+        usort($ads, static fn (array $a, array $b): int => [$impr($b), $a['name']] <=> [$impr($a), $b['name']]);
+        self::$history = ['ads' => $ads, 'has_spend' => true, 'has_conv' => false,
+            'first' => $sim['first'] + $shift, 'last' => $lastDay];
+    }
+}

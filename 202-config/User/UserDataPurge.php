@@ -204,6 +204,8 @@ final class UserDataPurge
         'DELETE FROM 202_review_plan_runs WHERE user_id = ?',
         'DELETE FROM 202_review_plan_checks WHERE user_id = ?',
         'DELETE FROM 202_review_plans WHERE user_id = ?',
+        // What the account's fatigue history taught its fatigue report.
+        'DELETE FROM 202_fatigue_learning WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose

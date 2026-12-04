@@ -59,6 +59,8 @@ final class MiscTables
             self::reviewPlans(),
             self::reviewPlanChecks(),
             self::reviewPlanRuns(),
+            // What each account's fatigue history taught its fatigue report
+            self::fatigueLearning(),
             // DNI tables
             self::dniNetworks(),
             // Slack notices waiting to be sent
@@ -771,6 +773,31 @@ final class MiscTables
                 KEY `check_ran` (`check_id`, `ran_at`),
                 KEY `plan_id` (`plan_id`),
                 KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What an account's own history taught its fatigue report
+     * (FatigueLearner::learn()'s answer, as JSON), one row per account and
+     * source of ads, written by FatigueLearningStore and read by GET
+     * /reports/fatigue.
+     */
+    public static function fatigueLearning(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::FATIGUE_LEARNING,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::FATIGUE_LEARNING . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `source` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `learned_at` int(10) unsigned NOT NULL,
+                `learner_version` smallint(5) unsigned NOT NULL,
+                `history_from` mediumint(8) unsigned NOT NULL,
+                `history_to` mediumint(8) unsigned NOT NULL,
+                `basis` varchar(16) NOT NULL,
+                `result` mediumtext NOT NULL,
+                PRIMARY KEY (`user_id`, `source`),
+                KEY `learned_at` (`learned_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

@@ -231,6 +231,9 @@ final class TableRegistry
     public const string REVIEW_PLAN_CHECKS = '202_review_plan_checks';
     public const string REVIEW_PLAN_RUNS = '202_review_plan_runs';
 
+    // What each account's own fatigue history taught its fatigue report (Prosper202\Report\Fatigue\Learning)
+    public const string FATIGUE_LEARNING = '202_fatigue_learning';
+
     // App measurement (AppTables): the registry both platforms share, and
     // the Apple signal source's postbacks and SKAN encodings
     public const string APP_REGISTRATIONS = '202_app_registrations';

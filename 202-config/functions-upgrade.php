@@ -5903,6 +5903,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\MiscTables::reviewPlans(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanRuns(),
+                // What each account's own history taught its fatigue report.
+                \Prosper202\Database\Tables\MiscTables::fatigueLearning(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

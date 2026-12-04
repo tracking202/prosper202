@@ -5728,6 +5728,25 @@ paths:
         a crossing beyond 90 days) is null. Needs access_to_campaign_data.
         Servers that serve it say `features.report_fatigue` in /capabilities
         (1.9.81 and later).
+
+
+        With `by=ad`, the report reads with what the account's own ledger
+        taught it (`learning`): the model replayed on each of up to 180 past
+        days, each read graded by the read of the same ad 14 days later.
+        From that record the bar a fall must pass is set to the loosest of
+        eight bars, tested strict to loose and stopping at the first that
+        fails, at which the account's steady ads, in 28-day units, show a
+        false-alarm rate of at most 5% with 90% confidence (an exact binomial
+        bound: 45 clean units at the least); when none holds, the model's
+        own bar stands. Its prior (its ads'
+        dispersion, the spread of their trends and its weekday cycle) is
+        used only where it flags no more steady units and catches no fewer
+        wearing ones than the fixed one on the same days; and its crossing
+        forecasts are graded by when they came true, giving each ad a
+        calibrated range (`crosses_target.learned`) once 18 have been. Until
+        then the model reads as described above (`learning.basis:
+        default`). The hourly cron learns each account with impressions in
+        the last 30 days once a week; POST /reports/fatigue/learn learns now.
       operationId: reportFatigue
       parameters:
         - name: by
@@ -5782,7 +5801,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, summary, by, by_is_default, measure, currency, timezone, truncated, today_left_out]
+                required: [data, summary, by, by_is_default, measure, currency, timezone, truncated, today_left_out, learning]
                 properties:
                   data:
                     type: array
@@ -5895,6 +5914,22 @@ paths:
                               type: string
                               format: date
                               nullable: true
+                            learned:
+                              type: object
+                              nullable: true
+                              description: >-
+                                The range the account's own past forecasts call
+                                for (`learning.warnings.calibrated`), beside the
+                                model's; null until they do
+                              properties:
+                                in_days:
+                                  type: integer
+                                earliest_in_days:
+                                  type: integer
+                                latest_in_days:
+                                  type: integer
+                                  nullable: true
+                                  description: Null when no later end is known (a forecast of the account's came true later than any range, or never)
                         new_ad_live_by:
                           type: string
                           format: date
@@ -6001,6 +6036,8 @@ paths:
                   today_left_out:
                     type: boolean
                     description: True when the window reached today and was cut at yesterday's end
+                  learning:
+                    $ref: "#/components/schemas/FatigueLearning"
                   sales_tied:
                     type: boolean
                     description: "`by=ad` only: whether any click carries one of the ads in its ad_id variable"
@@ -6037,6 +6074,43 @@ paths:
                   spend_ledger:
                     type: object
                     description: Click dimensions, when the spend ledger costs the clicks
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /reports/fatigue/learn:
+    post:
+      tags: [Reports]
+      summary: Learn the ad fatigue report's settings from the account's ledger now
+      description: >-
+        Replays the fatigue model over the spend ledger's ads of up to the
+        210 days before today (180 days replayed, each reading the 30 before
+        it), grades each read by what then happened, and stores what the
+        account's record supports (see GET /reports/fatigue, `learning`). The
+        hourly cron does this once a week; this does it now, which can take
+        up to about 90 seconds on a large account. The body is empty or `{}`.
+        Needs access_to_campaign_data.
+      operationId: learnReportFatigue
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: What was learned
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [learning]
+                properties:
+                  learning:
+                    $ref: "#/components/schemas/FatigueLearning"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -18376,6 +18450,106 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    FatigueLearning:
+      type: object
+      description: >-
+        What the account's own history taught the fatigue report. Rates come
+        with a 90% range (exact binomial, `low` to `high`) and are null with
+        nothing counted. A unit is an ad's 28-day block of graded days:
+        steady when none of them fell, wearing when its hindsight read found
+        it falling 10% a week or more.
+      required: [applies, status, basis]
+      properties:
+        applies:
+          type: boolean
+          description: False for a click dimension (`by` other than `ad`), which is not learned
+        status:
+          type: string
+          enum: [learned, not_learned, not_applicable]
+        basis:
+          type: string
+          enum: [default, account]
+          description: "`account` when the learned bar or prior is in use; `default` when the model reads as it does unlearned"
+        learned_at:
+          type: string
+          format: date-time
+          nullable: true
+        history:
+          type: object
+          nullable: true
+          properties:
+            first_day: {type: string, format: date}
+            last_day: {type: string, format: date}
+            days_replayed: {type: integer}
+            ads: {type: integer}
+            replay_cut:
+              type: boolean
+              description: True when the replay's cost bound kept only the newest days
+        record:
+          allOf:
+            - $ref: "#/components/schemas/FatigueTrackRecord"
+          nullable: true
+          description: The replay's record with the bar and prior in use
+        default_record:
+          allOf:
+            - $ref: "#/components/schemas/FatigueTrackRecord"
+          nullable: true
+          description: The replay's record with the model unlearned, on the same days
+        bar:
+          type: object
+          nullable: true
+          properties:
+            chance_falling: {type: number, description: The chance an ad's own rate is falling that a flag needs}
+            change_per_week: {type: number, description: The own change per week a flag needs (-0.07 is 7% lower a week)}
+            is_default: {type: boolean}
+            held: {type: boolean, description: True when the false-alarm bound held at this bar}
+            false_alarm_target: {type: number}
+            confidence: {type: number}
+            false_alarm_upper:
+              type: number
+              nullable: true
+              description: The bound on the false-alarm rate at this bar, at that confidence; null with no steady unit
+        prior:
+          type: object
+          nullable: true
+          properties:
+            used: {type: boolean}
+            samples: {type: integer, description: The fitted reads it was estimated from (one per ad every 14 days)}
+            starts_from: {type: string, description: The prior it was shrunk toward}
+        warnings:
+          type: object
+          nullable: true
+          properties:
+            graded: {type: integer, description: Past crossing forecasts whose outcome is known}
+            model_range_covered: {type: integer, description: Of those, how many came true inside the model's own range}
+            calibrated: {type: boolean}
+            coverage_target: {type: number, nullable: true}
+            held_out: {type: integer, nullable: true, description: The newer half of the forecasts, which set the range's ends}
+            held_out_covered: {type: integer, nullable: true}
+            by:
+              type: string
+              nullable: true
+              enum: [days, impressions]
+              description: Whether forecasts are counted in days or scaled by the ad's impressions now against its window's
+    FatigueTrackRecord:
+      type: object
+      properties:
+        flags: {type: integer, description: Flags raised on graded days}
+        flags_right: {type: integer, description: Of those, the ads the hindsight read found falling}
+        hit_rate: {$ref: "#/components/schemas/FatigueRate"}
+        steady_units: {type: integer}
+        false_alarms: {type: integer, description: Steady units flagged on any day}
+        false_alarm_rate: {$ref: "#/components/schemas/FatigueRate"}
+        wearing_units: {type: integer}
+        caught: {type: integer, description: Wearing units flagged within a week of the day they were found wearing}
+        catch_rate: {$ref: "#/components/schemas/FatigueRate"}
+    FatigueRate:
+      type: object
+      nullable: true
+      properties:
+        rate: {type: number}
+        low: {type: number}
+        high: {type: number}
     # ── Review plans ───────────────────────────────────────────────────
 
     ReviewPlanBody:
