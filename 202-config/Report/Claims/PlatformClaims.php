@@ -31,10 +31,15 @@ final class PlatformClaims
 
     /**
      * @param list<array{id: int, conversions: float, revenue: ?float, view_through: ?float}> $claims
-     * @param array<int, array{name: string, conversions: int, revenue: float, cost: float}> $tracked
+     * @param array<int, array{name: string, conversions: int, revenue: float, refunds?: float, cost: float}> $tracked
      *     Prosper202's figures for each claimed source (a source with no
-     *     traffic in the window is 0s, never missing)
-     * @param array{conversions: int, revenue: float} $total every source's, the claimed ones included
+     *     traffic in the window is 0s, never missing): revenue after
+     *     refunds, and what the refunds took back
+     * @param array{conversions: int, revenue: float, refunds?: float} $total every source's, the claimed ones included
+     *
+     * A platform keeps a sale it was told of when it is refunded later, so a
+     * claimed revenue is compared with the revenue before refunds; ROAS on
+     * Prosper202's side stays after refunds, which is what the account kept.
      * @return array{data: list<array<string, mixed>>, totals: array<string, mixed>, click_only: bool}
      */
     public static function compare(array $claims, array $tracked, array $total, bool $clickOnly): array
@@ -42,6 +47,7 @@ final class PlatformClaims
         $rows = [];
         $trackedConv = 0;
         $trackedRev = 0.0;
+        $trackedGross = 0.0;
         $cost = 0.0;
         foreach ($claims as $claim) {
             if (!isset($tracked[$claim['id']])) {
@@ -50,6 +56,7 @@ final class PlatformClaims
             $source = $tracked[$claim['id']];
             $trackedConv += $source['conversions'];
             $trackedRev += $source['revenue'];
+            $trackedGross += $source['revenue'] + ($source['refunds'] ?? 0.0);
             $cost += $source['cost'];
             $rows[] = [
                 'conv' => $claim['conversions'],
@@ -59,11 +66,12 @@ final class PlatformClaims
             ];
         }
 
+        $totalGross = $total['revenue'] + ($total['refunds'] ?? 0.0);
         $checked = ClaimsEngine::check($rows, [
             'orders' => (float) $total['conversions'],
-            'revenue' => $total['revenue'],
+            'revenue' => $totalGross,
             'other' => (float) max(0, $total['conversions'] - $trackedConv),
-            'otherRev' => max(0.0, $total['revenue'] - $trackedRev),
+            'otherRev' => max(0.0, $totalGross - $trackedGross),
             'clickOnly' => $clickOnly,
         ]);
 
@@ -82,6 +90,7 @@ final class PlatformClaims
                 $claimedRev += $r['revC'];
             }
             $sc = $r['sc'];
+            $gross = $source['revenue'] + ($source['refunds'] ?? 0.0);
             $data[] = [
                 'ppc_network_id' => $claim['id'],
                 'name' => $source['name'],
@@ -100,7 +109,9 @@ final class PlatformClaims
                 'claimed_revenue' => $claim['revenue'] === null ? null : self::money($claim['revenue']),
                 'counted_revenue' => $r['revC'] === null ? null : self::money($r['revC']),
                 'tracked_revenue' => self::money($source['revenue']),
-                'revenue_over_claim' => $r['revC'] !== null && $source['revenue'] > 0 ? self::ratio($r['revC'] / $source['revenue']) : null,
+                'tracked_revenue_before_refunds' => self::money($gross),
+                'refunded' => self::money($source['refunds'] ?? 0.0),
+                'revenue_over_claim' => $r['revC'] !== null && $gross > 0 ? self::ratio($r['revC'] / $gross) : null,
                 'cost' => self::money($source['cost']),
                 'cpa_claimed' => $source['cost'] > 0 && $counted > 0 ? self::money($source['cost'] / $counted) : null,
                 'cpa_tracked' => $source['cost'] > 0 && $source['conversions'] > 0 ? self::money($source['cost'] / $source['conversions']) : null,
@@ -126,6 +137,8 @@ final class PlatformClaims
                 'likely_unclaimed' => $conv === null ? null : self::count($conv['unclaimed']),
                 'revenue' => self::money($total['revenue']),
                 'claimed_sources_revenue' => self::money($trackedRev),
+                'claimed_sources_revenue_before_refunds' => self::money($trackedGross),
+                'revenue_before_refunds' => self::money($totalGross),
                 'claimed_revenue' => $anyRevenue ? self::money($claimedRev) : null,
                 'cost' => self::money($cost),
             ],

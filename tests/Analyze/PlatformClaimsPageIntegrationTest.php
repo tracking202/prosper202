@@ -169,10 +169,11 @@ final class PlatformClaimsPageIntegrationTest extends TestCase
         $claims = ['conv' => [$tiktok => '50', $native => '40'], 'click_only' => '1'];
         $missing = self::page($claims + ['view' => [$tiktok => '10']]);
         self::assertStringContainsString('Enter view-through under Advanced for Native.', $missing);
-        self::assertStringNotContainsString('Prosper202 counted', $missing);
+        self::assertStringNotContainsString('>Prosper202 counted</div>', $missing, 'no report');
 
         $complete = self::page($claims + ['view' => [$tiktok => '10', $native => '0']]);
         self::assertStringContainsString('clicks only</div>', $complete);
         self::assertStringNotContainsString('Enter view-through under Advanced for Native.', $complete);
+        self::assertStringContainsString('>Prosper202 counted</div>', $complete);
     }
 }
