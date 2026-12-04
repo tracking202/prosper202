@@ -29,8 +29,8 @@ final class LateSalesEstimateTest extends TestCase
             'id' => $id,
             'name' => $id === null ? null : "Source $id",
             'days' => [
-                self::YESTERDAY => ['clicks' => 1000, 'cost' => 100.0, 'income' => 400.0, 'sales' => $yesterdaySales],
-                self::TODAY => ['clicks' => 600, 'cost' => 60.0, 'income' => 40.0, 'sales' => $todaySales],
+                self::YESTERDAY => ['clicks' => 1000, 'cost' => 100.0, 'income' => 40.0 * $yesterdaySales, 'sales' => $yesterdaySales],
+                self::TODAY => ['clicks' => 600, 'cost' => 60.0, 'income' => 40.0 * $todaySales, 'sales' => $todaySales],
             ],
             'hours' => [
                 self::YESTERDAY => [[$todayStart - 86400, 500], [$todayStart - 3600, 500]],
@@ -368,6 +368,20 @@ final class LateSalesEstimateTest extends TestCase
         self::assertNull($answer['sources'][0]['curve']['history_sales_per_click']);
         self::assertGreaterThan(0.0, $answer['sources'][0]['totals']['sales_to_come']);
         self::assertLessThan(2.0, $answer['sources'][0]['totals']['sales_to_come']);
+    }
+
+    public function testASaleStillToComeIsWorthTheIncomePerSaleOfEverySaleMeasured(): void
+    {
+        // One recent sale at $500 against 200 earlier sales at $50: the
+        // sales still to come are priced at all 201, about $52.24 each, not
+        // at the one sale's $500.
+        $source = self::today([[3600, 1000]], 1, 20000, 200);
+        $source['days'][self::TODAY]['income'] = 500.0;
+        $row = LateSalesEstimate::build([self::TODAY], ['1' => $source], self::NOW, 30, 'days')['sources'][0];
+
+        self::assertGreaterThan(1.0, $row['totals']['sales_to_come']);
+        $perSale = ($row['totals']['income_expected'] - $row['totals']['total_income']) / $row['totals']['sales_to_come'];
+        self::assertEqualsWithDelta(10500 / 201, $perSale, 0.05);
     }
 
     public function testAHistoryRateLeansOnTheAccountsByFewSales(): void

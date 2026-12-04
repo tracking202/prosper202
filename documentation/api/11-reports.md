@@ -1729,8 +1729,10 @@ How it is worked out:
   any day. The measured ones are counted in the curve's
   `sales_after_horizon`; if that is large, ask with a longer `horizon`.
 - **Income.** `income_expected` adds each sale still to come at the source's
-  income per sale over the days, or over the history window when the days
-  have no sale.
+  income per sale over every sale measured, the days' and the history
+  window's together, so one recent sale does not price the rest. Income is
+  net of the refunds recorded so far; refunds still to come on recent sales
+  are not estimated.
 
 The method is a gamma-Poisson projection with the account's own clicks as
 the exposure and a curve measured per source. Prosper202 computes it

@@ -97,12 +97,12 @@ final class LateSalesEstimate
                 self::HIGH,
                 $rate
             );
-            $sales = array_sum(array_column($days, 'sales'));
-            $perSale = match (true) {
-                $sales > 0 => array_sum(array_column($days, 'income')) / $sales,
-                $source['history_sales'] > 0 => $source['history_income'] / $source['history_sales'],
-                default => 0.0,
-            };
+            // Every sale measured prices the ones to come, the days' and the
+            // history's alike: one recent sale is one draw of the order value.
+            $sales = array_sum(array_column($days, 'sales')) + $source['history_sales'];
+            $perSale = $sales > 0
+                ? (array_sum(array_column($days, 'income')) + $source['history_income']) / $sales
+                : 0.0;
 
             $sourceDays = [];
             $sourceTotal = self::emptyFigures();
