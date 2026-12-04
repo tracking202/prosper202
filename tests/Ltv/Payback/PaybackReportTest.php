@@ -10,8 +10,7 @@ use Prosper202\Ltv\Payback\PaybackReport;
 
 final class PaybackReportTest extends TestCase
 {
-    private const array SETTINGS = ['gross_margin' => 0.8, 'annual_discount' => 0.0, 'horizon_months' => 60,
-        'other_spend' => 0.0];
+    private const array SETTINGS = ['gross_margin' => 0.8, 'horizon_months' => 60, 'other_spend' => 0.0];
 
     /** @return array<string, mixed> */
     private static function subs(
@@ -26,7 +25,8 @@ final class PaybackReportTest extends TestCase
         return [
             'id' => $id, 'name' => $id === null ? null : "Source $id", 'paying_customers' => $paying, 'mrr' => $mrr,
             'active' => $active, 'active_annual' => $annual, 'canceled_in_window' => $canceled,
-            'other_currency_active' => $otherCurrency,
+            // Each billing the whole window, as when none started or ended in it.
+            'exposure_months' => ($active + $canceled) * 90 / 30, 'other_currency_active' => $otherCurrency,
         ];
     }
 
@@ -37,29 +37,77 @@ final class PaybackReportTest extends TestCase
             'contraction' => $contraction, 'expansion' => $expansion];
     }
 
-    public function testASourceIsJudgedOnItsOwnCustomersAndItsOwnSpend(): void
+    /** @return array<string, mixed> */
+    private static function newRow(?int $id, int $paying, int $trial = 0, ?int $identified = null): array
     {
-        $report = PaybackReport::build(
+        return ['id' => $id, 'name' => $id === null ? null : "Source $id", 'new_customers' => $identified ?? $paying,
+            'new_paying' => $paying, 'new_on_trial' => $trial];
+    }
+
+    /** @return array<string, mixed> */
+    private static function refunds(?int $id, float $billed, float $refunded): array
+    {
+        return ['id' => $id, 'name' => null, 'billed' => $billed, 'refunded' => $refunded];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $spend
+     * @param list<array<string, mixed>> $new
+     * @param list<array<string, mixed>> $subs
+     * @param list<array<string, mixed>> $move
+     * @param list<array<string, mixed>> $refunds
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    private static function report(
+        array $spend,
+        array $new,
+        array $subs,
+        array $move = [],
+        array $refunds = [],
+        array $settings = self::SETTINGS,
+        ?float $totalSpend = null
+    ): array {
+        $totalSpend ??= array_sum(array_column($spend, 'cost'));
+
+        return PaybackReport::build($spend, $totalSpend, $new, $subs, $move, $refunds, $settings);
+    }
+
+    public function testASourceIsJudgedOnItsOwnCustomersBlendedWithTheAccountsHistory(): void
+    {
+        $report = self::report(
             [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
-            6000.0,
-            [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+            [self::newRow(1, 30)],
             [self::subs(1, 40, 2000.0, 40, 10, 6)],
-            [self::move(1, 10000.0, 300.0, 100.0, 200.0)],
-            self::SETTINGS
+            [self::move(1, 10000.0, 300.0, 100.0, 200.0)]
         );
         $row = $report['rows'][0];
         $measured = $row['measured'];
-        self::assertSame('source', $measured['basis']);
-        self::assertEqualsWithDelta(50.0, $measured['arpa'], 1e-9, 'MRR over paying customers');
-        self::assertEqualsWithDelta((6 / 3) / 46, $measured['logo_churn'], 1e-12, 'GET /ltv/mrr\'s churn');
-        $why = 'lost and contraction over starting revenue';
-        self::assertEqualsWithDelta(0.04, $measured['revenue_churn'], 1e-12, $why);
-        self::assertEqualsWithDelta(0.02, $measured['expansion'], 1e-12);
+        $account = $report['total']['measured'];
+
+        // The account: its own counts, with a sixth of a cancellation for what
+        // a short window has not seen yet.
+        $exposure = 46 * 3;
+        self::assertEqualsWithDelta((6 + 1 / 6) / $exposure, $account['logo_churn'], 1e-12);
+        self::assertEqualsWithDelta((400 + 50 / 6) / 10000, $account['revenue_churn'], 1e-12);
+        self::assertEqualsWithDelta(50.0, $account['arpa'], 1e-9, 'MRR over paying customers');
+
+        // The source: its own history plus the account's as 60 subscription-months.
+        $ownShare = $exposure / ($exposure + 60);
+        self::assertEqualsWithDelta($ownShare, $measured['own_share'], 1e-12);
+        self::assertSame('source', $measured['basis'], 'more than half its churn figure is its own');
+        self::assertEqualsWithDelta(
+            (6 + $account['logo_churn'] * 60) / ($exposure + 60),
+            $measured['logo_churn'],
+            1e-12
+        );
+        self::assertEqualsWithDelta(50.0, $measured['arpa'], 1e-9, 'the account is this source');
         self::assertEqualsWithDelta(0.25, $measured['annual_share'], 1e-12);
 
         $engine = PaybackEngine::calc([
-            'paid_spend' => 6000.0, 'paid_customers' => 30.0, 'arpa' => 50.0, 'gross_margin' => 0.8,
-            'logo_churn' => (6 / 3) / 46, 'revenue_churn' => 0.04, 'expansion' => 0.02, 'annual_share' => 0.25,
+            'paid_spend' => 6000.0, 'paid_customers' => 30.0, 'arpa' => $measured['arpa_kept'], 'gross_margin' => 0.8,
+            'logo_churn' => $measured['logo_churn'], 'revenue_churn' => $measured['revenue_churn'],
+            'expansion' => $measured['expansion'], 'annual_share' => $measured['annual_share'],
             'annual_discount' => 0.0, 'horizon_months' => 60.0,
         ]);
         self::assertEqualsWithDelta(200.0, $row['cac'], 1e-9);
@@ -70,71 +118,257 @@ final class PaybackReportTest extends TestCase
         self::assertCount(6, $row['levers']);
     }
 
-    public function testASmallSourceBorrowsTheAccountsRatesButKeepsItsOwnCost(): void
+    public function testASmallSourceLeansOnTheAccountInProportionToItsHistory(): void
     {
-        $report = PaybackReport::build(
-            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0], ['id' => 2, 'name' => 'Social', 'cost' => 900.0]],
-            6900.0,
-            [
-                ['id' => 1, 'name' => 'Search', 'new_customers' => 30],
-                ['id' => 2, 'name' => 'Social', 'new_customers' => 3],
-            ],
+        $report = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0], ['id' => 2, 'name' => 'Social', 'cost' => 900.0],
+                ['id' => 3, 'name' => 'Display', 'cost' => 400.0]],
+            [self::newRow(1, 30), self::newRow(2, 3), self::newRow(3, 2)],
             [self::subs(1, 40, 2000.0, 40, 0, 6), self::subs(2, 5, 1000.0, 5, 0, 0)],
-            [self::move(1, 10000.0, 300.0, 100.0, 200.0), self::move(2, 4000.0, 0.0, 0.0, 0.0)],
-            self::SETTINGS
+            [self::move(1, 10000.0, 300.0, 100.0, 200.0), self::move(2, 4000.0, 0.0, 0.0, 0.0)]
         );
-        $social = $report['rows'][1];
+        $account = $report['total']['measured'];
+        [, $social, $display] = $report['rows'];
+
         self::assertSame(2, $social['id']);
-        self::assertSame('account', $social['measured']['basis']);
-        self::assertSame(5, $social['measured']['paying_customers'], 'its own count, to say why');
-        self::assertStringContainsString('fewer than 20', (string) $social['measured']['basis_reason']);
-        self::assertEqualsWithDelta(3000.0 / 45, $social['measured']['arpa'], 1e-9, 'the account\'s ARPA');
+        self::assertSame('blended', $social['measured']['basis']);
+        self::assertEqualsWithDelta(15 / 75, $social['measured']['own_share'], 1e-12);
+        self::assertEqualsWithDelta((1000 + $account['arpa'] * 5) / 10, $social['measured']['arpa'], 1e-9);
+        self::assertGreaterThan(0.0, $social['measured']['logo_churn'], 'no cancellation of its own is not no churn');
+        self::assertStringContainsString('carry 20% of its churn figure', (string) $social['measured']['basis_reason']);
         self::assertEqualsWithDelta(300.0, $social['cac'], 1e-9, 'its own spend over its own customers');
+
+        self::assertSame('account', $display['measured']['basis'], 'no subscriber of its own');
+        self::assertSame(0.0, $display['measured']['own_share']);
+        self::assertEqualsWithDelta($account['logo_churn'], $display['measured']['logo_churn'], 1e-12);
+        self::assertEqualsWithDelta(200.0, $display['cac'], 1e-9);
+    }
+
+    public function testTheCostIsPerPayingCustomerAndATrialOnlyWidensTheHopefulEnd(): void
+    {
+        $base = [
+            [['id' => 1, 'name' => 'Search', 'cost' => 3000.0]],
+            [self::subs(1, 40, 2000.0, 40, 0, 6)],
+            [self::move(1, 10000.0, 300.0, 100.0, 200.0)],
+        ];
+        $plain = self::report($base[0], [self::newRow(1, 10, 0, 50)], $base[1], $base[2]);
+        $trial = self::report($base[0], [self::newRow(1, 10, 20, 50)], $base[1], $base[2]);
+        $row = $trial['rows'][0];
+
+        self::assertEqualsWithDelta(300.0, $row['cac'], 1e-9, 'spend over the 10 who paid, not the 50 identified');
+        self::assertSame(10, $row['new_customers']);
+        self::assertSame(20, $row['new_on_trial']);
+        self::assertSame(50, $row['new_identified']);
+        self::assertSame($plain['rows'][0]['cac'], $row['cac'], 'a trial is not a paying customer');
+        self::assertSame($plain['rows'][0]['cac_high'], $row['cac_high'], 'nor makes the cautious end cheaper');
+        self::assertLessThan($plain['rows'][0]['cac_low'], $row['cac_low'], 'it may yet pay: the hopeful end');
+        self::assertSame(20, $trial['total']['new_on_trial']);
+    }
+
+    public function testRefundsComeOffWhatACustomerIsWorth(): void
+    {
+        $args = [
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
+            [self::newRow(1, 30)],
+            [self::subs(1, 40, 2000.0, 40, 0, 6)],
+            [self::move(1, 10000.0, 300.0, 100.0, 200.0)],
+        ];
+        $kept = self::report(...$args);
+        $refunded = self::report(...[...$args, [self::refunds(1, 20000.0, 2000.0)]]);
+        $measured = $refunded['total']['measured'];
+
+        self::assertNull($kept['total']['measured']['refund_rate'], 'nothing billed is not no refunds');
+        self::assertEqualsWithDelta(0.1, $measured['refund_rate'], 1e-12);
+        self::assertEqualsWithDelta(45.0, $measured['arpa_kept'], 1e-9);
+        self::assertEqualsWithDelta(50.0, $measured['arpa'], 1e-9, 'what is charged stays as charged');
+        self::assertEqualsWithDelta(0.9 * $kept['rows'][0]['ltv'], $refunded['rows'][0]['ltv'], 1e-6);
+        self::assertGreaterThan($kept['rows'][0]['payback_months'], $refunded['rows'][0]['payback_months']);
+
+        $all = self::report(...[...$args, [self::refunds(1, 1000.0, 1000.0)]]);
+        self::assertStringContainsString('took back everything billed', $all['total']['problems']['arpa']);
+    }
+
+    public function testTheModelStartsFromWhatCustomersPaidWhenTheyBeganNotFromYearsOfExpansion(): void
+    {
+        // Two customers who began at 100 and have stayed 0 and 24 months while
+        // staying customers' revenue grew 2% a month (200 on 10,000 kept).
+        $subs = self::subs(1, 2, 100.0 + 100.0 * 1.02 ** 24, 2, 0, 0)
+            + ['mrr_by_age' => [0 => 100.0, 24 => 100.0 * 1.02 ** 24]];
+        $args = [[['id' => 1, 'name' => 'Search', 'cost' => 1000.0]], [self::newRow(1, 10)], [$subs],
+            [self::move(1, 10500.0, 500.0, 0.0, 200.0)]];
+        $measured = self::report(...$args)['total']['measured'];
+
+        self::assertEqualsWithDelta(0.02, $measured['survivor_growth'], 1e-12);
+        self::assertEqualsWithDelta(100.0, $measured['arpa_start'], 1e-9);
+        self::assertEqualsWithDelta(100.0, $measured['arpa_kept'], 1e-9, 'the model is given the starting figure');
+        self::assertEqualsWithDelta((100.0 + 100.0 * 1.02 ** 24) / 2, $measured['arpa'], 1e-9, 'today\'s stays as is');
+
+        // Contraction moves it the other way; no age history leaves today's figure.
+        $shrinking = self::report(...[...array_slice($args, 0, 3), [self::move(1, 10500.0, 500.0, 200.0, 0.0)]]);
+        self::assertGreaterThan($measured['arpa'], $shrinking['total']['measured']['arpa_start']);
+        unset($args[2][0]['mrr_by_age']);
+        self::assertEqualsWithDelta($measured['arpa'], self::report(...$args)['total']['measured']['arpa_start'], 1e-9);
+
+        // A short burst of upgrades is held within the bound.
+        $burst = self::report(...[...array_slice($args, 0, 2), [$subs], [self::move(1, 1500.0, 500.0, 0.0, 900.0)]]);
+        self::assertEqualsWithDelta(
+            (100.0 + 100.0 * 1.02 ** 24 / (1 + PaybackReport::MAX_SURVIVOR_GROWTH) ** 24) / 2,
+            $burst['total']['measured']['arpa_start'],
+            1e-9
+        );
+    }
+
+    public function testEveryJudgedFigureCarriesARangeThatNarrowsWithData(): void
+    {
+        $few = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 1000.0]],
+            [self::newRow(1, 5)],
+            [self::subs(1, 20, 1000.0, 20, 0, 2)],
+            [self::move(1, 1000.0, 40.0, 0.0, 10.0)]
+        )['rows'][0];
+        $many = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 100000.0]],
+            [self::newRow(1, 500)],
+            [self::subs(1, 2000, 100000.0, 2000, 0, 200)],
+            [self::move(1, 100000.0, 4000.0, 0.0, 1000.0)]
+        )['rows'][0];
+
+        // The account's paid figure, where every new customer came from paid
+        // traffic: the hopeful end counts more of both, never more paid than all.
+        $account = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 1000.0]],
+            [self::newRow(1, 5)],
+            [self::subs(1, 20, 1000.0, 20, 0, 2)],
+            [self::move(1, 1000.0, 40.0, 0.0, 10.0)]
+        )['total']['paid'];
+
+        foreach (['few' => $few, 'many' => $many, 'account' => $account] as $label => $row) {
+            foreach (['cac', 'payback', 'ltv_cac'] as $figure) {
+                $mid = $row[$figure === 'payback' ? 'payback_months' : $figure];
+                self::assertLessThanOrEqual($mid, $row[$figure . '_low'], "$label $figure low");
+                self::assertGreaterThanOrEqual($mid, $row[$figure . '_high'], "$label $figure high");
+            }
+        }
+        // The same rates and cost per customer, a hundred times the data.
+        self::assertEqualsWithDelta($few['cac'], $many['cac'], 1e-9);
+        $spread = static fn (array $row): float => $row['ltv_cac_high'] / $row['ltv_cac_low'];
+        self::assertLessThan($spread($few) / 2, $spread($many));
+        self::assertSame('low', $few['confidence']);
+        self::assertSame('high', $many['confidence']);
+    }
+
+    public function testTheVerdictIsReadFromTheRangeNotTheMiddle(): void
+    {
+        $subs = [self::subs(1, 2000, 100000.0, 2000, 0, 100)];
+        $move = [self::move(1, 100000.0, 2000.0, 0.0, 500.0)];
+        $judge = static fn (float $cost, int $paying): array => self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => $cost]],
+            [self::newRow(1, $paying)],
+            $subs,
+            $move
+        )['rows'][0];
+
+        $cheap = $judge(5000.0, 200);
+        self::assertSame('scale', $cheap['verdict']);
+        self::assertGreaterThanOrEqual(3.0, $cheap['ltv_cac_low']);
+        self::assertLessThanOrEqual(12.0, $cheap['payback_high']);
+
+        $dear = $judge(400000.0, 200);
+        self::assertSame('cut', $dear['verdict']);
+        self::assertLessThan(1.0, $dear['ltv_cac_high']);
+
+        $near = $judge(1500.0, 2);
+        self::assertSame('unsure', $near['verdict'], 'two customers cannot say which side of break-even');
+        self::assertIsInt($near['customers_to_settle']);
+        self::assertGreaterThan(0, $near['customers_to_settle']);
+        self::assertStringContainsString('from it at this cost would settle it', $near['verdict_reason']);
+        $settled = $judge(1500.0 / 2 * (2 + $near['customers_to_settle']), 2 + $near['customers_to_settle']);
+        self::assertNotSame('unsure', $settled['verdict'], 'that many more at the same cost settles it');
+        $short = $judge(1500.0 / 2 * (1 + $near['customers_to_settle']), 1 + $near['customers_to_settle']);
+        self::assertSame('unsure', $short['verdict'], 'and one fewer does not');
+
+        $paid = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 5000.0], ['id' => 2, 'name' => 'Social', 'cost' => 400000.0]],
+            [self::newRow(1, 200), self::newRow(2, 200)],
+            [self::subs(1, 2000, 100000.0, 2000, 0, 100), self::subs(2, 2000, 100000.0, 2000, 0, 100)],
+            [self::move(1, 100000.0, 2000.0, 0.0, 500.0), self::move(2, 100000.0, 2000.0, 0.0, 500.0)]
+        );
+        $summary = $paid['summary'];
+        self::assertSame(1, $summary['verdicts']['scale']);
+        self::assertSame(1, $summary['verdicts']['cut']);
+        self::assertEqualsWithDelta(400000 / 405000, $summary['spend_cut_share'], 1e-12);
+        self::assertSame(1, $summary['best']['id']);
+        self::assertSame(2, $summary['worst']['id']);
+        self::assertContains($paid['total']['paid']['verdict'], PaybackReport::VERDICTS);
+    }
+
+    public function testNoCancellationYetIsAShortHistoryNotALifetimeOfTheWholeHorizon(): void
+    {
+        $report = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 200.0]],
+            [self::newRow(1, 1)],
+            [self::subs(1, 1, 50.0, 1, 0, 0)],
+            [self::move(1, 50.0, 0.0, 0.0, 0.0)]
+        );
+        $measured = $report['total']['measured'];
+        self::assertEqualsWithDelta((1 / 6) / 3, $measured['logo_churn'], 1e-12);
+        self::assertEqualsWithDelta(0.5, $measured['churn_events'], 1e-12, 'Jeffreys: half an event');
+        $reason = $measured['basis_reason'];
+        self::assertIsString($reason);
+        self::assertStringContainsString('1 paying customer', $reason);
+        self::assertStringContainsString('no cancellation yet', $reason);
+        self::assertStringContainsString($reason, $report['rows'][0]['measured']['basis_reason']);
+
+        $many = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
+            [self::newRow(1, 30)],
+            [self::subs(1, 40, 2000.0, 40, 0, 3)],
+            [self::move(1, 10000.0, 200.0, 0.0, 100.0)]
+        );
+        self::assertNull($many['total']['measured']['basis_reason']);
     }
 
     public function testRowsComeMostSpendFirstAndAnOrganicSourceIsListedWithWhatStopsIt(): void
     {
-        $report = PaybackReport::build(
+        $report = self::report(
             [['id' => 3, 'name' => 'Cheap', 'cost' => 100.0], ['id' => 1, 'name' => 'Dear', 'cost' => 5000.0],
                 ['id' => 9, 'name' => 'Idle', 'cost' => 0.0]],
-            5100.0,
-            [
-                ['id' => 1, 'name' => 'Dear', 'new_customers' => 10],
-                ['id' => 3, 'name' => 'Cheap', 'new_customers' => 2],
-                ['id' => 4, 'name' => 'Organic', 'new_customers' => 7],
-                ['id' => null, 'name' => null, 'new_customers' => 5],
-            ],
-            [self::subs(null, 30, 1500.0, 30, 0, 3)],
-            [],
-            self::SETTINGS
+            [self::newRow(1, 10), self::newRow(3, 2), self::newRow(4, 7), self::newRow(null, 5),
+                self::newRow(5, 0, 0, 4)],
+            [self::subs(null, 30, 1500.0, 30, 0, 3)]
         );
         $why = 'a source with no spend and no customers is left out';
-        self::assertSame([1, 3, 4], array_column($report['rows'], 'id'), $why);
-        $organic = $report['rows'][2];
+        self::assertSame([1, 3, 4, 5], array_column($report['rows'], 'id'), $why);
+        [, , $organic, $unpaid] = $report['rows'];
         self::assertNull($organic['cac']);
-        self::assertArrayHasKey('spend', $organic['problems']);
+        self::assertStringContainsString('Nothing was spent on it', $organic['problems']['spend']);
+        self::assertNull($organic['verdict']);
+        self::assertStringStartsWith('Not judged: ', $organic['verdict_reason']);
+        self::assertStringContainsString('has paid yet', $unpaid['problems']['spend']);
 
         $total = $report['total'];
         self::assertSame(24, $total['new_customers']);
+        self::assertSame(28, $total['new_identified']);
         self::assertSame(12, $total['paid_customers'], 'customers of sources that spent');
         self::assertSame(5, $total['untracked_new_customers']);
         self::assertEqualsWithDelta(5100.0 / 12, $total['paid']['cac'], 1e-9);
         self::assertEqualsWithDelta(5100.0 / 24, $total['blended']['cac'], 1e-9, 'every new customer, tracked or not');
         self::assertSame('blended', $total['main']);
+        self::assertSame(1, $report['summary']['verdicts']['not_judged'] - 1, 'organic and unpaid are not judged');
         self::assertNull($total['measured']['revenue_churn'], 'no monthly revenue to compare');
         self::assertNull($total['measured']['expansion']);
-        self::assertSame([], $total['notes'], 'revenue churn read from customer churn, and no expansion to note');
     }
 
     public function testSpendNoSourceCarriesCountsTowardTheAccountOnly(): void
     {
-        $report = PaybackReport::build(
+        $report = self::report(
             [['id' => 1, 'name' => 'Search', 'cost' => 1000.0]],
-            1250.0,
-            [['id' => 1, 'name' => 'Search', 'new_customers' => 10]],
+            [self::newRow(1, 10)],
             [self::subs(1, 25, 1250.0, 25, 0, 1)],
             [],
-            ['other_spend' => 750.0] + self::SETTINGS
+            [],
+            ['other_spend' => 750.0] + self::SETTINGS,
+            1250.0
         );
         self::assertEqualsWithDelta(250.0, $report['total']['unattributed_spend'], 1e-9);
         self::assertEqualsWithDelta(125.0, $report['total']['paid']['cac'], 1e-9);
@@ -144,14 +378,7 @@ final class PaybackReportTest extends TestCase
 
     public function testNoSubscriptionsIsAProblemNotAZero(): void
     {
-        $report = PaybackReport::build(
-            [['id' => 1, 'name' => 'Search', 'cost' => 1000.0]],
-            1000.0,
-            [['id' => 1, 'name' => 'Search', 'new_customers' => 10]],
-            [],
-            [],
-            self::SETTINGS
-        );
+        $report = self::report([['id' => 1, 'name' => 'Search', 'cost' => 1000.0]], [self::newRow(1, 10)], []);
         self::assertNull($report['total']['measured']['arpa']);
         self::assertNull($report['total']['measured']['logo_churn']);
         self::assertArrayHasKey('arpa', $report['total']['problems']);
@@ -169,72 +396,39 @@ final class PaybackReportTest extends TestCase
     public function testExpansionIsCutBackToWhatAYearCanPlausiblyRetain(): void
     {
         foreach ([4990.0, 40.0] as $added) {
-            $report = PaybackReport::build(
+            $report = self::report(
                 [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
-                6000.0,
-                [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+                [self::newRow(1, 30)],
                 [self::subs(1, 40, 2000.0, 40, 0, 0)],
-                [self::move(1, 200.0, 0.0, 0.0, $added)],
-                self::SETTINGS
+                [self::move(1, 200.0, 0.0, 0.0, $added)]
             );
             $row = $report['rows'][0];
             $measured = $row['measured'];
             self::assertTrue($measured['expansion_capped'], "expansion of $added on 200");
-            self::assertEqualsWithDelta($added / 200, $measured['expansion_measured'], 1e-12);
             self::assertEqualsWithDelta(1.2, $row['net_revenue_retention_12m'], 1e-9);
-            // 40 customers at $50, 80% margin, no churn, at most 120% a year
-            // for 60 months: about 19 times a $200 cost, not billions.
+            // 40 customers at $50, 80% margin, little churn, at most 120% a
+            // year for 60 months: about 19 times a $200 cost, not billions.
             self::assertLessThan(20.0, $row['ltv_cac'], "expansion of $added on 200");
-            self::assertSame($report['total']['measured']['expansion'], $measured['expansion']);
         }
 
         // An ordinary 1% a month is left as measured.
-        $report = PaybackReport::build(
+        $report = self::report(
             [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
-            6000.0,
-            [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+            [self::newRow(1, 30)],
             [self::subs(1, 40, 2000.0, 40, 0, 3)],
-            [self::move(1, 10000.0, 200.0, 0.0, 100.0)],
-            self::SETTINGS
+            [self::move(1, 10000.0, 200.0, 0.0, 100.0)]
         );
         self::assertFalse($report['rows'][0]['measured']['expansion_capped']);
-        self::assertEqualsWithDelta(0.01, $report['rows'][0]['measured']['expansion'], 1e-12);
-    }
-
-    public function testAnAccountWithFewPayingCustomersSaysItsRatesAreEstimates(): void
-    {
-        $report = PaybackReport::build(
-            [['id' => 1, 'name' => 'Search', 'cost' => 200.0]],
-            200.0,
-            [['id' => 1, 'name' => 'Search', 'new_customers' => 1]],
-            [self::subs(1, 1, 50.0, 1, 0, 0)],
-            [self::move(1, 50.0, 0.0, 0.0, 0.0)],
-            self::SETTINGS
-        );
-        $reason = $report['total']['measured']['basis_reason'];
-        self::assertIsString($reason);
-        self::assertStringContainsString('1 paying customer (fewer than 20)', $reason);
-        self::assertStringContainsString('no cancellation yet', $reason);
-        self::assertStringContainsString($reason, $report['rows'][0]['measured']['basis_reason']);
-
-        $many = PaybackReport::build(
-            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
-            6000.0,
-            [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
-            [self::subs(1, 40, 2000.0, 40, 0, 3)],
-            [self::move(1, 10000.0, 200.0, 0.0, 100.0)],
-            self::SETTINGS
-        );
-        self::assertNull($many['total']['measured']['basis_reason']);
+        self::assertEqualsWithDelta(0.01, $report['total']['measured']['expansion'], 1e-12);
     }
 
     public function testSubscriptionsInAnotherCurrencyAreNamedNotSilentlyDropped(): void
     {
-        $report = PaybackReport::build(
+        $report = self::report(
             [['id' => 1, 'name' => 'Search', 'cost' => 600.0]],
-            600.0,
-            [['id' => 1, 'name' => 'Search', 'new_customers' => 3]],
+            [self::newRow(1, 3)],
             [self::subs(1, 0, 0.0, 0, 0, 0, 3)],
+            [],
             [],
             self::SETTINGS + ['currency' => 'USD']
         );
@@ -247,13 +441,11 @@ final class PaybackReportTest extends TestCase
 
     public function testEveryCustomerLeavingIsSaidAsDataNotAsAFormField(): void
     {
-        $report = PaybackReport::build(
+        $report = self::report(
             [['id' => 1, 'name' => 'Search', 'cost' => 6000.0]],
-            6000.0,
-            [['id' => 1, 'name' => 'Search', 'new_customers' => 30]],
+            [self::newRow(1, 30)],
             [self::subs(1, 40, 2000.0, 40, 0, 3)],
-            [self::move(1, 500.0, 500.0, 0.0, 0.0)],
-            self::SETTINGS
+            [self::move(1, 500.0, 500.0, 0.0, 0.0)]
         );
         $problem = $report['total']['problems']['revenue_churn'];
         self::assertStringContainsString('paid nothing the next', $problem);
@@ -266,18 +458,20 @@ final class PaybackReportTest extends TestCase
         $new = [];
         $subs = [];
         $move = [];
+        $refunds = [];
         for ($id = 1; $id <= 30; $id++) {
             if ($id % 3 !== 0) {
                 $spend[] = ['id' => $id, 'name' => "Source $id", 'cost' => (float) (($id * 37) % 11) * 100.0];
             }
-            $new[] = ['id' => $id, 'name' => "Source $id", 'new_customers' => ($id * 7) % 5];
+            $new[] = self::newRow($id, ($id * 7) % 5, $id % 2);
             $subs[] = self::subs($id, $id, 50.0 * $id, $id, 0, $id % 4);
             $move[] = self::move($id, 50.0 * $id, 2.0 * $id, 0.0, 1.0 * $id);
+            $refunds[] = self::refunds($id, 150.0 * $id, (float) ($id % 3));
         }
-        $whole = PaybackReport::build($spend, 9000.0, $new, $subs, $move, self::SETTINGS);
+        $whole = PaybackReport::build($spend, 9000.0, $new, $subs, $move, $refunds, self::SETTINGS);
         self::assertCount(30, $whole['rows']);
         foreach ([[0, 7], [7, 7], [25, 7], [30, 7], [40, 1]] as [$offset, $take]) {
-            $page = PaybackReport::build($spend, 9000.0, $new, $subs, $move, self::SETTINGS, $offset, $take);
+            $page = PaybackReport::build($spend, 9000.0, $new, $subs, $move, $refunds, self::SETTINGS, $offset, $take);
             self::assertSame(array_slice($whole['rows'], $offset, $take), $page['rows'], "offset $offset");
             self::assertSame($whole['total'], $page['total'], 'the total does not depend on the page');
         }
@@ -298,17 +492,17 @@ final class PaybackReportTest extends TestCase
             if ($id <= 10000) {
                 $spend[] = ['id' => $id, 'name' => "Source $id", 'cost' => 100.0 + $id];
             }
-            $new[] = ['id' => $id, 'name' => "Source $id", 'new_customers' => 1 + $id % 3];
+            $new[] = self::newRow($id, 1 + $id % 3);
             $subs[] = self::subs($id, 25, 1250.0, 25, 0, 1);
             $move[] = self::move($id, 1250.0, 25.0, 0.0, 10.0);
         }
         memory_reset_peak_usage();
         $before = memory_get_usage();
-        $page = PaybackReport::build($spend, 1e6, $new, $subs, $move, self::SETTINGS, 0, 51);
+        $page = PaybackReport::build($spend, 1e6, $new, $subs, $move, [], self::SETTINGS, 0, 51);
         $used = memory_get_peak_usage() - $before;
         self::assertCount(51, $page['rows']);
         self::assertSame(10000, $page['rows'][0]['id'], 'the most spend first');
-        self::assertSame(array_sum(array_column($new, 'new_customers')), $page['total']['new_customers']);
+        self::assertSame(array_sum(array_column($new, 'new_paying')), $page['total']['new_customers']);
         self::assertLessThan(48 * 1024 * 1024, $used, 'a page of 51 rows over 40,000 sources');
     }
 }

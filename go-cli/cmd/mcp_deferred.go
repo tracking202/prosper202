@@ -106,8 +106,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 			"unallocated spend", "spend ledger"}},
 	// Payback and LTV:CAC per source: GET /reports/payback, a reports read naming no customer, so hosted keys reach it.
 	{Name: "ltv_payback", Command: []string{"ltv", "payback"}, Title: "Payback months and LTV:CAC per traffic source", Kind: mcpRead,
-		Required: []string{"gross_margin_pct"},
-		Note:     "gross_margin_pct is the business's own; ask for it rather than guess. A source whose basis is account has too few paying customers for rates of its own.",
+		Note: "Leave gross_margin_pct out to use the margin saved in the app; if the answer says none is saved, ask the business for it rather than guess. verdict: scale, keep, unsure (customers_to_settle says how many more would settle it) or cut; payback_low/high and ltv_cac_low/high are the likely range.",
 		Words: []string{"payback period", "cac payback", "ltv to cac", "ltv:cac", "ltv cac ratio", "customer acquisition cost payback",
 			"saas payback", "unit economics", "months to recover acquisition cost"}},
 	{Name: "ad_spend_sync_status", Command: []string{"spend", "sync", "list"}, Title: "ChatGPT Ads spend sync status", Kind: mcpRead, NotHosted: true,

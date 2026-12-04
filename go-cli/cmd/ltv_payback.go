@@ -25,25 +25,25 @@ var ltvPaybackDecimal = regexp.MustCompile(`^[0-9]{1,13}(\.[0-9]{1,6})?$`)
 
 // ltvPaybackTableColumns are the table's columns; --json, --ndjson and
 // --csv keep the whole answer.
-var ltvPaybackTableColumns = []string{"id", "name", "spend", "new_customers", "cac", "payback_months",
-	"cash_payback_months", "ltv", "ltv_cac", "payback_mark", "ltv_cac_mark"}
+var ltvPaybackTableColumns = []string{"id", "name", "verdict", "spend", "new_customers", "new_on_trial", "cac",
+	"payback_months", "payback_low", "payback_high", "ltv_cac", "ltv_cac_low", "ltv_cac_high", "confidence"}
 
 var ltvPaybackCmd = &cobra.Command{
 	Use:   "payback",
 	Short: "Payback months and LTV:CAC per traffic source",
-	Long: "How many months each traffic source takes to pay back what a new customer cost, and lifetime value\n" +
-		"against that cost (LTV:CAC). The cost is the reports' spend in the window over the customers first seen\n" +
-		"in it whose first click was through the source; revenue per account, churn, expansion and the share\n" +
-		"billed yearly are the source's customers' as they stand. A source with fewer than 20 paying customers\n" +
-		"is judged on the account's rates with its own cost (measured.basis is account).\n\n" +
-		"Prosper202 does not know your gross margin, so --gross-margin-pct is required. Marks: payback ok\n" +
-		"at 12 months or less, warn to 24; LTV:CAC ok at 3 or more, warn from 1. --json adds each source's\n" +
-		"levers (what cutting cost, raising revenue per account, cutting churn and the rest would do), the\n" +
-		"account's total with its paid and blended figures, and a cumulative curve. Analyze › Payback in\n" +
-		"the app shows the same.",
-	Example: "  p202 ltv payback --gross-margin-pct 80\n" +
+	Long: "How many months each traffic source takes to pay back what a new paying customer cost, its lifetime\n" +
+		"value against that cost (LTV:CAC), each with its likely range (80%), and a verdict: scale, keep, unsure\n" +
+		"(its likely range spans both a gain and a loss; customers_to_settle says how many more would settle it)\n" +
+		"or cut. The cost is the reports' spend in the window over the new paying customers whose first click was\n" +
+		"through the source; customers on a trial widen the range rather than count as paying. Revenue per\n" +
+		"account (after refunds), churn and expansion are the source's own, blended with the account's while the\n" +
+		"source has little history (measured.basis: source, blended or account).\n\n" +
+		"Prosper202 does not know your gross margin: --gross-margin-pct gives it, and when left out the margin\n" +
+		"saved on Analyze › Payback is used. --json adds each source's levers, the account's total and a summary\n" +
+		"of the verdicts with the spend each holds. Analyze › Payback in the app shows the same.",
+	Example: "  p202 ltv payback\n" +
 		"  p202 ltv payback --gross-margin-pct 75 --by campaign --period last30 --json\n" +
-		"  p202 ltv payback --gross-margin-pct 80 --other-spend 12000 --annual-discount-pct 15",
+		"  p202 ltv payback --other-spend 12000 --horizon-months 36",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		params, err := collectLtvPaybackParams(cmd)
 		if err != nil {
@@ -60,6 +60,11 @@ var ltvPaybackCmd = &cobra.Command{
 				return withHint(err, "GET /reports/payback is served from Prosper202 1.9.81; upgrade the server. "+
 					"`p202 ltv breakdown --by ppc_account` and `p202 ltv mrr` give its inputs on older ones.")
 			}
+			if errors.As(err, &apiErr) && apiErr.Status == 422 && params["gross_margin_pct"] == "" &&
+				strings.HasPrefix(apiErr.FieldErrors["gross_margin_pct"], "Required") {
+				return withHint(err, "Pass your margin, for example --gross-margin-pct 80, or save it once on "+
+					"Analyze › Payback in the app and leave the flag out from then on.")
+			}
 			return err
 		}
 		renderWithColumns(data, ltvPaybackTableColumns, nil)
@@ -71,8 +76,9 @@ var ltvPaybackCmd = &cobra.Command{
 
 // collectLtvPaybackParams reads every flag as the server will and refuses
 // what it would refuse, before any request: a dimension it does not group
-// by, a gross margin missing or out of range, a number it would not read,
-// and a window named twice.
+// by, a gross margin out of range, a number it would not read, and a window
+// named twice. A margin left out is the saved one, which only the server
+// knows, so its absence is the server's to refuse.
 func collectLtvPaybackParams(cmd *cobra.Command) (map[string]string, error) {
 	params, err := collectLtvParams(cmd)
 	if err != nil {
@@ -88,20 +94,14 @@ func collectLtvPaybackParams(cmd *cobra.Command) (map[string]string, error) {
 		}
 		params["by"] = v
 	}
-	margin := getStringFlagOrDefault(cmd, "ltv", "gross_margin_pct")
-	if margin == "" {
-		return nil, validationError("--gross-margin-pct is required: your gross margin as a percent of revenue").
-			WithHint("For example --gross-margin-pct 80. Prosper202 knows your revenue, not what it costs you to deliver it.")
-	}
 	decimals := []struct {
 		flag, param, value string
 		min, max           float64
 		minIncluded        bool
 		example            string
 	}{
-		{"--gross-margin-pct", "gross_margin_pct", margin, 0, 100, false, "--gross-margin-pct 80"},
+		{"--gross-margin-pct", "gross_margin_pct", getStringFlagOrDefault(cmd, "ltv", "gross_margin_pct"), 0, 100, false, "--gross-margin-pct 80"},
 		{"--other-spend", "other_spend", getStringFlagOrDefault(cmd, "ltv", "other_spend"), 0, 1e12, true, "--other-spend 12000"},
-		{"--annual-discount-pct", "annual_discount_pct", getStringFlagOrDefault(cmd, "ltv", "annual_discount_pct"), 0, 90, true, "--annual-discount-pct 15"},
 	}
 	for _, d := range decimals {
 		if d.value == "" {
@@ -129,8 +129,10 @@ func collectLtvPaybackParams(cmd *cobra.Command) (map[string]string, error) {
 	return params, nil
 }
 
-// ltvPaybackNote is the line under the table: the account's own figure and
-// how many sources borrowed its rates. "" when the answer has neither.
+// ltvPaybackNote is the line under the table: the account's own figure, the
+// verdicts counted with the spend each holds, how many sources lean on the
+// account's rates, and the margin when it was the saved one. "" when the
+// answer has none of these.
 func ltvPaybackNote(data []byte) string {
 	var resp struct {
 		Data []struct {
@@ -144,6 +146,14 @@ func ltvPaybackNote(data []byte) string {
 			Blended  map[string]json.RawMessage `json:"blended"`
 			Problems map[string]string          `json:"problems"`
 		} `json:"total"`
+		Summary struct {
+			Verdicts       map[string]int     `json:"verdicts"`
+			SpendByVerdict map[string]float64 `json:"spend_by_verdict"`
+		} `json:"summary"`
+		Settings struct {
+			GrossMarginPct    *float64 `json:"gross_margin_pct"`
+			GrossMarginSource string   `json:"gross_margin_source"`
+		} `json:"settings"`
 	}
 	if json.Unmarshal(data, &resp) != nil {
 		return ""
@@ -174,14 +184,34 @@ func ltvPaybackNote(data []byte) string {
 			parts = append(parts, fmt.Sprintf("Account (%s): payback %s, LTV:CAC %.1f.", *resp.Total.Main, payback, ratio))
 		}
 	}
-	borrowed := 0
+	var verdicts []string
+	for _, v := range []struct{ key, label string }{
+		{"scale", "scale"}, {"keep", "keep"}, {"unsure", "too early"}, {"cut", "cut back"}, {"not_judged", "not judged"},
+	} {
+		if n := resp.Summary.Verdicts[v.key]; n > 0 {
+			verdicts = append(verdicts, fmt.Sprintf("%d %s (spend %s)", n, v.label,
+				strconv.FormatFloat(resp.Summary.SpendByVerdict[v.key], 'f', 2, 64)))
+		}
+	}
+	if len(verdicts) > 0 {
+		parts = append(parts, "Verdicts: "+strings.Join(verdicts, ", ")+".")
+	}
+	blended, borrowed := 0, 0
 	for _, row := range resp.Data {
-		if row.Measured.Basis == "account" {
+		switch row.Measured.Basis {
+		case "blended":
+			blended++
+		case "account":
 			borrowed++
 		}
 	}
-	if borrowed > 0 {
-		parts = append(parts, fmt.Sprintf("%d source(s) listed have fewer than 20 paying customers and use the account's revenue, churn and expansion.", borrowed))
+	if blended+borrowed > 0 {
+		parts = append(parts, fmt.Sprintf("%d source(s) have too little history for rates of their own: %d blended "+
+			"with the account's, %d on the account's alone.", blended+borrowed, blended, borrowed))
+	}
+	if resp.Settings.GrossMarginSource == "saved" && resp.Settings.GrossMarginPct != nil {
+		parts = append(parts, fmt.Sprintf("Gross margin %s%%, the one saved on Analyze › Payback.",
+			strconv.FormatFloat(*resp.Settings.GrossMarginPct, 'f', -1, 64)))
 	}
 	return strings.Join(parts, " ")
 }
@@ -190,9 +220,8 @@ func init() {
 	addLtvTimeFilters(ltvPaybackCmd)
 	ltvPaybackCmd.Flags().StringP("by", "b", "", "Source dimension (default ppc_network)")
 	enumFlag(ltvPaybackCmd, "by", newEnum(ltvPaybackSources))
-	ltvPaybackCmd.Flags().String("gross_margin_pct", "", "Your gross margin as a percent of revenue, above 0, up to 100 (required)")
+	ltvPaybackCmd.Flags().String("gross_margin_pct", "", "Your gross margin as a percent of revenue, above 0, up to 100 (default: the one saved on Analyze › Payback)")
 	ltvPaybackCmd.Flags().String("other_spend", "", "Spend in the window no click carries (salaries, tools), for the account's blended figure")
-	ltvPaybackCmd.Flags().String("annual_discount_pct", "", "The discount annual plans get, as a percent (0-90); moves cash payback")
 	ltvPaybackCmd.Flags().String("horizon_months", "", "Months of gross profit lifetime value counts (12-240, default 60)")
 	ltvPaybackCmd.Flags().StringP("limit", "l", "", "Rows per page (max 500)")
 	ltvPaybackCmd.Flags().StringP("offset", "o", "", "Pagination offset")

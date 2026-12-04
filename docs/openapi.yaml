@@ -14478,26 +14478,32 @@ paths:
       summary: Payback months and LTV:CAC per traffic source
       description: >-
         How many months each traffic source takes to pay back what a new
-        customer cost, and its lifetime value against that cost. The cost is
-        the reports' (the same total_cost as GET /reports/breakdown) over the
-        window, divided by the customers first seen in the window whose first
-        click came through the source. Revenue per account (active MRR over
-        paying customers), customer churn (cancellations in the last 90 days,
-        as GET /ltv/mrr counts them), revenue churn and expansion (month on
-        month over the last six complete months, monthly-billed subscriptions
-        only; a customer's first paid month counts toward revenue churn when
-        they leave after it, never toward expansion or contraction) and the
-        share billed yearly are the source's own customers' as they stand,
-        in the account's currency. Expansion is cut back where it would
-        retain more than 120% of a year's revenue (`expansion_capped`). A source with fewer than 20 paying customers is judged on
-        the account's rates with its own cost (`measured.basis` is `account`
-        and `basis_reason` says why). Lifetime value is gross profit summed
-        over `horizon_months`; payback is the month the running gross profit
-        reaches the cost, fractional, or null when it never does within 600
-        months. Prosper202 does not know a business's gross margin, so
-        `gross_margin_pct` is required. Needs the `reports:read` scope and
-        the access_to_campaign_data permission; it names no customer, so an
-        AI connection reads it without Customer LTV's customer records.
+        paying customer cost, its lifetime value against that cost, each with
+        its likely range (80%), a confidence and a verdict. The cost is the
+        reports' (the same total_cost as GET /reports/breakdown) over the
+        window, divided by the new customers first seen in the window whose
+        first click came through the source and who have paid; customers on
+        a trial are counted apart (new_on_trial) and widen the range. Revenue
+        per account (billing MRR over paying customers, less refunds),
+        customer churn (cancellations in the last 90 days over the months
+        subscriptions were billing in them, from each one's first payment;
+        a trial cancelled before paying is no churn), revenue churn and
+        expansion (month on month over the last six complete months,
+        monthly-billed subscriptions only) and the share billed yearly are
+        the source's own customers' as they stand, in the account's
+        currency, blended with the account's while the source has little
+        history (measured.basis is source, blended or account). Expansion is
+        cut back where it would retain more than 120% of a year's revenue.
+        Lifetime value is gross profit summed over horizon_months; payback
+        is the month the running gross profit reaches the cost, fractional,
+        or null when it never does within 600 months. The verdict is scale,
+        keep, unsure (customers_to_settle says how many more paying customers
+        would settle it) or cut. Prosper202 does not know a business's gross
+        margin: gross_margin_pct gives it, and left out the margin saved on
+        Analyze › Payback is used; with none saved it is a 422. Needs the
+        reports:read scope and the access_to_campaign_data permission; it
+        names no customer, so an AI connection reads it without Customer
+        LTV's customer records.
       operationId: reportsPayback
       parameters:
       - name: by
@@ -14512,14 +14518,15 @@ paths:
         description: The source dimension; any other value is a 422
       - name: gross_margin_pct
         in: query
-        required: true
         schema:
           type: number
           exclusiveMinimum: true
           minimum: 0
           maximum: 100
           example: 80
-        description: Your gross margin as a percent of revenue, above 0 and at most 100
+        description: >-
+          Your gross margin as a percent of revenue, above 0 and at most 100.
+          Left out, the margin saved on Analyze › Payback; a 422 when none is saved.
       - name: period
         in: query
         description: >-
@@ -14540,14 +14547,6 @@ paths:
         description: >-
           Spend in the window that no click carries (salaries, tools). It
           goes into the account's blended figure only.
-      - name: annual_discount_pct
-        in: query
-        schema:
-          type: number
-          default: 0
-          minimum: 0
-          maximum: 90
-        description: The discount annual plans get, as a percent; it moves cash payback, not gross-profit payback
       - name: horizon_months
         in: query
         schema:
@@ -14572,6 +14571,26 @@ paths:
                       $ref: '#/components/schemas/LtvPaybackRow'
                   total:
                     $ref: '#/components/schemas/LtvPaybackTotal'
+                  summary:
+                    type: object
+                    description: The page's rows counted by verdict, with the spend each holds
+                    properties:
+                      sources: {type: integer}
+                      verdicts:
+                        type: object
+                        properties:
+                          scale: {type: integer}
+                          keep: {type: integer}
+                          unsure: {type: integer}
+                          cut: {type: integer}
+                          not_judged: {type: integer}
+                      spend_by_verdict:
+                        type: object
+                        additionalProperties: {type: number}
+                      spend: {type: number}
+                      spend_cut_share: {type: number, nullable: true, description: Share of the spend on sources whose verdict is cut}
+                      best: {$ref: '#/components/schemas/LtvPaybackNamed'}
+                      worst: {$ref: '#/components/schemas/LtvPaybackNamed'}
                   by:
                     type: string
                   currency:
@@ -14587,10 +14606,13 @@ paths:
                     type: object
                     properties:
                       gross_margin_pct: {type: number}
-                      annual_discount_pct: {type: number}
+                      gross_margin_source: {type: string, enum: [given, saved]}
                       horizon_months: {type: integer}
                       other_spend: {type: number}
-                      min_paying_customers: {type: integer, description: "Below this a source borrows the account's rates"}
+                      prior_subscription_months:
+                        type: integer
+                        description: "Months of subscriptions the account's churn counts as in every source's blend"
+                      likely_range: {type: number, description: "The probability the likely ranges hold, 0.8"}
                   measured_over:
                     type: object
                     properties:
@@ -21399,7 +21421,22 @@ components:
       type: object
       properties:
         paying_customers: {type: integer}
-        arpa: {type: number, nullable: true, description: "Active MRR per paying customer, in the account's currency"}
+        arpa: {type: number, nullable: true, description: "Billing MRR per paying customer today, in the account's currency"}
+        arpa_start:
+          type: number
+          nullable: true
+          description: >-
+            What today's paying customers paid when they began, per customer: each subscription's MRR
+            taken back by survivor_growth for every month it has billed. The model grows revenue from
+            here, so expansion already in today's figure is not counted twice.
+        survivor_growth:
+          type: number
+          nullable: true
+          description: >-
+            How a staying customer's revenue moves a month (expansion less contraction over the revenue
+            of those who stayed), as a fraction; held within 5% either way when taking arpa back to arpa_start
+        refund_rate: {type: number, nullable: true, description: "Refunded over billed subscription revenue, last six complete months"}
+        arpa_kept: {type: number, nullable: true, description: "arpa_start less refunds: what the model is given"}
         logo_churn: {type: number, nullable: true, description: Customers lost a month, as a fraction}
         revenue_churn: {type: number, nullable: true, description: Revenue lost or contracted a month, as a fraction}
         expansion:
@@ -21411,19 +21448,22 @@ components:
         expansion_measured: {type: number, nullable: true, description: "Expansion as measured, before any cut"}
         expansion_capped: {type: boolean, description: "True when expansion was cut back from expansion_measured"}
         annual_share: {type: number, nullable: true, description: Active subscriptions billed yearly, as a fraction}
-        canceled_in_window: {type: integer, description: "Subscriptions in the account's currency canceled in the last 90 days"}
+        canceled_in_window: {type: integer, description: "Paying subscriptions in the account's currency canceled in the last 90 days"}
+        exposure_months: {type: number, description: "Months subscriptions were billing in the last 90 days, each from its first payment"}
+        churn_events: {type: number, nullable: true, description: "The cancellations churn rests on, the account's share included: what the churn range is from"}
+        own_share: {type: number, nullable: true, description: "The source's own history's weight in its blended rates, 0 to 1"}
         other_currency_active:
           type: integer
           description: >-
             Active subscriptions billed in another currency than the account's: left out of every figure, as
             their revenue cannot be added to it
-        basis: {type: string, enum: [source, account]}
+        basis: {type: string, enum: [source, blended, account]}
         basis_reason:
           type: string
           nullable: true
           description: >-
-            Why the rates are not the source's own, or (for the account) that fewer than 20 paying customers
-            make them estimates
+            Why the rates are not the source's own alone, or (for the account) that it has little history to
+            measure them from
 
     LtvPaybackLever:
       type: object
@@ -21441,9 +21481,24 @@ components:
         id: {type: integer}
         name: {type: string, nullable: true}
         spend: {type: number}
-        new_customers: {type: integer}
+        new_customers: {type: integer, description: New customers in the window who have paid}
+        new_on_trial: {type: integer, description: New customers in the window on a trial who have not paid yet}
+        new_identified: {type: integer, description: Every new customer identified in the window, sign-ups included}
         cac: {type: number, nullable: true}
+        cac_low: {type: number, nullable: true}
+        cac_high: {type: number, nullable: true}
         payback_months: {type: number, nullable: true, description: Months of gross profit to cover the cost; null when never within 600 months}
+        payback_low: {type: number, nullable: true}
+        payback_high: {type: number, nullable: true, description: null when the range reaches past 600 months}
+        ltv_cac_low: {type: number, nullable: true}
+        ltv_cac_high: {type: number, nullable: true}
+        confidence: {type: string, nullable: true, enum: [high, medium, low]}
+        verdict: {type: string, nullable: true, enum: [scale, keep, unsure, cut]}
+        verdict_reason: {type: string}
+        customers_to_settle:
+          type: integer
+          nullable: true
+          description: For an unsure verdict, how many more new paying customers at this cost would settle it
         cash_payback_months: {type: number, nullable: true, description: As payback_months with annual prepay counted when it is paid}
         simple_payback_months: {type: number, nullable: true, description: Cost over one month's gross profit, with no churn}
         ltv: {type: number, nullable: true}
@@ -21462,6 +21517,15 @@ components:
           additionalProperties: {type: string}
         measured: {$ref: '#/components/schemas/LtvPaybackMeasured'}
 
+    LtvPaybackNamed:
+      type: object
+      nullable: true
+      properties:
+        id: {type: integer}
+        name: {type: string, nullable: true}
+        ltv_cac: {type: number}
+        verdict: {type: string}
+
     LtvPaybackJudged:
       type: object
       nullable: true
@@ -21474,6 +21538,16 @@ components:
         profit_per_customer: {type: number}
         payback_mark: {type: string, enum: [ok, warn, bad]}
         ltv_cac_mark: {type: string, enum: [ok, warn, bad]}
+        cac_low: {type: number, nullable: true}
+        cac_high: {type: number, nullable: true}
+        payback_low: {type: number, nullable: true}
+        payback_high: {type: number, nullable: true}
+        ltv_cac_low: {type: number, nullable: true}
+        ltv_cac_high: {type: number, nullable: true}
+        confidence: {type: string, nullable: true, enum: [high, medium, low]}
+        verdict: {type: string, nullable: true, enum: [scale, keep, unsure, cut]}
+        verdict_reason: {type: string}
+        customers_to_settle: {type: integer, nullable: true}
 
     LtvPaybackTotal:
       type: object
@@ -21486,9 +21560,11 @@ components:
         spend: {type: number}
         other_spend: {type: number}
         unattributed_spend: {type: number, description: "Cost the reports hold that no source row of this dimension carries"}
-        new_customers: {type: integer}
+        new_customers: {type: integer, description: New paying customers}
+        new_on_trial: {type: integer}
+        new_identified: {type: integer}
         paid_customers: {type: integer}
-        untracked_new_customers: {type: integer, description: New customers with no source}
+        untracked_new_customers: {type: integer, description: New paying customers with no source}
         measured: {$ref: '#/components/schemas/LtvPaybackMeasured'}
         paid: {$ref: '#/components/schemas/LtvPaybackJudged'}
         blended: {$ref: '#/components/schemas/LtvPaybackJudged'}

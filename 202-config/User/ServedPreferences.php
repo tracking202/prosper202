@@ -54,6 +54,8 @@ final class ServedPreferences
         'analytics_consent', 'analytics_consent_at', 'analytics_consent_source',
         'email_marketing_consent', 'email_marketing_consent_at', 'eu_consent_prompt_seen',
         'analytics_geo_is_eu', 'consent_version', 'consent_acked_version', 'analytics_revoked_version',
+        // The gross margin Analyze › Payback saves (Prosper202\Ltv\Payback\PaybackMargin).
+        'user_payback_margin_pct',
     ];
 
     /**

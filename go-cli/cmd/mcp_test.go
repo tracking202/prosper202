@@ -295,7 +295,6 @@ var mcpReadToolRequired = map[string]map[string]string{
 	"maxx_experiment_sources":  {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_insights": {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_live":     {"key": "exp_abcdefgh1234"},
-	"ltv_payback":              {"gross_margin_pct": "80"},
 	// It needs one source of copy; pasted copy is the one with no ids.
 	"text_ad_check_copy": {"copy": "H1: Spring sale on boots"},
 }

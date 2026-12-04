@@ -14,19 +14,23 @@ use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
 use Prosper202\Database\Connection;
 use Prosper202\Ltv\Payback\PaybackEngine;
+use Prosper202\Ltv\Payback\PaybackMargin;
 use Prosper202\Ltv\Payback\PaybackMeasures;
 use Prosper202\Ltv\Payback\PaybackReport;
 
 /**
  * GET /reports/payback: how many months each traffic source takes to pay back
- * what a customer cost, and its lifetime value against that cost
- * (PaybackReport). The cost is the reports' (GET /reports/breakdown, the
- * spend ledger's where it has the hour) over the window; the revenue per
- * account, churn and expansion are the source's customers' as they stand.
+ * what a paying customer cost, and its lifetime value against that cost,
+ * each with its likely range and a verdict (PaybackReport). The cost is the
+ * reports' (GET /reports/breakdown, the spend ledger's where it has the
+ * hour) over the window; the revenue per account, refunds, churn and
+ * expansion are the source's customers' as they stand.
  *
- * Prosper202 does not know a business's gross margin, so it is asked for
- * (gross_margin_pct): a payback on revenue rather than gross profit is
- * shorter than the real one by the margin, and reads as the real one.
+ * Prosper202 does not know a business's gross margin: it is the one figure
+ * asked for, as gross_margin_pct or as the margin the account saved on
+ * Analyze › Payback (PaybackMargin), and refused when neither is there. A
+ * payback on revenue rather than gross profit is shorter than the real one
+ * by the margin, and reads as the real one, so no margin is assumed.
  */
 class PaybackController
 {
@@ -34,8 +38,8 @@ class PaybackController
     use AccountTimezone;
 
     public const array PARAMS = [
-        'by', 'period', 'time_from', 'time_to', 'gross_margin_pct', 'other_spend',
-        'annual_discount_pct', 'horizon_months', 'limit', 'offset',
+        'by', 'period', 'time_from', 'time_to', 'gross_margin_pct', 'other_spend', 'horizon_months', 'limit',
+        'offset',
     ];
 
     /** The window when none is named: recent enough to be today's cost. */
@@ -80,12 +84,6 @@ class PaybackController
             false,
             'your gross margin as a percent of revenue, for example 80'
         );
-        if ($grossMargin === null) {
-            throw new ValidationException('gross_margin_pct is required', [
-                'gross_margin_pct' => 'Required: your gross margin as a percent of revenue, above 0 and at most 100,'
-                    . ' for example 80. Prosper202 knows your revenue, not what it costs you to deliver it.',
-            ]);
-        }
         $otherSpend = self::decimal(
             $params,
             'other_spend',
@@ -94,15 +92,6 @@ class PaybackController
             1e12,
             true,
             'spend no click carries (salaries, tools) in the window'
-        );
-        $discount = self::decimal(
-            $params,
-            'annual_discount_pct',
-            0.0,
-            0.0,
-            90.0,
-            true,
-            'the discount annual plans get, as a percent'
         );
         $horizon = QueryInt::param(
             $params,
@@ -117,6 +106,24 @@ class PaybackController
 
         $window = $this->window($params);
         [$from, $to] = $window['bounds'];
+        // The saved margin is read only once every parameter has passed, so a
+        // refused request reads nothing for it.
+        $marginSource = 'given';
+        if ($grossMargin === null) {
+            try {
+                $grossMargin = (new PaybackMargin(new Connection($this->db)))->saved($this->userId);
+            } catch (\Throwable $e) {
+                throw new DatabaseException('Payback read failed: ' . $e->getMessage(), $e);
+            }
+            $marginSource = 'saved';
+        }
+        if ($grossMargin === null) {
+            throw new ValidationException('gross_margin_pct is required', [
+                'gross_margin_pct' => 'Required: your gross margin as a percent of revenue, above 0 and at most 100,'
+                    . ' for example 80 for software. Prosper202 knows your revenue, not what it costs you to deliver'
+                    . ' it. Save it once on Analyze › Payback and it is used whenever this is left out.',
+            ]);
+        }
         $now ??= time();
 
         try {
@@ -128,15 +135,16 @@ class PaybackController
             $newCustomers = $measures->newCustomers($this->userId, $by, $from, $to);
             $subscriptions = $measures->subscriptions($this->userId, $by, $currency, $now);
             $movement = $measures->revenueMovement($this->userId, $by, $currency, $zone, $now);
+            $refunds = $measures->refunds($this->userId, $by, $currency, $zone, $now);
         } catch (HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
             throw new DatabaseException('Payback read failed: ' . $e->getMessage(), $e);
         }
 
-        $report = PaybackReport::build($spend, $totalSpend, $newCustomers, $subscriptions, $movement['rows'], [
+        $revenue = $movement['rows'];
+        $report = PaybackReport::build($spend, $totalSpend, $newCustomers, $subscriptions, $revenue, $refunds, [
             'gross_margin' => $grossMargin / 100,
-            'annual_discount' => $discount / 100,
             'horizon_months' => $horizon,
             'other_spend' => $otherSpend,
             'currency' => $currency,
@@ -149,15 +157,17 @@ class PaybackController
         return [
             'data' => $page,
             'total' => $report['total'],
+            'summary' => $report['summary'],
             'by' => $by,
             'currency' => $currency,
             'window' => $window['answer'],
             'settings' => [
                 'gross_margin_pct' => $grossMargin,
-                'annual_discount_pct' => $discount,
+                'gross_margin_source' => $marginSource,
                 'horizon_months' => $horizon,
                 'other_spend' => $otherSpend,
-                'min_paying_customers' => PaybackReport::MIN_PAYING_CUSTOMERS,
+                'prior_subscription_months' => PaybackReport::PRIOR_SUBSCRIPTION_MONTHS,
+                'likely_range' => 0.8,
             ],
             'measured_over' => [
                 'churn_window_days' => PaybackMeasures::CHURN_WINDOW_DAYS,

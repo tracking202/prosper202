@@ -7,6 +7,7 @@ namespace Tests\Ltv\Payback;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\Payback\PaybackMargin;
 use Prosper202\Ltv\Payback\PaybackMeasures;
 
 /**
@@ -180,43 +181,174 @@ final class PaybackMeasuresIntegrationTest extends TestCase
 
     public function testNewCustomersComeFromTheFirstClicksLatestVisitInTheWindow(): void
     {
+        // Customer 2 paid and left: paying. Customer 4 is on a free trial.
+        $this->exec('UPDATE 202_customers SET total_revenue = 25 WHERE customer_id = 2 AND user_id = 1');
+        $in = self::utc('2026-11-10 12:00');
+        $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
+                billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
+                current_period_end, canceled_at, created_at, updated_at) VALUES
+            (30, 1, 4, 's30', 'USD', 'month', 1, 'trialing', 0, $in, $in, $in, NULL, $in, $in)");
         $measures = new PaybackMeasures(new Connection(self::$db));
         $from = self::utc('2026-11-01 00:00');
         $to = self::utc('2026-11-30 23:59');
+        $row = static fn (?string $name, int $all, int $paying, int $trial): array
+            => ['name' => $name, 'new_customers' => $all, 'new_paying' => $paying, 'new_on_trial' => $trial];
 
         self::assertSame([
-            '20' => ['name' => 'Social', 'new_customers' => 2],
-            'none' => ['name' => null, 'new_customers' => 2],
+            '20' => $row('Social', 2, 2, 0),
+            // Customer 3's active subscription makes them paying though no
+            // revenue has been rolled up; customer 4 is not paying yet.
+            'none' => $row(null, 2, 1, 1),
         ], self::byId($measures->newCustomers(1, 'ppc_network', $from, $to)));
 
         self::assertSame([
-            '10' => ['name' => 'Search', 'new_customers' => 1],
-            '20' => ['name' => 'Social', 'new_customers' => 2],
-            'none' => ['name' => null, 'new_customers' => 2],
+            '10' => $row('Search', 1, 1, 0),
+            '20' => $row('Social', 2, 2, 0),
+            'none' => $row(null, 2, 1, 1),
         ], self::byId($measures->newCustomers(1, 'ppc_network', null, null)));
 
         // By account, the foreign network's account is account 1's own.
         self::assertSame([
-            '1' => ['name' => 'Search main', 'new_customers' => 1],
-            '2' => ['name' => 'Social main', 'new_customers' => 2],
-            '3' => ['name' => 'Odd one', 'new_customers' => 1],
-            'none' => ['name' => null, 'new_customers' => 1],
+            '1' => $row('Search main', 1, 1, 0),
+            '2' => $row('Social main', 2, 2, 0),
+            '3' => $row('Odd one', 1, 1, 0),
+            'none' => $row(null, 1, 0, 1),
         ], self::byId($measures->newCustomers(1, 'ppc_account', null, null)));
+    }
+
+    public function testTheGrossMarginIsSavedPerAccount(): void
+    {
+        $this->exec('DELETE FROM 202_users_pref WHERE user_id IN (1, 2)');
+        $this->exec('INSERT INTO 202_users_pref (user_id) VALUES (2)');
+        $margins = new PaybackMargin(new Connection(self::$db));
+        self::assertNull($margins->saved(1), 'no row');
+        self::assertNull($margins->saved(2), 'a row with none saved');
+
+        $margins->save(1, 72.456);
+        self::assertSame(72.46, $margins->saved(1), 'kept to two places');
+        self::assertNull($margins->saved(2), 'another account is untouched');
+        $margins->save(2, 35.0);
+        $margins->save(1, 80.0);
+        self::assertSame(80.0, $margins->saved(1));
+        self::assertSame(35.0, $margins->saved(2));
+
+        try {
+            $margins->save(1, 0.004);
+            self::fail('a margin that rounds to 0 was saved');
+        } catch (\InvalidArgumentException) {
+            self::assertSame(80.0, $margins->saved(1));
+        }
+    }
+
+    public function testRefundsAreTheShareOfSubscriptionBillingTakenBack(): void
+    {
+        $events = [
+            [15, 1, 5, 'refund', -25, 'USD', '2026-11-20 12:00', 1],
+            [16, 1, 3, 'chargeback', -40, 'USD', '2026-10-20 12:00', 6],
+            // The month still running, another currency, another account,
+            // and a refund of no subscription are each left out.
+            [17, 1, 5, 'refund', -50, 'USD', '2026-12-05 12:00', 1],
+            [18, 1, 1, 'refund', -30, 'EUR', '2026-11-20 12:00', 3],
+            [19, 2, 5, 'refund', -99, 'USD', '2026-11-20 12:00', 7],
+            [20, 1, 5, 'refund', -100, 'USD', '2026-11-20 12:00', null],
+        ];
+        $rows = [];
+        foreach ($events as [$id, $user, $customer, $type, $amount, $currency, $when, $sub]) {
+            $at = self::utc($when);
+            $rows[] = "($id, $user, $customer, '$type', $amount, '$currency', $at, '"
+                . ($sub === null ? 'api' : 'subscription') . "', " . ($sub ?? 'NULL') . ", $at)";
+        }
+        $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, subscription_id, created_at) VALUES ' . implode(', ', $rows));
+
+        $measures = new PaybackMeasures(new Connection(self::$db));
+        $refunds = $measures->refunds(1, 'ppc_network', 'USD', 'UTC', self::utc('2026-12-15 12:00'));
+        self::assertSame([
+            // May to November: subscription 1's 300 and the yearly 240.
+            '10' => ['name' => 'Search', 'billed' => 540.0, 'refunded' => 25.0],
+            'none' => ['name' => null, 'billed' => 80.0, 'refunded' => 40.0],
+        ], self::byId($refunds));
+    }
+
+    /**
+     * Subscription 4 paid once and was cancelled ten days ago; 8 is a trial
+     * cancelled before it billed; 9 is past due, billing since December 1.
+     */
+    private function addChurnCases(): void
+    {
+        $in = self::utc('2026-11-10 12:00');
+        $trial = self::utc('2026-11-20 12:00');
+        $dec1 = self::utc('2026-12-01 12:00');
+        $now = self::utc('2026-12-15 12:00');
+        $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
+                billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
+                current_period_end, canceled_at, created_at, updated_at) VALUES
+            (8, 1, 3, 's8', 'USD', 'month', 1, 'canceled', 15, $trial, $trial, $now, $dec1, $trial, $trial),
+            (9, 1, 4, 's9', 'USD', 'month', 1, 'past_due', 10, $dec1, $dec1, $now, NULL, $dec1, $dec1)");
+        $this->exec("INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, subscription_id, created_at) VALUES
+            (40, 1, 2, 'renewal', 25, 'USD', $in, 'subscription', 4, $in),
+            (41, 1, 4, 'renewal', 10, 'USD', $dec1, 'subscription', 9, $dec1)");
+    }
+
+    /**
+     * @param array<int, float> $byAge
+     * @return array<string, mixed>
+     */
+    private static function subsRow(
+        ?string $name,
+        int $paying,
+        float $mrr,
+        int $active,
+        int $annual,
+        int $canceled,
+        int $exposureDays,
+        int $otherCurrency,
+        array $byAge = []
+    ): array {
+        return ['name' => $name, 'mrr_by_age' => $byAge, 'paying_customers' => $paying, 'mrr' => $mrr,
+            'active' => $active,
+            'active_annual' => $annual, 'canceled_in_window' => $canceled,
+            'exposure_months' => $exposureDays * 86400 / PaybackMeasures::MONTH_SECONDS,
+            'other_currency_active' => $otherCurrency];
     }
 
     public function testSubscriptionsAreCountedBySourceInTheAccountsCurrency(): void
     {
+        $this->addChurnCases();
+        $measures = new PaybackMeasures(new Connection(self::$db));
+        $rows = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', self::utc('2026-12-15 12:00')));
+
+        // The window is the 90 days to December 15. A subscription bills from
+        // its first payment; one that never paid (the trial) is no churn.
+        self::assertSame([
+            // Both billed before the window: 90 days each. The monthly one
+            // first paid April 15, eight months ago; the yearly one in June.
+            '10' => self::subsRow('Search', 1, 70.0, 2, 1, 0, 180, 0, [6 => 20.0, 8 => 50.0]),
+            // Paid November 10, cancelled December 5. The euro subscription
+            // is in no rate, only counted apart.
+            '20' => self::subsRow('Social', 0, 0.0, 0, 0, 1, 25, 1),
+            // First paid October 15 (61 days), and the past-due one since
+            // December 1 (14), which is still a paying customer.
+            'none' => self::subsRow(null, 2, 50.0, 2, 0, 0, 75, 0, [0 => 10.0, 2 => 40.0]),
+        ], $rows);
+    }
+
+    public function testAnAccountRecordingNoPaymentsBillsEachSubscriptionFromItsStart(): void
+    {
+        $this->addChurnCases();
+        $this->exec('DELETE FROM 202_revenue_events WHERE user_id = 1');
         $measures = new PaybackMeasures(new Connection(self::$db));
         $rows = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', self::utc('2026-12-15 12:00')));
 
         self::assertSame([
-            '10' => ['name' => 'Search', 'paying_customers' => 1, 'mrr' => 70.0, 'active' => 2, 'active_annual' => 1,
-                'canceled_in_window' => 0, 'other_currency_active' => 0],
-            // The euro subscription is in no rate, only counted apart.
-            '20' => ['name' => 'Social', 'paying_customers' => 0, 'mrr' => 0.0, 'active' => 0, 'active_annual' => 0,
-                'canceled_in_window' => 1, 'other_currency_active' => 1],
-            'none' => ['name' => null, 'paying_customers' => 1, 'mrr' => 40.0, 'active' => 1, 'active_annual' => 0,
-                'canceled_in_window' => 0, 'other_currency_active' => 0],
+            // Both started September 1, three months ago.
+            '10' => self::subsRow('Search', 1, 70.0, 2, 1, 0, 180, 0, [3 => 70.0]),
+            '20' => self::subsRow('Social', 0, 0.0, 0, 0, 1, 25, 1),
+            // Nothing tells the trial apart, so it counts: started November
+            // 10 (35 days), the trial November 20 to December 1 (11), the
+            // past-due one since December 1 (14).
+            'none' => self::subsRow(null, 2, 50.0, 2, 0, 1, 60, 0, [0 => 10.0, 1 => 40.0]),
         ], $rows);
     }
 
@@ -230,8 +362,9 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         self::assertSame((new \DateTimeImmutable('2026-05-01 00:00', $zone))->getTimestamp(), $move['from']);
         self::assertSame((new \DateTimeImmutable('2026-12-01 00:00', $zone))->getTimestamp() - 1, $move['to']);
         self::assertSame([
-            // May->Jun 50, Jun->Jul 50 (+10), Jul->Aug 60 (-20), Aug->Sep 40 (lost), Oct->Nov 50.
-            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 40.0, 'contraction' => 20.0,
+            // May->Jun 50, Jun->Jul 50 (+10), Jul->Aug 60 (-20), Aug->Sep 40
+            // (nothing in September, but back in October: not lost), Oct->Nov 50.
+            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 0.0, 'contraction' => 20.0,
                 'expansion' => 10.0],
             'none' => ['name' => null, 'starting' => 40.0, 'lost' => 0.0, 'contraction' => 0.0, 'expansion' => 0.0],
         ], self::byId($move['rows']));
@@ -244,16 +377,24 @@ final class PaybackMeasuresIntegrationTest extends TestCase
                 first_seen_time, last_activity_time, first_click_id, created_at, updated_at) VALUES
             (8, 1, NULL, 'c8', $t, $t, NULL, $t, $t),
             (9, 1, NULL, 'c9', $t, $t, NULL, $t, $t),
-            (10, 1, NULL, 'c10', $t, $t, NULL, $t, $t)");
+            (10, 1, NULL, 'c10', $t, $t, NULL, $t, $t),
+            (11, 1, NULL, 'c11', $t, $t, NULL, $t, $t),
+            (12, 1, NULL, 'c12', $t, $t, NULL, $t, $t)");
         $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
                 billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
                 current_period_end, canceled_at, created_at, updated_at) VALUES
             (8, 1, 8, 's8', 'USD', 'month', 1, 'active', 49, $t, $t, $t, NULL, $t, $t),
             (9, 1, 9, 's9', 'USD', 'month', 1, 'canceled', 20, $t, $t, $t, $t, $t, $t),
-            (10, 1, 10, 's10', 'USD', 'month', 1, 'active', 30, $t, $t, $t, NULL, $t, $t)");
+            (10, 1, 10, 's10', 'USD', 'month', 1, 'active', 30, $t, $t, $t, NULL, $t, $t),
+            (11, 1, 11, 's11', 'USD', 'month', 1, 'canceled', 10, $t, $t, $t, $t, $t, $t),
+            (12, 1, 12, 's12', 'USD', 'month', 1, 'past_due', 10, $t, $t, $t, NULL, $t, $t)");
         // 8: a $1 first month, then the $49 plan. 9: paid once and left.
         // 10: first paid in April, before the months compared, so its May
-        // is not its first month and May -> June is expansion.
+        // is not its first month and May -> June is expansion. 11: July's
+        // renewal paid late in August beside August's own, then September's,
+        // then nothing: only September is lost, and August -> September is
+        // no contraction. 12: October, then November's paid late in
+        // December before now: not lost.
         $events = [
             [20, 8, 8, 1, '2026-09-15 12:00'],
             [21, 8, 8, 49, '2026-10-15 12:00'],
@@ -262,6 +403,12 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             [24, 10, 10, 10, '2026-04-15 12:00'],
             [25, 10, 10, 10, '2026-05-15 12:00'],
             [26, 10, 10, 30, '2026-06-15 12:00'],
+            [27, 11, 11, 10, '2026-06-28 12:00'],
+            [28, 11, 11, 10, '2026-08-03 12:00'],
+            [29, 11, 11, 10, '2026-08-28 12:00'],
+            [30, 11, 11, 10, '2026-09-28 12:00'],
+            [31, 12, 12, 10, '2026-10-29 12:00'],
+            [32, 12, 12, 10, '2026-12-04 12:00'],
         ];
         $rows = [];
         foreach ($events as [$id, $customer, $sub, $amount, $when]) {
@@ -274,11 +421,12 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         $measures = new PaybackMeasures(new Connection(self::$db));
         $move = $measures->revenueMovement(1, 'ppc_network', 'USD', 'Asia/Kolkata', self::utc('2026-12-15 12:00'));
         self::assertSame([
-            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 40.0, 'contraction' => 20.0,
+            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 0.0, 'contraction' => 20.0,
                 'expansion' => 10.0],
-            // 40 (customer 3) + 1 and 49 (8) + 20 (9) + 10 and 30 (10);
-            // lost: 9's 20 and 10's June 30; expansion: 10's May -> June only.
-            'none' => ['name' => null, 'starting' => 150.0, 'lost' => 50.0, 'contraction' => 0.0,
+            // 40 (customer 3) + 1 and 49 (8) + 20 (9) + 10 and 30 (10) + 10,
+            // 20 and 10 (11) + 10 (12); lost: 9's 20, 10's June 30 and 11's
+            // September 10; expansion: 10's May -> June only.
+            'none' => ['name' => null, 'starting' => 200.0, 'lost' => 60.0, 'contraction' => 0.0,
                 'expansion' => 20.0],
         ], self::byId($move['rows']));
     }

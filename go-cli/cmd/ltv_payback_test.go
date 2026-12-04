@@ -6,17 +6,25 @@ import (
 )
 
 const ltvPaybackAnswer = `{"data":[
- {"id":10,"name":"Search","spend":3000,"new_customers":20,"cac":150,"payback_months":4.2,"cash_payback_months":4.0,
-  "ltv":2400,"ltv_cac":16,"payback_mark":"ok","ltv_cac_mark":"ok","measured":{"basis":"source"}},
- {"id":20,"name":"Social","spend":1000,"new_customers":2,"cac":500,"payback_months":14.1,"cash_payback_months":14.1,
-  "ltv":2400,"ltv_cac":4.8,"payback_mark":"warn","ltv_cac_mark":"ok","measured":{"basis":"account"}}],
+ {"id":10,"name":"Search","verdict":"scale","spend":3000,"new_customers":20,"new_on_trial":3,"cac":150,
+  "payback_months":4.2,"payback_low":3.1,"payback_high":6.0,"ltv":2400,"ltv_cac":16,"ltv_cac_low":11,"ltv_cac_high":21,
+  "confidence":"medium","measured":{"basis":"source"}},
+ {"id":20,"name":"Social","verdict":"unsure","spend":1000,"new_customers":2,"new_on_trial":0,"cac":500,
+  "payback_months":14.1,"payback_low":5.2,"payback_high":null,"ltv":2400,"ltv_cac":4.8,"ltv_cac_low":0.6,
+  "ltv_cac_high":12.5,"confidence":"low","customers_to_settle":7,"measured":{"basis":"account"}},
+ {"id":30,"name":"Video","verdict":"keep","spend":500,"new_customers":4,"new_on_trial":1,"cac":125,
+  "payback_months":8,"payback_low":5,"payback_high":13,"ltv":900,"ltv_cac":7.2,"ltv_cac_low":2.1,"ltv_cac_high":14,
+  "confidence":"low","measured":{"basis":"blended"}}],
  "total":{"main":"paid","paid":{"payback_months":5.3,"ltv_cac":12.6},"blended":{"payback_months":7.5,"ltv_cac":8.4}},
+ "summary":{"sources":3,"verdicts":{"scale":1,"keep":1,"unsure":1,"cut":0,"not_judged":0},
+  "spend_by_verdict":{"scale":3000,"keep":500,"unsure":1000,"cut":0,"not_judged":0}},
+ "settings":{"gross_margin_pct":80,"gross_margin_source":"saved"},
  "by":"ppc_network","currency":"USD","truncated":false,"limit":50,"offset":0}`
 
 func TestLtvPaybackSendsWhatTheServerReads(t *testing.T) {
 	srv := newLtvServer(t, func(ltvRequest) (int, string) { return 200, ltvPaybackAnswer })
 	stdout, stderr, err := executeCommand("ltv", "payback", "--gross-margin-pct", "80", "--by", "campaign",
-		"--period", "last30", "--other-spend", "12000.5", "--annual-discount-pct", "15", "--horizon-months", "36",
+		"--period", "last30", "--other-spend", "12000.5", "--horizon-months", "36",
 		"--limit", "20", "--offset", "40")
 	if err != nil {
 		t.Fatalf("ltv payback: %v", err)
@@ -27,7 +35,7 @@ func TestLtvPaybackSendsWhatTheServerReads(t *testing.T) {
 	}
 	q := queryOf(t, req.RawQuery)
 	want := map[string]string{"gross_margin_pct": "80", "by": "campaign", "period": "last30", "other_spend": "12000.5",
-		"annual_discount_pct": "15", "horizon_months": "36", "limit": "20", "offset": "40"}
+		"horizon_months": "36", "limit": "20", "offset": "40"}
 	for k, v := range want {
 		if q.Get(k) != v {
 			t.Errorf("%s = %q, want %q (query %s)", k, q.Get(k), v, req.RawQuery)
@@ -36,14 +44,51 @@ func TestLtvPaybackSendsWhatTheServerReads(t *testing.T) {
 	if len(q) != len(want) {
 		t.Errorf("query = %s, want only %v", req.RawQuery, want)
 	}
-	for _, col := range []string{"Search", "Social", "payback_months", "ltv_cac"} {
+	for _, col := range []string{"Search", "Social", "verdict", "unsure", "payback_low", "ltv_cac_high", "new_on_trial",
+		"confidence"} {
 		if !strings.Contains(strings.ToLower(stdout), strings.ToLower(col)) {
 			t.Errorf("table lacks %q:\n%s", col, stdout)
 		}
 	}
-	if !strings.Contains(stderr, "Account (paid): payback 5.3 months, LTV:CAC 12.6.") ||
-		!strings.Contains(stderr, "1 source(s) listed have fewer than 20 paying customers") {
-		t.Errorf("stderr note = %q", stderr)
+	for _, line := range []string{
+		"Account (paid): payback 5.3 months, LTV:CAC 12.6.",
+		"Verdicts: 1 scale (spend 3000.00), 1 keep (spend 500.00), 1 too early (spend 1000.00).",
+		"2 source(s) have too little history for rates of their own: 1 blended with the account's, 1 on the account's alone.",
+		"Gross margin 80%, the one saved on Analyze › Payback.",
+	} {
+		if !strings.Contains(stderr, line) {
+			t.Errorf("stderr note lacks %q:\n%s", line, stderr)
+		}
+	}
+}
+
+func TestLtvPaybackLeavesTheMarginToTheServerWhenNoneIsGiven(t *testing.T) {
+	srv := newLtvServer(t, func(ltvRequest) (int, string) { return 200, ltvPaybackAnswer })
+	if _, _, err := executeCommand("ltv", "payback"); err != nil {
+		t.Fatalf("ltv payback with no margin: %v", err)
+	}
+	if q := queryOf(t, srv.only(t).RawQuery); q.Has("gross_margin_pct") {
+		t.Errorf("sent gross_margin_pct=%q with no flag given", q.Get("gross_margin_pct"))
+	}
+}
+
+func TestLtvPaybackWithNoMarginSavedSaysWhereToSaveIt(t *testing.T) {
+	newLtvServer(t, func(ltvRequest) (int, string) {
+		return 422, `{"error":true,"status":422,"message":"gross_margin_pct is required",` +
+			`"field_errors":{"gross_margin_pct":"Required: your gross margin as a percent of revenue"}}`
+	})
+	stdout, _, err := executeCommand("ltv", "payback")
+	if err == nil {
+		t.Fatal("want the 422 back")
+	}
+	if code := exitCodeForError(err); code != ExitValidation {
+		t.Errorf("exit %d, want %d", code, ExitValidation)
+	}
+	if h := hintFor(err); !strings.Contains(h, "--gross-margin-pct 80") || !strings.Contains(h, "Analyze › Payback") {
+		t.Errorf("hint = %q", h)
+	}
+	if strings.TrimSpace(stdout) != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
 	}
 }
 
@@ -78,14 +123,13 @@ func TestLtvPaybackRefusesWhatTheServerWouldBeforeAnyRequest(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{}, "--gross-margin-pct is required"},
 		{[]string{"--gross-margin-pct", "0"}, "above 0"},
 		{[]string{"--gross-margin-pct", "100.5"}, "at most 100"},
 		{[]string{"--gross-margin-pct", "80abc"}, "plain number"},
 		{[]string{"--gross-margin-pct", "-5"}, "plain number"},
 		{[]string{"--gross-margin-pct", "80%"}, "plain number"},
 		{[]string{"--gross-margin-pct", "1e2"}, "plain number"},
-		{[]string{"--gross-margin-pct", "80", "--annual-discount-pct", "95"}, "at most 90"},
+		{[]string{"--gross-margin-pct", "80", "--annual-discount-pct", "15"}, "unknown flag"},
 		{[]string{"--gross-margin-pct", "80", "--other-spend", "1e3"}, "--other-spend"},
 		{[]string{"--gross-margin-pct", "80", "--horizon-months", "11"}, "12 to 240"},
 		{[]string{"--gross-margin-pct", "80", "--horizon-months", "241"}, "12 to 240"},

@@ -7,23 +7,44 @@ namespace Prosper202\Ltv\Payback;
 /**
  * Payback months and LTV:CAC per traffic source, from what PaybackMeasures
  * reads and the reports' spend: each source's acquisition cost is its spend
- * in the window over the customers it brought in the window, judged against
- * the revenue per account, churn and expansion of its customers.
+ * in the window over the paying customers it brought in the window, judged
+ * against the revenue per account (less what refunds take back), churn and
+ * expansion of its customers.
  *
- * A source with fewer than MIN_PAYING_CUSTOMERS paying customers is judged on
- * the account's revenue per account, churn and expansion (basis `account`),
- * with its own acquisition cost: twenty is where GET /ltv/predict stops
- * reading a cohort on its own, and a churn rate from a handful of
- * subscriptions says more about the handful than the source.
+ * A source's rates are its own customers' blended with the account's, in
+ * proportion to how much history each has: the account's rates count as
+ * PRIOR_SUBSCRIPTION_MONTHS of subscription history (twenty subscriptions
+ * over the 90-day churn window) and a source's own history is added to
+ * them. A source with years of its own subscribers is judged on them; one
+ * with a handful leans on the account; one with none is the account's. No
+ * cliff at a customer count moves a source's figures from one day to the
+ * next. `measured.own_share` says how much of a source's churn is its own.
+ *
+ * Every judged figure carries an 80% likely range (PaybackUncertainty) from
+ * the two counts it rests on, the cancellations behind churn and the new
+ * customers behind the cost, and a verdict read from the range, not the
+ * middle: a source is worth scaling only when even its cautious end pays
+ * back within a year at three times its cost, and costs more than it earns
+ * only when even its hopeful end does.
  *
  * The account's own figure (`total`) takes every new customer and every
- * cost the reports know of: `paid` is the spend over the customers whose
- * source spent, `blended` adds other_spend (what no click carries: salaries,
- * tools) over every new customer, tracked or not.
+ * cost the reports know of: `paid` is the spend over the paying customers
+ * whose source spent, `blended` adds other_spend (what no click carries:
+ * salaries, tools) over every new paying customer, tracked or not.
  */
 final class PaybackReport
 {
-    public const int MIN_PAYING_CUSTOMERS = 20;
+    /** Subscription-months of history the account's churn counts as in a source's (20 x 3). */
+    public const float PRIOR_SUBSCRIPTION_MONTHS = 60.0;
+
+    /** Customers the account's revenue per account and billing mix count as in a source's. */
+    public const float PRIOR_CUSTOMERS = 5.0;
+
+    /**
+     * Below this many paying customers the account's own rates are rough,
+     * and said so: the likely ranges show how rough.
+     */
+    public const int FEW_PAYING_CUSTOMERS = 20;
 
     /**
      * The most a year of revenue retention the model is given: 120%, what
@@ -34,19 +55,45 @@ final class PaybackReport
      */
     public const float MAX_NET_RETENTION_12M = 1.2;
 
+    /** The most a staying customer's revenue is taken to move in a month, up or down (startingRevenue()). */
+    public const float MAX_SURVIVOR_GROWTH = 0.05;
+
+    /**
+     * Events added to a count the account's churn is measured on: the
+     * median of the rate a Poisson count of c gives under a Jeffreys prior
+     * is near (c + 1/6) over the exposure, so a count of none reads as a
+     * small rate, not as none at all (no churn would make every lifetime
+     * the whole horizon).
+     */
+    public const float UNSEEN_EVENTS = 1 / 6;
+
+    /** A source is worth scaling when its cautious end returns this and pays back within SCALE_PAYBACK_MONTHS. */
+    public const float SCALE_LTV_CAC = 3.0;
+    public const float SCALE_PAYBACK_MONTHS = 12.0;
+
+    /** Each verdict, best first. */
+    public const array VERDICTS = ['scale', 'keep', 'unsure', 'cut'];
+
+    /** A range whose high end is at most this many times its low end is High confidence; MEDIUM_SPREAD for Medium. */
+    private const float HIGH_SPREAD = 1.6;
+    private const float MEDIUM_SPREAD = 3.0;
+
+    /** More new customers than this to settle a verdict is not said as a number. */
+    private const int MOST_TO_SETTLE = 10000;
+
     /**
      * @param list<array{id: int, name: string, cost: float}> $spend the reports' cost per source in the window
      * @param float $totalSpend the reports' cost in the window, sources or none
-     * @param list<array{id: ?int, name: ?string, new_customers: int}> $newCustomers
+     * @param list<array<string, mixed>> $newCustomers PaybackMeasures::newCustomers()
      * @param list<array<string, mixed>> $subscriptions PaybackMeasures::subscriptions()
      * @param list<array<string, mixed>> $movement PaybackMeasures::revenueMovement()['rows']
-     * @param array{gross_margin: float, annual_discount: float, horizon_months: int, other_spend: float,
-     *     currency?: string} $settings
+     * @param list<array<string, mixed>> $refunds PaybackMeasures::refunds()
+     * @param array{gross_margin: float, horizon_months: int, other_spend: float, currency?: string} $settings
      * @param int $offset the first row to work out, in the rows' order (spend, then new customers)
      * @param ?int $take how many rows to work out from $offset (null: every one). Only these get a
      *     model: the total needs every source's spend and customers, not every source's model, and an
      *     account with tens of thousands of sources would not fit a request's memory otherwise.
-     * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>}
+     * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>, summary: array<string, mixed>}
      */
     public static function build(
         array $spend,
@@ -54,6 +101,7 @@ final class PaybackReport
         array $newCustomers,
         array $subscriptions,
         array $movement,
+        array $refunds,
         array $settings,
         int $offset = 0,
         ?int $take = null
@@ -64,7 +112,8 @@ final class PaybackReport
         $sources = [];
         $named = static function (array &$sources, ?int $id, ?string $name): void {
             if ($id !== null && !isset($sources[$id])) {
-                $sources[$id] = ['id' => $id, 'name' => $name, 'spend' => 0.0, 'new_customers' => 0];
+                $sources[$id] = ['id' => $id, 'name' => $name, 'spend' => 0.0, 'new_customers' => 0,
+                    'new_on_trial' => 0, 'new_identified' => 0];
             }
         };
         foreach ($spend as $row) {
@@ -73,80 +122,82 @@ final class PaybackReport
                 $sources[$row['id']]['spend'] = $row['cost'];
             }
         }
+        $all = ['new_customers' => 0, 'new_on_trial' => 0, 'new_identified' => 0];
         $untracked = 0;
-        $allNew = 0;
         foreach ($newCustomers as $row) {
-            $allNew += $row['new_customers'];
+            $counts = [
+                'new_customers' => $row['new_paying'],
+                'new_on_trial' => $row['new_on_trial'],
+                'new_identified' => $row['new_customers'],
+            ];
+            foreach ($counts as $key => $n) {
+                $all[$key] += $n;
+            }
             if ($row['id'] === null) {
-                $untracked += $row['new_customers'];
+                $untracked += $counts['new_customers'];
                 continue;
             }
             $named($sources, $row['id'], $row['name']);
-            $sources[$row['id']]['new_customers'] = $row['new_customers'];
+            $sources[$row['id']] = $counts + $sources[$row['id']];
         }
 
-        $subsById = self::byId($subscriptions);
-        $moveById = self::byId($movement);
-        $account = ['basis' => 'account'] + self::measured(self::summed($subscriptions), self::summed($movement));
-        if ($account['paying_customers'] < self::MIN_PAYING_CUSTOMERS) {
-            $account['basis_reason'] = 'The account has ' . self::customers($account['paying_customers'])
-                . ' (fewer than ' . self::MIN_PAYING_CUSTOMERS . '), so its churn and expansion are measured on'
-                . ' too few to rely on' . ($account['canceled_in_window'] === 0 ? ', and no cancellation yet' : '')
-                . ': lifetime value and LTV:CAC are estimates until more customers have paid for longer.';
-        }
+        $account = self::accountRates(self::summed($subscriptions), self::summed($movement), self::summed($refunds));
         $currency = $settings['currency'] ?? null;
 
-        $paidCustomers = 0;
+        $paid = ['new_customers' => 0, 'new_on_trial' => 0];
         $sourcedSpend = 0.0;
         foreach ($sources as $source) {
             $sourcedSpend += $source['spend'];
             if ($source['spend'] > 0) {
-                $paidCustomers += $source['new_customers'];
+                $paid['new_customers'] += $source['new_customers'];
+                $paid['new_on_trial'] += $source['new_on_trial'];
             }
         }
         $sources = array_values($sources);
         usort($sources, static fn (array $a, array $b): int => [$b['spend'], $b['new_customers'], $a['id']]
             <=> [$a['spend'], $a['new_customers'], $b['id']]);
 
+        $subsById = self::byId($subscriptions);
+        $moveById = self::byId($movement);
+        $refundsById = self::byId($refunds);
         $rows = [];
         foreach (array_slice($sources, $offset, $take) as $source) {
             $id = $source['id'];
-            $own = self::measured($subsById[$id] ?? null, $moveById[$id] ?? null);
-            $measured = $own;
-            if ($own['paying_customers'] < self::MIN_PAYING_CUSTOMERS) {
-                $measured = [
-                    'paying_customers' => $own['paying_customers'],
-                    'other_currency_active' => $own['other_currency_active'],
-                ] + $account;
-                $measured['basis'] = 'account';
-                $measured['basis_reason'] = self::customers($own['paying_customers']) . ' (fewer than '
-                    . self::MIN_PAYING_CUSTOMERS . '), so the account\'s rates stand in for the source\'s'
-                    . ($account['basis_reason'] === null ? '' : '. ' . $account['basis_reason']);
-            }
-            $model = self::explained(PaybackEngine::calc(self::inputs($measured, $settings) + [
+            $measured = self::sourceRates(
+                $subsById[$id] ?? null,
+                $moveById[$id] ?? null,
+                $refundsById[$id] ?? null,
+                $account
+            );
+            $in = self::inputs($measured, $settings) + [
                 'paid_spend' => $source['spend'],
                 'paid_customers' => (float) $source['new_customers'],
-            ]), $measured, $currency);
+            ];
             $rows[] = [
                 'id' => $source['id'],
                 'name' => $source['name'],
                 'spend' => $source['spend'],
                 'new_customers' => $source['new_customers'],
-            ] + self::verdict($model, 'paid') + ['measured' => $measured];
+                'new_on_trial' => $source['new_on_trial'],
+                'new_identified' => $source['new_identified'],
+            ] + self::judged($in, $measured, $currency, $source['new_on_trial']) + ['measured' => $measured];
         }
 
-        $model = self::explained(PaybackEngine::calc(self::inputs($account, $settings) + [
+        $in = self::inputs($account, $settings) + [
             'paid_spend' => $totalSpend,
-            'paid_customers' => (float) $paidCustomers,
-            'all_customers' => (float) $allNew,
+            'paid_customers' => (float) $paid['new_customers'],
+            'all_customers' => (float) $all['new_customers'],
             'other_spend' => $settings['other_spend'],
-        ]), $account, $currency);
+        ];
+        $model = self::explained(PaybackEngine::calc($in), $account, $currency, $in);
         $total = [
             'spend' => $totalSpend,
             'other_spend' => $settings['other_spend'],
             'unattributed_spend' => max(0.0, round($totalSpend - $sourcedSpend, 5)),
-            'new_customers' => $allNew,
-            'paid_customers' => $paidCustomers,
+            'new_customers' => $all['new_customers'],
+            'new_on_trial' => $all['new_on_trial'],
+            'new_identified' => $all['new_identified'],
+            'paid_customers' => $paid['new_customers'],
             'untracked_new_customers' => $untracked,
             'measured' => $account,
         ];
@@ -158,59 +209,233 @@ final class PaybackReport
                 'gross_revenue_churn', 'revenue_retained_per_month', 'net_revenue_retention_12m',
                 'levers', 'curve', 'notes',
             ]));
+            foreach (['paid' => $paid['new_on_trial'], 'blended' => $all['new_on_trial']] as $view => $trial) {
+                if ($total[$view] !== null) {
+                    $total[$view] += self::ranged($in, $model, $account, $view, $trial);
+                }
+            }
         }
 
-        return ['rows' => $rows, 'total' => $total];
+        return ['rows' => $rows, 'total' => $total, 'summary' => self::summary($rows)];
     }
 
     /**
-     * A source's figures from its subscriptions and revenue movement (null:
-     * none), each rate null when there is nothing to measure it on.
+     * The account's rates from its sources' sums. Customer and revenue churn
+     * add UNSEEN_EVENTS to what they count.
+     *
+     * @param array<string, int|float> $subs
+     * @param array<string, int|float> $move
+     * @param array<string, int|float> $refunds
+     * @return array<string, mixed>
+     */
+    public static function accountRates(array $subs, array $move, array $refunds): array
+    {
+        $raw = self::raw($subs, $move, $refunds);
+        $arpa = $raw['paying'] > 0 ? $raw['mrr'] / $raw['paying'] : null;
+        $growth = $raw['kept_starting'] > 0 ? $raw['kept_change'] / $raw['kept_starting'] : null;
+        $revenueChurn = null;
+        if ($raw['starting'] > 0) {
+            $unseen = $arpa === null ? 0.0 : self::UNSEEN_EVENTS * $arpa;
+            $revenueChurn = min(1.0, ($raw['lost_and_contraction'] + $unseen) / $raw['starting']);
+        }
+        $measured = self::finished([
+            'arpa' => $arpa,
+            'arpa_start' => $raw['paying'] > 0 ? self::startingRevenue($raw, $growth) / $raw['paying'] : null,
+            'survivor_growth' => $growth,
+            'refund_rate' => $raw['billed'] > 0 ? min(1.0, $raw['refunded'] / $raw['billed']) : null,
+            'logo_churn' => $raw['exposure'] > 0 ? ($raw['canceled'] + self::UNSEEN_EVENTS) / $raw['exposure'] : null,
+            'revenue_churn' => $revenueChurn,
+            'expansion' => $raw['starting'] > 0 ? $raw['expansion'] / $raw['starting'] : null,
+            'annual_share' => $raw['active'] > 0 ? $raw['annual'] / $raw['active'] : null,
+            'churn_events' => $raw['canceled'] + PaybackUncertainty::MIN_EVENTS,
+            'own_share' => 1.0,
+        ], $raw, 'account');
+        if ($raw['paying'] < self::FEW_PAYING_CUSTOMERS) {
+            $measured['basis_reason'] = 'The account has ' . self::customers((int) $raw['paying']) . ', so its'
+                . ' churn and expansion rest on little history' . ($raw['canceled'] === 0 ? ' and no cancellation'
+                . ' yet' : '') . ': the likely ranges show how far the figures could move as more customers pay'
+                . ' for longer.';
+        }
+
+        return $measured;
+    }
+
+    /**
+     * A source's rates: its own counts with the account's rates added as
+     * history of PRIOR_SUBSCRIPTION_MONTHS (churn, revenue churn, expansion
+     * and refunds, the revenue ones weighted by the account's revenue per
+     * account) and PRIOR_CUSTOMERS (revenue per account, the share billed
+     * yearly). A rate the account cannot measure either is the source's own,
+     * or null.
      *
      * @param ?array<string, mixed> $subs
      * @param ?array<string, mixed> $move
-     * `expansion` is what the model is given: the measured figure
-     * (`expansion_measured`), cut back where it would retain more than
-     * MAX_NET_RETENTION_12M of a year's revenue (`expansion_capped`).
-     *
-     * @return array{paying_customers: int, arpa: ?float, logo_churn: ?float, revenue_churn: ?float,
-     *     expansion: ?float, expansion_measured: ?float, expansion_capped: bool, annual_share: ?float,
-     *     canceled_in_window: int, other_currency_active: int, basis: string, basis_reason: ?string}
+     * @param ?array<string, mixed> $refunds
+     * @param array<string, mixed> $account accountRates()
+     * @return array<string, mixed>
      */
-    public static function measured(?array $subs, ?array $move): array
+    public static function sourceRates(?array $subs, ?array $move, ?array $refunds, array $account): array
     {
-        $paying = (int) ($subs['paying_customers'] ?? 0);
+        $raw = self::raw($subs ?? [], $move ?? [], $refunds ?? []);
+        $k = self::PRIOR_SUBSCRIPTION_MONTHS;
+        $prior = self::PRIOR_CUSTOMERS;
+        $revenueWeight = $account['arpa'] === null ? 0.0 : $k * $account['arpa'];
+        $blend = static function (float $own, float $over, ?float $accountRate, float $weight): ?float {
+            if ($accountRate === null || !($weight > 0)) {
+                return $over > 0 ? $own / $over : null;
+            }
+
+            return ($own + $accountRate * $weight) / ($over + $weight);
+        };
+        $accountLogo = $account['logo_churn'];
+        $ownShare = $accountLogo === null
+            ? ($raw['exposure'] > 0 ? 1.0 : 0.0)
+            : $raw['exposure'] / ($raw['exposure'] + $k);
+        $basis = $ownShare >= 0.5 ? 'source' : ($ownShare > 0 ? 'blended' : 'account');
+        $growth = $blend($raw['kept_change'], $raw['kept_starting'], $account['survivor_growth'], $revenueWeight);
+        $measured = self::finished([
+            'arpa' => $blend($raw['mrr'], $raw['paying'], $account['arpa'], $prior),
+            'arpa_start' => $blend(
+                self::startingRevenue($raw, $growth),
+                $raw['paying'],
+                $account['arpa_start'],
+                $prior
+            ),
+            'survivor_growth' => $growth,
+            'refund_rate' => $blend($raw['refunded'], $raw['billed'], $account['refund_rate'], $revenueWeight),
+            'logo_churn' => $blend($raw['canceled'], $raw['exposure'], $accountLogo, $k),
+            'revenue_churn' => $blend(
+                $raw['lost_and_contraction'],
+                $raw['starting'],
+                $account['revenue_churn'],
+                $revenueWeight
+            ),
+            'expansion' => $blend($raw['expansion'], $raw['starting'], $account['expansion_measured'], $revenueWeight),
+            'annual_share' => $blend($raw['annual'], $raw['active'], $account['annual_share'], $prior),
+            'churn_events' => $raw['canceled'] + ($accountLogo === null ? 0.0 : $accountLogo * $k),
+            'own_share' => $ownShare,
+        ], $raw, $basis);
+        if ($basis !== 'source') {
+            $measured['basis_reason'] = $basis === 'account'
+                ? 'None of its customers has a subscription history yet, so the account\'s rates stand in for its'
+                    . ' own; its cost is its own.'
+                : 'Its ' . self::customers((int) $raw['paying']) . ' carry ' . round($ownShare * 100)
+                    . '% of its churn figure and the account\'s rates the rest, until it has more history of'
+                    . ' its own.';
+            if ($account['basis_reason'] !== null) {
+                $measured['basis_reason'] .= ' ' . $account['basis_reason'];
+            }
+        }
+
+        return $measured;
+    }
+
+    /**
+     * The counts behind a set of rates, every one 0 when the row is missing.
+     *
+     * @param array<string, mixed> $subs
+     * @param array<string, mixed> $move
+     * @param array<string, mixed> $refunds
+     * @return array<string, float|int>
+     */
+    private static function raw(array $subs, array $move, array $refunds): array
+    {
         $active = (int) ($subs['active'] ?? 0);
         $canceled = (int) ($subs['canceled_in_window'] ?? 0);
-        $atRisk = $active + $canceled;
-        $starting = (float) ($move['starting'] ?? 0.0);
-        $months = PaybackMeasures::CHURN_WINDOW_DAYS / 30;
-        // GET /ltv/mrr's churn: cancellations in the window, a month's
-        // worth, over those who were subscribed at some point in it.
-        $logo = $atRisk > 0 ? ($canceled / $months) / $atRisk : null;
-        $revenueChurn = $starting > 0 ? ((float) $move['lost'] + (float) $move['contraction']) / $starting : null;
-        $expansion = $starting > 0 ? (float) $move['expansion'] / $starting : null;
+
+        return [
+            'paying' => (int) ($subs['paying_customers'] ?? 0),
+            'mrr' => (float) ($subs['mrr'] ?? 0.0),
+            'active' => $active,
+            'annual' => (int) ($subs['active_annual'] ?? 0),
+            'canceled' => $canceled,
+            // Cancellations in the window over the months subscriptions
+            // were billing in it (PaybackMeasures::subscriptions()).
+            'exposure' => (float) ($subs['exposure_months'] ?? 0.0),
+            'other_currency_active' => (int) ($subs['other_currency_active'] ?? 0),
+            'starting' => (float) ($move['starting'] ?? 0.0),
+            'lost_and_contraction' => (float) ($move['lost'] ?? 0.0) + (float) ($move['contraction'] ?? 0.0),
+            // How the revenue of customers who stayed moved: what they started
+            // the month with, and what expansion less contraction made of it.
+            'kept_starting' => (float) ($move['starting'] ?? 0.0) - (float) ($move['lost'] ?? 0.0),
+            'kept_change' => (float) ($move['expansion'] ?? 0.0) - (float) ($move['contraction'] ?? 0.0),
+            'mrr_by_age' => $subs['mrr_by_age'] ?? [],
+            'expansion' => (float) ($move['expansion'] ?? 0.0),
+            'billed' => (float) ($refunds['billed'] ?? 0.0),
+            'refunded' => (float) ($refunds['refunded'] ?? 0.0),
+        ];
+    }
+
+    /**
+     * Rates made into what the report answers: revenue per account after
+     * refunds (`arpa_kept`, what the model is given), and expansion cut back
+     * where it would retain more than MAX_NET_RETENTION_12M of a year's
+     * revenue (`expansion_measured` is the figure before).
+     *
+     * @param array<string, ?float> $rates
+     * @param array<string, float|int> $raw
+     * @return array<string, mixed>
+     */
+    private static function finished(array $rates, array $raw, string $basis): array
+    {
+        $expansion = $rates['expansion'];
         $used = $expansion;
-        $gross = $revenueChurn ?? $logo;
+        $gross = $rates['revenue_churn'] ?? $rates['logo_churn'];
         if ($expansion !== null && $gross !== null) {
             $most = max(0.0, self::MAX_NET_RETENTION_12M ** (1 / 12) - 1 + $gross);
             $used = min($expansion, $most);
         }
+        $start = $rates['arpa_start'];
 
         return [
-            'paying_customers' => $paying,
-            'arpa' => $paying > 0 ? (float) $subs['mrr'] / $paying : null,
-            'logo_churn' => $logo,
-            'revenue_churn' => $revenueChurn,
+            'paying_customers' => (int) $raw['paying'],
+            'arpa' => $rates['arpa'],
+            'arpa_start' => $start,
+            'survivor_growth' => $rates['survivor_growth'],
+            'refund_rate' => $rates['refund_rate'],
+            'arpa_kept' => $start === null ? null : $start * (1 - ($rates['refund_rate'] ?? 0.0)),
+            'logo_churn' => $rates['logo_churn'],
+            'revenue_churn' => $rates['revenue_churn'],
             'expansion' => $used,
             'expansion_measured' => $expansion,
             'expansion_capped' => $used !== $expansion,
-            'annual_share' => $active > 0 ? (int) $subs['active_annual'] / $active : null,
-            'canceled_in_window' => $canceled,
-            'other_currency_active' => (int) ($subs['other_currency_active'] ?? 0),
-            'basis' => 'source',
+            'annual_share' => $rates['annual_share'],
+            'canceled_in_window' => (int) $raw['canceled'],
+            'exposure_months' => (float) $raw['exposure'],
+            'churn_events' => $rates['churn_events'],
+            'own_share' => $rates['own_share'],
+            'other_currency_active' => (int) $raw['other_currency_active'],
+            'basis' => $basis,
             'basis_reason' => null,
         ];
+    }
+
+    /**
+     * What today's billing customers paid when they began, summed: each
+     * month-of-age's MRR taken back by $growth a month, the rate a staying
+     * customer's revenue moves at (expansion less contraction, over the
+     * revenue of those who stayed). The model grows a new customer's revenue
+     * by expansion from their first month, so it starts from this, not from
+     * today's average: customers who have stayed for years have already
+     * expanded, and counting it again would overstate lifetime value by about
+     * churn over net churn. The rate is held within MAX_SURVIVOR_GROWTH either
+     * way, so a few months of noise cannot rescale years of age.
+     *
+     * @param array<string, mixed> $raw
+     */
+    private static function startingRevenue(array $raw, ?float $growth): float
+    {
+        $byAge = $raw['mrr_by_age'];
+        if ($byAge === [] || $growth === null) {
+            return (float) $raw['mrr'];
+        }
+        $step = 1 + max(-self::MAX_SURVIVOR_GROWTH, min(self::MAX_SURVIVOR_GROWTH, $growth));
+        $sum = 0.0;
+        foreach ($byAge as $age => $mrr) {
+            $sum += $mrr / $step ** (int) $age;
+        }
+
+        return $sum;
     }
 
     private static function customers(int $n): string
@@ -219,25 +444,308 @@ final class PaybackReport
     }
 
     /**
+     * A source row's figures: the paid view of the model with its likely
+     * ranges and verdict, or nulls and what stopped them.
+     *
+     * @param array<string, mixed> $in
+     * @param array<string, mixed> $measured
+     * @return array<string, mixed>
+     */
+    private static function judged(array $in, array $measured, ?string $currency, int $trial): array
+    {
+        $keys = ['cac', 'cac_low', 'cac_high', 'payback_months', 'payback_low', 'payback_high', 'cash_payback_months',
+            'simple_payback_months', 'ltv', 'ltv_cac', 'ltv_cac_low', 'ltv_cac_high', 'profit_per_customer',
+            'payback_mark', 'ltv_cac_mark', 'net_revenue_retention_12m', 'confidence', 'verdict',
+            'customers_to_settle'];
+        $model = self::explained(PaybackEngine::calc($in), $measured, $currency, $in);
+        if (isset($model['problems'])) {
+            return array_fill_keys($keys, null) + [
+                'verdict_reason' => 'Not judged: ' . implode(' ', $model['problems']),
+                'levers' => null,
+                'problems' => $model['problems'],
+            ];
+        }
+        $judged = $model['paid'];
+        $ranged = self::ranged($in, $model, $measured, 'paid', $trial);
+
+        return [
+            'cac' => $judged['cac'],
+            'cac_low' => $ranged['cac_low'],
+            'cac_high' => $ranged['cac_high'],
+            'payback_months' => $judged['payback_months'],
+            'payback_low' => $ranged['payback_low'],
+            'payback_high' => $ranged['payback_high'],
+            'cash_payback_months' => $judged['cash_payback_months'],
+            'simple_payback_months' => $judged['simple_payback_months'],
+            'ltv' => $model['ltv'],
+            'ltv_cac' => $judged['ltv_cac'],
+            'ltv_cac_low' => $ranged['ltv_cac_low'],
+            'ltv_cac_high' => $ranged['ltv_cac_high'],
+            'profit_per_customer' => $judged['profit_per_customer'],
+            'payback_mark' => $judged['payback_mark'],
+            'ltv_cac_mark' => $judged['ltv_cac_mark'],
+            'net_revenue_retention_12m' => $model['net_revenue_retention_12m'],
+            'confidence' => $ranged['confidence'],
+            'verdict' => $ranged['verdict'],
+            'verdict_reason' => $ranged['verdict_reason'],
+            'customers_to_settle' => $ranged['customers_to_settle'],
+            'levers' => $model['levers'],
+            'problems' => null,
+        ];
+    }
+
+    /**
+     * The likely range of a view's cost, payback and LTV:CAC, its confidence
+     * and its verdict. Churn moves by the 80% range of the cancellations it
+     * was measured on (customer and revenue churn by the same factor); the
+     * cost by that of the new paying customers it is spread over, those
+     * still on a trial ($trial) counted as paying at the low end. The engine
+     * is run with each input at each end and the two moves are added in
+     * quadrature.
+     *
+     * @param array<string, mixed> $in the engine's inputs for $model
+     * @param array<string, mixed> $model PaybackEngine::calc($in)
+     * @param array<string, mixed> $measured
+     * @return array<string, mixed>
+     */
+    private static function ranged(array $in, array $model, array $measured, string $view, int $trial): array
+    {
+        $judged = $model[$view];
+        $count = (float) ($view === 'paid' ? $in['paid_customers'] : $in['all_customers']);
+        $run = static function (array $patch) use ($in, $view): ?array {
+            $again = PaybackEngine::calc(array_merge($in, $patch), false);
+
+            return isset($again['problems']) ? null : $again[$view];
+        };
+        [$low, $high] = PaybackUncertainty::rateFactors((float) $measured['churn_events']);
+        $churn = static function (float $factor) use ($in): array {
+            $scaled = static fn (?float $rate): ?float => $rate === null ? null : min(0.99, $rate * $factor);
+
+            return ['logo_churn' => $scaled($in['logo_churn']), 'revenue_churn' => $scaled($in['revenue_churn'])];
+        };
+        $fewest = PaybackUncertainty::gammaQuantile(
+            $count + PaybackUncertainty::MIN_EVENTS,
+            1.0,
+            PaybackUncertainty::LOW
+        );
+        $most = PaybackUncertainty::gammaQuantile(
+            $count + $trial + PaybackUncertainty::MIN_EVENTS,
+            1.0,
+            PaybackUncertainty::HIGH
+        );
+        $customers = static function (float $n) use ($in, $view, $count): array {
+            if ($view === 'paid') {
+                // All new customers hold the paid ones, so they move by as many.
+                $all = $in['all_customers'] ?? null;
+
+                return ['paid_customers' => $n] + (is_numeric($all) && $all > 0
+                    ? ['all_customers' => max($n, (float) $all + $n - $count)] : []);
+            }
+            // Every new customer moves together, paid traffic's in proportion.
+            return ['all_customers' => $n, 'paid_customers' => (float) ($in['paid_customers'] ?? 0.0) * $n / $count];
+        };
+        $better = [$run($churn($low)), $run($customers($most))];
+        $worse = [$run($churn($high)), $run($customers($fewest))];
+        $of = static fn (?array $moved, string $key): ?float => $moved === null ? null : $moved[$key];
+
+        [$ratioLow, $ratioHigh] = PaybackUncertainty::combined(
+            $judged['ltv_cac'],
+            [$of($worse[0], 'ltv_cac'), $of($worse[1], 'ltv_cac')],
+            [$of($better[0], 'ltv_cac'), $of($better[1], 'ltv_cac')]
+        );
+        [$paybackLow, $paybackHigh] = PaybackUncertainty::combined(
+            $judged['payback_months'],
+            [$of($better[0], 'payback_months'), $of($better[1], 'payback_months')],
+            [$of($worse[0], 'payback_months'), $of($worse[1], 'payback_months')]
+        );
+        $spread = $ratioLow !== null && $ratioLow > 0 && $ratioHigh !== null ? $ratioHigh / $ratioLow : null;
+        $confidence = $spread === null ? 'low'
+            : ($spread <= self::HIGH_SPREAD ? 'high' : ($spread <= self::MEDIUM_SPREAD ? 'medium' : 'low'));
+        $ratio = $judged['ltv_cac'];
+        $logMove = static fn (?float $moved): ?float => $moved !== null && $moved > 0 && $ratio > 0
+            ? abs(log($moved / $ratio)) : null;
+        [$verdict, $reason, $toSettle] = self::verdictOf(
+            $ratio,
+            $ratioLow,
+            $ratioHigh,
+            $paybackHigh,
+            $count,
+            $trial,
+            [$logMove($of($worse[0], 'ltv_cac')), $logMove($of($better[0], 'ltv_cac'))]
+        );
+
+        return [
+            'cac_low' => $judged['cac'] * $count / $most,
+            'cac_high' => $fewest > 0 ? $judged['cac'] * $count / $fewest : null,
+            'payback_low' => $paybackLow,
+            'payback_high' => $paybackHigh,
+            'ltv_cac_low' => $ratioLow,
+            'ltv_cac_high' => $ratioHigh,
+            'confidence' => $confidence,
+            'verdict' => $verdict,
+            'verdict_reason' => $reason,
+            'customers_to_settle' => $toSettle,
+        ];
+    }
+
+    /**
+     * What to do with a source, read from the ends of its range: scale when
+     * the cautious end returns SCALE_LTV_CAC and pays back within
+     * SCALE_PAYBACK_MONTHS, keep when it still returns its cost, cut when even
+     * the hopeful end does not, and unsure between. An unsure verdict says how
+     * many more new paying customers at the same cost would bring the near end
+     * of its range across break-even (settled()).
+     *
+     * @param array{0: ?float, 1: ?float} $churnMoves the log move churn's own range makes toward the low end
+     *     and toward the high end
+     * @return array{0: string, 1: string, 2: ?int}
+     */
+    private static function verdictOf(
+        float $ratio,
+        ?float $low,
+        ?float $high,
+        ?float $paybackHigh,
+        float $count,
+        int $trial,
+        array $churnMoves
+    ): array {
+        $scales = $low !== null && $low >= self::SCALE_LTV_CAC;
+        if ($scales && $paybackHigh !== null && $paybackHigh <= self::SCALE_PAYBACK_MONTHS) {
+            return ['scale', 'Even at the cautious end it pays back within ' . (int) self::SCALE_PAYBACK_MONTHS
+                . ' months and returns at least ' . (int) self::SCALE_LTV_CAC . ' times its cost.', null];
+        }
+        if ($low !== null && $low >= 1) {
+            return ['keep', 'Even at the cautious end a customer is worth more than they cost.', null];
+        }
+        if ($high !== null && $high < 1) {
+            return ['cut', 'Even at the hopeful end a customer is worth less than they cost.', null];
+        }
+        $toSettle = $ratio > 0 ? self::settled($ratio, $count, $trial, $churnMoves) : null;
+        $reason = 'It could land either side of break-even.';
+        if ($toSettle !== null) {
+            $reason .= ' About ' . number_format($toSettle) . ' more new paying '
+                . ($toSettle === 1 ? 'customer' : 'customers') . ' from it at this cost would settle it.';
+        } else {
+            $reason .= ' It sits so close to break-even, or its churn is so little measured, that more customers'
+                . ' alone will not settle it soon.';
+        }
+
+        return ['unsure', $reason, $toSettle];
+    }
+
+    /**
+     * The fewest more new paying customers, at the same cost each, that bring
+     * the near end of the LTV:CAC range across 1: the cost's move is the
+     * Gamma quantile of the larger count, exactly as ranged() works it out,
+     * and churn's own move stays as it is (more customers measure cost, not
+     * churn). Null when churn's move alone already spans break-even or more
+     * than MOST_TO_SETTLE would be needed.
+     *
+     * @param array{0: ?float, 1: ?float} $churnMoves
+     */
+    private static function settled(float $ratio, float $count, int $trial, array $churnMoves): ?int
+    {
+        $distance = abs(log($ratio));
+        $churn = $churnMoves[$ratio >= 1 ? 0 : 1];
+        if ($churn === null || $churn >= $distance) {
+            return null;
+        }
+        $room = sqrt($distance ** 2 - $churn ** 2);
+        $costMove = static function (float $n) use ($ratio, $trial): float {
+            $half = PaybackUncertainty::MIN_EVENTS;
+
+            return $ratio >= 1
+                ? log($n / PaybackUncertainty::gammaQuantile($n + $half, 1.0, PaybackUncertainty::LOW))
+                : log(PaybackUncertainty::gammaQuantile($n + $trial + $half, 1.0, PaybackUncertainty::HIGH) / $n);
+        };
+        $base = max(1.0, $count);
+        if ($costMove($base + self::MOST_TO_SETTLE) > $room) {
+            return null;
+        }
+        $lo = 0;
+        $hi = self::MOST_TO_SETTLE;
+        while ($lo < $hi) {
+            $mid = intdiv($lo + $hi, 2);
+            if ($costMove($base + $mid) <= $room) {
+                $hi = $mid;
+            } else {
+                $lo = $mid + 1;
+            }
+        }
+
+        return $lo > 0 ? $lo : null;
+    }
+
+    /**
+     * The rows' verdicts counted, with the spend each holds, and the rows
+     * that return the most and the least: over the rows worked out (a page),
+     * which come most spend first.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array<string, mixed>
+     */
+    private static function summary(array $rows): array
+    {
+        $count = array_fill_keys(self::VERDICTS, 0) + ['not_judged' => 0];
+        $spend = array_fill_keys(self::VERDICTS, 0.0) + ['not_judged' => 0.0];
+        $best = null;
+        $worst = null;
+        $total = 0.0;
+        foreach ($rows as $row) {
+            $verdict = $row['verdict'] ?? 'not_judged';
+            $count[$verdict]++;
+            $spend[$verdict] += $row['spend'];
+            $total += $row['spend'];
+            if ($row['ltv_cac'] === null) {
+                continue;
+            }
+            $named = ['id' => $row['id'], 'name' => $row['name'], 'ltv_cac' => $row['ltv_cac'],
+                'verdict' => $verdict];
+            if ($best === null || $row['ltv_cac'] > $best['ltv_cac']) {
+                $best = $named;
+            }
+            if ($worst === null || $row['ltv_cac'] < $worst['ltv_cac']) {
+                $worst = $named;
+            }
+        }
+
+        return [
+            'sources' => count($rows),
+            'verdicts' => $count,
+            'spend_by_verdict' => $spend,
+            'spend' => $total,
+            'spend_cut_share' => $total > 0 ? $spend['cut'] / $total : null,
+            'best' => $best,
+            'worst' => $worst,
+        ];
+    }
+
+    /**
      * The engine's problems are worded for a form someone fills in; where a
      * measured figure caused one, say what in the data did.
      *
      * @param array<string, mixed> $model
      * @param array<string, mixed> $measured
+     * @param array<string, mixed> $in the engine's inputs
      * @return array<string, mixed>
      */
-    private static function explained(array $model, array $measured, ?string $currency): array
+    private static function explained(array $model, array $measured, ?string $currency, array $in): array
     {
         if (!isset($model['problems'])) {
             return $model;
         }
         $other = (int) $measured['other_currency_active'];
-        if (isset($model['problems']['arpa']) && $measured['paying_customers'] === 0) {
-            $in = $currency === null ? 'the account\'s currency' : $currency;
-            $model['problems']['arpa'] = $other > 0
-                ? "No active subscription bills in $in, the account's currency; $other bill in another currency"
-                    . ' and are not counted, since their revenue cannot be added to it.'
-                : "No subscription in $in is active, so there is no revenue per account to measure.";
+        if (isset($model['problems']['arpa'])) {
+            $where = $currency === null ? 'the account\'s currency' : $currency;
+            if ($measured['arpa'] !== null && ($measured['refund_rate'] ?? 0.0) >= 1) {
+                $model['problems']['arpa'] = 'Refunds and chargebacks took back everything billed in the last '
+                    . PaybackMeasures::REVENUE_MONTHS . ' complete months, so no revenue stays to pay a cost back.';
+            } else {
+                $model['problems']['arpa'] = $other > 0
+                    ? "No active subscription bills in $where, the account's currency; $other bill in another currency"
+                        . ' and are not counted, since their revenue cannot be added to it.'
+                    : "No subscription in $where is active, so there is no revenue per account to measure.";
+            }
         }
         if (isset($model['problems']['revenue_churn']) && $measured['revenue_churn'] !== null) {
             $model['problems']['revenue_churn'] = 'In the last ' . PaybackMeasures::REVENUE_MONTHS
@@ -248,57 +756,35 @@ final class PaybackReport
             $model['problems']['logo_churn'] = 'No subscription was active or canceled in the last '
                 . PaybackMeasures::CHURN_WINDOW_DAYS . ' days, so there is no churn to measure.';
         }
+        if (isset($model['problems']['spend'])) {
+            $customers = max((float) ($in['paid_customers'] ?? 0.0), (float) ($in['all_customers'] ?? 0.0));
+            $model['problems']['spend'] = $customers > 0
+                ? 'Nothing was spent on it in this range, so there is no cost to pay back.'
+                : 'None of the customers first seen through it in this range has paid yet, so there is no cost'
+                    . ' per paying customer.';
+        }
 
         return $model;
     }
 
     /**
      * @param array<string, mixed> $measured
-     * @param array{gross_margin: float, annual_discount: float, horizon_months: int, other_spend: float} $settings
+     * @param array{gross_margin: float, horizon_months: int, other_spend: float} $settings
      * @return array<string, ?float>
      */
     private static function inputs(array $measured, array $settings): array
     {
         return [
-            'arpa' => $measured['arpa'],
+            'arpa' => $measured['arpa_kept'],
             'gross_margin' => $settings['gross_margin'],
             'logo_churn' => $measured['logo_churn'],
             'revenue_churn' => $measured['revenue_churn'],
             'expansion' => $measured['expansion'],
             'annual_share' => $measured['annual_share'],
-            'annual_discount' => $settings['annual_discount'],
+            // Revenue per account is what customers are charged, yearly plans
+            // at their own price: their discount is already in it.
+            'annual_discount' => 0.0,
             'horizon_months' => (float) $settings['horizon_months'],
-        ];
-    }
-
-    /**
-     * A source row's verdict: the paid figures, or nulls and what stopped them.
-     *
-     * @param array<string, mixed> $model
-     * @return array<string, mixed>
-     */
-    private static function verdict(array $model, string $view): array
-    {
-        $keys = ['cac', 'payback_months', 'cash_payback_months', 'simple_payback_months', 'ltv', 'ltv_cac',
-            'profit_per_customer', 'payback_mark', 'ltv_cac_mark', 'net_revenue_retention_12m'];
-        if (isset($model['problems'])) {
-            return array_fill_keys($keys, null) + ['levers' => null, 'problems' => $model['problems']];
-        }
-        $judged = $model[$view];
-
-        return [
-            'cac' => $judged['cac'],
-            'payback_months' => $judged['payback_months'],
-            'cash_payback_months' => $judged['cash_payback_months'],
-            'simple_payback_months' => $judged['simple_payback_months'],
-            'ltv' => $model['ltv'],
-            'ltv_cac' => $judged['ltv_cac'],
-            'profit_per_customer' => $judged['profit_per_customer'],
-            'payback_mark' => $judged['payback_mark'],
-            'ltv_cac_mark' => $judged['ltv_cac_mark'],
-            'net_revenue_retention_12m' => $model['net_revenue_retention_12m'],
-            'levers' => $model['levers'],
-            'problems' => null,
         ];
     }
 
@@ -319,11 +805,12 @@ final class PaybackReport
     }
 
     /**
-     * Every row's counts and sums added: the account's, since every customer
-     * is in one row (the null-id row holds those with no source).
+     * Every row's counts and sums added, and its lists of them added entry by
+     * entry (`mrr_by_age`): the account's, since every customer is in one row
+     * (the null-id row holds those with no source).
      *
      * @param list<array<string, mixed>> $rows
-     * @return array<string, int|float>
+     * @return array<string, int|float|array<int|string, int|float>>
      */
     private static function summed(array $rows): array
     {
@@ -332,6 +819,12 @@ final class PaybackReport
             foreach ($row as $key => $value) {
                 if ($key !== 'id' && (is_int($value) || is_float($value))) {
                     $sum[$key] = ($sum[$key] ?? 0) + $value;
+                } elseif (is_array($value)) {
+                    foreach ($value as $entry => $count) {
+                        if (is_int($count) || is_float($count)) {
+                            $sum[$key][$entry] = ($sum[$key][$entry] ?? 0) + $count;
+                        }
+                    }
                 }
             }
         }

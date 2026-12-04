@@ -154,62 +154,92 @@ p202 ltv subscriptions --status past_due
 
 ### Payback and LTV:CAC: `GET /reports/payback`
 
-How many months each traffic source takes to earn back what a new customer
-cost, and what a customer is worth against that cost. It is served under
-`/reports`, so it needs `reports:read` and the access_to_campaign_data
-permission, not `ltv:read`: it answers per source and names no customer, so
-an AI connection reads it without being given customers' records. Analyze ›
-Payback in the app and `p202 ltv payback` answer the same.
+How many months each traffic source takes to earn back what a new paying
+customer cost, what a customer is worth against that cost, how sure each
+figure is, and what to do about the source. It is served under `/reports`, so
+it needs `reports:read` and the access_to_campaign_data permission, not
+`ltv:read`: it answers per source and names no customer, so an AI connection
+reads it without being given customers' records. Analyze › Payback in the app
+and `p202 ltv payback` answer the same.
 
-- **Cost per new customer** (`cac`): the source's `total_cost` in the window,
-  as `GET /reports/breakdown` states it, over the customers first seen in the
-  window whose first click (at its latest visit) came through that source.
-  The window is `period` (default `last90`) or `time_from`/`time_to`, never
-  both (`422`), since the spend and the new customers are counted over the
-  same one.
-- **Revenue per account** (`arpa`): active subscriptions' MRR in the
-  account's currency over the paying customers. **Customer churn**:
-  cancellations in the last 90 days, a month's worth, over the subscriptions
-  active at some point in them. **Revenue churn and expansion**: each
-  customer's monthly-billed revenue month on month over the last six complete
-  months in the account's timezone. A customer's first paid month is often an
-  introductory price, a prorated part or a setup fee, so its step to the next
-  month is not counted as expansion or contraction (leaving after it is still
-  churn). Expansion is cut back where it would retain more than 120% of a
-  year's revenue, since a month-on-month figure compounds over the whole
-  horizon; `measured.expansion_measured` and `expansion_capped` say when.
-  Every figure counts subscriptions in the account's currency only;
-  `other_currency_active` is how many active ones were left out. These are the
-  source's customers' as they stand, whenever they were acquired.
-- An account with fewer than 20 paying customers is judged all the same, and
-  `total.measured.basis_reason` says its rates are estimates.
-- A source with fewer than 20 paying customers is judged on the account's
-  rates with its own cost: its `measured.basis` is `account`, with the reason.
-- **Gross margin** is yours: `gross_margin_pct` is required (above 0, up to
-  100). Payback is counted in gross profit, so leaving it at 100 would make it
-  shorter than the real one by the margin.
+- **Cost per paying customer** (`cac`): the source's `total_cost` in the
+  window, as `GET /reports/breakdown` states it, over the new customers first
+  seen in the window whose first click (at its latest visit) came through
+  that source and who have paid: revenue a refund has not taken back, or an
+  active or past-due subscription that bills. Sign-ups who never pay are left
+  out (`new_identified` counts everyone identified); customers still on a
+  trial are counted apart (`new_on_trial`) and widen the low end of the
+  range, since some will pay. The window is `period` (default `last90`) or
+  `time_from`/`time_to`, never both (`422`).
+- **Revenue per account** (`measured.arpa`): billing subscriptions' MRR in the
+  account's currency over the paying customers today. Customers who have
+  stayed for years have already expanded, and the model grows a new
+  customer's revenue by expansion from the first month, so it starts from
+  `arpa_start`: each subscription's MRR taken back by `survivor_growth` (how
+  a staying customer's revenue moves a month, held within 5% either way) for
+  every month it has billed. Refunds come off that (`measured.refund_rate`,
+  refunded over billed subscription revenue over the last six complete
+  months; `arpa_kept` is what the model is given).
+- **Customer churn**: cancellations in the last 90 days over the months
+  subscriptions were billing in them, each counted from its first payment (or
+  the window's start) to its cancellation (or now): `canceled_in_window` over
+  `exposure_months`. A trial cancelled before it paid is no churn. An account
+  that records no subscription payments has nothing to tell trials apart by,
+  so its subscriptions bill from their start.
+- **Revenue churn and expansion**: each customer's monthly-billed revenue month
+  on month over the last six complete months in the account's timezone. A
+  customer's first paid month is often an introductory price, a prorated part
+  or a setup fee, so its step to the next month is neither expansion nor
+  contraction (leaving after it is still churn). A renewal paid late, such as
+  a retry after a failed charge, can land in the next month, so a customer is
+  counted as lost only after paying nothing in two months running (this month
+  so far counts as the second), and the month after such a gap is neither
+  contraction nor expansion. Expansion is cut back where
+  it would retain more than 120% of a year's revenue
+  (`expansion_measured`, `expansion_capped`).
+- **Small sources**: a source's own rates are blended with the account's,
+  weighted by how much history it has: the account's churn counts as 60
+  months of subscriptions in every source, so a source with little history
+  reads close to the account and one with years of it reads as itself
+  (`measured.own_share`, and `basis`: `source` at half or more, `blended`,
+  or `account` with none of its own).
+- **Likely ranges** (80%): `cac_low`/`cac_high`, `payback_low`/`payback_high`
+  and `ltv_cac_low`/`ltv_cac_high` come from how many customers the cost is
+  over and how many cancellations the churn rests on, the two combined.
+  `confidence` is `high` when the high end is at most 1.6 times the low,
+  `medium` to 3 times, `low` beyond.
+- **Verdict**: `scale` (LTV:CAC at least 3 even at the low end, paid back
+  within 12 months at the high end), `keep` (at least 1 at the low end),
+  `cut` (below 1 even at the high end), or `unsure` (it could land either
+  side of 1; `customers_to_settle` is how many more new paying customers at
+  this cost would settle it, or null when more customers alone will not).
+  `verdict_reason` says why in a sentence. `summary` counts the page's
+  verdicts with the spend each holds, and names the best and worst source.
+- **Gross margin** is the one figure Prosper202 cannot know:
+  `gross_margin_pct` (above 0, up to 100). Left out, the margin the account
+  saved on Analyze › Payback is used (`settings.gross_margin_source` is
+  `saved`); with none saved it is a `422` naming the field.
 - `other_spend` (spend no click carries: salaries, tools) moves the account's
-  `blended` figure; `annual_discount_pct` (0–90) moves the cash payback of
-  customers on yearly plans; `horizon_months` (12–240, default 60) is how far
-  ahead lifetime value counts gross profit. Each is a plain decimal: `80`,
+  `blended` figure; `horizon_months` (12–240, default 60) is how far ahead
+  lifetime value counts gross profit. Each is a plain decimal: `80`,
   `12000.5`; `80%`, `1e3` and `-5` are `422`s naming the field.
 
-Each row answers `cac`, `payback_months` (`null` when it does not pay back in
-600 months), `cash_payback_months`, `simple_payback_months`, `ltv`,
-`ltv_cac`, `profit_per_customer`, `payback_mark` and `ltv_cac_mark` (`ok`:
-payback in 12 months or less, LTV:CAC of 3 or more; `warn`: 24 months, 1;
-`bad` past either), `levers` (what cutting cost 10%, raising revenue per
-account 10%, cutting churn 10%, five more points of margin, half a point more
+Each row also answers `payback_months` (`null` when it does not pay back in
+600 months), `cash_payback_months` (yearly plans counted when paid),
+`simple_payback_months`, `ltv`, `profit_per_customer`, `payback_mark` and
+`ltv_cac_mark`, `levers` (what cutting cost 10%, raising revenue per account
+10%, cutting churn 10%, five more points of margin, half a point more
 expansion or 20% more customers on yearly plans would make of it), and
 `measured`. A row that cannot be judged (no spend, or no paying customers to
 measure) has those `null` and `problems` saying what is missing. `total` is
-the account's: `paid` (the spend over the customers whose source spent),
-`blended` (with `other_spend`, over every new customer), `main`, the
-`curve` of cumulative gross profit and cash, and `unattributed_spend` and
-`untracked_new_customers` for what no source carries.
+the account's: `paid` (the spend over the customers whose source spent) and
+`blended` (with `other_spend`, over every new paying customer), each with its
+ranges and verdict, `main`, the `curve` of cumulative gross profit and cash,
+and `unattributed_spend` and `untracked_new_customers` for what no source
+carries.
 
 ```bash
-p202 ltv payback --gross-margin-pct 80
+p202 ltv payback
 p202 ltv payback --gross-margin-pct 75 --by campaign --period last30 --json
 ```
 
