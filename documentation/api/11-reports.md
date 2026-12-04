@@ -332,9 +332,20 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 ## Ad fatigue
 
 `GET /reports/fatigue` is Analyze › Ad Fatigue: each ad's rate over its last
-14 days, against its launch and against every other ad, on the install's own
+28 days, against its launch and against every other ad, on the install's own
 data. Nothing is changed on any platform, and no model outside the install is
 asked.
+
+Each day counts half as much as the day a week after it, so the trend is the
+ad's recent one and a long run still steadies it. How far real days scatter,
+and how far a good or bad day carries into the next, are measured over the
+account's ads and widen each range to match. An ad is also read against the
+other judged ads on the same days: `vs_account_per_week` is its change beside
+theirs and `chance_faster_than_account` the odds it falls faster. It is
+`falling_with_account` when the rest fell at least 5% a week beside it, most
+of the others (60%) fell too, and it is not 90% sure to be falling faster
+than they are: then the season or the audience is the likelier cause, and a
+new ad may fall the same way. These need at least 3 judged ads.
 
 - `by=ad` reads the spend ledger: impressions, the platform's clicks and
   spend per ad and day, in the account's currency (rows in another currency

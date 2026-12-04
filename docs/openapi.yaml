@@ -5645,14 +5645,20 @@ paths:
       tags: [Reports]
       summary: Ad fatigue and when to refresh
       description: >-
-        Which ads are wearing out: each ad's rate fitted over its last 14
-        days (a quasi-Poisson decay, so a noisy ad is judged less surely
-        than a steady one), the odds it is falling, the day its cost per
-        sale will pass the target, and the day a new ad should be live to
-        replace it (`lead` days before). Ads are also read against the
-        account as a whole: when nearly every ad falls together it is the
-        season or the audience, not one ad (`falling_with_account`,
-        `summary.all_falling`).
+        Which ads are wearing out: each ad's rate fitted over its last 28
+        days, each day counting half as much as the day a week after it (a
+        quasi-Poisson decay whose range widens by how far the account's days
+        scatter and how far a good or bad day carries into the next, so a
+        noisy ad is judged less surely than a steady one), the odds it is
+        falling, the day its cost per sale will pass the target, and the day
+        a new ad should be live to replace it (`lead` days before). Ads are
+        also read against the other judged ads on the same days
+        (`vs_account_per_week`, `chance_faster_than_account`): an ad is
+        `falling_with_account` when the rest fell at least 5% a week beside
+        it, most of the others (60%) fell too, and it is not 90% sure to be
+        falling faster than they are, since then the season or the audience
+        is the likelier cause (`summary.all_falling` when nearly every ad
+        falls). These need at least 3 judged ads.
 
 
         `by=ad` reads the spend ledger's ads (impressions, platform clicks
@@ -5754,7 +5760,7 @@ paths:
                     type: array
                     description: >-
                       Worn first, then wearing, holding, rising, thin (fewer than 5
-                      days, 30 events or 2,000 exposures in the last 14 days, too
+                      days, 30 events or 2,000 exposures in the last 28 days, too
                       few to judge) and off (stopped more than 2 days before the
                       window's last day).
                     items:
@@ -5868,11 +5874,14 @@ paths:
                         vs_account_per_week:
                           type: number
                           nullable: true
+                          description: The ad's change per week beside the other judged ads on the same days; null with fewer than 3 judged ads
                         chance_faster_than_account:
                           type: number
                           nullable: true
+                          description: The odds, 0 to 1, that the ad is falling faster than the other judged ads
                         falling_with_account:
                           type: boolean
+                          description: A tired ad whose fall the rest of the account shares (see the description above)
                   summary:
                     type: object
                     properties:

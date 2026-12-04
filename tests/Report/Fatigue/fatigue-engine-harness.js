@@ -17,7 +17,7 @@ const out = cases.map(({ data, options }) => {
       return row;
     }),
     summary: {
-      target: r.target, targetAuto: r.targetAuto, avgCpa: r.avgCpa, pooledCvr: r.pooledCvr, lead: r.lead, allFalling: r.allFalling,
+      target: r.target, targetAuto: r.targetAuto, avgCpa: r.avgCpa, pooledCvr: r.pooledCvr, lead: r.lead, allFalling: r.allFalling, drift: r.drift,
       today: r.today, mature: r.mature, tired: r.tired, worn: r.worn, spendTired7: r.spendTired7, spend7: r.spend7, wearCost7: r.wearCost7,
       common: r.common ? { b: r.common.b, se: r.common.se, df: r.common.df, phi: r.common.phi, ads: r.common.ads, week: r.common.week, pDown: r.common.pDown } : null,
     },

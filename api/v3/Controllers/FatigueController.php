@@ -47,7 +47,7 @@ final class FatigueController
     /** Ads read at most, those with the most exposures in the window; `truncated` says there were more. */
     public const int ADS_MAX = 500;
 
-    /** The window when none is asked: 30 days, room for the 14-day trend and the launch rate before it. */
+    /** The window when none is asked: 30 days, room for the 28-day trend and the launch rate at its start. */
     public const string DEFAULT_PERIOD = 'last30';
 
     /**

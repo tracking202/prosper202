@@ -313,13 +313,19 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertSame('holding', $row['status'], 'a steady ad is not worn by sales still to come');
         self::assertSame(gmdate('Y-m-d', $yesterday * 86400), $row['last_day']);
 
-        // Read through to yesterday, the same days slope down: the case this guards.
+        // Read through to yesterday, the same days slope down: the case this
+        // guards. One short day is read as noise as often as not, so the
+        // guard shows in the trend and its odds, not always in the status.
         $days = array_map(static fn (int $t): array => [
             'd' => self::$firstDay + $t, 'impr' => 1000, 'clicks' => $sales($t), 'spend' => 100.0, 'conv' => $sales($t),
         ], range(0, self::DAYS - 1));
         $unsettled = FatigueModel::analyze(['ads' => [['name' => 'static-banner', 'days' => $days]],
             'has_spend' => true, 'has_conv' => true, 'first' => self::$firstDay, 'last' => $yesterday], ['events' => 'sales']);
-        self::assertContains($unsettled['ads'][0]['status'], ['worn', 'wearing']);
+        $read = $unsettled['ads'][0];
+        self::assertLessThan(-0.05, $read['week']);
+        self::assertGreaterThan(0.5, $read['pDown']);
+        self::assertGreaterThan(-0.01, $row['change_per_week']);
+        self::assertLessThan($read['pDown'] - 0.2, $row['chance_falling'] ?? 0.0);
     }
 
     /** Clicks that cost nothing have no cost per sale and no target, never a target of 0. */

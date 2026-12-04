@@ -144,16 +144,22 @@
   // ---- models ----
   // Quasi-Poisson regression of clicks on day with log(impressions) as offset: log E[clicks] = log(impr) + a + b (t - tc).
   // The variance is scaled by the Pearson dispersion (phi), so day-to-day swings wider than Poisson widen the error instead of hiding.
-  function fitDecay(rows) {
+  // halfLife: each day weighs half as much as the day halfLife days newer (sandwich variance, the degrees of freedom the weights leave).
+  // drift: the account's lag-one correlation of its swings; the variance above Poisson is widened by (1 + drift) / (1 - drift).
+  function fitDecay(rows, halfLife, drift) {
+    halfLife = halfLife || 0; drift = drift || 0;
     const R = rows.filter(r => r.impr > 0), n = R.length;
     if (n < 3) return null;
-    const tc = R.reduce((s, r) => s + r.t, 0) / n;
+    const newest = Math.max(...R.map(r => r.t));
+    const w = []; let sw = 0, sw2 = 0, st = 0;
+    R.forEach((r, k) => { w[k] = halfLife > 0 ? Math.pow(0.5, (newest - r.t) / halfLife) : 1; sw += w[k]; sw2 += w[k] * w[k]; st += w[k] * r.t; });
+    const tc = st / sw;
     const Y = R.reduce((s, r) => s + r.clicks, 0), N = R.reduce((s, r) => s + r.impr, 0);
     if (Y <= 0) return null;
     let a = Math.log(Y / N), b = 0, settled = false; // a fit that does not settle has no estimate
     for (let it = 0; it < 60; it++) {
       let s0 = 0, s1 = 0, s2 = 0, g0 = 0, g1 = 0;
-      for (const r of R) { const x = r.t - tc, mu = r.impr * Math.exp(a + b * x); s0 += mu; s1 += mu * x; s2 += mu * x * x; g0 += r.clicks - mu; g1 += (r.clicks - mu) * x; }
+      R.forEach((r, k) => { const x = r.t - tc, mu = r.impr * Math.exp(a + b * x); s0 += w[k] * mu; s1 += w[k] * mu * x; s2 += w[k] * mu * x * x; g0 += w[k] * (r.clicks - mu); g1 += w[k] * (r.clicks - mu) * x; });
       const det = s0 * s2 - s1 * s1; if (!(det > 0)) break;
       const da = (s2 * g0 - s1 * g1) / det, db = (s0 * g1 - s1 * g0) / det;
       const k = Math.abs(db) > 0.3 ? 0.3 / Math.abs(db) : 1; // damp large steps, keeping the Newton direction
@@ -161,12 +167,67 @@
       if (Math.abs(da) < 1e-10 && Math.abs(db) < 1e-10) { settled = true; break; }
     }
     if (!settled) return null;
-    let s0 = 0, s1 = 0, s2 = 0, chi = 0;
-    for (const r of R) { const x = r.t - tc, mu = r.impr * Math.exp(a + b * x); s0 += mu; s1 += mu * x; s2 += mu * x * x; chi += (r.clicks - mu) * (r.clicks - mu) / Math.max(mu, 1e-9); }
-    const det = s0 * s2 - s1 * s1, df = n - 2;
-    const phi = df > 0 ? Math.max(1, chi / df) : 1;
-    const se = det > 0 ? Math.sqrt(s0 / det * phi) : Infinity;
+    let s0 = 0, s1 = 0, s2 = 0, m0 = 0, m1 = 0, m2 = 0, chi = 0;
+    R.forEach((r, k) => {
+      const x = r.t - tc, mu = r.impr * Math.exp(a + b * x);
+      s0 += w[k] * mu; s1 += w[k] * mu * x; s2 += w[k] * mu * x * x;
+      m0 += w[k] * w[k] * mu; m1 += w[k] * w[k] * mu * x; m2 += w[k] * w[k] * mu * x * x;
+      chi += w[k] * (r.clicks - mu) * (r.clicks - mu) / Math.max(mu, 1e-9);
+    });
+    const det = s0 * s2 - s1 * s1;
+    const nEff = sw * sw / sw2, df = nEff - 2; // the days the weights amount to: n when every weight is 1
+    const disp = df > 0 ? chi / sw * nEff / df : 1;
+    const phi = Math.max(1, disp);
+    const share = disp > 1 ? 1 - 1 / disp : 0;
+    const widen = 1 + share * ((1 + drift) / (1 - drift) - 1);
+    const v = det > 0 ? Math.max(0, (s1 * s1 * m0 - 2 * s1 * s0 * m1 + s0 * s0 * m2) / (det * det)) : Infinity; // J^-1 M J^-1: s0 / det when every weight is 1
+    const se = det > 0 ? Math.sqrt(v * phi * widen) : Infinity;
     return { a, b, se, tc, phi, n, df: Math.max(1, df) };
+  }
+
+  // How far the account's swings carry over into the next day: the lag-one correlation of each fitted ad's Pearson residuals,
+  // pooled against their variance above Poisson, between 0 and 0.8; a fitted level and slope pull it down by about 2/n, added back.
+  function drift(ads) {
+    let cov = 0, excess = 0;
+    for (const ad of ads) {
+      if (!ad.fit) continue;
+      const f = ad.fit, n = ad.win.length;
+      let ss = 0, cc = 0, prev = null;
+      for (const r of ad.win) {
+        const mu = r.impr * Math.exp(f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
+        ss += e * e; if (prev !== null) cc += e * prev; prev = e;
+      }
+      cov += cc + 2 / n * ss; excess += Math.max(0, ss - n);
+    }
+    return excess > 0 ? Math.max(0, Math.min(0.8, cov / excess)) : 0;
+  }
+
+  // Each fitted ad against the rest of the account, day by day: its rate over the others' that same day (leaving itself out,
+  // no other ad weighing more than the median ad's events), fitted as its own trend is. A season or shared swing cancels; its own wear does not.
+  function againstAccount(mature, drift) {
+    if (mature.length < 3) return;
+    const events = new Map(mature.map(a => [a, sum(a.win, 'clicks')]));
+    const sorted = [...events.values()].sort((p, q) => p - q), median = sorted[Math.floor(sorted.length / 2)];
+    const byDay = new Map();
+    for (const a of mature) {
+      const rate = events.get(a) / sum(a.win, 'impr'), scale = Math.min(1, median / events.get(a));
+      for (const r of a.win) { if (!byDay.has(r.d)) byDay.set(r.d, []); byDay.get(r.d).push([a, scale * r.clicks, scale * r.impr * rate]); }
+    }
+    for (const a of mature) {
+      let others = 0;
+      const rows = a.win.map(r => {
+        let y = 0, e = 0, k = 0;
+        for (const [o, yo, eo] of byDay.get(r.d)) if (o !== a) { y += yo; e += eo; k++; }
+        others = Math.max(others, k);
+        return { t: r.t, impr: r.impr * (y + 2) / (e + 2), clicks: r.clicks }; // two events' worth either side keeps a quiet day near even
+      });
+      if (others < 2) continue;
+      const f = fitDecay(rows, HALF_LIFE, drift);
+      if (!f) continue;
+      a.rel = f.b; a.relWeek = Math.exp(7 * f.b) - 1;
+      a.pFaster = tCdf(-f.b / f.se, f.df);
+      a.acctWeek = Math.exp(7 * (a.fit.b - f.b)) - 1;
+    }
   }
 
   // Shared trend across ads: each ad keeps its own level, all share one slope (fixed-effects Poisson, levels profiled out).
@@ -192,7 +253,8 @@
     return { b, se: Math.sqrt(phi / p.inf), df, phi, ads: G.length };
   }
 
-  const WINDOW = 14;
+  const WINDOW = 28; // days of each ad's own most recent data the trend reads
+  const HALF_LIFE = 7; // a day weighs half as much as the day a week newer
   const sum = (rs, k) => rs.reduce((s, r) => s + (r[k] || 0), 0);
   // opts: { target: cost per sale, lead: days you need to get a new ad live }
   function analyze(D, opts) {
@@ -205,7 +267,7 @@
     const userTarget = isFinite(opts.target) && opts.target > 0;
     // without a target of your own: 20% above your average cost per sale, so an ad that is merely average isn't 'over target'
     const target = D.hasConv && D.hasSpend ? (userTarget ? opts.target : avgCpa != null ? avgCpa * 1.2 : null) : null;
-    const ads = D.ads.map(ad => {
+    const readAd = (ad, drift) => {
       const act = ad.days.filter(r => r.impr > 0).map(r => ({ ...r }));
       const t0 = act.length ? act[0].d : 0;
       act.forEach(r => { r.t = r.d - t0; r.x = r.d - D.first; });
@@ -233,7 +295,7 @@
       // one day holding most of the clicks at five times the rest's rate reads as growth or collapse: not judged
       const peak = win.reduce((p, r) => (p == null || r.clicks > p.clicks ? r : p), null);
       if (peak && peak.clicks > 0.5 * wClicks && !(wClicks - peak.clicks > 0 && wImpr - peak.impr > 0 && peak.clicks / peak.impr < 5 * (wClicks - peak.clicks) / (wImpr - peak.impr))) { o.status = 'thin'; o.why = `One day holds ${Math.round(peak.clicks)} of its ${Math.round(wClicks)} clicks in the last ${WINDOW} days: too uneven to read a trend`; return o; }
-      const f = fitDecay(win);
+      const f = fitDecay(win, HALF_LIFE, drift);
       if (!f) { o.status = 'thin'; o.why = 'No clicks to read'; return o; }
       o.fit = f;
       const tl = win[win.length - 1].t;
@@ -264,7 +326,10 @@
       else if (o.pUp >= 0.9 && o.week >= 0.05) o.status = 'rising';
       else { o.status = 'holding'; if (o.crossIn === 0) o.overNotTired = true; }
       return o;
-    });
+    };
+    // read once to measure how far the account's swings carry over, then again with the trends' errors widened by it
+    const accountDrift = drift(D.ads.map(ad => readAd(ad, 0)));
+    const ads = D.ads.map(ad => readAd(ad, accountDrift));
 
     // the whole account's trend, so a seasonal or audience-wide slide isn't blamed on each ad
     const mature = ads.filter(a => a.fit);
@@ -272,15 +337,16 @@
     if (common) {
       common.week = Math.exp(7 * common.b) - 1;
       common.pDown = tCdf(-common.b / common.se, common.df);
-      for (const a of mature) {
-        const se = Math.sqrt(a.fit.se * a.fit.se + common.se * common.se);
-        a.rel = a.fit.b - common.b; a.relWeek = Math.exp(7 * a.rel) - 1;
-        a.pFaster = tCdf(-a.rel / se, a.fit.df);
-      }
     }
+    againstAccount(mature, accountDrift);
     const tired = mature.filter(a => a.status === 'worn' || a.status === 'wearing');
     const allFalling = !!(mature.length >= 3 && tired.length / mature.length >= 0.6 && common && common.pDown >= 0.9 && common.week <= -0.05);
-    for (const a of tired) a.withAccount = !!(allFalling && a.pFaster != null && a.pFaster < 0.8);
+    // falling with the account: the rest fell at least 5% a week beside it, most of the other judged ads (60%) fell too,
+    // and it is not surely (90%) falling faster than they are
+    for (const a of tired) {
+      const falling = mature.filter(o => o !== a && o.fit.b < 0).length;
+      a.withAccount = !!(a.pFaster != null && a.acctWeek <= -0.05 && falling / (mature.length - 1) >= 0.6 && a.pFaster < 0.9);
+    }
 
     // refresh queue: when the replacement should be live (cross date minus your lead time), most urgent first
     const today = D.last;
@@ -299,7 +365,7 @@
     ads.sort((x, y) => RANK[x.status] - RANK[y.status] || (x.withAccount ? 1 : 0) - (y.withAccount ? 1 : 0) || (x.startBy || 1e9) - (y.startBy || 1e9) || (y.spend7 || y.impr7) - (x.spend7 || x.impr7));
     const queue = ads.filter(a => a.status === 'worn' || a.status === 'wearing');
     const out = {
-      ads, queue, target, targetAuto: !userTarget && target != null, avgCpa, pooledCvr, tot, lead, common, allFalling, today,
+      ads, queue, target, targetAuto: !userTarget && target != null, avgCpa, pooledCvr, tot, lead, common, allFalling, drift: accountDrift, today,
       mature: mature.length, tired: tired.length, worn: tired.filter(a => a.status === 'worn').length,
       spendTired7: tired.reduce((s, a) => s + (a.spend7 || 0), 0), spend7: ads.reduce((s, a) => s + (a.spend7 || 0), 0)
     };
@@ -308,5 +374,5 @@
     return out;
   }
 
-  return { parse, analyze, fitDecay, fitCommon, parseDate, num, normCdf, tCdf, COLS, WINDOW, DAY };
+  return { parse, analyze, fitDecay, fitCommon, parseDate, num, normCdf, tCdf, COLS, WINDOW, HALF_LIFE, DAY };
 });

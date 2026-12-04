@@ -37,7 +37,10 @@ namespace Prosper202\Report\Fatigue;
 final class FatigueModel
 {
     /** Days of each ad's own most recent data the trend is fitted on. */
-    public const int WINDOW = 14;
+    public const int WINDOW = 28;
+
+    /** In the trend, a day weighs half as much as the day this many days newer. */
+    public const int HALF_LIFE = 7;
 
     /** Days to get a new ad live when the caller names none. */
     public const int DEFAULT_LEAD = 5;
@@ -104,20 +107,37 @@ final class FatigueModel
             ? ($userTarget ? (float) $targetIn : ($avgCpa !== null ? $avgCpa * 1.2 : null))
             : null;
 
-        $ads = [];
-        foreach ($data['ads'] as $ad) {
-            $counted = $hasConv && ($ad['has_conv'] ?? true);
-            $ads[] = self::readAd(
-                $ad,
-                $data,
-                $hasSpend,
-                $counted,
-                $counted ? $pooledCvr : null,
-                $target,
-                $opts['events'] ?? 'clicks',
-                $settled
-            );
-        }
+        $read = static function (float $drift) use (
+            $data,
+            $hasSpend,
+            $hasConv,
+            $pooledCvr,
+            $target,
+            $opts,
+            $settled
+        ): array {
+            $ads = [];
+            foreach ($data['ads'] as $ad) {
+                $counted = $hasConv && ($ad['has_conv'] ?? true);
+                $ads[] = self::readAd(
+                    $ad,
+                    $data,
+                    $hasSpend,
+                    $counted,
+                    $counted ? $pooledCvr : null,
+                    $target,
+                    $opts['events'] ?? 'clicks',
+                    $settled,
+                    $drift
+                );
+            }
+
+            return $ads;
+        };
+        // Read once to measure how far the account's day-to-day swings carry
+        // over into the next day, then again with the trends' errors widened by it.
+        $drift = self::drift($read(0.0));
+        $ads = $read($drift);
 
         // The whole account's trend, so a seasonal or audience-wide slide
         // is not blamed on each ad.
@@ -126,22 +146,23 @@ final class FatigueModel
         if ($common !== null) {
             $common['week'] = exp(7 * $common['b']) - 1;
             $common['pDown'] = self::tCdf(fdiv(-$common['b'], $common['se']), $common['df']);
-            foreach ($mature as $i) {
-                $fit = $ads[$i]['fit'];
-                $se = sqrt($fit['se'] * $fit['se'] + $common['se'] * $common['se']);
-                $ads[$i]['rel'] = $fit['b'] - $common['b'];
-                $ads[$i]['relWeek'] = exp(7 * $ads[$i]['rel']) - 1;
-                $ads[$i]['pFaster'] = self::tCdf(fdiv(-$ads[$i]['rel'], $se), $fit['df']);
-            }
         }
+        self::againstAccount($ads, $mature, $drift);
         $tired = array_values(array_filter(
             $mature,
             static fn (int $i): bool => in_array($ads[$i]['status'], ['worn', 'wearing'], true)
         ));
         $allFalling = count($mature) >= 3 && count($tired) / count($mature) >= 0.6 && $common !== null
             && $common['pDown'] >= 0.9 && $common['week'] <= -0.05;
+        // Falling with the account: the rest of the account fell at least 5%
+        // a week beside it, most of the other judged ads (60%) fell too, and
+        // it is not surely (90%) falling faster than they are.
         foreach ($tired as $i) {
-            $ads[$i]['withAccount'] = $allFalling && isset($ads[$i]['pFaster']) && $ads[$i]['pFaster'] < 0.8;
+            $a = $ads[$i];
+            $falling = count(array_filter($mature, static fn (int $j): bool => $j !== $i && $ads[$j]['fit']['b'] < 0));
+            $ads[$i]['withAccount'] = isset($a['pFaster']) && $a['acctWeek'] <= -0.05
+                && $falling / (count($mature) - 1) >= 0.6
+                && $a['pFaster'] < 0.9;
         }
 
         // The refresh queue: when the replacement should be live (the
@@ -195,6 +216,7 @@ final class FatigueModel
             'lead' => $lead,
             'common' => $common,
             'allFalling' => $allFalling,
+            'drift' => $drift,
             'today' => $today,
             'mature' => count($mature),
             'tired' => count($tiredAds),
@@ -215,6 +237,7 @@ final class FatigueModel
      * @param array{name: string, has_conv?: bool, days: list<array<string, int|float>>} $ad
      * @param bool $hasConv whether this ad's sales are counted
      * @param ?int $settled the last day whose events are all in, or null for every day
+     * @param float $drift the account's day-to-day carry-over (drift())
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
@@ -226,7 +249,8 @@ final class FatigueModel
         ?float $pooledCvr,
         ?float $target,
         string $events,
-        ?int $settled = null
+        ?int $settled,
+        float $drift
     ): array {
         $act = [];
         foreach ($ad['days'] as $r) {
@@ -296,7 +320,7 @@ final class FatigueModel
 
             return $o;
         }
-        $f = self::fitDecay($win);
+        $f = self::fitDecay($win, self::HALF_LIFE, $drift);
         if ($f === null) {
             $o['why'] = 'Nothing to read';
 
@@ -396,17 +420,33 @@ final class FatigueModel
      * is scaled by the Pearson dispersion (phi), so day-to-day swings wider
      * than Poisson widen the error instead of hiding.
      *
+     * With $halfLife, each day weighs half as much as the day $halfLife days
+     * newer (the slope's variance in sandwich form, the degrees of freedom
+     * those weights leave). With $drift, the account's lag-one correlation of
+     * its swings (drift()), the part of the variance above Poisson is widened
+     * by (1 + drift) / (1 - drift): swings that carry over into the next days
+     * draw a trend that independent ones would not.
+     *
      * @param list<array<string, int|float>> $rows each with t, impr and clicks
-     * @return ?array{a: float, b: float, se: float, tc: float, phi: float, n: int, df: int}
+     * @return ?array{a: float, b: float, se: float, tc: float, phi: float, n: int, df: float}
      */
-    public static function fitDecay(array $rows): ?array
+    public static function fitDecay(array $rows, float $halfLife = 0.0, float $drift = 0.0): ?array
     {
         $r = array_values(array_filter($rows, static fn (array $x): bool => $x['impr'] > 0));
         $n = count($r);
         if ($n < 3) {
             return null;
         }
-        $tc = self::sum($r, 't') / $n;
+        $newest = max(array_column($r, 't'));
+        $w = [];
+        $sw = $sw2 = $st = 0.0;
+        foreach ($r as $k => $row) {
+            $w[$k] = $halfLife > 0 ? 0.5 ** (($newest - $row['t']) / $halfLife) : 1.0;
+            $sw += $w[$k];
+            $sw2 += $w[$k] * $w[$k];
+            $st += $w[$k] * $row['t'];
+        }
+        $tc = $st / $sw;
         $y = self::sum($r, 'clicks');
         $nn = self::sum($r, 'impr');
         if ($y <= 0) {
@@ -419,14 +459,14 @@ final class FatigueModel
         $settled = false;
         for ($it = 0; $it < 60; $it++) {
             $s0 = $s1 = $s2 = $g0 = $g1 = 0.0;
-            foreach ($r as $row) {
+            foreach ($r as $k => $row) {
                 $x = $row['t'] - $tc;
                 $mu = $row['impr'] * exp($a + $b * $x);
-                $s0 += $mu;
-                $s1 += $mu * $x;
-                $s2 += $mu * $x * $x;
-                $g0 += $row['clicks'] - $mu;
-                $g1 += ($row['clicks'] - $mu) * $x;
+                $s0 += $w[$k] * $mu;
+                $s1 += $w[$k] * $mu * $x;
+                $s2 += $w[$k] * $mu * $x * $x;
+                $g0 += $w[$k] * ($row['clicks'] - $mu);
+                $g1 += $w[$k] * ($row['clicks'] - $mu) * $x;
             }
             $det = $s0 * $s2 - $s1 * $s1;
             if (!($det > 0)) {
@@ -446,21 +486,132 @@ final class FatigueModel
         if (!$settled) {
             return null;
         }
-        $s0 = $s1 = $s2 = $chi = 0.0;
-        foreach ($r as $row) {
+        $s0 = $s1 = $s2 = $m0 = $m1 = $m2 = $chi = 0.0;
+        foreach ($r as $k => $row) {
             $x = $row['t'] - $tc;
             $mu = $row['impr'] * exp($a + $b * $x);
-            $s0 += $mu;
-            $s1 += $mu * $x;
-            $s2 += $mu * $x * $x;
-            $chi += ($row['clicks'] - $mu) * ($row['clicks'] - $mu) / max($mu, 1e-9);
+            $s0 += $w[$k] * $mu;
+            $s1 += $w[$k] * $mu * $x;
+            $s2 += $w[$k] * $mu * $x * $x;
+            $m0 += $w[$k] * $w[$k] * $mu;
+            $m1 += $w[$k] * $w[$k] * $mu * $x;
+            $m2 += $w[$k] * $w[$k] * $mu * $x * $x;
+            $chi += $w[$k] * ($row['clicks'] - $mu) * ($row['clicks'] - $mu) / max($mu, 1e-9);
         }
         $det = $s0 * $s2 - $s1 * $s1;
-        $df = $n - 2;
-        $phi = $df > 0 ? max(1, $chi / $df) : 1;
-        $se = $det > 0 ? sqrt($s0 / $det * $phi) : INF;
+        // The days the weights amount to: n when every weight is 1.
+        $nEff = $sw * $sw / $sw2;
+        $df = $nEff - 2;
+        $disp = $df > 0 ? $chi / $sw * $nEff / $df : 1.0;
+        $phi = max(1.0, $disp);
+        $share = $disp > 1 ? 1 - 1 / $disp : 0.0;
+        $widen = 1 + $share * ((1 + $drift) / (1 - $drift) - 1);
+        // The slope's variance, J^-1 M J^-1: s0 / det when every weight is 1.
+        $var = $det > 0 ? max(0.0, ($s1 * $s1 * $m0 - 2 * $s1 * $s0 * $m1 + $s0 * $s0 * $m2) / ($det * $det)) : INF;
+        $se = $det > 0 ? sqrt($var * $phi * $widen) : INF;
 
-        return ['a' => $a, 'b' => $b, 'se' => $se, 'tc' => $tc, 'phi' => (float) $phi, 'n' => $n, 'df' => max(1, $df)];
+        return ['a' => $a, 'b' => $b, 'se' => $se, 'tc' => $tc, 'phi' => $phi, 'n' => $n, 'df' => max(1.0, $df)];
+    }
+
+    /**
+     * How far the account's swings carry over into the next day: the lag-one
+     * correlation of each fitted ad's Pearson residuals over its window,
+     * pooled across ads against their variance above Poisson (so ads whose
+     * swings are mostly counting noise add little), between 0 and 0.8. A
+     * fitted level and slope pull a short series' correlation down by about
+     * 2/n, which is added back.
+     *
+     * @param list<array<string, mixed>> $ads readAd()'s answers
+     */
+    private static function drift(array $ads): float
+    {
+        $cov = $excess = 0.0;
+        foreach ($ads as $ad) {
+            if (!isset($ad['fit'])) {
+                continue;
+            }
+            $f = $ad['fit'];
+            $n = count($ad['win']);
+            $ss = $cc = 0.0;
+            $prev = null;
+            foreach ($ad['win'] as $row) {
+                $mu = $row['impr'] * exp($f['a'] + $f['b'] * ($row['t'] - $f['tc']));
+                $e = ($row['clicks'] - $mu) / sqrt(max($mu, 1e-9));
+                $ss += $e * $e;
+                if ($prev !== null) {
+                    $cc += $e * $prev;
+                }
+                $prev = $e;
+            }
+            $cov += $cc + 2 / $n * $ss;
+            $excess += max(0.0, $ss - $n);
+        }
+
+        return $excess > 0 ? max(0.0, min(0.8, $cov / $excess)) : 0.0;
+    }
+
+    /**
+     * Each fitted ad against the rest of the account, day by day: its rate
+     * over the others' that same day (leaving itself out, and no other ad
+     * weighing more than the median ad's events), fitted as its own trend
+     * is. A season, an audience-wide slide or a shared swing moves both and
+     * cancels; the ad's own wear does not. Sets rel (the slope against the
+     * account), relWeek, pFaster (the chance it falls faster than the
+     * account) and acctWeek (the rest's weekly change beside it), with at
+     * least three fitted ads and two others on some day of its window.
+     *
+     * @param list<array<string, mixed>> $ads
+     * @param list<int> $mature the fitted ads' keys
+     */
+    private static function againstAccount(array &$ads, array $mature, float $drift): void
+    {
+        if (count($mature) < 3) {
+            return;
+        }
+        $events = [];
+        foreach ($mature as $j) {
+            $events[$j] = self::sum($ads[$j]['win'], 'clicks');
+        }
+        $sorted = array_values($events);
+        sort($sorted);
+        $median = $sorted[intdiv(count($sorted), 2)];
+        $byDay = [];
+        foreach ($mature as $j) {
+            $rate = $events[$j] / self::sum($ads[$j]['win'], 'impr');
+            $scale = min(1.0, $median / $events[$j]);
+            foreach ($ads[$j]['win'] as $r) {
+                $byDay[$r['d']][] = [$j, $scale * $r['clicks'], $scale * $r['impr'] * $rate];
+            }
+        }
+        foreach ($mature as $i) {
+            $rows = [];
+            $others = 0;
+            foreach ($ads[$i]['win'] as $r) {
+                $y = $e = 0.0;
+                $k = 0;
+                foreach ($byDay[$r['d']] as [$j, $yj, $ej]) {
+                    if ($j !== $i) {
+                        $y += $yj;
+                        $e += $ej;
+                        $k++;
+                    }
+                }
+                $others = max($others, $k);
+                // Two events' worth either side keeps a quiet day near even.
+                $rows[] = ['t' => $r['t'], 'impr' => $r['impr'] * ($y + 2) / ($e + 2), 'clicks' => $r['clicks']];
+            }
+            if ($others < 2) {
+                continue;
+            }
+            $f = self::fitDecay($rows, self::HALF_LIFE, $drift);
+            if ($f === null) {
+                continue;
+            }
+            $ads[$i]['rel'] = $f['b'];
+            $ads[$i]['relWeek'] = exp(7 * $f['b']) - 1;
+            $ads[$i]['pFaster'] = self::tCdf(fdiv(-$f['b'], $f['se']), $f['df']);
+            $ads[$i]['acctWeek'] = exp(7 * ($ads[$i]['fit']['b'] - $f['b'])) - 1;
+        }
     }
 
     /**

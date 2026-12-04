@@ -169,15 +169,16 @@ template_top('Ad Fatigue');
     'range' => $rangeSpec,
     'filters' => $filters,
     'advanced_hint' => 'target and lead time',
-    'note' => 'Each ad is judged on its last 14 days. Pick a range of 30 days or more so its launch is in it too.',
+    'note' => 'Each ad is judged on its last ' . FatigueModel::WINDOW
+        . ' days, the latest counting most. Pick a range of 30 days or more.',
 ]); ?>
 
 <?php
-// Each ad is judged on 14 days and read against its first days: a shorter range judges nothing.
+// Each ad is judged on its last WINDOW days and read against its first days: a shorter range judges less.
 // Today is left out by the report (its sales are still coming in).
 $rangeEnd = min((int) $time['to'], (int) strtotime('today') - 1);
 $rangeDays = max(0, (int) round(($rangeEnd + 1 - (int) $time['from']) / 86400));
-if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW + 7) {
+if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW) {
     echo p202_flash('warn', 'This range holds ' . $rangeDays . ' day' . ($rangeDays === 1 ? '' : 's')
         . '. Each ad is judged on its last ' . FatigueModel::WINDOW
         . ' days and against its launch, so pick Last 30 Days or longer.');
@@ -345,10 +346,12 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
     <?php } ?>
 
     <p class="form-text mt-3">Each ad's <?php echo $e(strtolower($rateLabel)); ?> is fitted over its last
-        14 days, allowing for the day-to-day swings real traffic has, so a noisy ad is judged less surely than
-        a steady one. Sure is the odds that it is really falling. An ad needs 5 days, 2,000
-        <?php echo $byClicks ? 'clicks and 30 sales' : 'impressions and 30 clicks'; ?> in those 14 days to be
-        judged. Today is left out while its sales come in. Times are in
+        <?php echo FatigueModel::WINDOW; ?> days, each day counting half as much as the day a week after it,
+        allowing for the day-to-day swings real traffic has, so a noisy ad is judged less surely than a steady
+        one. Sure is the odds that it is really falling. Falling with the rest means the other ads fell beside
+        it on the same days and it is not surely falling faster than they are. An ad needs 5 days, 2,000
+        <?php echo $byClicks ? 'clicks and 30 sales' : 'impressions and 30 clicks'; ?> in those
+        <?php echo FatigueModel::WINDOW; ?> days to be judged. Today is left out while its sales come in. Times are in
         <?php echo $e($report['timezone']); ?>.</p>
 <?php } ?>
 

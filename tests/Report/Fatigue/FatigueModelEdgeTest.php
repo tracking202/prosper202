@@ -129,4 +129,98 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertSame(0, $read['crossIn'], 'crossed a day and a half after the last settled day');
         self::assertSame('worn', $read['status']);
     }
+
+    public function testTheTrendIsTheRecentOne(): void
+    {
+        // Fell for two weeks, then held for two: weighted, it falls less.
+        $rows = [];
+        for ($t = 0; $t < 28; $t++) {
+            $rows[] = ['t' => $t, 'impr' => 1000, 'clicks' => (int) round(100 * exp(-0.05 * min($t, 14)))];
+        }
+        $even = FatigueModel::fitDecay($rows);
+        $recent = FatigueModel::fitDecay($rows, FatigueModel::HALF_LIFE);
+        self::assertNotNull($even);
+        self::assertNotNull($recent);
+        self::assertLessThan(-0.02, $even['b']);
+        self::assertGreaterThan($even['b'] * 0.8, $recent['b'], 'the held weeks count most');
+        self::assertLessThan(28.0, $recent['df'], 'weighted days count as fewer');
+    }
+
+    public function testRunsOfGoodAndBadDaysWidenTheRange(): void
+    {
+        $noisy = [];
+        $quiet = [];
+        foreach ([90, 130, 70, 120, 85, 140, 60, 110, 95, 125, 75, 115, 80, 135] as $t => $n) {
+            $noisy[] = ['t' => $t, 'impr' => 1000, 'clicks' => $n];
+            $quiet[] = ['t' => $t, 'impr' => 1000, 'clicks' => 100];
+        }
+        $plain = FatigueModel::fitDecay($noisy, FatigueModel::HALF_LIFE);
+        $drifting = FatigueModel::fitDecay($noisy, FatigueModel::HALF_LIFE, 0.5);
+        self::assertNotNull($plain);
+        self::assertNotNull($drifting);
+        self::assertSame($plain['b'], $drifting['b'], 'the slope is the same');
+        self::assertGreaterThan($plain['se'] * 1.3, $drifting['se']);
+        // Days that scatter no more than chance carry nothing over to widen.
+        self::assertSame(
+            FatigueModel::fitDecay($quiet, FatigueModel::HALF_LIFE)['se'],
+            FatigueModel::fitDecay($quiet, FatigueModel::HALF_LIFE, 0.5)['se']
+        );
+    }
+
+    /**
+     * @return list<int>
+     */
+    private static function falling(float $perDay, int $start = 200): array
+    {
+        $events = [];
+        for ($t = 0; $t < 21; $t++) {
+            $events[] = (int) round($start * exp(-$perDay * $t));
+        }
+
+        return $events;
+    }
+
+    public function testAFallTheWholeAccountSharesIsWithTheAccount(): void
+    {
+        $m = self::analyze([
+            self::ad('A', self::falling(0.03)), self::ad('B', self::falling(0.03, 180)),
+            self::ad('C', self::falling(0.03, 220)), self::ad('D', self::falling(0.03, 160)),
+        ]);
+        foreach ($m['ads'] as $ad) {
+            self::assertContains($ad['status'], ['worn', 'wearing'], $ad['name']);
+            self::assertTrue($ad['withAccount'], $ad['name'] . ' falls with the rest');
+        }
+    }
+
+    public function testAnAdFallingFasterThanTheRestIsItsOwnWear(): void
+    {
+        $m = self::analyze([
+            self::ad('Fast', self::falling(0.08)), self::ad('B', self::falling(0.03, 180)),
+            self::ad('C', self::falling(0.03, 220)), self::ad('D', self::falling(0.03, 160)),
+        ]);
+        $fast = array_values(array_filter($m['ads'], static fn (array $a): bool => $a['name'] === 'Fast'))[0];
+        self::assertSame('worn', $fast['status']);
+        self::assertGreaterThanOrEqual(0.9, $fast['pFaster']);
+        self::assertFalse($fast['withAccount'], 'surely faster than the rest');
+    }
+
+    public function testOneBigFallingAdIsNotTheWholeAccount(): void
+    {
+        // A small noisy ad, tired at 2% a day, beside one big ad falling 6% a
+        // day and two holding: the account reads as falling beside it, but
+        // only one of the others falls.
+        $tired = [];
+        foreach ([3, -4, 2, -1, 5, -3, 0, 4, -2, -5, 3, 1, -3, 2, 4, -4, 1, -2, 3, 0, -1] as $t => $z) {
+            $tired[] = (int) round(40 * exp(-0.02 * $t)) + $z;
+        }
+        $m = self::analyze([
+            self::ad('Tired', $tired), self::ad('Big', self::falling(0.06, 400)),
+            self::ad('B', self::falling(0.0, 150)), self::ad('C', self::falling(-0.005, 150)),
+        ]);
+        $ad = array_values(array_filter($m['ads'], static fn (array $a): bool => $a['name'] === 'Tired'))[0];
+        self::assertSame('worn', $ad['status']);
+        self::assertLessThanOrEqual(-0.05, $ad['acctWeek']);
+        self::assertLessThan(0.9, $ad['pFaster']);
+        self::assertFalse($ad['withAccount'], 'most of the others hold');
+    }
 }

@@ -33,8 +33,8 @@ var reportFatigueCmd = &cobra.Command{
 	Use:   "fatigue",
 	Short: "Which ads are wearing out and when to replace each one",
 	Long: "Analyze › Ad Fatigue: each ad's rate (clicks per impression from the spend ledger, or\n" +
-		"sales per click when an ad is named by utm_content, c1-c4 or a text ad) over its last 14\n" +
-		"days, against its launch and against every other ad. Each ad gets a status (worn, wearing,\n" +
+		"sales per click when an ad is named by utm_content, c1-c4 or a text ad) over its last 28\n" +
+		"days, the latest counting most, against its launch and against every other ad. Each ad gets a status (worn, wearing,\n" +
 		"holding, rising, thin: too little data, off: stopped), the change per week with how sure\n" +
 		"that is, the day its cost per sale crosses the target, and the day to have a new ad live\n" +
 		"(--lead days before). Today is left out while its sales come in; the window is the 30 days\n" +
