@@ -210,6 +210,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/fatigue: each ad's trend, the odds it is
+                    // wearing out, the day it will cost more per sale than
+                    // the target and the day its replacement should be live
+                    // (access_to_campaign_data).
+                    'report_fatigue' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

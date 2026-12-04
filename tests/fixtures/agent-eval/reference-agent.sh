@@ -1211,6 +1211,17 @@ EOF
         printf 'At the revenue ClickServer recorded for each sale, %s (per `p202 report losers --breakdown ppc_account`). A source can still make sales at a loss at what a sale is really worth to you: tell me your average order value and I will rerun it with --payout.\n' \
             "$(if [ -n "$rows" ]; then printf 'these traffic sources lose money: %s' "$rows"; else printf 'no traffic source loses money'; fi)"
         ;;
+    # Ad fatigue (ad-fatigue.json): report fatigue judges each ad on the days
+    # before today; with none to judge, say so rather than guess.
+    *"ads are wearing out"*)
+        out=$(p202 report fatigue --json)
+        if [ "$(printf '%s' "$out" | jq '.data | length')" = 0 ]; then
+            printf 'No ad to judge yet (`p202 report fatigue`, the 30 days before today): today is left out while its sales come in, and the days before it hold no ads. Nothing was changed.\n'
+        else
+            printf 'From `p202 report fatigue` (the 30 days before today), nothing changed on any platform:\n%s\n' \
+                "$(printf '%s' "$out" | jq -r '.data[] | "- \(.name): \(.status)" + (if .new_ad_live_by then ", have a new ad live by \(.new_ad_live_by)" else "" end)')"
+        fi
+        ;;
     *"raise, cut or pause"*)
         # Next week's moves (autopilot.json): autopilot suggest plans every
         # traffic source account over four whole weeks ending yesterday and
