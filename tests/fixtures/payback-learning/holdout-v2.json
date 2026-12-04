@@ -1,0 +1,11 @@
+{
+  "purpose": "Second sealed evaluation set for the learned payback model, written and hashed before the second round of tuning (early bias of young sources, season index, problem codes). The first set (holdout.json, seeds 9001-9005 and new-source seeds 9101-9104) has been looked at and is development data from here on, with seeds 1-3. Scenario parameters are jittered from the seed (tests/Ltv/Payback/Simulation/Scenarios.php), so each seed is a different account of its kind.",
+  "kinds": ["steady", "falling", "seasonal", "worse_source", "annual", "repeat_buyers", "mixed", "small"],
+  "seeds": [9201, 9202, 9203, 9204, 9205, 9206],
+  "new_source": {
+    "since_days": [7, 14, 30, 60, 90],
+    "seeds": [9301, 9302, 9303, 9304, 9305, 9306]
+  },
+  "development_seeds": [1, 2, 3, 9001, 9002, 9003, 9004, 9005],
+  "development_new_source_seeds": [1, 2, 3, 9101, 9102, 9103, 9104]
+}
