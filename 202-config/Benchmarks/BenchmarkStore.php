@@ -365,6 +365,24 @@ final class BenchmarkStore
         return $this->conn->fetchAll($stmt);
     }
 
+    /**
+     * Every account's queued deletes that wait for the install's licence key
+     * (BenchmarkDeletes::NEEDS_INSTALL_KEY), deleted accounts' included: for
+     * an admin.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function waitingForInstallKey(): array
+    {
+        $stmt = $this->conn->prepareRead(
+            'SELECT send_id, user_id, contributor_id, tool, created_at, sent_at, attempts
+               FROM 202_benchmark_sends WHERE status = ? AND kind = ? AND error = ? ORDER BY send_id'
+        );
+        $this->conn->bind($stmt, 'sss', [self::QUEUED, self::KIND_DELETE, BenchmarkDeletes::NEEDS_INSTALL_KEY]);
+
+        return $this->conn->fetchAll($stmt);
+    }
+
     /** @return list<array<string, mixed>> the account's queued deletes */
     public function queuedDeletes(int $userId): array
     {

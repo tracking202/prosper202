@@ -62,10 +62,21 @@ Deleting a user (Account › User Management, `DELETE /api/v3/users/{id}`)
 queues a delete of every tool for that user's contributor id in the same
 transaction, before the user's benchmark rows are purged. The purge keeps
 delete rows: each carries the contributor id and the install hash it is sent
-under, so the hourly retry sends it with the install's identity (the licence
-key of an active account of the install) until the service confirms it, and
-the receipt stays in the sent log. A user that was switched off rather than
-deleted sends nothing more; a delete already queued for it is still sent.
+under, so the hourly retry sends it with the install's identity until the
+service confirms it, and the receipt stays in the sent log. A user that was
+switched off rather than deleted sends nothing more; a delete already queued
+for it is still sent.
+
+A delete goes with the account's own licence key while the account is
+active. The service accepts an install only with the key of the customer it
+is bound to, and answers any other with a 403 that names no field. On that
+answer the delete is sent again with each other distinct licence key held by
+an active account of the install, by user id, and the first accepted answer
+decides. When every key is refused the delete stays queued, is tried again
+every hour, and is listed for an admin on the sharing page as needing the
+licence key the install was registered with; putting that key on an active
+account lets it go. Any other refusal (a field the service names) is kept as
+refused after one call.
 
 ## For developers
 
@@ -82,3 +93,5 @@ deleted sends nothing more; a delete already queued for it is still sent.
   from the wire contract:
   `BENCHMARKS_STANDIN_DB=/tmp/standin.sqlite php -S 127.0.0.1:8788 tests/fixtures/benchmarks-service/router.php`,
   then `BENCHMARKS_API_URL=http://127.0.0.1:8788/api/v3/benchmarks`.
+  `BENCHMARKS_STANDIN_UNBOUND_KEYS` (comma-separated) lists licence keys it
+  refuses as bound to another customer.

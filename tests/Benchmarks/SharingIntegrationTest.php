@@ -125,9 +125,10 @@ final class SharingIntegrationTest extends TestCase
     }
 
     /** @return callable(): BenchmarksClient */
-    private function client(?string $url = null): callable
+    private function client(?string $url = null, string ...$unboundKeys): callable
     {
-        $url ??= ($this->service ??= StandInService::start(['BENCHMARKS_STANDIN_MIN' => '1', 'BENCHMARKS_STANDIN_GRACE' => '0']))->url();
+        $url ??= ($this->service ??= StandInService::start(['BENCHMARKS_STANDIN_MIN' => '1', 'BENCHMARKS_STANDIN_GRACE' => '0',
+            'BENCHMARKS_STANDIN_UNBOUND_KEYS' => implode(',', $unboundKeys)]))->url();
 
         return static fn (): BenchmarksClient => new BenchmarksClient($url, 5);
     }
@@ -497,6 +498,7 @@ final class SharingIntegrationTest extends TestCase
         $deletes = fn (callable $client): BenchmarkDeletes => new BenchmarkDeletes($this->conn(), self::$db, $this->registry(), $client);
         $this->assertSame(['deleted' => 0, 'pending' => 1, 'refused' => 0], $deletes($this->client($this->deadUrl()))->retryQueued(time(), time() + 60));
         $this->assertSame(2, $held($this->service, $contributor));
+        $this->assertSame([], $this->store()->waitingForInstallKey(), 'A delete the service has not answered is not waiting for a key.');
 
         $this->assertSame(['deleted' => 1, 'pending' => 0, 'refused' => 0], $deletes($live)->retryQueued(time(), time() + 60));
         $this->assertSame(0, $held($this->service, $contributor), 'The service holds nothing of the deleted user.');
@@ -512,6 +514,93 @@ final class SharingIntegrationTest extends TestCase
         $this->assertSame(BenchmarkStore::DELETED, $receipt[0]['status']);
         $this->assertNotNull($receipt[0]['receipt_id'], 'The receipt is kept after the user is gone.');
         $this->assertSame(['fatigue.wear' => 1, 'payback.lifetime' => 1], json_decode((string) $receipt[0]['answer'], true)['deleted']);
+    }
+
+    /**
+     * OWNER's contributions sent under its key, then OWNER's key moved to one
+     * the service holds for another account, beside ADMIN on the same install.
+     *
+     * @return array{callable(): BenchmarksClient, string} the client and OWNER's contributor id
+     */
+    private function sharedThenKeyMoved(string ...$unboundKeys): array
+    {
+        self::$db->query("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
+            install_hash, user_hash, user_active, user_deleted, p202_customer_api_key, user_timezone)
+            VALUES (" . self::ADMIN . ", 'bmadmin', 'x', 'bmadmin@example.com', '', 1700000000, 'install-" . self::OWNER . "', 'uh', 1, 0, 'key-admin', 'UTC')");
+        $this->optIn(self::OWNER, [FatigueWear::TOOL => true, PaybackLifetime::TOOL => true]);
+        $live = $this->client(null, ...$unboundKeys);
+        $this->assertSame(2, $this->sender($live)->run(time(), time() + 60)['sent']);
+        self::$db->query("UPDATE 202_users SET p202_customer_api_key = 'key-elsewhere' WHERE user_id = " . self::OWNER);
+
+        return [$live, (string) $this->store()->settings(self::OWNER)['contributor_id']];
+    }
+
+    private function heldOf(string $contributor): int
+    {
+        return (int) $this->service?->sqlite()->query('SELECT COUNT(*) FROM rows WHERE contributor = ' . $this->service->sqlite()->quote($contributor))->fetchColumn();
+    }
+
+    /** @return list<string> the api_key of every posted delete, in order */
+    private function deleteKeys(): array
+    {
+        return array_map(static fn (array $r): string => json_decode($r['body'], true, 512, JSON_THROW_ON_ERROR)['identity']['api_key'], $this->posted('delete'));
+    }
+
+    public function testADeleteRefusedForTheKeyIsSentWithTheInstallsNextKey(): void
+    {
+        [$live, $contributor] = $this->sharedThenKeyMoved('key-elsewhere');
+
+        $result = (new BenchmarkDeletes($this->conn(), self::$db, $this->registry(), $live))->request(self::OWNER, BenchmarkStore::EVERY_TOOL, time());
+        $this->assertSame('deleted', $result['state'], $result['error']);
+        $this->assertSame(['key-elsewhere', 'key-admin'], $this->deleteKeys(), 'The account\'s own key first, then the install\'s next, once each.');
+        $this->assertSame(0, $this->heldOf($contributor));
+        $this->assertSame(BenchmarkStore::DELETED, $this->store()->sends(self::OWNER)[0]['status']);
+        $this->assertSame([], $this->store()->waitingForInstallKey());
+    }
+
+    public function testADeleteEveryKeyIsRefusedForStaysQueuedAndIsShownToTheAdmin(): void
+    {
+        [$live, $contributor] = $this->sharedThenKeyMoved('key-elsewhere', 'key-admin');
+        $deletes = fn (): BenchmarkDeletes => new BenchmarkDeletes($this->conn(), self::$db, $this->registry(), $live);
+
+        $result = $deletes()->request(self::OWNER, BenchmarkStore::EVERY_TOOL, time());
+        $this->assertSame('pending', $result['state']);
+        $this->assertSame(BenchmarkDeletes::NEEDS_INSTALL_KEY, $result['error']);
+        $this->assertSame(['key-elsewhere', 'key-admin'], $this->deleteKeys());
+        $queued = $this->store()->queuedDeletes(self::OWNER);
+        $this->assertCount(1, $queued, 'Kept queued, never refused.');
+        $this->assertSame(BenchmarkDeletes::NEEDS_INSTALL_KEY, $queued[0]['error']);
+        $waiting = $this->store()->waitingForInstallKey();
+        $this->assertSame([(int) $queued[0]['send_id']], array_map(static fn (array $r): int => (int) $r['send_id'], $waiting));
+        $this->assertSame(self::OWNER, (int) $waiting[0]['user_id']);
+        $this->assertSame(2, $this->heldOf($contributor));
+
+        $this->assertSame(['deleted' => 0, 'pending' => 1, 'refused' => 0], $deletes()->retryQueued(time(), time() + 60));
+        $this->assertCount(4, $this->deleteKeys(), 'The hourly retry tries every key again.');
+        $this->assertCount(1, $this->store()->waitingForInstallKey());
+
+        // An active account given the install's key lets it go.
+        self::$db->query("UPDATE 202_users SET p202_customer_api_key = 'key-" . self::OWNER . "' WHERE user_id = " . self::ADMIN);
+        $this->assertSame(['deleted' => 1, 'pending' => 0, 'refused' => 0], $deletes()->retryQueued(time(), time() + 60));
+        $this->assertSame(0, $this->heldOf($contributor));
+        $this->assertSame([], $this->store()->waitingForInstallKey());
+    }
+
+    public function testAnotherRefusalOfADeleteIsKeptAfterOneCall(): void
+    {
+        [$live, $contributor] = $this->sharedThenKeyMoved();
+        $store = $this->store();
+        $payload = json_encode(['contributor_id' => $contributor, 'tool' => 'no.such.tool'], JSON_THROW_ON_ERROR);
+        $sendId = $store->queueDelete(self::OWNER, 'no.such.tool', $contributor, 'install-' . self::OWNER, $payload, time());
+
+        $tally = (new BenchmarkDeletes($this->conn(), self::$db, $this->registry(), $live))->retryQueued(time(), time() + 60);
+        $this->assertSame(['deleted' => 0, 'pending' => 0, 'refused' => 1], $tally);
+        $this->assertSame(['key-elsewhere'], $this->deleteKeys(), 'One call: no other key is tried.');
+        $row = array_values(array_filter($store->sends(self::OWNER), static fn (array $r): bool => (int) $r['send_id'] === $sendId))[0];
+        $this->assertSame(BenchmarkStore::REFUSED, $row['status']);
+        $this->assertStringContainsString('(tool)', (string) $row['error']);
+        $this->assertSame([], $this->store()->waitingForInstallKey());
+        $this->assertSame(2, $this->heldOf($contributor));
     }
 
     public function testDeletingAUserThatNeverSharedQueuesNothing(): void

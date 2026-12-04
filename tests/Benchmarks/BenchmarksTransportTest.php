@@ -57,6 +57,18 @@ final class BenchmarksTransportTest extends TestCase
         $this->assertTrue(ServiceAnswer::unreachable('down')->retryLater());
     }
 
+    public function testAKeyRefusalIsA403ThatNamesNoField(): void
+    {
+        $this->assertTrue(ServiceAnswer::answered(403, ['ok' => false, 'error' => 'install is bound to a different account', 'field' => null])->keyRefused());
+        $this->assertTrue(ServiceAnswer::answered(403, ['ok' => false, 'error' => 'anything at all'])->keyRefused(), 'Read from the status and the field, not the words.');
+        $this->assertFalse(ServiceAnswer::answered(403, ['ok' => false, 'error' => 'install is bound to a different account', 'field' => 'tool'])->keyRefused());
+        foreach ([401, 404, 409, 422, 500] as $status) {
+            $this->assertFalse(ServiceAnswer::answered($status, ['ok' => false, 'error' => 'no', 'field' => null])->keyRefused(), (string) $status);
+        }
+        $this->assertFalse(ServiceAnswer::answered(200, ['ok' => true])->keyRefused());
+        $this->assertFalse(ServiceAnswer::unreachable('down')->keyRefused());
+    }
+
     public function testFailuresInsideA200AndRedirectsAreNotSuccess(): void
     {
         $service = self::oneShot([

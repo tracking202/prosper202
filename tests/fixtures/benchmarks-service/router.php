@@ -17,6 +17,8 @@ declare(strict_types=1);
  *   BENCHMARKS_STANDIN_LOG    a file each request is appended to as one JSON line (optional)
  *   BENCHMARKS_STANDIN_MIN    owners a level needs before a field is published there (default 20)
  *   BENCHMARKS_STANDIN_GRACE  days a new install may read without contributing (default 60)
+ *   BENCHMARKS_STANDIN_UNBOUND_KEYS  comma-separated licence keys of a customer other than the one every
+ *                             install is bound to: refused as messaging.auth refuses them, 403 with no field
  *
  * It publishes the plain percentiles of what it holds for the open period,
  * without the noise, probation, budget ledger or period-close builds the real
@@ -255,6 +257,10 @@ try {
     if (!is_array($identity) || !is_string($identity['api_key'] ?? null) || $identity['api_key'] === ''
         || !is_string($identity['install_hash'] ?? null) || $identity['install_hash'] === '' || !is_string($identity['p202_version'] ?? null)) {
         throw new Refusal(401, 'identity needs api_key, install_hash and p202_version', 'identity');
+    }
+    $unbound = array_filter(explode(',', (string) getenv('BENCHMARKS_STANDIN_UNBOUND_KEYS')), static fn (string $k): bool => $k !== '');
+    if (in_array($identity['api_key'], $unbound, true)) {
+        throw new Refusal(403, 'install is bound to a different account');
     }
     $install = $identity['install_hash'];
     $pdo = db();

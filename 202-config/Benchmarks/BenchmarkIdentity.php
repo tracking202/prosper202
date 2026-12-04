@@ -33,26 +33,43 @@ final class BenchmarkIdentity
     }
 
     /**
-     * The install's identity when no active account is the one a request is
-     * for: a delete queued for an account since deleted or switched off.
-     * The key is the install's, read as the product analytics reads it
-     * (MessagingService::installApiKey()). Null when the hash is empty or no
-     * active account of the install holds a key. A failed read throws.
+     * Every identity a delete may be sent under, in a fixed order: the
+     * account's own while it is active, then one for each other distinct
+     * licence key held by an active account of the install it was sent
+     * under, by user id. An account deleted or switched off since the delete
+     * was queued is no longer an identity; its install still is. Empty when
+     * there is none. A failed read throws.
      *
-     * @return array{api_key: string, install_hash: string, p202_version: string}|null
+     * @return list<array{api_key: string, install_hash: string, p202_version: string}>
      */
-    public static function forInstall(\mysqli $db, string $installHash): ?array
+    public static function forDelete(\mysqli $db, int $userId, string $installHash): array
     {
-        if ($installHash === '') {
-            return null;
+        $identities = [];
+        $own = self::forUser($db, $userId);
+        if ($own !== null && $own['api_key'] !== '') {
+            $identities[] = $own;
         }
-        require_once dirname(__DIR__) . '/Messaging/MessagingService.class.php';
-        $apiKey = \MessagingService::installApiKey(new \Prosper202\Database\Connection($db), $installHash);
-        if ($apiKey === '') {
-            return null;
+        if ($installHash === '') {
+            return $identities;
+        }
+        $conn = new \Prosper202\Database\Connection($db);
+        $stmt = $conn->prepareRead(
+            "SELECT p202_customer_api_key FROM 202_users
+              WHERE install_hash = ? AND user_deleted != 1 AND user_active = 1
+                AND p202_customer_api_key IS NOT NULL AND p202_customer_api_key != ''
+              ORDER BY user_id"
+        );
+        $conn->bind($stmt, 's', [$installHash]);
+        $seen = array_fill_keys(array_column($identities, 'api_key'), true);
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $key = trim((string) $row['p202_customer_api_key']);
+            if ($key !== '' && !isset($seen[$key])) {
+                $seen[$key] = true;
+                $identities[] = self::block($key, $installHash);
+            }
         }
 
-        return self::block($apiKey, $installHash);
+        return $identities;
     }
 
     /** @return array{api_key: string, install_hash: string, p202_version: string} */

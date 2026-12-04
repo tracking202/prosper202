@@ -54,6 +54,18 @@ final class ServiceAnswer
             && !in_array($this->status, [401, 408, 429], true);
     }
 
+    /**
+     * A 403 with no field: the service's authentication refused this
+     * licence key for this install (messaging.auth: the install is bound to
+     * another account's key, or blocked). Read from the status and the
+     * missing field, never from the words: a refusal of the request itself
+     * names its field. Another key of the same install may be accepted.
+     */
+    public function keyRefused(): bool
+    {
+        return $this->status === 403 && is_array($this->json) && ($this->json['field'] ?? null) === null;
+    }
+
     /** Not reached, a server error, or an answer about the install's key or rate: try again later. */
     public function retryLater(): bool
     {
