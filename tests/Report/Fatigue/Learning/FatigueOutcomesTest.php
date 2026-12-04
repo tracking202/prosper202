@@ -156,6 +156,50 @@ final class FatigueOutcomesTest extends TestCase
         $out = FatigueOutcomes::label($history, 1, 60);
         self::assertSame(FatigueOutcomes::STEADY, $out['labels'][30]['a'], 'read by its hours');
         self::assertSame(0.0, $out['extra_variation'], 'the move is no noise');
+        // Nor is it a swing the other ads shared: their offsets read it only by its days.
+        $series = [];
+        foreach ([false, true] as $byHours) {
+            foreach (['a', 'b', 'c'] as $name) {
+                for ($d = 1; $d <= 60; $d++) {
+                    $later = $name === 'a' && $d > 30;
+                    $series[$name][$d] = ['d' => $d, 'impr' => 1000000, 'clicks' => $later ? 70000 : 100000]
+                        + ($byHours ? ['mix' => $later ? 0.07 : 0.1] : []);
+                }
+            }
+            $offsets = FatigueOutcomes::seasonOffsets($series, 0.0);
+            if ($byHours) {
+                self::assertEqualsWithDelta(0.0, $offsets['b'][31], 1e-9);
+            } else {
+                self::assertLessThan(-0.05, $offsets['b'][31]);
+            }
+        }
+        // Hours that change every other day, the clicks with them, are no extra variation read by the hours.
+        $swinging = static fn (int $d): array => [100000, $d % 2 === 0 ? 7000 : 10000];
+        $alternating = self::history([['a', $swinging], ['b', $steady], ['c', $steady]], 1, 60);
+        self::assertGreaterThan(0.001, FatigueOutcomes::extraVariation($alternating));
+        foreach ($alternating['ads'] as $k => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                $alternating['ads'][$k]['days'][$j]['mix'] = $ad['name'] === 'a' && $r['d'] % 2 === 0 ? 0.07 : 0.1;
+            }
+        }
+        self::assertSame(0.0, FatigueOutcomes::extraVariation($alternating));
+        // With the other ads read by their days, the two are added in one unit.
+        foreach ([1, 2] as $k) {
+            foreach (array_keys($alternating['ads'][$k]['days']) as $j) {
+                unset($alternating['ads'][$k]['days'][$j]['mix']);
+            }
+        }
+        self::assertEqualsWithDelta(0.0, FatigueOutcomes::extraVariation($alternating), 1e-6);
+        // Every ad's hours swinging, out of step with the others': each ad's own weeks read by its hours.
+        $own = static fn (int $shift): callable => static fn (int $d): array => [100000, ($d + $shift) % 3 === 0 ? 7000 : 10000];
+        $each = self::history([['a', $own(0)], ['b', $own(1)], ['c', $own(2)]], 1, 60);
+        self::assertGreaterThan(0.001, FatigueOutcomes::extraVariation($each));
+        foreach ($each['ads'] as $k => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                $each['ads'][$k]['days'][$j]['mix'] = ($r['d'] + $k) % 3 === 0 ? 0.07 : 0.1;
+            }
+        }
+        self::assertEqualsWithDelta(0.0, FatigueOutcomes::extraVariation($each), 1e-6);
         // One day without its hours: the ad is read by its days, as the model reads it.
         $history['ads'][0]['days'][5]['mix'] = null;
         self::assertFalse(FatigueOutcomes::hourly(array_column($history['ads'][0]['days'], null, 'd')));

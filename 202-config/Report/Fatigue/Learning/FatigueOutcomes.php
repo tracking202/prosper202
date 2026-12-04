@@ -148,18 +148,32 @@ final class FatigueOutcomes
     public static function extraVariation(array $history): float
     {
         $series = [];
-        $total = [];
         foreach ($history['ads'] as $k => $ad) {
             foreach ($ad['days'] as $r) {
-                $d = (int) $r['d'];
-                $series[$k][$d] = $r;
+                $series[$k][(int) $r['d']] = $r;
+            }
+        }
+        // Each ad's exposures weighted by its hours, in impressions (over its mean mix), so ads read by their
+        // hours and ads read by their days add up in one unit.
+        $hourly = array_map(self::hourly(...), $series);
+        $scale = [];
+        foreach ($series as $k => $rows) {
+            $impr = $weighted = 0.0;
+            foreach ($rows as $r) {
+                $impr += $r['impr'];
+                $weighted += self::exposure($r, $hourly[$k]);
+            }
+            $scale[$k] = $weighted > 0 ? $impr / $weighted : 1.0;
+        }
+        $total = [];
+        foreach ($series as $k => $rows) {
+            foreach ($rows as $d => $r) {
                 $total[$d][0] = ($total[$d][0] ?? 0.0) + $r['clicks'];
-                $total[$d][1] = ($total[$d][1] ?? 0.0) + $r['impr'];
+                $total[$d][1] = ($total[$d][1] ?? 0.0) + self::exposure($r, $hourly[$k]) * $scale[$k];
             }
         }
         $weeks = [];
-        foreach ($series as $rows) {
-            $hourly = self::hourly($rows);
+        foreach ($series as $k => $rows) {
             $start = min(array_keys($rows));
             $end = max(array_keys($rows));
             for ($w = $start; $w + 6 <= $end; $w += 7) {
@@ -171,7 +185,8 @@ final class FatigueOutcomes
                         continue 2;
                     }
                     $c += $rows[$d]['clicks'];
-                    $shift[$d] = [$total[$d][0] - $rows[$d]['clicks'], $total[$d][1] - $rows[$d]['impr']];
+                    $shift[$d] = [$total[$d][0] - $rows[$d]['clicks'],
+                        $total[$d][1] - self::exposure($rows[$d], $hourly[$k]) * $scale[$k]];
                     $oc += $shift[$d][0];
                     $oi += $shift[$d][1];
                 }
@@ -184,7 +199,7 @@ final class FatigueOutcomes
                     [$dc, $di] = $shift[$d];
                     // The other ads' day against their week; 1 where they had none to read.
                     $move = $oc > 0 && $di > 0 && $dc > 0 ? ($dc / $di) / ($oc / $oi) : 1.0;
-                    $weight[$d] = self::exposure($rows[$d], $hourly) * $move;
+                    $weight[$d] = self::exposure($rows[$d], $hourly[$k]) * $move;
                     $sum += $weight[$d];
                 }
                 $chi = 0.0;
