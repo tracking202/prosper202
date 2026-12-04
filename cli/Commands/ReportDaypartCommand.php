@@ -26,7 +26,7 @@ class ReportDaypartCommand extends BaseCommand
             ->addOption('sort-dir', null, InputOption::VALUE_REQUIRED, 'Sort direction: ASC or DESC', 'ASC')
             ->addOption('aff-campaign-id', null, InputOption::VALUE_REQUIRED, 'Filter by campaign ID')
             ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC account ID')
-            ->addOption('aff-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by affiliate network ID')
+            ->addOption('aff-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by category ID')
             ->addOption('ppc-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC network ID')
             ->addOption('landing-page-id', null, InputOption::VALUE_REQUIRED, 'Filter by landing page ID')
             ->addOption('country-id', null, InputOption::VALUE_REQUIRED, 'Filter by country ID');

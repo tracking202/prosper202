@@ -113,7 +113,7 @@ listed once and hidden flags are left out. `p202 --help` points at all three.
 
 ## Commands
 
-Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (`--aff_campaign_id`) is accepted too.
+Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (`--aff_campaign_id`) is accepted too. `--category-id` is accepted for `--aff-network-id` and `--campaign-id` for `--aff-campaign-id`, on every command that has the flag and no `--campaign-id` of its own (on `app report`, for one, `--campaign-id` is a SKAN campaign); giving both names of one flag is refused.
 
 For the command that does what a given page of the web UI does, and what
 still needs the browser, see [UI parity](12-ui-parity.md).
@@ -130,7 +130,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
 | `p202 campaign check-urls` | Find dead offer URLs without sending clicks: once per unique host, a DNS lookup, a TCP connect and, for https, a verified TLS handshake, with no HTTP bytes sent. One row per URL slot with `status` (`ok`, `invalid_url`, `dns_failed`, `connect_failed`, `timeout`, `tls_failed`) and `detail`. `--url-contains`, `--slot`, `--ids` and `--aff-network-id` narrow it; `--timeout` is per host (default 5s). `--http` also sends a HEAD (a GET on 405) and reports `http_status`/`location`, after a click warning and a confirmation (`--force` skips it). Exits 5 when any status is not `ok` |
 | `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click), and a P&L verdict: PROFITABLE only when revenue exceeds a recorded cost, BREAK-EVEN, LOSING, NO COST RECORDED when no cost is recorded for the clicks, NO DATA when the window holds nothing; stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
-| `p202 aff-network list` | List affiliate networks (alias: `category`) |
+| `p202 aff-network list` | List categories (alias: `category`) |
 | `p202 ppc-network list` | List PPC/traffic networks (alias: `traffic-network`) |
 | `p202 ppc-network add-chatgpt-ads` | Setup > Traffic Sources' Add ChatGPT Ads: the source, an account and the `campaign_id`/`ad_id` variables; run again, it adds only what is missing. `tracker get-url` then answers `chatgpt_ads` (destination URL and tracking template) for a tracker on it |
 | `p202 tracker list` | List trackers |
@@ -802,7 +802,7 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   so do not set the app to always allow the delete tools; deleting a tracker
   stops its links. Each delete tool takes `dry_run: true` for a preview.
 - Traffic sources, their accounts and categories have update and delete
-  tools too (`ppc_network_update`, `ppc_account_update`, `aff_network_update`
+  tools too (`ppc_network_update`, `ppc_account_update`, `category_update`
   and their `_delete`s), so "rename Google Ads - Main to Main" renames the
   source rather than making a second one. A delete removes that one record,
   as its Setup page does: a traffic source's accounts and a category's
@@ -873,6 +873,10 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   is added, changed, moved or removed by sending the set without or with it,
   and an empty list removes every rule (servers from 1.9.81).
   `dry_run: true` answers what would change.
+- The category tools were `aff_network_list`, `_create`, `_update` and
+  `_delete` before 1.9.81. A call by the older name runs the `category_` tool,
+  and `p202 mcp tools` lists the pairs under `renamed`; a later version drops
+  the older names.
 - `p202 mcp tools` lists the tools as JSON. `p202 mcp call <tool> --input
   '<json>'` runs one as the app would (`--input -` reads the JSON from stdin).
 - An error comes back as the same JSON envelope as below, naming CLI flags

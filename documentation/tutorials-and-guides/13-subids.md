@@ -12,13 +12,13 @@ When a click occurs, a SubID is assigned to that click and passed along. In the 
 
 ## What If I Don't Use SubID
 
-Even if you don't use SubID as a form of tracking (for example, you use pixel tracking), the system still auto generates SubIDs for every click and to avoid it causing issues with your affiliate link, we want to make sure we enter the correct SubID token parameter (specific to each network) and the SubID token ([[subid]]) to avoid any issues.
+Even if you don't use SubID as a form of tracking (for example, you use pixel tracking), the system still auto generates SubIDs for every click and to avoid it causing issues with your offer link, we want to make sure we enter the correct SubID token parameter (specific to each network) and the SubID token ([[subid]]) to avoid any issues.
 
 If you have no idea what I mean by SubID token parameter or SubID token, please refer to setup Step 3 on this site for more info.
 
 ## How Do I know Which SubID Token Parameter My Network Uses
 
-Ask your affiliate manager. Unfortunately there are tons of affiliate networks and platforms out there and while we know some of the common token parameters, it is best that you ask your affiliate manager or network for this info. If you require our assistance on this, please subscribe to a paid support plan.
+Ask your account manager at the network. Unfortunately there are tons of networks and platforms out there and while we know some of the common token parameters, it is best that you ask your network for this info. If you require our assistance on this, please subscribe to a paid support plan.
 
 ## What If I Am Still Stuck
 

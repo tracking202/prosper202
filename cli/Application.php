@@ -178,7 +178,7 @@ class Application extends ConsoleApplication
                     'aff_campaign_payout' => 'Payout per conversion',
                     'aff_campaign_currency' => 'Currency code (USD, EUR, etc)',
                     'aff_campaign_foreign_payout' => 'Foreign currency payout',
-                    'aff_network_id' => 'Affiliate network ID',
+                    'aff_network_id' => 'Category ID',
                     'aff_campaign_cloaking' => 'Enable cloaking (0|1)',
                     'aff_campaign_rotate' => 'Enable URL rotation (0|1)',
                     'payout_mode' => 'How conversions set a click\'s value (replace|accumulate)',
@@ -187,7 +187,7 @@ class Application extends ConsoleApplication
                 // Must match CampaignsController::fields() required flags, or
                 // client-side validation passes and the server 422s anyway.
                 'required' => ['aff_campaign_name', 'aff_campaign_url', 'aff_campaign_payout', 'aff_network_id'],
-                'listParams' => ['filter[aff_network_id]' => 'Filter by affiliate network'],
+                'listParams' => ['filter[aff_network_id]' => 'Filter by category'],
             ],
             [
                 'name' => 'aff-network',

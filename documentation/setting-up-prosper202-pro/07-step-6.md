@@ -6,7 +6,7 @@ The very first thing you should decide on is whether you want to **[redirect URL
 
 ## Setting Up Rule-Based Redirection
 
-Redirecting URLs is useful because, generally speaking, whether you are an affiliate or promoting your own product, you likely have specific customers you want to target. For example, as an affiliate, you might be promoting an offer designed specifically for US traffic. In instances like this, you might want to redirect non-US traffic to other offers. Whatever the case may be or whatever reason you might have for wanting to redirect traffic, here is how you do it.
+Redirecting URLs is useful because you likely have specific customers you want to target. For example, you might be promoting an offer designed specifically for US traffic. In instances like this, you might want to redirect non-US traffic to other offers. Whatever the case may be or whatever reason you might have for wanting to redirect traffic, here is how you do it.
 ![Screen Shot 2015-12-07 at 2.45.21 PM.png](../images/step-6-1.png)
 First, you must give your Smart Redirector a name. You can name it anything you want. Then click add. It will get added to the list on the right. Once you've added a Smart Redirector name, it should be available in the dropdown below where it says Select Redirector. Selecting the name you just created activates the grayed out area.
 

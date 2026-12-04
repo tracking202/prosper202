@@ -69,6 +69,7 @@ $path = rtrim($path, '/');
 if ($path === '') {
     $path = '/';
 }
+$path = \Api\V3\Support\CategoryAliases::path($path);
 
 $queryParams = $_GET;
 $headers     = getallheaders() ?: [];
@@ -198,6 +199,8 @@ if ($adoptionPct >= $deprecationThresholdPct && shouldEmitDeprecationNotice($pat
 
 // ─── Route definitions ───────────────────────────────────────────────
 try {
+    $queryParams = \Api\V3\Support\CategoryAliases::query($queryParams);
+    $payload = \Api\V3\Support\CategoryAliases::body($path, $payload);
 
     // Unauthenticated API version discovery
     if ($path === '/versions' && $method === 'GET') {

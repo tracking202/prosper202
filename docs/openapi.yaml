@@ -211,9 +211,14 @@ tags:
   - name: System
     description: Health checks and diagnostics
   - name: Campaigns
-    description: Affiliate campaign management
-  - name: Affiliate Networks
-    description: Affiliate network management
+    description: Campaign management
+  - name: Categories
+    description: >-
+      Campaign category management. Every `/aff-networks` path is also served
+      at `/categories`, and requests take `category_id` for `aff_network_id`
+      (in a body, a query or `filter[]`) and, on these paths, `category_name`
+      for `aff_network_name`. Answers keep the `aff_` names. Sending both names
+      of one field with different values is refused with 422.
   - name: PPC Networks
     description: PPC network management
   - name: PPC Accounts
@@ -1909,12 +1914,12 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  # ─── Affiliate Networks ──────────────────────────────────────────────
+  # ─── Categories ──────────────────────────────────────────────────────
 
   /aff-networks:
     get:
-      tags: [Affiliate Networks]
-      summary: List affiliate networks
+      tags: [Categories]
+      summary: List categories
       operationId: listAffNetworks
       parameters:
         - $ref: "#/components/parameters/limit"
@@ -1934,14 +1939,14 @@ paths:
         - $ref: "#/components/parameters/libraryWith"
       responses:
         "200":
-          description: Paginated affiliate network list
+          description: Paginated category list
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AffNetworkListResponse"
     post:
-      tags: [Affiliate Networks]
-      summary: Create an affiliate network
+      tags: [Categories]
+      summary: Create a category
       operationId: createAffNetwork
       requestBody:
         required: true
@@ -1963,8 +1968,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/resourceId"
     get:
-      tags: [Affiliate Networks]
-      summary: Get an affiliate network
+      tags: [Categories]
+      summary: Get a category
       operationId: getAffNetwork
       responses:
         "200":
@@ -1976,8 +1981,8 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
     put:
-      tags: [Affiliate Networks]
-      summary: Update an affiliate network
+      tags: [Categories]
+      summary: Update a category
       operationId: updateAffNetwork
       requestBody:
         required: true
@@ -1999,8 +2004,8 @@ paths:
     delete:
       parameters:
         - $ref: "#/components/parameters/dryRun"
-      tags: [Affiliate Networks]
-      summary: Delete an affiliate network
+      tags: [Categories]
+      summary: Delete a category
       description: >-
         Soft delete of the category alone, as Setup › Categories does: its campaigns are not deleted and keep naming it (delete them first with DELETE /campaigns/{id} if they are to go). The dry run's cascade is empty.
       operationId: deleteAffNetwork
@@ -2019,18 +2024,18 @@ paths:
     parameters:
       - $ref: "#/components/parameters/resourceId"
     get:
-      tags: [Affiliate Networks]
-      summary: Where a affiliate network is used
+      tags: [Categories]
+      summary: Where a category is used
       description: >-
-        The account's live records that point at this affiliate network, by kind: how
+        The account's live records that point at this category, by kind: how
         many, and the first 25 of each (lowest id first). A soft delete takes
-        the affiliate network out of the Library and leaves these pointing at it, so a
+        the category out of the Library and leaves these pointing at it, so a
         delete's dry run names the same uses as `in_use_by`. Role permission
         `access_to_setup_section`, as the record's own GET.
       operationId: getAffNetworkUses
       responses:
         "200":
-          description: The affiliate network's uses
+          description: The category's uses
           content:
             application/json:
               schema:
@@ -12903,8 +12908,8 @@ paths:
   /aff-networks/bulk-upsert:
     post:
       tags:
-      - Affiliate Networks
-      summary: Bulk create or update affiliate networks
+      - Categories
+      summary: Bulk create or update categories
       description: Rows without the primary key (or `id`) are created and need every required field; rows naming an
         existing id are updated with the fields they send. At most `P202_MAX_BULK_ROWS` rows per request.
       operationId: bulkUpsertAffNetworks
@@ -16592,7 +16597,7 @@ paths:
         in `offers`, in order: each gets `outbound_link` (go.php?acip= for a
         campaign, go.php?rpi= for a redirector) and `outbound_php` (off.php or
         offrtr.php). Without `offers` the request is refused with the page's
-        sentence ("Please select an affiliate campaign or rotator"); an offer
+        sentence ("Please select a campaign or rotator"); an offer
         that is not the caller's, or was removed, is refused by position.
 
         The landing page must be the caller's and not removed (404 otherwise).
@@ -17609,7 +17614,7 @@ components:
       name: aff_network_id
       in: query
       description: >-
-        Clicks of a campaign of this affiliate network. Several ids separated by commas (`1,4`) select the clicks any of them
+        Clicks of a campaign in this category. Several ids separated by commas (`1,4`) select the clicks any of them
         selects, at most 100; 0 or absent is no filter and stands alone, and an
         empty item (`1,,4`, `1,`) is a 422.
       schema:
@@ -19510,7 +19515,7 @@ components:
         pagination:
           $ref: "#/components/schemas/Pagination"
 
-    # ── Affiliate Networks ─────────────────────────────────────────────
+    # ── Categories ─────────────────────────────────────────────────────
 
     AffNetwork:
       type: object

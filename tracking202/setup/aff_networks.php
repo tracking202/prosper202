@@ -204,7 +204,7 @@ template_top('Campaign Category Setup');
 	<div class="p202-page-header__icon"><i class="bi bi-grid"></i></div>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Campaign Categories</h1>
-		<p class="p202-page-header__desc">Group your campaigns: by affiliate network, by niche, or however you report on them.</p>
+		<p class="p202-page-header__desc">Group your campaigns: by partner, by product, by niche, or however you report on them.</p>
 	</div>
 </div>
 
