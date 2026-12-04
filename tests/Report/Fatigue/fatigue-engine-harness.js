@@ -9,7 +9,7 @@ const out = cases.map(({ data, options }) => {
   const r = engine.analyze(data, options);
   const keys = ['name', 'status', 'first', 'last', 'activeDays', 'impr', 'clicks', 'spend', 'conv', 'spend7', 'impr7', 'clicks7', 'conv7',
     'launchCtr', 'ctr7', 'cpm7', 'cpa7', 'ctrNow', 'ctrFrom', 'week', 'weekLo', 'weekHi', 'pDown', 'pUp', 'drop', 'cvr', 'cpaNow',
-    'rateWeek', 'ratePDown', 'falling', 'declining', 'crossIn', 'crossLo', 'crossHi', 'crossDate', 'rel', 'relWeek', 'pFaster', 'withAccount', 'startBy', 'overNotTired'];
+    'rateWeek', 'ratePDown', 'falling', 'declining', 'crossIn', 'crossLo', 'crossHi', 'crossDate', 'rel', 'relWeek', 'pFaster', 'withAccount', 'startBy', 'overNotTired', 'mixChange'];
   return {
     ads: r.ads.map(a => {
       const row = {};

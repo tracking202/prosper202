@@ -44,6 +44,9 @@ final class FatigueModel
     /** Days of each ad's own most recent data the trend is fitted on. */
     public const int WINDOW = 28;
 
+    /** Events an hour's rate is drawn toward the account's average by (hourProfile). */
+    public const float HOUR_PRIOR = 20.0;
+
     /** In the trend, a day weighs half as much as the day this many days newer. */
     public const int HALF_LIFE = 7;
 
@@ -427,7 +430,7 @@ final class FatigueModel
             if ($r['impr'] > 0) {
                 $act[] = [
                     'd' => $r['d'], 'impr' => $r['impr'], 'clicks' => $r['clicks'],
-                    'spend' => $r['spend'] ?? 0, 'conv' => $r['conv'] ?? 0,
+                    'spend' => $r['spend'] ?? 0, 'conv' => $r['conv'] ?? 0, 'mix' => $r['mix'] ?? null,
                 ];
             }
         }
@@ -443,10 +446,21 @@ final class FatigueModel
             : array_values(array_filter($act, static fn (array $r): bool => $r['d'] <= $settled));
         $readLast = $read !== [] ? $read[count($read) - 1]['d'] : $last;
         $win = array_values(array_filter($read, static fn (array $r): bool => $r['d'] > $readLast - self::WINDOW));
-        foreach ($win as $k => $r) {
-            $win[$k]['off'] = $off[$r['d']] ?? 0.0;
-        }
         $r7 = array_values(array_filter($read, static fn (array $r): bool => $r['d'] > $readLast - 7));
+        // The hours it showed at: a day's mix is the rate its hours predict
+        // (the account's rate by hour, over its impressions by hour). The trend
+        // reads each day against the mix of its last week, so a move to hours
+        // that click less is not wear, and its rate now is at the hours it shows now.
+        $withHours = array_filter($win, static fn (array $r): bool => ($r['mix'] ?? 0) > 0);
+        $mixed = $win !== [] && count($withHours) === count($win);
+        $mixNow = $mixed ? self::mixOf($r7) : null;
+        foreach ($win as $k => $r) {
+            $win[$k]['hour'] = $mixNow !== null ? log($r['mix'] / $mixNow) : 0.0;
+            $win[$k]['off'] = ($off[$r['d']] ?? 0.0) + $win[$k]['hour'];
+        }
+        $mixThen = $mixNow !== null
+            ? self::mixOf(array_filter($win, static fn (array $r): bool => $r['d'] < $win[0]['d'] + 7))
+            : null;
         // The days whose sales are in: the days read, unless the events are not the sales.
         $sold = $salesSettled === $settled
             ? $read
@@ -468,6 +482,7 @@ final class FatigueModel
             'spend7' => self::sum($r7, 'spend'), 'impr7' => self::sum($r7, 'impr'),
             'clicks7' => self::sum($r7, 'clicks'), 'conv7' => self::sum($r7, 'conv'),
             'status' => 'thin', 'why' => null, 'hasConv' => $hasConv,
+            'mixChange' => $mixNow !== null && $mixThen !== null ? $mixNow / $mixThen - 1 : null,
             'crossIn' => null, 'crossLo' => null, 'crossHi' => null, 'crossDate' => null,
         ];
         $early = array_slice($act, 0, 3);
@@ -688,6 +703,56 @@ final class FatigueModel
     }
 
     /**
+     * The account's rate by hour of the day, as a share of its rate over
+     * all hours (1 = average): each hour's events over its exposures, drawn
+     * toward the average by HOUR_PRIOR events, so an hour with little
+     * traffic stays near 1. Null when nothing was shown or nothing happened.
+     *
+     * @param array<int, array{0: int|float, 1: int|float}> $byHour hour 0..23 => [exposures, events]
+     * @return array<int, float>|null hour 0..23 => share
+     */
+    public static function hourProfile(array $byHour): ?array
+    {
+        $n = $e = 0.0;
+        foreach ($byHour as $h => [$exposures, $events]) {
+            if (!is_int($h) || $h < 0 || $h > 23 || $exposures < 0 || $events < 0) {
+                throw new \InvalidArgumentException("Not an hour's exposures and events: hour $h");
+            }
+            $n += $exposures;
+            $e += $events;
+        }
+        if ($n <= 0 || $e <= 0) {
+            return null;
+        }
+        $rate = $e / $n;
+        $profile = [];
+        for ($h = 0; $h < 24; $h++) {
+            [$exposures, $events] = $byHour[$h] ?? [0, 0];
+            $profile[$h] = ($events + self::HOUR_PRIOR) / ($exposures + self::HOUR_PRIOR / $rate) / $rate;
+        }
+
+        return $profile;
+    }
+
+    /**
+     * The rate a run of days' hours predict, over their impressions: null when none has a mix.
+     *
+     * @param iterable<array<string, mixed>> $rows
+     */
+    private static function mixOf(iterable $rows): ?float
+    {
+        $w = $n = 0.0;
+        foreach ($rows as $r) {
+            if (($r['mix'] ?? 0) > 0) {
+                $w += $r['impr'] * $r['mix'];
+                $n += $r['impr'];
+            }
+        }
+
+        return $n > 0 ? $w / $n : null;
+    }
+
+    /**
      * How far the account's swings carry over into the next day: the lag-one
      * correlation of each fitted ad's Pearson residuals over its window,
      * pooled across ads against their variance above Poisson (so ads whose
@@ -709,7 +774,7 @@ final class FatigueModel
             $ss = $cc = 0.0;
             $prev = null;
             foreach ($ad['win'] as $row) {
-                $mu = $row['impr'] * exp($f['a'] + $f['b'] * ($row['t'] - $f['tc']));
+                $mu = $row['impr'] * exp($row['hour'] + $f['a'] + $f['b'] * ($row['t'] - $f['tc']));
                 $e = ($row['clicks'] - $mu) / sqrt(max($mu, 1e-9));
                 $ss += $e * $e;
                 if ($prev !== null) {
@@ -811,7 +876,7 @@ final class FatigueModel
             }
             $f = $ad['fit'];
             foreach ($ad['win'] as $row) {
-                $mu = $row['impr'] * exp($f['a'] + $f['b'] * ($row['t'] - $f['tc']));
+                $mu = $row['impr'] * exp($row['hour'] + $f['a'] + $f['b'] * ($row['t'] - $f['tc']));
                 $res[$i][$row['d']] = log(($row['clicks'] + 0.5) / ($mu + 0.5));
             }
         }

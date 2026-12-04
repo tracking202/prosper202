@@ -195,7 +195,7 @@
       const f = ad.fit, n = ad.win.length;
       let ss = 0, cc = 0, prev = null;
       for (const r of ad.win) {
-        const mu = r.impr * Math.exp(f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
+        const mu = r.impr * Math.exp(r.hour + f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
         ss += e * e; if (prev !== null) cc += e * prev; prev = e;
       }
       cov += cc + 2 / n * ss; excess += Math.max(0, ss - n);
@@ -241,7 +241,7 @@
     ads.forEach((ad, i) => {
       if (!ad.fit) return;
       const f = ad.fit, r = new Map();
-      for (const row of ad.win) { const mu = row.impr * Math.exp(f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
+      for (const row of ad.win) { const mu = row.impr * Math.exp(row.hour + f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
       res.set(i, r);
     });
     if (res.size < 2) return new Map();
@@ -404,6 +404,8 @@
   const WINDOW = 28; // days of each ad's own most recent data the trend reads
   const HALF_LIFE = 7; // a day weighs half as much as the day a week newer
   const sum = (rs, k) => rs.reduce((s, r) => s + (r[k] || 0), 0);
+  // the impression-weighted share of the account's clicks per impression at the hours these days showed (1 = its average)
+  const mixOf = rs => { let w = 0, n = 0; rs.forEach(r => { if (r.mix > 0) { w += r.impr * r.mix; n += r.impr; } }); return n > 0 ? w / n : null; };
   // opts: { target: cost per sale, lead: days you need to get a new ad live, salesSettled: the last day whose sales are all in }
   // Sales reach a click's own day as they arrive, so the newest days are short of sales still to come. With salesSettled, the
   // sale rate, cost per sale and target leave out the days after it; the click-rate trend still reads every day.
@@ -430,7 +432,10 @@
       act.forEach(r => { r.t = r.d - t0; r.x = r.d - D.first; });
       const last = act.length ? act[act.length - 1].d : null;
       const win = act.filter(r => r.d > last - WINDOW), r7 = act.filter(r => r.d > last - 7);
-      win.forEach(r => { r.off = off.has(r.d) ? off.get(r.d) : 0; });
+      // the hours it showed at: each day against the mix of its last week, so a move to hours that click less is not wear
+      const mixed = win.length > 0 && win.every(r => r.mix > 0), mixNow = mixed ? mixOf(r7) : null;
+      win.forEach(r => { r.hour = mixNow != null ? Math.log(r.mix / mixNow) : 0; r.off = (off.has(r.d) ? off.get(r.d) : 0) + r.hour; });
+      const mixThen = mixNow != null ? mixOf(win.filter(r => r.d < win[0].d + 7)) : null;
       // the days whose sales are all in, and their last week: what the sale rate and cost per sale read
       const sale = settledSales == null ? act : act.filter(r => r.d <= settledSales);
       const saleLast = sale.length ? sale[sale.length - 1].d : last, s7 = sale.filter(r => r.d > saleLast - 7);
@@ -438,7 +443,8 @@
         name: ad.name, days: act, win, first: act.length ? t0 : null, last, launched: act.length > 0 && t0 > D.first, ageDays: act.length ? last - t0 + 1 : 0, activeDays: act.length,
         stopped: last != null && last < D.last - 2,
         impr: sum(act, 'impr'), clicks: sum(act, 'clicks'), spend: sum(act, 'spend'), conv: sum(act, 'conv'),
-        spend7: sum(r7, 'spend'), impr7: sum(r7, 'impr'), clicks7: sum(r7, 'clicks'), conv7: sum(r7, 'conv')
+        spend7: sum(r7, 'spend'), impr7: sum(r7, 'impr'), clicks7: sum(r7, 'clicks'), conv7: sum(r7, 'conv'),
+        mixChange: mixNow != null && mixThen != null ? mixNow / mixThen - 1 : null
       };
       const early = act.slice(0, 3), eI = sum(early, 'impr');
       o.launchCtr = eI > 0 ? sum(early, 'clicks') / eI : null;

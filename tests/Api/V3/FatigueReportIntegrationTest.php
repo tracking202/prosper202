@@ -251,9 +251,11 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertSame(6.0, $report['target']);
         self::assertFalse($report['target_is_auto']);
 
-        // The report is the model on the days the SQL built: rebuild them by hand.
+        // The report is the model on the days the SQL built: rebuild them by
+        // hand. Every click came at noon, so every day's hours are alike.
         $days = static fn (callable $sales): array => array_map(static fn (int $t): array => [
             'd' => self::$firstDay + $t, 'impr' => 400, 'clicks' => $sales($t), 'spend' => 40.0, 'conv' => $sales($t),
+            'mix' => 1.0,
         ], range(0, self::DAYS - 1));
         $data = ['ads' => [
             ['name' => 'spring-video', 'days' => $days(self::fallingSales(...))],
@@ -576,6 +578,61 @@ final class FatigueReportIntegrationTest extends TestCase
         $own = self::report(self::window() + ['target' => '35']);
         self::assertSame('yours', $own['target_basis']);
         self::assertEqualsWithDelta(35.0, $own['target'], 1e-9);
+    }
+
+    public function testAnAdMovedToHoursThatClickLessIsNotWear(): void
+    {
+        // The account clicks 2% at 14:00 and 1% at 02:00. Two ads show half
+        // and half; one shows mostly by day until day 10 and mostly by night
+        // after; one is reported a day at a time, so its hours are unknown.
+        $local = self::$noon - 12 * 3600;
+        $rows = [];
+        for ($t = 0; $t < self::DAYS; $t++) {
+            $byDay = $t < 10 ? 0.8 : 0.2;
+            foreach (['ad_H1' => 0.5, 'ad_H2' => 0.5, 'ad_MOVED' => $byDay] as $ad => $share) {
+                foreach ([14, 2] as $h) {
+                    $impr = (int) round(20000 * ($h === 14 ? $share : 1 - $share));
+                    $clicks = (int) round($impr * ($h === 14 ? 0.02 : 0.01));
+                    $rows[] = self::ledgerRow($ad, $local + $t * 86400 + $h * 3600, $impr, $clicks, '10.00');
+                }
+            }
+            // A whole day in one row, stamped 14:00: it says nothing of 14:00's rate.
+            $rows[] = self::ledgerRow('ad_DAILY', $local + $t * 86400 + 14 * 3600, 20000, 200, '20.00');
+        }
+        $ledger = new SpendLedger(new Connection(self::$db));
+        [$parsed, $errors] = $ledger->parse(self::USER, $rows);
+        self::assertSame([], $errors);
+        $ledger->write(self::USER, $parsed);
+
+        $ads = self::byName(self::report(self::window()));
+        self::assertSame('holding', $ads['ad_MOVED']['status']);
+        // 0.8 of its impressions at a share of 4/3 and 0.2 at 2/3, then the reverse: a mix of 0.8 against 1.2.
+        self::assertEqualsWithDelta(0.8 / 1.2 - 1, $ads['ad_MOVED']['hour_mix_change'], 0.01);
+        self::assertEqualsWithDelta(0.0, $ads['ad_MOVED']['change_per_week'], 0.02);
+        self::assertStringContainsString('hours that click 33% less', (string) $ads['ad_MOVED']['why']);
+        self::assertEqualsWithDelta(0.012, $ads['ad_MOVED']['rate_now'], 0.0005, 'the rate at the hours it shows now');
+        self::assertEqualsWithDelta(0.0, $ads['ad_H1']['hour_mix_change'], 1e-9);
+        self::assertSame('holding', $ads['ad_H1']['status']);
+        self::assertNull($ads['ad_DAILY']['hour_mix_change'], 'a day in one row says nothing of its hours');
+    }
+
+    public function testAClickDimensionReadsTheHoursItsClicksCameAt(): void
+    {
+        // The account's clicks sell 5% at 14:00 and 2% at 02:00; one value
+        // of utm_content moves its clicks from day to night on day 10.
+        for ($t = 0; $t < self::DAYS; $t++) {
+            foreach ([self::FALLING => $t < 10 ? 480 : 120, self::STEADY => 300] as $utm => $day) {
+                $night = 600 - $day;
+                self::click(self::USER, $t, $utm, self::OUR_AD, $day, (int) round($day * 0.05), 10.0, 0, 14 * 3600);
+                self::click(self::USER, $t, $utm, self::OUR_AD, $night, (int) round($night * 0.02), 10.0, 0, 2 * 3600);
+            }
+        }
+        $report = self::report(self::window() + ['by' => 'utm_content']);
+        $ads = self::byName($report);
+        self::assertSame('holding', $ads['spring-video']['status']);
+        self::assertLessThan(-0.2, $ads['spring-video']['hour_mix_change']);
+        self::assertStringContainsString('hours that sell', (string) $ads['spring-video']['why']);
+        self::assertEqualsWithDelta(0.0, $ads['static-banner']['hour_mix_change'], 1e-9);
     }
 
     public function testAnEmptyWindowAnswersNoAds(): void

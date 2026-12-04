@@ -5677,6 +5677,20 @@ paths:
         the same days (at least 3).
 
 
+        The hours an ad shows at are read too. The account's rate by hour of
+        the day (its own time zone, drawn toward its average where an hour has
+        little traffic) gives each ad's day the rate its hours predict, and
+        each day is read against the hours the ad shows at now: an ad moved
+        to hours that click or sell less is not read as wearing, and
+        `rate_now` is its rate at the hours it shows now. `hour_mix_change`
+        is how much its hours now predict against its first 7 days read;
+        a holding ad whose hours do 10% worse or more says so in `why`.
+        `by=ad` reads the hours of ad days the ledger holds by the hour (a
+        day sent as one row has none, and that ad is read by its days); the
+        click dimensions read each click's hour, with sales per click by
+        hour from the days whose sales are in.
+
+
         `by=ad` reads the spend ledger's ads (impressions, platform clicks
         and spend per hour, in the account's currency): the rate is clicks
         per impression, and an ad's sales are those of the clicks whose
@@ -5910,6 +5924,12 @@ paths:
                         falling_with_account:
                           type: boolean
                           description: A holding ad whose rate falls only as the account's ads do (see the description above)
+                        hour_mix_change:
+                          type: number
+                          nullable: true
+                          description: >-
+                            The rate its hours of the day now predict against its first 7 days read,
+                            as a change (-0.2 is hours that do 20% worse); null when its days were read without their hours
                   summary:
                     type: object
                     properties:

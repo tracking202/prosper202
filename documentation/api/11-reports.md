@@ -366,6 +366,20 @@ beside the other judged ads' on the same days and
 `chance_faster_than_account` the odds it falls faster (at least 3 judged
 ads).
 
+The hours of the day an ad shows at are read too, so a move to hours that
+click or sell less is not read as wear. The account's rate by hour (in its
+own time zone, drawn toward its average where an hour has little traffic)
+gives each of an ad's days the rate its hours predict, and the trend reads
+each day against the hours it shows at now; `rate_now` is its rate at those
+hours. `hour_mix_change` is how much better or worse its hours now do than
+in its first 7 days read (-0.3: hours that do 30% worse), and a holding ad
+whose hours do 10% worse or more says so in `why`. It is null when the ad's
+days were read without their hours: `by=ad` reads the hours of the ad days
+the ledger holds by the hour, and an ad with a day sent as one row is read
+by its days alone. The click dimensions read each click's hour, with sales
+per click by hour taken from the days whose sales are all in. A change of
+placement or audience within the same hours is not taken out.
+
 - `by=ad` reads the spend ledger: impressions, the platform's clicks and
   spend per ad and day, in the account's currency (rows in another currency
   are counted in `other_currency_rows`, not read). The rate is clicks per

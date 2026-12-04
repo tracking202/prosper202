@@ -162,11 +162,16 @@ final class FatigueController
             }
             $read = $this->ledgerAds($params, $timezone, $currency, $from, $to);
             if ($read['data']['has_conv']) {
-                $read['meta'] += $this->settledDays($todayStart, $timezone, $read['data']['last'], false);
+                $read['meta'] += self::settledMeta(
+                    $this->salesLag($todayStart, $timezone),
+                    $read['data']['last'],
+                    false
+                );
             }
         } else {
-            $read = $this->clickAds($params, $timezone, $currency, $by);
-            $read['meta'] += $this->settledDays($todayStart, $timezone, $read['data']['last'], true);
+            $lag = $this->salesLag($todayStart, $timezone);
+            $read = $this->clickAds($params, $timezone, $currency, $by, $lag['settled']);
+            $read['meta'] += self::settledMeta($lag, $read['data']['last'], true);
         }
 
         // The ledger's events are its clicks, all in on the day: only the
@@ -212,9 +217,10 @@ final class FatigueController
      * is past. The newest days, fitted with sales still to come, slope every
      * ad down; read for cost per sale, they raise it.
      *
-     * @return array<string, mixed> settled_day (the model's day number, taken out before answering), sales_settled_through, sales_lag_hours, sales_lag_measured
+     * @return array{settled: int, lag: int, measured: bool} the last settled day as the model's day number,
+     *     the lag in seconds, and whether the account's sales measured it
      */
-    private function settledDays(int $todayStart, string $timezone, int $last, bool $eventsAreSales): array
+    private function salesLag(int $todayStart, string $timezone): array
     {
         $now = time();
         $stmt = $this->prepare('SELECT COUNT(*) AS n FROM 202_conversion_logs WHERE user_id = ? AND deleted = 0'
@@ -252,7 +258,19 @@ final class FatigueController
         }
         $today = intdiv($midnight->getTimestamp(), 86400);
         $behind = max(0, (int) ceil(($lag - ($now - $todayStart)) / 86400));
-        $settled = $today - 1 - $behind;
+
+        return ['settled' => $today - 1 - $behind, 'lag' => $lag, 'measured' => $measured];
+    }
+
+    /**
+     * What the answer says of the days whose sales are in.
+     *
+     * @param array{settled: int, lag: int, measured: bool} $lag
+     * @return array<string, mixed> settled_day (the model's day number, taken out before answering), sales_settled_through, sales_lag_hours, sales_lag_measured
+     */
+    private static function settledMeta(array $lag, int $last, bool $eventsAreSales): array
+    {
+        ['settled' => $settled, 'lag' => $lag, 'measured' => $measured] = $lag;
 
         return [
             'settled_day' => $settled,
@@ -384,9 +402,14 @@ final class FatigueController
         $byAd = [];
         $platform = [];
         $day = LocalTime::secondsSql('l.hour_start', $timezone) . ' DIV 86400';
+        $hour = self::hourSql('l.hour_start', $timezone);
+        $profile = $refs === [] ? null : $this->ledgerHours($timezone, $currency, $lo, $hi);
         foreach (array_chunk($refs, 500) as $chunk) {
             $stmt = $this->prepare("SELECT l.ad_ref, MIN(l.platform) AS platform, $day AS d,"
-                . ' SUM(l.impressions) AS impr, SUM(l.platform_clicks) AS clicks, SUM(l.spend) AS spend'
+                . ' SUM(l.impressions) AS impr, SUM(l.platform_clicks) AS clicks, SUM(l.spend) AS spend,'
+                . " COUNT(DISTINCT CASE WHEN l.impressions > 0 THEN $hour END) AS hours_shown,"
+                . ' ' . ($profile === null ? 'NULL' : 'SUM(l.impressions * ' . self::shareSql($hour, $profile) . ')')
+                . ' AS mix_weight'
                 . ' FROM 202_spend_ledger l'
                 . ' WHERE l.user_id = ? AND l.currency = ? AND l.hour_start >= ? AND l.hour_start <= ?'
                 . ' AND l.ad_ref IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')'
@@ -397,13 +420,19 @@ final class FatigueController
             while ($row = $result->fetch_assoc()) {
                 $ref = (string) $row['ad_ref'];
                 $platform[$ref] = (string) $row['platform'];
+                $impr = self::count($row['impr'], 'impressions');
+                // A day reported as one row has no hours: its mix is unknown, and the ad is read by its days.
+                $hourly = self::count($row['hours_shown'], 'hours shown') > 1;
                 $byAd[$ref][(int) $row['d']] = [
                     'd' => (int) $row['d'],
-                    'impr' => self::count($row['impr'], 'impressions'),
+                    'impr' => $impr,
                     'clicks' => self::count($row['clicks'], 'clicks'),
                     'spend' => self::amount($row['spend'], 'spend'),
                     'conv' => 0,
                     'revenue' => 0.0,
+                    'mix' => $hourly && $impr > 0 && $row['mix_weight'] !== null
+                        ? self::amount($row['mix_weight'], 'hour mix') / $impr
+                        : null,
                 ];
             }
             $stmt->close();
@@ -508,7 +537,7 @@ final class FatigueController
      * @param array<string, mixed> $params
      * @return array{data: array<string, mixed>, ids: array<string, ?int>, truncated: bool, meta: array<string, mixed>}
      */
-    private function clickAds(array $params, string $timezone, string $currency, string $by): array
+    private function clickAds(array $params, string $timezone, string $currency, string $by, int $settled): array
     {
         $dim = self::DIMENSIONS[$by];
         $join = self::JOINS[$by];
@@ -538,11 +567,31 @@ final class FatigueController
             : LedgerCost::forReport(new Connection($this->db), $this->userId, $from, $to, $currency);
         $cost = $ledger === null ? 'de.cost' : $ledger->costSql();
         $day = LocalTime::secondsSql('de.click_time', $timezone) . ' DIV 86400';
+        $hour = self::hourSql('de.click_time', $timezone);
+        $profile = null;
+        if ($top !== []) {
+            // Sales per click by hour, from the days whose sales are all in:
+            // a newer day's late hours have had less time to sell.
+            $stmt = $this->prepare("SELECT $hour AS h, SUM(de.clicks) AS n, SUM(de.leads) AS e"
+                . " FROM 202_dataengine de $join"
+                . " WHERE $whereClause AND $day <= ? GROUP BY h");
+            $this->bind($stmt, $types . 'i', ...[...$binds, $settled]);
+            $this->execute($stmt, 'Reading the ads\' hours failed');
+            $result = $this->resultOf($stmt, 'Reading the ads\' hours failed');
+            $byHour = [];
+            while ($row = $result->fetch_assoc()) {
+                $byHour[(int) $row['h']] = [self::count($row['n'], 'clicks'), self::count($row['e'], 'sales')];
+            }
+            $stmt->close();
+            $profile = FatigueModel::hourProfile($byHour);
+        }
+        $mix = $profile === null ? 'NULL' : 'SUM(de.clicks * ' . self::shareSql($hour, $profile) . ')';
         $byId = [];
         $names = [];
         foreach (array_chunk($top, 500) as $chunk) {
             $stmt = $this->prepare("SELECT ref.{$dim['id']} AS id, ref.{$dim['name']} AS name, $day AS d,"
-                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, SUM(de.income) AS revenue"
+                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, SUM(de.income) AS revenue,"
+                . " $mix AS mix_weight"
                 . " FROM 202_dataengine de {$ledger?->join} $join"
                 . " WHERE $whereClause AND ref.{$dim['id']} IN ("
                 . implode(', ', array_fill(0, count($chunk), '?')) . ')'
@@ -558,13 +607,17 @@ final class FatigueController
                 $id = (int) $row['id'];
                 $names[$id] = $row['name'] === null ? '' : (string) $row['name'];
                 $sales = self::count($row['clicks'], 'sales');
+                $clicks = self::count($row['impr'], 'clicks');
                 $byId[$id][] = [
                     'd' => (int) $row['d'],
-                    'impr' => self::count($row['impr'], 'clicks'),
+                    'impr' => $clicks,
                     'clicks' => $sales,
                     'spend' => self::amount($row['spend'], 'cost'),
                     'conv' => $sales,
                     'revenue' => self::amount($row['revenue'], 'revenue'),
+                    'mix' => $clicks > 0 && $row['mix_weight'] !== null
+                        ? self::amount($row['mix_weight'], 'hour mix') / $clicks
+                        : null,
                 ];
             }
             $stmt->close();
@@ -597,6 +650,61 @@ final class FatigueController
             'truncated' => $truncated,
             'meta' => $ledger === null ? [] : ['spend_ledger' => $ledger->meta($timezone)],
         ];
+    }
+
+    /** The hour of the day, 0 to 23, at which $column falls in $timezone. */
+    private static function hourSql(string $column, string $timezone): string
+    {
+        return '(((' . LocalTime::secondsSql($column, $timezone) . ' DIV 3600) MOD 24 + 24) MOD 24)';
+    }
+
+    /**
+     * An hour's share of the account's rate, as SQL: the profile's numbers
+     * written in (computed here, never read from a request).
+     *
+     * @param array<int, float> $profile
+     */
+    private static function shareSql(string $hour, array $profile): string
+    {
+        $case = "CASE $hour";
+        foreach ($profile as $h => $share) {
+            $case .= ' WHEN ' . (int) $h . ' THEN ' . sprintf('%.15e', $share);
+        }
+
+        return $case . ' END';
+    }
+
+    /**
+     * The account's click rate by hour in the window, from the ad days the
+     * ledger holds by the hour (a day reported as one row says nothing of
+     * its hours and is left out).
+     *
+     * @return array<int, float>|null
+     */
+    private function ledgerHours(string $timezone, string $currency, int $lo, int $hi): ?array
+    {
+        $day = LocalTime::secondsSql('l.hour_start', $timezone) . ' DIV 86400';
+        $hour = self::hourSql('l.hour_start', $timezone);
+        $rows = 'FROM 202_spend_ledger l WHERE l.user_id = ? AND l.currency = ?'
+            . ' AND l.hour_start >= ? AND l.hour_start <= ? AND l.impressions > 0';
+        $stmt = $this->prepare('SELECT x.h, SUM(x.impr) AS impr, SUM(x.clicks) AS clicks FROM ('
+            . "SELECT l.ad_ref, $day AS d, $hour AS h, SUM(l.impressions) AS impr, SUM(l.platform_clicks) AS clicks"
+            . " $rows GROUP BY l.ad_ref, d, h) x"
+            . " JOIN (SELECT l.ad_ref, $day AS d $rows GROUP BY l.ad_ref, d HAVING COUNT(DISTINCT $hour) > 1) y"
+            . ' ON y.ad_ref = x.ad_ref AND y.d = x.d GROUP BY x.h');
+        $this->bind($stmt, 'isiiisii', $this->userId, $currency, $lo, $hi, $this->userId, $currency, $lo, $hi);
+        $this->execute($stmt, 'Reading the spend ledger\'s hours failed');
+        $result = $this->resultOf($stmt, 'Reading the spend ledger\'s hours failed');
+        $byHour = [];
+        while ($row = $result->fetch_assoc()) {
+            $byHour[(int) $row['h']] = [
+                self::count($row['impr'], 'impressions'),
+                self::count($row['clicks'], 'clicks'),
+            ];
+        }
+        $stmt->close();
+
+        return FatigueModel::hourProfile($byHour);
     }
 
     /**
@@ -704,11 +812,19 @@ final class FatigueController
                     'date' => $date($a['crossDate']),
                 ];
             }
+            $why = $a['why'];
+            $moved = $a['mixChange'] ?? null;
+            // An ad holding while its hours moved to ones that do worse: say so, or its lower 7-day rate reads as wear.
+            $holds = in_array($a['status'], ['holding', 'rising'], true);
+            if ($why === null && $holds && is_float($moved) && $moved <= -0.1) {
+                $why = 'It now shows at hours that ' . ($by === 'ad' ? 'click' : 'sell') . ' '
+                    . (int) round(-100 * $moved) . '% less than in the first week read; hour for hour it holds';
+            }
             $rows[] = [
                 'name' => $a['name'],
                 'id' => $ids[$a['name']] ?? null,
                 'status' => $a['status'],
-                'why' => $a['why'],
+                'why' => $why,
                 'first_day' => $date($a['first']),
                 'last_day' => $date($a['last']),
                 'active_days' => (int) $a['activeDays'],
@@ -737,6 +853,8 @@ final class FatigueController
                 'vs_account_per_week' => $num($a['relWeek'] ?? null),
                 'chance_faster_than_account' => $num($a['pFaster'] ?? null),
                 'falling_with_account' => (bool) ($a['withAccount'] ?? false),
+                // Null when the ad's days were read without their hours.
+                'hour_mix_change' => $num($a['mixChange'] ?? null),
             ];
         }
         $common = $model['common'];

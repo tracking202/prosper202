@@ -97,6 +97,24 @@ final class FatigueCases
                 'data' => $lateWear = self::data(self::lateSales($wearing, 1), true, true),
                 'options' => ['salesSettled' => $lateWear['last'] - 1],
             ],
+            // Hours read: one steady ad moved to hours that click 30% less, the others' hours wandering.
+            [
+                'data' => self::data(self::hours(new FatigueRandom(20261208), $wearing, 1, 20, 0.7), true, true),
+                'options' => [],
+            ],
+            [
+                'data' => self::data(self::hours(new FatigueRandom(20261209), $mixed, 2, 12, 1.25), true, true),
+                'options' => [],
+            ],
+            // One day without its hours: that ad is read by its days alone.
+            [
+                'data' => self::data(
+                    self::withoutMix(self::hours(new FatigueRandom(20261210), $fading, 1, 18, 0.75), 2, 5),
+                    true,
+                    true
+                ),
+                'options' => [],
+            ],
         ];
     }
 
@@ -115,6 +133,42 @@ final class FatigueCases
                 $ads[$i]['days'][$j]['revenue'] = 0;
             }
         }
+
+        return $ads;
+    }
+
+    /**
+     * The same ads with the hours they showed at: each day's mix (the rate
+     * its hours predict, 1 = the account's average) wanders by up to 10%, and
+     * ad $moved moves to hours at $factor from its day $from on, its clicks
+     * moving with them.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function hours(FatigueRandom $rng, array $ads, int $moved, int $from, float $factor): array
+    {
+        foreach ($ads as $i => $ad) {
+            foreach ($ad['days'] as $j => $day) {
+                $wander = 0.9 + 0.2 * $rng->next();
+                $step = $i === $moved && $j >= $from ? $factor : 1.0;
+                $ads[$i]['days'][$j]['mix'] = round($wander * $step, 6);
+                $ads[$i]['days'][$j]['clicks'] = (int) round($day['clicks'] * $wander * $step);
+            }
+        }
+
+        return $ads;
+    }
+
+    /**
+     * The same ads with ad $ad's day $day missing its hours.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function withoutMix(array $ads, int $ad, int $day): array
+    {
+        unset($ads[$ad]['days'][$day]['mix']);
 
         return $ads;
     }
