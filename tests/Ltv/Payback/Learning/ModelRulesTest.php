@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Ltv\Payback\Learning\Backtest;
 use Prosper202\Ltv\Payback\Learning\EarlySignals;
 use Prosper202\Ltv\Payback\Learning\History;
+use Prosper202\Ltv\Payback\Learning\InputChecks;
+use Prosper202\Ltv\Payback\Learning\PoissonRidge;
 use Prosper202\Ltv\Payback\Learning\Prior\DefaultPrior;
 use Prosper202\Ltv\Payback\Learning\Prior\NoSharedPool;
 use Prosper202\Ltv\Payback\Learning\Prior\PriorChain;
@@ -130,6 +132,181 @@ final class ModelRulesTest extends TestCase
         // A mixture averages survival, not hazards: more survive than at the mean multiplier.
         $mixed = EarlySignals::mixedSurvival($hazards, [0.5, 1.5], 4)[4];
         self::assertGreaterThan(Subscriptions::survival($hazards, 4)[4], $mixed);
+    }
+
+    /** Trial x1.65, a first-week refund x e, each other payment day x0.82. */
+    private static function ridge(): PoissonRidge
+    {
+        return new PoissonRidge([0.0, 0.5, 1.0, -0.2, 0.0], [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0],
+            array_fill(0, 5, array_fill(0, 5, 0.0)), 1.0);
+    }
+
+    /**
+     * $n monthly subscriptions begun $ago seconds before now, every $every-th
+     * with a refund $refundAt seconds into its first week.
+     */
+    private static function week(History $h, int $n, int $ago, int $every = 0, int $refundAt = 4 * 86400): void
+    {
+        $base = $h->subscriptions();
+        for ($i = 0; $i < $n; $i++) {
+            $refund = $every > 0 && $i % $every === 0 && $ago > $refundAt;
+            $h->addSubscription($h->now - $ago, $h->now - $ago, 0, false, 50.0, false, 0, $refund, $base + $i + 1, 1,
+                ['ppc_network' => 1, 'ppc_account' => 1, 'campaign' => 1], $refund ? $refundAt : -1, []);
+        }
+    }
+
+    public function testAMixtureKeepsItsGroupsMeanItsFewHighestMultipliersIncluded(): void
+    {
+        $h = new History(self::NOW, 'USD');
+        self::week($h, 100, 60 * 86400, 16);
+        $members = range(0, 99);
+        $mixture = EarlySignals::mixture($h, self::ridge(), 50.0, $members);
+        self::assertCount(EarlySignals::MIXTURE_POINTS, $mixture);
+        // 7 of 100 refunded (0, 16, ..., 96): mean 0.93 + 0.07e.
+        self::assertEqualsWithDelta(0.93 + 0.07 * M_E, array_sum($mixture) / count($mixture), 1e-5);
+        self::assertSame(1.0, $mixture[0]);
+        self::assertGreaterThan(1.0, $mixture[count($mixture) - 1]);
+    }
+
+    public function testAFirstWeekStillRunningCountsAsWhatItMayYetShow(): void
+    {
+        $h = new History(self::NOW, 'USD');
+        // The account's finished weeks: 30 of 100 refunded, each on day 4.
+        self::week($h, 100, 60 * 86400, 10);
+        self::week($h, 20, 60 * 86400);
+        $stats = EarlySignals::weekStats($h);
+        self::assertEqualsWithDelta(10 / 120, $stats['refund'], 1e-12);
+        $p = 10 / 120;
+        $ridge = self::ridge();
+        $young = $h->subscriptions();
+        self::week($h, 1, 86400);
+        $late = $h->subscriptions();
+        self::week($h, 1, 5 * 86400);
+        $seen = $h->subscriptions();
+        self::week($h, 1, 5 * 86400, 1);
+        // A day in, no refund yet: one may still come, with the account's chance (none of its refunds come so soon).
+        $out = EarlySignals::outcomes($h, $ridge, 50.0, $young, $stats);
+        self::assertCount(2, $out);
+        self::assertEqualsWithDelta($p, $out[1][1], 1e-12);
+        self::assertEqualsWithDelta(M_E * $out[0][0], $out[1][0], 1e-9);
+        // Five days in: every refund the account has had came by day 4, so none is still coming.
+        self::assertEqualsWithDelta(0.0, EarlySignals::outcomes($h, $ridge, 50.0, $late, $stats)[1][1], 1e-12);
+        // A refund already seen is certain.
+        self::assertSame([[M_E, 1.0]], EarlySignals::outcomes($h, $ridge, 50.0, $seen, $stats));
+        // The days still to come carry the account's other payments: none here.
+        self::assertSame(0.0, $out[0][0] - 1.0);
+        // So a group read only from its first days does not read as never refunding.
+        $mean = array_sum(EarlySignals::mixture($h, $ridge, 50.0, [$young])) / 1;
+        self::assertEqualsWithDelta((1 - $p) + $p * M_E, $mean, 1e-5);
+        self::assertSame(1.0, EarlySignals::seen($h, 0));
+        self::assertEqualsWithDelta(1 / 7, EarlySignals::seen($h, $young), 1e-12);
+    }
+
+    public function testTrialsNotYetPaidCountInTheirGroupsMixtureAtTheShareThatPays(): void
+    {
+        $h = new History(self::NOW, 'USD');
+        self::week($h, 10, 60 * 86400);
+        for ($i = 0; $i < 3; $i++) {
+            $h->addSubscription(self::NOW - 90 * 86400, self::NOW - 90 * 86400, 0, false, 50.0, true, 0, false, 100 + $i,
+                1, ['ppc_network' => 1, 'ppc_account' => 2, 'campaign' => 1]);
+        }
+        $h->trialsUnpaid = 1;
+        // 3 trials paid, 1 did not: (3 + 1) / (3 + 1 + 1 + 1).
+        self::assertEqualsWithDelta(4 / 6, $h->trialConversion(), 1e-12);
+        $h->addPendingTrial(self::NOW - 3 * 86400, false, ['ppc_network' => 1, 'ppc_account' => 1, 'campaign' => 1]);
+        $without = EarlySignals::mixture($h, self::ridge(), 50.0, range(0, 9));
+        $with = EarlySignals::mixture($h, self::ridge(), 50.0, range(0, 9), 1);
+        self::assertSame(1.0, array_sum($without) / count($without));
+        // Ten paid at 1 and two thirds of a trial at e^0.5.
+        $expected = (10 + 4 / 6 * exp(0.5)) / (10 + 4 / 6);
+        self::assertEqualsWithDelta($expected, array_sum($with) / count($with), 1e-5);
+    }
+
+    public function testTheHistoryAsOfADateSeesTheFirstWeekOnlyAsFarAsItHadGone(): void
+    {
+        $h = new History(self::NOW, 'USD');
+        $start = self::NOW - 60 * 86400;
+        $h->addSubscription($start, $start, 0, false, 50.0, false, 2, true, 1, 1,
+            ['ppc_network' => 1, 'ppc_account' => 1, 'campaign' => 1], 4 * 86400, [1, 5]);
+        $early = $h->asOf($start + 2 * 86400);
+        self::assertSame([false, 1, -1, [1]], [$early->subRefund7[0], $early->subOrders7[0], $early->subRefundAt[0],
+            $early->subOrderDays[0]]);
+        $later = $h->asOf($start + 8 * 86400);
+        self::assertSame([true, 2, 4 * 86400, [1, 5]], [$later->subRefund7[0], $later->subOrders7[0],
+            $later->subRefundAt[0], $later->subOrderDays[0]]);
+        // Without the week's times, the flags are taken as seen at once.
+        $h->addSubscription($start, $start, 0, false, 50.0, false, 1, true, 2, 1,
+            ['ppc_network' => 1, 'ppc_account' => 1, 'campaign' => 1]);
+        self::assertSame([0, [1]], [$h->subRefundAt[1], $h->subOrderDays[1]]);
+    }
+
+    public function testAMonthWithNextToNoPaymentsBetweenFullOnesAndNoRefundsAtAllAreFlagged(): void
+    {
+        $h = new History(self::NOW, 'USD');
+        $now = History::block(self::NOW);
+        for ($b = $now - 20; $b < $now; $b++) {
+            $h->paymentsByBlock[$b] = 100;
+        }
+        self::assertNull(InputChecks::run($h)['data_gap']);
+        self::assertNotNull(InputChecks::run($h)['refunds_missing'], '2000 payments over 20 months, none refunded');
+        $h->refundsByBlock[$now - 3] = 1;
+        self::assertNull(InputChecks::run($h)['refunds_missing']);
+
+        $h->paymentsByBlock[$now - 6] = 24;
+        $gap = InputChecks::run($h)['data_gap'];
+        self::assertSame([gmdate('Y-m-d', History::blockStart($now - 6))], $gap['months']);
+        $h->paymentsByBlock[$now - 6] = 25;
+        self::assertNull(InputChecks::run($h)['data_gap'], 'a quarter of its neighbours is not empty');
+        // The month now is in is still filling, and the last complete one has no month after it.
+        $h->paymentsByBlock[$now - 1] = 1;
+        $h->paymentsByBlock[$now] = 1;
+        self::assertNull(InputChecks::run($h)['data_gap']);
+
+        $short = new History(self::NOW, 'USD');
+        for ($b = $now - 11; $b < $now; $b++) {
+            $short->paymentsByBlock[$b] = 100;
+        }
+        self::assertNull(InputChecks::run($short)['refunds_missing'], 'under a year of history');
+    }
+
+    public function testASeasonIsIndexedOnlyAgainstTheSameMonthOfAnotherYear(): void
+    {
+        $build = static function (int $months): History {
+            $h = new History(self::NOW, 'USD');
+            $rng = new \Prosper202\Ltv\Payback\Learning\Rng(5);
+            $period = History::MONTH_SECONDS;
+            for ($i = 0; $i < 6000; $i++) {
+                $start = (int) (self::NOW - $rng->uniform() * $months * $period);
+                $month = (int) gmdate('n', $start);
+                $p = in_array($month, [9, 10, 11], true) ? 0.2 : 0.08;
+                $payments = 1;
+                $end = 0;
+                while ($start + $payments * $period <= self::NOW) {
+                    if ($rng->uniform() < $p) {
+                        $end = (int) ($start + ($payments - 0.5) * $period);
+                        break;
+                    }
+                    $payments++;
+                }
+                $h->addSubscription($start, $start, $end, false, 50.0, false, 0, false, $i + 1, $month,
+                    ['ppc_network' => 1, 'ppc_account' => 1, 'campaign' => 1]);
+            }
+
+            return $h;
+        };
+        $cum = EarlySignals::cumulative(array_fill(0, 40, 0.1));
+        $short = $build(11);
+        $none = SourceCredibility::seasons($short, array_fill(0, $short->subscriptions(), 1.0), $cum);
+        self::assertNull($none['k'], 'under a year: no month has been seen twice');
+        self::assertSame([], $none['groups']);
+
+        $long = $build(30);
+        $index = SourceCredibility::seasons($long, array_fill(0, $long->subscriptions(), 1.0), $cum);
+        self::assertSame(SourceCredibility::SEASON_TENURE, $index['tenure']);
+        self::assertCount(12, $index['groups']);
+        $autumn = SourceCredibility::relative($index, 10, 0.0)['value'];
+        $spring = SourceCredibility::relative($index, 4, 0.0)['value'];
+        self::assertGreaterThan(1.6, $autumn / $spring, 'October cohorts churn faster than April ones');
     }
 
     public function testAnUnseenSourceTakesTheAccountsFigureWithTheWholeSpread(): void

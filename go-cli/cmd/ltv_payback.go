@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"p202/internal/api"
 
@@ -183,6 +184,10 @@ func ltvPaybackNote(data []byte) string {
 			Backtest *struct {
 				TrackRecord string `json:"track_record"`
 			} `json:"backtest"`
+			LastFailure *struct {
+				Message       string `json:"message"`
+				NextAttemptAt int64  `json:"next_attempt_at"`
+			} `json:"last_failure"`
 		} `json:"learning"`
 	}
 	if json.Unmarshal(data, &resp) != nil {
@@ -257,6 +262,10 @@ func ltvPaybackNote(data []byte) string {
 				parts = append(parts, "Figures are the measured ones: "+*l.Reason)
 			}
 		}
+		if f := l.LastFailure; f != nil && f.Message != "" {
+			parts = append(parts, fmt.Sprintf("%s The maintenance tries again from %s UTC.", f.Message,
+				time.Unix(f.NextAttemptAt, 0).UTC().Format("2006-01-02 15:04")))
+		}
 	}
 	if resp.Settings.GrossMarginSource == "saved" && resp.Settings.GrossMarginPct != nil {
 		parts = append(parts, fmt.Sprintf("Gross margin %s%%, the one saved on Analyze › Payback.",
@@ -286,7 +295,8 @@ var ltvPaybackRefitCmd = &cobra.Command{
 	Long: "Fits the account's payback model now, as the daily maintenance does: the churn curve chosen by\n" +
 		"backtest, the repeat-purchase model, each source's credibility weights, the first-week signals and the\n" +
 		"corrections from past forecasts. It reads and stores on the server only; nothing leaves the install.\n" +
-		"It can take tens of seconds on a large account. `p202 ltv payback` then shows the fitted figures.",
+		"It has the maintenance's 45-second budget, and one fit of an account runs at a time (a second is refused).\n" +
+		"`p202 ltv payback` then shows the fitted figures.",
 	Example: "  p202 ltv payback refit\n  p202 ltv payback refit --json",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -303,6 +313,9 @@ var ltvPaybackRefitCmd = &cobra.Command{
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
 				return withHint(err, "POST /reports/payback/learning is served from Prosper202 1.9.81; upgrade the server.")
+			}
+			if errors.As(err, &apiErr) && apiErr.Status == 409 {
+				return withHint(err, "Another fit of this account is running (the message names it); run `p202 ltv payback refit` again once it ends, within a minute.")
 			}
 			return err
 		}

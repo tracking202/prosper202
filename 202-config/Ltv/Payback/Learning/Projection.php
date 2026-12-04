@@ -64,19 +64,7 @@ final class Projection
         };
         $seasonWeights = $dim === null ? ($subs['season_weights'] ?? [])
             : ($sources['season_weights'][$id ?? 0] ?? ($subs['season_weights'] ?? []));
-        $season = ['value' => 1.0, 'variance' => 0.0];
-        if ($subs !== null && ($subs['seasons']['k'] ?? null) !== null && $seasonWeights !== []) {
-            $mean = (float) $subs['seasons']['mean'];
-            $value = 0.0;
-            $variance = 0.0;
-            $total = array_sum($seasonWeights);
-            foreach ($seasonWeights as $month => $w) {
-                $r = SourceCredibility::relative($subs['seasons'], $month, 0.0);
-                $value += $w / $total * $r['value'];
-                $variance += ($w / $total) ** 2 * $r['variance'];
-            }
-            $season = ['value' => $value, 'variance' => $variance, 'mean' => $mean];
-        }
+        $season = self::season($model, $seasonWeights);
         $mixture = $subs['mixture_account'] ?? [1.0];
         $window = $subs['mixture_window'] ?? $mixture;
 
@@ -94,6 +82,33 @@ final class Projection
             'mixture_subscribers' => $dim === null ? null : (int) ($sources['mixture_subscribers'][$id ?? 0] ?? 0),
             'season' => $season,
         ];
+    }
+
+    /**
+     * The season index (SourceCredibility::seasons()) averaged over the
+     * calendar months $weights counts new subscribers in; 1 where there is
+     * no index.
+     *
+     * @param array<string, mixed> $model
+     * @param array<int, int|float> $weights calendar month => subscribers
+     * @return array{value: float, variance: float, mean?: float}
+     */
+    public static function season(array $model, array $weights): array
+    {
+        $subs = $model['subscriptions'] ?? null;
+        $total = array_sum($weights);
+        if ($subs === null || ($subs['seasons']['k'] ?? null) === null || !($total > 0)) {
+            return ['value' => 1.0, 'variance' => 0.0];
+        }
+        $value = 0.0;
+        $variance = 0.0;
+        foreach ($weights as $month => $w) {
+            $r = SourceCredibility::relative($subs['seasons'], $month, 0.0);
+            $value += $w / $total * $r['value'];
+            $variance += ($w / $total) ** 2 * $r['variance'];
+        }
+
+        return ['value' => $value, 'variance' => $variance, 'mean' => (float) $subs['seasons']['mean']];
     }
 
     /**

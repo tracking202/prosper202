@@ -48,7 +48,8 @@ final class PaybackLearningTest extends TestCase
             'cac' => $customers > 0 ? $spend / $customers : null, 'ltv' => 500.0, 'ltv_cac' => null, 'ltv_cac_low' => null,
             'ltv_cac_high' => null, 'payback_months' => null, 'payback_low' => null, 'payback_high' => null,
             'confidence' => null, 'verdict' => null, 'verdict_reason' => 'Not judged: no churn measured.',
-            'problems' => ['logo_churn' => 'No churn measured.'], 'customers_to_settle' => null];
+            'problems' => ['logo_churn' => 'No churn measured.'], 'customers_to_settle' => null,
+            'measured' => ['arpa' => 50.0, 'refund_rate' => 0.0, 'logo_churn' => null, 'other_currency_active' => 0]];
     }
 
     public function testAStoredModelIsUsedOnlyWhenItIsFittedCurrentAndInTheAccountsCurrency(): void
@@ -121,6 +122,113 @@ final class PaybackLearningTest extends TestCase
             + self::SETTINGS)['rows'][0]['learning']['cac_ceiling'];
         self::assertLessThan($loose['by_payback'], $tight['by_payback']);
         self::assertEqualsWithDelta($loose['by_ltv_cac'] / 2, $tight['by_ltv_cac'], 0.01);
+    }
+
+    public function testAProblemStopsALearnedRowUnlessItIsOnlyAboutTooLittleHistory(): void
+    {
+        $cases = [
+            // problem code, measured figures, cause, decision
+            ['arpa', ['arpa' => 50.0, 'refund_rate' => 1.0], 'refunds_took_everything', PaybackLearning::BLOCKS],
+            ['arpa', ['arpa' => null, 'other_currency_active' => 2], 'other_currency', PaybackLearning::BLOCKS],
+            ['arpa', ['arpa' => null, 'other_currency_active' => 0], 'no_active_subscription', PaybackLearning::HISTORY],
+            ['gross_margin', [], 'gross_margin', PaybackLearning::BLOCKS],
+            ['logo_churn', ['logo_churn' => null], 'no_churn_measured', PaybackLearning::HISTORY],
+            ['logo_churn', ['logo_churn' => 0.9], 'churn_out_of_range', PaybackLearning::BLOCKS],
+            ['revenue_churn', ['revenue_churn' => 1.0], 'everyone_stopped_paying', PaybackLearning::BLOCKS],
+            ['spend', [], 'no_cost', PaybackLearning::NO_COST],
+            ['paid_customers', [], 'paid_customers_exceed_all', PaybackLearning::BLOCKS],
+            ['a_code_not_known', [], 'unknown', PaybackLearning::BLOCKS],
+        ];
+        $causes = [];
+        foreach ($cases as [$code, $measured, $cause, $decision]) {
+            $row = ['problems' => [$code => 'Measured problem.'], 'measured' => $measured
+                + ['arpa' => 50.0, 'refund_rate' => 0.0, 'logo_churn' => 0.05, 'other_currency_active' => 0]]
+                + self::row(1, 1000.0, 10);
+            self::assertSame([$code => ['cause' => $cause, 'decision' => $decision]],
+                PaybackLearning::problemDecisions($row), $code . ' read as ' . $cause);
+            $causes[] = $cause;
+            if ($decision === PaybackLearning::NO_COST) {
+                continue;
+            }
+            $out = PaybackLearning::apply(['rows' => [$row], 'total' => [], 'summary' => []], self::stored(),
+                self::SETTINGS)['rows'][0];
+            if ($decision === PaybackLearning::BLOCKS) {
+                self::assertSame([$code => 'Measured problem.'], $out['problems'], "$cause keeps the measured problem");
+                self::assertNull($out['ltv_cac'], "$cause leaves no learned ratio");
+                self::assertSame(500.0, $out['ltv'], "$cause leaves the measured lifetime value");
+                self::assertSame([$code], $out['learning']['blocked_by']);
+                self::assertNull($out['learning']['cac_ceiling']);
+                self::assertNull($out['learning']['predicted_value']);
+            } else {
+                self::assertNull($out['problems'], "$cause is about history: the learned figures stand");
+                self::assertNotNull($out['ltv_cac']);
+                self::assertNull($out['learning']['blocked_by']);
+            }
+        }
+        // Every cause the table names is read from some problem, and the table names every one but unknown.
+        self::assertEqualsCanonicalizing(array_merge(array_keys(PaybackLearning::PROBLEM_CAUSES), ['unknown']), $causes);
+    }
+
+    public function testARowWithoutItsMeasuredInputsIsRefusedNotReadAsNone(): void
+    {
+        // Read as "none", a missing arpa would be no_active_subscription, which lets a learned row through.
+        $row = ['problems' => ['arpa' => 'Measured problem.'], 'measured' => ['arpa' => 50.0]] + self::row(1, 1000.0, 10);
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('without its measured arpa, refund_rate, logo_churn, other_currency_active');
+        PaybackLearning::problemDecisions($row);
+    }
+
+    public function testInputsThatLookIncompleteLeaveTheLearnedFiguresAtLowConfidenceAndUnsettled(): void
+    {
+        $report = ['rows' => [self::row(1, 1000.0, 10)], 'total' => [], 'summary' => []];
+        $clean = PaybackLearning::apply($report, self::stored(), self::SETTINGS)['rows'][0];
+        self::assertNull($clean['learning']['input_warnings']);
+
+        $checks = [
+            'data_gap' => ['data_gap' => ['message' => 'Payments all but stop.', 'months' => ['2026-03-01']],
+                'refunds_missing' => null],
+            'refunds_missing' => ['data_gap' => null,
+                'refunds_missing' => ['message' => 'Not one refund.', 'payments' => 900, 'months' => 20]],
+        ];
+        foreach ($checks as $code => $inputChecks) {
+            $stored = self::stored(['model' => ['input_checks' => $inputChecks] + self::model()]);
+            $row = PaybackLearning::apply($report, $stored, self::SETTINGS)['rows'][0];
+            self::assertSame([$code], array_column($row['learning']['input_warnings'], 'code'));
+            self::assertSame('low', $row['confidence'], $code);
+            self::assertSame('unsure', $row['verdict'], $code);
+            self::assertStringStartsWith('Not settled while the inputs look incomplete: ', $row['verdict_reason']);
+            self::assertSame($clean['ltv'], $row['ltv'], 'the figures still show');
+        }
+
+        $other = ['measured' => ['other_currency_active' => 3] + self::row(1, 1000.0, 10)['measured']]
+            + self::row(1, 1000.0, 10);
+        $row = PaybackLearning::apply(['rows' => [$other], 'total' => [], 'summary' => []], self::stored(),
+            self::SETTINGS)['rows'][0];
+        self::assertSame(['other_currency'], array_column($row['learning']['input_warnings'], 'code'));
+        self::assertStringContainsString('3 active subscriptions', $row['learning']['input_warnings'][0]['message']);
+        self::assertSame('unsure', $row['verdict']);
+    }
+
+    public function testTheLearningBlockNamesItsCaveatsAndTheLastFailedFit(): void
+    {
+        $report = ['rows' => [self::row(1, 1000.0, 10)], 'total' => [], 'summary' => []];
+        $learning = PaybackLearning::apply($report, self::stored(), self::SETTINGS)['learning'];
+        self::assertNull($learning['last_failure']);
+        self::assertSame(['plan_mix', 'refunds'], array_column(PaybackLearning::caveats(), 'code'));
+
+        $failed = self::stored(['failures' => 3, 'failure' => 'a database read failed.', 'tried_at' => 1000]);
+        $status = PaybackLearning::status($failed, self::SETTINGS);
+        self::assertSame('fitted', $status['status'], 'a failed refit leaves the last good model in use');
+        self::assertSame([
+            'message' => 'Last fit failed: a database read failed.',
+            'reason' => 'a database read failed.',
+            'at' => 1000,
+            'failures' => 3,
+            'next_attempt_at' => 1000 + 4 * 3600,
+        ], $status['last_failure']);
+        $none = PaybackLearning::status(['status' => 'failed', 'message' => 'The last fit failed: x', 'model' => null,
+            'currency' => 'USD', 'fitted_at' => null, 'failures' => 1, 'failure' => 'x', 'tried_at' => 5], self::SETTINGS);
+        self::assertSame(5 + 3600, $none['last_failure']['next_attempt_at']);
     }
 
     public function testVerdictRulesAreTheReportsOnTheLearnedRange(): void

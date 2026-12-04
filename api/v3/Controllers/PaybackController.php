@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\HttpException;
 use Api\V3\Exception\ValidationException;
@@ -15,6 +16,7 @@ use Api\V3\Support\TimeBound;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Database\Connection;
 use Prosper202\Ltv\Payback\Learning\PaybackLearning;
+use Prosper202\Ltv\Payback\Learning\FitAlreadyRunning;
 use Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh;
 use Prosper202\Ltv\Payback\Learning\PaybackLearningStore;
 use Prosper202\Ltv\Payback\PaybackEngine;
@@ -243,7 +245,11 @@ class PaybackController
         $now ??= time();
         try {
             $fit = (new PaybackLearningRefresh(new Connection($this->db)))->refresh($this->userId, $now);
+        } catch (FitAlreadyRunning $e) {
+            throw new ConflictException($e->getMessage(), ['running_by' => $e->by, 'running_since' => $e->since], $e);
         } catch (\Throwable $e) {
+            // The reason the account is shown is stored with the failure
+            // (the report's learning.last_failure); the rest goes to the log.
             throw new DatabaseException('The payback model could not be fitted: ' . $e->getMessage(), $e);
         }
 
@@ -271,7 +277,7 @@ class PaybackController
         } catch (\UnexpectedValueException $e) {
             return ['status' => PaybackLearningStore::FAILED, 'message' => $e->getMessage(), 'currency' => $currency,
                 'model_version' => 0, 'fitted_at' => null, 'data_through' => null, 'fit_seconds' => 0.0,
-                'model' => null];
+                'model' => null, 'tried_at' => 0, 'failures' => 0, 'failure' => null];
         }
     }
 

@@ -49,6 +49,10 @@ final class History
     public array $subOrders7 = [];
     /** @var list<bool> the customer had a refund or chargeback in that week */
     public array $subRefund7 = [];
+    /** @var list<int> seconds after it began to bill of that week's first refund or chargeback, -1 for none */
+    public array $subRefundAt = [];
+    /** @var list<list<int>> the days (1-6) of that week the customer made other payments on */
+    public array $subOrderDays = [];
     /** @var list<int> the customer, which keeps their subscriptions in one fold */
     public array $subCustomer = [];
     /** @var list<int> the calendar month (1-12) it began in, in the account's zone */
@@ -78,11 +82,28 @@ final class History
     /** @var array<string, list<int>> */
     public array $buyerSource = ['ppc_network' => [], 'ppc_account' => [], 'campaign' => []];
 
+    /**
+     * Subscriptions still in a trial (begun, nothing paid yet), which are
+     * not in the columns above until they pay.
+     *
+     * @var list<array{start: int, annual: bool, sources: array{ppc_network: int, ppc_account: int, campaign: int}}>
+     */
+    public array $pendingTrials = [];
+
+    /** Trials that ended without a payment. */
+    public int $trialsUnpaid = 0;
+
     /** Subscriptions billed in another interval (weekly, every three months) and left out. */
     public int $otherIntervals = 0;
 
     /** Subscriptions in another currency, left out. */
     public int $otherCurrency = 0;
+
+    /** @var array<int, int> block => payments (events of a positive amount) in the currency, every customer's */
+    public array $paymentsByBlock = [];
+
+    /** @var array<int, int> block => refunds and chargebacks in the currency, every customer's */
+    public array $refundsByBlock = [];
 
     public function __construct(public readonly int $now, public readonly string $currency)
     {
@@ -124,11 +145,16 @@ final class History
         bool $refund7,
         int $customer,
         int $season,
-        array $sources
+        array $sources,
+        ?int $refundAt = null,
+        ?array $orderDays = null
     ): void {
         if ($end !== 0 && $end < $start) {
             $end = $start;
         }
+        // Without the week's times its signals are taken as seen at once.
+        $refundAt ??= $refund7 ? 0 : -1;
+        $orderDays ??= $orders7 > 0 ? range(1, min(6, $orders7)) : [];
         $from = max($start, $from);
         $this->subStart[] = $start;
         $this->subFrom[] = $from;
@@ -138,11 +164,34 @@ final class History
         $this->subTrial[] = $trial;
         $this->subOrders7[] = $orders7;
         $this->subRefund7[] = $refund7;
+        $this->subRefundAt[] = $refund7 ? max(0, $refundAt) : -1;
+        $this->subOrderDays[] = array_values($orderDays);
         $this->subCustomer[] = $customer;
         $this->subSeason[] = $season;
         foreach (self::DIMENSIONS as $dim) {
             $this->subSource[$dim][] = $sources[$dim];
         }
+    }
+
+    /** @param array{ppc_network: int, ppc_account: int, campaign: int} $sources */
+    public function addPendingTrial(int $start, bool $annual, array $sources): void
+    {
+        $this->pendingTrials[] = ['start' => $start, 'annual' => $annual, 'sources' => $sources];
+    }
+
+    /**
+     * The share of trials that went on to pay: trials that paid over those
+     * and the trials that ended unpaid, with one of each added so a history
+     * with neither answers a half.
+     */
+    public function trialConversion(): float
+    {
+        $paid = 0;
+        foreach ($this->subTrial as $trial) {
+            $paid += $trial ? 1 : 0;
+        }
+
+        return ($paid + 1) / ($paid + $this->trialsUnpaid + 2);
     }
 
     public function addRevenue(bool $annual, int $startBlock, int $tenure, float $amount): void
@@ -202,6 +251,13 @@ final class History
                 continue;
             }
             $end = $this->subEnd[$i];
+            // The first week as far as it had gone by $asOf.
+            $refundAt = $this->subRefundAt[$i] >= 0 && $start + $this->subRefundAt[$i] < $asOf
+                ? $this->subRefundAt[$i] : -1;
+            $orderDays = array_values(array_filter(
+                $this->subOrderDays[$i],
+                static fn (int $d): bool => $start + ($d + 1) * 86400 <= $asOf
+            ));
             $h->addSubscription(
                 $start,
                 $this->subFrom[$i],
@@ -209,15 +265,17 @@ final class History
                 $this->subAnnual[$i],
                 $this->subFirst[$i],
                 $this->subTrial[$i],
-                $this->subOrders7[$i],
-                $this->subRefund7[$i],
+                $start + self::WEEK_SECONDS <= $asOf ? $this->subOrders7[$i] : count($orderDays),
+                $refundAt >= 0,
                 $this->subCustomer[$i],
                 $this->subSeason[$i],
                 [
                     'ppc_network' => $this->subSource['ppc_network'][$i],
                     'ppc_account' => $this->subSource['ppc_account'][$i],
                     'campaign' => $this->subSource['campaign'][$i],
-                ]
+                ],
+                $refundAt,
+                $orderDays
             );
         }
         $asOfBlock = self::block($asOf);
@@ -230,8 +288,18 @@ final class History
                 }
             }
         }
+        foreach ($this->pendingTrials as $p) {
+            if ($p['start'] < $asOf) {
+                $h->pendingTrials[] = $p;
+            }
+        }
+        $h->trialsUnpaid = $this->trialsUnpaid;
         $h->otherIntervals = $this->otherIntervals;
         $h->otherCurrency = $this->otherCurrency;
+        $h->paymentsByBlock = array_filter($this->paymentsByBlock, static fn (int $b): bool => $b < $asOfBlock,
+            ARRAY_FILTER_USE_KEY);
+        $h->refundsByBlock = array_filter($this->refundsByBlock, static fn (int $b): bool => $b < $asOfBlock,
+            ARRAY_FILTER_USE_KEY);
         foreach ($this->buyerFirst as $i => $first) {
             if ($first >= $asOf) {
                 continue;

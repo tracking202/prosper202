@@ -227,6 +227,37 @@ func TestLtvPaybackNoteSaysWhoseFiguresTheyAre(t *testing.T) {
 	}
 }
 
+func TestLtvPaybackNoteNamesTheLastFailedFit(t *testing.T) {
+	note := ltvPaybackNote([]byte(`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null,
+		"last_failure":{"message":"Last fit failed: a database read failed.","reason":"a database read failed.",
+		"at":1795132800,"failures":2,"next_attempt_at":1795140000}}}`))
+	if !strings.Contains(note, "Last fit failed: a database read failed. The maintenance tries again from 2026-11-20 02:00 UTC.") {
+		t.Errorf("note = %q", note)
+	}
+}
+
+func TestLtvPaybackRefitWhileAnotherRunsSaysToSendItAgain(t *testing.T) {
+	newLtvServer(t, func(ltvRequest) (int, string) {
+		return 409, `{"error":true,"status":409,"message":"A fit of this account's payback model, started by the hourly maintenance at 2026-11-20 00:00:00 UTC, is still running.","details":{"running_by":"maintenance","running_since":1795132800}}`
+	})
+	stdout, _, err := executeCommand("ltv", "payback", "refit")
+	if err == nil {
+		t.Fatal("want the 409 back")
+	}
+	if !strings.Contains(err.Error(), "still running") {
+		t.Errorf("err = %v", err)
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "p202 ltv payback refit") {
+		t.Errorf("hint = %q", hint)
+	}
+	if code := exitCodeForError(err); code == 0 {
+		t.Errorf("exit 0 on a refused refit")
+	}
+	if strings.TrimSpace(stdout) != "" {
+		t.Errorf("stdout = %q", stdout)
+	}
+}
+
 func TestLtvPaybackRefitPostsAnEmptyBody(t *testing.T) {
 	srv := newLtvServer(t, func(ltvRequest) (int, string) {
 		return 200, `{"data":{"status":"fitted","currency":"USD","fitted_at":1795132800,"fit_seconds":2.1,

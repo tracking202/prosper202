@@ -125,19 +125,27 @@ final class PaybackHistory
             unset($subs[$current]);
             $events = [];
         };
-        $this->conn->eachRow($stmt, function (array $row) use (&$current, &$events, &$sourcesOf, $flush): void {
+        $this->conn->eachRow($stmt, function (array $row) use (&$current, &$events, &$sourcesOf, $flush, $h): void {
             $customer = self::int($row['customer_id'], 'customer_id');
             if ($customer !== $current) {
                 $flush();
                 $current = $customer;
                 $sourcesOf = self::sources($row);
             }
-            $events[] = [
+            $event = [
                 'sub' => $row['subscription_id'] === null ? null : self::int($row['subscription_id'], 'subscription_id'),
                 'type' => (string) $row['event_type'],
                 'amount' => self::money($row['amount'], 'amount'),
                 'at' => self::int($row['occurred_at'], 'occurred_at'),
             ];
+            $events[] = $event;
+            // What the input checks (InputChecks) read: payments and refunds by month.
+            $block = History::block($event['at']);
+            if ($event['amount'] > 0) {
+                $h->paymentsByBlock[$block] = ($h->paymentsByBlock[$block] ?? 0) + 1;
+            } elseif ($event['amount'] < 0 && in_array($event['type'], ['refund', 'chargeback'], true)) {
+                $h->refundsByBlock[$block] = ($h->refundsByBlock[$block] ?? 0) + 1;
+            }
         });
         $flush();
         // Customers with subscriptions and no event in the currency.
@@ -188,6 +196,12 @@ final class PaybackHistory
             $started = $s['started'];
             if ($recordsPayments) {
                 if ($firstPaid === null) {
+                    // A trial that has not paid yet, or one that ended unpaid.
+                    if ($s['status'] === 'trialing') {
+                        $h->addPendingTrial($started, $s['annual'], $s['sources']);
+                    } elseif ($s['status'] === 'canceled' && $started <= $now - self::IMPORTED_AFTER_DAYS * 86400) {
+                        $h->trialsUnpaid++;
+                    }
                     continue;
                 }
                 if ($firstPaid - $started > self::IMPORTED_AFTER_DAYS * 86400) {
@@ -213,7 +227,7 @@ final class PaybackHistory
                 $end = min($now, $s['canceled'] ?? $s['period_end']);
             }
             $orders = [];
-            $refund = false;
+            $refundAt = -1;
             foreach ($events as $e) {
                 if ($e['at'] < $start || $e['at'] >= $start + History::WEEK_SECONDS) {
                     continue;
@@ -221,13 +235,16 @@ final class PaybackHistory
                 if ($e['amount'] > 0 && intdiv($e['at'] - $start, 86400) > 0) {
                     $orders[intdiv($e['at'] - $start, 86400)] = true;
                 }
-                if (in_array($e['type'], ['refund', 'chargeback'], true) && $e['amount'] < 0) {
-                    $refund = true;
+                if (in_array($e['type'], ['refund', 'chargeback'], true) && $e['amount'] < 0
+                    && ($refundAt < 0 || $e['at'] - $start < $refundAt)) {
+                    $refundAt = $e['at'] - $start;
                 }
             }
-            $season = (int) (new \DateTimeImmutable('@' . $start))->setTimezone($zone)->format('n');
-            $h->addSubscription($start, $from, $end, $s['annual'], $firstAmount, $trial, count($orders), $refund,
-                $customer, $season, $s['sources']);
+            ksort($orders);
+            // The season is the month the customer signed up in, a trial's start, not its first bill.
+            $season = (int) (new \DateTimeImmutable('@' . $started))->setTimezone($zone)->format('n');
+            $h->addSubscription($start, $from, $end, $s['annual'], $firstAmount, $trial, count($orders), $refundAt >= 0,
+                $customer, $season, $s['sources'], $refundAt, array_keys($orders));
             $c = History::block($start);
             foreach ($mine as $e) {
                 $tenure = max(0, (int) round(($e['at'] - $start) / History::MONTH_SECONDS));

@@ -29,6 +29,32 @@ final class PaybackLearning
     public const int DEFAULT_PAYBACK_WINDOW_MONTHS = 12;
     public const float DEFAULT_TARGET_LTV_CAC = 3.0;
 
+    /** A problem whose figures the model may give, for it was only short of history. */
+    public const string HISTORY = 'history';
+
+    /** A problem with the inputs: the model's figures would rest on them too. */
+    public const string BLOCKS = 'blocks';
+
+    /** No cost to pay back: the model's LTV shows, and no figure that needs a cost. */
+    public const string NO_COST = 'no_cost';
+
+    /**
+     * Each cause of a measured problem (PaybackEngine::calc(), worded by
+     * PaybackReport::explained()) and what it does to the model's figures.
+     * A code or cause not listed blocks.
+     */
+    public const array PROBLEM_CAUSES = [
+        'refunds_took_everything' => self::BLOCKS,
+        'other_currency' => self::BLOCKS,
+        'no_active_subscription' => self::HISTORY,
+        'gross_margin' => self::BLOCKS,
+        'no_churn_measured' => self::HISTORY,
+        'churn_out_of_range' => self::BLOCKS,
+        'everyone_stopped_paying' => self::BLOCKS,
+        'no_cost' => self::NO_COST,
+        'paid_customers_exceed_all' => self::BLOCKS,
+    ];
+
     /** The report's confidence bands, on the ratio of the range's ends (PaybackReport). */
     private const float HIGH_SPREAD = 1.6;
     private const float MEDIUM_SPREAD = 3.0;
@@ -76,22 +102,24 @@ final class PaybackLearning
      */
     public static function status(?array $stored, array $settings): array
     {
-        if ($stored === null) {
+        $failure = self::lastFailure($stored);
+        if ($stored === null || $stored['status'] === PaybackLearningStore::PENDING) {
             return ['status' => 'none', 'reason' => 'No model has been fitted for this account yet: the figures are'
                 . ' the measured ones. The hourly maintenance fits one within a day, or POST /reports/payback/learning now.',
-                'fitted_at' => null];
+                'fitted_at' => null, 'last_failure' => $failure];
         }
-        if ($stored['status'] !== 'fitted' || $stored['model'] === null) {
-            return ['status' => 'unusable', 'reason' => (string) $stored['message'], 'fitted_at' => $stored['fitted_at']];
+        if ($stored['status'] !== PaybackLearningStore::FITTED || $stored['model'] === null) {
+            return ['status' => 'unusable', 'reason' => (string) $stored['message'], 'fitted_at' => $stored['fitted_at'],
+                'last_failure' => $failure];
         }
         if ((int) $stored['model']['version'] !== PaybackLearner::MODEL_VERSION) {
             return ['status' => 'unusable', 'reason' => 'The stored model is of an older version; the next refresh'
-                . ' replaces it.', 'fitted_at' => $stored['fitted_at']];
+                . ' replaces it.', 'fitted_at' => $stored['fitted_at'], 'last_failure' => $failure];
         }
         if ($stored['currency'] !== $settings['currency']) {
             return ['status' => 'unusable', 'reason' => 'The stored model is in ' . $stored['currency']
                 . ', not the account\'s ' . $settings['currency'] . '; the next refresh replaces it.',
-                'fitted_at' => $stored['fitted_at']];
+                'fitted_at' => $stored['fitted_at'], 'last_failure' => $failure];
         }
         $age = $settings['now'] - (int) $stored['fitted_at'];
 
@@ -101,6 +129,33 @@ final class PaybackLearning
                 ? 'The model was fitted ' . (int) floor($age / 86400) . ' days ago and has not been refreshed since.'
                 : null,
             'fitted_at' => (int) $stored['fitted_at'],
+            'last_failure' => $failure,
+        ];
+    }
+
+    /**
+     * The fits that failed since the last one that worked, when any did: the
+     * last one's reason, when it was tried, how many in a row, and when the
+     * maintenance tries again (PaybackLearningStore::backoffSeconds()).
+     *
+     * @param ?array<string, mixed> $stored
+     * @return ?array{message: string, reason: string, at: int, failures: int, next_attempt_at: int}
+     */
+    public static function lastFailure(?array $stored): ?array
+    {
+        $failures = (int) ($stored['failures'] ?? 0);
+        if ($stored === null || $failures <= 0) {
+            return null;
+        }
+        $reason = (string) ($stored['failure'] ?? '');
+        $at = (int) $stored['tried_at'];
+
+        return [
+            'message' => 'Last fit failed: ' . ($reason === '' ? 'no reason was kept.' : $reason),
+            'reason' => $reason,
+            'at' => $at,
+            'failures' => $failures,
+            'next_attempt_at' => $at + PaybackLearningStore::backoffSeconds($failures),
         ];
     }
 
@@ -126,20 +181,29 @@ final class PaybackLearning
             (int) $row['new_on_trial'],
             (int) $row['id']
         );
+        $decisions = self::problemDecisions($row);
+        $blocked = array_keys(array_filter($decisions, static fn (array $d): bool => $d['decision'] === self::BLOCKS));
+        $warnings = self::inputWarnings($model, $row);
         $learning = [
             'baseline' => $baseline,
             'credibility' => self::credibility($model, $settings['by'], (int) $row['id']),
             'early_signals' => self::earlyOf($model, $group),
-            'cac_ceiling' => $f['cac_ceiling'],
-            'predicted_value' => $f['predicted_value'],
+            'cac_ceiling' => $blocked === [] ? $f['cac_ceiling'] : null,
+            'predicted_value' => $blocked === [] ? $f['predicted_value'] : null,
+            'problem_decisions' => $decisions === [] ? null : $decisions,
+            'blocked_by' => $blocked === [] ? null : $blocked,
+            'input_warnings' => $warnings === [] ? null : $warnings,
         ];
-        if ($f['ltv'] === null) {
+        if ($f['ltv'] === null || $blocked !== []) {
+            // A problem with the inputs stops the model's figures as it
+            // stops the measured ones: they would rest on the same inputs.
             return $row + ['learning' => $learning];
         }
         $row['ltv'] = $f['ltv'];
         if ($hasCost && $f['ltv_cac'] !== null) {
-            // What stopped the measured figures (no churn measured yet, say)
-            // does not stop the model's; it stays under learning.baseline.
+            // What stopped the measured figures for want of history (no churn
+            // measured yet, say) does not stop the model's; it stays under
+            // learning.baseline.
             foreach (['cac', 'cac_low', 'cac_high', 'ltv_cac', 'ltv_cac_low', 'ltv_cac_high', 'payback_months',
                 'payback_low', 'payback_high', 'cash_payback_months', 'profit_per_customer', 'confidence', 'verdict',
                 'verdict_reason'] as $key) {
@@ -150,9 +214,104 @@ final class PaybackLearning
             $row['payback_mark'] = $f['payback_months'] === null
                 ? 'bad' : ($f['payback_months'] <= 12 ? 'ok' : ($f['payback_months'] <= 24 ? 'warn' : 'bad'));
             $row['ltv_cac_mark'] = $f['ltv_cac'] >= 3 ? 'ok' : ($f['ltv_cac'] >= 1 ? 'warn' : 'bad');
+            if ($warnings !== []) {
+                // Inputs that look incomplete settle nothing: the figures
+                // show, at low confidence, and the verdict waits for them.
+                $row['confidence'] = 'low';
+                if ($row['verdict'] !== 'unsure') {
+                    $row['verdict'] = 'unsure';
+                }
+                $row['verdict_reason'] = 'Not settled while the inputs look incomplete: '
+                    . implode(' ', array_column($warnings, 'message'));
+            }
         }
 
         return $row + ['learning' => $learning];
+    }
+
+    /**
+     * Why each of a row's measured problems arose, read as
+     * PaybackReport::explained() reads it, and its decision.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, array{cause: string, decision: string}>
+     */
+    public static function problemDecisions(array $row): array
+    {
+        $problems = $row['problems'] ?? null;
+        if (!is_array($problems) || $problems === []) {
+            return [];
+        }
+        $m = self::measured($row);
+        $out = [];
+        foreach (array_keys($problems) as $code) {
+            $cause = match ((string) $code) {
+                'arpa' => $m['arpa'] !== null && (float) $m['refund_rate'] >= 1
+                    ? 'refunds_took_everything'
+                    : ((int) $m['other_currency_active'] > 0 ? 'other_currency' : 'no_active_subscription'),
+                'gross_margin' => 'gross_margin',
+                'logo_churn' => $m['logo_churn'] === null ? 'no_churn_measured' : 'churn_out_of_range',
+                'revenue_churn' => 'everyone_stopped_paying',
+                'spend' => 'no_cost',
+                'paid_customers' => 'paid_customers_exceed_all',
+                default => 'unknown',
+            };
+            $out[(string) $code] = ['cause' => $cause, 'decision' => self::PROBLEM_CAUSES[$cause] ?? self::BLOCKS];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The row's measured inputs a decision reads. Every report row carries
+     * them; a row without them is refused rather than read as "none", which
+     * would let a learned figure through.
+     *
+     * @param array<string, mixed> $row
+     * @return array{arpa: mixed, refund_rate: mixed, logo_churn: mixed, other_currency_active: mixed}
+     */
+    private static function measured(array $row): array
+    {
+        $m = $row['measured'] ?? null;
+        $keys = ['arpa', 'refund_rate', 'logo_churn', 'other_currency_active'];
+        if (!is_array($m) || array_diff($keys, array_keys($m)) !== []) {
+            throw new \UnexpectedValueException('A payback row reached the learned figures without its measured '
+                . implode(', ', $keys) . '.');
+        }
+
+        return $m;
+    }
+
+    /**
+     * Inputs that look incomplete, for a row: the account's (a month with
+     * next to no payments between full ones; no refund at all in a long
+     * history) from the fit, and the source's own (subscriptions billing in
+     * another currency, which are not counted).
+     *
+     * @param array<string, mixed> $model
+     * @param array<string, mixed> $row
+     * @return list<array{code: string, message: string}>
+     */
+    public static function inputWarnings(array $model, array $row): array
+    {
+        $out = [];
+        foreach ($model['input_checks'] as $code => $check) {
+            if (is_array($check)) {
+                $out[] = ['code' => (string) $code, 'message' => (string) $check['message']];
+            }
+        }
+        $other = (int) self::measured($row)['other_currency_active'];
+        if ($other > 0) {
+            $out[] = ['code' => 'other_currency', 'message' => sprintf(
+                '%d active %s of its customers %s in another currency and %s not counted.',
+                $other,
+                $other === 1 ? 'subscription' : 'subscriptions',
+                $other === 1 ? 'bills' : 'bill',
+                $other === 1 ? 'is' : 'are'
+            )];
+        }
+
+        return $out;
     }
 
     /**
@@ -470,6 +629,33 @@ final class PaybackLearning
             ],
             'range_calibration' => $model['calibration'],
             'prior' => $model['prior'],
+            'input_checks' => $model['input_checks'],
+            'caveats' => self::caveats(),
+        ];
+    }
+
+    /**
+     * What the model leaves to the inputs as they are, said once with the
+     * model.
+     *
+     * @return list<array{code: string, label: string, text: string}>
+     */
+    public static function caveats(): array
+    {
+        return [
+            ['code' => 'plan_mix', 'label' => 'Plan mix', 'text' => sprintf(
+                'Each source\'s split between monthly plans, yearly plans and one-time buyers is read from its new'
+                . ' customers of the last %d months, and its first weeks from those of the last %d days. A change'
+                . ' of plans or prices since shows only as far as those customers carry it, and a source that'
+                . ' changes its mix is forecast on the mix it had.',
+                PaybackLearner::SHARE_MONTHS,
+                PaybackLearner::WINDOW_DAYS
+            )],
+            ['code' => 'refunds', 'label' => 'Refunds', 'text' => 'A subscription\'s refunds and chargebacks come'
+                . ' off its revenue in the month they land, and a refund in the first week is read as a sign the'
+                . ' customer will leave sooner; a one-time buyer\'s come off as a share of what they were billed.'
+                . ' A subscriber\'s one-time purchases and refunds not tied to a subscription are left out, and'
+                . ' refunds that were never imported cannot be seen.'],
         ];
     }
 }

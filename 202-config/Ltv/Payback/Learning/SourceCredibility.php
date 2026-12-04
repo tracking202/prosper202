@@ -26,6 +26,12 @@ namespace Prosper202\Ltv\Payback\Learning;
  */
 final class SourceCredibility
 {
+    /** A month's cohorts enter the season index once they are this many months old. */
+    public const int SEASON_MIN_MONTHS = 12;
+
+    /** Renewals each cohort is read over in the season index. */
+    public const int SEASON_TENURE = 12;
+
     /** A group's credibility figure and its basis. */
     public static function entry(float $own, float $weight, float $z, float $credible): array
     {
@@ -83,26 +89,49 @@ final class SourceCredibility
     }
 
     /**
-     * A/E in seasons: groups are the calendar month a monthly subscription
-     * began in, cells each month's own cohort (its start block).
+     * A same-month season index: groups are the calendar month a monthly
+     * subscription began in, cells each year's cohort of that month (its
+     * start block), each read over its first SEASON_TENURE renewals so every
+     * month is read over the same ages. A month has an index only where the
+     * history holds a cohort of it begun SEASON_MIN_MONTHS or more before
+     * now, so a month is set against the same month of another year, never
+     * against a season the history has not been round yet; that year's
+     * cohort and any since are its cells. A history shorter than that has
+     * no index (every month 1).
      *
-     * @param list<float> $expected
+     * @param array<int, float> $multipliers each monthly subscription's first-week multiplier (by index)
+     * @param list<float> $cumulative the account's cumulative hazard per renewal
      * @return array<string, mixed>
      */
-    public static function seasons(History $h, array $expected): array
+    public static function seasons(History $h, array $multipliers, array $cumulative): array
     {
+        $last = History::block($h->now) - self::SEASON_MIN_MONTHS;
+        $cap = min(self::SEASON_TENURE, count($cumulative) - 1);
+        $indexed = [];
+        foreach ($h->subStart as $i => $start) {
+            if (!$h->subAnnual[$i] && History::block($start) <= $last) {
+                $indexed[$h->subSeason[$i]] = true;
+            }
+        }
         $cells = [];
         foreach ($h->subStart as $i => $start) {
-            if ($h->subAnnual[$i] || !($expected[$i] > 0)) {
+            $c = History::block($start);
+            if ($h->subAnnual[$i] || !isset($indexed[$h->subSeason[$i]]) || !isset($multipliers[$i])) {
+                continue;
+            }
+            $o = Subscriptions::observe($h, $i);
+            $top = min($o['churned'] ? $o['payments'] : $o['payments'] - 1, $cap);
+            $from = min($o['entered'], $cap);
+            $expected = ($cumulative[$top] - $cumulative[$from]) * $multipliers[$i];
+            if (!($expected > 0)) {
                 continue;
             }
             $g = $h->subSeason[$i];
-            $c = History::block($start);
-            $cells[$g][$c][0] = ($cells[$g][$c][0] ?? 0.0) + (Subscriptions::churned($h, $i) ? 1.0 : 0.0);
-            $cells[$g][$c][1] = ($cells[$g][$c][1] ?? 0.0) + $expected[$i];
+            $cells[$g][$c][0] = ($cells[$g][$c][0] ?? 0.0) + ($o['churned'] && $o['payments'] <= $cap ? 1.0 : 0.0);
+            $cells[$g][$c][1] = ($cells[$g][$c][1] ?? 0.0) + $expected;
         }
 
-        return self::ratioCells($cells, true);
+        return self::ratioCells($cells, true) + ['min_months' => self::SEASON_MIN_MONTHS, 'tenure' => $cap];
     }
 
     /**

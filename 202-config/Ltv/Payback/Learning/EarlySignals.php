@@ -177,30 +177,155 @@ final class EarlySignals
     }
 
     /**
-     * A group's spread of first-week multipliers, as MIXTURE_POINTS
-     * mid-quantiles of the multipliers of the subscriptions $members names.
+     * A group's spread of first-week multipliers, as the means of
+     * MIXTURE_POINTS bins of equal weight, so the points keep the group's
+     * mean, its few highest multipliers included. The multipliers are those
+     * of the subscriptions $members names (outcomes(): a first week still
+     * running counts as what it may yet show) and of the $pending trials
+     * not paid yet, each weighted by the share of trials that go on to pay:
+     * a group's newest payers are the ones without a trial, so a group read
+     * only from those who have paid would look as if it had none.
      *
      * @param list<int> $members
      * @return list<float>
      */
-    public static function mixture(History $h, ?PoissonRidge $model, float $median, array $members): array
+    public static function mixture(History $h, ?PoissonRidge $model, float $median, array $members, int $pending = 0): array
     {
         if ($model === null || $members === []) {
             return [1.0];
         }
+        $stats = null;
         $m = [];
         foreach ($members as $i) {
-            $m[] = $model->multiplier(self::features($h, $i, $median));
+            if (self::seen($h, $i) < 1.0) {
+                $stats ??= self::weekStats($h);
+            }
+            foreach (self::outcomes($h, $model, $median, $i, $stats) as $o) {
+                $m[] = $o;
+            }
         }
-        sort($m);
-        $n = count($m);
-        $points = [];
-        $k = min(self::MIXTURE_POINTS, $n);
-        for ($j = 0; $j < $k; $j++) {
-            $points[] = round($m[(int) floor(($j + 0.5) * $n / $k)], 6);
+        if ($pending > 0) {
+            $stats ??= self::weekStats($h);
+            $share = $pending * $h->trialConversion();
+            $x = [1.0, 0.0, min(3.0, array_sum($stats['days'])), 0.0];
+            $with = $x;
+            $with[1] = 1.0;
+            $m[] = [$model->multiplier($x), $share * (1 - $stats['refund'])];
+            $m[] = [$model->multiplier($with), $share * $stats['refund']];
+        }
+        usort($m, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
+        $k = min(self::MIXTURE_POINTS, count($members) + $pending);
+        $size = array_sum(array_column($m, 1)) / $k;
+        $points = array_fill(0, $k, 0.0);
+        $bin = 0;
+        $room = $size;
+        foreach ($m as [$value, $weight]) {
+            while ($weight > 1e-12) {
+                $take = $bin === $k - 1 ? $weight : min($weight, $room);
+                $points[$bin] += $value * $take;
+                $weight -= $take;
+                $room -= $take;
+                if ($room <= 1e-12 && $bin < $k - 1) {
+                    $bin++;
+                    $room = $size;
+                }
+            }
         }
 
-        return $points;
+        return array_map(static fn (float $p): float => round($p / $size, 6), $points);
+    }
+
+    /** The share of subscription $i's first week that had passed by the history's now, 0 to 1. */
+    public static function seen(History $h, int $i): float
+    {
+        return max(0.0, min(1.0, ($h->now - $h->subStart[$i]) / History::WEEK_SECONDS));
+    }
+
+    /**
+     * Subscription $i's first-week multiplier as [multiplier, weight]
+     * pairs. A finished week is one pair of weight 1. A week still running
+     * keeps what it has shown and takes the rest from the account's
+     * finished weeks ($stats, weekStats()): the other payments of the days
+     * still to come at the account's rate for each day, and a refund not
+     * yet seen with the chance one still comes, P(refund) (1 - F) /
+     * (1 - P(refund) F), F the share of the account's first-week refunds
+     * made by this point of the week; so a new source's recent subscribers
+     * do not read as never refunding.
+     *
+     * @param ?array{refund: float, refund_by: list<int>, days: array<int, float>} $stats
+     * @return list<array{0: float, 1: float}>
+     */
+    public static function outcomes(History $h, PoissonRidge $model, float $median, int $i, ?array $stats): array
+    {
+        $x = self::features($h, $i, $median);
+        $elapsed = $h->now - $h->subStart[$i];
+        if ($stats === null || $elapsed >= History::WEEK_SECONDS) {
+            return [[$model->multiplier($x), 1.0]];
+        }
+        $seenDays = array_fill_keys($h->subOrderDays[$i], true);
+        $orders = (float) count($seenDays);
+        foreach ($stats['days'] as $d => $rate) {
+            if (!isset($seenDays[$d]) && ($d + 1) * 86400 > $elapsed) {
+                $orders += $rate;
+            }
+        }
+        $x[2] = min(3.0, $orders);
+        if ($h->subRefund7[$i]) {
+            return [[$model->multiplier($x), 1.0]];
+        }
+        $p = $stats['refund'];
+        $by = $stats['refund_by'];
+        $made = 0;
+        foreach ($by as $offset) {
+            if ($offset >= $elapsed) {
+                break;
+            }
+            $made++;
+        }
+        $f = $by === [] ? 0.0 : $made / count($by);
+        $q = $p * $f < 1.0 ? $p * (1 - $f) / (1 - $p * $f) : 0.0;
+        $without = $x;
+        $without[1] = 0.0;
+        $with = $x;
+        $with[1] = 1.0;
+
+        return [[$model->multiplier($without), 1.0 - $q], [$model->multiplier($with), $q]];
+    }
+
+    /**
+     * What the account's finished first weeks of monthly subscriptions show:
+     * the share with a refund or chargeback, when in the week the first one
+     * came (ascending, seconds), and each day's (1-6) share with another
+     * payment.
+     *
+     * @return array{refund: float, refund_by: list<int>, days: array<int, float>}
+     */
+    public static function weekStats(History $h): array
+    {
+        $n = 0;
+        $refunds = [];
+        $days = array_fill(1, 6, 0);
+        foreach ($h->subStart as $i => $start) {
+            if ($h->subAnnual[$i] || $start + History::WEEK_SECONDS > $h->now) {
+                continue;
+            }
+            $n++;
+            if ($h->subRefundAt[$i] >= 0) {
+                $refunds[] = $h->subRefundAt[$i];
+            }
+            foreach ($h->subOrderDays[$i] as $d) {
+                if (isset($days[$d])) {
+                    $days[$d]++;
+                }
+            }
+        }
+        sort($refunds);
+
+        return [
+            'refund' => $n > 0 ? count($refunds) / $n : 0.0,
+            'refund_by' => $refunds,
+            'days' => array_map(static fn (int $c): float => $n > 0 ? $c / $n : 0.0, $days),
+        ];
     }
 
     /**

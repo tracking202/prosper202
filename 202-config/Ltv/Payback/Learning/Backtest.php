@@ -49,7 +49,7 @@ final class Backtest
     public const float Z80 = 1.2815515655446004;
 
     /**
-     * @param array{early?: bool} $options
+     * @param array{early?: bool, deadline?: FitDeadline} $options
      * @return array{chosen: string, reason: string, scores: array<string, ?float>, bias: ?array<string, float>,
      *     calibration: array<string, mixed>, summary: array<string, mixed>, points: list<array<string, mixed>>}
      */
@@ -80,6 +80,7 @@ final class Backtest
             }
             $forecasts = [];
             foreach ($candidates as $curve) {
+                ($options['deadline'] ?? null)?->check();
                 $model = PaybackLearner::core($past, $priors, $curve, false, $options);
                 $forecasts[$curve] = self::forecast($model, $past, $cohortPast, max($horizons), $c * 7919 + 17);
             }
@@ -306,6 +307,8 @@ final class Backtest
         $subs = count($cohort['monthly']) + count($cohort['annual']);
         $group['buyer_share'] = $cohort['count'] > 0 ? count($cohort['buyers']) / $cohort['count'] : 0.0;
         $group['annual_share'] = $subs > 0 ? count($cohort['annual']) / $subs : 0.0;
+        // The cohort's own months, as a row's forecast takes its new subscribers'.
+        $group['season'] = Projection::season($model, PaybackLearner::seasonWeights($past, $cohort['monthly']));
         $early = $model['subscriptions']['early'] ?? null;
         if ($early !== null && $early['model'] !== null && $cohort['monthly'] !== []) {
             $group['mixture'] = EarlySignals::mixture(

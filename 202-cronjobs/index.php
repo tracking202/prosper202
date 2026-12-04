@@ -446,7 +446,7 @@ function RunPaybackLearning(): void
         $refresh = new \Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh(
             new \Prosper202\Database\Connection(getDatabaseConnection())
         );
-        $tally = $refresh->due(time(), time() + \Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh::HOURLY_SECONDS);
+        $tally = $refresh->due(time(), time() + \Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh::BUDGET_SECONDS);
         if ($tally['fitted'] + $tally['failed'] > 0) {
             echo 'Payback models: ' . (int) $tally['fitted'] . ' fitted, ' . (int) $tally['failed'] . ' failed<br>';
             flushOutput();

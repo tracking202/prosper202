@@ -7,7 +7,7 @@ declare(strict_types=1);
  * against after (the learned model) on simulated books with known truth.
  *
  *   P202_TEST_DB_HOST=... P202_TEST_DB_NAME=<scratch> php tests/Ltv/Payback/Simulation/run.php \
- *       --set=development|holdout [--kinds=steady,falling] [--seeds=1,2] [--new-source] [--out=file.json]
+ *       --set=development|holdout [--spec=holdout-v2.json] [--kinds=steady,falling] [--seeds=1,2] [--new-source] [--out=file.json]
  *
  * It truncates the LTV, click and traffic source tables of the database it
  * is pointed at: use a scratch database only.
@@ -18,21 +18,27 @@ use Tests\Ltv\Payback\Simulation\Scenarios;
 use Tests\Ltv\Payback\Simulation\SimulationHarness;
 use Tests\Ltv\Payback\Simulation\SimulationReport;
 
+// A checkout served as the web root serves tests/ too (TestScriptsAreNotServedTest).
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 require __DIR__ . '/../../../../vendor/autoload.php';
 if (!function_exists('_mysqli_query')) {
     eval('function _mysqli_query($dbOrSql, $sql = null) { return $sql === null ? null : $dbOrSql->query($sql); }');
 }
 require_once __DIR__ . '/../../../../202-config/static-endpoint-helpers.php';
 
-$opts = getopt('', ['set:', 'kinds:', 'seeds:', 'new-source', 'out:', 'no-early']);
+$opts = getopt('', ['set:', 'kinds:', 'seeds:', 'new-source', 'out:', 'no-early', 'spec:']);
 $set = $opts['set'] ?? 'development';
-$spec = json_decode((string) file_get_contents(__DIR__ . '/../../../fixtures/payback-learning/holdout.json'), true, 16, JSON_THROW_ON_ERROR);
+$specFile = __DIR__ . '/../../../fixtures/payback-learning/' . ($opts['spec'] ?? 'holdout-v2.json');
+$spec = json_decode((string) file_get_contents($specFile), true, 16, JSON_THROW_ON_ERROR);
 $kinds = isset($opts['kinds']) ? explode(',', (string) $opts['kinds']) : $spec['kinds'];
 $seeds = isset($opts['seeds']) ? array_map('intval', explode(',', (string) $opts['seeds']))
     : ($set === 'holdout' ? $spec['seeds'] : $spec['development_seeds']);
 if ($set === 'holdout') {
-    $hash = hash_file('sha256', __DIR__ . '/../../../fixtures/payback-learning/holdout.json');
-    fwrite(STDERR, "holdout.json sha256 $hash\n");
+    fwrite(STDERR, basename($specFile) . ' sha256 ' . hash_file('sha256', $specFile) . "\n");
 }
 
 mysqli_report(MYSQLI_REPORT_STRICT);
@@ -49,7 +55,8 @@ $db->query("SET SESSION sql_mode=''");
 $results = [];
 $options = isset($opts['no-early']) ? ['early' => false] : [];
 if (isset($opts['new-source'])) {
-    $newSeeds = isset($opts['seeds']) ? $seeds : ($set === 'holdout' ? $spec['new_source']['seeds'] : $spec['development_seeds']);
+    $newSeeds = isset($opts['seeds']) ? $seeds : ($set === 'holdout' ? $spec['new_source']['seeds']
+        : ($spec['development_new_source_seeds'] ?? $spec['development_seeds']));
     foreach ($newSeeds as $seed) {
         foreach ($spec['new_source']['since_days'] as $days) {
             $config = Scenarios::make('new_source', $seed);

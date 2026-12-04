@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace Tests\Ltv\Payback\Learning;
 
+use Api\V3\Controllers\PaybackController;
+use Api\V3\Exception\ConflictException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\Payback\Learning\FitAlreadyRunning;
+use Prosper202\Ltv\Payback\Learning\FitDeadline;
+use Prosper202\Ltv\Payback\Learning\FitTimedOut;
 use Prosper202\Ltv\Payback\Learning\History;
 use Prosper202\Ltv\Payback\Learning\PaybackHistory;
 use Prosper202\Ltv\Payback\Learning\PaybackLearner;
+use Prosper202\Ltv\Payback\Learning\PaybackLearning;
 use Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh;
 use Prosper202\Ltv\Payback\Learning\PaybackLearningStore;
 use Prosper202\Ltv\Payback\Learning\Prior\DefaultPrior;
@@ -108,6 +114,24 @@ final class PaybackLearningIntegrationTest extends TestCase
         return new Connection(self::$db);
     }
 
+    private function secondConnection(): \mysqli
+    {
+        return mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+    }
+
+    private function account(): void
+    {
+        $this->exec("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
+            install_hash, user_hash, user_timezone) VALUES (1, 'u1', '', '', '', 0, '', '', 'UTC')");
+        $this->exec("INSERT INTO 202_users_pref (user_id, user_account_currency) VALUES (1, 'USD')");
+    }
+
     /** @param list<array{0: int, 1: int, 2: ?int, 3: string, 4: float|int, 5: int, 6?: string}> $events */
     private function events(array $events): void
     {
@@ -178,6 +202,9 @@ final class PaybackLearningIntegrationTest extends TestCase
         $this->subscription([109, 1, 9, 'USD', 'year', 'canceled', $t0 - 400 * self::DAY, null,
             $t0 - 35 * self::DAY, 600.0]);
         $this->subscription([110, 1, 2, 'USD', 'month', 'active', self::$now + self::DAY, null]);
+        // A trial that ended unpaid.
+        $this->subscription([111, 1, 8, 'USD', 'month', 'canceled', self::$now - 100 * self::DAY,
+            self::$now - 90 * self::DAY]);
         $events = [];
         for ($k = 0; $k < 6; $k++) {
             $events[] = [1, 1, 101, 'payment', 50, $month($t0, $k)];
@@ -218,6 +245,12 @@ final class PaybackLearningIntegrationTest extends TestCase
         self::assertSame([$t0, $t0, 0, false, 50.0, false, 1, true, 5],
             [$h->subStart[0], $h->subFrom[0], $h->subEnd[0], $h->subAnnual[0], $h->subFirst[0], $h->subTrial[0],
                 $h->subOrders7[0], $h->subRefund7[0], $h->subSeason[0]]);
+        // When in the week: the refund three days in, the other payment on day 2.
+        self::assertSame([3 * self::DAY, [2]], [$h->subRefundAt[0], $h->subOrderDays[0]]);
+        // 108 is still in its trial; 111's trial ended unpaid.
+        self::assertSame([['start' => $t0 - 2 * self::DAY, 'annual' => false,
+            'sources' => ['ppc_network' => 0, 'ppc_account' => 0, 'campaign' => 0]]], $h->pendingTrials);
+        self::assertSame(1, $h->trialsUnpaid);
         self::assertSame([10, 2, 5], [$h->subSource['ppc_network'][0], $h->subSource['ppc_account'][0],
             $h->subSource['campaign'][0]], 'the first click\'s latest visit');
         $block = History::block($t0);
@@ -262,8 +295,9 @@ final class PaybackLearningIntegrationTest extends TestCase
         self::assertNull($store->read(1, 'USD'));
         $store->saveFailed(1, 'USD', 'No luck.', 1000);
         $failed = $store->read(1, 'USD');
-        self::assertSame(['failed', 'No luck.', null, 1000], [$failed['status'], $failed['message'], $failed['model'],
-            $failed['fitted_at']]);
+        self::assertSame(['failed', 'The last fit failed: No luck.', null, 1000, 1, 'No luck.', 1000],
+            [$failed['status'], $failed['message'], $failed['model'], $failed['fitted_at'], $failed['failures'],
+                $failed['failure'], $failed['tried_at']]);
 
         $model = ['version' => PaybackLearner::MODEL_VERSION, 'now' => 1900, 'weights' => [0.5, 1.0], 'z' => 0.0];
         $store->saveFitted(1, 'USD', $model, 2000, 1.234);
@@ -272,8 +306,16 @@ final class PaybackLearningIntegrationTest extends TestCase
             [$fitted['status'], $fitted['message'], $fitted['currency'], $fitted['model_version'], $fitted['fitted_at'],
                 $fitted['data_through'], $fitted['fit_seconds'], $fitted['model']]);
 
+        self::assertSame([0, null], [$fitted['failures'], $fitted['failure']], 'a fit clears the failures');
+
         $store->saveFailed(1, 'USD', 'Later failure.', 3000);
-        self::assertSame($fitted, $store->read(1, 'USD'), 'a failed refresh never takes away a model that worked');
+        $store->saveFailed(1, 'USD', 'Again.', 4000);
+        $kept = $store->read(1, 'USD');
+        self::assertSame(array_diff_key($fitted, ['tried_at' => 0, 'failures' => 0, 'failure' => 0]),
+            array_diff_key($kept, ['tried_at' => 0, 'failures' => 0, 'failure' => 0]),
+            'a failed refresh never takes away a model that worked');
+        self::assertSame([4000, 2, 'Again.'], [$kept['tried_at'], $kept['failures'], $kept['failure']],
+            'it is counted beside it, with the last reason');
 
         // Another currency and another account are other rows; currency is compared exactly.
         self::assertNull($store->read(1, 'EUR'));
@@ -300,12 +342,120 @@ final class PaybackLearningIntegrationTest extends TestCase
         $store->saveFitted(4, 'USD', $model, 9600, 1.0);
         $this->exec('UPDATE 202_payback_learning SET model_version = model_version - 1 WHERE user_id = 4');
         // 5 has no revenue; 3 is fitted after the cut; 4's is of an older version.
-        self::assertSame([1, 2, 4], $store->due(9000, 10));
-        self::assertSame([1], $store->due(9000, 1));
-        // 2's refit failed: its old model stays due, behind the accounts not tried since.
+        self::assertSame([1, 2, 4], $store->due(9000, 9700, 10));
+        self::assertSame([1], $store->due(9000, 9700, 1));
+        // 2's refit failed: its old model stays due after an hour, behind the accounts not tried since.
         $store->saveFailed(2, 'USD', 'No luck.', 9700);
-        self::assertSame([1, 4, 2], $store->due(9000, 10));
+        self::assertSame([1, 4], $store->due(9000, 9700 + 3600 - PaybackLearningStore::BACKOFF_SLACK_SECONDS - 1, 10));
+        self::assertSame([1, 4, 2], $store->due(9000, 9700 + 3600 - PaybackLearningStore::BACKOFF_SLACK_SECONDS, 10));
         self::assertSame(5000, $store->read(2, 'USD')['fitted_at']);
+    }
+
+    public function testAFailingAccountWaitsAnHourThenTwiceAsLongAfterEachFailureUpToADay(): void
+    {
+        $this->events([[1, 1, null, 'payment', 10, 100]]);
+        $this->exec("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email,
+            user_time_register, install_hash, user_hash) VALUES (1, 'u1', '', '', '', 0, '', '')");
+        $store = new PaybackLearningStore($this->conn());
+        $slack = PaybackLearningStore::BACKOFF_SLACK_SECONDS;
+        $expected = [1 => 3600, 2 => 7200, 3 => 14400, 4 => 28800, 5 => 57600, 6 => 86400, 7 => 86400, 12 => 86400];
+        $at = 1_000_000;
+        for ($n = 1; $n <= 12; $n++) {
+            $store->saveFailed(1, 'USD', 'No luck.', $at);
+            if (!isset($expected[$n])) {
+                continue;
+            }
+            self::assertSame($expected[$n], PaybackLearningStore::backoffSeconds($n), "the rule after $n");
+            // The SQL waits exactly as long as the rule says, to the second.
+            self::assertSame([], $store->due($at, $at + $expected[$n] - $slack - 1, 10), "still waiting after $n");
+            self::assertSame([1], $store->due($at, $at + $expected[$n] - $slack, 10), "due again after $n");
+        }
+        self::assertSame(0, PaybackLearningStore::backoffSeconds(0));
+        $read = $store->read(1, 'USD');
+        self::assertSame(12, $read['failures']);
+        $failure = PaybackLearning::lastFailure($read);
+        self::assertSame(['Last fit failed: No luck.', 12, $at + 86400],
+            [$failure['message'], $failure['failures'], $failure['next_attempt_at']]);
+        // A fit that works clears the count: nothing more to wait for.
+        $store->saveFitted(1, 'USD', ['now' => $at], $at + 10, 1.0);
+        self::assertNull(PaybackLearning::lastFailure($store->read(1, 'USD')));
+    }
+
+    public function testOneFitPerAccountRunsAtATimeAndASecondIsRefusedNamingTheFirst(): void
+    {
+        $this->seedBook();
+        $this->account();
+        $refresh = new PaybackLearningRefresh($this->conn());
+        $other = $this->secondConnection();
+        try {
+            $name = $refresh->lockName(1);
+            self::assertSame('1', (string) $other->query("SELECT GET_LOCK('$name', 0)")->fetch_row()[0]);
+            (new PaybackLearningStore(new Connection($other)))->markRunning(1, 'USD',
+                PaybackLearningStore::BY_MAINTENANCE, self::$now - 30);
+            try {
+                $refresh->refresh(1, self::$now);
+                self::fail('A second fit of the same account does not start');
+            } catch (FitAlreadyRunning $e) {
+                self::assertSame([PaybackLearningStore::BY_MAINTENANCE, self::$now - 30], [$e->by, $e->since]);
+                self::assertStringContainsString('started by the hourly maintenance at '
+                    . gmdate('Y-m-d H:i:s', self::$now - 30) . ' UTC', $e->getMessage());
+            }
+            try {
+                (new PaybackController(self::$db, 1))->refreshLearning([], [], self::$now);
+                self::fail('The API refuses it');
+            } catch (ConflictException $e) {
+                self::assertSame(409, $e->getCode());
+                self::assertStringContainsString('the hourly maintenance', $e->getMessage());
+                self::assertSame(['running_by' => 'maintenance', 'running_since' => self::$now - 30], $e->getDetails());
+            }
+            // The maintenance leaves the account to the fit already running.
+            self::assertSame(['fitted' => 0, 'failed' => 0], $refresh->due(self::$now, time() + 30));
+            $read = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
+            self::assertSame([PaybackLearningStore::PENDING, 0], [$read['status'], $read['failures']],
+                'a refused fit records nothing');
+            self::assertSame('none', PaybackLearning::status($read, ['currency' => 'USD', 'now' => self::$now])['status']);
+            // Once the first ends, the next one runs.
+            $other->query("SELECT RELEASE_LOCK('$name')");
+            self::assertSame('fitted', $refresh->refresh(1, self::$now)['status']);
+            self::assertSame(['by' => null, 'since' => null],
+                (new PaybackLearningStore($this->conn()))->running(1, 'USD'), 'the mark goes with the fit');
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testAFitIsBoundByItsTimeBudgetAndARunOutBudgetIsAFailureNamedAsSuch(): void
+    {
+        $this->seedBook();
+        $this->account();
+        $refresh = new PaybackLearningRefresh($this->conn());
+        $spent = new FitDeadline(microtime(true) - 1, PaybackLearningRefresh::BUDGET_SECONDS);
+        try {
+            $refresh->refresh(1, self::$now, PaybackLearningStore::BY_REQUEST, $spent);
+            self::fail('A fit past its deadline stops');
+        } catch (FitTimedOut $e) {
+            self::assertSame(PaybackLearningRefresh::BUDGET_SECONDS, $e->deadline->budget);
+        }
+        $read = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
+        self::assertSame(['failed', 1, 'it took longer than its ' . PaybackLearningRefresh::BUDGET_SECONDS
+            . '-second budget.'], [$read['status'], $read['failures'], $read['failure']]);
+        self::assertSame('Last fit failed: it took longer than its ' . PaybackLearningRefresh::BUDGET_SECONDS
+            . '-second budget.', PaybackLearning::status($read, ['currency' => 'USD', 'now' => self::$now])
+            ['last_failure']['message']);
+
+        // Cut short by the maintenance's own budget, not its own: not counted.
+        $short = new FitDeadline(microtime(true) - 1, PaybackLearningRefresh::BUDGET_SECONDS, false);
+        try {
+            $refresh->refresh(1, self::$now + 10, PaybackLearningStore::BY_MAINTENANCE, $short);
+            self::fail('A fit past its deadline stops');
+        } catch (FitTimedOut) {
+        }
+        self::assertSame(1, (new PaybackLearningStore($this->conn()))->read(1, 'USD')['failures']);
+
+        // A request's own fit has the whole budget: this book fits well within it.
+        $fit = $refresh->refresh(1, self::$now + 20);
+        self::assertSame('fitted', $fit['status']);
+        self::assertLessThan(PaybackLearningRefresh::BUDGET_SECONDS, $fit['fit_seconds']);
     }
 
     public function testARefreshFitsTheAccountInItsCurrencyAndAFailureIsRecorded(): void
@@ -324,7 +474,7 @@ final class PaybackLearningIntegrationTest extends TestCase
         self::assertSame([4, 3, 1, 1, 1], [$stored['model']['counts']['subscriptions'],
             $stored['model']['counts']['monthly'], $stored['model']['counts']['annual'],
             $stored['model']['counts']['buyers'], $stored['model']['counts']['other_intervals']]);
-        self::assertSame([], (new PaybackLearningStore($this->conn()))->due(self::$now - 60, 10));
+        self::assertSame([], (new PaybackLearningStore($this->conn()))->due(self::$now - 60, self::$now, 10));
 
         $broken = new PaybackLearningRefresh($this->conn(), new PriorChain(new DefaultPrior(), new class () implements PriorSource {
             public function name(): string
@@ -347,22 +497,30 @@ final class PaybackLearningIntegrationTest extends TestCase
                 throw new \RuntimeException('broken prior');
             }
         }));
+        $thrown = null;
         try {
             $broken->refresh(1, self::$now + 100);
-            self::fail('A failed fit is thrown');
         } catch (\RuntimeException $e) {
-            self::assertSame('broken prior', $e->getMessage());
+            $thrown = $e->getMessage();
         }
-        self::assertSame($stored, (new PaybackLearningStore($this->conn()))->read(1, 'USD'));
+        self::assertSame('broken prior', $thrown, 'A failed fit is thrown');
+        // The fitted model stays; the failure is counted beside it.
+        $after = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
+        self::assertSame(array_replace($stored, ['tried_at' => self::$now + 100, 'failures' => 1,
+            'failure' => 'an unexpected error; the server\'s error log has the details.']), $after);
 
         $this->exec('DELETE FROM 202_payback_learning');
+        $thrown = null;
         try {
             $broken->refresh(1, self::$now + 200);
-        } catch (\RuntimeException) {
+        } catch (\RuntimeException $e) {
+            $thrown = $e->getMessage();
         }
+        self::assertSame('broken prior', $thrown);
         $failed = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
         self::assertSame(['failed', null], [$failed['status'], $failed['model']]);
         self::assertStringNotContainsString('broken prior', (string) $failed['message'], 'the error stays in the log');
+        self::assertSame('an unexpected error; the server\'s error log has the details.', $failed['failure']);
         // The hourly maintenance logs the failure and goes on.
         $this->exec('DELETE FROM 202_payback_learning');
         $log = ini_set('error_log', '/dev/null');

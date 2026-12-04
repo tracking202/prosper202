@@ -49,21 +49,26 @@ final class PaybackLearner
     /**
      * The model as of the history's now, its curve chosen by backtest.
      * $options['early'] false leaves the first-week signals out (to measure
-     * what they add).
+     * what they add); $options['deadline'] stops the fit (FitTimedOut) once
+     * passed, checked between its steps.
      *
-     * @param array{early?: bool} $options
+     * @param array{early?: bool, deadline?: FitDeadline} $options
      * @return array<string, mixed>
      */
     public static function fit(History $h, PriorChain $priors, int $fittedAt, array $options = []): array
     {
+        $deadline = $options['deadline'] ?? null;
         $backtest = Backtest::run($h, $priors, $options);
+        $deadline?->check();
         $model = self::core($h, $priors, $backtest['chosen'], true, $options);
+        $deadline?->check();
         if ($model['subscriptions'] !== null) {
             $model['subscriptions']['curve']['reason'] = $backtest['reason'];
             $model['subscriptions']['curve']['scores'] = $backtest['scores'];
         }
         if ($model['buyers'] !== null) {
             $holdout = self::buyerHoldout($h, $priors);
+            $deadline?->check();
             $model['buyers']['holdout'] = $holdout;
             if ($holdout['chosen'] === 'constant' || $model['buyers']['bgnbd'] === null) {
                 $model['buyers']['chosen'] = 'constant';
@@ -77,6 +82,7 @@ final class PaybackLearner
         $model['backtest'] = $backtest['summary'];
         $model['bias'] = $backtest['bias'];
         $model['calibration'] = $backtest['calibration'];
+        $model['input_checks'] = InputChecks::run($h);
         $model['version'] = self::MODEL_VERSION;
         $model['fitted_at'] = $fittedAt;
         $model['prior'] = ['chain' => $priors->names(), 'churn' => $priors->churnCurve()['source'],
@@ -89,7 +95,7 @@ final class PaybackLearner
      * Everything but the backtests: with $curve the churn curve to use
      * ('constant' or 'sbg'), and the sources' differences only when $sources.
      *
-     * @param array{early?: bool} $options
+     * @param array{early?: bool, deadline?: FitDeadline} $options
      * @return array<string, mixed>
      */
     public static function core(History $h, PriorChain $priors, string $curve, bool $sources, array $options = []): array
@@ -163,8 +169,8 @@ final class PaybackLearner
                 'annual' => null,
                 'mixture_account' => $mixtureAccount,
                 'mixture_window' => $windowMembers === [] ? $mixtureAccount
-                    : EarlySignals::mixture($h, $ridge, $median, $windowMembers),
-                'seasons' => SourceCredibility::seasons($h, $expected + array_fill(0, $h->subscriptions(), 0.0)),
+                    : EarlySignals::mixture($h, $ridge, $median, $windowMembers, self::pending($h, null, null)),
+                'seasons' => SourceCredibility::seasons($h, $multipliers, $cum),
                 'season_weights' => self::seasonWeights($h, $windowMembers),
             ];
             if ($model['counts']['annual'] > 0) {
@@ -191,7 +197,7 @@ final class PaybackLearner
                 'annual' => self::annual($h, null, [1.0]),
                 'mixture_account' => [1.0],
                 'mixture_window' => [1.0],
-                'seasons' => SourceCredibility::seasons($h, array_fill(0, $h->subscriptions(), 0.0)),
+                'seasons' => SourceCredibility::seasons($h, [], [0.0]),
                 'season_weights' => [],
             ];
         }
@@ -245,6 +251,22 @@ final class PaybackLearner
     }
 
     /**
+     * Monthly trials not yet paid, of one source ($dim, $id) or the
+     * account's (null).
+     */
+    private static function pending(History $h, ?string $dim, ?int $id): int
+    {
+        $n = 0;
+        foreach ($h->pendingTrials as $p) {
+            if (!$p['annual'] && ($dim === null || $p['sources'][$dim] === $id)) {
+                $n++;
+            }
+        }
+
+        return $n;
+    }
+
+    /**
      * Each source's differences in one dimension.
      *
      * @param array<int, float> $expected
@@ -284,7 +306,7 @@ final class PaybackLearner
                 $bySource[$h->subSource[$dim][$i]][] = $i;
             }
             foreach ($bySource as $id => $members) {
-                $out['mixture'][$id] = EarlySignals::mixture($h, $ridge, $median, $members);
+                $out['mixture'][$id] = EarlySignals::mixture($h, $ridge, $median, $members, self::pending($h, $dim, $id));
                 $out['mixture_subscribers'][$id] = count($members);
                 $out['season_weights'][$id] = self::seasonWeights($h, $members);
             }

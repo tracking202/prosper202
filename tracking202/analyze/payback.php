@@ -57,10 +57,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && array_key_exists('refit'
             (new PaybackController($db, $accountId))->refreshLearning([], []);
             header('Location: ' . $self . ($_GET === [] ? '' : '?' . http_build_query($_GET)), true, 303);
             exit;
+        } catch (\Api\V3\Exception\ConflictException $thrown) {
+            // Another fit of this account is running: its own words name it.
+            $refitError = $thrown->getMessage();
         } catch (\Throwable $thrown) {
             error_log('Analyze payback: the model could not be fitted: ' . $thrown->getMessage());
-            $refitError = 'The model could not be refitted; the figures below are from the last fit that worked.'
-                . ' If it keeps happening, the server log says why.';
+            $refitError = 'The model could not be refitted; the figures below are from the last fit that worked,'
+                . ' and why it failed is under What it learned from your customers.';
         }
     }
 } elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
@@ -522,6 +525,15 @@ template_top('Payback');
                 default => 'The figures above are the measured ones: ' . $learning['reason'],
             }); ?> <?php echo $refitForm; ?></span>
         </div>
+        <?php if ($learning['last_failure'] !== null) { ?>
+            <div class="p202-panel__body" id="payback-learning-failure">
+                <p class="mb-0"><?php echo $e($learning['last_failure']['message']); ?>
+                    <?php echo $e($learning['last_failure']['failures'] > 1
+                        ? '(' . $learning['last_failure']['failures'] . ' times in a row.)' : ''); ?>
+                    The hourly maintenance tries again from
+                    <?php echo $e(date('M j, g:ia', (int) $learning['last_failure']['next_attempt_at'])); ?>.</p>
+            </div>
+        <?php } ?>
         <?php if (isset($learning['churn_model'])) {
             $sentences = [];
             if ($learning['churn_model'] !== null) {
@@ -553,6 +565,9 @@ template_top('Payback');
             }
             $sentences[] = ['Small sources', 'A source counts its own cancellations in proportion to how many it'
                 . ' has seen against how much sources really differ in your data, and the account\'s for the rest.'];
+            foreach ($learning['caveats'] as $caveat) {
+                $sentences[] = [$caveat['label'], $caveat['text']];
+            }
             ?>
             <div class="p202-panel__body" id="payback-learning-notes">
                 <?php foreach ($sentences as [$label, $text]) { ?>

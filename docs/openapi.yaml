@@ -14672,7 +14672,10 @@ paths:
         Fits the account's payback model from its own customers and stores
         it, as the hourly maintenance does once a day, and answers what was
         fitted. The body is empty. A failed fit is a 500 and keeps the model
-        fitted before it. It can take tens of seconds on a large account.
+        fitted before it; its reason is the report's learning.last_failure.
+        A fit has the maintenance's time budget (45 seconds) and is a 500
+        past it. One fit of an account runs at a time: while one runs (this
+        endpoint's or the maintenance's) the answer is a 409 naming it.
         Nothing is sent anywhere. Needs the reports:write scope and the
         access_to_campaign_data permission.
       operationId: reportsPaybackLearningRefresh
@@ -14704,8 +14707,18 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '409':
+          description: >-
+            A fit of this account is still running; nothing was fitted. details
+            names it: running_by (maintenance or request, null when not kept)
+            and running_since (Unix seconds, null when not kept). Send the refit
+            again once it ends.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
-          description: The fit failed; the model fitted before it is kept
+          description: The fit failed or ran out of its time budget; the model fitted before it is kept
 
   /ltv/products:
     get:
@@ -21664,6 +21677,44 @@ components:
             revenue_12m_high: {type: number}
             sent: {type: boolean, enum: [false]}
             note: {type: string}
+        problem_decisions:
+          type: object
+          nullable: true
+          description: >-
+            Each of the row's measured problems (by its code in problems or
+            learning.baseline.problems), why it arose and what it does to the
+            model's figures: history (too little history to measure; the
+            model's figures stand), blocks (the inputs themselves; the
+            measured figures and problems stay and cac_ceiling and
+            predicted_value are null) or no_cost (nothing spent; the lifetime
+            value is the model's, the ratios stay empty). A cause not known
+            blocks.
+          additionalProperties:
+            type: object
+            properties:
+              cause:
+                type: string
+                enum: [refunds_took_everything, other_currency, no_active_subscription, gross_margin,
+                  no_churn_measured, churn_out_of_range, everyone_stopped_paying, no_cost,
+                  paid_customers_exceed_all, unknown]
+              decision: {type: string, enum: [history, blocks, no_cost]}
+        blocked_by:
+          type: array
+          nullable: true
+          description: The problem codes that kept the model's figures off this row
+          items: {type: string}
+        input_warnings:
+          type: array
+          nullable: true
+          description: >-
+            Inputs that look incomplete (data_gap, refunds_missing,
+            other_currency). The model's figures still show, at low confidence,
+            and the verdict is unsure until they are resolved.
+          items:
+            type: object
+            properties:
+              code: {type: string, enum: [data_gap, refunds_missing, other_currency]}
+              message: {type: string}
 
     LtvPaybackLearning:
       description: >-
@@ -21672,11 +21723,26 @@ components:
         model cannot be used, reason says why), and what was fitted.
       allOf:
       - type: object
-        required: [status, reason, fitted_at]
+        required: [status, reason, fitted_at, last_failure]
         properties:
           status: {type: string, enum: [none, unusable, stale, fitted]}
           reason: {type: string, nullable: true}
           fitted_at: {type: integer, nullable: true}
+          last_failure:
+            type: object
+            nullable: true
+            description: >-
+              The fits that failed since the last one that worked: the last
+              one's reason, when it was tried, how many failed in a row, and
+              when the maintenance tries again (an hour after the first
+              failure, twice as long after each one more, at most a day).
+              Null once a fit works.
+            properties:
+              message: {type: string, description: "\"Last fit failed: \" and the reason"}
+              reason: {type: string}
+              at: {type: integer}
+              failures: {type: integer}
+              next_attempt_at: {type: integer}
       - $ref: '#/components/schemas/LtvPaybackLearningModel'
 
     LtvPaybackLearningModel:
@@ -21759,6 +21825,38 @@ components:
           type: object
           description: Which prior each part was fitted against (default, shared pool or the account)
           additionalProperties: true
+        input_checks:
+          type: object
+          nullable: true
+          description: >-
+            Signs in the account's history that its revenue events are
+            incomplete, each null when not seen: data_gap (a month with next to
+            no payments between full ones; months lists their first days) and
+            refunds_missing (no refund or chargeback against many payments over
+            a year or more).
+          properties:
+            data_gap:
+              type: object
+              nullable: true
+              properties:
+                message: {type: string}
+                months: {type: array, items: {type: string}}
+            refunds_missing:
+              type: object
+              nullable: true
+              properties:
+                message: {type: string}
+                payments: {type: integer}
+                months: {type: integer}
+        caveats:
+          type: array
+          description: What the model takes as it is and does not model (plan_mix, refunds)
+          items:
+            type: object
+            properties:
+              code: {type: string, enum: [plan_mix, refunds]}
+              label: {type: string}
+              text: {type: string}
 
     LtvPaybackNamed:
       type: object
