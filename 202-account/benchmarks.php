@@ -10,6 +10,7 @@ use Prosper202\Benchmarks\BenchmarkReader;
 use Prosper202\Benchmarks\BenchmarksClient;
 use Prosper202\Benchmarks\BenchmarkStore;
 use Prosper202\Benchmarks\Group;
+use Prosper202\Benchmarks\InstallRefusal;
 use Prosper202\Benchmarks\NextContribution;
 use Prosper202\Benchmarks\Period;
 use Prosper202\Benchmarks\Registry;
@@ -119,9 +120,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
             p202_account_flash('ok', 'Deleted ' . $what . ' (' . implode(', ', $counts) . '; receipt ' . $result['receipt_id'] . '). '
                 . BenchmarkDeletes::DELETED_SENTENCE);
-        } elseif ($result['state'] === 'pending' && $result['error'] === BenchmarkDeletes::NEEDS_INSTALL_KEY) {
+        } elseif ($result['state'] === 'pending' && isset(InstallRefusal::WAITING[$result['error']])) {
             p202_account_flash('warn', 'The delete of ' . $what . ' is pending. Sharing is switched off and nothing more is sent. '
-                . BenchmarkDeletes::NEEDS_INSTALL_KEY);
+                . $result['error']);
         } elseif ($result['state'] === 'pending') {
             p202_account_flash('warn', 'The benchmarks service could not be reached, so the delete of ' . $what . ' is pending. '
                 . 'Sharing is switched off and nothing more is sent; the delete is tried again every hour and shows here as pending until the service confirms it.');
@@ -144,8 +145,16 @@ $shown = $store->shown($userId);
 $values = $posted ?? $shown;
 $hasGroup = $settings['business_type'] !== null && $settings['region'] !== null;
 $pendingDeletes = $store->queuedDeletes($userId);
-$pendingNeedsKey = array_filter($pendingDeletes, static fn (array $row): bool => $row['error'] === BenchmarkDeletes::NEEDS_INSTALL_KEY) !== [];
-$waitingForKey = $isAdmin ? $store->waitingForInstallKey() : [];
+$pendingWaiting = null;
+foreach ($pendingDeletes as $row) {
+    if (is_string($row['error']) && isset(InstallRefusal::WAITING[$row['error']])) {
+        $pendingWaiting = $row['error'];
+    }
+}
+$waitingOnInstall = [];
+foreach ($isAdmin ? $store->waitingOnTheInstall() : [] as $row) {
+    $waitingOnInstall[(string) $row['error']][] = $row;
+}
 $pendingFor = static function (string $tool) use ($pendingDeletes): bool {
     foreach ($pendingDeletes as $row) {
         if ((string) $row['tool'] === $tool || (string) $row['tool'] === BenchmarkStore::EVERY_TOOL) {
@@ -224,6 +233,28 @@ template_top('Shared benchmarks');  ?>
 
 <?php echo p202_account_render_flashes(); ?>
 
+<?php if ($waitingOnInstall !== []) { ?>
+<section class="p202-panel mb-4" id="waiting-on-install">
+    <div class="p202-panel__head"><h2 class="p202-panel__title">Waiting on this install</h2></div>
+    <div class="p202-panel__body">
+        <?php foreach ($waitingOnInstall as $error => $rows) {
+            $deletes = count(array_filter($rows, static fn (array $row): bool => $row['kind'] === BenchmarkStore::KIND_DELETE));
+            $sends = count($rows) - $deletes;
+            $parts = [];
+            if ($deletes > 0) {
+                $parts[] = $deletes === 1 ? '1 delete' : $deletes . ' deletes';
+            }
+            if ($sends > 0) {
+                $parts[] = $sends === 1 ? '1 contribution' : $sends . ' contributions';
+            } ?>
+        <p><span class="p202-pill p202-pill--bad"><?php echo $e(implode(' and ', $parts)); ?> waiting</span>
+        From accounts <?php echo $e(implode(', ', array_unique(array_map(static fn (array $row): string => (string) (int) $row['user_id'], $rows)))); ?> (some may since be deleted).
+        <?php echo $e($error); ?> <?php echo $e(InstallRefusal::WAITING[$error]); ?></p>
+        <?php } ?>
+    </div>
+</section>
+<?php } ?>
+
 <div class="row g-4">
     <div class="col-12 col-lg-5">
         <section class="p202-panel mb-4" id="privacy">
@@ -293,19 +324,10 @@ template_top('Shared benchmarks');  ?>
             <div class="p202-panel__head"><h2 class="p202-panel__title">Delete what you shared</h2></div>
             <div class="p202-panel__body">
                 <p>A delete switches the tool off and asks the service to delete every row it holds from this account at once. Your rows are then kept out of every future benchmark. Benchmarks already published stay as they are, because they are built so that no one can tell whether a business took part.</p>
-                <?php if ($pendingNeedsKey) { ?>
-                <p><span class="p202-pill p202-pill--warn">Delete pending</span> Nothing more is sent. <?php echo $e(BenchmarkDeletes::NEEDS_INSTALL_KEY); ?></p>
+                <?php if ($pendingWaiting !== null) { ?>
+                <p><span class="p202-pill p202-pill--warn">Delete pending</span> Nothing more is sent. <?php echo $e($pendingWaiting); ?></p>
                 <?php } elseif ($pendingDeletes !== []) { ?>
                 <p><span class="p202-pill p202-pill--warn">Delete pending</span> The service could not be reached yet. Nothing more is sent, and the delete is tried again every hour until the service confirms it.</p>
-                <?php } ?>
-                <?php if ($waitingForKey !== []) { ?>
-                <div class="p202-panel mb-3" id="deletes-waiting-for-key">
-                    <div class="p202-panel__body">
-                        <p><span class="p202-pill p202-pill--bad">Needs the install's licence key</span>
-                        <?php echo count($waitingForKey) === 1 ? '1 delete is' : count($waitingForKey) . ' deletes are'; ?> waiting, from these accounts (some may since be deleted): <?php echo $e(implode(', ', array_map(static fn (array $row): string => 'account ' . (int) $row['user_id'], $waitingForKey))); ?>.
-                        <?php echo $e(BenchmarkDeletes::NEEDS_INSTALL_KEY); ?> Put that licence key on an active account (Account › Personal Settings) to let them go.</p>
-                    </div>
-                </div>
                 <?php } ?>
                 <form method="post" action="<?php echo $e(get_absolute_url() . $self . '#delete'); ?>" data-p202-confirm="Delete everything this account shared, for every tool? Every tool is switched off.">
                     <?php echo p202_account_token_field(); ?>

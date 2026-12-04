@@ -57,6 +57,9 @@ final class BenchmarkReader
         if ($answer === null) {
             return ReadResult::none(ReadResult::UNREACHABLE, 'The account is not active.');
         }
+        if ($answer['waiting'] !== null) {
+            return ReadResult::none(ReadResult::REFUSED, $answer['waiting']);
+        }
         if ($answer['status'] === null) {
             return ReadResult::none(ReadResult::UNREACHABLE, 'The benchmarks service could not be reached: ' . $answer['error'] . '.');
         }
@@ -75,6 +78,9 @@ final class BenchmarkReader
     {
         $store = new BenchmarkStore($this->conn, $this->registry);
         $answer = $this->ask($store, $userId, '', 'accepted', '{}', $now);
+        if ($answer !== null && $answer['waiting'] !== null) {
+            return ['privacy' => null, 'words' => $answer['waiting']];
+        }
         if ($answer === null || $answer['status'] === null) {
             return ['privacy' => null, 'words' => 'The benchmarks service could not be reached'
                 . ($answer === null ? ' (the account is not active)' : ': ' . $answer['error']) . '.'];
@@ -124,7 +130,7 @@ final class BenchmarkReader
     /**
      * The kept answer to $request at $endpoint, or the service's.
      *
-     * @return array{status: ?int, json: array<string, mixed>, error: string, kept: bool}|null null when the account has no identity
+     * @return array{status: ?int, json: array<string, mixed>, error: string, kept: bool, waiting: ?string}|null null when the account has no identity
      */
     private function ask(BenchmarkStore $store, int $userId, string $tool, string $endpoint, string $request, int $now): ?array
     {
@@ -133,29 +139,40 @@ final class BenchmarkReader
         if ($kept !== null && $kept['fetched_at'] > $now - self::KEEP_SECONDS && $kept['fetched_at'] <= $now) {
             $decoded = json_decode($kept['answer'], true);
             if (is_array($decoded) && is_int($decoded['status'] ?? null) && is_array($decoded['json'] ?? null)) {
-                return ['status' => $decoded['status'], 'json' => $decoded['json'], 'error' => '', 'kept' => true];
+                return ['status' => $decoded['status'], 'json' => $decoded['json'], 'error' => '', 'kept' => true, 'waiting' => null];
             }
         }
         $identity = BenchmarkIdentity::forUser($this->db, $userId);
         if ($identity === null) {
             return null;
         }
-        try {
-            $client = ($this->client)();
-            $body = PayloadBuilder::body($identity, $request);
-            $answer = $endpoint === 'accepted' ? $client->accepted($body) : $client->read($body);
-        } catch (\RuntimeException | \LengthException $e) {
-            return ['status' => null, 'json' => [], 'error' => $e->getMessage(), 'kept' => false];
-        }
+        // /read answers a 403 of its own (contribute to read), so only a coded
+        // key refusal moves on to the install's next key.
+        $answer = InstallRefusal::firstAccepted(BenchmarkIdentity::inTurn($this->db, $userId, $identity['install_hash']),
+            function (array $each) use ($endpoint, $request): ServiceAnswer {
+                try {
+                    $client = ($this->client)();
+                    $body = PayloadBuilder::body($each, $request);
+
+                    return $endpoint === 'accepted' ? $client->accepted($body) : $client->read($body);
+                } catch (\RuntimeException | \LengthException $e) {
+                    return ServiceAnswer::unreachable($e->getMessage());
+                }
+            }, true);
         if ($answer->status === null || $answer->json === null) {
-            return ['status' => null, 'json' => [], 'error' => $answer->error, 'kept' => false];
+            return ['status' => null, 'json' => [], 'error' => $answer->error, 'kept' => false, 'waiting' => null];
+        }
+        $waiting = InstallRefusal::waitingError($answer, true);
+        if ($waiting !== null || $answer->code() !== null) {
+            // About the key or the install, not this account's read: never kept.
+            return ['status' => null, 'json' => [], 'error' => $answer->error, 'kept' => false, 'waiting' => $waiting];
         }
         if (in_array($answer->status, [200, 403, 404], true)) {
             $store->keepRead($userId, $key, $tool,
                 json_encode(['status' => $answer->status, 'json' => $answer->json], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION), $now);
         }
 
-        return ['status' => $answer->status, 'json' => $answer->json, 'error' => $answer->error, 'kept' => false];
+        return ['status' => $answer->status, 'json' => $answer->json, 'error' => $answer->error, 'kept' => false, 'waiting' => null];
     }
 
     /** @param array<string, mixed> $json */

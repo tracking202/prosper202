@@ -116,11 +116,14 @@ final class ContributionSender
 
             return 'queued';
         }
-        try {
-            $answer = ($this->client)()->contribute(PayloadBuilder::body($identity, $payloadJson));
-        } catch (\RuntimeException | \LengthException $e) {
-            $answer = ServiceAnswer::unreachable($e->getMessage());
-        }
+        $answer = InstallRefusal::firstAccepted(BenchmarkIdentity::inTurn($this->db, $userId, $identity['install_hash']),
+            function (array $each) use ($payloadJson): ServiceAnswer {
+                try {
+                    return ($this->client)()->contribute(PayloadBuilder::body($each, $payloadJson));
+                } catch (\RuntimeException | \LengthException $e) {
+                    return ServiceAnswer::unreachable($e->getMessage());
+                }
+            });
         if ($answer->ok()) {
             $status = is_string($answer->json['status'] ?? null) ? $answer->json['status'] : '';
             if (!in_array($status, BenchmarkStore::ACKNOWLEDGED, true)) {
@@ -134,6 +137,13 @@ final class ContributionSender
             $store->clearReads($userId, $tool);
 
             return 'sent';
+        }
+        $waiting = InstallRefusal::waitingError($answer);
+        if ($waiting !== null) {
+            // Not sent and not refused: the same bytes go on the next run.
+            $store->recordAttempt($userId, $sendId, BenchmarkStore::QUEUED, null, null, $waiting, $now);
+
+            return 'queued';
         }
         if ($answer->refused()) {
             $store->recordAttempt($userId, $sendId, BenchmarkStore::REFUSED, null, null, $answer->error, $now);

@@ -67,16 +67,36 @@ service confirms it, and the receipt stays in the sent log. A user that was
 switched off rather than deleted sends nothing more; a delete already queued
 for it is still sent.
 
-A delete goes with the account's own licence key while the account is
-active. The service accepts an install only with the key of the customer it
-is bound to, and answers any other with a 403 that names no field. On that
-answer the delete is sent again with each other distinct licence key held by
-an active account of the install, by user id, and the first accepted answer
-decides. When every key is refused the delete stays queued, is tried again
-every hour, and is listed for an admin on the sharing page as needing the
-licence key the install was registered with; putting that key on an active
-account lets it go. Any other refusal (a field the service names) is kept as
-refused after one call.
+## When the service refuses the key or the install
+
+A contribution, a delete or a read goes with the account's own licence key
+while the account is active. The service's authentication says why it
+refuses in the answer's `code`, which is all the install reads (never the
+words):
+
+| code | status | what the install does |
+|---|---|---|
+| `install_bound_elsewhere` | 403 | sends it again with the install's next licence key |
+| `key_invalid` | 401 | sends it again with the install's next licence key |
+| `install_blocked` | 403 | keeps it queued and shows the admin |
+| `install_hash_invalid` | 401 | keeps it queued and shows the admin |
+| `auth_unavailable` | 503 | keeps it queued, like an unreachable service |
+
+The install's next keys are each other distinct licence key held by an
+active account of the install, by user id; the first answer that is not a
+key refusal decides. When every key is refused, the contribution or delete
+stays queued as needing the licence key the install was registered with.
+Every row waiting on the install is listed for an admin at the top of the
+sharing page, with what to do: put that licence key on an active account, or
+contact Prosper202 support about a blocked install or its install hash. Such
+rows are tried again on every run (deletes hourly, contributions daily) and
+are never marked sent or refused. A service from before the codes refused a
+key with a 403 that names neither a code nor a field; a contribution or
+delete still moves on to the next key on that. A read moves on only on a
+code, because /read answers such a 403 of its own (contribute to read), and
+a refusal of the key or the install is never kept as a read's answer. Any
+other refusal (one that names a field, or a code about the request's body)
+is kept as refused after one call.
 
 ## For developers
 
@@ -93,5 +113,7 @@ refused after one call.
   from the wire contract:
   `BENCHMARKS_STANDIN_DB=/tmp/standin.sqlite php -S 127.0.0.1:8788 tests/fixtures/benchmarks-service/router.php`,
   then `BENCHMARKS_API_URL=http://127.0.0.1:8788/api/v3/benchmarks`.
-  `BENCHMARKS_STANDIN_UNBOUND_KEYS` (comma-separated) lists licence keys it
-  refuses as bound to another customer.
+  Its authentication answers with the codes above: `BENCHMARKS_STANDIN_UNBOUND_KEYS`,
+  `BENCHMARKS_STANDIN_INVALID_KEYS` and `BENCHMARKS_STANDIN_BLOCKED_INSTALLS`
+  (comma-separated) and `BENCHMARKS_STANDIN_AUTH_DOWN` choose what it refuses,
+  and `BENCHMARKS_STANDIN_NO_CODES` drops the codes.

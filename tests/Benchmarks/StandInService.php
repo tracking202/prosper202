@@ -24,29 +24,58 @@ final class StandInService
             throw new \RuntimeException('could not make ' . $service->dir);
         }
         $service->port = self::freePort();
+        $service->launch($env);
+
+        return $service;
+    }
+
+    /**
+     * The same stand-in, with the rows it holds, its request log and its
+     * port, started again under $env.
+     *
+     * @param array<string, string> $env
+     */
+    public function restart(array $env): void
+    {
+        $this->terminate();
+        $this->launch($env);
+    }
+
+    /** @param array<string, string> $env */
+    private function launch(array $env): void
+    {
         $router = dirname(__DIR__) . '/fixtures/benchmarks-service/router.php';
         $process = proc_open(
-            [PHP_BINARY, '-S', '127.0.0.1:' . $service->port, $router],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', $service->dir . '/server.log', 'w']],
+            [PHP_BINARY, '-S', '127.0.0.1:' . $this->port, $router],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', $this->dir . '/server.log', 'a']],
             $pipes,
             null,
-            ['BENCHMARKS_STANDIN_DB' => $service->dir . '/rows.sqlite', 'BENCHMARKS_STANDIN_LOG' => $service->dir . '/requests.log'] + $env + getenv()
+            ['BENCHMARKS_STANDIN_DB' => $this->dir . '/rows.sqlite', 'BENCHMARKS_STANDIN_LOG' => $this->dir . '/requests.log'] + $env + getenv()
         );
         if (!is_resource($process)) {
             throw new \RuntimeException('could not start the stand-in');
         }
-        $service->process = $process;
+        $this->process = $process;
         $until = microtime(true) + 5;
         while (microtime(true) < $until) {
-            $socket = @fsockopen('127.0.0.1', $service->port, $errno, $errstr, 0.2);
+            $socket = @fsockopen('127.0.0.1', $this->port, $errno, $errstr, 0.2);
             if (is_resource($socket)) {
                 fclose($socket);
 
-                return $service;
+                return;
             }
             usleep(50000);
         }
-        throw new \RuntimeException('the stand-in did not start: ' . (string) @file_get_contents($service->dir . '/server.log'));
+        throw new \RuntimeException('the stand-in did not start: ' . (string) @file_get_contents($this->dir . '/server.log'));
+    }
+
+    private function terminate(): void
+    {
+        if (is_resource($this->process)) {
+            proc_terminate($this->process);
+            proc_close($this->process);
+        }
+        $this->process = null;
     }
 
     public function url(): string
@@ -76,11 +105,7 @@ final class StandInService
 
     public function stop(): void
     {
-        if (is_resource($this->process)) {
-            proc_terminate($this->process);
-            proc_close($this->process);
-        }
-        $this->process = null;
+        $this->terminate();
         foreach (glob($this->dir . '/*') ?: [] as $file) {
             @unlink($file);
         }

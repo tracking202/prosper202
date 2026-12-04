@@ -366,19 +366,20 @@ final class BenchmarkStore
     }
 
     /**
-     * Every account's queued deletes that wait for the install's licence key
-     * (BenchmarkDeletes::NEEDS_INSTALL_KEY), deleted accounts' included: for
-     * an admin.
+     * Every account's queued deletes and contributions that wait on the
+     * install (an error in InstallRefusal::WAITING), deleted accounts'
+     * included: for an admin.
      *
      * @return list<array<string, mixed>>
      */
-    public function waitingForInstallKey(): array
+    public function waitingOnTheInstall(): array
     {
+        $errors = array_keys(InstallRefusal::WAITING);
         $stmt = $this->conn->prepareRead(
-            'SELECT send_id, user_id, contributor_id, tool, created_at, sent_at, attempts
-               FROM 202_benchmark_sends WHERE status = ? AND kind = ? AND error = ? ORDER BY send_id'
+            'SELECT send_id, user_id, kind, tool, error, created_at, sent_at, attempts
+               FROM 202_benchmark_sends WHERE status = ? AND error IN (' . implode(', ', array_fill(0, count($errors), '?')) . ') ORDER BY send_id'
         );
-        $this->conn->bind($stmt, 'sss', [self::QUEUED, self::KIND_DELETE, BenchmarkDeletes::NEEDS_INSTALL_KEY]);
+        $this->conn->bind($stmt, str_repeat('s', count($errors) + 1), [self::QUEUED, ...$errors]);
 
         return $this->conn->fetchAll($stmt);
     }

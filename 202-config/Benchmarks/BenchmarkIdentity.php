@@ -33,16 +33,17 @@ final class BenchmarkIdentity
     }
 
     /**
-     * Every identity a delete may be sent under, in a fixed order: the
-     * account's own while it is active, then one for each other distinct
-     * licence key held by an active account of the install it was sent
-     * under, by user id. An account deleted or switched off since the delete
-     * was queued is no longer an identity; its install still is. Empty when
-     * there is none. A failed read throws.
+     * Every identity a request may be sent under, in the order they are
+     * tried while the service refuses the key (InstallRefusal::firstAccepted()):
+     * the account's own while it is active, then one for each other distinct
+     * licence key held by an active account of $installHash, by user id. An
+     * account deleted or switched off since a delete was queued is no longer
+     * an identity; its install still is. Empty when there is none. A failed
+     * read throws.
      *
      * @return list<array{api_key: string, install_hash: string, p202_version: string}>
      */
-    public static function forDelete(\mysqli $db, int $userId, string $installHash): array
+    public static function inTurn(\mysqli $db, int $userId, string $installHash): array
     {
         $identities = [];
         $own = self::forUser($db, $userId);

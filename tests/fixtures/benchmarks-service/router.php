@@ -17,8 +17,14 @@ declare(strict_types=1);
  *   BENCHMARKS_STANDIN_LOG    a file each request is appended to as one JSON line (optional)
  *   BENCHMARKS_STANDIN_MIN    owners a level needs before a field is published there (default 20)
  *   BENCHMARKS_STANDIN_GRACE  days a new install may read without contributing (default 60)
- *   BENCHMARKS_STANDIN_UNBOUND_KEYS  comma-separated licence keys of a customer other than the one every
- *                             install is bound to: refused as messaging.auth refuses them, 403 with no field
+ *
+ * Its authentication answers as messaging.auth does, with "code" (contract receiver note 9):
+ *   key_invalid 401 for a blank key or one in BENCHMARKS_STANDIN_INVALID_KEYS; install_hash_invalid 401
+ *   for a missing, empty or over-70-character install hash; auth_unavailable 503 while
+ *   BENCHMARKS_STANDIN_AUTH_DOWN is set; install_blocked 403 for an install hash in
+ *   BENCHMARKS_STANDIN_BLOCKED_INSTALLS; install_bound_elsewhere 403 for a key in
+ *   BENCHMARKS_STANDIN_UNBOUND_KEYS (all comma-separated lists). BENCHMARKS_STANDIN_NO_CODES set
+ *   answers as a service from before the codes: the same refusals without "code".
  *
  * It publishes the plain percentiles of what it holds for the open period,
  * without the noise, probation, budget ledger or period-close builds the real
@@ -52,10 +58,26 @@ const REGIONS = ['north_america', 'europe', 'latin_america', 'asia_pacific', 'mi
 
 final class Refusal extends Exception
 {
-    public function __construct(public readonly int $status, string $words, public readonly ?string $field = null)
-    {
+    public function __construct(
+        public readonly int $status,
+        string $words,
+        public readonly ?string $field = null,
+        public readonly ?string $authCode = null
+    ) {
         parent::__construct($words);
     }
+}
+
+/** A refusal by the authentication: "code" unless BENCHMARKS_STANDIN_NO_CODES is set. */
+function authRefusal(int $status, string $words, string $code): Refusal
+{
+    return new Refusal($status, $words, null, (string) getenv('BENCHMARKS_STANDIN_NO_CODES') !== '' ? null : $code);
+}
+
+/** @return list<string> */
+function listed(string $name): array
+{
+    return array_values(array_filter(explode(',', (string) getenv($name)), static fn (string $k): bool => $k !== ''));
 }
 
 function answer(int $status, array $body): never
@@ -254,13 +276,26 @@ try {
         throw new Refusal(400, 'body is not a JSON object');
     }
     $identity = $body['identity'] ?? null;
-    if (!is_array($identity) || !is_string($identity['api_key'] ?? null) || $identity['api_key'] === ''
-        || !is_string($identity['install_hash'] ?? null) || $identity['install_hash'] === '' || !is_string($identity['p202_version'] ?? null)) {
-        throw new Refusal(401, 'identity needs api_key, install_hash and p202_version', 'identity');
+    if (!is_array($identity) || !is_string($identity['api_key'] ?? null) || trim($identity['api_key']) === '') {
+        throw authRefusal(401, 'invalid api key', 'key_invalid');
     }
-    $unbound = array_filter(explode(',', (string) getenv('BENCHMARKS_STANDIN_UNBOUND_KEYS')), static fn (string $k): bool => $k !== '');
-    if (in_array($identity['api_key'], $unbound, true)) {
-        throw new Refusal(403, 'install is bound to a different account');
+    if (!is_string($identity['install_hash'] ?? null) || $identity['install_hash'] === '' || strlen($identity['install_hash']) > 70) {
+        throw authRefusal(401, 'invalid install hash', 'install_hash_invalid');
+    }
+    if ((string) getenv('BENCHMARKS_STANDIN_AUTH_DOWN') !== '') {
+        throw authRefusal(503, 'service temporarily unavailable', 'auth_unavailable');
+    }
+    if (in_array($identity['api_key'], listed('BENCHMARKS_STANDIN_INVALID_KEYS'), true)) {
+        throw authRefusal(401, 'invalid api key', 'key_invalid');
+    }
+    if (in_array($identity['install_hash'], listed('BENCHMARKS_STANDIN_BLOCKED_INSTALLS'), true)) {
+        throw authRefusal(403, 'install is blocked', 'install_blocked');
+    }
+    if (in_array($identity['api_key'], listed('BENCHMARKS_STANDIN_UNBOUND_KEYS'), true)) {
+        throw authRefusal(403, 'install is bound to a different account', 'install_bound_elsewhere');
+    }
+    if (!is_string($identity['p202_version'] ?? null)) {
+        throw new Refusal(422, 'identity.p202_version must be a string', 'identity.p202_version');
     }
     $install = $identity['install_hash'];
     $pdo = db();
@@ -398,5 +433,5 @@ try {
 
     throw new Refusal(404, 'no such endpoint: ' . $path);
 } catch (Refusal $r) {
-    answer($r->status, ['ok' => false, 'error' => $r->getMessage(), 'field' => $r->field]);
+    answer($r->status, ['ok' => false, 'error' => $r->getMessage(), 'field' => $r->field] + ($r->authCode === null ? [] : ['code' => $r->authCode]));
 }

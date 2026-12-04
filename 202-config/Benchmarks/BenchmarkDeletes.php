@@ -22,14 +22,6 @@ final class BenchmarkDeletes
     public const DELETED_SENTENCE = 'Your rows are deleted now and kept out of every future benchmark. Benchmarks already'
         . ' published stay as they are, because they are built so that no one can tell whether a business took part.';
 
-    /**
-     * A queued delete's error when the service refused every licence key an
-     * active account of the install holds; BenchmarkStore::waitingForInstallKey()
-     * finds these by it.
-     */
-    public const NEEDS_INSTALL_KEY = 'The service refused every licence key held by an active account of this install.'
-        . ' It is tried again every hour, and goes once an active account holds the licence key this install was registered with.';
-
     /** @var \Closure(): BenchmarksClient */
     private \Closure $client;
 
@@ -97,15 +89,8 @@ final class BenchmarkDeletes
     /** @return array{state: 'deleted'|'pending'|'refused', send_id: int, deleted: array<string, int>, receipt_id: ?string, error: string} */
     private function attempt(BenchmarkStore $store, int $userId, int $sendId, string $tool, string $installHash, string $payload, int $now): array
     {
-        // Each identity in turn only while the service refuses the key for
-        // this install; any other answer decides.
-        $answer = ServiceAnswer::unreachable('no active account of this install holds a licence key');
-        foreach (BenchmarkIdentity::forDelete($this->db, $userId, $installHash) as $identity) {
-            $answer = $this->post($identity, $payload);
-            if (!$answer->keyRefused()) {
-                break;
-            }
-        }
+        $answer = InstallRefusal::firstAccepted(BenchmarkIdentity::inTurn($this->db, $userId, $installHash),
+            fn (array $identity): ServiceAnswer => $this->post($identity, $payload));
         if ($answer->ok()) {
             $deleted = self::counts($answer->json['deleted'] ?? null);
             $receipt = is_string($answer->json['receipt_id'] ?? null) ? $answer->json['receipt_id'] : null;
@@ -127,11 +112,12 @@ final class BenchmarkDeletes
 
             return ['state' => 'deleted', 'send_id' => $sendId, 'deleted' => $deleted, 'receipt_id' => $receipt, 'error' => ''];
         }
-        if ($answer->keyRefused()) {
+        $waiting = InstallRefusal::waitingError($answer);
+        if ($waiting !== null) {
             // Never dropped: kept queued, retried hourly, and shown to an admin.
-            $store->recordAttempt($userId, $sendId, BenchmarkStore::QUEUED, null, null, self::NEEDS_INSTALL_KEY, $now);
+            $store->recordAttempt($userId, $sendId, BenchmarkStore::QUEUED, null, null, $waiting, $now);
 
-            return ['state' => 'pending', 'send_id' => $sendId, 'deleted' => [], 'receipt_id' => null, 'error' => self::NEEDS_INSTALL_KEY];
+            return ['state' => 'pending', 'send_id' => $sendId, 'deleted' => [], 'receipt_id' => null, 'error' => $waiting];
         }
         if ($answer->refused()) {
             $store->recordAttempt($userId, $sendId, BenchmarkStore::REFUSED, null, null, $answer->error, $now);

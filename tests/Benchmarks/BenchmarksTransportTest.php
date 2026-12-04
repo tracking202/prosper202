@@ -7,6 +7,7 @@ namespace Tests\Benchmarks;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Benchmarks\BenchmarksClient;
 use Prosper202\Benchmarks\PayloadBuilder;
+use Prosper202\Benchmarks\InstallRefusal;
 use Prosper202\Benchmarks\ServiceAnswer;
 
 /**
@@ -57,16 +58,66 @@ final class BenchmarksTransportTest extends TestCase
         $this->assertTrue(ServiceAnswer::unreachable('down')->retryLater());
     }
 
-    public function testAKeyRefusalIsA403ThatNamesNoField(): void
+    public function testAKeyRefusalIsReadFromTheCode(): void
     {
-        $this->assertTrue(ServiceAnswer::answered(403, ['ok' => false, 'error' => 'install is bound to a different account', 'field' => null])->keyRefused());
+        $coded = static fn (int $status, string $code): ServiceAnswer => ServiceAnswer::answered($status, ['ok' => false, 'error' => 'words', 'field' => null, 'code' => $code]);
+        foreach ([[403, 'install_bound_elsewhere'], [401, 'key_invalid']] as [$status, $code]) {
+            $this->assertTrue($coded($status, $code)->keyRefused(), $code);
+            $this->assertTrue($coded($status, $code)->keyRefusedByCode(), $code);
+            $this->assertFalse($coded($status, $code)->refused(), $code);
+            $this->assertSame(InstallRefusal::NEEDS_INSTALL_KEY, InstallRefusal::waitingError($coded($status, $code)), $code);
+        }
+        foreach ([[403, 'install_blocked', InstallRefusal::BLOCKED], [401, 'install_hash_invalid', InstallRefusal::HASH_INVALID],
+            [503, 'auth_unavailable', null], [403, 'a_code_from_later', null]] as [$status, $code, $waiting]) {
+            $answer = $coded($status, $code);
+            $this->assertFalse($answer->keyRefused(), $code);
+            $this->assertFalse($answer->refused(), $code . ': about the install, never refused for good');
+            $this->assertTrue($answer->retryLater(), $code);
+            $this->assertSame($waiting, InstallRefusal::waitingError($answer), $code);
+        }
+        $this->assertTrue($coded(400, 'body_invalid_json')->refused(), 'A code about the body is a refusal like any other.');
+        $this->assertStringContainsString('[install_blocked]', $coded(403, 'install_blocked')->error);
+    }
+
+    public function testA403WithNoCodeAndNoFieldIsAKeyRefusalOnlyForAWrite(): void
+    {
+        $legacy = ServiceAnswer::answered(403, ['ok' => false, 'error' => 'install is bound to a different account', 'field' => null]);
+        $this->assertTrue($legacy->keyRefused(), 'A service from before the codes.');
+        $this->assertFalse($legacy->keyRefusedByCode(), 'Not for a read: /read answers such a 403 of its own.');
+        $this->assertFalse($legacy->refused());
+        $this->assertSame(InstallRefusal::NEEDS_INSTALL_KEY, InstallRefusal::waitingError($legacy));
+        $this->assertNull(InstallRefusal::waitingError($legacy, true));
         $this->assertTrue(ServiceAnswer::answered(403, ['ok' => false, 'error' => 'anything at all'])->keyRefused(), 'Read from the status and the field, not the words.');
         $this->assertFalse(ServiceAnswer::answered(403, ['ok' => false, 'error' => 'install is bound to a different account', 'field' => 'tool'])->keyRefused());
+        $this->assertTrue(ServiceAnswer::answered(403, ['ok' => false, 'error' => 'x', 'field' => 'tool'])->refused());
         foreach ([401, 404, 409, 422, 500] as $status) {
             $this->assertFalse(ServiceAnswer::answered($status, ['ok' => false, 'error' => 'no', 'field' => null])->keyRefused(), (string) $status);
         }
         $this->assertFalse(ServiceAnswer::answered(200, ['ok' => true])->keyRefused());
         $this->assertFalse(ServiceAnswer::unreachable('down')->keyRefused());
+    }
+
+    public function testEveryWaitingErrorFitsTheErrorColumn(): void
+    {
+        foreach (array_keys(InstallRefusal::WAITING) as $error) {
+            $this->assertLessThanOrEqual(255, mb_strlen($error), $error);
+        }
+    }
+
+    public function testTheInstallsKeysAreTriedOnlyWhileTheKeyIsRefused(): void
+    {
+        $tried = [];
+        $answers = ['a' => ['code' => 'install_bound_elsewhere', 'status' => 403], 'b' => ['code' => 'install_blocked', 'status' => 403], 'c' => null];
+        $post = function (array $identity) use (&$tried, $answers): ServiceAnswer {
+            $tried[] = $identity['api_key'];
+            $a = $answers[$identity['api_key']];
+
+            return $a === null ? ServiceAnswer::answered(200, ['ok' => true]) : ServiceAnswer::answered($a['status'], ['ok' => false, 'error' => 'x', 'field' => null, 'code' => $a['code']]);
+        };
+        $ids = array_map(static fn (string $k): array => ['api_key' => $k, 'install_hash' => 'h', 'p202_version' => ''], ['a', 'b', 'c']);
+        $this->assertSame('install_blocked', InstallRefusal::firstAccepted($ids, $post)->code());
+        $this->assertSame(['a', 'b'], $tried, 'A blocked install stops: no other key is tried.');
+        $this->assertNull(InstallRefusal::firstAccepted([], $post)->status, 'No identity: nothing reached.');
     }
 
     public function testFailuresInsideA200AndRedirectsAreNotSuccess(): void
