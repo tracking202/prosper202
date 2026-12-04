@@ -121,8 +121,8 @@ final class UserDataPurge
      * The LTV state (LtvTables): customers and their CRM fields, aliases,
      * companies, the revenue ledger and its line items, products,
      * subscriptions, the integrations and webhooks (with their signing
-     * secrets) and their deliveries, and the personalization and offer
-     * state. Every table carries user_id, so each goes by it; children
+     * secrets) and their deliveries, the personalization and offer
+     * state, and the payback model fitted from them. Every table carries user_id, so each goes by it; children
      * before the rows they name. Every LtvTables table has a statement here;
      * UserDeletionPurgeTest holds the two lists equal.
      */
@@ -143,6 +143,7 @@ final class UserDataPurge
         'DELETE FROM 202_customers WHERE user_id = ?',
         'DELETE FROM 202_companies WHERE user_id = ?',
         'DELETE FROM 202_products WHERE user_id = ?',
+        'DELETE FROM 202_payback_learning WHERE user_id = ?',
     ];
 
     /**

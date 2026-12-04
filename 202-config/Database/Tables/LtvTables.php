@@ -42,7 +42,34 @@ final class LtvTables
             self::offerRecommendations(),
             self::engagementEvents(),
             self::companies(),
+            self::paybackLearning(),
         ];
+    }
+
+    /**
+     * The payback model fitted from each account's own customers
+     * (Prosper202\Ltv\Payback\Learning\PaybackLearner): one row per account
+     * and currency, the fit as JSON with its backtests, refreshed by the
+     * daily maintenance and on demand, so a report reads it without fitting.
+     * status is 'fitted' or 'failed' (message says why).
+     */
+    public static function paybackLearning(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PAYBACK_LEARNING,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PAYBACK_LEARNING . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `currency` char(3) COLLATE utf8mb4_bin NOT NULL,
+                `model_version` smallint(5) unsigned NOT NULL,
+                `status` varchar(16) NOT NULL,
+                `message` varchar(500) DEFAULT NULL,
+                `fitted_at` int(10) unsigned NOT NULL,
+                `data_through` int(10) unsigned NOT NULL,
+                `fit_seconds` decimal(8,2) NOT NULL DEFAULT '0.00',
+                `model` mediumtext DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`currency`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
     }
 
     /**

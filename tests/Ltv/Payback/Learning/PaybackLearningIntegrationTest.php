@@ -1,0 +1,371 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Ltv\Payback\Learning;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\Payback\Learning\History;
+use Prosper202\Ltv\Payback\Learning\PaybackHistory;
+use Prosper202\Ltv\Payback\Learning\PaybackLearner;
+use Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh;
+use Prosper202\Ltv\Payback\Learning\PaybackLearningStore;
+use Prosper202\Ltv\Payback\Learning\Prior\DefaultPrior;
+use Prosper202\Ltv\Payback\Learning\Prior\PriorChain;
+use Prosper202\Ltv\Payback\Learning\Prior\PriorSource;
+
+/**
+ * The payback model's reads and writes on a real server (CLAUDE.md #9):
+ * PaybackHistory's subscriptions, trials, imports, buyers and sources (a
+ * dimension row of another account names none, #27; the source is the first
+ * click's latest visit), the store's round trip, a failed fit that keeps a
+ * fitted model, the maintenance's choice of accounts, and a refresh end to
+ * end.
+ *
+ * Skips unless P202_TEST_DB_HOST names a server; it drops and recreates
+ * tables, so point P202_TEST_DB_NAME at a scratch database.
+ *
+ * @group integration
+ */
+final class PaybackLearningIntegrationTest extends TestCase
+{
+    private const int DAY = 86400;
+    private const float MONTH = History::MONTH_SECONDS;
+
+    private static ?\mysqli $db = null;
+
+    private static int $now;
+    private static int $t0;
+
+    public static function setUpBeforeClass(): void
+    {
+        $host = getenv('P202_TEST_DB_HOST');
+        if ($host === false || $host === '') {
+            return;
+        }
+        if (!function_exists('_mysqli_query')) {
+            eval('function _mysqli_query($dbOrSql, $sql = null) {'
+                . ' return $sql === null ? null : $dbOrSql->query($sql); }');
+        }
+        require_once __DIR__ . '/../../../../202-config/static-endpoint-helpers.php';
+        mysqli_report(MYSQLI_REPORT_STRICT);
+        try {
+            $db = mysqli_connect(
+                $host,
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+        } catch (\Throwable) {
+            return;
+        }
+        $db->query("SET SESSION sql_mode=''");
+        (new SchemaInstaller($db))->install();
+        self::$db = $db;
+        self::$now = self::utc('2026-12-01 00:00');
+        // 22:00 on 31 May in New York: the account's month is May.
+        self::$t0 = self::utc('2026-06-01 02:00');
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        self::$db?->close();
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        if (self::$db === null) {
+            self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
+        }
+        foreach (
+            [
+            '202_clicks', '202_click_latest_visits', '202_customers', '202_subscriptions', '202_revenue_events',
+            '202_ppc_accounts', '202_ppc_networks', '202_aff_campaigns', '202_payback_learning', '202_users_pref',
+            ] as $table
+        ) {
+            $this->exec("TRUNCATE TABLE $table");
+        }
+        // 202_user_role names it, so it is emptied row by row.
+        $this->exec('DELETE FROM 202_users');
+    }
+
+    private static function utc(string $utc): int
+    {
+        return (new \DateTimeImmutable($utc, new \DateTimeZone('UTC')))->getTimestamp();
+    }
+
+    private function exec(string $sql): void
+    {
+        self::assertTrue(self::$db->query($sql), $sql);
+    }
+
+    private function conn(): Connection
+    {
+        return new Connection(self::$db);
+    }
+
+    /** @param list<array{0: int, 1: int, 2: ?int, 3: string, 4: float|int, 5: int, 6?: string}> $events */
+    private function events(array $events): void
+    {
+        $rows = [];
+        foreach ($events as $i => $e) {
+            [$user, $customer, $sub, $type, $amount, $at] = $e;
+            $currency = $e[6] ?? 'USD';
+            $rows[] = sprintf("(%d, %d, %d, '%s', %s, '%s', %d, 'api', %s, %d)", $i + 1, $user, $customer, $type,
+                $amount, $currency, $at, $sub === null ? 'NULL' : (string) $sub, $at);
+        }
+        $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+            occurred_at, source, subscription_id, created_at) VALUES ' . implode(', ', $rows));
+    }
+
+    /**
+     * @param array{0: int, 1: int, 2: int, 3: string, 4: string, 5: string, 6: int, 7: ?int, 8?: int, 9?: float} $s
+     *     id, user, customer, currency, interval, status, started, canceled, period end, amount
+     */
+    private function subscription(array $s): void
+    {
+        [$id, $user, $customer, $currency, $interval, $status, $started, $canceled] = $s;
+        $end = $s[8] ?? self::$now + 10 * self::DAY;
+        $amount = $s[9] ?? 50.0;
+        $mrr = $interval === 'year' ? $amount / 12 : $amount;
+        $this->exec(sprintf(
+            "INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
+                billing_interval, billing_interval_count, status, mrr, amount, started_at, current_period_start,
+                current_period_end, canceled_at, created_at, updated_at)
+             VALUES (%d, %d, %d, 's%d', '%s', '%s', 1, '%s', %s, %s, %d, %d, %d, %s, %d, %d)",
+            $id, $user, $customer, $id, $currency, $interval, $status, $mrr, $amount, $started, $started, $end,
+            $canceled === null ? 'NULL' : (string) $canceled, $started, $started
+        ));
+    }
+
+    private function seedBook(): void
+    {
+        $t = self::$t0 - 500 * self::DAY;
+        $t0 = self::$t0;
+        // Network 99 and campaign 6 are account 2's, named by account 1's rows.
+        $this->exec("INSERT INTO 202_ppc_networks (ppc_network_id, user_id, ppc_network_name, ppc_network_time) VALUES
+            (10, 1, 'Search', $t), (99, 2, 'Theirs', $t)");
+        $this->exec("INSERT INTO 202_ppc_accounts (ppc_account_id, user_id, ppc_network_id, ppc_account_name,
+            ppc_account_time) VALUES (1, 1, 10, 'One', $t), (2, 1, 10, 'Two', $t), (3, 1, 99, 'Odd', $t)");
+        $this->exec("INSERT INTO 202_aff_campaigns (aff_campaign_id, user_id, aff_network_id, aff_campaign_name,
+            aff_campaign_url, aff_campaign_payout, aff_campaign_time, aff_campaign_foreign_payout) VALUES
+            (5, 1, 1, 'Mine', '', 0, $t, 0), (6, 2, 1, 'Theirs', '', 0, $t, 0)");
+        // Click 1 came back through account 2: its latest visit is the source.
+        $this->exec("INSERT INTO 202_clicks (click_id, user_id, ppc_account_id, aff_campaign_id, click_cpc, click_time)
+            VALUES (1, 1, 1, 5, 0, $t), (1, 1, 2, 5, 0, " . ($t + 100) . "), (3, 1, 3, 6, 0, $t)");
+        $this->exec('INSERT INTO 202_click_latest_visits (click_id, click_time) VALUES (1, ' . ($t + 100) . "), (3, $t)");
+        $customers = [];
+        foreach ([[1, 1, 1], [2, 1, null], [3, 1, null], [4, 1, null], [5, 1, null], [6, 1, 3], [7, 2, 1],
+            [8, 1, null], [9, 1, null]] as [$id, $user, $click]) {
+            $customers[] = sprintf("(%d, %d, 'c%d', %d, %d, %s, %d, %d)", $id, $user, $id, $t0, $t0,
+                $click === null ? 'NULL' : (string) $click, $t0, $t0);
+        }
+        $this->exec('INSERT INTO 202_customers (customer_id, user_id, primary_ref, first_seen_time, last_activity_time,
+            first_click_id, created_at, updated_at) VALUES ' . implode(', ', $customers));
+
+        $month = static fn (int $start, int $k): int => (int) round($start + $k * self::MONTH);
+        $this->subscription([101, 1, 1, 'USD', 'month', 'active', $t0, null]);
+        $this->subscription([102, 1, 2, 'USD', 'month', 'canceled', $t0, $t0 + 70 * self::DAY]);
+        $this->subscription([103, 1, 3, 'USD', 'month', 'active', $t0 - 300 * self::DAY, null]);
+        $this->subscription([104, 1, 4, 'EUR', 'month', 'active', $t0, null]);
+        $this->subscription([105, 1, 5, 'USD', 'week', 'active', $t0, null]);
+        $this->subscription([107, 2, 7, 'USD', 'month', 'active', $t0, null]);
+        $this->subscription([108, 1, 8, 'USD', 'month', 'trialing', $t0 - 2 * self::DAY, null]);
+        $this->subscription([109, 1, 9, 'USD', 'year', 'canceled', $t0 - 400 * self::DAY, null,
+            $t0 - 35 * self::DAY, 600.0]);
+        $this->subscription([110, 1, 2, 'USD', 'month', 'active', self::$now + self::DAY, null]);
+        $events = [];
+        for ($k = 0; $k < 6; $k++) {
+            $events[] = [1, 1, 101, 'payment', 50, $month($t0, $k)];
+        }
+        $events[] = [1, 1, null, 'payment', 20, $t0 + 2 * self::DAY];
+        $events[] = [1, 1, null, 'refund', -20, $t0 + 3 * self::DAY];
+        $events[] = [1, 1, 101, 'payment', 50, self::$now + self::DAY];
+        $trialStart = $t0 + 10 * self::DAY;
+        $events[] = [1, 2, 102, 'payment', 50, $trialStart];
+        $events[] = [1, 2, 102, 'payment', 50, $month($trialStart, 1)];
+        for ($k = 0; $k < 3; $k++) {
+            $events[] = [1, 3, 103, 'payment', 50, $month($t0, $k)];
+        }
+        $events[] = [1, 4, 104, 'payment', 45, $t0, 'EUR'];
+        $events[] = [1, 5, 105, 'payment', 12, $t0];
+        $events[] = [1, 6, null, 'payment', 30, $t0];
+        $events[] = [1, 6, null, 'payment', 10, $t0 + self::DAY / 2];
+        $events[] = [1, 6, null, 'payment', 25, $t0 + 40 * self::DAY];
+        $events[] = [1, 6, null, 'chargeback', -5, $t0 + 41 * self::DAY];
+        $events[] = [1, 6, null, 'payment', 15, $t0 + 90 * self::DAY];
+        $events[] = [2, 7, 107, 'payment', 50, $t0];
+        $events[] = [1, 9, 109, 'payment', 600, $t0 - 400 * self::DAY];
+        $this->events($events);
+    }
+
+    public function testTheHistoryIsTheAccountsSubscriptionsAndBuyersInItsCurrency(): void
+    {
+        $this->seedBook();
+        $t0 = self::$t0;
+        $h = (new PaybackHistory($this->conn()))->read(1, 'USD', 'America/New_York', self::$now);
+
+        self::assertSame(1, $h->otherCurrency);
+        self::assertSame(1, $h->otherIntervals);
+        // 101, 102 (after its trial), 103 (imported), 109 (annual); 108 never paid, 110 starts later.
+        self::assertSame([1, 2, 3, 9], $h->subCustomer);
+
+        // 101: billed from its first payment, the week's purchase and refund are its signals.
+        self::assertSame([$t0, $t0, 0, false, 50.0, false, 1, true, 5],
+            [$h->subStart[0], $h->subFrom[0], $h->subEnd[0], $h->subAnnual[0], $h->subFirst[0], $h->subTrial[0],
+                $h->subOrders7[0], $h->subRefund7[0], $h->subSeason[0]]);
+        self::assertSame([10, 2, 5], [$h->subSource['ppc_network'][0], $h->subSource['ppc_account'][0],
+            $h->subSource['campaign'][0]], 'the first click\'s latest visit');
+        $block = History::block($t0);
+        self::assertSame([0 => 50.0, 1 => 50.0, 2 => 50.0, 3 => 50.0, 4 => 50.0, 5 => 50.0], $h->revenue[0][$block],
+            'revenue after now is not read');
+
+        // 102: a trial; it bills from its first payment and ends when canceled.
+        self::assertSame([$t0 + 10 * self::DAY, true, $t0 + 70 * self::DAY, [0, 0, 0]],
+            [$h->subStart[1], $h->subTrial[1], $h->subEnd[1],
+                [$h->subSource['ppc_network'][1], $h->subSource['ppc_account'][1], $h->subSource['campaign'][1]]]);
+
+        // 103: imported with its recent payments; billed from its start, observed from its first payment.
+        self::assertSame([$t0 - 300 * self::DAY, $t0, false], [$h->subStart[2], $h->subFrom[2], $h->subTrial[2]]);
+
+        // 109: annual, canceled with no cancellation time: it ended with its period.
+        self::assertSame([true, 600.0, $t0 - 35 * self::DAY], [$h->subAnnual[3], $h->subFirst[3], $h->subEnd[3]]);
+        self::assertSame([0 => 600.0], $h->revenue[1][History::block($t0 - 400 * self::DAY)]);
+
+        // 6: a buyer. Day 0 is both purchases of the first day; another account's network and campaign name none.
+        self::assertSame([6], $h->buyerCustomer);
+        self::assertSame([$t0, [40, 90], [40.0, 25.0, 15.0], 5.0],
+            [$h->buyerFirst[0], $h->buyerDays(0), $h->buyerValues(0), $h->buyerRefunded[0]]);
+        self::assertSame([0, 3, 0], [$h->buyerSource['ppc_network'][0], $h->buyerSource['ppc_account'][0],
+            $h->buyerSource['campaign'][0]]);
+    }
+
+    public function testAnAccountThatRecordsNoPaymentsBillsEachSubscriptionFromItsStart(): void
+    {
+        $t0 = self::$t0;
+        $this->exec("INSERT INTO 202_customers (customer_id, user_id, primary_ref, first_seen_time, last_activity_time,
+            created_at, updated_at) VALUES (1, 1, 'c1', $t0, $t0, $t0, $t0), (2, 1, 'c2', $t0, $t0, $t0, $t0)");
+        $this->subscription([1, 1, 1, 'USD', 'month', 'active', $t0, null, 0, 40.0]);
+        $this->subscription([2, 1, 2, 'USD', 'month', 'trialing', $t0, null]);
+        $h = (new PaybackHistory($this->conn()))->read(1, 'USD', 'UTC', self::$now);
+        self::assertSame([1], $h->subCustomer, 'a trial with no payment is not a subscriber');
+        self::assertSame([$t0, 40.0, false], [$h->subStart[0], $h->subFirst[0], $h->subTrial[0]]);
+    }
+
+    public function testTheStoreKeepsAFittedModelThroughAFailure(): void
+    {
+        $store = new PaybackLearningStore($this->conn());
+        self::assertNull($store->read(1, 'USD'));
+        $store->saveFailed(1, 'USD', 'No luck.', 1000);
+        $failed = $store->read(1, 'USD');
+        self::assertSame(['failed', 'No luck.', null, 1000], [$failed['status'], $failed['message'], $failed['model'],
+            $failed['fitted_at']]);
+
+        $model = ['version' => PaybackLearner::MODEL_VERSION, 'now' => 1900, 'weights' => [0.5, 1.0], 'z' => 0.0];
+        $store->saveFitted(1, 'USD', $model, 2000, 1.234);
+        $fitted = $store->read(1, 'USD');
+        self::assertSame(['fitted', null, 'USD', PaybackLearner::MODEL_VERSION, 2000, 1900, 1.23, $model],
+            [$fitted['status'], $fitted['message'], $fitted['currency'], $fitted['model_version'], $fitted['fitted_at'],
+                $fitted['data_through'], $fitted['fit_seconds'], $fitted['model']]);
+
+        $store->saveFailed(1, 'USD', 'Later failure.', 3000);
+        self::assertSame($fitted, $store->read(1, 'USD'), 'a failed refresh never takes away a model that worked');
+
+        // Another currency and another account are other rows; currency is compared exactly.
+        self::assertNull($store->read(1, 'EUR'));
+        self::assertNull($store->read(1, 'usd'));
+        self::assertNull($store->read(2, 'USD'));
+
+        $this->exec("UPDATE 202_payback_learning SET model = '{not json' WHERE user_id = 1");
+        $this->expectException(\UnexpectedValueException::class);
+        $store->read(1, 'USD');
+    }
+
+    public function testTheMaintenanceRefitsAccountsWithRevenueOldestFirst(): void
+    {
+        $this->events([[1, 1, null, 'payment', 10, 100], [2, 1, null, 'payment', 10, 100], [3, 1, null, 'payment', 10, 100],
+            [4, 1, null, 'payment', 10, 100]]);
+        foreach ([1, 2, 3, 4, 5] as $u) {
+            $this->exec("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email,
+                user_time_register, install_hash, user_hash) VALUES ($u, 'u$u', '', '', '', 0, '', '')");
+        }
+        $store = new PaybackLearningStore($this->conn());
+        $model = ['now' => 1];
+        $store->saveFitted(2, 'USD', $model, 5000, 1.0);
+        $store->saveFitted(3, 'USD', $model, 9500, 1.0);
+        $store->saveFitted(4, 'USD', $model, 9600, 1.0);
+        $this->exec('UPDATE 202_payback_learning SET model_version = model_version - 1 WHERE user_id = 4');
+        // 5 has no revenue; 3 is fitted after the cut; 4's is of an older version.
+        self::assertSame([1, 4, 2], $store->due(9000, 10));
+        self::assertSame([1], $store->due(9000, 1));
+    }
+
+    public function testARefreshFitsTheAccountInItsCurrencyAndAFailureIsRecorded(): void
+    {
+        $this->seedBook();
+        $this->exec("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
+            install_hash, user_hash, user_timezone) VALUES (1, 'u1', '', '', '', 0, '', '', 'America/New_York')");
+        $this->exec("INSERT INTO 202_users_pref (user_id, user_account_currency) VALUES (1, 'usd')");
+        $refresh = new PaybackLearningRefresh($this->conn());
+        self::assertSame(['USD', 'America/New_York'], $refresh->account(1));
+
+        $fit = $refresh->refresh(1, self::$now);
+        self::assertSame(['fitted', 'USD', self::$now], [$fit['status'], $fit['currency'], $fit['fitted_at']]);
+        $stored = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
+        self::assertSame('fitted', $stored['status']);
+        self::assertSame([4, 3, 1, 1, 1], [$stored['model']['counts']['subscriptions'],
+            $stored['model']['counts']['monthly'], $stored['model']['counts']['annual'],
+            $stored['model']['counts']['buyers'], $stored['model']['counts']['other_intervals']]);
+        self::assertSame([], (new PaybackLearningStore($this->conn()))->due(self::$now - 60, 10));
+
+        $broken = new PaybackLearningRefresh($this->conn(), new PriorChain(new DefaultPrior(), new class () implements PriorSource {
+            public function name(): string
+            {
+                return 'broken';
+            }
+
+            public function churnCurve(): ?array
+            {
+                throw new \RuntimeException('broken prior');
+            }
+
+            public function repeatPurchases(): ?array
+            {
+                throw new \RuntimeException('broken prior');
+            }
+
+            public function spend(): ?array
+            {
+                throw new \RuntimeException('broken prior');
+            }
+        }));
+        try {
+            $broken->refresh(1, self::$now + 100);
+            self::fail('A failed fit is thrown');
+        } catch (\RuntimeException $e) {
+            self::assertSame('broken prior', $e->getMessage());
+        }
+        self::assertSame($stored, (new PaybackLearningStore($this->conn()))->read(1, 'USD'));
+
+        $this->exec('DELETE FROM 202_payback_learning');
+        try {
+            $broken->refresh(1, self::$now + 200);
+        } catch (\RuntimeException) {
+        }
+        $failed = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
+        self::assertSame(['failed', null], [$failed['status'], $failed['model']]);
+        self::assertStringNotContainsString('broken prior', (string) $failed['message'], 'the error stays in the log');
+        // The hourly maintenance logs the failure and goes on.
+        $this->exec('DELETE FROM 202_payback_learning');
+        $log = ini_set('error_log', '/dev/null');
+        try {
+            self::assertSame(['fitted' => 0, 'failed' => 1], $broken->due(self::$now + 300, time() + 30));
+        } finally {
+            ini_set('error_log', (string) $log);
+        }
+    }
+}

@@ -176,6 +176,7 @@ final class TableRegistry
     public const string OFFER_RECOMMENDATIONS = '202_offer_recommendations';
     public const string ENGAGEMENT_EVENTS = '202_engagement_events';
     public const string COMPANIES = '202_companies';
+    public const string PAYBACK_LEARNING = '202_payback_learning';
 
     // Rotator tables
     public const string ROTATORS = '202_rotators';

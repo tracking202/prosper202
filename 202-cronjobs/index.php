@@ -286,6 +286,10 @@ function RunHourlyCronJob()
         // under its own budget.
         RunLtvMaintenance([\Prosper202\Ltv\LtvMaintenance::SWEEP], \Prosper202\Ltv\LtvMaintenance::HOURLY_SECONDS);
 
+        // The payback models fitted from each account's own customers,
+        // refitted once a day each, under their own budget.
+        RunPaybackLearning();
+
         cronQuery($db, $insert_sql, 'the hourly tier\'s record of this hour\'s run');
 
         // Each landing page's code check, kept current: a few of the pages
@@ -427,6 +431,28 @@ function RunLtvMaintenance(array $jobs, int $seconds): void
         }
     } catch (\Throwable $e) {
         error_log('LTV maintenance failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The payback models (Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh):
+ * each account with LTV revenue whose model is a day old is refitted from
+ * its own data, until the budget runs out; the rest wait for the next hour.
+ * A failed account is logged by the refresh and the next one goes on.
+ */
+function RunPaybackLearning(): void
+{
+    try {
+        $refresh = new \Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh(
+            new \Prosper202\Database\Connection(getDatabaseConnection())
+        );
+        $tally = $refresh->due(time(), time() + \Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh::HOURLY_SECONDS);
+        if ($tally['fitted'] + $tally['failed'] > 0) {
+            echo 'Payback models: ' . (int) $tally['fitted'] . ' fitted, ' . (int) $tally['failed'] . ' failed<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Payback learning failed: ' . $e->getMessage());
     }
 }
 
