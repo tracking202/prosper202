@@ -342,8 +342,9 @@ and how far a good or bad day carries into the next, are measured over the
 account's ads and widen each range to match.
 
 An ad is judged on its own wear: its rate's trend once two things every ad
-shares are taken out. The first is each day's swing all the ads made
-together (a holiday, an auction, a slow weekend). The second is the slope
+shares are taken out. The first is the days: the account's weekday cycle,
+read over every ad's days in the window when two or more ads ran, and each
+day's swing all the ads made beyond it (a holiday, an auction, a slow day). The second is the slope
 the account's ads share, read so that a few ads wearing at once in a steady
 account are not taken for the whole account sliding. The trend is averaged
 over the shapes wear takes (a steady fall, a fall that starts partway, a
@@ -353,7 +354,9 @@ follows.
 
 An ad is `wearing` when it is 93% sure to be falling at least 7% a week on
 its own on today's read and on yesterday's (the same model on the days up to
-the day before), so one uneven day does not flag it; `worn` when it is also
+the day before the ad's newest one, so an ad with no traffic on the last day
+is not confirmed by the same days read twice), so one uneven day does not
+flag it; `worn` when it is also
 95% sure to be falling and is 30% below its launch rate or over the target.
 An ad falling on its own on today's read only stays `holding` and says so in
 `why` until a second day confirms it. One whose whole rate is falling (90%

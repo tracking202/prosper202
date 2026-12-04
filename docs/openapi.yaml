@@ -5659,13 +5659,15 @@ paths:
         a new ad should be live to replace it (`lead` days before).
 
 
-        Each ad is judged on its own wear: its trend once each day's swing
-        every ad shared and the slope the account's ads share are taken out,
+        Each ad is judged on its own wear: its trend once the account's
+        weekday cycle, each day's swing every ad shared beyond it and the
+        slope the account's ads share are taken out,
         averaged over the shapes wear takes (steady, starting partway,
         slowing). `change_per_week`, its range and `chance_falling` are that
         own trend; the crossing follows the whole rate. An ad is `wearing`
         when it is 93% sure to be falling at least 7% a week on its own on
-        today's read and on yesterday's, and `worn` when it is also 95% sure
+        today's read and on yesterday's (the days up to the day before its
+        newest one), and `worn` when it is also 95% sure
         and 30% below its launch rate or over the target. Falling on its own
         on today's read only, it stays `holding` and says so in `why` until a
         second day confirms it. An ad whose whole rate falls (90% sure, 5% a

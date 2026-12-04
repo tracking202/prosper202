@@ -195,7 +195,7 @@
       const f = ad.fit, n = ad.win.length;
       let ss = 0, cc = 0, prev = null;
       for (const r of ad.win) {
-        const mu = r.impr * Math.exp(r.hour + f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
+        const mu = r.impr * Math.exp(r.off + f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
         ss += e * e; if (prev !== null) cc += e * prev; prev = e;
       }
       cov += cc + 2 / n * ss; excess += Math.max(0, ss - n);
@@ -231,6 +231,50 @@
     }
   }
 
+  // The account's weekday cycle, as an offset on every ad's log click rate by weekday (day number mod 7): each day's departure
+  // of the fitted ads from their trends (weighted by how little noise of its own each carries), averaged over the days of each
+  // weekday, and drawn toward none by how much the weekdays differ beyond what those days' spread explains. Empty with fewer
+  // than two ads read (one ad's own weekdays cannot be told from its noise) or fewer than two of each weekday.
+  function weekdays(ads) {
+    const num = new Map(), den = new Map();
+    let read = 0;
+    for (const ad of ads) {
+      if (!ad.fit) continue;
+      const f = ad.fit, r = new Map();
+      for (const row of ad.win) { const mu = row.impr * Math.exp(row.off + f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
+      const n = r.size;
+      if (n < 7) continue;
+      const m = [...r.values()].reduce((s, x) => s + x, 0) / n;
+      let v = 0; for (const x of r.values()) v += (x - m) ** 2;
+      const w = 1 / Math.max(v / (n - 1), 1e-4);
+      read++;
+      for (const [d, x] of r) { num.set(d, (num.get(d) || 0) + w * (x - m)); den.set(d, (den.get(d) || 0) + w); }
+    }
+    if (read < 2) return new Map();
+    const by = new Map();
+    for (const [d, x] of num) { const k = d % 7; if (!by.has(k)) by.set(k, []); by.get(k).push(x / den.get(d)); }
+    if (by.size < 7) return new Map();
+    const mean = new Map();
+    let ss = 0, df = 0;
+    for (const [k, xs] of by) {
+      if (xs.length < 2) return new Map();
+      const m = xs.reduce((s, x) => s + x, 0) / xs.length;
+      mean.set(k, m);
+      for (const x of xs) ss += (x - m) ** 2;
+      df += xs.length - 1;
+    }
+    const s2 = ss / df, grand = [...mean.values()].reduce((s, x) => s + x, 0) / 7;
+    let between = 0, noise = 0;
+    for (const [k, m] of mean) { between += (m - grand) ** 2; noise += s2 / by.get(k).length; }
+    const tau2 = Math.max(0, between / 6 - noise / 7);
+    if (tau2 <= 0) return new Map();
+    const out = new Map();
+    for (const [k, m] of mean) out.set(k, tau2 / (tau2 + s2 / by.get(k).length) * (m - grand));
+    const c = [...out.values()].reduce((s, x) => s + x, 0) / 7;
+    for (const [k, x] of out) out.set(k, x - c);
+    return out;
+  }
+
   // The swing all ads shared on each day (a weekend, a holiday, a slow day on the platform), as an offset on each ad's log
   // click rate: the other fitted ads' departures from their trends that day, each weighted by how little noise of its own it
   // carries, shrunk by how much of their swings the ads share (the average covariance of two ads' departures over the days
@@ -241,7 +285,7 @@
     ads.forEach((ad, i) => {
       if (!ad.fit) return;
       const f = ad.fit, r = new Map();
-      for (const row of ad.win) { const mu = row.impr * Math.exp(row.hour + f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
+      for (const row of ad.win) { const mu = row.impr * Math.exp(row.off + f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
       res.set(i, r);
     });
     if (res.size < 2) return new Map();
@@ -368,7 +412,7 @@
       w += wi;
       if (m.fam === 'flat') continue;
       const v = m.v * phiW, pm = m.cf * m.b * tau2 / (tau2 + v), pv = m.cf * m.cf * v * tau2 / (tau2 + v) + slopeVar;
-      mean += wi * pm; m2 += wi * (pv + pm * pm); pd += wi * normCdf((0 - pm) / Math.sqrt(pv));
+      mean += wi * pm; m2 += wi * (pv + pm * pm); pd += wi * tCdf((0 - pm) / Math.sqrt(pv), Math.max(1, n - 3));
     }
     mean /= w;
     return { b: mean, se: Math.sqrt(Math.max(0, m2 / w - mean * mean)), pDown: pd / w };
@@ -498,7 +542,18 @@
       // then both again with the days every ad shared taken out
       let drift_ = drift(read(0, new Map()));
       let ads = read(drift_, new Map());
-      const offs = sharedDays(ads);
+      // the account's weekday cycle first, read over the whole window; then what each day shared beyond it
+      const week = weekdays(ads), offs = new Map();
+      if (week.size) {
+        D.ads.forEach((ad, k) => offs.set(k, new Map(ad.days.map(r => [r.d, week.get(r.d % 7)]))));
+        drift_ = drift(read(0, offs));
+        ads = read(drift_, offs);
+      }
+      for (const [k, o] of sharedDays(ads)) {
+        if (!offs.has(k)) offs.set(k, new Map());
+        const m = offs.get(k);
+        for (const [d, v] of o) m.set(d, (m.get(d) || 0) + v);
+      }
       drift_ = drift(read(0, offs));
       ads = read(drift_, offs);
       const mature = ads.filter(a => a.fit);
@@ -515,11 +570,21 @@
     // the data as it stood on a day: every ad's days up to it
     const through = (D, day) => ({ ...D, ads: D.ads.map(a => ({ ...a, days: a.days.filter(r => r.d <= day) })), last: day });
     const now = judge(D, salesSettled);
-    // yesterday's read: the same model on the days up to the day before. An ad is wearing out only when both reads find it
-    // falling on its own, so one uneven day doesn't flag it.
-    const before = judge(through(D, D.last - 1), salesSettled == null ? null : salesSettled - 1);
-    const fellBefore = new Map();
-    for (const a of before.ads) if (a.own) fellBefore.set(a.name, fallsOnItsOwn(a.own));
+    // yesterday's read: the same model on the days up to the day before the ad's newest one. An ad is wearing out only when
+    // both reads find it falling on its own, so one uneven day doesn't flag it; an ad with no impressions on the newest day is
+    // confirmed by the read before its own last day, not by the same days read twice.
+    const lastOf = new Map();
+    for (const ad of D.ads) for (const r of ad.days) if (r.impr > 0) lastOf.set(ad.name, Math.max(lastOf.has(ad.name) ? lastOf.get(ad.name) : r.d, r.d));
+    const reads = new Map(), fellBefore = new Map();
+    for (const a of now.mature) {
+      const back = 1 + D.last - (lastOf.has(a.name) ? lastOf.get(a.name) : D.last), day = D.last - back;
+      if (!reads.has(day)) {
+        const fell = new Map();
+        for (const b of judge(through(D, day), salesSettled == null ? null : salesSettled - back).ads) if (b.own) fell.set(b.name, fallsOnItsOwn(b.own));
+        reads.set(day, fell);
+      }
+      fellBefore.set(a.name, reads.get(day).get(a.name) || false);
+    }
     const ads = now.ads, mature = now.mature, accountDrift = now.drift;
     const accountWeek = Math.exp(7 * now.account.b) - 1;
     // wearing when today's read and yesterday's both find it falling on its own, worn when it is also surely (95%) falling and

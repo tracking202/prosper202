@@ -97,6 +97,28 @@ final class FatigueCases
                 'data' => $lateWear = self::data(self::lateSales($wearing, 1), true, true),
                 'options' => ['salesSettled' => $lateWear['last'] - 1],
             ],
+            // A weekday cycle every ad shares, and an ad that stopped the day before the data ends.
+            ['data' => self::data(self::weekly($wearing, 0.35), true, true), 'options' => []],
+            ['data' => self::data(self::weekly($mixed, 0.2), true, true), 'options' => ['target' => 40.0]],
+            [
+                'data' => self::data([
+                    self::ad(
+                        new FatigueRandom(20261211),
+                        'Stopped yesterday',
+                        28,
+                        0,
+                        30000,
+                        0.02,
+                        -0.03,
+                        0.003,
+                        0.3,
+                        0.1,
+                        1
+                    ),
+                    ...$wearing,
+                ], true, true),
+                'options' => [],
+            ],
             // Hours read: one steady ad moved to hours that click 30% less, the others' hours wandering.
             [
                 'data' => self::data(self::hours(new FatigueRandom(20261208), $wearing, 1, 20, 0.7), true, true),
@@ -116,6 +138,24 @@ final class FatigueCases
                 'options' => [],
             ],
         ];
+    }
+
+    /**
+     * The same ads with every day's events scaled by a weekday cycle of size $size (log), the same for every ad.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function weekly(array $ads, float $size): array
+    {
+        $cycle = [0.9, 0.4, 0.1, -0.2, -0.5, -1.1, 0.4];
+        foreach ($ads as $k => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                $ads[$k]['days'][$j]['clicks'] = (int) round($r['clicks'] * exp($size * $cycle[$r['d'] % 7]));
+            }
+        }
+
+        return $ads;
     }
 
     /**

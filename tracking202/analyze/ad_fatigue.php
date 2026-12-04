@@ -353,7 +353,8 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
     <p class="form-text mt-3">Each ad's <?php echo $e(strtolower($rateLabel)); ?> is fitted over its last
         <?php echo FatigueModel::WINDOW; ?> days, each day counting half as much as the day a week after it,
         allowing for the day-to-day swings real traffic has, so a noisy ad is judged less surely than a steady
-        one. A week is the ad's own change, once the swings and the fall every ad shared are taken out, and Sure
+        one. A week is the ad's own change, once the weekday cycle, the swings and the fall every ad shared
+        are taken out, and Sure
         the odds that it is really falling on its own. An ad is wearing when that holds two days running, so
         one uneven day does not flag it. Falling with the rest means its rate falls only as the other ads' do:
         the season or the audience is the likelier cause. An ad needs 5 days, 2,000

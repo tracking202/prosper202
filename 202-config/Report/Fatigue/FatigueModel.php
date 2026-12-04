@@ -139,24 +139,44 @@ final class FatigueModel
 
         $events = $opts['events'] ?? 'clicks';
         $now = self::judge($data, $hasSpend, $hasConv, $pooledCvr, $target, $events, $settled, $salesSettled);
-        // Yesterday's read: the same model on the days up to the day before.
-        // An ad is wearing out only when both reads find it falling on its
-        // own, so one uneven day does not flag it.
-        $before = self::judge(
-            self::through($data, $data['last'] - 1),
-            $hasSpend,
-            $hasConv,
-            $pooledCvr,
-            $target,
-            $events,
-            $settled === null ? null : $settled - 1,
-            $salesSettled === null ? null : $salesSettled - 1
-        );
-        $fellBefore = [];
-        foreach ($before['ads'] as $a) {
-            if (isset($a['own'])) {
-                $fellBefore[$a['name']] = self::fallsOnItsOwn($a['own']);
+        // Yesterday's read: the same model on the days up to the day before
+        // the ad's newest one. An ad is wearing out only when both reads
+        // find it falling on its own, so one uneven day does not flag it;
+        // an ad with no traffic on the newest day is confirmed by the read
+        // before its own last day, not by the same days read twice.
+        $lastOf = [];
+        foreach ($data['ads'] as $ad) {
+            foreach ($ad['days'] as $r) {
+                if ($r['impr'] > 0) {
+                    $lastOf[$ad['name']] = max($lastOf[$ad['name']] ?? $r['d'], $r['d']);
+                }
             }
+        }
+        $reads = [];
+        $fellBefore = [];
+        foreach ($now['mature'] as $i) {
+            $name = $now['ads'][$i]['name'];
+            $back = 1 + $data['last'] - ($lastOf[$name] ?? $data['last']);
+            $day = $data['last'] - $back;
+            if (!isset($reads[$day])) {
+                $reads[$day] = [];
+                $then = self::judge(
+                    self::through($data, $day),
+                    $hasSpend,
+                    $hasConv,
+                    $pooledCvr,
+                    $target,
+                    $events,
+                    $settled === null ? null : $settled - $back,
+                    $salesSettled === null ? null : $salesSettled - $back
+                );
+                foreach ($then['ads'] as $a) {
+                    if (isset($a['own'])) {
+                        $reads[$day][$a['name']] = self::fallsOnItsOwn($a['own']);
+                    }
+                }
+            }
+            $fellBefore[$name] = $reads[$day][$name] ?? false;
         }
         $ads = $now['ads'];
         $mature = $now['mature'];
@@ -309,7 +329,22 @@ final class FatigueModel
         // by it; then both again with the days every ad shared taken out.
         $drift = self::drift($read(0.0, []));
         $ads = $read($drift, []);
-        $offs = self::sharedDays($ads);
+        $week = self::weekdays($ads);
+        $offs = [];
+        if ($week !== []) {
+            foreach ($data['ads'] as $k => $ad) {
+                foreach ($ad['days'] as $r) {
+                    $offs[$k][$r['d']] = $week[$r['d'] % 7];
+                }
+            }
+            $drift = self::drift($read(0.0, $offs));
+            $ads = $read($drift, $offs);
+        }
+        foreach (self::sharedDays($ads) as $k => $o) {
+            foreach ($o as $d => $v) {
+                $offs[$k][$d] = ($offs[$k][$d] ?? 0.0) + $v;
+            }
+        }
         $drift = self::drift($read(0.0, $offs));
         $ads = $read($drift, $offs);
         $mature = array_keys(array_filter($ads, static fn (array $a): bool => isset($a['fit'])));
@@ -774,7 +809,7 @@ final class FatigueModel
             $ss = $cc = 0.0;
             $prev = null;
             foreach ($ad['win'] as $row) {
-                $mu = $row['impr'] * exp($row['hour'] + $f['a'] + $f['b'] * ($row['t'] - $f['tc']));
+                $mu = $row['impr'] * exp($row['off'] + $f['a'] + $f['b'] * ($row['t'] - $f['tc']));
                 $e = ($row['clicks'] - $mu) / sqrt(max($mu, 1e-9));
                 $ss += $e * $e;
                 if ($prev !== null) {
@@ -854,6 +889,95 @@ final class FatigueModel
     }
 
     /**
+     * The account's weekday cycle, as an offset on every ad's log rate by
+     * weekday (day number mod 7): each day's departure of the fitted ads from
+     * their trends (weighted by how little noise of its own each carries),
+     * averaged over the days of each weekday, and drawn toward none by how
+     * much the weekdays differ beyond what those days' spread explains.
+     * Empty with fewer than two ads read (one ad's own weekdays cannot be
+     * told from its noise) or fewer than two of each weekday.
+     *
+     * @param list<array<string, mixed>> $ads readAd()'s answers
+     * @return array<int, float>
+     */
+    private static function weekdays(array $ads): array
+    {
+        $num = $den = [];
+        $read = 0;
+        foreach ($ads as $ad) {
+            if (!isset($ad['fit'])) {
+                continue;
+            }
+            $f = $ad['fit'];
+            $r = [];
+            foreach ($ad['win'] as $row) {
+                $mu = $row['impr'] * exp($row['off'] + $f['a'] + $f['b'] * ($row['t'] - $f['tc']));
+                $r[$row['d']] = log(($row['clicks'] + 0.5) / ($mu + 0.5));
+            }
+            $n = count($r);
+            if ($n < 7) {
+                continue;
+            }
+            $m = array_sum($r) / $n;
+            $v = 0.0;
+            foreach ($r as $x) {
+                $v += ($x - $m) ** 2;
+            }
+            $w = 1 / max($v / ($n - 1), 1e-4);
+            $read++;
+            foreach ($r as $d => $x) {
+                $num[$d] = ($num[$d] ?? 0.0) + $w * ($x - $m);
+                $den[$d] = ($den[$d] ?? 0.0) + $w;
+            }
+        }
+        if ($read < 2) {
+            return [];
+        }
+        $by = [];
+        foreach ($num as $d => $x) {
+            $by[$d % 7][] = $x / $den[$d];
+        }
+        if (count($by) < 7) {
+            return [];
+        }
+        $mean = [];
+        $ss = 0.0;
+        $df = 0;
+        foreach ($by as $k => $xs) {
+            if (count($xs) < 2) {
+                return [];
+            }
+            $mean[$k] = array_sum($xs) / count($xs);
+            foreach ($xs as $x) {
+                $ss += ($x - $mean[$k]) ** 2;
+            }
+            $df += count($xs) - 1;
+        }
+        $s2 = $ss / $df;
+        $grand = array_sum($mean) / 7;
+        $between = 0.0;
+        $noise = 0.0;
+        foreach ($mean as $k => $m) {
+            $between += ($m - $grand) ** 2;
+            $noise += $s2 / count($by[$k]);
+        }
+        $tau2 = max(0.0, $between / 6 - $noise / 7);
+        if ($tau2 <= 0) {
+            return [];
+        }
+        $out = [];
+        foreach ($mean as $k => $m) {
+            $out[$k] = $tau2 / ($tau2 + $s2 / count($by[$k])) * ($m - $grand);
+        }
+        $c = array_sum($out) / 7;
+        foreach ($out as $k => $x) {
+            $out[$k] = $x - $c;
+        }
+
+        return $out;
+    }
+
+    /**
      * The swing all ads shared on each day (a weekend, a holiday, a slow day
      * on the platform), as an offset on each ad's log rate: the other fitted
      * ads' departures from their trends that day, each weighted by how little
@@ -876,7 +1000,7 @@ final class FatigueModel
             }
             $f = $ad['fit'];
             foreach ($ad['win'] as $row) {
-                $mu = $row['impr'] * exp($row['hour'] + $f['a'] + $f['b'] * ($row['t'] - $f['tc']));
+                $mu = $row['impr'] * exp($row['off'] + $f['a'] + $f['b'] * ($row['t'] - $f['tc']));
                 $res[$i][$row['d']] = log(($row['clicks'] + 0.5) / ($mu + 0.5));
             }
         }
@@ -1139,7 +1263,7 @@ final class FatigueModel
             $pv = $m['cf'] * $m['cf'] * $v * $tau2 / ($tau2 + $v) + $slopeVar;
             $mean += $wi * $pm;
             $m2 += $wi * ($pv + $pm * $pm);
-            $pd += $wi * self::normCdf((0 - $pm) / sqrt($pv));
+            $pd += $wi * self::tCdf((0 - $pm) / sqrt($pv), max(1, $n - 3));
         }
         $mean /= $w;
 
