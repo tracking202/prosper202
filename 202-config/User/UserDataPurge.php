@@ -205,9 +205,11 @@ final class UserDataPurge
         'DELETE FROM 202_review_plan_checks WHERE user_id = ?',
         'DELETE FROM 202_review_plans WHERE user_id = ?',
         // Shared benchmarks: the switches, group and contributor id, and
-        // the record of what was sent.
+        // the record of what was sent. The deletes stay: deleteUser() queues
+        // one for the service first (DeletedUserBenchmarks), retried and its
+        // receipt kept after the account is gone.
         'DELETE FROM 202_benchmark_reads WHERE user_id = ?',
-        'DELETE FROM 202_benchmark_sends WHERE user_id = ?',
+        "DELETE FROM 202_benchmark_sends WHERE user_id = ? AND kind = 'contribute'",
         'DELETE FROM 202_benchmark_tools WHERE user_id = ?',
         'DELETE FROM 202_benchmark_settings WHERE user_id = ?',
         // Each change of the account's currency.
@@ -287,6 +289,11 @@ final class UserDataPurge
         foreach (AppDataPurge::LINK_ACTIONS as $table => $action) {
             $cascade[] = ['resource' => $table, 'action' => $action, 'where' => 'names a registration of user ' . $userId];
         }
+        $cascade[] = [
+            'resource' => '202_benchmark_sends',
+            'action' => 'a delete of everything shared with the benchmarks service queued first (DeletedUserBenchmarks); the deletes and their receipts kept',
+            'where' => 'the contributor id of user ' . $userId,
+        ];
         $cascade[] = ['resource' => '202_users', 'action' => 'soft delete (user_deleted = 1)', 'where' => 'user_id = ' . $userId];
 
         return $cascade;
@@ -330,6 +337,8 @@ final class UserDataPurge
                 $this->run(self::LOCK_USER, $userId);
                 // Read inside the transaction, before the rows that hold them go.
                 $exportFileNames = $this->exportFileNames($userId);
+                // What the account shared goes from the benchmarks service too.
+                \Prosper202\Benchmarks\DeletedUserBenchmarks::queueDelete($conn, $userId, time());
                 foreach (self::statements() as $sql) {
                     $this->run($sql, $userId);
                 }

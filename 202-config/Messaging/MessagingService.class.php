@@ -207,7 +207,7 @@ class MessagingService
      * none: the first active user sharing the install hash that has one.
      * '' when none does.
      */
-    private static function installApiKey(Connection $conn, string $installHash): string
+    public static function installApiKey(Connection $conn, string $installHash): string
     {
         $stmt = $conn->prepareRead(
             "SELECT p202_customer_api_key FROM 202_users

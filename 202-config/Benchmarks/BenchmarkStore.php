@@ -288,15 +288,36 @@ final class BenchmarkStore
         }
     }
 
-    /** Record a request to delete, queued until the service confirms it. */
-    public function queueDelete(int $userId, string $tool, string $payloadJson, int $now): int
+    /**
+     * Record a request to delete, queued until the service confirms it, with
+     * the contributor id it deletes and the install hash it is sent under:
+     * the row needs nothing of the account's to be retried.
+     */
+    public function queueDelete(int $userId, string $tool, string $contributorId, string $installHash, string $payloadJson, int $now): int
     {
+        if (!ContributorId::isId($contributorId)) {
+            throw new \InvalidArgumentException('A delete names a 32-hex contributor id.');
+        }
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_benchmark_sends (user_id, kind, tool, payload, status, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+            'INSERT INTO 202_benchmark_sends (user_id, contributor_id, install_hash, kind, tool, payload, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        $this->conn->bind($stmt, 'issssi', [$userId, self::KIND_DELETE, $tool, $payloadJson, self::QUEUED, $now]);
+        $this->conn->bind($stmt, 'issssssi', [$userId, $contributorId, $installHash, self::KIND_DELETE, $tool, $payloadJson, self::QUEUED, $now]);
 
         return $this->conn->executeInsert($stmt);
+    }
+
+    /** The install hash of the account's row, deleted or not; a missing row throws. */
+    public function installHashOf(int $userId): string
+    {
+        $stmt = $this->conn->prepareRead('SELECT install_hash FROM 202_users WHERE user_id = ?');
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $row = $this->conn->fetchOne($stmt);
+        if ($row === null) {
+            throw new \RuntimeException('Account ' . $userId . ' has no user row to take the install hash from.');
+        }
+
+        return (string) $row['install_hash'];
     }
 
     /**

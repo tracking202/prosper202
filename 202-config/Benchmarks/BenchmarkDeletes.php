@@ -54,14 +54,15 @@ final class BenchmarkDeletes
             return ['state' => 'nothing_sent', 'send_id' => null, 'deleted' => [], 'receipt_id' => null, 'error' => ''];
         }
         $payload = PayloadBuilder::deletion($contributorId, $tool === BenchmarkStore::EVERY_TOOL ? null : $tool);
-        $sendId = $this->conn->transaction(function () use ($store, $userId, $tool, $payload, $now): int {
+        $installHash = $store->installHashOf($userId);
+        $sendId = $this->conn->transaction(function () use ($store, $userId, $tool, $contributorId, $installHash, $payload, $now): int {
             $store->settingsForUpdate($userId);
             $store->switchOff($userId, $tool, $now);
 
-            return $store->queueDelete($userId, $tool, $payload, $now);
+            return $store->queueDelete($userId, $tool, $contributorId, $installHash, $payload, $now);
         });
 
-        return $this->attempt($store, $userId, $sendId, $tool, $payload, $now);
+        return $this->attempt($store, $userId, $sendId, $tool, $installHash, $payload, $now);
     }
 
     /**
@@ -77,7 +78,8 @@ final class BenchmarkDeletes
             if (time() > $deadline) {
                 break;
             }
-            $result = $this->attempt($store, (int) $row['user_id'], (int) $row['send_id'], (string) $row['tool'], (string) $row['payload'], $now);
+            $result = $this->attempt($store, (int) $row['user_id'], (int) $row['send_id'], (string) $row['tool'],
+                (string) ($row['install_hash'] ?? ''), (string) $row['payload'], $now);
             $tally[$result['state'] === 'deleted' ? 'deleted' : ($result['state'] === 'refused' ? 'refused' : 'pending')]++;
         }
 
@@ -85,11 +87,13 @@ final class BenchmarkDeletes
     }
 
     /** @return array{state: 'deleted'|'pending'|'refused', send_id: int, deleted: array<string, int>, receipt_id: ?string, error: string} */
-    private function attempt(BenchmarkStore $store, int $userId, int $sendId, string $tool, string $payload, int $now): array
+    private function attempt(BenchmarkStore $store, int $userId, int $sendId, string $tool, string $installHash, string $payload, int $now): array
     {
-        $identity = BenchmarkIdentity::forUser($this->db, $userId);
+        // An account deleted or switched off since the delete was queued is
+        // no longer an identity; the install it was sent under still is.
+        $identity = BenchmarkIdentity::forUser($this->db, $userId) ?? BenchmarkIdentity::forInstall($this->db, $installHash);
         $answer = $identity === null
-            ? ServiceAnswer::unreachable('the account is not active')
+            ? ServiceAnswer::unreachable('no active account of this install holds the licence key')
             : $this->post($identity, $payload);
         if ($answer->ok()) {
             $deleted = self::counts($answer->json['deleted'] ?? null);

@@ -76,7 +76,10 @@ final class BenchmarkTables
      * period closed, so never sent) or withdrawn (an acknowledged
      * contribution of a closed period, deleted on request: its payload is
      * gone and the row stays as the record that the period's release may
-     * have used it).
+     * have used it). A delete row carries the contributor id it deletes and
+     * the install hash it is sent under, so it is retried and its receipt
+     * kept after the account itself is deleted (DeletedUserBenchmarks): the
+     * account's purge removes its contributions and keeps its deletes.
      */
     public static function benchmarkSends(): SchemaDefinition
     {
@@ -85,6 +88,8 @@ final class BenchmarkTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::BENCHMARK_SENDS . "` (
                 `send_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
                 `user_id` mediumint(8) unsigned NOT NULL,
+                `contributor_id` char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `install_hash` varchar(255) DEFAULT NULL,
                 `kind` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `tool` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
                 `tool_version` smallint(5) unsigned DEFAULT NULL,
@@ -101,7 +106,8 @@ final class BenchmarkTables
                 `answered_at` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`send_id`),
                 UNIQUE KEY `contribution` (`user_id`, `kind`, `tool`, `tool_version`, `period`, `revision`),
-                KEY `status` (`status`, `kind`)
+                KEY `status` (`status`, `kind`),
+                KEY `contributor_id` (`contributor_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='Shared benchmarks: every contribution and delete sent, as sent'"
         );

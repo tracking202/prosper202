@@ -24,6 +24,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Database\SchemaReconciler;
 use Prosper202\Database\Tables\BenchmarkTables;
+use Prosper202\User\UserDataPurge;
 
 /**
  * Shared benchmarks on a real server against the local stand-in service
@@ -46,6 +47,8 @@ final class SharingIntegrationTest extends TestCase
 {
     private const int OWNER = 9801;
     private const int OTHER = 9802;
+    /** An admin of OWNER's install, active after OWNER is deleted. */
+    private const int ADMIN = 9803;
 
     private static ?\mysqli $db = null;
     private ?StandInService $service = null;
@@ -84,9 +87,9 @@ final class SharingIntegrationTest extends TestCase
             $this->markTestSkipped('No scratch database (P202_TEST_DB_HOST).');
         }
         foreach (['202_benchmark_reads', '202_benchmark_sends', '202_benchmark_tools', '202_benchmark_settings'] as $table) {
-            self::$db->query('DELETE FROM ' . $table . ' WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ')');
+            self::$db->query('DELETE FROM ' . $table . ' WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ', ' . self::ADMIN . ')');
         }
-        self::$db->query('DELETE FROM 202_users WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ')');
+        self::$db->query('DELETE FROM 202_users WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ', ' . self::ADMIN . ')');
         foreach ([self::OWNER, self::OTHER] as $id) {
             self::$db->query("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
                 install_hash, user_hash, user_active, user_deleted, p202_customer_api_key, user_timezone)
@@ -464,6 +467,57 @@ final class SharingIntegrationTest extends TestCase
         $this->assertSame(1, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE install = 'install-9802'")->fetchColumn());
         // Nothing is sent for the deleted tools afterwards.
         $this->assertSame(0, $this->sender($live)->run(time(), time() + 60)['sent']);
+    }
+
+    public function testDeletingAUserQueuesADeleteOfWhatItSharedThatOutlivesTheUser(): void
+    {
+        self::$db->query("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
+            install_hash, user_hash, user_active, user_deleted, p202_customer_api_key, user_timezone)
+            VALUES (" . self::ADMIN . ", 'bmadmin', 'x', 'bmadmin@example.com', '', 1700000000, 'install-" . self::OWNER . "', 'uh', 1, 0, 'key-admin', 'UTC')");
+        $this->optIn(self::OWNER, [FatigueWear::TOOL => true, PaybackLifetime::TOOL => true]);
+        $this->optIn(self::OTHER);
+        $live = $this->client();
+        $this->sender($live)->run(time(), time() + 60);
+        $contributor = (string) $this->store()->settings(self::OWNER)['contributor_id'];
+        $held = static fn (?StandInService $service, string $id): int => (int) $service?->sqlite()
+            ->query('SELECT COUNT(*) FROM rows WHERE contributor = ' . $service->sqlite()->quote($id))->fetchColumn();
+        $this->assertSame(2, $held($this->service, $contributor));
+
+        (new UserDataPurge(self::$db))->deleteUser(self::OWNER);
+        $this->assertSame([], $this->posted('delete'), 'The user\'s delete does not wait on the service.');
+        $rows = $this->conn();
+        $stmt = $rows->prepareRead('SELECT * FROM 202_benchmark_sends WHERE contributor_id = ? ORDER BY send_id');
+        $rows->bind($stmt, 's', [$contributor]);
+        $queued = $rows->fetchAll($stmt);
+        $this->assertCount(1, $queued, 'One delete queued, the contributions purged.');
+        $this->assertSame(['delete', '*', 'queued', 'install-' . self::OWNER],
+            [$queued[0]['kind'], $queued[0]['tool'], $queued[0]['status'], $queued[0]['install_hash']]);
+        $this->assertNull($this->store()->settings(self::OWNER)['contributor_id'], 'The account\'s settings are purged.');
+
+        $deletes = fn (callable $client): BenchmarkDeletes => new BenchmarkDeletes($this->conn(), self::$db, $this->registry(), $client);
+        $this->assertSame(['deleted' => 0, 'pending' => 1, 'refused' => 0], $deletes($this->client($this->deadUrl()))->retryQueued(time(), time() + 60));
+        $this->assertSame(2, $held($this->service, $contributor));
+
+        $this->assertSame(['deleted' => 1, 'pending' => 0, 'refused' => 0], $deletes($live)->retryQueued(time(), time() + 60));
+        $this->assertSame(0, $held($this->service, $contributor), 'The service holds nothing of the deleted user.');
+        $this->assertSame(1, $held($this->service, (string) $this->store()->settings(self::OTHER)['contributor_id']), 'Another account\'s rows stay.');
+        $sent = json_decode($this->posted('delete')[0]['body'], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(['api_key' => 'key-admin', 'install_hash' => 'install-' . self::OWNER],
+            array_intersect_key($sent['identity'], ['api_key' => 1, 'install_hash' => 1]), 'Sent with the install\'s identity.');
+        $this->assertSame($contributor, $sent['contributor_id']);
+        $stmt = $rows->prepareRead('SELECT * FROM 202_benchmark_sends WHERE contributor_id = ?');
+        $rows->bind($stmt, 's', [$contributor]);
+        $receipt = $rows->fetchAll($stmt);
+        $this->assertCount(1, $receipt);
+        $this->assertSame(BenchmarkStore::DELETED, $receipt[0]['status']);
+        $this->assertNotNull($receipt[0]['receipt_id'], 'The receipt is kept after the user is gone.');
+        $this->assertSame(['fatigue.wear' => 1, 'payback.lifetime' => 1], json_decode((string) $receipt[0]['answer'], true)['deleted']);
+    }
+
+    public function testDeletingAUserThatNeverSharedQueuesNothing(): void
+    {
+        (new UserDataPurge(self::$db))->deleteUser(self::OTHER);
+        $this->assertSame([], $this->store()->sends(self::OTHER));
     }
 
     public function testADeleteForAnAccountThatNeverSharedSendsNothing(): void

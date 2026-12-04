@@ -58,6 +58,15 @@ may have used it and the yearly privacy use counts it. When the service cannot b
 the delete is pending, shown as such, and tried again every hour by the cron.
 Switching a tool off stops sending and deletes nothing.
 
+Deleting a user (Account › User Management, `DELETE /api/v3/users/{id}`)
+queues a delete of every tool for that user's contributor id in the same
+transaction, before the user's benchmark rows are purged. The purge keeps
+delete rows: each carries the contributor id and the install hash it is sent
+under, so the hourly retry sends it with the install's identity (the licence
+key of an active account of the install) until the service confirms it, and
+the receipt stays in the sent log. A user that was switched off rather than
+deleted sends nothing more; a delete already queued for it is still sent.
+
 ## For developers
 
 - A tool plugs in with a `Prosper202\Benchmarks\Definition` registered in
