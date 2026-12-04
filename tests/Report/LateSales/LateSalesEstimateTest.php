@@ -442,6 +442,41 @@ final class LateSalesEstimateTest extends TestCase
         self::assertSame(1.0, LateSalesEstimate::windowArrived($curve, 50, [], $now));
     }
 
+    /**
+     * The curve's share of a day's eventual sales already in, weighted by
+     * spend: what a reader that judges a window on sales seen so far
+     * divides by. It is served even where the sales still to come are not.
+     */
+    public function testTheCurvesShareArrivedIsWeightedBySpend(): void
+    {
+        $slow = self::source(1, [24 => 30, 60 => 30]);
+        $fast = self::source(2, [0 => 60]);
+        $fast['days'][self::YESTERDAY]['cost'] = 300.0;
+        $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], ['1' => $slow, '2' => $fast], self::NOW, 30, 'days');
+
+        foreach ([0, 1] as $i) {
+            $a = $answer['sources'][0]['days'][$i];
+            $b = $answer['sources'][1]['days'][$i];
+            $day = $answer['days'][$i];
+            self::assertGreaterThan(0.0, $a['curve_share_arrived']);
+            self::assertLessThanOrEqual(1.0, $b['curve_share_arrived']);
+            $weighted = ($a['curve_share_arrived'] * $a['total_cost'] + $b['curve_share_arrived'] * $b['total_cost'])
+                / ($a['total_cost'] + $b['total_cost']);
+            self::assertEqualsWithDelta($weighted, $day['curve_share_arrived'], 1e-4);
+        }
+        self::assertLessThan($answer['days'][0]['curve_share_arrived'], $answer['days'][1]['curve_share_arrived'], 'today has less in than yesterday');
+
+        $unknown = LateSalesEstimate::build([self::TODAY], ['1' => self::today([[3600, 500], [600, 500]], 0)], self::NOW, 30, 'days');
+        self::assertFalse($unknown['totals']['estimate_known']);
+        self::assertNotNull($unknown['totals']['curve_share_arrived']);
+        self::assertLessThan(1.0, $unknown['totals']['curve_share_arrived']);
+
+        $free = self::source(1, [0 => 60]);
+        $free['days'][self::TODAY]['cost'] = 0.0;
+        $noCost = LateSalesEstimate::build([self::TODAY], ['1' => $free], self::NOW, 30, 'days');
+        self::assertNull($noCost['days'][0]['curve_share_arrived'], 'no spend to weigh');
+    }
+
     public function testRangesComeFromTheSummedMoments(): void
     {
         $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], [

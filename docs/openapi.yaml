@@ -24134,14 +24134,27 @@ components:
           type: string
           enum: [flagged, clear, due, failed, unavailable]
           description: >-
-            flagged: rows past an action point; clear: none; due: a check
-            done on a page, now due; failed: it could not run;
-            unavailable: this server lacks what it needs
-        flagged_rows: {type: integer}
+            flagged: rows to cut or scale, or a month off pace; clear:
+            none (rows to watch may still be listed); due: a check done on
+            a page, now due; failed: it could not run; unavailable: this
+            server lacks what it needs
+        flagged_rows:
+          type: integer
+          description: Rows to cut or scale; rows only to watch are not counted
         result:
           type: object
           nullable: true
-          description: What the check read (action points, rows to cut or scale, pacing figures)
+          description: >-
+            What the check read. A rows check: the action points, rows_read,
+            rows_judged, cut, scale and watch counts, share_arrived (the
+            spend-weighted share of the window's eventual sales in by now,
+            from the late-sales curve), false_call_rate (0.1, the
+            Benjamini-Hochberg level across the rows judged) and rows, each
+            with action (cut, scale or watch), conversions as seen,
+            conversions_expected once the rest are in, cpa and roas on
+            those, and chance_if_on_target (how often a row exactly on
+            target looks as far off; null for a return with no order value
+            to read). A pacing check: the pacing figures.
         result_unreadable: {type: boolean, description: Present in the recorded list}
 
     SkillSettings:
@@ -24236,6 +24249,13 @@ components:
           type: number
           nullable: true
           description: sales_seen over sales_expected (1 when none are expected)
+        curve_share_arrived:
+          type: number
+          nullable: true
+          description: >-
+            The delay curve's share of this spend's eventual sales that are
+            in by now, weighted by spend; served even when estimate_known is
+            false, and null with no spend
         income_expected:
           type: number
           nullable: true

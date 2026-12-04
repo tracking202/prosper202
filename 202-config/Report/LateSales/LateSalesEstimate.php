@@ -112,6 +112,7 @@ final class LateSalesEstimate
                     'clicks' => $day['clicks'], 'cost' => $day['cost'], 'income' => $day['income'], 'sales' => $day['sales'],
                     'to_come' => $p['to_come'], 'variance' => $p['variance'], 'income_to_come' => $p['to_come'] * $perSale,
                     'unknown' => !$projection['known'] && $day['clicks'] > 0 ? 1 : 0,
+                    'arrived_cost' => $day['arrived'] * (float) $day['cost'],
                 ];
                 $sourceDays[] = ['date' => $dates[$i]] + self::present($figures, [$p['low'], $p['high']]);
                 $dayTotals[$dates[$i]] = self::add($dayTotals[$dates[$i]], $figures);
@@ -320,7 +321,7 @@ final class LateSalesEstimate
     /** @return array<string, int|float> */
     private static function emptyFigures(): array
     {
-        return ['clicks' => 0, 'cost' => 0.0, 'income' => 0.0, 'sales' => 0, 'to_come' => 0.0, 'variance' => 0.0, 'income_to_come' => 0.0, 'unknown' => 0];
+        return ['clicks' => 0, 'cost' => 0.0, 'income' => 0.0, 'sales' => 0, 'to_come' => 0.0, 'variance' => 0.0, 'income_to_come' => 0.0, 'unknown' => 0, 'arrived_cost' => 0.0];
     }
 
     /**
@@ -356,6 +357,9 @@ final class LateSalesEstimate
             'total_income' => round((float) $f['income'], 2),
             'sales_seen' => (int) $f['sales'],
             'estimate_known' => $f['unknown'] === 0,
+            // The delay curve's share of this spend's sales in by now, known
+            // even where the sales still to come are not: spend-weighted.
+            'curve_share_arrived' => $cost > 0 ? round($f['arrived_cost'] / $cost, 4) : null,
         ];
         if ($f['unknown'] !== 0) {
             return $seen + [
