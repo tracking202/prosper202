@@ -1,0 +1,71 @@
+package cmd
+
+import (
+	"strings"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+)
+
+// flagAliases are second names for a flag: the UI calls a campaign's
+// category what the API calls its aff_network. An alias stands only where
+// the command has the flag and no flag of the alias's own name: --campaign-id
+// already means a SKAN or ad platform campaign on some commands, and there it
+// keeps that meaning. Help shows the flag's own name.
+var flagAliases = []struct{ alias, flag string }{
+	{"category-id", "aff-network-id"},
+	{"campaign-id", "aff-campaign-id"},
+}
+
+// aliasedFlagName is the flag an alias stands for on fs, or name unchanged.
+// It is called from the flag set's normalization, so it reads the set with
+// VisitAll: Lookup normalizes and would call back into it.
+func aliasedFlagName(fs *pflag.FlagSet, name string) string {
+	if fs == nil {
+		return name
+	}
+	for _, a := range flagAliases {
+		if name == a.alias && flagSetHas(fs, a.flag) && !flagSetHas(fs, a.alias) {
+			return a.flag
+		}
+	}
+	return name
+}
+
+func flagSetHas(fs *pflag.FlagSet, name string) bool {
+	found := false
+	fs.VisitAll(func(f *pflag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
+}
+
+// flagAliasConflict refuses a command line that gives a flag under both of
+// its names: the parser would keep the last one without a word (CLAUDE.md #4).
+func flagAliasConflict(root *cobra.Command, args []string) error {
+	target, _, err := root.Find(args)
+	if err != nil || target == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, tok := range args {
+		if tok == "--" {
+			break
+		}
+		if !strings.HasPrefix(tok, "--") {
+			continue
+		}
+		name := strings.ReplaceAll(strings.SplitN(tok[2:], "=", 2)[0], "_", "-")
+		seen[name] = true
+	}
+	fs := target.Flags()
+	for _, a := range flagAliases {
+		if seen[a.alias] && seen[a.flag] && aliasedFlagName(fs, a.alias) == a.flag {
+			return validationError("--%s and --%s name the same flag", a.alias, a.flag).
+				WithHint("Give the flag once, as --%s or --%s.", a.alias, a.flag)
+		}
+	}
+	return nil
+}

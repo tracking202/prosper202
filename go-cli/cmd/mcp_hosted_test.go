@@ -29,10 +29,10 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"landing_page_update":          {"landing_page_nickname": "M"},
 	"ppc_network_update":           {"ppc_network_name": "O"},
 	"ppc_account_update":           {"ppc_account_default": "1"},
-	"aff_network_update":           {"aff_network_name": "D"},
+	"category_update":              {"aff_network_name": "D"},
 	"ppc_network_create":           {"ppc_network_name": "N"},
 	"ppc_account_create":           {"ppc_account_name": "A", "ppc_network_id": "1"},
-	"aff_network_create":           {"aff_network_name": "C"},
+	"category_create":              {"aff_network_name": "C"},
 	"ad_campaign_pause":            {"id": "cmpn_1"},
 	"maxx_site_create":             {"name": "example.com"},
 	"maxx_site_rotate_ingest":      {"site_key": "p202_abcdefgh1234"},
@@ -408,7 +408,7 @@ func withHostedRun(t *testing.T, hosted bool) {
 }
 
 // mcpHostedOmitAll are the tools whose all reads every page.
-var mcpHostedOmitAll = []string{"campaign_list", "tracker_list", "landing_page_list", "ppc_network_list", "ppc_account_list", "aff_network_list", "text_ad_list", "rotator_list", "click_list", "conversion_list"}
+var mcpHostedOmitAll = []string{"campaign_list", "tracker_list", "landing_page_list", "ppc_network_list", "ppc_account_list", "category_list", "text_ad_list", "rotator_list", "click_list", "conversion_list"}
 
 // HostedOmit holds all exactly where all reads every page: each tool that
 // takes all, run natively with all: true against an install with more than

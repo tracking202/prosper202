@@ -538,7 +538,9 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	var cmdErr error
 	api.ForgetLastAnswer()
 	captured := captureStdout(func() {
-		cmdErr = rootCmd.Execute()
+		if cmdErr = flagAliasConflict(rootCmd, tokens); cmdErr == nil {
+			cmdErr = rootCmd.Execute()
+		}
 	})
 
 	// Restore session-level state the command's own flags may have modified.

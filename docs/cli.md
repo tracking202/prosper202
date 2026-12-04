@@ -91,7 +91,7 @@ the set is refused before any request, with every accepted value in the message.
 
 ## Global flags
 
-Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (`--aff_campaign_id`) is accepted too.
+Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (`--aff_campaign_id`) is accepted too. `--category-id` is accepted for `--aff-network-id` and `--campaign-id` for `--aff-campaign-id` where a command has the flag and no `--campaign-id` of its own (`app:link` keeps its own); giving both names of one option is refused.
 
 | Flag       | Description                              |
 |------------|------------------------------------------|

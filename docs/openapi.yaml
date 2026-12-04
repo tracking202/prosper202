@@ -213,7 +213,12 @@ tags:
   - name: Campaigns
     description: Campaign management
   - name: Categories
-    description: Campaign category management
+    description: >-
+      Campaign category management. Every `/aff-networks` path is also served
+      at `/categories`, and requests take `category_id` for `aff_network_id`
+      (in a body, a query or `filter[]`) and, on these paths, `category_name`
+      for `aff_network_name`. Answers keep the `aff_` names. Sending both names
+      of one field with different values is refused with 422.
   - name: PPC Networks
     description: PPC network management
   - name: PPC Accounts

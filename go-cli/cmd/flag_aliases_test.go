@@ -1,0 +1,75 @@
+package cmd
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+)
+
+func aliasTestCommand(t *testing.T, path ...string) *cobra.Command {
+	t.Helper()
+	c, _, err := rootCmd.Find(path)
+	if err != nil || c == nil || c.Name() != path[len(path)-1] {
+		t.Fatalf("no command %v: %v", path, err)
+	}
+	return c
+}
+
+func TestCategoryAndCampaignIdNameTheAffFlags(t *testing.T) {
+	c := aliasTestCommand(t, "report", "breakdown")
+	t.Cleanup(func() { resetAllFlags(rootCmd) })
+	for _, tc := range []struct{ given, flag string }{
+		{"--category-id=4", "aff-network-id"},
+		{"--category_id=4", "aff-network-id"},
+		{"--campaign-id=4", "aff-campaign-id"},
+		{"--campaign_id=4", "aff-campaign-id"},
+	} {
+		resetAllFlags(rootCmd)
+		if err := c.Flags().Parse([]string{tc.given}); err != nil {
+			t.Fatalf("%s: %v", tc.given, err)
+		}
+		f := c.Flags().Lookup(tc.flag)
+		if f == nil || !f.Changed || f.Value.String() != "4" {
+			t.Errorf("%s: --%s = %v, want 4 and changed", tc.given, tc.flag, f)
+		}
+	}
+}
+
+func TestAnAliasLeavesAFlagOfItsOwnNameAlone(t *testing.T) {
+	c := aliasTestCommand(t, "app", "report")
+	if c.Flags().Lookup("aff-campaign-id") == nil {
+		t.Fatal("app report has no --aff-campaign-id: pick a command that has both")
+	}
+	if f := c.Flags().Lookup("campaign-id"); f == nil || f.Name != "campaign-id" {
+		t.Fatalf("app report --campaign-id = %v, want its own SKAN flag", f)
+	}
+	if err := flagAliasConflict(rootCmd, []string{"app", "report", "--campaign-id", "1", "--aff-campaign-id", "2"}); err != nil {
+		t.Fatalf("two different flags were refused as one: %v", err)
+	}
+}
+
+func TestAnAliasIsNotAFlagWhereTheCommandLacksIt(t *testing.T) {
+	c := aliasTestCommand(t, "rotator", "list")
+	if f := c.Flags().Lookup("category-id"); f != nil {
+		t.Fatalf("rotator list answers --category-id with --%s", f.Name)
+	}
+}
+
+func TestBothNamesOfOneFlagAreRefused(t *testing.T) {
+	var stderr bytes.Buffer
+	code := run([]string{"report", "summary", "--category-id", "1", "--aff_network_id", "1"}, &stderr)
+	if code != ExitValidation {
+		t.Fatalf("exit %d, want %d: %s", code, ExitValidation, stderr.String())
+	}
+	for _, want := range []string{"--category-id and --aff-network-id name the same flag", "Hint: Give the flag once"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+		}
+	}
+	err := flagAliasConflict(rootCmd, []string{"report", "summary", "--campaign-id=1", "--aff-campaign-id=2"})
+	if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), "--campaign-id or --aff-campaign-id") {
+		t.Fatalf("campaign-id with aff-campaign-id: %v (hint %q)", err, hintFor(err))
+	}
+}
