@@ -126,3 +126,64 @@ func TestReportFatigueOnAServerWithoutItSaysSo(t *testing.T) {
 		t.Errorf("a 404 must say the server predates the report: %v / %q", err, hintFor(err))
 	}
 }
+
+func TestReportFatigueLearnsFirstWhenAskedAndNotesTheTrackRecord(t *testing.T) {
+	learned := strings.Replace(fatigueBody, `"today_left_out":true,`, `"today_left_out":true,
+ "learning":{"applies":true,"status":"learned","basis":"account","history":{"days_replayed":180},
+  "record":{"flags":40,"flags_right":36,"steady_units":52,"false_alarms":0,"wearing_units":30,"caught":21},
+  "bar":{"held":true,"false_alarm_upper":0.043},"prior":{"used":false},
+  "warnings":{"graded":24,"calibrated":true,"held_out":12,"held_out_covered":10}},`, 1)
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"learning":{"status":"learned"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(learned))
+	}))
+	t.Cleanup(srv.Close)
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+
+	_, stderr, err := executeCommand("report", "fatigue", "--learn")
+	if err != nil {
+		t.Fatalf("report fatigue --learn: %v", err)
+	}
+	if strings.Join(calls, ", ") != "POST /api/v3/reports/fatigue/learn, GET /api/v3/reports/fatigue" {
+		t.Errorf("--learn learns, then reads: %v", calls)
+	}
+	for _, want := range []string{"Replayed on 180 past days: 36 of 40 flags were right, 0 of 52 steady ads were flagged, 21 of 30 wearing ads",
+		"at most 4% (90% sure)", "from 24 past forecasts (10 of the newest 12 came true inside)"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("the note should say %q, got %q", want, stderr)
+		}
+	}
+
+	calls = nil
+	if _, _, err := executeCommand("report", "fatigue"); err != nil || len(calls) != 1 {
+		t.Errorf("without --learn the report is only read: %v %v", calls, err)
+	}
+}
+
+func TestFatigueLearningNoteSaysWhatIsNotLearned(t *testing.T) {
+	if got := fatigueLearningNote(&fatigueLearning{Status: "not_learned"}); !strings.Contains(got, "--learn learns now") {
+		t.Errorf("not learned: %q", got)
+	}
+	if got := fatigueLearningNote(&fatigueLearning{Status: "not_applicable"}); got != "" {
+		t.Errorf("a click dimension says nothing of learning: %q", got)
+	}
+	if got := fatigueLearningNote(nil); got != "" {
+		t.Errorf("an older server says nothing of learning: %q", got)
+	}
+	var l fatigueLearning
+	if err := json.Unmarshal([]byte(`{"status":"learned","basis":"default","history":{"days_replayed":60},
+	 "record":{"flags":3,"flags_right":2,"steady_units":9,"false_alarms":1,"wearing_units":4,"caught":2},
+	 "bar":{"held":false,"false_alarm_upper":0.39},"prior":{"used":false},"warnings":{"graded":3,"calibrated":false}}`), &l); err != nil {
+		t.Fatal(err)
+	}
+	if got := fatigueLearningNote(&l); !strings.Contains(got, "Too few to change the model's settings yet.") || strings.Contains(got, "Crossing ranges") {
+		t.Errorf("learned but not enough: %q", got)
+	}
+}

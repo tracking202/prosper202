@@ -14,6 +14,7 @@
 declare(strict_types=1);
 
 use Api\V3\Controllers\FatigueController;
+use Api\V3\Controllers\FatigueLearningView;
 use Api\V3\Exception\ValidationException;
 use Prosper202\Report\Fatigue\FatigueModel;
 use Tracking202\Analyze\AnalyzeReportController;
@@ -286,6 +287,13 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
                     } else {
                         $over = $day($cross['date'])
                             . ' <span class="text-secondary">(' . (int) $cross['in_days'] . ' days)</span>';
+                        $learnedCross = $cross['learned'] ?? null;
+                        if ($learnedCross !== null) {
+                            $over .= ' <span class="text-secondary" title="The range this account\'s past'
+                                . ' forecasts came true in">' . (int) $learnedCross['earliest_in_days'] . '&ndash;'
+                                . ($learnedCross['latest_in_days'] === null ? 'later' : (int) $learnedCross['latest_in_days'])
+                                . ' days</span>';
+                        }
                     } ?>
                     <tr>
                         <td><?php echo $e($row['name']); ?><?php if ($row['falling_with_account']) {
@@ -360,6 +368,10 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
         <?php echo $byClicks ? 'clicks and 30 sales' : 'impressions and 30 clicks'; ?> in those
         <?php echo FatigueModel::WINDOW; ?> days to be judged. Today is left out while its sales come in. Times are in
         <?php echo $e($report['timezone']); ?>.</p>
+    <?php $learning = $report['learning'] ?? null;
+    if ($learning !== null && $learning['applies']) { ?>
+        <p class="form-text"><?php echo $e(FatigueLearningView::sentence($learning)); ?></p>
+    <?php } ?>
 <?php } ?>
 
 <?php template_bottom();

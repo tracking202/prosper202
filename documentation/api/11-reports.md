@@ -423,6 +423,64 @@ starts today is a `422` naming `period` or `time_from`. At most 500 ads are
 read, the most exposed first (`truncated`). Servers that serve it list
 `features.report_fatigue` in `/capabilities` (1.9.81 and later).
 
+### What the account's own history teaches it
+
+For `by=ad` the report reads with what the account's spend ledger taught
+it, in `learning`. Once a week the hourly cron replays the model over each
+of up to 180 past days of every account with impressions in the last 30
+days, reading each day as the report read it then; `POST
+/reports/fatigue/learn` (and `p202 report fatigue --learn`) does it now.
+Each day's read of an ad is graded by the model's read of the same ad 14
+days later: fell (90% sure, 3.5% a week or more) or not.
+
+- **The bar.** Eight bars, from strictest to loosest, are tested in turn
+  on the account's steady ads in 28-day units, stopping at the first that
+  fails: a bar holds when its false alarms are at most 5% with 90%
+  confidence (an exact binomial bound, so 45 clean units at the least).
+  The loosest that holds is used; when none does, the model's own bar
+  (93% sure, 7% a week) stands. `learning.bar` says which, with the bound.
+- **The prior.** The account's dispersion, the spread of its ads' trends
+  and its weekday cycle are estimated from the replay by empirical Bayes,
+  shrunk toward the model's own by how much history there is, and used
+  only where they flag no more steady units and catch no fewer wearing
+  ones than the model's own on the same days (`learning.prior.used`).
+- **Crossing ranges.** The replay's forecasts of when an ad's cost per
+  sale crosses the target are graded by when it did. With 18 or more, half
+  set the scale (days, or impressions where that is a tenth less spread)
+  and the newer half the range's two ends, each on its own (split
+  conformal, 80%): `crosses_target.learned` gives each ad's range, its
+  `latest_in_days` `null` where past forecasts came true later than any
+  bound.
+
+`learning.record` is the replay's track record with what was learned and
+`learning.default_record` the model's own on the same days, each rate with
+its 90% range. `learning.status` is `not_learned` until the first learning
+and `not_applicable` for a click dimension, which is read as before.
+
+Measured on simulated accounts of ten kinds (a baseline, fast and slow
+wear, wear driven by exposure, a weekday cycle, holidays, two or three
+ads, account-wide slides of a few weeks, noisy days, mostly steady ads),
+on a set of 100 accounts (ten of each) drawn from a sealed seed after the
+learner was final, each graded over the 56 days after the history it
+learned from:
+
+| History learned from | Wearing ads flagged within 7 days | Flags that were wearing | Steady ads flagged | Crossing ranges that held the crossing |
+|---|---|---|---|---|
+| none (the model's own) | 59.2% of 346 | 90.0% of 531 | 2.9% of 725 | 29.1% of 265 |
+| 30 days | 57.8% | 90.9% of 493 | 2.2% | 34.7% of 239 |
+| 60 days | 58.7% | 91.0% of 489 | 1.8% | 37.1% of 232 |
+| 120 days | 55.5% | 91.2% of 502 | 1.7% | 36.7% of 229 |
+| 180 days | 55.2% | 91.7% of 504 | 2.3% | 43.1% of 216 |
+
+With 180 days the learned prior was used for 55 of the 100 accounts and a
+calibrated range for 20; no account's record held a looser bar (one held a
+stricter one), since few accounts have the 45 clean steady units it takes.
+The prior's gain is in flags that are right and steady ads left alone; it
+flags about 4 in 100 wearing ads later than the model's own, a difference
+the account's own record (which grades against the model's later reads,
+not the truth) cannot see. Learning an account takes about 7 seconds
+(at most 19) on 180 days, four learning at once on four cores.
+
 ## Sales still to come
 
 `GET /reports/late-sales` answers how many sales the recent days will end up

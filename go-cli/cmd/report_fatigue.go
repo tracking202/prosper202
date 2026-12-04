@@ -44,7 +44,12 @@ var reportFatigueCmd = &cobra.Command{
 		"spend ledger and takes no click filter. The target is what a sale brings in (the account's\n" +
 		"revenue per sale), or with no revenue recorded the average cost per sale plus 20%, unless\n" +
 		"--target says otherwise. Nothing is changed on any platform.\n\n" +
+		"With --by ad the report reads with what this account's own ledger taught it: the model\n" +
+		"replayed on up to 180 past days and graded by what happened next. The note under the table\n" +
+		"gives that track record; the server learns weekly, and --learn learns now (up to about 90\n" +
+		"seconds on a large account).\n\n" +
 		"  p202 report fatigue\n" +
+		"  p202 report fatigue --learn\n" +
 		"  p202 report fatigue --by utm_content --target 40 --lead 7 --period last90 --json",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -58,6 +63,16 @@ var reportFatigueCmd = &cobra.Command{
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
+		}
+		if learn, _ := cmd.Flags().GetBool("learn"); learn {
+			// A learning replays up to 180 days, so it gets the slow client's wait.
+			if _, err := c.PostUpdate("reports/fatigue/learn", nil, map[string]interface{}{}); err != nil {
+				var apiErr *api.APIError
+				if errors.As(err, &apiErr) && apiErr.Status == 404 {
+					return withHint(err, "This server has no POST /reports/fatigue/learn; upgrade it, or run the report without --learn.")
+				}
+				return fmt.Errorf("learning the fatigue settings: %w", err)
+			}
 		}
 		data, err := c.Get("reports/fatigue", params)
 		if err != nil {
@@ -81,12 +96,13 @@ var reportFatigueCmd = &cobra.Command{
 				} `json:"statuses"`
 				WearCost7d *float64 `json:"wear_cost_7d"`
 			} `json:"summary"`
-			Currency     string `json:"currency"`
-			Truncated    bool   `json:"truncated"`
-			TodayLeftOut bool   `json:"today_left_out"`
-			SalesNote    string `json:"sales_note"`
-			UntiedNote   string `json:"ads_without_sales_note"`
-			SettledNote  string `json:"sales_settled_note"`
+			Currency     string           `json:"currency"`
+			Truncated    bool             `json:"truncated"`
+			TodayLeftOut bool             `json:"today_left_out"`
+			SalesNote    string           `json:"sales_note"`
+			UntiedNote   string           `json:"ads_without_sales_note"`
+			SettledNote  string           `json:"sales_settled_note"`
+			Learning     *fatigueLearning `json:"learning"`
 		}
 		if err := json.Unmarshal(data, &resp); err != nil {
 			return fmt.Errorf("parsing the fatigue report: %w", err)
@@ -99,7 +115,11 @@ var reportFatigueCmd = &cobra.Command{
 			opts.Fields = reportFatigueColumns
 		}
 		output.RenderWith(rows, opts)
-		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote)))
+		note := fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote))
+		if l := fatigueLearningNote(resp.Learning); l != "" {
+			note += " " + l
+		}
+		noteForPeople(cmd, note)
 		return nil
 	},
 }
@@ -159,7 +179,73 @@ func fatigueNote(worn, wearing int, wearCost *float64, currency string, truncate
 	return strings.Join(parts, " ")
 }
 
+// fatigueLearning is the answer's `learning` block, as far as the note reads it.
+type fatigueLearning struct {
+	Status  string `json:"status"`
+	Basis   string `json:"basis"`
+	History *struct {
+		DaysReplayed int `json:"days_replayed"`
+	} `json:"history"`
+	Record *struct {
+		Flags        int `json:"flags"`
+		FlagsRight   int `json:"flags_right"`
+		SteadyUnits  int `json:"steady_units"`
+		FalseAlarms  int `json:"false_alarms"`
+		WearingUnits int `json:"wearing_units"`
+		Caught       int `json:"caught"`
+	} `json:"record"`
+	Bar *struct {
+		Held            bool     `json:"held"`
+		FalseAlarmUpper *float64 `json:"false_alarm_upper"`
+	} `json:"bar"`
+	Prior *struct {
+		Used bool `json:"used"`
+	} `json:"prior"`
+	Warnings *struct {
+		Graded         int  `json:"graded"`
+		Calibrated     bool `json:"calibrated"`
+		HeldOut        *int `json:"held_out"`
+		HeldOutCovered *int `json:"held_out_covered"`
+	} `json:"warnings"`
+}
+
+// fatigueLearningNote says in a line what the account's history taught the
+// report: its track record on the days replayed, and whether the report now
+// reads with the account's own settings or the model's.
+func fatigueLearningNote(l *fatigueLearning) string {
+	if l == nil {
+		return ""
+	}
+	switch l.Status {
+	case "not_learned":
+		return "Not yet learned from this account's history (--learn learns now)."
+	case "learned":
+	default:
+		return ""
+	}
+	if l.Record == nil || l.History == nil || l.Bar == nil || l.Prior == nil || l.Warnings == nil {
+		return ""
+	}
+	r := l.Record
+	parts := []string{fmt.Sprintf("Replayed on %d past days: %d of %d flags were right, %d of %d steady ads were flagged, %d of %d wearing ads were caught within a week.",
+		l.History.DaysReplayed, r.FlagsRight, r.Flags, r.FalseAlarms, r.SteadyUnits, r.Caught, r.WearingUnits)}
+	switch {
+	case l.Basis == "account" && l.Bar.Held && l.Bar.FalseAlarmUpper != nil:
+		parts = append(parts, fmt.Sprintf("The bar for a flag is this account's own, with false alarms at most %.0f%% (90%% sure).", 100**l.Bar.FalseAlarmUpper))
+	case l.Basis == "account":
+		parts = append(parts, "Read with this account's own noise and weekly cycle, which flagged no more steady ads and caught no fewer wearing ones.")
+	default:
+		parts = append(parts, "Too few to change the model's settings yet.")
+	}
+	if l.Warnings.Calibrated && l.Warnings.HeldOut != nil && l.Warnings.HeldOutCovered != nil {
+		parts = append(parts, fmt.Sprintf("Crossing ranges are set from %d past forecasts (%d of the newest %d came true inside).",
+			l.Warnings.Graded, *l.Warnings.HeldOutCovered, *l.Warnings.HeldOut))
+	}
+	return strings.Join(parts, " ")
+}
+
 func init() {
+	reportFatigueCmd.Flags().Bool("learn", false, "Learn the report's settings from this account's ledger history before reading (the server does so weekly)")
 	// Not an enumFlag: search would fill in --by ad for every "ad" in a query.
 	reportFatigueCmd.Flags().String("by", "", "What names an ad: "+strings.Join(fatigueBy, ", ")+" (default ad when the spend ledger has impressions, else utm_content)")
 	reportFatigueCmd.Flags().String("target", "", "Target cost per sale in the account's currency (default: the revenue per sale, or with no revenue the average cost per sale plus 20%)")
