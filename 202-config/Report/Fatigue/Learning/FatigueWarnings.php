@@ -40,7 +40,7 @@ final class FatigueWarnings
     /** Forecasts the first tested range is made from: 9, the fewest whose 10% and 90% ends are both outcomes. */
     public const int FIRST = 9;
 
-    /** Forecasts tested an account's own range needs before it is shown; fewer, and the install's pooled range (FatigueInstallPool) is offered instead. */
+    /** Forecasts tested an account's own range needs before it is shown; with fewer, no learned range is shown. */
     public const int CHECK_MIN = 30;
 
     public const float COVERAGE = 0.8;
@@ -110,7 +110,7 @@ final class FatigueWarnings
     /**
      * Every graded forecast as [the model's earlier end, its later end (INF:
      * none), when it happened (INF: beyond any range)], for the install's
-     * pooled range (FatigueInstallPool::range()).
+     * pooled check (FatigueInstallPool::range()).
      *
      * @param array<string, mixed> $history
      * @param array{days: array<int, array<string, list<float>>>} $replay

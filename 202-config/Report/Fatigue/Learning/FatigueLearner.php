@@ -26,9 +26,9 @@ use Prosper202\Report\Fatigue\FatigueModel;
  *  - the bar for a flag: FatigueThresholds' held step, used only where it
  *    too passes the paired gate against the model as it reads now;
  *  - the crossing range: the account's own calibration where at least
- *    FatigueWarnings::CHECK_MIN tested forecasts show it holding, else the
- *    model's own range calibrated on the pool (FatigueInstallPool::range())
- *    where that holds.
+ *    FatigueWarnings::CHECK_MIN tested forecasts show it holding. The
+ *    pool's check of the model's own range (FatigueInstallPool::range())
+ *    is kept in the answer for the record and gives no range.
  *
  * The answer is plain data (JSON-safe once INF is mapped), stored per
  * account by FatigueLearningStore and applied by FatigueLearning.
@@ -36,7 +36,7 @@ use Prosper202\Report\Fatigue\FatigueModel;
 final class FatigueLearner
 {
     /** The answer's shape; a stored answer of another version is learned again. */
-    public const int VERSION = 4;
+    public const int VERSION = 5;
 
     /** Days of history replayed at most. */
     public const int HISTORY_DAYS = 180;
@@ -165,15 +165,10 @@ final class FatigueLearner
         [$chance, $week] = FatigueGrader::PATH[$step];
 
         $warn = FatigueWarnings::fit($history, $replay, $target, $extra);
-        $warn['pooled'] = null;
         $warn['pool'] = null;
         if ($warn['calibrated'] === null && !$priorUsed) {
-            // The pool's forecasts were made as the model reads now: they calibrate its range, not one read with a learned prior.
-            $range = FatigueInstallPool::range(array_map(static fn (array $o): array => $o['forecasts'], $pool));
-            $warn['pool'] = $range;
-            if ($range['holds']) {
-                $warn['pooled'] = ['q' => $range['q'], 'open' => $range['open'], 'coverage' => FatigueWarnings::COVERAGE];
-            }
+            // Recorded only, never shown as a range: documentation/api/11-reports.md says why.
+            $warn['pool'] = FatigueInstallPool::range(array_map(static fn (array $o): array => $o['forecasts'], $pool));
         }
         $ads = [];
         foreach ($replay['days'] as $reads) {

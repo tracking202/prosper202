@@ -221,7 +221,7 @@ func TestFatigueLearningNoteSaysWhatIsNotLearned(t *testing.T) {
 	 "warnings":{"graded":3,"calibrated":false,"range_from":"install","install":{"accounts":6,"checked":140,"checked_covered":113}}}`), &pooled); err != nil {
 		t.Fatal(err)
 	}
-	if got := fatigueLearningNote(&pooled); !strings.Contains(got, "widened by the past forecasts of this server's 6 accounts (113 of 140 came true") {
-		t.Errorf("a pooled range: %q", got)
+	if got := fatigueLearningNote(&pooled); strings.Contains(got, "Crossing ranges") || strings.Contains(got, "113") {
+		t.Errorf("the install's pooled check is no range to show: %q", got)
 	}
 }

@@ -206,16 +206,10 @@ type fatigueLearning struct {
 		Used bool `json:"used"`
 	} `json:"prior"`
 	Warnings *struct {
-		Graded         int     `json:"graded"`
-		Calibrated     bool    `json:"calibrated"`
-		Checked        int     `json:"checked"`
-		CheckedCovered int     `json:"checked_covered"`
-		RangeFrom      *string `json:"range_from"`
-		Install        *struct {
-			Accounts       int `json:"accounts"`
-			Checked        int `json:"checked"`
-			CheckedCovered int `json:"checked_covered"`
-		} `json:"install"`
+		Graded         int  `json:"graded"`
+		Calibrated     bool `json:"calibrated"`
+		Checked        int  `json:"checked"`
+		CheckedCovered int  `json:"checked_covered"`
 	} `json:"warnings"`
 }
 
@@ -247,14 +241,9 @@ func fatigueLearningNote(l *fatigueLearning) string {
 	default:
 		parts = append(parts, "Too few to change the model's settings yet.")
 	}
-	switch {
-	case l.Warnings.Calibrated:
+	if l.Warnings.Calibrated {
 		parts = append(parts, fmt.Sprintf("Crossing ranges are set from %d past forecasts (%d of %d came true inside the range their earlier forecasts gave).",
 			l.Warnings.Graded, l.Warnings.CheckedCovered, l.Warnings.Checked))
-	case l.Warnings.RangeFrom != nil && *l.Warnings.RangeFrom == "install" && l.Warnings.Install != nil:
-		in := l.Warnings.Install
-		parts = append(parts, fmt.Sprintf("Crossing ranges are the model's own, widened by the past forecasts of this server's %d accounts (%d of %d came true inside the range the other accounts gave).",
-			in.Accounts, in.CheckedCovered, in.Checked))
 	}
 	return strings.Join(parts, " ")
 }

@@ -9,8 +9,9 @@ use Prosper202\Report\Fatigue\FatigueModel;
 /**
  * What the install's accounts learned, pooled: each account's prior shrunk
  * toward the install's by how much its own history says
- * (Bühlmann-Straub credibility), and the model's own crossing range
- * calibrated on every account's past forecasts at once (split conformal).
+ * (Bühlmann-Straub credibility), and a check of the model's own crossing
+ * range calibrated on every account's past forecasts at once (split
+ * conformal), kept in the learning's record and never shown as a range.
  * The pool is each account's latest observation (FatigueLearner::
  * observation()): its raw prior estimates with their error variances and
  * its graded forecasts, no ad or figure of its own. Nothing leaves the
@@ -21,7 +22,7 @@ final class FatigueInstallPool
     /** An account's own prior with no other account to pool with: the starting prior's weight, in samples. */
     private const float SHRINK = 20.0;
 
-    /** Forecasts the pooled check needs before a pooled range is shown. */
+    /** Forecasts the pooled check needs before it holds. */
     public const int RANGE_MIN = 30;
 
     /** How far the pooled check's coverage may sit from FatigueWarnings::COVERAGE. */
@@ -151,9 +152,9 @@ final class FatigueInstallPool
      * one account.
      *
      * It is checked leaving each account out in turn (its forecasts scored
-     * against the others' calibration); the range is offered only when at
-     * least RANGE_MIN were checked and their share inside is within
-     * RANGE_TOLERANCE of COVERAGE.
+     * against the others' calibration); it holds when at least RANGE_MIN
+     * were checked and their share inside is within RANGE_TOLERANCE of
+     * COVERAGE.
      *
      * @param array<array-key, list<array{0: float, 1: float, 2: float}>> $forecasts each account's [lo, hi,
      *   happened] (INF: never), by account
@@ -197,30 +198,6 @@ final class FatigueInstallPool
             'q' => $q, 'open' => $open, 'checked' => $checked, 'checked_covered' => $inside,
             'accounts' => count($scores), 'holds' => $holds,
         ];
-    }
-
-    /**
-     * The model's range [lo, hi] for a crossing forecast in $crossIn days,
-     * widened by $q at each end on the log scale (only the earlier end, and
-     * the later one open, when $open), in whole days outward; a later end
-     * past the model's horizon is open (INF).
-     *
-     * @return ?array{in: int, lo: int, hi: int|float}
-     */
-    public static function widen(int|float|null $crossIn, int|float|null $lo, int|float|null $hi, float $q, bool $open = false): ?array
-    {
-        if (!is_int($crossIn) || $crossIn < 1) {
-            return null;
-        }
-        $lo = is_int($lo) ? min($lo, $crossIn) : $crossIn;
-        $hi = is_int($hi) && !$open ? max($hi, $crossIn) : INF;
-        $newLo = (int) max(1, floor(max(1, $lo) * exp(-$q) + 1e-9));
-        $newHi = is_finite($hi) ? ceil($hi * exp($q) - 1e-9) : INF;
-        $newHi = $newHi > FatigueModel::HORIZON ? INF : (int) $newHi;
-        $newLo = min($newLo, $crossIn);
-        $newHi = is_finite($newHi) ? max($newHi, $crossIn) : INF;
-
-        return ['in' => $crossIn, 'lo' => $newLo, 'hi' => $newHi];
     }
 
     /** @param array{0: float, 1: float, 2: float} $f [lo, hi, happened] */

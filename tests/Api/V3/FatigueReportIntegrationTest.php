@@ -525,6 +525,58 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertTrue($filtered['by_is_default']);
     }
 
+    /**
+     * The install's pooled check of the model's range is kept with a
+     * learning but gives no range: not in the ads' crossing dates, not in
+     * the learning block, also when an answer stored earlier carries one.
+     * The account's own calibration still does.
+     */
+    public function testTheInstallsPooledCheckIsNoRangeInTheAnswer(): void
+    {
+        self::seedLedger();
+        // A target the falling ad crosses in about 9 days.
+        $params = self::window() + ['target' => '60'];
+        $before = self::report($params);
+        $record = ['flags' => 4, 'flags_right' => 3, 'steady_units' => 9, 'false_alarms' => 1, 'fell_units' => 5,
+            'caught' => 3, 'false_alarm_upper' => 0.4, 'graded_days' => 300, 'unclear_days' => 100];
+        $learned = [
+            'version' => FatigueLearner::VERSION, 'basis' => 'default',
+            'fall' => ['chance' => 0.93, 'week' => -0.07, 'held' => false, 'step' => 3, 'default_step' => 3],
+            'prior' => ['used' => false, 'from' => 'default', 'samples' => 0, 'accounts' => 6, 'credibility' => null,
+                'estimate' => null, 'record' => null, 'gate' => null],
+            'false_alarm_target' => 0.05, 'confidence' => 0.9,
+            'record' => $record, 'default_record' => $record,
+            'warnings' => ['graded' => 30, 'model_covered' => 10, 'checked' => 20, 'checked_covered' => 20,
+                'calibrated' => null,
+                'pool' => ['q' => log(2), 'open' => false, 'checked' => 140, 'checked_covered' => 112, 'accounts' => 6,
+                    'holds' => true],
+                'pooled' => ['q' => log(2), 'open' => false, 'coverage' => 0.8]],
+            'replay' => ['from' => 1, 'to' => 2, 'ad_reads' => 10, 'cut' => false, 'days' => 60, 'ads' => 2],
+        ];
+        $store = new FatigueLearningStore(new Connection(self::$db));
+        $store->save(self::USER, FatigueLearningStore::LEDGER, $learned, self::$firstDay - 60, self::$firstDay, time());
+
+        $after = self::report($params);
+        self::assertSame('learned', $after['learning']['status']);
+        self::assertSame(['graded', 'model_range_covered', 'calibrated', 'coverage_target', 'checked', 'checked_covered', 'by'],
+            array_keys($after['learning']['warnings']));
+        self::assertSame(
+            json_encode($before['data'], JSON_PRESERVE_ZERO_FRACTION),
+            json_encode($after['data'], JSON_PRESERVE_ZERO_FRACTION),
+            'no ad reads differently for the pool\'s check'
+        );
+        $falling = self::byName($after)['ad_FALL']['crosses_target'];
+        self::assertIsInt($falling['in_days']);
+        self::assertGreaterThan(0, $falling['in_days']);
+        self::assertNull($falling['learned']);
+
+        // The account's own calibration, where it holds, gives the same ad its range: the comparison above sees one.
+        $learned['warnings']['calibrated'] = ['axis' => 'time', 'bias' => 0.0, 'lo' => 0.0, 'hi' => log(2),
+            'coverage' => 0.8, 'fitted_on' => 30];
+        $store->save(self::USER, FatigueLearningStore::LEDGER, $learned, self::$firstDay - 60, self::$firstDay, time());
+        self::assertIsArray(self::byName(self::report($params))['ad_FALL']['crosses_target']['learned']);
+    }
+
     public function testTheLedgersAdsRefuseAClickFilterByName(): void
     {
         self::seedLedger();

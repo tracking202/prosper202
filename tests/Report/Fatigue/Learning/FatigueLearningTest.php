@@ -49,20 +49,21 @@ final class FatigueLearningTest extends TestCase
     }
 
 
-    public function testAPooledRangeWidensTheModelsOwnWhereTheAccountHasNoneOfItsOwn(): void
+    public function testTheInstallsPooledCheckGivesNoRange(): void
     {
         $learned = self::learned('default', false, false);
-        $learned['warnings']['pooled'] = ['q' => log(2), 'open' => false, 'coverage' => 0.8];
+        $learned['warnings']['pool'] = ['q' => log(2), 'open' => false, 'checked' => 140, 'checked_covered' => 112,
+            'accounts' => 6, 'holds' => true];
         $ad = static fn (string $name, int $in, ?int $lo, int|float|null $hi): array => [
             'name' => $name, 'crossIn' => $in, 'crossLo' => $lo, 'crossHi' => $hi,
             'fit' => [], 'win' => [['d' => 14, 'impr' => 100]], 'impr7' => 700, 'last' => 14,
         ];
         $model = ['ads' => [$ad('crossing', 10, 8, 12), $ad('open', 30, 20, INF), $ad('over', 0, null, null)]];
-        $out = FatigueLearning::annotate($model, $learned);
-        self::assertSame(['in' => 10, 'lo' => 4, 'hi' => 24], $out['ads'][0]['warn']);
-        self::assertSame(['in' => 30, 'lo' => 10, 'hi' => INF], $out['ads'][1]['warn']);
-        self::assertArrayNotHasKey('warn', $out['ads'][2]);
-        // The account's own calibration, where it has one, comes first.
+        self::assertSame($model, FatigueLearning::annotate($model, $learned));
+        // An answer stored before the check stopped giving a range reads the same.
+        $learned['warnings']['pooled'] = ['q' => log(2), 'open' => false, 'coverage' => 0.8];
+        self::assertSame($model, FatigueLearning::annotate($model, $learned));
+        // The account's own calibration still gives its range.
         $learned['warnings']['calibrated'] = ['axis' => 'time', 'bias' => 0.0, 'lo' => 0.0, 'hi' => 0.0];
         self::assertSame(['in' => 10, 'lo' => 10, 'hi' => 10], FatigueLearning::annotate($model, $learned)['ads'][0]['warn']);
     }
@@ -129,6 +130,8 @@ final class FatigueLearningTest extends TestCase
         $pooled = FatigueLearner::conclude($seenA, $pool, 'a');
         self::assertSame(2, $pooled['prior']['accounts'], 'a and b: c has no estimate');
         self::assertSame($seenA['observation'], $pooled['observation']);
+        self::assertArrayHasKey('pool', $pooled['warnings'], 'the pool\'s check is recorded');
+        self::assertArrayNotHasKey('pooled', $pooled['warnings'], 'nothing of it is a range to apply');
         if ($pooled['warnings']['pool'] !== null) {
             $withForecasts = count(array_filter(
                 [$seenA['observation'], ...array_values($pool)],
@@ -147,7 +150,7 @@ final class FatigueLearningTest extends TestCase
                 'estimate' => ['tau' => 0.02, 'phi' => 2.5, 'phiWeight' => 10.0, 'weekday' => array_fill(0, 7, 0.0)],
                 'record' => null],
             'warnings' => ['graded' => 0, 'model_covered' => 0, 'checked' => 0, 'checked_covered' => 0, 'calibrated' => null,
-                'pooled' => null, 'pool' => null],
+                'pool' => null],
         ];
     }
 }

@@ -50,7 +50,6 @@ final class FatigueLearningView
         $default = $l['default_record'];
         $warn = $l['warnings'];
         $cal = $warn['calibrated'];
-        $pool = $warn['pool'] ?? null;
 
         return [
             'applies' => true,
@@ -91,12 +90,6 @@ final class FatigueLearningView
                 'checked' => (int) $warn['checked'],
                 'checked_covered' => (int) $warn['checked_covered'],
                 'by' => $cal === null ? null : ($cal['axis'] === 'exposure' ? 'impressions' : 'days'),
-                'range_from' => $cal !== null ? 'account' : ($warn['pooled'] !== null ? 'install' : null),
-                'install' => $pool === null ? null : [
-                    'accounts' => (int) $pool['accounts'],
-                    'checked' => (int) $pool['checked'],
-                    'checked_covered' => (int) $pool['checked_covered'],
-                ],
             ],
         ];
     }
@@ -142,13 +135,6 @@ final class FatigueLearningView
             $out .= ' The range beside each crossing date is where ' . number_format(100 * (float) $warn['coverage_target'], 0)
                 . '% of this account\'s past forecasts came true (' . $count((int) $warn['checked_covered'], (int) $warn['checked'])
                 . ' did, each against the range its earlier forecasts gave).';
-        } elseif ($warn['range_from'] === 'install') {
-            $install = $warn['install'];
-            $out .= ' The range beside each crossing date is the model\'s own, widened to where '
-                . number_format(100 * (float) $warn['coverage_target'], 0) . '% of the past forecasts of this install\'s '
-                . number_format((int) $install['accounts']) . ' accounts came true ('
-                . $count((int) $install['checked_covered'], (int) $install['checked'])
-                . ' did, each account\'s against the range the others gave).';
         }
 
         return $out;

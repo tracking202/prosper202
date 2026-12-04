@@ -66,7 +66,7 @@ final class FatigueLearningStore
      * account. This reads across accounts on purpose, and takes only the
      * observation, which holds estimates and graded forecasts as numbers: no
      * ad name, count or figure of another account's reaches this one's
-     * answer except through the pooled prior and range.
+     * answer except through the pooled prior.
      *
      * Another account's malformed row is left out of the pool and logged
      * (its account and the field, no values), since this account cannot

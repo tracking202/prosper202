@@ -518,14 +518,16 @@ three in five ad-days are unclear, against two in five before.
   cost per sale meets the target). With at least 30 of its own forecasts
   checked against the range the forecasts before them gave, and within 5
   points of 80% inside, the account's own split conformal range is shown
-  (`learning.warnings.range_from` `account`). Otherwise, the model's own
-  range is widened by the conformal rank of every learned account's
-  forecasts on the install, shown only where at least 30 forecasts were
-  checked, each account's against the range the other accounts gave, and
-  80% (within 5 points) came true inside it (`range_from` `install`,
-  `warnings.install`). Where more than a fifth of past forecasts never
-  came true, only the earlier end is set and the later is open. Otherwise
-  no learned range is shown.
+  (`learning.warnings.calibrated`, `crosses_target.learned`). Where more
+  than a fifth of past forecasts never came true, only the earlier end is
+  set and the later is open. Otherwise no learned range is shown: every
+  past forecast is still graded and kept in the account's record
+  (`learning.warnings.graded`, `model_range_covered`), and the model's own
+  range is read as before. The install's accounts' forecasts are also
+  checked together (each account's against the range the others gave)
+  and the check is kept with the learning, but it gives no range: on the
+  sealed holdout below, a range from it held 75% of crossings where 80%
+  was claimed.
 
 `learning.record` is the replay's track record with what was learned and
 `learning.default_record` the model's own on the same days, each rate with
@@ -567,29 +569,36 @@ the simulation's truth.
 Learning was to stay on only if it was no worse than the model's own on
 all three at 120 and 180 days and not worse at 30 and 60. It passed, and
 stays on, but plainly because it changes nothing the three read: on the
-sealed holdout no account's bar moved and no pooled prior passed its test,
-so every flag is the model's own. Its one visible effect is the
-install-pooled range beside a crossing date:
+sealed holdout no account's bar moved and no pooled prior passed its
+test, so every flag and every warning is the model's own. What learning
+does today is grade the model's past flags and crossing warnings on each
+account's own days and keep that record (`learning.record`,
+`learning.warnings`), and show an account's own range only where its own
+30 checked forecasts held 80% within 5 points (one account in 320, at 180
+days).
 
-| History learned from | Accounts shown an install range | Its check on the install's past forecasts | Crossings inside the range shown, at read | The model's own 80% range, at read |
+The install's pooled range is not shown. It was measured on the same
+holdout, at the accounts its check on the install's past forecasts would
+have shown it to:
+
+| History learned from | Accounts it would be shown to | Its check on the install's past forecasts | Crossings inside it, at read | The model's own 80% range, at read |
 |---|---|---|---|---|
-| 30 days | 0 | 98 of 119 (82.4%) | none shown | 33.2% of 735 |
+| 30 days | 0 | 98 of 119 (82.4%) | none | 33.2% of 735 |
 | 60 days | 24 | 653 of 794 (82.2%) | 27 of 39 (69.2%) | 32.8% of 680 |
 | 120 days | 280 | 1742 of 2144 (81.3%) | 312 of 415 (75.2%) | 34.8% of 89 |
 | 180 days | 311 | 2932 of 3625 (80.9%) | 349 of 463 (75.4%) | 30.8% of 13 |
 
-The range shown held fewer crossings at read than the 80% it was checked
-to on the install's past forecasts: 75.4% at 180 days (71.3 to 79.1 as a
-binomial interval, wider still since crossings of one account move
-together). By kind, at 180 days it held from 68% (fast wear, 54 of 80) to
-90% (slow wear, 18 of 20): baseline 69%, wear by exposure 77%, few ads
-69% (11 of 16), holidays 75%, noisy days 89%, account-wide slides 77%,
-mostly steady ads 71% (12 of 17), weekday cycle 87%. The range is usually
-open at its later end (38 of the 39 installs whose range held at 180
-days): it says how early an ad may cross, not how late. One account's own
-range was shown, at 180 days. Accounts alone on their install read
-exactly as the model's own. Learning an account takes about 5 seconds (at
-most 20) on 180 days, four learning at once on four cores.
+Called an 80% range, it held 75.4% of crossings at read at 180 days
+(71.3 to 79.1 as a binomial interval, wider still since crossings of one
+account move together), and its check on past forecasts (80.9%) did not
+foresee that. By kind, at 180 days it held from 68% (fast wear, 54 of
+80) to 90% (slow wear, 18 of 20): baseline 69%, wear by exposure 77%, few
+ads 69% (11 of 16), holidays 75%, noisy days 89%, account-wide slides
+77%, mostly steady ads 71% (12 of 17), weekday cycle 87%. It was open at
+its later end in 38 of the 39 installs where it held. The check is still
+made and kept with each learning, for the record; no page, API field or
+CLI line presents it as a range. Learning an account takes about 5
+seconds (at most 20) on 180 days, four learning at once on four cores.
 
 ## Sales still to come
 

@@ -18581,24 +18581,6 @@ components:
               nullable: true
               enum: [days, impressions]
               description: Whether forecasts are counted in days or scaled by the ad's impressions now against its window's
-            range_from:
-              type: string
-              nullable: true
-              enum: [account, install]
-              description: >-
-                Where the range in `crosses_target.learned` comes from: the account's own past forecasts, or the
-                model's own range widened by the install's accounts' past forecasts pooled; null when none is shown
-            install:
-              type: object
-              nullable: true
-              description: >-
-                The pooled check, made when the account has no range of its own and reads with the model's prior:
-                each account's forecasts tested against the range the other accounts' gave. A pooled range is shown
-                when at least 30 were checked and their share inside is within 5 points of coverage_target
-              properties:
-                accounts: {type: integer, description: Accounts with a graded forecast}
-                checked: {type: integer}
-                checked_covered: {type: integer}
     FatigueTrackRecord:
       type: object
       properties:

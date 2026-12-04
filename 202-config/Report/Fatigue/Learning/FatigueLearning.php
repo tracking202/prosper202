@@ -9,8 +9,9 @@ namespace Prosper202\Report\Fatigue\Learning;
  * flag as FatigueModel::analyze()'s `fall` option (only when it was held,
  * FatigueThresholds), its prior as the `prior` option (only when it
  * passed FatiguePairedGate on the account's own replay, FatigueInstallPool),
- * and each ad's calibrated crossing range (`warn`: FatigueWarnings, or the
- * install's pooled calibration) beside the model's own.
+ * and each ad's crossing range calibrated on the account's own past
+ * forecasts (`warn`: FatigueWarnings) beside the model's own. The install's
+ * pooled check of the model's range is never applied.
  */
 final class FatigueLearning
 {
@@ -40,8 +41,7 @@ final class FatigueLearning
 
     /**
      * analyze()'s answer with each ad's calibrated range (`warn`) where the
-     * account's forecasts are calibrated, or else the model's own range
-     * widened by the install's pooled calibration where that holds.
+     * account's own forecasts are calibrated; otherwise unchanged.
      *
      * @param array<string, mixed> $model
      * @param ?array<string, mixed> $learned
@@ -50,22 +50,11 @@ final class FatigueLearning
     public static function annotate(array $model, ?array $learned): array
     {
         $cal = $learned['warnings']['calibrated'] ?? null;
-        $pooled = $learned['warnings']['pooled'] ?? null;
-        if ($cal === null && $pooled === null) {
+        if ($cal === null) {
             return $model;
         }
         foreach ($model['ads'] as $i => $a) {
             if (!isset($a['fit']) || !is_int($a['crossIn'] ?? null) || $a['crossIn'] < 1) {
-                continue;
-            }
-            if ($cal === null) {
-                $model['ads'][$i]['warn'] = FatigueInstallPool::widen(
-                    $a['crossIn'],
-                    $a['crossLo'],
-                    $a['crossHi'],
-                    (float) $pooled['q'],
-                    $pooled['open'] === true
-                );
                 continue;
             }
             $win = $a['win'];

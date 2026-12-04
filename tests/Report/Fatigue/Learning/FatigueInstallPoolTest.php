@@ -126,7 +126,6 @@ final class FatigueInstallPoolTest extends TestCase
         self::assertSame(72, $out['checked']);
         self::assertGreaterThan(0.0, $out['q']);
         self::assertTrue($out['holds'], $out['checked_covered'] . ' of 72');
-        self::assertSame(['in' => 10, 'lo' => 5, 'hi' => INF], FatigueInstallPool::widen(10, 8, 12, log(1.6), true));
     }
 
     public function testAScoreIsHowFarOutsideTheModelsRangeTheCrossingCame(): void
@@ -137,18 +136,6 @@ final class FatigueInstallPoolTest extends TestCase
         self::assertSame(INF, FatigueInstallPool::score([10.0, 20.0, INF]), 'never, against a closed range');
         self::assertSame(-INF, FatigueInstallPool::score([10.0, INF, INF]), 'never, against an open one');
         self::assertSame(-INF, FatigueInstallPool::score([10.0, FatigueModel::HORIZON + 1.0, INF]), 'past the horizon is open');
-    }
-
-    public function testTheModelsRangeIsWidenedOutwardInWholeDays(): void
-    {
-        self::assertSame(['in' => 10, 'lo' => 4, 'hi' => 24], FatigueInstallPool::widen(10, 8, 12, log(2)));
-        self::assertSame(['in' => 10, 'lo' => 8, 'hi' => 12], FatigueInstallPool::widen(10, 8, 12, 0.0));
-        self::assertSame(['in' => 10, 'lo' => 10, 'hi' => 10], FatigueInstallPool::widen(10, 8, 12, -1.0), 'narrowed, never past the forecast');
-        self::assertSame(INF, FatigueInstallPool::widen(40, 30, 60, log(2))['hi'], 'past the horizon is open');
-        self::assertSame(INF, FatigueInstallPool::widen(10, 8, INF, log(2))['hi']);
-        self::assertSame(1, FatigueInstallPool::widen(2, 0, 3, log(4))['lo']);
-        self::assertNull(FatigueInstallPool::widen(null, null, null, 0.5));
-        self::assertNull(FatigueInstallPool::widen(0, null, null, 0.5));
     }
 
     /** A forecast [10, 10, happened] whose score is $s: happened 10 e^s days. */
