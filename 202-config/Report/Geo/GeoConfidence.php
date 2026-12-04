@@ -141,6 +141,12 @@ final class GeoConfidence
         return $percent / 100;
     }
 
+    /**
+     * call_at is searched up to this many times the account's spend: past
+     * it the spend would remake the account's target, so it is null.
+     */
+    public const float MAX_TEST_ACCOUNTS = 1.0;
+
     /** The smallest bid change worth making, and the largest cut. */
     public const float MIN_CHANGE = 0.1;
     public const float MAX_CUT = 0.9;
@@ -224,6 +230,9 @@ final class GeoConfidence
                 'spend_not_earning' => 0.0,
                 'share_of_spend' => null,
                 'sale_value' => null,
+                'stop_at' => null,
+                'call_at' => null,
+                'call_toward' => null,
             ];
             $judged['totals']['classes']['early']['locations']++;
             $judged['totals']['classes']['early']['cost'] += (float) $l['cost'];
@@ -350,6 +359,7 @@ final class GeoConfidence
 
         $rows = [];
         $unitQuantiles = [];
+        $winners = ['sales' => 0.0, 'cost' => 0.0, 'income' => 0.0];
         foreach ($locations as $l) {
             $s = (float) $l['cost'];
             $c = (float) $l['sales'];
@@ -415,6 +425,10 @@ final class GeoConfidence
                 $class = 'keep';
             }
 
+            [$stopAt, $callAt, $callToward] = $floors && !$young && !$heldBack && ($class === 'keep' || $class === 'early')
+                ? self::testSpend($c, $s, $a0, $need, $spend, $sales, $targetSet)
+                : [null, null, null];
+
             $rows[$l['key']] = [
                 'class' => $class,
                 'bid_adjustment' => $adjustment,
@@ -427,7 +441,15 @@ final class GeoConfidence
                 'spend_not_earning' => max(0.0, $lost),
                 'share_of_spend' => $s / $spend,
                 'sale_value' => $metric === 'roas' ? $locAov : null,
+                'stop_at' => $stopAt,
+                'call_at' => $callAt,
+                'call_toward' => $callToward,
             ];
+            if ($floors && $class === 'scale') {
+                $winners['sales'] += $c;
+                $winners['cost'] += $s;
+                $winners['income'] += $v;
+            }
         }
 
         $order = array_flip(self::CLASSES);
@@ -453,7 +475,161 @@ final class GeoConfidence
                 'range' => ['low' => self::LOW, 'high' => self::HIGH],
             ],
             'rows' => $rows,
-            'totals' => self::totals($rows, $locations),
+            'totals' => self::totals($rows, $locations)
+                + ['move_to_scale' => $floors ? self::moveToScale($rows, $locations, $winners, $a0, $rate, $aov, $metric) : null],
+        ];
+    }
+
+    /**
+     * A location not yet called: the spend at which, with no more sales, it
+     * is pulled back (stop_at), and the spend by which, at its likely pace
+     * (sales per unit of cost at its estimate), it is called either way
+     * (call_at), and which way that pace calls it (call_toward: scale or
+     * pull). Both spends are the location's total, not the spend to add,
+     * and null past MAX_TEST_ACCOUNTS times the account's spend.
+     *
+     * Spend x more at pace p moves what judge() reads: the location's rate
+     * is Gamma(C + px + a0, S + x + a0 / rate'), with the account's rate'
+     * = (sales + px) / (spend + x), and an account target moves with it, so
+     * the rate at target becomes (need spend + px) / (spend + x) (exact
+     * under cpa, and under roas while the sale value holds). The prior's
+     * strength is held, so a location the account's spread then reads as
+     * apart is called sooner, not later.
+     *
+     * @return array{0: ?float, 1: ?float, 2: ?string}
+     */
+    private static function testSpend(
+        float $c,
+        float $s,
+        float $a0,
+        float $need,
+        float $spend,
+        float $sales,
+        bool $targetSet
+    ): array {
+        $a = $c + $a0;
+        $b = $s + $a0 * $spend / $sales;
+        $cap = self::MAX_TEST_ACCOUNTS * $spend;
+        $at = static function (float $p, float $x) use ($c, $s, $a0, $need, $spend, $sales, $targetSet): array {
+            $rate = ($sales + $p * $x) / ($spend + $x);
+
+            return [
+                $c + $p * $x + $a0,
+                $s + $x + $a0 / $rate,
+                $targetSet ? $need : ($need * $spend + $p * $x) / ($spend + $x),
+            ];
+        };
+        $missed = static function (float $x) use ($at): bool {
+            [$shape, $scale, $n] = $at(0.0, $x);
+
+            return GammaPoisson::lowerRegularized($shape, $scale * $n * (1.0 - self::EDGE)) >= self::SURE;
+        };
+        $stopAt = $missed(0.0) ? $s : ($missed($cap) ? $s + self::firstTrue($missed, 0.0, $cap) : null);
+
+        $pace = $a / $b;
+        $up = $pace > $need * (1.0 + self::EDGE);
+        if (!$up && !($pace < $need * (1.0 - self::EDGE))) {
+            return [$stopAt, null, null];
+        }
+        $called = static function (float $x) use ($at, $pace, $up): bool {
+            [$shape, $scale, $n] = $at($pace, $x);
+
+            return $up
+                ? 1.0 - GammaPoisson::lowerRegularized($shape, $scale * $n * (1.0 + self::EDGE)) >= self::SURE
+                : GammaPoisson::lowerRegularized($shape, $scale * $n * (1.0 - self::EDGE)) >= self::SURE;
+        };
+        // As the target moves toward the location the call can come and go:
+        // the first spend that calls it is found on a log scale, then halved.
+        $lo = 0.0;
+        $x = max(0.01, $spend * 1e-4);
+        while ($x < $cap && !$called($x)) {
+            $lo = $x;
+            $x *= 1.5;
+        }
+        if ($x >= $cap) {
+            if (!$called($cap)) {
+                return [$stopAt, null, null];
+            }
+            $x = $cap;
+        }
+
+        return [$stopAt, $s + self::firstTrue($called, $lo, $x), $up ? 'scale' : 'pull'];
+    }
+
+    /**
+     * The smallest x in (lo, hi] where $true holds, to a cent or 1e-4 of hi,
+     * given that it holds at hi and from there on below it to its first.
+     *
+     * @param callable(float): bool $true
+     */
+    private static function firstTrue(callable $true, float $lo, float $hi): float
+    {
+        for ($i = 0; $i < 60 && $hi - $lo > max(0.01, $hi * 1e-4); $i++) {
+            $mid = ($lo + $hi) / 2.0;
+            if ($true($mid)) {
+                $hi = $mid;
+            } else {
+                $lo = $mid;
+            }
+        }
+
+        return $hi;
+    }
+
+    /**
+     * What the spend on the locations to pull back or exclude would likely
+     * have bought at the winners' pace: their sales (and, under roas, their
+     * income) beside what it bought, with a 10th-90th percentile range. The
+     * winners' rate is pooled as each location's is, Gamma(their sales +
+     * a0, their cost + a0 / account rate), and their sale value leans on
+     * the account's by VALUE_PRIOR_SALES. At today's pace: more spend in a
+     * location usually costs more per sale. Null with no winner or nothing
+     * to move.
+     *
+     * @param array<string, array<string, mixed>> $rows
+     * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
+     * @param array{sales: float, cost: float, income: float} $winners
+     * @return ?array<string, float|null>
+     */
+    private static function moveToScale(
+        array $rows,
+        array $locations,
+        array $winners,
+        float $a0,
+        float $rate,
+        float $aov,
+        string $metric
+    ): ?array {
+        $moved = ['cost' => 0.0, 'sales' => 0.0, 'income' => 0.0];
+        foreach ($locations as $l) {
+            $class = $rows[$l['key']]['class'];
+            if ($class === 'pull' || $class === 'exclude') {
+                $moved['cost'] += $l['cost'];
+                $moved['sales'] += $l['sales'];
+                $moved['income'] += $l['income'];
+            }
+        }
+        if (!($winners['cost'] > 0.0) || !($moved['cost'] > 0.0)) {
+            return null;
+        }
+        $a = $winners['sales'] + $a0;
+        $b = $winners['cost'] + $a0 / $rate;
+        $value = $metric === 'roas'
+            ? ($winners['income'] + self::VALUE_PRIOR_SALES * $aov) / ($winners['sales'] + self::VALUE_PRIOR_SALES)
+            : null;
+        $sales = [$a / $b, self::quantile(self::LOW, $a, $b), self::quantile(self::HIGH, $a, $b)];
+        $sales = array_map(static fn (float $r): float => $r * $moved['cost'], $sales);
+
+        return [
+            'spend' => $moved['cost'],
+            'sales' => $moved['sales'],
+            'income' => $metric === 'roas' ? $moved['income'] : null,
+            'likely_sales' => $sales[0],
+            'likely_sales_low' => $sales[1],
+            'likely_sales_high' => $sales[2],
+            'likely_income' => $value === null ? null : $sales[0] * $value,
+            'likely_income_low' => $value === null ? null : $sales[1] * $value,
+            'likely_income_high' => $value === null ? null : $sales[2] * $value,
         ];
     }
 

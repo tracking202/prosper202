@@ -128,6 +128,44 @@ func TestReportGeoTableSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// --compare previous asks for the window before; the table keeps previous_class and the test budget, and the
+// note says how many locations moved and what the spend on losers would likely have bought at the winners' pace.
+func TestReportGeoComparesAndPricesTheMove(t *testing.T) {
+	body := strings.Replace(geoBody, `"sale_value":null},
+ {"id":21`, `"sale_value":null,"stop_at":null,"call_at":null,"call_toward":null,"previous_class":"keep"},
+ {"id":21`, 1)
+	body = strings.Replace(body, `"share_of_spend":0.1709,"sale_value":null}]`, `"share_of_spend":0.1709,"sale_value":null,"stop_at":null,"call_at":null,"call_toward":null,"previous_class":"exclude"},
+ {"id":30,"name":"Canada","country_code":"CA","country_name":null,"location":"Canada","total_clicks":100,"total_cost":60,"total_leads":1,"total_income":50,"cpa":60,"epc":0.5,
+  "class":"keep","bid_adjustment":0,"chance_beats_target":0.31,"estimate":27.1,"estimate_low":20.2,"estimate_high":36.3,"seen":60,"performance":0.92,"spend_not_earning":4.6,"share_of_spend":0.01,"sale_value":null,"stop_at":112.4,"call_at":340.1,"call_toward":"pull","previous_class":null}]`, 1)
+	body = strings.Replace(body, `"scale_cost":4200,"scale_sales":210}`, `"scale_cost":4200,"scale_sales":210,
+  "move_to_scale":{"spend":2840,"sales":66,"income":null,"likely_sales":141.3,"likely_sales_low":129.8,"likely_sales_high":153.2,"likely_income":null,"likely_income_low":null,"likely_income_high":null}}`, 1)
+	body = strings.Replace(body, `"currency":"USD"`, `"window":{"time_from":1,"time_to":2},"previous":{"time_from":0,"time_to":0,"judged":true,"not_judged_because":null,"classes":null},"currency":"USD"`, 1)
+	if !strings.Contains(body, `"move_to_scale"`) || !strings.Contains(body, `"Canada"`) || !strings.Contains(body, `"previous":{`) {
+		t.Fatal("the test body was not built")
+	}
+	requests := geoServer(t, true, geoAnswers(body))
+	stdout, stderr, err := executeCommand("report", "geo", "--compare", "PREVIOUS", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	if q := requests()[0].query; q.Get("compare") != "previous" {
+		t.Errorf("compare = %q, want previous", q.Get("compare"))
+	}
+	for _, want := range []string{"previous_class", "call_at", "stop_at", "112.4", "340.1"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("table lacks %q:\n%s", want, stdout)
+		}
+	}
+	for _, want := range []string{
+		"The $2840.00 on pull and exclude locations bought 66 sale(s); at the winners' pace it would likely have bought 141 (130 to 153).",
+		"1 location(s) changed class since the window before.",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+}
+
 // --export prints one list bare, ready to paste; all prints each under its title; an empty one says so on stderr.
 func TestReportGeoExportPrintsTheLists(t *testing.T) {
 	geoServer(t, true, geoAnswers(geoBody))
@@ -197,6 +235,7 @@ func TestReportGeoRefusesWhatItCannotRead(t *testing.T) {
 		{[]string{"--level", "zip"}, "level"},
 		{[]string{"--metric", "cpc"}, "metric"},
 		{[]string{"--export", "facebook"}, "export"},
+		{[]string{"--compare", "last"}, "compare"},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
@@ -245,5 +284,22 @@ func TestReportGeoUsesAccountCurrency(t *testing.T) {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 		}
+	}
+}
+
+// --compare with no window is the server's 422 on compare; the hint names the flags that give it one.
+func TestReportGeoCompareWithNoWindowSaysWhichFlagsGiveOne(t *testing.T) {
+	geoServer(t, true, func(string, url.Values) (int, string) {
+		return 422, `{"error":true,"message":"Invalid compare","status":422,"code":"validation_failed","field_errors":{"compare":"Needs a window with both ends: a period, or time_from and time_to"}}`
+	})
+	_, _, err := executeCommand("report", "geo", "--compare", "previous")
+	if err == nil {
+		t.Fatal("a 422 must fail the command")
+	}
+	if got := exitCodeForError(err); got != ExitValidation {
+		t.Errorf("exit code %d, want %d (validation)", got, ExitValidation)
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "--period") || !strings.Contains(hint, "--time-from") {
+		t.Errorf("hint %q must name --period and --time-from", hint)
 	}
 }

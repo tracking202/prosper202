@@ -16,6 +16,7 @@ declare(strict_types=1);
 
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Report\Geo\WorldMap;
 use Tracking202\Analyze\AnalyzeReportController;
 use Tracking202\Report\ReportFilterInput;
 use Tracking202\Report\ReportPrefsStore;
@@ -49,6 +50,8 @@ $levelNames = ['country' => 'Country', 'region' => 'Region', 'city' => 'City'];
 $metrics = ['cpa' => 'Cost per sale', 'roas' => 'Return on spend'];
 $text = static fn (string $name): string => isset($_GET[$name]) && is_string($_GET[$name]) ? trim($_GET[$name]) : '';
 $asked = [
+    'aff_campaign_id' => $text('aff_campaign_id'),
+    'ppc_account_id' => $text('ppc_account_id'),
     'level' => $text('level'),
     'metric' => $text('metric'),
     'target' => $text('target'),
@@ -65,12 +68,15 @@ $accountId = (int) ($_SESSION['user_own_id'] ?? 0);
 $report = null;
 $fieldErrors = [];
 $currency = 'USD';
+$lists = ['aff_campaign_id' => [], 'ppc_account_id' => []];
 try {
+    $lists = array_intersect_key($store->lists($accountId), $lists) + $lists;
     $reports = new ReportsController($db, $accountId);
     $currency = $reports->accountCurrency();
     $report = $reports->geo(array_filter([
         'time_from' => (string) $time['from'],
         'time_to' => (string) $time['to'],
+        'compare' => 'previous',
     ] + $asked, static fn (string $v): bool => $v !== ''));
 } catch (ValidationException $invalid) {
     $fieldErrors = $invalid->getFieldErrors() ?: ['level' => $invalid->getMessage()];
@@ -102,6 +108,22 @@ $floorsNote = 'Nothing is called before your account has 10 sales'
 $figure = static fn (?float $v): string => $v === null ? '' : ($metric === 'cpa' ? $money($v) : number_format($v, 2) . 'x');
 
 $filters = [
+    [
+        'name' => 'aff_campaign_id',
+        'label' => 'Campaign',
+        'type' => 'select',
+        'value' => $asked['aff_campaign_id'],
+        'options' => $lists['aff_campaign_id'],
+        'error' => $fieldErrors['aff_campaign_id'] ?? '',
+    ],
+    [
+        'name' => 'ppc_account_id',
+        'label' => 'Traffic source account',
+        'type' => 'select',
+        'value' => $asked['ppc_account_id'],
+        'options' => $lists['ppc_account_id'],
+        'error' => $fieldErrors['ppc_account_id'] ?? '',
+    ],
     [
         'name' => 'level',
         'label' => 'Judge',
@@ -213,7 +235,30 @@ template_top('Geo Confidence');
         echo p202_flash('info', 'Listed but not judged: ' . (string) $report['not_judged_because']);
     } else {
         $model = $report['model'];
-        $classes = $report['totals']['classes']; ?>
+        $classes = $report['totals']['classes'];
+        $moved = $report['totals']['move_to_scale'];
+        if ($moved !== null) {
+            $range = static fn (float $low, float $high, callable $as): string => $as($low) . ' to ' . $as($high);
+            $count = static fn (float $n): string => number_format($n);
+            $pulled = (int) $classes['pull']['locations'] + (int) $classes['exclude']['locations'];
+            $where = $pulled === 1 ? 'the location' : 'the ' . number_format($pulled) . ' locations';
+            if ($metric === 'roas') {
+                $headline = $money((float) $moved['spend']) . " went to $where to pull back or exclude and earned "
+                    . $money((float) $moved['income']) . '. Spent where your winners are, it would likely have earned '
+                    . $money((float) $moved['likely_income']) . ' (' . $range((float) $moved['likely_income_low'], (float) $moved['likely_income_high'], $money) . ').';
+            } else {
+                $sales = (float) $moved['sales'];
+                $headline = $money((float) $moved['spend']) . " went to $where to pull back or exclude and bought "
+                    . $e($count($sales)) . ($sales == 1.0 ? ' sale' : ' sales') . '. Spent where your winners are, it would likely have bought '
+                    . $e($count((float) $moved['likely_sales'])) . ' (' . $e($range((float) $moved['likely_sales_low'], (float) $moved['likely_sales_high'], $count)) . ').';
+            } ?>
+            <div class="p202-panel mb-3">
+                <div class="p202-panel__body">
+                    <p class="fs-5 mb-1"><?php echo $headline; ?></p>
+                    <div class="form-text">At your winners' pace in this range, 10th to 90th percentile. More spend in a location usually costs more per sale, so treat it as the most the move is likely worth.</div>
+                </div>
+            </div>
+        <?php } ?>
         <div class="p202-tiles mb-3">
             <div class="p202-tile is-muted">
                 <div class="p202-tile__label">Target</div>
@@ -236,6 +281,54 @@ template_top('Geo Confidence');
                 <div class="p202-tile__sub"><?php echo $money((float) $classes['early']['cost']); ?> spend</div>
             </div>
         </div>
+        <?php if ($report['level'] === 'country') {
+            $onMap = [];
+            foreach ($report['data'] as $row) {
+                $code = strtoupper((string) ($row['country_code'] ?? ''));
+                if ($code === '' || !WorldMap::drawn($code) || $row['class'] === null) {
+                    continue;
+                }
+                $sure = match ($row['class']) {
+                    'scale' => $row['chance_beats_target'],
+                    'pull', 'exclude' => $row['chance_beats_target'] === null ? null : 1.0 - (float) $row['chance_beats_target'],
+                    default => null,
+                };
+                $line = $row['location'] . ': ' . $classLabels[$row['class']];
+                $bid = $bidText($row);
+                $line .= ($bid === '' ? '' : ", bid $bid") . ($sure === null ? '' : ', ' . $percent((float) $sure) . ' sure');
+                $onMap[$code] = ['class' => $row['class'], 'sure' => $sure === null ? null : (float) $sure, 'title' => $line];
+            }
+            if ($onMap !== []) { ?>
+                <figure class="p202-geo-map">
+                    <?php echo WorldMap::svg($onMap, 'Map of each country\'s verdict'); ?>
+                    <figcaption class="p202-geo-map__legend">
+                        <span><span class="p202-geo-map__key is-scale"></span>Scale</span>
+                        <span><span class="p202-geo-map__key is-pull"></span>Pull back</span>
+                        <span><span class="p202-geo-map__key is-exclude"></span>Exclude</span>
+                        <span><span class="p202-geo-map__key is-keep"></span>Keep or too early</span>
+                        <span><span class="p202-geo-map__key"></span>No cost or sales</span>
+                        <span>Darker is surer. Point at a country for its call.</span>
+                    </figcaption>
+                </figure>
+            <?php }
+        } ?>
+    <?php } ?>
+
+    <?php
+    // Last range's verdict beside each row, when both ranges were judged.
+    $comparable = $report['judged'] && ($report['previous']['judged'] ?? false);
+    if ($comparable) {
+        $changed = 0;
+        foreach ($report['data'] as $row) {
+            if ($row['class'] !== null && ($row['previous_class'] ?? null) !== null && $row['previous_class'] !== $row['class']) {
+                $changed++;
+            }
+        }
+        $previousSpan = date('M j', (int) $report['previous']['time_from']) . ' to ' . date('M j', (int) $report['previous']['time_to']);
+        ?>
+        <p class="form-text"><?php echo $changed === 0
+            ? 'No location changed its call since the range before (' . $e($previousSpan) . ').'
+            : $e(number_format($changed)) . ($changed === 1 ? ' location changed its call' : ' locations changed their call') . ' since the range before (' . $e($previousSpan) . '), judged against this range\'s target.'; ?></p>
     <?php } ?>
 
     <div class="p202-table-wrap">
@@ -246,6 +339,7 @@ template_top('Geo Confidence');
                     <th scope="col"><?php echo $e($levelNames[$report['level']]); ?></th>
                     <th scope="col">Do</th>
                     <th scope="col" class="num">Bid</th>
+                    <th scope="col">Test budget</th>
                     <th scope="col" class="num">Chance it beats the target</th>
                     <th scope="col" class="num">Likely <?php echo $metric === 'cpa' ? 'cost per sale' : 'return'; ?></th>
                     <th scope="col" class="num">Range</th>
@@ -258,8 +352,18 @@ template_top('Geo Confidence');
                 <?php foreach ($report['data'] as $row) { ?>
                     <tr>
                         <td><?php echo $e($row['location']); ?></td>
-                        <td><?php if ($row['class'] !== null) { ?><span class="<?php echo $classTone[$row['class']]; ?>"><?php echo $e($classLabels[$row['class']]); ?></span><?php } ?></td>
+                        <td><?php if ($row['class'] !== null) { ?><span class="<?php echo $classTone[$row['class']]; ?>"><?php echo $e($classLabels[$row['class']]); ?></span><?php
+                            if ($comparable) {
+                                $was = $row['previous_class'] ?? null;
+                                if ($was === null) { ?><div class="form-text">new this range</div><?php
+                                } elseif ($was !== $row['class']) { ?><div class="form-text">was <?php echo $e($classLabels[$was] ?? $was); ?></div><?php }
+                            }
+                        } ?></td>
                         <td class="num"><?php echo $row['class'] === null ? '' : $e($bidText($row)); ?></td>
+                        <td><?php
+                            if (($row['call_at'] ?? null) !== null) { ?><div><?php echo $row['call_toward'] === 'scale' ? 'Likely a winner at about' : 'Likely pulled back at about'; ?> <?php echo $money((float) $row['call_at']); ?> spent</div><?php }
+                            if (($row['stop_at'] ?? null) !== null) { ?><div class="form-text">Pull back at <?php echo $money((float) $row['stop_at']); ?> spent with no more sales</div><?php }
+                        ?></td>
                         <td class="num"><?php echo $row['chance_beats_target'] === null ? '' : $percent((float) $row['chance_beats_target']); ?></td>
                         <td class="num"><?php echo $figure($row['estimate'] === null ? null : (float) $row['estimate']); ?></td>
                         <td class="num"><?php echo $row['estimate_low'] === null ? '' : $figure((float) $row['estimate_low']) . ' &ndash; ' . $figure((float) $row['estimate_high']); ?></td>
@@ -271,7 +375,7 @@ template_top('Geo Confidence');
             </tbody>
         </table>
     </div>
-    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more to beat or miss the target by 5%, half the smallest bid change, so a Keep can show 80% or more: likely ahead, by less than a bid change is worth. Exclude is 90% sure with enough seen. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
+    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more to beat or miss the target by 5%, half the smallest bid change, so a Keep can show 80% or more: likely ahead, by less than a bid change is worth. Exclude is 90% sure with enough seen. Test budget, for a location not yet called: about where its pace so far would call it, and the most it can spend with no further sale before it is pulled back, each its total spend in this range. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
 
     <?php
     $accountSales = $report['judged'] ? (float) $report['model']['account_sales'] : 0.0;

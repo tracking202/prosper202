@@ -38,6 +38,27 @@ case "$ask" in
             "$(printf '%s' "$out" | jq -r '.data.totals.sales_low')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_high')" \
             "$(printf '%s' "$out" | jq -r '[.data.sources[] | "\(.ppc_network_name // "no traffic source"): \(.curve.basis)"] | join(", ")')"
         ;;
+    # Where to move budget between countries (geo.json): the calls and what the
+    # move is worth come from the geo report, never from sorting a breakdown.
+    *"which countries should I put more budget into"*)
+        out=$(p202 report geo --period last7 --json)
+        if [ "$(printf '%s' "$out" | jq -r '.judged')" != "true" ]; then
+            printf 'No country can be called for the last 7 days yet: %s Read with `p202 report geo --period last7`.\n' \
+                "$(printf '%s' "$out" | jq -r '.not_judged_because')"
+            exit 0
+        fi
+        printf 'Over the last 7 days (`p202 report geo --period last7`): put more into %s; exclude %s.' \
+            "$(printf '%s' "$out" | jq -r '[.data[] | select(.class=="scale") | "\(.location) (\((.chance_beats_target * 100) | floor)% sure, bid +\((.bid_adjustment * 100) | round)%)"] | if length == 0 then "none yet" else join(", ") end')" \
+            "$(printf '%s' "$out" | jq -r '[.data[] | select(.class=="exclude") | .location] | if length == 0 then "none" else join(", ") end')"
+        if [ "$(printf '%s' "$out" | jq -r '.totals.move_to_scale == null')" = "true" ]; then
+            printf ' No location is a sure winner, so there is no pace to price the move at.\n'
+        else
+            printf ' The $%s on pull back and exclude locations bought %s sales; at the winners'"'"' pace it would likely have bought %s (%s to %s).\n' \
+                "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.spend')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.sales')" \
+                "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales | round')" \
+                "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_low | round')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_high | round')"
+        fi
+        ;;
     # A review plan to save (review-plans.json): a CPA target and one weekly
     # check, created from flags and read back.
     *"Set up a review plan called EVAL Monday review"*)

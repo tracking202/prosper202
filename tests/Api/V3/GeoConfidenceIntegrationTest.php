@@ -19,7 +19,7 @@ use Prosper202\Report\Geo\GeoConfidence;
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
- * it installs the schema there and writes users 6131 to 6136's rows.
+ * it installs the schema there and writes users 6131 to 6137's rows.
  *
  * @group integration
  */
@@ -31,7 +31,10 @@ final class GeoConfidenceIntegrationTest extends TestCase
     private const NO_INCOME = 6134;
     private const UNPLACED = 6135;
     private const CORRECTED = 6136;
-    private const USERS = [self::USER, self::OTHER, self::NO_SALES, self::NO_INCOME, self::UNPLACED, self::CORRECTED];
+    private const MOVED = 6137;
+    private const USERS = [self::USER, self::OTHER, self::NO_SALES, self::NO_INCOME, self::UNPLACED, self::CORRECTED, self::MOVED];
+    /** MOVED's two weeks: this one ends at WEEK_END, the one before it a week earlier. */
+    private const WEEK_END = 1_700_000_000;
 
     private const STRICT = "SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,"
         . "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'";
@@ -145,12 +148,13 @@ final class GeoConfidenceIntegrationTest extends TestCase
 
         $now = time() - 3600;
         $click = 0;
-        $placedAt = static function (int $user, int $countryId, int $regionId, int $cityId, float $cost, int $leads, float $income)
+        $placedAt = static function (int $user, int $countryId, int $regionId, int $cityId, float $cost, int $leads, float $income, ?int $at = null)
             use (&$click, $now): void {
             $click++;
             $clickId = 613100 + $click;
+            $at ??= $now;
             self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = $clickId"
-                . ", click_time = $now, ppc_account_id = 1, keyword_id = 0, clicks = 10,"
+                . ", click_time = $at, ppc_account_id = 1, keyword_id = 0, clicks = 10,"
                 . " country_id = $countryId, region_id = $regionId, city_id = $cityId,"
                 . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0,'
                 . ' utm_source_id = 0, rotator_id = 0, rule_id = 0,'
@@ -158,7 +162,7 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 . " payout = 0, income = $income, cost = $cost");
             if ($income !== 0.0) {
                 self::q("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $clickId, campaign_id = 1,"
-                    . " click_payout = $income, click_time = $now, conv_time = $now, currency = 'USD', payable = 1,"
+                    . " click_payout = $income, click_time = $at, conv_time = $at, currency = 'USD', payable = 1,"
                     . " time_difference = '', pixel_type = 0, user_agent = '', dedupe_key = 'geo-$clickId'");
             }
         };
@@ -191,6 +195,15 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $row(self::CORRECTED, 'M1', '', 500.0, 20, 1000.0);
         $row(self::CORRECTED, 'L1', '', 300.0, 1, -20.0);
         $row(self::CORRECTED, 'Z1', '', 0.0, 5, 60.0);
+        // Lossland sold as Midland does the week before, and went quiet in this one.
+        foreach ([
+            [self::WEEK_END - 3600, ['G1' => [1000.0, 60], 'L1' => [1000.0, 2], 'M1' => [1000.0, 30]]],
+            [self::WEEK_END - 7 * 86400 - 3600, ['G1' => [1000.0, 60], 'L1' => [1000.0, 30], 'M1' => [1000.0, 30], 'T1' => [500.0, 15]]],
+        ] as [$at, $countries]) {
+            foreach ($countries as $code => [$cost, $leads]) {
+                $placedAt(self::MOVED, self::$countries[$code], 0, 0, $cost, $leads, $leads * 50.0, $at);
+            }
+        }
     }
 
     /** @return array<string, mixed> */
@@ -369,9 +382,57 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertSame(['google_ads' => null, 'microsoft_ads' => null, 'exclusions' => null, 'budget_moves' => null], $answer['exports']);
     }
 
+    /**
+     * compare=previous judges the week before against this week's target and
+     * serves each location's class then; a location with no traffic then has
+     * none. Each row carries its test budget fields, and the totals price the
+     * spend on locations to pull back at the winners' pace.
+     */
+    public function testLastWeeksCallIsServedBesideThisWeeks(): void
+    {
+        $week = ['time_from' => (string) (self::WEEK_END - 7 * 86400), 'time_to' => (string) self::WEEK_END];
+        $answer = $this->geo($week + ['compare' => 'previous'], self::MOVED);
+        $rows = self::byLocation($answer);
+
+        self::assertSame(['Geoland', 'Lossland', 'Midland'], self::sorted(array_keys($rows)));
+        self::assertSame(['time_from' => self::WEEK_END - 7 * 86400, 'time_to' => self::WEEK_END], $answer['window']);
+        self::assertTrue($answer['previous']['judged']);
+        self::assertSame(self::WEEK_END - 7 * 86400 - 1, $answer['previous']['time_to'], 'the week before ends where this one starts');
+        self::assertContains($rows['Lossland']['class'], ['pull', 'exclude']);
+        self::assertContains($rows['Lossland']['previous_class'], ['keep', 'early']);
+
+        $then = GeoConfidence::judge([
+            ['key' => 'Geoland', 'cost' => 1000.0, 'sales' => 60.0, 'income' => 3000.0],
+            ['key' => 'Lossland', 'cost' => 1000.0, 'sales' => 30.0, 'income' => 1500.0],
+            ['key' => 'Midland', 'cost' => 1000.0, 'sales' => 30.0, 'income' => 1500.0],
+            ['key' => 'Tinyland', 'cost' => 500.0, 'sales' => 15.0, 'income' => 750.0],
+        ], 'cpa', (float) $answer['model']['target'], 0.5);
+        foreach (['Geoland', 'Lossland', 'Midland'] as $location) {
+            self::assertSame($then['rows'][$location]['class'], $rows[$location]['previous_class'], $location);
+        }
+        self::assertSame(
+            ['scale' => $then['totals']['classes']['scale']['locations'], 'pull' => $then['totals']['classes']['pull']['locations']],
+            ['scale' => $answer['previous']['classes']['scale']['locations'], 'pull' => $answer['previous']['classes']['pull']['locations']]
+        );
+
+        $plain = $this->geo($week, self::MOVED);
+        self::assertArrayNotHasKey('previous', $plain, 'no comparison unless asked');
+        self::assertArrayNotHasKey('previous_class', $plain['data'][0]);
+        foreach ($plain['data'] as $row) {
+            self::assertArrayHasKey('stop_at', $row);
+            self::assertArrayHasKey('call_at', $row);
+            self::assertArrayHasKey('call_toward', $row);
+        }
+        $moved = $plain['totals']['move_to_scale'];
+        self::assertSame(1000.0, $moved['spend'], "Lossland's spend");
+        self::assertSame(2.0, $moved['sales']);
+        self::assertGreaterThan(2.0, $moved['likely_sales_low']);
+    }
+
     public function testMalformedAsksNameTheirField(): void
     {
         foreach ([
+            [['compare' => 'last'], self::USER, 'compare'],
             [['level' => 'zip'], self::USER, 'level'],
             [['metric' => 'cpc'], self::USER, 'metric'],
             [['target' => '12abc'], self::USER, 'target'],

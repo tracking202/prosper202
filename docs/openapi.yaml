@@ -5431,6 +5431,20 @@ paths:
         list.
 
 
+        A `keep` or `early` location that could be called carries a test
+        budget, each the location's total spend, not the spend to add:
+        `call_at`, the spend by which it is likely called at its likely pace
+        (most such locations are called by the time a quarter more than the
+        spend to add is spent), and `call_toward`, the class that call is
+        likely to be (`scale` or `pull`); and `stop_at`, the spend with no more
+        sales at which it would be pulled back, which is never late. Both
+        model the target and the account moving with that spend, and are null
+        when reaching them would take more than the account's own spend. `totals.move_to_scale`
+        prices the pull and exclude spend at the scale locations' pooled pace:
+        the sales (and under `roas` the income) it likely would have bought
+        there, with a 10th-90th percentile range.
+
+
         Needs access_to_campaign_data (403 otherwise): the answer names every
         location's results, so it is not masked. Servers that serve it say
         `features.report_geo` in /capabilities (1.9.81 and later).
@@ -5468,6 +5482,18 @@ paths:
             default: 50
             minimum: 10
             maximum: 300
+        - name: compare
+          in: query
+          description: >-
+            `previous` judges the window before as well, against this window's
+            target, and adds each location's `previous_class` (null where it
+            had nothing to judge), the two windows in `window` and `previous`,
+            and the window before's class totals. The window before is stepped
+            back as GET /reports/summary's compare=previous does, with the
+            same 422s on `compare`.
+          schema:
+            type: string
+            enum: [previous]
         - $ref: "#/components/parameters/period"
         - $ref: "#/components/parameters/windowFrom"
         - $ref: "#/components/parameters/windowTo"
@@ -5579,6 +5605,27 @@ paths:
                         sale_value:
                           type: number
                           nullable: true
+                        call_at:
+                          type: number
+                          nullable: true
+                          description: >-
+                            The location's total spend by which this keep or
+                            early location is likely called; null when it is
+                            called, has no cost, or would need more than the
+                            account's own spend added
+                        call_toward:
+                          type: string
+                          nullable: true
+                          enum: [scale, pull, null]
+                        stop_at:
+                          type: number
+                          nullable: true
+                          description: The location's total spend, with no more sales, at which it would be pulled back
+                        previous_class:
+                          type: string
+                          nullable: true
+                          enum: [scale, keep, early, pull, exclude, null]
+                          description: With compare=previous; null where the window before had nothing to judge
                   level:
                     type: string
                   available_levels:
@@ -5606,8 +5653,13 @@ paths:
                     nullable: true
                     description: >-
                       Locations, cost and sales per class, the cost in pull and
-                      exclude, and `no_cost` (locations with no cost recorded, set
-                      aside as early: their count and sales)
+                      exclude, `no_cost` (locations with no cost recorded, set
+                      aside as early: their count and sales), and
+                      `move_to_scale` (null with no scale location): the pull
+                      and exclude `spend`, the `sales` and `income` it bought,
+                      and `likely_sales` and `likely_income` (each with `_low`
+                      and `_high`; income only under roas) at the scale
+                      locations' pace
                   unplaced:
                     type: object
                     description: Traffic GeoIP could not place, summed apart and judged nowhere
@@ -5638,6 +5690,32 @@ paths:
                         nullable: true
                       budget_moves:
                         type: string
+                        nullable: true
+                  window:
+                    type: object
+                    description: With compare=previous, the seconds `data` covers
+                    properties:
+                      time_from:
+                        type: integer
+                      time_to:
+                        type: integer
+                  previous:
+                    type: object
+                    description: >-
+                      With compare=previous: the window before, whether it was
+                      judged and why not, and its class totals
+                    properties:
+                      time_from:
+                        type: integer
+                      time_to:
+                        type: integer
+                      judged:
+                        type: boolean
+                      not_judged_because:
+                        type: string
+                        nullable: true
+                      classes:
+                        type: object
                         nullable: true
                   currency:
                     type: string

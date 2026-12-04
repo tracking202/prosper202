@@ -473,6 +473,126 @@ final class GeoConfidenceTest extends TestCase
         }
     }
 
+    /**
+     * Random accounts, cpa and roas, each location moved as stop_at and
+     * call_at say: spend to stop_at with no further sale and judge() pulls
+     * it back (it may come sooner, never later); spend to call_at at its
+     * pace and it is mostly called the way call_toward says, within a
+     * quarter more spend, since the prior's strength is held.
+     *
+     * @return \Generator<string, array{0: list<array{key: string, cost: float, sales: float, income: float}>, 1: string}>
+     */
+    public static function accounts(): \Generator
+    {
+        mt_srand(11);
+        for ($i = 0; $i < 400; $i++) {
+            $locations = [];
+            for ($j = 0, $n = mt_rand(3, 9); $j < $n; $j++) {
+                $cost = (float) mt_rand(50, 20000);
+                $sales = (float) max(0, round($cost / mt_rand(10, 200) * mt_rand(50, 150) / 100));
+                $locations[] = ['key' => "L$j", 'cost' => $cost, 'sales' => $sales, 'income' => $sales * mt_rand(30, 90)];
+            }
+            yield "account $i" => [$locations, $i % 3 === 0 ? 'roas' : 'cpa'];
+        }
+    }
+
+    public function testATestBudgetSaysWhenALocationIsCalled(): void
+    {
+        $stops = $calls = $onTime = 0;
+        foreach (self::accounts() as $name => [$locations, $metric]) {
+            try {
+                $judged = GeoConfidence::judge($locations, $metric, null, 0.5);
+            } catch (GeoConfidenceException) {
+                continue;
+            }
+            foreach ($locations as $i => $l) {
+                $row = $judged['rows'][$l['key']];
+                $open = in_array($row['class'], ['keep', 'early'], true);
+                if (!$open) {
+                    self::assertNull($row['stop_at'], "$name {$l['key']}: a called location has no test budget");
+                    self::assertNull($row['call_at']);
+                    continue;
+                }
+                $moved = static function (float $total, float $pace) use ($locations, $i, $l, $row, $metric): string {
+                    $x = $total - $l['cost'];
+                    $locations[$i]['cost'] = $total;
+                    $locations[$i]['sales'] += $pace * $x;
+                    $locations[$i]['income'] += $pace * $x * (float) ($row['sale_value'] ?? 0.0);
+
+                    return GeoConfidence::judge($locations, $metric, null, 0.5)['rows'][$l['key']]['class'];
+                };
+                if ($row['stop_at'] !== null) {
+                    $stops++;
+                    self::assertGreaterThanOrEqual($l['cost'], $row['stop_at']);
+                    $at = $l['cost'] + ($row['stop_at'] - $l['cost']) * 1.02 + 0.01;
+                    self::assertContains($moved($at, 0.0), ['pull', 'exclude'], "$name {$l['key']}: pulled back by stop_at");
+                }
+                if ($row['call_at'] !== null) {
+                    $calls++;
+                    self::assertContains($row['call_toward'], ['scale', 'pull']);
+                    $pace = $metric === 'cpa' ? 1.0 / $row['estimate'] : $row['estimate'] / $row['sale_value'];
+                    $at = $l['cost'] + ($row['call_at'] - $l['cost']) * 1.25;
+                    $want = $row['call_toward'] === 'scale' ? ['scale'] : ['pull', 'exclude'];
+                    $onTime += in_array($moved($at, $pace), $want, true) ? 1 : 0;
+                } else {
+                    self::assertNull($row['call_toward']);
+                }
+            }
+        }
+        self::assertGreaterThan(300, $stops, 'the accounts reach stop_at');
+        self::assertGreaterThan(25, $calls, 'the accounts reach call_at');
+        self::assertGreaterThanOrEqual(0.85 * $calls, $onTime, "most calls land by a quarter more spend: $onTime of $calls");
+    }
+
+    /**
+     * The spend on locations to pull back or exclude, priced at the winners'
+     * pooled rate: what it bought, and what it would likely have bought,
+     * with the range around it.
+     */
+    public function testTheMoneyHeadlinePricesTheLosersAtTheWinnersPace(): void
+    {
+        $got = GeoConfidence::judge(self::locations([
+            ['US', 10000, 400, 20000], ['UK', 3000, 20, 1000], ['BR', 2000, 4, 200], ['DE', 4000, 160, 8000], ['FR', 3000, 60, 3000],
+        ]), 'cpa', null, 0.5);
+        $moved = $got['totals']['move_to_scale'];
+        self::assertNotNull($moved);
+        $losers = $winners = ['cost' => 0.0, 'sales' => 0.0];
+        foreach (['US' => 10000, 'UK' => 3000, 'BR' => 2000, 'DE' => 4000, 'FR' => 3000] as $key => $cost) {
+            $class = $got['rows'][$key]['class'];
+            $sales = ['US' => 400, 'UK' => 20, 'BR' => 4, 'DE' => 160, 'FR' => 60][$key];
+            if ($class === 'pull' || $class === 'exclude') {
+                $losers['cost'] += $cost;
+                $losers['sales'] += $sales;
+            } elseif ($class === 'scale') {
+                $winners['cost'] += $cost;
+                $winners['sales'] += $sales;
+            }
+        }
+        self::assertGreaterThan(0.0, $losers['cost'], 'the case has losers');
+        self::assertGreaterThan(0.0, $winners['cost'], 'the case has winners');
+        self::assertSame($losers['cost'], $moved['spend']);
+        self::assertSame($losers['sales'], $moved['sales']);
+        $a0 = $got['model']['prior_sales'];
+        $rate = 644.0 / 22000.0;
+        $want = ($winners['sales'] + $a0) / ($winners['cost'] + $a0 / $rate) * $losers['cost'];
+        self::close($want, $moved['likely_sales'], 'likely sales at the pooled winners\' rate');
+        self::assertLessThan($moved['likely_sales'], $moved['likely_sales_low']);
+        self::assertGreaterThan($moved['likely_sales'], $moved['likely_sales_high']);
+        self::assertGreaterThan($moved['sales'], $moved['likely_sales_low'], 'the move is worth sales');
+        self::assertNull($moved['likely_income'], 'cpa prices no income');
+
+        $roas = GeoConfidence::judge(self::locations([
+            ['US', 10000, 400, 20000], ['UK', 3000, 20, 1000], ['DE', 4000, 160, 8000],
+        ]), 'roas', null, 0.5)['totals']['move_to_scale'];
+        if ($roas !== null) {
+            self::assertGreaterThan(0.0, $roas['likely_income']);
+            self::assertLessThan($roas['likely_income'], $roas['likely_income_low']);
+        }
+
+        $none = GeoConfidence::judge(self::locations([['US', 1000, 40, 0], ['UK', 1000, 40, 0]]), 'cpa', null, 0.5);
+        self::assertNull($none['totals']['move_to_scale'], 'nothing to move');
+    }
+
     /** The quantile inverts the gamma CDF the chances come from. */
     public function testQuantileInvertsTheDistribution(): void
     {

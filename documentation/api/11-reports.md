@@ -548,6 +548,7 @@ the model, so it can differ from the reported return.
 | `metric` | `cpa` | `cpa` judges cost per sale; `roas` judges income per unit of cost |
 | `target` | the account's | The cost per sale or return to beat, a number above 0 |
 | `max_increase` | `50` | The largest bid increase, in percent (10-300) |
+| `compare` | none | `previous` also judges the window before (see below) |
 
 It also takes the window and every report filter.
 
@@ -586,6 +587,32 @@ average sale value, so one large sale moves neither.
   10th and 90th percentiles), `seen` (the location's own figure, null with no
   sale or no cost), `performance` (above 1 beats the target),
   `spend_not_earning` and `share_of_spend`.
+
+A `keep` or `early` location that could be called carries a test budget,
+each figure the location's total spend in the window, not the spend to add:
+
+- `call_at`: the spend by which its pace so far likely calls it, and
+  `call_toward`, which way (`scale` or `pull`). Most such locations are
+  called by the time a quarter more than the spend to add is spent.
+- `stop_at`: the spend, with no more sales, at which it would be pulled
+  back. It is never late.
+
+Both model the account's rate and its own target moving with that spend.
+They are null for a called location, one with no cost, and one that would
+need more than the account's own spend added.
+
+`totals.move_to_scale` (null with no `scale` location) prices the money in
+`pull` and `exclude`: its `spend`, the `sales` (and `income`) it bought, and
+`likely_sales` (and under `roas` `likely_income`) with `_low` and `_high`
+(10th and 90th percentile), what the same spend would likely have bought at
+the `scale` locations' pooled pace.
+
+`compare=previous` also judges the window before, stepped back as
+`/reports/summary` steps it, against this window's target, so a class that
+changed says the location moved, not the average. Each row adds
+`previous_class` (null where the window before had nothing to judge), and
+the answer adds `window` and `previous` (`time_from`, `time_to`, `judged`,
+`not_judged_because` and its class totals in `classes`).
 
 A location with no cost recorded (or a cost below 0) says nothing about what
 a sale costs there: it is `early`, with those figures null and no bid, and

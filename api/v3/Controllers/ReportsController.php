@@ -253,7 +253,7 @@ class ReportsController
     private const array JOIN_ALIASES = ['ref', 'su', 'dm', 'i6', 'cp'];
 
     /** What GET /reports/geo takes besides the window and the filters. */
-    private const array GEO_PARAMS = ['level', 'metric', 'target', 'max_increase'];
+    private const array GEO_PARAMS = ['level', 'metric', 'target', 'max_increase', 'compare'];
 
     /** The location levels GET /reports/geo judges, each with its table and click column. */
     public const array GEO_LEVELS = [
@@ -2786,11 +2786,92 @@ class ReportsController
         }
         $target = self::geoTarget($params, $metric);
         $maxIncrease = QueryInt::param($params, 'max_increase', 50, 10, 300, 'the largest bid increase, in percent');
+        $compare = $params['compare'] ?? '';
+        if ($compare !== '' && $compare !== 'previous') {
+            throw new ValidationException('Invalid compare', ['compare' => 'Valid: previous (each location\'s class in the window before)']);
+        }
         $filters = array_diff_key($params, array_flip(self::GEO_PARAMS));
+        $windows = $compare === 'previous' ? PreviousWindow::of($filters, fn (): string => $this->accountTimezone()) : null;
+        $currency = $this->accountCurrency();
 
+        [$placed, $unplaced, $judged, $because, $ledger] = $this->geoJudged(
+            $level,
+            $windows['current'] ?? $filters,
+            $metric,
+            $target,
+            $maxIncrease,
+            $currency
+        );
+
+        $previous = null;
+        $previousClass = [];
+        if ($windows !== null) {
+            // Judged against this window's target, so a class that moved says the location moved, not the average.
+            [$thenPlaced, , $thenJudged, $thenBecause] = $this->geoJudged(
+                $level,
+                $windows['previous'],
+                $metric,
+                $target ?? ($judged === null ? null : (float) $judged['model']['target']),
+                $maxIncrease,
+                $currency
+            );
+            if ($thenJudged !== null) {
+                foreach ($thenJudged['rows'] as $key => $j) {
+                    $previousClass[self::geoId($thenPlaced[(string) $key])] = $j['class'];
+                }
+            }
+            $previous = $windows['previous_window'] + [
+                'judged' => $thenJudged !== null,
+                'not_judged_because' => $thenBecause,
+                'classes' => $thenJudged === null ? null : self::geoRounded($thenJudged['totals']['classes'], 2),
+            ];
+        }
+
+        $data = [];
+        if ($judged === null) {
+            foreach ($placed as $row) {
+                $data[] = $row + array_fill_keys(self::GEO_JUDGEMENT_FIELDS, null)
+                    + ($windows === null ? [] : ['previous_class' => $previousClass[self::geoId($row)] ?? null]);
+            }
+        } else {
+            foreach ($judged['rows'] as $key => $j) {
+                $row = $placed[(string) $key];
+                $data[] = $row + self::geoJudgement($j)
+                    + ($windows === null ? [] : ['previous_class' => $previousClass[self::geoId($row)] ?? null]);
+            }
+        }
+
+        return [
+            'data' => $data,
+            'level' => $level,
+            'available_levels' => array_keys(self::GEO_LEVELS),
+            'judged' => $judged !== null,
+            'not_judged_because' => $because,
+            // The cap as asked, in percent, beside bid adjustments served as fractions.
+            'model' => $judged === null ? null : ['max_increase' => $maxIncrease] + self::geoRounded($judged['model'], 6),
+            'totals' => $judged === null ? null : self::geoRounded($judged['totals'], 2),
+            'unplaced' => $unplaced,
+            'exports' => GeoExports::all($judged === null ? [] : array_map(static fn (array $r): array => [
+                'location' => $r['location'],
+                'class' => $r['class'],
+                'bid_adjustment' => $r['bid_adjustment'],
+            ], $data)),
+        ] + ($windows === null ? [] : ['window' => $windows['window'], 'previous' => $previous])
+            + $this->money($filters, $currency) + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * One window's locations: the placed ones keyed by their order, the
+     * unplaced sums, the judgement (null when the account cannot be judged)
+     * why not, and the spend ledger's part in its cost.
+     *
+     * @param array<string, mixed> $filters the window and the report filters
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, int|float>, 2: ?array<string, mixed>, 3: ?string, 4: ?LedgerCost}
+     */
+    private function geoJudged(string $level, array $filters, string $metric, ?float $target, int $maxIncrease, string $currency): array
+    {
         [$where, $binds, $types] = $this->filtered($filters);
         $ledger = $this->ledger($filters);
-        $currency = $this->accountCurrency();
         $rows = $this->geoRows($level, $where, $binds, $types, $ledger, $currency);
 
         $placed = [];
@@ -2843,39 +2924,19 @@ class ReportsController
             $because = $e->reason;
         }
 
-        $data = [];
-        if ($judged === null) {
-            foreach ($placed as $row) {
-                $data[] = $row + array_fill_keys(self::GEO_JUDGEMENT_FIELDS, null);
-            }
-        } else {
-            foreach ($judged['rows'] as $key => $j) {
-                $data[] = $placed[(string) $key] + self::geoJudgement($j);
-            }
-        }
+        return [$placed, $unplaced, $judged, $because, $ledger];
+    }
 
-        return [
-            'data' => $data,
-            'level' => $level,
-            'available_levels' => array_keys(self::GEO_LEVELS),
-            'judged' => $judged !== null,
-            'not_judged_because' => $because,
-            // The cap as asked, in percent, beside bid adjustments served as fractions.
-            'model' => $judged === null ? null : ['max_increase' => $maxIncrease] + self::geoRounded($judged['model'], 6),
-            'totals' => $judged === null ? null : self::geoRounded($judged['totals'], 2),
-            'unplaced' => $unplaced,
-            'exports' => GeoExports::all($judged === null ? [] : array_map(static fn (array $r): array => [
-                'location' => $r['location'],
-                'class' => $r['class'],
-                'bid_adjustment' => $r['bid_adjustment'],
-            ], $data)),
-        ] + $this->money($filters, $currency) + $this->ledgerMeta($ledger);
+    /** A placed location's identity across windows: its level's id (location rows are the install's). */
+    private static function geoId(array $row): string
+    {
+        return (string) $row['id'];
     }
 
     /** What GeoConfidence adds to each location, as GET /reports/geo serves it. */
     private const array GEO_JUDGEMENT_FIELDS = [
         'class', 'bid_adjustment', 'chance_beats_target', 'estimate', 'estimate_low', 'estimate_high',
-        'seen', 'performance', 'spend_not_earning', 'share_of_spend', 'sale_value',
+        'seen', 'performance', 'spend_not_earning', 'share_of_spend', 'sale_value', 'stop_at', 'call_at', 'call_toward',
     ];
 
     /**
@@ -2892,7 +2953,7 @@ class ReportsController
             $value = $j[$field];
             $out[$field] = match (true) {
                 !is_float($value) => $value,
-                $field === 'spend_not_earning' => round($value, 2),
+                in_array($field, ['spend_not_earning', 'stop_at', 'call_at'], true) => round($value, 2),
                 default => round($value, 4),
             };
         }

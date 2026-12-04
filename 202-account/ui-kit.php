@@ -465,6 +465,27 @@ $sections = [
 					['empty' => ['icon' => 'bi-inbox', 'title' => 'No clicks in this range', 'body' => 'Widen the range, or check that the tracking link is live.', 'action' => 'Get a tracking link', 'href' => '#reports']]
 				); ?>
 			</div>
+			<div class="mt-3">
+				<figure class="p202-geo-map">
+					<?php echo \Prosper202\Report\Geo\WorldMap::svg([
+						'US' => ['class' => 'scale', 'sure' => 0.99, 'title' => 'United States: Scale, 99% sure'],
+						'CA' => ['class' => 'keep', 'sure' => 0.6, 'title' => 'Canada: Keep'],
+						'DE' => ['class' => 'early', 'sure' => null, 'title' => 'Germany: Too early'],
+						'GB' => ['class' => 'pull', 'sure' => 0.86, 'title' => 'United Kingdom: Pull back, 86% sure'],
+						'BR' => ['class' => 'exclude', 'sure' => 0.97, 'title' => 'Brazil: Exclude, 97% sure'],
+						'SG' => ['class' => 'scale', 'sure' => 0.81, 'title' => 'Singapore: Scale, 81% sure'],
+						'FR' => ['class' => null, 'sure' => null, 'title' => 'France: not judged'],
+					], 'Example map: one country in each call'); ?>
+					<figcaption class="p202-geo-map__legend">
+						<span><span class="p202-geo-map__key is-scale"></span>Scale</span>
+						<span><span class="p202-geo-map__key is-pull"></span>Pull back</span>
+						<span><span class="p202-geo-map__key is-exclude"></span>Exclude</span>
+						<span><span class="p202-geo-map__key is-keep"></span>Keep or too early</span>
+						<span><span class="p202-geo-map__key"></span>No cost or sales</span>
+					</figcaption>
+				</figure>
+				<p class="form-text">The Geo Confidence map: darker the surer the call; a small country is a dot. France shows a country listed while the account cannot be judged.</p>
+			</div>
 		</div>
 	</div>
 </section>
