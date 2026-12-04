@@ -40,8 +40,8 @@ final class FatigueWarnings
     /** Forecasts the first tested range is made from: 9, the fewest whose 10% and 90% ends are both outcomes. */
     public const int FIRST = 9;
 
-    /** Forecasts tested a range needs before it is shown. */
-    public const int CHECK_MIN = 10;
+    /** Forecasts tested an account's own range needs before it is shown; fewer, and the install's pooled range (FatigueInstallPool) is offered instead. */
+    public const int CHECK_MIN = 30;
 
     public const float COVERAGE = 0.8;
 
@@ -105,6 +105,23 @@ final class FatigueWarnings
         }
 
         return $out;
+    }
+
+    /**
+     * Every graded forecast as [the model's earlier end, its later end (INF:
+     * none), when it happened (INF: beyond any range)], for the install's
+     * pooled range (FatigueInstallPool::range()).
+     *
+     * @param array<string, mixed> $history
+     * @param array{days: array<int, array<string, list<float>>>} $replay
+     * @return list<array{0: float, 1: float, 2: float}>
+     */
+    public static function forecasts(array $history, array $replay, ?float $target, float $extra = 0.0): array
+    {
+        return array_map(
+            static fn (array $g): array => [(float) $g['lo'], (float) $g['hi'], (float) $g['happened']],
+            self::graded($history, $replay, $target, $extra)
+        );
     }
 
     /** Whether $inside of $checked tested forecasts show the range holding COVERAGE. */

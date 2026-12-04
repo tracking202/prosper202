@@ -48,29 +48,53 @@ final class FatigueLearningTest extends TestCase
         self::assertArrayNotHasKey('warn', $out['ads'][2]);
     }
 
-    /** @return array<string, array{0: string, 1: int, 2: int, 3: bool}> */
+
+    public function testAPooledRangeWidensTheModelsOwnWhereTheAccountHasNoneOfItsOwn(): void
+    {
+        $learned = self::learned('default', false, false);
+        $learned['warnings']['pooled'] = ['q' => log(2), 'open' => false, 'coverage' => 0.8];
+        $ad = static fn (string $name, int $in, ?int $lo, int|float|null $hi): array => [
+            'name' => $name, 'crossIn' => $in, 'crossLo' => $lo, 'crossHi' => $hi,
+            'fit' => [], 'win' => [['d' => 14, 'impr' => 100]], 'impr7' => 700, 'last' => 14,
+        ];
+        $model = ['ads' => [$ad('crossing', 10, 8, 12), $ad('open', 30, 20, INF), $ad('over', 0, null, null)]];
+        $out = FatigueLearning::annotate($model, $learned);
+        self::assertSame(['in' => 10, 'lo' => 4, 'hi' => 24], $out['ads'][0]['warn']);
+        self::assertSame(['in' => 30, 'lo' => 10, 'hi' => INF], $out['ads'][1]['warn']);
+        self::assertArrayNotHasKey('warn', $out['ads'][2]);
+        // The account's own calibration, where it has one, comes first.
+        $learned['warnings']['calibrated'] = ['axis' => 'time', 'bias' => 0.0, 'lo' => 0.0, 'hi' => 0.0];
+        self::assertSame(['in' => 10, 'lo' => 10, 'hi' => 10], FatigueLearning::annotate($model, $learned)['ads'][0]['warn']);
+    }
+
+    /** @return array<string, array{0: string, 1: int, 2: int}> */
     public static function accounts(): array
     {
-        // Simulated accounts (tuning seeds) whose learned prior is kept (as many caught, one false alarm fewer)
-        // and refused (one fewer caught).
+        // Simulated accounts (tuning seeds): one whose pooled prior changes nothing the gate reads, one whose
+        // prior catches 5 fewer falls.
         return [
-            'kept' => ['fast', 425243, 120, true],
-            'refused' => ['holiday', 429242, 120, false],
+            'unchanged' => ['fast', 425242, 120],
+            'fewer caught' => ['exposure', 427242, 120],
         ];
     }
 
     /** @dataProvider accounts */
-    public function testALearnedPriorIsNeverWorseOnTheAccountsOwnRecord(string $kind, int $seed, int $days, bool $kept): void
+    public function testAPriorIsUsedOnlyWhereThePairedGateAcceptsIt(string $kind, int $seed, int $days): void
     {
         $account = FatigueSimulator::account($kind, $seed);
         $learned = FatigueLearner::learn(FatigueEvaluation::history($account, $days), $account['target']);
         self::assertSame(FatigueLearner::VERSION, $learned['version']);
         self::assertNotNull($learned['prior']['estimate']);
+        self::assertSame(1, $learned['prior']['accounts'], 'alone: no other account to pool with');
+        $gate = $learned['prior']['gate'];
+        self::assertSame($gate['accepted'], $learned['prior']['used']);
+        self::assertFalse($learned['prior']['used']);
+        self::assertArrayNotHasKey('prior', FatigueLearning::options($learned));
+        // The paired sums are the two records' differences.
         $was = $learned['default_record'];
         $now = $learned['prior']['record'];
-        self::assertSame($kept, $learned['prior']['used']);
-        self::assertSame(FatigueLearner::priorHelps($was, $now), $learned['prior']['used']);
-        self::assertSame($kept, array_key_exists('prior', FatigueLearning::options($learned)));
+        self::assertSame((float) ($now['caught'] - $was['caught']), $gate['catches'][0]);
+        self::assertSame((float) ($now['false_alarms'] - $was['false_alarms']), $gate['false_alarms'][0]);
         self::assertSame($learned['fall']['held'] || $learned['prior']['used'] ? 'account' : 'default', $learned['basis']);
         if (!$learned['fall']['held']) {
             self::assertSame(FatigueGrader::DEFAULT_STEP, $learned['fall']['step']);
@@ -87,15 +111,31 @@ final class FatigueLearningTest extends TestCase
         self::assertSame(array_column($plain['ads'], 'name'), array_column($read['ads'], 'name'));
     }
 
-    public function testAPriorIsUsedOnlyWhenItIsStrictlyBetterAndATieKeepsTheDefault(): void
+    public function testLearningAloneIsConcludingWithOnlyItsOwnObservationAndAPoolCountsEveryAccount(): void
     {
-        $was = ['false_alarms' => 2, 'caught' => 10];
-        self::assertFalse(FatigueLearner::priorHelps($was, ['false_alarms' => 2, 'caught' => 10]), 'a tie keeps the default');
-        self::assertTrue(FatigueLearner::priorHelps($was, ['false_alarms' => 2, 'caught' => 11]), 'more caught, as many false alarms');
-        self::assertTrue(FatigueLearner::priorHelps($was, ['false_alarms' => 1, 'caught' => 11]));
-        self::assertTrue(FatigueLearner::priorHelps($was, ['false_alarms' => 1, 'caught' => 10]), 'as many caught, fewer false alarms');
-        self::assertFalse(FatigueLearner::priorHelps($was, ['false_alarms' => 3, 'caught' => 14]), 'more false alarms');
-        self::assertFalse(FatigueLearner::priorHelps($was, ['false_alarms' => 0, 'caught' => 9]), 'fewer caught');
+        $a = FatigueSimulator::account('slow', 426243);
+        $b = FatigueSimulator::account('weekday', 428243);
+        $c = FatigueSimulator::account('few', 430242);
+        $seenA = FatigueLearner::observe(FatigueEvaluation::history($a, 60), $a['target']);
+        self::assertSame(
+            FatigueLearner::learn(FatigueEvaluation::history($a, 60), $a['target']),
+            FatigueLearner::conclude($seenA, [], 'self')
+        );
+        $pool = [
+            'b' => FatigueLearner::observe(FatigueEvaluation::history($b, 60), $b['target'])['observation'],
+            'c' => FatigueLearner::observe(FatigueEvaluation::history($c, 60), $c['target'])['observation'],
+        ];
+        self::assertNull($pool['c']['raw'], 'too few samples: nothing to pool');
+        $pooled = FatigueLearner::conclude($seenA, $pool, 'a');
+        self::assertSame(2, $pooled['prior']['accounts'], 'a and b: c has no estimate');
+        self::assertSame($seenA['observation'], $pooled['observation']);
+        if ($pooled['warnings']['pool'] !== null) {
+            $withForecasts = count(array_filter(
+                [$seenA['observation'], ...array_values($pool)],
+                static fn (array $o): bool => $o['forecasts'] !== []
+            ));
+            self::assertSame($withForecasts, $pooled['warnings']['pool']['accounts'], 'the accounts with a graded forecast');
+        }
     }
 
     private static function learned(string $basis, bool $held, bool $used): array
@@ -106,7 +146,8 @@ final class FatigueLearningTest extends TestCase
             'prior' => ['used' => $used, 'from' => 'default', 'samples' => 40,
                 'estimate' => ['tau' => 0.02, 'phi' => 2.5, 'phiWeight' => 10.0, 'weekday' => array_fill(0, 7, 0.0)],
                 'record' => null],
-            'warnings' => ['graded' => 0, 'model_covered' => 0, 'checked' => 0, 'checked_covered' => 0, 'calibrated' => null],
+            'warnings' => ['graded' => 0, 'model_covered' => 0, 'checked' => 0, 'checked_covered' => 0, 'calibrated' => null,
+                'pooled' => null, 'pool' => null],
         ];
     }
 }

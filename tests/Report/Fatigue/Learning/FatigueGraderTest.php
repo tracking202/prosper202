@@ -49,6 +49,38 @@ final class FatigueGraderTest extends TestCase
         self::assertSame(1, FatigueGrader::at(FatigueGrader::grade($run, $steady), 3)['flags'], 'a run of flagged days is one flag');
     }
 
+    public function testEachUnitIsRecordedAtAStepForPairingTwoReplays(): void
+    {
+        // Labels to day 66: blocks 39-66 (fell from 50), 11-38 (steady, flagged on 30-31 at step 3) and 1-10.
+        $labels = self::labels(66, static fn (int $d): string => $d >= 50 ? FatigueOutcomes::FELL : FatigueOutcomes::STEADY);
+        $replay = self::replay(80, static fn (int $d): array => match (true) {
+            in_array($d, [30, 31], true) => [0.94, -0.08],
+            $d >= 52 && $d <= 53 => [0.99, -0.2],
+            default => [0.5, 0.0],
+        });
+        $grade = FatigueGrader::grade($replay, $labels);
+        $at3 = FatigueGrader::unitsAt($grade, 3);
+        self::assertSame(['type' => 'fell', 'hit' => 1, 'flags' => 1, 'right' => 1], $at3["ad\0" . 0]);
+        self::assertSame(['type' => 'steady', 'hit' => 1, 'flags' => 1, 'right' => 0], $at3["ad\0" . 1]);
+        self::assertSame(['type' => 'steady', 'hit' => 0, 'flags' => 0, 'right' => 0], $at3["ad\0" . 2]);
+        $at2 = FatigueGrader::unitsAt($grade, 2);
+        self::assertSame(['type' => 'steady', 'hit' => 0, 'flags' => 0, 'right' => 0], $at2["ad\0" . 1]);
+        self::assertSame(1, $at2["ad\0" . 0]['hit']);
+        // The units' sums are the record at() gives.
+        foreach ([0, 2, 3, 7] as $step) {
+            $units = FatigueGrader::unitsAt($grade, $step);
+            $at = FatigueGrader::at($grade, $step);
+            $sum = static fn (string $type, string $k): int => array_sum(array_map(
+                static fn (array $u): int => $u['type'] === $type ? $u[$k] : 0,
+                $units
+            ));
+            self::assertSame($at['false_alarms'], $sum('steady', 'hit'), "step $step");
+            self::assertSame($at['caught'], $sum('fell', 'hit'), "step $step");
+            self::assertSame($at['flags'], array_sum(array_column($units, 'flags')), "step $step");
+            self::assertSame($at['flags_right'], array_sum(array_column($units, 'right')), "step $step");
+        }
+    }
+
     public function testUnitsAreTwentyEightDayBlocksAndAShortOneIsNotCounted(): void
     {
         // 80 days: labelled 1-66; blocks counted back from 66 are 39-66, 11-38 and 1-10 (10 days: counted).

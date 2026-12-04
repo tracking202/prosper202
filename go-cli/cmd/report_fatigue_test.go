@@ -214,4 +214,14 @@ func TestFatigueLearningNoteSaysWhatIsNotLearned(t *testing.T) {
 	if got := fatigueLearningNote(&l); !strings.Contains(got, "Too few to change the model's settings yet.") || strings.Contains(got, "Crossing ranges") {
 		t.Errorf("learned but not enough: %q", got)
 	}
+	var pooled fatigueLearning
+	if err := json.Unmarshal([]byte(`{"status":"learned","basis":"default","history":{"days_replayed":120},
+	 "record":{"flags":3,"flags_right":2,"steady_units":9,"false_alarms":1,"wearing_units":4,"caught":2},
+	 "bar":{"held":false,"false_alarm_upper":0.39},"prior":{"used":false},
+	 "warnings":{"graded":3,"calibrated":false,"range_from":"install","install":{"accounts":6,"checked":140,"checked_covered":113}}}`), &pooled); err != nil {
+		t.Fatal(err)
+	}
+	if got := fatigueLearningNote(&pooled); !strings.Contains(got, "widened by the past forecasts of this server's 6 accounts (113 of 140 came true") {
+		t.Errorf("a pooled range: %q", got)
+	}
 }

@@ -254,9 +254,10 @@ final class FatigueController
     }
 
     /**
-     * Learn from the ledger's ads over the LEARNING_DAYS before today and
-     * store the answer; false when the ledger holds no ad with impressions
-     * then (nothing is stored).
+     * Learn from the ledger's ads over the LEARNING_DAYS before today,
+     * pooled with the install's other accounts' latest observations
+     * (FatigueLearningStore::observations()), and store the answer; false
+     * when the ledger holds no ad with impressions then (nothing is stored).
      */
     public function learnInto(FatigueLearningStore $store, int $now): bool
     {
@@ -274,7 +275,9 @@ final class FatigueController
         }
         // The forecasts are graded against the target the report takes when none is given.
         $target = FatigueModel::reads($data)['target'];
-        $learned = FatigueLearner::learn($data, $target);
+        // Pooled with the install's other accounts' latest observations (FatigueInstallPool).
+        $seen = FatigueLearner::observe($data, $target);
+        $learned = FatigueLearner::conclude($seen, $store->observations(FatigueLearningStore::LEDGER, $this->userId), $this->userId);
         $store->save($this->userId, FatigueLearningStore::LEDGER, $learned, $data['first'], $data['last'], $now);
 
         return true;

@@ -9,21 +9,26 @@ namespace Prosper202\Report\Fatigue\Learning;
  * no model in between: the labels the replay is graded on.
  *
  * An ad's day d compares its rate over the WINDOW days after d with its rate
- * over the WINDOW days up to d, beside the same comparison for the account's
- * other ads (so a season or an audience shift every ad shared is not taken
- * for wear). The ratio is tested exactly: given the ad's events in both
- * windows, those after d are binomial, with the share the ratio and the two
- * windows' exposures imply. Counts are scaled down by the ad's dispersion
- * (how much more its days vary than counting explains, from the account's
- * extra variation and the ad's events a day), so a noisy or busy ad needs
- * more events to be sure. Each window is two whole
- * weeks, so a weekday cycle cancels.
+ * over the WINDOW days up to d: its own earlier level. Each window is two
+ * whole weeks, so a weekday cycle cancels, and the swings every ad shared
+ * for a few days (a holiday, a slow day on the platform) are taken out
+ * (seasonOffsets()). Slower moves are not: an account-wide slide cannot be
+ * told from wear every ad shares, and comparing with the other ads (or with
+ * the newest ones) reads the second as steady, which is the costlier error
+ * for a fatigue report. The ratio is tested exactly: given the ad's events
+ * in both windows, those after d are binomial, with the share the ratio and
+ * the two windows' exposures imply. Counts are scaled down by the ad's
+ * dispersion (how much more its days vary than counting explains, from the
+ * account's extra variation and the ad's events a day), so a noisy or busy
+ * ad needs more events to be sure.
  *
- *  - fell: the ratio is below FELL with 95% confidence (one-sided);
- *  - steady: it is above FELL with 95% confidence;
- *  - unclear: neither, or too little in either window to say.
+ *  - fell: the ratio is below FELL_RATIO with CONFIDENCE_FELL (one-sided);
+ *  - steady: it is above FELL_RATIO with CONFIDENCE_STEADY;
+ *  - unclear: neither, too little in either window, or no other ad ran to
+ *    read the shared swings from.
  *
- * FELL is about 3.5% a week over the two weeks between the windows' middles.
+ * FELL_RATIO is about 3.5% a week over the two weeks between the windows'
+ * middles.
  */
 final class FatigueOutcomes
 {
@@ -37,8 +42,17 @@ final class FatigueOutcomes
     /** The ratio of after to before, beside the account's, below which an ad fell. */
     public const float FELL_RATIO = 0.93;
 
-    /** Each one-sided test's confidence. */
-    public const float CONFIDENCE = 0.95;
+    /** The one-sided confidence a fall needs. */
+    public const float CONFIDENCE_FELL = 0.975;
+
+    /** The one-sided confidence a steady day needs. */
+    public const float CONFIDENCE_STEADY = 0.95;
+
+    /** Days either side of a day its ad's local level is read over (seasonOffsets()). */
+    private const int LEVEL_HALF = 7;
+
+    /** Events an ad's local level needs before its day is read against it. */
+    private const float LEVEL_EVENTS = 10.0;
 
     /** Days with exposures each window needs. */
     public const int MIN_DAYS = 7;
@@ -71,24 +85,19 @@ final class FatigueOutcomes
             }
             $series[$ad['name']] = $byDay;
         }
+        $offsets = self::seasonOffsets($series, $extra);
         $last = min($to, $history['last'] - self::WINDOW);
         $labels = [];
         for ($d = $from; $d <= $last; $d++) {
-            $sums = [];
-            $totals = [0.0, 0.0, 0.0, 0.0];
             foreach ($series as $name => $rows) {
-                $s = self::sums($rows, $d);
+                $s = self::sums($rows, $offsets[$name], $d);
                 if ($s === null) {
                     continue;
                 }
-                $sums[$name] = $s;
-                for ($i = 0; $i < 4; $i++) {
-                    $totals[$i] += $s[$i];
-                }
-            }
-            foreach ($sums as $name => [$cb, $eb, $cf, $ef, $days]) {
-                $phi = self::dispersion($extra, ($cb + $cf) / $days);
-                $labels[$d][$name] = self::test($cb, $eb, $cf, $ef, self::accountRatio($totals, $cb, $eb, $cf, $ef), $phi);
+                [$cb, $eb, $cf, $ef, $days, $season] = $s;
+                $labels[$d][$name] = $season === null
+                    ? self::UNCLEAR
+                    : self::test($cb, $eb, $cf, $ef, $season, self::dispersion($extra, ($cb + $cf) / $days));
             }
         }
 
@@ -97,8 +106,8 @@ final class FatigueOutcomes
 
     /**
      * The label of an ad whose window before held $cb events in $eb
-     * exposures and whose window after held $cf in $ef, against the
-     * account's ratio $r of after to before.
+     * exposures and whose window after held $cf in $ef, the shared swings
+     * moving it by $r (after over before).
      */
     public static function test(float $cb, float $eb, float $cf, float $ef, float $r, float $phi): string
     {
@@ -108,14 +117,13 @@ final class FatigueOutcomes
             return self::UNCLEAR;
         }
         $k = min($k, $n);
-        // The share of the events after d if the ad's ratio, beside the account's, were FELL_RATIO.
+        // The share of the events after d if the ad's own ratio were FELL_RATIO.
         $after = $ef * $r * self::FELL_RATIO;
         $p = $after / ($eb + $after);
-        $alpha = 1 - self::CONFIDENCE;
-        if (self::atMost($k, $n, $p) < $alpha) {
+        if (self::atMost($k, $n, $p) < 1 - self::CONFIDENCE_FELL) {
             return self::FELL;
         }
-        if ($k > 0 && 1 - self::atMost($k - 1, $n, $p) < $alpha) {
+        if ($k > 0 && 1 - self::atMost($k - 1, $n, $p) < 1 - self::CONFIDENCE_STEADY) {
             return self::STEADY;
         }
 
@@ -205,15 +213,21 @@ final class FatigueOutcomes
     /**
      * The ad's events and exposures before and after $d; null when either
      * window has fewer than MIN_DAYS days with exposures. The fifth is the
-     * days with exposures in both.
+     * days with exposures in both, the sixth the shared swings' ratio over
+     * them (after over before, each day weighted by the ad's exposures),
+     * null when either window has fewer than MIN_DAYS days with a swing
+     * read from another ad.
      *
      * @param array<int, array<string, int|float>> $rows
-     * @return ?array{0: float, 1: float, 2: float, 3: float, 4: int}
+     * @param array<int, float> $offsets seasonOffsets()'s for this ad
+     * @return ?array{0: float, 1: float, 2: float, 3: float, 4: int, 5: ?float}
      */
-    private static function sums(array $rows, int $d): ?array
+    private static function sums(array $rows, array $offsets, int $d): ?array
     {
         $out = [0.0, 0.0, 0.0, 0.0];
         $days = [0, 0];
+        $read = [0, 0];
+        $swing = [0.0, 0.0];
         for ($k = $d - self::WINDOW + 1; $k <= $d + self::WINDOW; $k++) {
             $r = $rows[$k] ?? null;
             if ($r === null || $r['impr'] <= 0) {
@@ -223,28 +237,94 @@ final class FatigueOutcomes
             $out[2 * $side] += $r['clicks'];
             $out[2 * $side + 1] += $r['impr'];
             $days[$side]++;
+            if (isset($offsets[$k])) {
+                $read[$side]++;
+            }
+            $swing[$side] += $r['impr'] * ($offsets[$k] ?? 0.0);
         }
+        if ($days[0] < self::MIN_DAYS || $days[1] < self::MIN_DAYS) {
+            return null;
+        }
+        $season = $read[0] < self::MIN_DAYS || $read[1] < self::MIN_DAYS
+            ? null
+            : exp($swing[1] / $out[3] - $swing[0] / $out[1]);
 
-        return $days[0] < self::MIN_DAYS || $days[1] < self::MIN_DAYS ? null : [...$out, $days[0] + $days[1]];
+        return [...$out, $days[0] + $days[1], $season];
     }
 
     /**
-     * The other ads' rate after over their rate before, pooled; 1 when they
-     * have none to compare.
+     * The swings every ad shared for a few days, as a log offset on each
+     * ad's rate by day: each ad's day against its own level over the days
+     * around it (LEVEL_HALF either side, so wear, a slide or a weekly cycle
+     * stays in the level), averaged over the other ads that day (each
+     * weighted by its precision, m / (1 + v m)), and shrunk by how much of
+     * the day means is more than their noise. A day no other ad was read on
+     * has no offset.
      *
-     * @param array{0: float, 1: float, 2: float, 3: float} $totals
+     * @param array<string, array<int, array<string, int|float>>> $series each ad's days by day
+     * @return array<string, array<int, float>>
      */
-    private static function accountRatio(array $totals, float $cb, float $eb, float $cf, float $ef): float
+    public static function seasonOffsets(array $series, float $extra): array
     {
-        $ocb = $totals[0] - $cb;
-        $oeb = $totals[1] - $eb;
-        $ocf = $totals[2] - $cf;
-        $oef = $totals[3] - $ef;
-        if ($ocb <= 0 || $oeb <= 0 || $ocf <= 0 || $oef <= 0) {
-            return 1.0;
+        $res = [];
+        foreach ($series as $name => $rows) {
+            foreach ($rows as $k => $r) {
+                if ($r['impr'] <= 0) {
+                    continue;
+                }
+                $c = $i = 0.0;
+                for ($j = $k - self::LEVEL_HALF; $j <= $k + self::LEVEL_HALF; $j++) {
+                    if (isset($rows[$j]) && $rows[$j]['impr'] > 0) {
+                        $c += $rows[$j]['clicks'];
+                        $i += $rows[$j]['impr'];
+                    }
+                }
+                if ($c < self::LEVEL_EVENTS) {
+                    continue;
+                }
+                $mu = $r['impr'] * $c / $i;
+                $res[$name][$k] = [log(($r['clicks'] + 0.5) / ($mu + 0.5)), $mu / (1 + $extra * $mu)];
+            }
+        }
+        $sum = [];
+        $weight = [];
+        foreach ($res as $days) {
+            foreach ($days as $k => [$e, $w]) {
+                $sum[$k] = ($sum[$k] ?? 0.0) + $w * $e;
+                $weight[$k] = ($weight[$k] ?? 0.0) + $w;
+            }
+        }
+        $means = [];
+        $noise = 0.0;
+        foreach ($sum as $k => $v) {
+            $means[] = $v / $weight[$k];
+            $noise += 1 / $weight[$k];
+        }
+        $n = count($means);
+        $shared = 0.0;
+        if ($n > 1) {
+            $mean = array_sum($means) / $n;
+            $var = 0.0;
+            foreach ($means as $m) {
+                $var += ($m - $mean) ** 2;
+            }
+            $shared = max(0.0, $var / ($n - 1) - $noise / $n);
+        }
+        $out = [];
+        foreach ($series as $name => $rows) {
+            $own = $res[$name] ?? [];
+            $out[$name] = [];
+            foreach ($rows as $k => $_) {
+                $s = ($sum[$k] ?? 0.0) - (isset($own[$k]) ? $own[$k][1] * $own[$k][0] : 0.0);
+                $w = ($weight[$k] ?? 0.0) - (isset($own[$k]) ? $own[$k][1] : 0.0);
+                if ($w <= 1e-12) {
+                    continue;
+                }
+                $out[$name][$k] = $shared > 0 ? $shared / ($shared + 1 / $w) * ($s / $w) : 0.0;
+            }
         }
 
-        return ($ocf / $oef) / ($ocb / $oeb);
+        return $out;
     }
 
     /** P(X <= k) for X binomial(n, p): exact while the spread is small, normal with continuity correction past it. */

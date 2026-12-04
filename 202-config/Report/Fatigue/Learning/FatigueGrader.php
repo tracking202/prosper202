@@ -52,10 +52,13 @@ final class FatigueGrader
      * @param array{days: array<int, array<string, list<float>>>, from: int, to: int} $replay
      * @param array<int, array<string, string>> $labels FatigueOutcomes::label()'s, by day and ad
      * @return array{steady: list<int>, fell: list<int>, onsets: list<array{0: int, 1: int, 2: bool}>,
-     *   graded_days: int, unclear_days: int, last_graded: ?int}
+     *   graded_days: int, unclear_days: int, last_graded: ?int,
+     *   units: array<string, array{type: string, step: int, onsets: list<array{0: int, 1: int, 2: bool}>}>}
      *   steady: each steady unit's loosest-to-flag step (count(PATH) for never flagged);
      *   fell: each unit with a day that fell, the strictest step that flagged it within CATCH_DAYS of it;
-     *   onsets: each graded day's [its step, the day before's step, fell]
+     *   onsets: each graded day's [its step, the day before's step, fell];
+     *   units: the same by unit (type steady, fell, or none for a unit that is neither), for pairing two
+     *   replays graded on the same labels (FatiguePairedGate)
      */
     public static function grade(array $replay, array $labels): array
     {
@@ -64,6 +67,7 @@ final class FatigueGrader
         $lastGraded = $replay['to'] - FatigueOutcomes::WINDOW;
         $units = [];
         $onsets = [];
+        $unitOnsets = [];
         $graded = 0;
         $unclear = 0;
         foreach ($days as $d => $reads) {
@@ -83,12 +87,16 @@ final class FatigueGrader
                 }
                 $graded++;
                 $prevFlag = $before === null ? $never : max($stepBefore, self::step($days[$d - 2][$name] ?? null));
-                $onsets[] = [$flag, $prevFlag, $label === FatigueOutcomes::FELL];
+                $onset = [$flag, $prevFlag, $label === FatigueOutcomes::FELL];
+                $onsets[] = $onset;
+                $unitOnsets[$key][] = $onset;
             }
         }
         $steady = [];
         $fell = [];
-        foreach ($units as $rows) {
+        $byUnit = [];
+        foreach ($units as $key => $rows) {
+            $byUnit[$key] = ['type' => 'none', 'step' => $never, 'onsets' => $unitOnsets[$key] ?? []];
             $firstFell = null;
             $steadyDays = 0;
             $min = $never;
@@ -102,6 +110,8 @@ final class FatigueGrader
             if ($firstFell === null) {
                 if ($steadyDays >= self::UNIT_DAYS) {
                     $steady[] = $min;
+                    $byUnit[$key]['type'] = 'steady';
+                    $byUnit[$key]['step'] = $min;
                 }
                 continue;
             }
@@ -112,12 +122,39 @@ final class FatigueGrader
                 }
             }
             $fell[] = $caughtAt;
+            $byUnit[$key]['type'] = 'fell';
+            $byUnit[$key]['step'] = $caughtAt;
         }
 
         return [
             'steady' => $steady, 'fell' => $fell, 'onsets' => $onsets, 'graded_days' => $graded,
-            'unclear_days' => $unclear, 'last_graded' => $graded > 0 ? $lastGraded : null,
+            'unclear_days' => $unclear, 'last_graded' => $graded > 0 ? $lastGraded : null, 'units' => $byUnit,
         ];
+    }
+
+    /**
+     * Each unit's record at one step: its type, whether it was flagged (a
+     * steady unit) or caught (one that fell) at it, and the flags it raised
+     * at it and how many were on a day that fell.
+     *
+     * @param array{units: array<string, array{type: string, step: int, onsets: list<array{0: int, 1: int, 2: bool}>}>} $grade
+     * @return array<string, array{type: string, hit: int, flags: int, right: int}>
+     */
+    public static function unitsAt(array $grade, int $step): array
+    {
+        $out = [];
+        foreach ($grade['units'] as $key => $u) {
+            $flags = $right = 0;
+            foreach ($u['onsets'] as [$flag, $prev, $fell]) {
+                if ($flag <= $step && $prev > $step) {
+                    $flags++;
+                    $right += $fell ? 1 : 0;
+                }
+            }
+            $out[$key] = ['type' => $u['type'], 'hit' => $u['step'] <= $step ? 1 : 0, 'flags' => $flags, 'right' => $right];
+        }
+
+        return $out;
     }
 
     /**

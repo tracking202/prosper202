@@ -8,8 +8,9 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 
 /**
- * Each account's learned fatigue settings (FatigueLearner::learn()'s
- * answer), one row per account and source of ads, in 202_fatigue_learning.
+ * Each account's learned fatigue settings (FatigueLearner::conclude()'s
+ * answer, its observation for the install's pool among them), one row per
+ * account and source of ads, in 202_fatigue_learning.
  *
  * The answer is kept as JSON with its infinities written as "INF" and
  * "-INF", the one string either holds; an answer of another learner version
@@ -25,6 +26,9 @@ final class FatigueLearningStore
 
     /** Days the ledger must have shown impressions in for an account to be learned. */
     public const int ACTIVE_DAYS = 30;
+
+    /** Other accounts' observations a learning pools at most, the newest first. */
+    public const int POOL_MAX = 200;
 
     public function __construct(private readonly Connection $conn)
     {
@@ -45,19 +49,7 @@ final class FatigueLearningStore
         if ($row === null || (int) $row['learner_version'] !== FatigueLearner::VERSION) {
             return null;
         }
-        try {
-            $learned = json_decode((string) $row['result'], true, 64, JSON_THROW_ON_ERROR);
-        } catch (\JsonException $e) {
-            throw new \UnexpectedValueException("The fatigue learning stored for account $userId is not JSON", 0, $e);
-        }
-        if (!is_array($learned) || ($learned['version'] ?? null) !== FatigueLearner::VERSION) {
-            throw new \UnexpectedValueException("The fatigue learning stored for account $userId is not a learner's answer");
-        }
-        array_walk_recursive($learned, static function (mixed &$v): void {
-            if ($v === 'INF' || $v === '-INF') {
-                $v = $v === 'INF' ? INF : -INF;
-            }
-        });
+        $learned = self::decode((string) $row['result'], $userId);
 
         return [
             'learned_at' => (int) $row['learned_at'],
@@ -67,7 +59,39 @@ final class FatigueLearningStore
         ];
     }
 
-    /** @param array<string, mixed> $learned FatigueLearner::learn()'s answer */
+    /**
+     * Every other account's observation (FatigueLearner::observe()) from its
+     * latest learning of this version, for the install's pool
+     * (FatigueInstallPool): the newest POOL_MAX, by account. This reads
+     * across accounts on purpose, and takes only the observation, which
+     * holds estimates and graded forecasts as numbers: no ad name, count or
+     * figure of another account's reaches this one's answer except through
+     * the pooled prior and range.
+     *
+     * @return array<int, array{raw: ?array<string, mixed>, forecasts: list<array{0: float, 1: float, 2: float}>}>
+     */
+    public function observations(string $source, int $exceptUserId): array
+    {
+        $stmt = $this->conn->prepareRead(
+            'SELECT user_id, result FROM ' . TableRegistry::FATIGUE_LEARNING
+            . ' WHERE source = ? AND learner_version = ? AND user_id <> ? ORDER BY learned_at DESC, user_id LIMIT ?'
+        );
+        $this->conn->bind($stmt, 'siii', [$source, FatigueLearner::VERSION, $exceptUserId, self::POOL_MAX]);
+        $out = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $userId = (int) $row['user_id'];
+            $learned = self::decode((string) $row['result'], $userId);
+            $seen = $learned['observation'] ?? null;
+            if (!is_array($seen) || !array_key_exists('raw', $seen) || !is_array($seen['forecasts'] ?? null)) {
+                throw new \UnexpectedValueException("The fatigue learning stored for account $userId holds no observation");
+            }
+            $out[$userId] = $seen;
+        }
+
+        return $out;
+    }
+
+    /** @param array<string, mixed> $learned FatigueLearner::conclude()'s answer */
     public function save(int $userId, string $source, array $learned, int $historyFrom, int $historyTo, int $now): void
     {
         array_walk_recursive($learned, static function (mixed &$v): void {
@@ -91,6 +115,26 @@ final class FatigueLearningStore
             $userId, $source, $now, FatigueLearner::VERSION, $historyFrom, $historyTo, (string) $learned['basis'], $json,
         ]);
         $this->conn->executeUpdate($stmt);
+    }
+
+    /** @return array<string, mixed> */
+    private static function decode(string $json, int $userId): array
+    {
+        try {
+            $learned = json_decode($json, true, 64, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new \UnexpectedValueException("The fatigue learning stored for account $userId is not JSON", 0, $e);
+        }
+        if (!is_array($learned) || ($learned['version'] ?? null) !== FatigueLearner::VERSION) {
+            throw new \UnexpectedValueException("The fatigue learning stored for account $userId is not a learner's answer");
+        }
+        array_walk_recursive($learned, static function (mixed &$v): void {
+            if ($v === 'INF' || $v === '-INF') {
+                $v = $v === 'INF' ? INF : -INF;
+            }
+        });
+
+        return $learned;
     }
 
     /**

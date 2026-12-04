@@ -102,13 +102,45 @@ final class FatigueLearningIntegrationTest extends TestCase
         self::assertNotNull($stored);
         self::assertSame($now, $stored['learned_at']);
         self::assertSame([self::$history['first'], self::$history['last']], [$stored['history_from'], $stored['history_to']]);
-        // The SQL hands the learner the days written: the same answer as learning them directly.
-        $direct = FatigueLearner::learn(self::$history, null);
+        // The SQL hands the learner the days written: the same answer as learning them directly with the
+        // install's other accounts' observations (none of them this account's).
+        $pool = $store->observations(FatigueLearningStore::LEDGER, self::USER);
+        self::assertArrayNotHasKey(self::USER, $pool);
+        $direct = FatigueLearner::conclude(FatigueLearner::observe(self::$history, null), $pool, self::USER);
         self::assertSame(self::normal($direct), self::normal($stored['learned']));
         self::assertNull($store->find(self::OTHER, FatigueLearningStore::LEDGER), 'the other account learned nothing');
         self::assertNotContains(self::USER, $store->due($now, 1000), 'learned this week');
         self::q('UPDATE 202_fatigue_learning SET learned_at = ' . ($now - 8 * 86400) . ' WHERE user_id = ' . self::USER);
         self::assertContains(self::USER, $store->due($now, 1000), 'due again after a week');
+    }
+
+    public function testALearningPoolsTheOtherAccountsObservationsAndNothingElseOfThem(): void
+    {
+        $store = self::store();
+        $other = [
+            'raw' => ['samples' => 60, 'lphi' => [log(4.0), 0.002], 'tau2' => [0.0009, 1e-7], 'weekday' => null, 'phi_weight' => 12.0],
+            'forecasts' => [[3.0, 9.0, 5.0], [4.0, INF, INF]],
+        ];
+        $store->save(self::OTHER, FatigueLearningStore::LEDGER, ['version' => FatigueLearner::VERSION, 'basis' => 'default',
+            'secret' => 'their_ad', 'observation' => $other], 10, 20, time());
+        $pool = $store->observations(FatigueLearningStore::LEDGER, self::USER);
+        self::assertSame(self::normal($other), self::normal($pool[self::OTHER]), 'the observation alone, infinities kept');
+        self::assertSame([], $store->observations(FatigueLearningStore::LEDGER, self::OTHER), 'never the account\'s own');
+
+        self::assertTrue((new FatigueController(self::$db, self::USER))->learnInto($store, time()));
+        $mine = $store->find(self::USER, FatigueLearningStore::LEDGER)['learned'];
+        self::assertSame(2, $mine['prior']['accounts']);
+        self::assertStringNotContainsString('their_ad', (string) json_encode(self::normal($mine)));
+        self::assertSame([self::USER], array_keys($store->observations(FatigueLearningStore::LEDGER, self::OTHER)));
+
+        // A stored learning of this version without an observation is a broken row, not an account with none.
+        self::q("UPDATE 202_fatigue_learning SET result = '{\"version\": " . FatigueLearner::VERSION . "}' WHERE user_id = " . self::OTHER);
+        try {
+            $store->observations(FatigueLearningStore::LEDGER, self::USER);
+            self::fail('a row without an observation was pooled as none');
+        } catch (\UnexpectedValueException $e) {
+            self::assertStringContainsString('account ' . self::OTHER . ' holds no observation', $e->getMessage());
+        }
     }
 
     public function testTheReportReadsWithWhatWasLearned(): void

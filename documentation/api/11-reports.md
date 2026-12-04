@@ -438,38 +438,72 @@ and the database connection holding it.
 
 Each day's read of an ad is graded by what the ad's own clicks then did:
 its clicks per impression over the 14 days after the day against the 14
-up to it, beside the same ratio for the account's other ads (so a season
-or a shift every ad shared is not taken for wear), tested exactly
-(binomial, with the counts scaled down by how much more the account's days
-vary than counting explains). The ad **fell** when the ratio is below 0.93
-with 95% confidence, was **steady** when it is above 0.93 with 95%
-confidence, and otherwise there was too little to say: such a day is
-counted (`history.ad_days_unclear`) and graded as neither. The same labels
-grade the bar, the prior and the ranges.
+up to it, with the short swings every ad shared taken out (each other
+ad's daily rate against its own centred 15-day level, the ad itself left
+out), tested exactly (binomial, with the counts scaled down by how much
+more the account's days vary than counting explains). The ad **fell**
+when the ratio is below 0.93 with 97.5% confidence, was **steady** when it
+is above 0.93 with 95% confidence, and otherwise there was too little to
+say: such a day, and a day with too few other ads to read the shared
+swings from, is counted (`history.ad_days_unclear`) and graded as
+neither. Wear every ad shares is still wear: it is not taken out, since
+only swings shorter than the level's 15 days are. The same labels grade
+the bar, the prior and the ranges.
+
+Against the simulation's own truth (ten kinds of account, below), the
+share of labels that were wrong:
+
+| Kind | Labelled against the account's other ads (earlier): fell / steady | Against ads launched in the last 7 days: fell / steady | These labels: fell / steady |
+|---|---|---|---|
+| all | 4.6% / 9.4% | 16.6% / 13.0% | 0.9% / 0.6% |
+| baseline | 2.8% / 5.6% | 10.8% / 12.2% | 0.2% / 0.9% |
+| fast wear | 1.4% / 4.5% | 5.9% / 15.0% | 0.0% / 0.6% |
+| slow wear | 16.4% / 9.6% | 40.5% / 16.0% | 3.2% / 1.0% |
+| wear by exposure | 7.2% / 18.4% | 10.1% / 14.7% | 0.0% / 0.4% |
+| weekday cycle | 4.3% / 11.0% | 23.1% / 12.7% | 0.0% / 0.6% |
+| holidays | 2.4% / 10.0% | 11.4% / 14.7% | 0.5% / 0.3% |
+| few ads | 6.6% / 13.7% | 10.7% / 10.6% | 0.4% / 0.4% |
+| account-wide slides | 4.8% / 13.2% | 12.3% / 13.0% | 4.2% / 1.0% |
+| noisy days | 5.1% / 11.1% | 24.8% / 17.2% | 1.0% / 1.1% |
+| mostly steady | 12.8% / 1.0% | 46.4% / 3.9% | 0.1% / 0.3% |
+
+Ads launched in the last 7 days are no control in these accounts, since
+an ad wears from its first day. The price of these labels is that about
+three in five ad-days are unclear, against two in five before.
 
 - **The bar.** Eight bars, from strictest to loosest, are tested in turn
   on the account's steady ads in 28-day units, stopping at the first that
   fails: a bar holds when its false alarms are at most 5% with 90%
   confidence (an exact binomial bound, so 45 clean units at the least).
-  The loosest that holds is used; when none does, the model's own bar
-  (93% sure, 7% a week) stands. `learning.bar` says which, with the bound.
+  The loosest that holds is used only when, paired unit by unit with the
+  model's own bar on the same days, none of wearing ads flagged within a
+  week, steady ads flagged and flags that were wearing is worse by more
+  than one paired standard error and at least one is better by more than
+  two; otherwise the model's own bar (93% sure, 7% a week) stands.
+  `learning.bar` says which, with the bound.
 - **The prior.** The account's dispersion, the spread of its ads' trends
-  and its weekday cycle are estimated from the replay by empirical Bayes,
-  shrunk toward the model's own by how much history there is, and used
-  only when, on the same days, they catch more units that fell with no
-  more false alarms, or as many with fewer; a tie keeps the model's own
-  (`learning.prior.used`).
+  and its weekday cycle are estimated from the replay and pooled with the
+  latest learning of every other account on the install (up to 200):
+  each is drawn toward the install's value by its own error beside the
+  spread between accounts (credibility weighting, the spread estimated
+  by DerSimonian and Laird), or, with no other account, toward the
+  model's own by how much history there is. It is used only when the
+  same paired test accepts it (`learning.prior.used`,
+  `accounts_pooled`).
 - **Crossing ranges.** The replay's forecasts of when an ad's cost per
   sale crosses the target are graded by when it did (its clicks per
   impression over the 14 days around a day reaching the rate at which the
-  cost per sale meets the target). The range's two ends are split
-  conformal on the forecasts (80%; on days, or on impressions where that
-  is a tenth less spread). It is shown (`crosses_target.learned`) only when the
-  account's own replay shows it holding: each forecast after the ninth is
-  checked against the range the forecasts before it gave, and at least 10
-  checked must have come true inside it within 5 points of 80%
-  (`learning.warnings.checked`, `checked_covered`). Otherwise no learned
-  range is shown.
+  cost per sale meets the target). With at least 30 of its own forecasts
+  checked against the range the forecasts before them gave, and within 5
+  points of 80% inside, the account's own split conformal range is shown
+  (`learning.warnings.range_from` `account`). Otherwise, the model's own
+  range is widened by the conformal rank of every learned account's
+  forecasts on the install, shown only where at least 30 forecasts were
+  checked, each account's against the range the other accounts gave, and
+  80% (within 5 points) came true inside it (`range_from` `install`,
+  `warnings.install`). Where more than a fifth of past forecasts never
+  came true, only the earlier end is set and the later is open. Otherwise
+  no learned range is shown.
 
 `learning.record` is the replay's track record with what was learned and
 `learning.default_record` the model's own on the same days, each rate with
@@ -478,35 +512,43 @@ and `not_applicable` for a click dimension, which is read as before.
 
 Measured on simulated accounts of ten kinds (a baseline, fast and slow
 wear, wear driven by exposure, a weekday cycle, holidays, few ads,
-account-wide slides of a few weeks, noisy days, mostly steady ads): 160
-accounts, 16 of each, from seeds written down and hashed before either
-version of the learner was run on them, each graded against the
-simulation's own truth over the 56 days after the history it learned from.
-The earlier version graded each read by the model's own read 14 days
-later; this one by the labels above.
+account-wide slides of a few weeks, noisy days, mostly steady ads): 320
+accounts, 32 of each, dealt into installs of 8, from seeds written down
+and hashed before anything ran on them, with the learner frozen and
+hashed before it ran; each graded against the simulation's own truth over
+the 56 days after the history it learned from. The intervals are 95%,
+from 2000 bootstrap resamples of accounts within each kind, the
+differences paired account by account.
 
-| History learned from | Version | Wearing ads flagged within 7 days (of 554) | Flags that were wearing | Steady ads flagged (of 1117) | Learned ranges that held the crossing |
-|---|---|---|---|---|---|
-| none (the model's own) | | 57.6% | 89.9% of 848 | 3.1% | none shown (the model's own: 35.4% of 336) |
-| 30 days | earlier | 56.0% | 91.2% of 796 | 2.0% | none shown |
-| 30 days | this | 57.6% | 89.7% of 847 | 3.1% | none shown |
-| 60 days | earlier | 54.2% | 91.9% of 780 | 1.7% | none shown |
-| 60 days | this | 56.7% | 90.6% of 839 | 2.5% | none shown |
-| 120 days | earlier | 55.4% | 91.8% of 777 | 1.6% | 72.2% of 18 |
-| 120 days | this | 56.7% | 90.8% of 825 | 2.6% | 2 of 2 |
-| 180 days | earlier | 55.2% | 91.8% of 780 | 2.0% | 90.9% of 77 |
-| 180 days | this | 56.5% | 90.9% of 822 | 2.6% | 13 of 15 (86.7%) |
+| History learned from | Wearing ads flagged within 7 days (of 1131) | Flags that were wearing | Steady ads flagged (of 2260) |
+|---|---|---|---|
+| none (the model's own) | 55.6% [52.6, 58.6] | 90.5% [89.0, 92.0] of 1724 | 2.9% [2.2, 3.6] |
+| 30 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 60 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 120 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 180 days | +0.0 [+0.0, +0.0] | +0.1 [+0.0, +0.2] of 1723 | +0.0 [+0.0, +0.0] |
 
-With the labels above, the learned prior passes its test for few
-accounts (4 of 160 at 30 days, 34 at 180, against 84 to 111 before), so
-the report reads closer to the model's own: it misses fewer wearing ads
-than the earlier version and raises more false alarms. No account's record
-held a looser bar, since few accounts have the 45 clean steady units it
-takes. A learned range was shown for 7 accounts at 180 days (1 at 120);
-in the replay's own check, 494 of 627 forecasts (78.8%) at 180 days and
-120 of 170 (70.6%) at 120 came true inside the range the forecasts before
-them gave. The model's own 80% ranges held the crossing for about 37%.
-Learning an account takes about 8 seconds (at most 19) on 180 days, four
+Learning was to stay on only if it was no worse than the model's own on
+all three at 120 and 180 days and not worse at 30 and 60; it is no worse
+because it almost never changes a flag. No account's bar moved; the
+pooled prior passed its test for one account in 320, at 180 days (on its
+replay, four fewer false alarms and one fewer catch; read after, one flag
+fewer). What learning
+changes is the range beside a crossing date:
+
+| History learned from | Accounts shown an install range | Its check on the install's past forecasts | Crossings inside the range shown, at read | The model's own 80% range, at read |
+|---|---|---|---|---|
+| 60 days | 16 | 642 of 777 (82.6%) | 19 of 23 | 35.5% of 677 |
+| 120 days | 256 | 1656 of 2026 (81.7%) | 299 of 378 (79.1%) | 40.4% of 151 |
+| 180 days | 271 | 2805 of 3423 (81.9%) | 328 of 421 (77.9%) | 40.0% of 80 |
+
+By kind, at 180 days the range shown held from 67% (mostly steady ads,
+14 of 21) to 93% (few ads, 14 of 15) of crossings. Nearly every install
+range is open at its later end (33 of the 34 installs whose range held at
+180 days): it says how early an ad may cross, not how late. No account's
+own range was shown: none had 30 forecasts checked within 5 points of
+80%. Accounts alone on their install read exactly as the model's own.
+Learning an account takes about 7 seconds (at most 31) on 180 days, six
 learning at once on four cores.
 
 ## Sales still to come

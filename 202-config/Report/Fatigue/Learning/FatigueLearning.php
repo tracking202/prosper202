@@ -8,8 +8,9 @@ namespace Prosper202\Report\Fatigue\Learning;
  * What FatigueLearner learned, applied to a read: the account's bar for a
  * flag as FatigueModel::analyze()'s `fall` option (only when it was held,
  * FatigueThresholds), its prior as the `prior` option (only when it
- * helped on the account's own replay, FatigueAccountPrior), and each ad's calibrated crossing range (`warn`,
- * FatigueWarnings) beside the model's own.
+ * passed FatiguePairedGate on the account's own replay, FatigueInstallPool),
+ * and each ad's calibrated crossing range (`warn`: FatigueWarnings, or the
+ * install's pooled calibration) beside the model's own.
  */
 final class FatigueLearning
 {
@@ -18,7 +19,7 @@ final class FatigueLearning
     }
 
     /**
-     * @param ?array<string, mixed> $learned FatigueLearner::learn()'s answer, or null for none
+     * @param ?array<string, mixed> $learned FatigueLearner::conclude()'s answer, or null for none
      * @return array<string, mixed> analyze() options
      */
     public static function options(?array $learned): array
@@ -39,7 +40,8 @@ final class FatigueLearning
 
     /**
      * analyze()'s answer with each ad's calibrated range (`warn`) where the
-     * account's forecasts are calibrated.
+     * account's forecasts are calibrated, or else the model's own range
+     * widened by the install's pooled calibration where that holds.
      *
      * @param array<string, mixed> $model
      * @param ?array<string, mixed> $learned
@@ -48,11 +50,22 @@ final class FatigueLearning
     public static function annotate(array $model, ?array $learned): array
     {
         $cal = $learned['warnings']['calibrated'] ?? null;
-        if ($cal === null) {
+        $pooled = $learned['warnings']['pooled'] ?? null;
+        if ($cal === null && $pooled === null) {
             return $model;
         }
         foreach ($model['ads'] as $i => $a) {
             if (!isset($a['fit']) || !is_int($a['crossIn'] ?? null) || $a['crossIn'] < 1) {
+                continue;
+            }
+            if ($cal === null) {
+                $model['ads'][$i]['warn'] = FatigueInstallPool::widen(
+                    $a['crossIn'],
+                    $a['crossLo'],
+                    $a['crossHi'],
+                    (float) $pooled['q'],
+                    $pooled['open'] === true
+                );
                 continue;
             }
             $win = $a['win'];

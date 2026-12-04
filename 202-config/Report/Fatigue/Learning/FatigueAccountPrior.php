@@ -156,6 +156,34 @@ final class FatigueAccountPrior
      */
     private static function weekday(array $history, float $phi): array
     {
+        $raw = self::weekdayRaw($history, $phi);
+        if ($raw === null) {
+            return array_fill(0, 7, 0.0);
+        }
+        [$m, $var] = $raw;
+        $spread = $noise = 0.0;
+        for ($w = 0; $w < 7; $w++) {
+            $spread += $m[$w] ** 2;
+            $noise += $var[$w];
+        }
+        $between = max(0.0, ($spread - $noise) / 7);
+        $out = [];
+        for ($w = 0; $w < 7; $w++) {
+            $out[] = max(-1.0, min(1.0, $m[$w] * $between / ($between + $var[$w])));
+        }
+
+        return $out;
+    }
+
+    /**
+     * The seven weekday offsets, centred, and each one's error variance;
+     * null when a weekday has no click.
+     *
+     * @param array<string, mixed> $history
+     * @return ?array{0: list<float>, 1: list<float>}
+     */
+    private static function weekdayRaw(array $history, float $phi): ?array
+    {
         $obs = array_fill(0, 7, 0.0);
         $exp = array_fill(0, 7, 0.0);
         foreach ($history['ads'] as $ad) {
@@ -188,7 +216,7 @@ final class FatigueAccountPrior
         $sw = $swm = 0.0;
         for ($w = 0; $w < 7; $w++) {
             if ($obs[$w] < 1 || $exp[$w] <= 0) {
-                return array_fill(0, 7, 0.0);
+                return null;
             }
             $m[$w] = log($obs[$w] / $exp[$w]);
             $var[$w] = $phi / $obs[$w];
@@ -196,18 +224,69 @@ final class FatigueAccountPrior
             $swm += $m[$w] / $var[$w];
         }
         $centre = $swm / $sw;
-        $spread = $noise = 0.0;
         for ($w = 0; $w < 7; $w++) {
             $m[$w] -= $centre;
-            $spread += $m[$w] ** 2;
-            $noise += $var[$w];
-        }
-        $between = max(0.0, ($spread - $noise) / 7);
-        $out = [];
-        for ($w = 0; $w < 7; $w++) {
-            $out[] = max(-1.0, min(1.0, $m[$w] * $between / ($between + $var[$w])));
         }
 
-        return $out;
+        return [$m, $var];
+    }
+
+    /**
+     * The account's own estimates before any shrinking, each with its error
+     * variance, for pooling across the install's accounts
+     * (FatigueInstallPool): the log of its pooled dispersion, its ads' trend
+     * spread squared (tau2, the mean of each sampled trend's squared
+     * distance from its day's median less its own error variance) and its
+     * weekday offsets; null with fewer than MIN_SAMPLES samples.
+     *
+     * @param array<string, mixed> $history
+     * @param array{days: array<int, array<string, list<float>>>, to: int} $replay
+     * @return ?array{samples: int, lphi: array{0: float, 1: float}, tau2: array{0: float, 1: float},
+     *   weekday: ?array{0: list<float>, 1: list<float>}, phi_weight: float}
+     */
+    public static function raw(array $history, array $replay): ?array
+    {
+        $samples = self::samples($replay);
+        $n = count($samples);
+        if ($n < self::MIN_SAMPLES) {
+            return null;
+        }
+        [$phi, $phiWeight] = self::dispersion($samples, $n);
+        $sw = 0.0;
+        $logs = [];
+        foreach ($samples as [, , , $p, $df]) {
+            $logs[] = [log(max(1e-6, $p)), $df];
+            $sw += $df;
+        }
+        $lphi = log($phi);
+        $v = 0.0;
+        foreach ($logs as [$l, $df]) {
+            $v += $df * ($l - $lphi) ** 2;
+        }
+        $lphiVar = max(1e-6, $v / $sw / $n);
+        $byDay = [];
+        foreach ($samples as [$d, $b]) {
+            $byDay[$d][] = $b;
+        }
+        $median = [];
+        foreach ($byDay as $d => $bs) {
+            sort($bs);
+            $k = count($bs);
+            $median[$d] = $k % 2 === 1 ? $bs[intdiv($k, 2)] : ($bs[$k / 2 - 1] + $bs[$k / 2]) / 2;
+        }
+        $e = [];
+        foreach ($samples as [$d, $b, $se]) {
+            $e[] = ($b - $median[$d]) ** 2 - $se * $se;
+        }
+        $mean = array_sum($e) / $n;
+        $ev = 0.0;
+        foreach ($e as $x) {
+            $ev += ($x - $mean) ** 2;
+        }
+
+        return [
+            'samples' => $n, 'lphi' => [$lphi, $lphiVar], 'tau2' => [$mean, max(1e-12, $ev / ($n - 1) / $n)],
+            'weekday' => self::weekdayRaw($history, $phi), 'phi_weight' => $phiWeight,
+        ];
     }
 }

@@ -206,10 +206,16 @@ type fatigueLearning struct {
 		Used bool `json:"used"`
 	} `json:"prior"`
 	Warnings *struct {
-		Graded         int  `json:"graded"`
-		Calibrated     bool `json:"calibrated"`
-		Checked        int  `json:"checked"`
-		CheckedCovered int  `json:"checked_covered"`
+		Graded         int     `json:"graded"`
+		Calibrated     bool    `json:"calibrated"`
+		Checked        int     `json:"checked"`
+		CheckedCovered int     `json:"checked_covered"`
+		RangeFrom      *string `json:"range_from"`
+		Install        *struct {
+			Accounts       int `json:"accounts"`
+			Checked        int `json:"checked"`
+			CheckedCovered int `json:"checked_covered"`
+		} `json:"install"`
 	} `json:"warnings"`
 }
 
@@ -237,13 +243,18 @@ func fatigueLearningNote(l *fatigueLearning) string {
 	case l.Basis == "account" && l.Bar.Held && l.Bar.FalseAlarmUpper != nil:
 		parts = append(parts, fmt.Sprintf("The bar for a flag is this account's own, with false alarms at most %.0f%% (90%% sure).", 100**l.Bar.FalseAlarmUpper))
 	case l.Basis == "account":
-		parts = append(parts, "Read with this account's own noise and weekly cycle, which on its replay caught more falling ads with no more false alarms, or as many with fewer.")
+		parts = append(parts, "Read with this account's own noise and weekly cycle, which on its replay did better than the model's own by more than twice their paired error and worse on nothing.")
 	default:
 		parts = append(parts, "Too few to change the model's settings yet.")
 	}
-	if l.Warnings.Calibrated {
+	switch {
+	case l.Warnings.Calibrated:
 		parts = append(parts, fmt.Sprintf("Crossing ranges are set from %d past forecasts (%d of %d came true inside the range their earlier forecasts gave).",
 			l.Warnings.Graded, l.Warnings.CheckedCovered, l.Warnings.Checked))
+	case l.Warnings.RangeFrom != nil && *l.Warnings.RangeFrom == "install" && l.Warnings.Install != nil:
+		in := l.Warnings.Install
+		parts = append(parts, fmt.Sprintf("Crossing ranges are the model's own, widened by the past forecasts of this server's %d accounts (%d of %d came true inside the range the other accounts gave).",
+			in.Accounts, in.CheckedCovered, in.Checked))
 	}
 	return strings.Join(parts, " ")
 }

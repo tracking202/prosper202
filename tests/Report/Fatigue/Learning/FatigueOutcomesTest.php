@@ -28,8 +28,16 @@ final class FatigueOutcomesTest extends TestCase
 
     public function testDispersionScalesTheEventsDownSoANoisyAccountNeedsMoreToBeSure(): void
     {
-        self::assertSame(FatigueOutcomes::FELL, FatigueOutcomes::test(200, 2000, 150, 2000, 1.0, 1.0));
-        self::assertSame(FatigueOutcomes::UNCLEAR, FatigueOutcomes::test(200, 2000, 150, 2000, 1.0, 6.0));
+        self::assertSame(FatigueOutcomes::FELL, FatigueOutcomes::test(300, 2000, 225, 2000, 1.0, 1.0));
+        self::assertSame(FatigueOutcomes::UNCLEAR, FatigueOutcomes::test(300, 2000, 225, 2000, 1.0, 6.0));
+    }
+
+    public function testAFallNeedsMoreConfidenceThanASteadyDay(): void
+    {
+        self::assertSame(0.975, FatigueOutcomes::CONFIDENCE_FELL);
+        self::assertSame(0.95, FatigueOutcomes::CONFIDENCE_STEADY);
+        // 200 events falling to 150 is sure at 95% but not at 97.5%.
+        self::assertSame(FatigueOutcomes::UNCLEAR, FatigueOutcomes::test(200, 2000, 150, 2000, 1.0, 1.0));
     }
 
     public function testTheBarIsTheRatioNotAnyFall(): void
@@ -99,6 +107,62 @@ final class FatigueOutcomesTest extends TestCase
         self::assertSame(FatigueOutcomes::FELL, $out['labels'][30]['a']);
         self::assertSame(FatigueOutcomes::STEADY, $out['labels'][30]['b']);
         self::assertSame(FatigueOutcomes::STEADY, $out['labels'][46]['a'], 'both windows past the fall');
+    }
+
+    public function testWearEveryAdSharesIsStillWear(): void
+    {
+        // Both ads lose 2% a day: against each other neither moved, against its own earlier level each fell.
+        $wear = static fn (int $d): array => [10000, (int) round(1000 * exp(-0.02 * $d))];
+        $out = FatigueOutcomes::label(self::history([['a', $wear], ['b', $wear]], 1, 60), 1, 60);
+        foreach ([20, 30, 40] as $d) {
+            self::assertSame(FatigueOutcomes::FELL, $out['labels'][$d]['a'], "day $d");
+            self::assertSame(FatigueOutcomes::FELL, $out['labels'][$d]['b'], "day $d");
+        }
+    }
+
+    public function testAFewDaysEveryAdSharedAreTakenOut(): void
+    {
+        // Days 31 to 37 every ad ran at 60%: read alone the two weeks after day 30 fell by a fifth, and the
+        // part of the dip its own 15-day level does not absorb is read from the other ads, so it is no fall.
+        $dip = static fn (int $d): array => [10000, $d >= 31 && $d <= 37 ? 600 : 1000];
+        $out = FatigueOutcomes::label(self::history([['a', $dip], ['b', $dip], ['c', $dip]], 1, 60), 1, 60);
+        foreach (['a', 'b', 'c'] as $name) {
+            self::assertNotSame(FatigueOutcomes::FELL, $out['labels'][30][$name]);
+            self::assertSame(FatigueOutcomes::STEADY, $out['labels'][45][$name], 'past the dip');
+        }
+        $lone = static fn (int $d): array => [10000, 1000];
+        $alone = FatigueOutcomes::label(self::history([['a', $dip], ['b', $lone], ['c', $lone]], 1, 60), 1, 60);
+        self::assertSame(FatigueOutcomes::FELL, $alone['labels'][30]['a'], 'the same dip in one ad alone is its own');
+        $offsets = FatigueOutcomes::seasonOffsets(
+            ['a' => self::rows($dip, 1, 60), 'b' => self::rows($dip, 1, 60)],
+            0.0
+        );
+        self::assertLessThan(-0.2, $offsets['a'][34], 'the dip is read from the other ad');
+        self::assertEqualsWithDelta(0.0, $offsets['a'][50], 0.05);
+    }
+
+    public function testAnAdWithNoOtherToReadTheSharedSwingsFromIsUnclear(): void
+    {
+        $out = FatigueOutcomes::label(self::history([['a', static fn (int $d): array => [10000, $d > 30 ? 500 : 1000]]], 1, 60), 1, 60);
+        self::assertNotSame([], $out['labels']);
+        foreach ($out['labels'] as $d => $byAd) {
+            self::assertSame(FatigueOutcomes::UNCLEAR, $byAd['a'], "day $d");
+        }
+    }
+
+    /**
+     * @param callable(int): array{0: int, 1: int} $day
+     * @return array<int, array<string, int>>
+     */
+    private static function rows(callable $day, int $first, int $last): array
+    {
+        $rows = [];
+        for ($d = $first; $d <= $last; $d++) {
+            [$impr, $clicks] = $day($d);
+            $rows[$d] = ['d' => $d, 'impr' => $impr, 'clicks' => $clicks];
+        }
+
+        return $rows;
     }
 
     /**

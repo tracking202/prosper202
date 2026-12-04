@@ -779,7 +779,7 @@ final class MiscTables
 
     /**
      * What an account's own history taught its fatigue report
-     * (FatigueLearner::learn()'s answer, as JSON), one row per account and
+     * (FatigueLearner's answer, as JSON), one row per account and
      * source of ads, written by FatigueLearningStore and read by GET
      * /reports/fatigue.
      */

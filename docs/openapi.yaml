@@ -18473,10 +18473,12 @@ components:
         What the account's own history taught the fatigue report. Rates come
         with a 90% range (exact binomial, `low` to `high`) and are null with
         nothing counted. Each ad's day is graded by what its own clicks per
-        impression then did: fell when its rate over the next 14 days, beside
-        the account's other ads, was below 93% of its rate over the 14 days to
-        it (95% sure, exact binomial on its counts scaled by their dispersion),
-        steady when it was above, unclear (neither) otherwise. A unit is an ad's
+        impression then did: fell when its rate over the next 14 days, with the
+        short swings every ad shared taken out, was below 93% of its rate over
+        the 14 days to it (97.5% sure, exact binomial on its counts scaled by
+        their dispersion), steady when it was above (95% sure), unclear
+        (neither) otherwise or with too few other ads to read the shared swings
+        from. A unit is an ad's
         28-day block of days: steady when none fell and 7 or more were steady,
         wearing when one fell.
       required: [applies, status, basis]
@@ -18490,7 +18492,7 @@ components:
         basis:
           type: string
           enum: [default, account]
-          description: "`account` when the learned bar or prior is in use; `default` when the model reads as it does unlearned"
+          description: "`account` when the learned bar or prior is in use; `default` when the model flags as it does unlearned"
         learned_at:
           type: string
           format: date-time
@@ -18538,14 +18540,19 @@ components:
           properties:
             used: {type: boolean}
             samples: {type: integer, description: The fitted reads it was estimated from (one per ad every 14 days)}
-            starts_from: {type: string, description: The prior it was shrunk toward}
+            starts_from: {type: string, description: The prior it was shrunk toward when the account is the install's only one learned}
+            accounts_pooled:
+              type: integer
+              description: >-
+                Accounts on this install whose estimates were pooled, this one included (credibility-weighted:
+                each parameter drawn toward the install's mean as far as the account's own estimate is uncertain)
         warnings:
           type: object
           nullable: true
           properties:
             graded: {type: integer, description: Past crossing forecasts whose outcome is known}
             model_range_covered: {type: integer, description: Of those, how many came true inside the model's own range}
-            calibrated: {type: boolean, description: True when a learned range is shown (checked within 5 points of coverage_target)}
+            calibrated: {type: boolean, description: "True when the account's own range is shown: at least 30 checked, within 5 points of coverage_target"}
             coverage_target: {type: number}
             checked: {type: integer, description: "Forecasts after the first 9, each tested against the range the forecasts before it gave"}
             checked_covered: {type: integer, description: Of those, how many came true inside it}
@@ -18554,6 +18561,24 @@ components:
               nullable: true
               enum: [days, impressions]
               description: Whether forecasts are counted in days or scaled by the ad's impressions now against its window's
+            range_from:
+              type: string
+              nullable: true
+              enum: [account, install]
+              description: >-
+                Where the range in `crosses_target.learned` comes from: the account's own past forecasts, or the
+                model's own range widened by the install's accounts' past forecasts pooled; null when none is shown
+            install:
+              type: object
+              nullable: true
+              description: >-
+                The pooled check, made when the account has no range of its own and reads with the model's prior:
+                each account's forecasts tested against the range the other accounts' gave. A pooled range is shown
+                when at least 30 were checked and their share inside is within 5 points of coverage_target
+              properties:
+                accounts: {type: integer, description: Accounts with a graded forecast}
+                checked: {type: integer}
+                checked_covered: {type: integer}
     FatigueTrackRecord:
       type: object
       properties:

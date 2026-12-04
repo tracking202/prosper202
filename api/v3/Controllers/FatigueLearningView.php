@@ -11,8 +11,9 @@ use Prosper202\Report\Fatigue\Learning\FatigueWarnings;
 
 /**
  * The `learning` block of GET /reports/fatigue: what the account's own
- * history taught the report (FatigueLearner::learn()'s answer, as stored),
- * in the API's names, with each rate's 90% range (exact binomial).
+ * history and the install's pool taught the report (FatigueLearner's answer,
+ * as stored), in the API's names, with each rate's 90% range (exact
+ * binomial).
  */
 final class FatigueLearningView
 {
@@ -49,6 +50,7 @@ final class FatigueLearningView
         $default = $l['default_record'];
         $warn = $l['warnings'];
         $cal = $warn['calibrated'];
+        $pool = $warn['pool'] ?? null;
 
         return [
             'applies' => true,
@@ -79,6 +81,7 @@ final class FatigueLearningView
                 'used' => (bool) $l['prior']['used'],
                 'samples' => (int) $l['prior']['samples'],
                 'starts_from' => (string) $l['prior']['from'],
+                'accounts_pooled' => (int) $l['prior']['accounts'],
             ],
             'warnings' => [
                 'graded' => (int) $warn['graded'],
@@ -88,6 +91,12 @@ final class FatigueLearningView
                 'checked' => (int) $warn['checked'],
                 'checked_covered' => (int) $warn['checked_covered'],
                 'by' => $cal === null ? null : ($cal['axis'] === 'exposure' ? 'impressions' : 'days'),
+                'range_from' => $cal !== null ? 'account' : ($warn['pooled'] !== null ? 'install' : null),
+                'install' => $pool === null ? null : [
+                    'accounts' => (int) $pool['accounts'],
+                    'checked' => (int) $pool['checked'],
+                    'checked_covered' => (int) $pool['checked_covered'],
+                ],
             ],
         ];
     }
@@ -124,12 +133,22 @@ final class FatigueLearningView
             $out .= ' That is too few to change when an ad is flagged, so the usual bar is kept.';
         }
         if ($block['prior']['used']) {
-            $out .= ' How much this account\'s ads vary day to day and by weekday is learned from its own history.';
+            $pooled = (int) $block['prior']['accounts_pooled'];
+            $out .= ' How much this account\'s ads vary day to day and by weekday is learned from its own history'
+                . ($pooled > 1 ? ', drawn toward the install\'s other ' . number_format($pooled - 1)
+                    . ' accounts as far as its own history is thin' : '') . '.';
         }
         if ($warn['calibrated']) {
             $out .= ' The range beside each crossing date is where ' . number_format(100 * (float) $warn['coverage_target'], 0)
                 . '% of this account\'s past forecasts came true (' . $count((int) $warn['checked_covered'], (int) $warn['checked'])
                 . ' did, each against the range its earlier forecasts gave).';
+        } elseif ($warn['range_from'] === 'install') {
+            $install = $warn['install'];
+            $out .= ' The range beside each crossing date is the model\'s own, widened to where '
+                . number_format(100 * (float) $warn['coverage_target'], 0) . '% of the past forecasts of this install\'s '
+                . number_format((int) $install['accounts']) . ' accounts came true ('
+                . $count((int) $install['checked_covered'], (int) $install['checked'])
+                . ' did, each account\'s against the range the others gave).';
         }
 
         return $out;

@@ -21,29 +21,31 @@ final class FatigueWarningsTest extends TestCase
 
     public function testARangeIsShownOnlyWhenTheTestedForecastsHoldItsCoverage(): void
     {
-        self::assertTrue(FatigueWarnings::holds(8, 10));
-        self::assertTrue(FatigueWarnings::holds(17, 20), '85% is on the edge');
-        self::assertTrue(FatigueWarnings::holds(15, 20), '75% is on the edge');
-        self::assertFalse(FatigueWarnings::holds(9, 10));
-        self::assertFalse(FatigueWarnings::holds(7, 10));
-        self::assertFalse(FatigueWarnings::holds(4, 5), 'too few tested');
+        self::assertSame(30, FatigueWarnings::CHECK_MIN);
+        self::assertTrue(FatigueWarnings::holds(32, 40));
+        self::assertTrue(FatigueWarnings::holds(34, 40), '85% is on the edge');
+        self::assertTrue(FatigueWarnings::holds(30, 40), '75% is on the edge');
+        self::assertFalse(FatigueWarnings::holds(35, 40));
+        self::assertFalse(FatigueWarnings::holds(29, 40));
+        self::assertFalse(FatigueWarnings::holds(23, 29), 'too few tested');
+        self::assertFalse(FatigueWarnings::holds(8, 10), 'too few tested');
         self::assertFalse(FatigueWarnings::holds(0, 0));
     }
 
     public function testAnAccountWhoseForecastsSpreadAsItsRangeSaysIsShownOne(): void
     {
         // Outcomes at 1.0 to 3.0 times the forecast in a repeating order: tested against the range made from
-        // those before each, 12 of the 15 tested come true inside it.
+        // those before each, 32 of the 39 tested come true inside it.
         $late = [1.6, 2.0, 2.6, 1.2, 1.8, 1.4, 2.8, 1.9, 1.0, 3.0, 2.2, 2.4];
-        [$history, $replay] = self::forecasts(24, $late);
+        [$history, $replay] = self::forecasts(48, $late);
         $fit = FatigueWarnings::fit($history, $replay, 15.0);
-        self::assertSame(24, $fit['graded']);
-        self::assertSame(15, $fit['checked']);
-        self::assertSame(12, $fit['checked_covered']);
+        self::assertSame(48, $fit['graded']);
+        self::assertSame(39, $fit['checked']);
+        self::assertSame(32, $fit['checked_covered']);
         $cal = $fit['calibrated'];
         self::assertNotNull($cal);
         self::assertSame('time', $cal['axis']);
-        self::assertSame(24, $cal['fitted_on']);
+        self::assertSame(48, $cal['fitted_on']);
         self::assertLessThan($cal['hi'], $cal['lo']);
     }
 
@@ -70,6 +72,18 @@ final class FatigueWarningsTest extends TestCase
         $fit = FatigueWarnings::fit($history, $replay, 15.0);
         self::assertSame(FatigueWarnings::CHECK_MIN - 1, $fit['checked']);
         self::assertNull($fit['calibrated']);
+    }
+
+    public function testEachGradedForecastIsGivenWithTheModelsOwnRangeForThePool(): void
+    {
+        [$history, $replay] = self::forecasts(20, 2.0, never: [15]);
+        $forecasts = FatigueWarnings::forecasts($history, $replay, 15.0);
+        self::assertCount(20, $forecasts);
+        foreach ($forecasts as $i => [$lo, $hi, $at]) {
+            self::assertLessThanOrEqual($hi, $lo);
+            self::assertSame($i === 15 ? INF : true, $i === 15 ? $at : is_finite($at));
+        }
+        self::assertSame([], FatigueWarnings::forecasts($history, $replay, null));
     }
 
     public function testNoTargetGradesNoForecast(): void
