@@ -201,7 +201,7 @@ final class BudgetCurvesController
             array_map(static fn (array $g): array => ['name' => $g['name'], 'days' => $g['days']], $groups),
             $dayOf($last->format('Y-m-d')),
             $hasRevenue,
-            ['goal' => self::GOALS[$goalAsked], 'step' => $step, 'budget' => $budget]
+            ['goal' => self::GOALS[$goalAsked], 'step' => $step, 'budget' => $budget, 'weekdays' => true]
         );
 
         return $this->answer($plan, $groups, [

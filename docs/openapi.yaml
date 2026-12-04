@@ -5699,6 +5699,10 @@ paths:
         The curve is outcome a day = A × spend^b, fitted with a prior on b
         (0.6, the usual bend of paid traffic), so a source with few days
         leans on it (`own_data_share` says how much its own days decide).
+        Once a source has 21 days with spend, at least 2 of each weekday,
+        the curve carries a factor per weekday, fitted with it, so a budget
+        that rises on strong or weak weekdays is not read as the curve's
+        bend; the curve shown is the weekday average.
 
 
         Today's budget is each source's average over the last 7 days (or

@@ -381,7 +381,13 @@ template_top('Budget Curves');
         return $isRevenue ? $money($v * 100) : $money(1 / $v);
     };
     // One row's cells: what to do, its tone, where it pays for itself, the step and the note.
-    $rowCells = static function (array $row) use ($money, $currency, $noteText): array {
+    // Break-even in the row's own unit per dollar, as the API compares its average.
+    $evenPerDollar = match (true) {
+        $breakEven['value'] === null || !((float) $breakEven['value'] > 0) => null,
+        $byReturn => (float) $breakEven['value'],
+        default => 1 / (float) $breakEven['value'],
+    };
+    $rowCells = static function (array $row) use ($money, $currency, $noteText, $evenPerDollar): array {
         $do = match ($row['action']) {
             'scale' => 'Raise to ' . dollar_format((float) $row['action_to'], $currency),
             'cut' => 'Cut to ' . dollar_format((float) $row['action_to'], $currency),
@@ -404,6 +410,12 @@ template_top('Budget Curves');
         if ($row['note'] === 'few_spend_days' && $row['ready_in_days'] !== null) {
             $note = 'Ready after ' . $row['ready_in_days'] . ' more '
                 . ($row['ready_in_days'] === 1 ? 'day' : 'days') . ' of spend; left as it is until then.';
+        }
+        if (
+            $note === '' && $row['action'] === 'cut' && $evenPerDollar !== null
+            && $row['average'] !== null && $row['average'] >= $evenPerDollar
+        ) {
+            $note = 'Pays for itself overall, but its last dollars do not, so cutting back raises profit.';
         }
 
         return [$do, $doTone, $paysTo, $change, $note];

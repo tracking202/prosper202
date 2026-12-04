@@ -277,7 +277,10 @@ final class BudgetPlanner
      * the average spend of the RECENT_DAYS ending there.
      *
      * @param list<array{name: string, days: list<array{d: int, spend: float, conv: float, rev: float}>}> $groups
-     * @param array{goal?: string, step?: float, budget?: ?float, recent?: int, draws?: int, seed?: int} $options
+     * @param array{
+     *     goal?: string, step?: float, budget?: ?float, recent?: int, draws?: int, seed?: int, weekdays?: bool
+     * } $options weekdays: fit each source with a factor per weekday (WeekdayCurve) once it has
+     *     enough days; the reference engine has no such option, so parity runs without it
      * @return array<string, mixed>
      */
     public static function plan(array $groups, int $last, bool $hasRevenue, array $options = []): array
@@ -287,6 +290,7 @@ final class BudgetPlanner
         $step = is_float($stepIn) && is_finite($stepIn) && $stepIn > 0 ? self::jsMin(1.0, $stepIn) : self::DEFAULT_STEP;
         $recent = ($options['recent'] ?? 0) ?: self::RECENT_DAYS;
         $draws = ($options['draws'] ?? 0) ?: self::DRAWS;
+        $weekdays = ($options['weekdays'] ?? false) === true;
         $outcome = static fn (array $r): float => $goal === 'rev' ? $r['rev'] : $r['conv'];
 
         $pre = [];
@@ -343,7 +347,7 @@ final class BudgetPlanner
             $pts = [];
             foreach ($g['days'] as $r) {
                 if ($r['spend'] > 0) {
-                    $pts[] = ['s' => $r['spend'], 'y' => $outcome($r)];
+                    $pts[] = ['s' => $r['spend'], 'y' => $outcome($r), 'w' => WeekdayCurve::weekdayOf($r['d'])];
                 }
             }
             if (count($pts) < self::MIN_SPEND_DAYS) {
@@ -358,7 +362,9 @@ final class BudgetPlanner
             $priorMean = $mbar !== null && $avg !== null
                 ? self::jsMin(0.95, self::jsMax(0.1, $mbar / $avg))
                 : self::PRIOR_MEAN;
-            $fit = self::fitCurve($pts, $priorMean, self::PRIOR_SD, $goal !== 'rev');
+            $fit = $weekdays && WeekdayCurve::enough($pts)
+                ? WeekdayCurve::fit($pts, $priorMean, self::PRIOR_SD, $goal !== 'rev')
+                : self::fitCurve($pts, $priorMean, self::PRIOR_SD, $goal !== 'rev');
             if ($fit === null) {
                 $camps[] = ['state' => self::STATE_HELD, 'why' => 'no_fit'] + $o;
                 continue;
@@ -437,7 +443,9 @@ final class BudgetPlanner
             if ($camps[$i]['state'] === self::STATE_FIT) {
                 $fit = $camps[$i]['fit'];
                 foreach ([$camps[$i]['cur'], $base[$k], $s[$k]] as $spend) {
-                    $camps[$i]['outside'] = $camps[$i]['outside'] || $spend > $fit['sMax'] * 1.15 || $spend < $fit['sMin'] * 0.85;
+                    $camps[$i]['outside'] = $camps[$i]['outside']
+                        || $spend > $fit['sMax'] * 1.15
+                        || $spend < $fit['sMin'] * 0.85;
                 }
             }
         }

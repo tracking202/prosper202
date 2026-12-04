@@ -156,9 +156,10 @@ final class BudgetCurvesControllerTest extends TestCase
         return new BudgetCurvesController($db, 1, $this->reports($groups, $extraCost, $truncated), self::NOW, 'UTC');
     }
 
-    public function testItPlansTheReportsDaysAsTheReferenceEngineWould(): void
+    public function testItPlansTheReportsDaysAsThePlannerWould(): void
     {
-        $groups = self::shoes();
+        // seed 9: days whose best split clears the bar for a move by a margin
+        $groups = self::shoes(9);
         $answer = $this->controller($groups)->curves([]);
 
         [$kind, $breakdown] = $this->calls[0];
@@ -187,17 +188,19 @@ final class BudgetCurvesControllerTest extends TestCase
         );
         self::assertSame('revenue', $answer['goal']);
 
-        // The same plan BudgetPlanner makes from those days, source by source.
-        $plan = BudgetPlanner::plan(self::byCost($groups), self::yesterday(), true, []);
+        // The same plan BudgetPlanner makes from those days, source by source,
+        // with each source's weekdays fitted.
+        $plan = BudgetPlanner::plan(self::byCost($groups), self::yesterday(), true, ['weekdays' => true]);
         $byName = array_column($answer['data'], null, 'name');
         self::assertCount(4, $byName);
         $ids = array_flip(array_column($groups, 'name'));
+        $move = BudgetPlanner::worthMoving($plan);
         foreach ($plan['camps'] as $c) {
             $row = $byName[$c['name']];
             self::assertSame(100 + $ids[$c['name']], $row['id']);
             self::assertSame($c['state'], $row['state']);
             self::assertEqualsWithDelta($c['base'], $row['today'], 1e-9);
-            self::assertEqualsWithDelta($c['next'], $row['new'], 1e-9);
+            self::assertEqualsWithDelta($move ? $c['next'] : $c['base'], $row['new'], 1e-9);
             self::assertCount(count(BudgetCurvesController::RETURNS_AT), $row['returns']);
             self::assertArrayNotHasKey('points', $row, 'the drawing is the page\'s, not the API\'s');
         }
@@ -370,7 +373,7 @@ final class BudgetCurvesControllerTest extends TestCase
         $answer = $this->controller(self::shoes())->curves(['step' => '0.5', 'budget' => '2000']);
         self::assertSame(0.5, $answer['step']);
         self::assertSame(2000.0, $answer['budget']);
-        $options = ['step' => 0.5, 'budget' => 2000.0];
+        $options = ['step' => 0.5, 'budget' => 2000.0, 'weekdays' => true];
         $plan = BudgetPlanner::plan(self::byCost(self::shoes()), self::yesterday(), true, $options);
         self::assertEqualsWithDelta($plan['gain'], $answer['gain'], 1e-9);
     }
@@ -470,8 +473,16 @@ final class BudgetCurvesControllerTest extends TestCase
             [$cents, $whole] = $plans;
             self::assertEqualsWithDelta($whole['pBetter'], $cents['pBetter'], 0.03, "seed $seed");
             self::assertEqualsWithDelta($whole['gain'] / 1000, $cents['gain'], abs($whole['gain'] / 1000) * 0.1 + 1e-4);
-            self::assertEqualsWithDelta($whole['gainLo'] / 1000, $cents['gainLo'], abs($whole['gainLo'] / 1000) * 0.1 + 1e-4);
-            self::assertEqualsWithDelta($whole['gainHi'] / 1000, $cents['gainHi'], abs($whole['gainHi'] / 1000) * 0.1 + 1e-4);
+            self::assertEqualsWithDelta(
+                $whole['gainLo'] / 1000,
+                $cents['gainLo'],
+                abs($whole['gainLo'] / 1000) * 0.1 + 1e-4
+            );
+            self::assertEqualsWithDelta(
+                $whole['gainHi'] / 1000,
+                $cents['gainHi'],
+                abs($whole['gainHi'] / 1000) * 0.1 + 1e-4
+            );
         }
     }
 
