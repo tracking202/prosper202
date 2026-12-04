@@ -40,6 +40,7 @@ func comparedSummaryRows(data []byte) ([]byte, error) {
 	type bounds struct {
 		From *int64          `json:"time_from"`
 		To   *int64          `json:"time_to"`
+		Days json.Number     `json:"days"`
 		Data json.RawMessage `json:"data"`
 	}
 	var window, previous bounds
@@ -71,6 +72,9 @@ func comparedSummaryRows(data []byte) ([]byte, error) {
 		out["window"] = name
 		out["time_from"] = time.Unix(*b.From, 0).Format(time.RFC3339)
 		out["time_to"] = time.Unix(*b.To, 0).Format(time.RFC3339)
+		if b.Days != "" {
+			out["days"] = b.Days
+		}
 		return out, nil
 	}
 	current, err := row("current", window, answer["data"])

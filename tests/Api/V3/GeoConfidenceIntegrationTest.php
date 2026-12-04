@@ -640,7 +640,7 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $rows = self::byLocation($answer);
 
         self::assertSame(['Geoland', 'Lossland', 'Midland'], self::sorted(array_keys($rows)));
-        self::assertSame(['time_from' => self::WEEK_END - 7 * 86400, 'time_to' => self::WEEK_END], $answer['window']);
+        self::assertSame(['time_from' => self::WEEK_END - 7 * 86400, 'time_to' => self::WEEK_END, 'days' => 7.0], $answer['window']);
         self::assertTrue($answer['previous']['judged']);
         self::assertSame(self::WEEK_END - 7 * 86400 - 1, $answer['previous']['time_to'], 'the week before ends where this one starts');
         self::assertContains($rows['Lossland']['class'], ['pull', 'exclude']);

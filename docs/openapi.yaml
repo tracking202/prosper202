@@ -4870,11 +4870,15 @@ paths:
             the same figures, filtered the same way. A named period steps back
             by its own unit in the account's zone (today against yesterday up
             to the same time, thismonth against last month up to the same day,
-            lastmonth against the whole month before, last30 against the 30
-            whole days before its start); time_from and time_to given as dates
-            are the same number of days before, any other pair the same number
-            of seconds before. Both windows are then answered with explicit
-            bounds, read from one clock, in `window` and `previous`. A 422 on
+            lastmonth against the whole month before, last30 against the same
+            span 31 days earlier up to the same time of day, so the two are
+            equally long); time_from and time_to given as dates are the same
+            number of days before, any other pair the same number of seconds
+            before. Both windows are then answered with explicit bounds, read
+            from one clock, and their length in days, in `window` and
+            `previous`. A calendar unit against a shorter one (thismonth on the
+            31st against all of February) stays unequal: compare totals per
+            day there. A 422 on
             `compare` for alltime, for a window missing a bound, and for a
             period given with time bounds.
           schema:
@@ -5014,24 +5018,29 @@ paths:
                     type: object
                     description: >-
                       With compare=previous: the seconds `data` covers, as
-                      Unix timestamps, both ends included.
+                      Unix timestamps, both ends included, and how many days
+                      that is (seconds / 86400, to 4 decimals).
                     properties:
                       time_from:
                         type: integer
                       time_to:
                         type: integer
+                      days:
+                        type: number
                   previous:
                     type: object
                     description: >-
                       With compare=previous: the window before, as `time_from`
-                      and `time_to`, and its summary, answered as the summary
-                      of that window alone (`data`, `other_currencies`,
-                      `spend_ledger`).
+                      and `time_to`, its length in `days`, and its summary,
+                      answered as the summary of that window alone (`data`,
+                      `other_currencies`, `spend_ledger`).
                     properties:
                       time_from:
                         type: integer
                       time_to:
                         type: integer
+                      days:
+                        type: number
                       data:
                         $ref: "#/components/schemas/ReportMetrics"
                       other_currencies:
@@ -5376,9 +5385,16 @@ paths:
                     type: string
                   window:
                     type: object
+                    description: >-
+                      The window's `time_from` and `time_to` (Unix timestamps,
+                      both ends included) and its length in `days`
                     additionalProperties: true
                   previous_window:
                     type: object
+                    description: >-
+                      The window before, as `window`; for a window that ends
+                      after now, cut to as long as the window has run so far,
+                      and `days` is that cut length
                     additionalProperties: true
                   campaigns_truncated:
                     type: boolean
@@ -5924,24 +5940,30 @@ paths:
                         nullable: true
                   window:
                     type: object
-                    description: With compare=previous, the seconds `data` covers
+                    description: >-
+                      With compare=previous, the seconds `data` covers and how
+                      many days that is (seconds / 86400, to 4 decimals)
                     properties:
                       time_from:
                         type: integer
                       time_to:
                         type: integer
+                      days:
+                        type: number
                   previous:
                     type: object
                     description: >-
-                      With compare=previous: the window before, whether it was
-                      judged and why not (no sales or cost, roas with no income,
-                      more than 5000 locations, a start before 1970), and its
-                      class totals
+                      With compare=previous: the window before and its length
+                      in `days`, whether it was judged and why not (no sales or
+                      cost, roas with no income, more than 5000 locations, a
+                      start before 1970), and its class totals
                     properties:
                       time_from:
                         type: integer
                       time_to:
                         type: integer
+                      days:
+                        type: number
                       judged:
                         type: boolean
                       not_judged_because:

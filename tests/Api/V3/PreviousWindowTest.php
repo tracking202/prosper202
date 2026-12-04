@@ -47,9 +47,13 @@ final class PreviousWindowTest extends TestCase
                 ['period' => 'yesterday'], '2026-03-09 14:00:00',
                 ['2026-03-08 00:00:00', '2026-03-08 23:59:59', '2026-03-07 00:00:00', '2026-03-07 23:59:59'],
             ],
-            'last7, against the seven whole days before' => [
+            'last7, against the same span eight days earlier, to the same time' => [
                 ['period' => 'last7'], '2026-03-20 09:15:00',
-                ['2026-03-13 00:00:00', '2026-03-20 09:15:00', '2026-03-06 00:00:00', '2026-03-12 23:59:59'],
+                ['2026-03-13 00:00:00', '2026-03-20 09:15:00', '2026-03-05 00:00:00', '2026-03-12 09:15:00'],
+            ],
+            'last30 late in the day, against an equally long span' => [
+                ['period' => 'last30'], '2026-06-30 21:00:00',
+                ['2026-05-31 00:00:00', '2026-06-30 21:00:00', '2026-04-30 00:00:00', '2026-05-30 21:00:00'],
             ],
             'this month on the 31st, against all of a shorter month' => [
                 ['period' => 'thismonth'], '2026-03-31 17:00:00',
@@ -109,6 +113,31 @@ final class PreviousWindowTest extends TestCase
         }
     }
 
+    /**
+     * Flat traffic compared over unequal windows reads as growth: last7 at 21:00 against
+     * the seven whole days before was 7.875 days against 7, +12.5% from nothing.
+     */
+    public function testLastNWindowsAreEquallyLongAndSayHowLong(): void
+    {
+        foreach (['last7' => 7, 'last14' => 14, 'last30' => 30, 'last90' => 90] as $period => $n) {
+            foreach (['2026-03-20 00:30:00', '2026-03-20 21:00:00', '2026-11-02 12:00:00'] as $now) {
+                $w = PreviousWindow::of(['period' => $period], static fn (): string => 'UTC', self::local($now));
+                $len = static fn (array $b): int => $b['time_to'] - $b['time_from'];
+                self::assertSame($len($w['window']), $len($w['previous_window']), "$period at $now");
+                self::assertLessThan($w['window']['time_from'], $w['previous_window']['time_to'], "$period at $now");
+                self::assertSame($w['window']['days'], $w['previous_window']['days'], "$period at $now");
+                self::assertGreaterThan($n, $w['window']['days']);
+            }
+        }
+    }
+
+    public function testACalendarUnitAgainstAShorterOneSaysEachLength(): void
+    {
+        $w = PreviousWindow::of(['period' => 'thismonth'], static fn (): string => self::ZONE, self::local('2026-03-31 17:00:00'));
+        self::assertSame(30.6667, $w['window']['days']); // 30 days and 17 hours, less the hour the clocks went forward
+        self::assertSame(27.7083, $w['previous_window']['days']);
+    }
+
     public function testBothWindowsAreAnsweredAsExplicitBoundsAndKeepTheFilters(): void
     {
         $w = PreviousWindow::of(
@@ -146,6 +175,7 @@ final class PreviousWindowTest extends TestCase
             [$show($w['previous_window']['time_from']), $show($w['previous_window']['time_to'])]
         );
         self::assertSame((string) $w['previous_window']['time_to'], $w['previous']['time_to']);
+        self::assertSame(9.5833, $w['previous_window']['days'], 'the stretch before says its own length once cut');
         self::assertSame('2026-03-31 23:59:59', $show($w['window']['time_to']), 'the window keeps its own end');
 
         $ended = $of('2026-04-02 09:00:00');
