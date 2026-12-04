@@ -432,7 +432,7 @@ func newCampaignReplaceURLCmd() *cobra.Command {
 	cmd.Flags().String("set", "", "Replace the whole URL with this; {id} and {slug} are filled per campaign")
 	cmd.Flags().String("slot", "all", "URL slots to consider: 1-5, comma-separated, or all")
 	cmd.Flags().String("ids", "", "Only these campaign IDs (comma-separated)")
-	cmd.Flags().String("aff-network-id", "", "Only campaigns in this affiliate network (`p202 aff-network list`)")
+	cmd.Flags().String("aff-network-id", "", "Only campaigns in this category (`p202 aff-network list`)")
 	cmd.Flags().Bool("dry-run", false, "List the changes without writing anything")
 	cmd.Flags().BoolP("force", "f", false, "Skip the confirmation prompt")
 	cmd.Flags().String("undo", "", "Revert a run from its undo manifest `file` (printed after \"Undo with:\"): restores old URLs where the slot is unchanged since")

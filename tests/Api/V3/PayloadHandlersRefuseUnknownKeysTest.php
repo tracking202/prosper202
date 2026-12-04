@@ -75,6 +75,18 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
         ],
     ];
 
+    /**
+     * Calls in index.php that take the body and are not handlers: the fully
+     * qualified callee => [why, text index.php must contain].
+     */
+    private const NOT_HANDLERS = [
+        '\\Api\\V3\\Support\\CategoryAliases::body' => [
+            'Renames the category keys to the stored names before routing, and returns the body for the '
+            . 'route\'s handler, which refuses its unknown keys.',
+            '$payload = \\Api\\V3\\Support\\CategoryAliases::body($path, $payload);',
+        ],
+    ];
+
     /** The base's own handlers and the subclass overrides held to "calls the parent". */
     private const PARENT_ROUTED = ['create', 'update'];
 
@@ -192,8 +204,10 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
         foreach (self::handlers() as $handler) {
             $handlerNames[$handler['method']] = true;
         }
-        $tokens = token_get_all((string) file_get_contents(self::root() . '/api/v3/index.php'));
+        $index = (string) file_get_contents(self::root() . '/api/v3/index.php');
+        $tokens = token_get_all($index);
         $called = [];
+        $notHandlers = [];
         $count = count($tokens);
         for ($i = 0; $i < $count; $i++) {
             if (!is_array($tokens[$i]) || !in_array($tokens[$i][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)) {
@@ -215,11 +229,27 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
                 } elseif (in_array($tokens[$k], [')', ']', '}'], true)) {
                     $depth--;
                 } elseif ($depth === 1 && is_array($tokens[$k]) && $tokens[$k][0] === T_VARIABLE && $tokens[$k][1] === '$payload') {
-                    $called[$tokens[$n][1]] = (int) $tokens[$n][2];
+                    $callee = self::prev($tokens, $i);
+                    $qualified = $tokens[$i][0] === T_DOUBLE_COLON && $callee !== null && is_array($tokens[$callee])
+                        ? $tokens[$callee][1] . '::' . $tokens[$n][1]
+                        : null;
+                    if ($qualified !== null && isset(self::NOT_HANDLERS[$qualified])) {
+                        $notHandlers[$qualified] = true;
+                    } else {
+                        $called[$tokens[$n][1]] = (int) $tokens[$n][2];
+                    }
                 }
             }
         }
         self::assertGreaterThan(40, count($called), 'the scan found index.php\'s handler calls');
+        foreach (self::NOT_HANDLERS as $callee => [$why, $needle]) {
+            self::assertArrayHasKey(
+                $callee,
+                $notHandlers,
+                "NOT_HANDLERS names $callee, which index.php no longer hands the body to; remove it"
+            );
+            self::assertStringContainsString($needle, $index, "$callee is not a handler because: $why");
+        }
 
         $missing = [];
         foreach ($called as $method => $line) {

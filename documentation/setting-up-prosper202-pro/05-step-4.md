@@ -1,6 +1,6 @@
 # Step 4 - Landing Pages
 
-It is worth noting that this step is optional unlike the first three. If you wish to do direct linking to an affiliate offer, you skip this section. It is only necessary if you are, sending clicks to your own landing page (LP) first. For those unfamiliar with direct linking, what we mean is sending traffic straight from your traffic source directly to the affiliate offer through your affiliate URL.
+It is worth noting that this step is optional unlike the first three. If you wish to do direct linking to an offer, you skip this section. It is only necessary if you are, sending clicks to your own landing page (LP) first. For those unfamiliar with direct linking, what we mean is sending traffic straight from your traffic source directly to the offer through your offer URL.
 
 If you are using a landing page, In this step you are given two options to choose from, Simple LP vs Advanced LP.
 
@@ -20,7 +20,7 @@ If you chose the Simple LP option, simple select your network/category from the 
 ![Screen Shot 2015-12-07 at 2.41.07 PM.png](../images/step-4-1.png)
 ## Advanced LP
 
-If you instead chose Advanced LP, the setup is still very similar except you don't need to specify your category (or affiliate network) or the campaign you are promoting. Simply give your LP a nickname and enter the URL and hit add.
+If you instead chose Advanced LP, the setup is still very similar except you don't need to specify your category or the campaign you are promoting. Simply give your LP a nickname and enter the URL and hit add.
 ![Screen Shot 2015-12-07 at 2.41.41 PM.png](../images/step-4-2.png)
 That's it, you're all done with this optional step. 
 
