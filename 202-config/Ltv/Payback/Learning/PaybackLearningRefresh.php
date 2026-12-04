@@ -16,8 +16,12 @@ use Prosper202\Report\AccountZone;
  * (due()), which refits each account whose model is a day old. Every fit
  * has the same time budget (BUDGET_SECONDS), one fit per account runs at a
  * time (a lock per database and account), and an account whose fits fail
- * waits longer after each (PaybackLearningStore::backoffSeconds()). Nothing
- * leaves the install: the history is read, fitted and stored here.
+ * waits longer after each (PaybackLearningStore::backoffSeconds()). The
+ * history is read, fitted and stored here; nothing of it leaves the install.
+ * An account that switched payback sharing on also has the shared benchmark
+ * read (PaybackBenchmarkRead): shown beside its model, or, with $blend
+ * (PaybackBenchmarkPrior::BLEND_BY_DEFAULT), blended into its churn curve
+ * while its own history is short (PaybackBenchmarkPrior).
  */
 final class PaybackLearningRefresh
 {
@@ -29,8 +33,12 @@ final class PaybackLearningRefresh
 
     private const string LOCK_PREFIX = 'p202pbfit:';
 
-    public function __construct(private readonly Connection $conn, private readonly ?PriorChain $priors = null)
-    {
+    public function __construct(
+        private readonly Connection $conn,
+        private readonly ?PriorChain $priors = null,
+        private readonly ?PaybackBenchmarkRead $benchmarks = null,
+        private readonly bool $blend = PaybackBenchmarkPrior::BLEND_BY_DEFAULT
+    ) {
     }
 
     /**
@@ -64,8 +72,25 @@ final class PaybackLearningRefresh
             try {
                 $history = (new PaybackHistory($this->conn))->read($userId, $currency, $zone, $now);
                 $deadline->check();
-                $model = PaybackLearner::fit($history, $this->priors ?? PriorChain::standard(), $now,
-                    ['deadline' => $deadline]);
+                $shared = ($this->benchmarks ?? new PaybackBenchmarkRead($this->conn))->forFit($userId, $history, $now);
+                $deadline->check();
+                $options = ['deadline' => $deadline];
+                if ($shared['benchmark'] !== null) {
+                    try {
+                        $shown = PaybackBenchmarkPrior::shown($shared['benchmark']);
+                        if ($this->blend) {
+                            $options['benchmark'] = $shared['benchmark'];
+                        } else {
+                            $shared['read']['shown'] = $shown;
+                        }
+                    } catch (\InvalidArgumentException $e) {
+                        // A benchmark this install cannot read fails no fit: the account is told, the server's log has why.
+                        error_log('Payback benchmark refused for user ' . $userId . ': ' . $e->getMessage());
+                        $shared['read'] = ['reason' => 'refused', 'words' => 'The shared benchmark could not be read.'];
+                    }
+                }
+                $model = PaybackLearner::fit($history, $this->priors ?? PriorChain::standard(), $now, $options);
+                $model['prior']['benchmark_read'] = $shared['read'];
                 $seconds = microtime(true) - $started;
                 $store->saveFitted($userId, $currency, $model, $now, $seconds);
             } catch (FitTimedOut $e) {

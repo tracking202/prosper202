@@ -55,7 +55,10 @@ final class PaybackLearner
      * what they add); $options['deadline'] stops the fit (FitTimedOut) once
      * passed, checked between its steps.
      *
-     * @param array{early?: bool, deadline?: FitDeadline} $options
+     * $options['benchmark'] is the shared benchmark to fit the churn curve
+     * with as a prior (PaybackBenchmarkPrior), absent for none.
+     *
+     * @param array{early?: bool, deadline?: FitDeadline, benchmark?: array<string, mixed>} $options
      * @return array<string, mixed>
      */
     public static function fit(History $h, PriorChain $priors, int $fittedAt, array $options = []): array
@@ -63,6 +66,12 @@ final class PaybackLearner
         $deadline = $options['deadline'] ?? null;
         $backtest = Backtest::run($h, $priors, $options);
         $deadline?->check();
+        $given = $options['benchmark'] ?? null;
+        $scored = count($backtest['points']);
+        if ($scored >= Backtest::MIN_POINTS) {
+            // Enough backtests to choose a curve on: the account's own history decides, the benchmark is left out.
+            unset($options['benchmark']);
+        }
         $model = self::core($h, $priors, $backtest['chosen'], true, $options);
         $deadline?->check();
         $model['young_sources'] = YoungSources::fit($h, $model, $deadline);
@@ -91,9 +100,29 @@ final class PaybackLearner
         $model['version'] = self::MODEL_VERSION;
         $model['fitted_at'] = $fittedAt;
         $model['prior'] = ['chain' => $priors->names(), 'churn' => $priors->churnCurve()['source'],
-            'repeats' => $priors->repeatPurchases()['source'], 'spend' => $priors->spend()['source']];
+            'repeats' => $priors->repeatPurchases()['source'], 'spend' => $priors->spend()['source'],
+            'benchmark' => self::benchmarkUse($model), 'benchmark_unused' => $given === null || $scored < Backtest::MIN_POINTS
+                ? PaybackBenchmarkPrior::whyNot($h, $options)
+                : sprintf('%d backtests of your own history choose the churn curve', $scored)];
 
         return $model;
+    }
+
+    /**
+     * The shared benchmark the churn curve was fitted with, and whether the
+     * chosen curve is that one; null when none was blended in.
+     *
+     * @param array<string, mixed> $model
+     * @return ?array<string, mixed>
+     */
+    private static function benchmarkUse(array $model): ?array
+    {
+        $curve = $model['subscriptions']['curve'] ?? null;
+        if (!is_array($curve) || ($curve['benchmark'] ?? null) === null) {
+            return null;
+        }
+
+        return $curve['benchmark'] + ['in_chosen_curve' => $curve['chosen'] === 'sbg'];
     }
 
     /**
@@ -138,7 +167,8 @@ final class PaybackLearner
         $windowMembers = [];
         if ($model['counts']['monthly'] > 0) {
             $table = Subscriptions::lifeTable($h, false);
-            $sbg = ShiftedBetaGeometric::fit($table, $priors->churnCurve());
+            $benchmark = PaybackBenchmarkPrior::of($h, $options);
+            $sbg = ShiftedBetaGeometric::fit($benchmark === null ? $table : $benchmark->blended($table), $priors->churnCurve());
             $recent = Subscriptions::recentRenewals($h);
             $constant = $recent['rate'] !== null
                 ? ['rate' => $recent['rate'], 'events' => $recent['events'], 'exposure' => $recent['exposure'],
@@ -146,7 +176,8 @@ final class PaybackLearner
                 : ['rate' => min(0.99, ($table->churned() + Subscriptions::UNSEEN_EVENTS) / max(1.0, $table->opportunities())),
                     'events' => $table->churned(), 'exposure' => $table->opportunities(), 'basis' => 'lifetime'];
             $curveModel = ['chosen' => $curve, 'sbg' => $sbg->toArray(), 'constant' => $constant, 'reason' => null,
-                'subscriptions' => $table->count(), 'cancellations' => $table->churned()];
+                'subscriptions' => $table->count(), 'cancellations' => $table->churned(),
+                'benchmark' => $benchmark?->describe()];
             $hazards = Projection::hazards($curveModel, self::CURVE_MONTHS, null);
             $early = ($options['early'] ?? true) ? EarlySignals::fit($h, $hazards) : EarlySignals::off($h);
             $ridge = $early['model'] === null ? null : PoissonRidge::fromArray($early['model']);
@@ -169,6 +200,12 @@ final class PaybackLearner
             $revenue = Subscriptions::revenueCurve($h, false);
             if ($revenue['first'] === null) {
                 $revenue['first'] = self::meanFirst($h, false);
+            }
+            $benchmarkStep = $benchmark !== null && ($options['benchmark']['revenue'] ?? true) !== false
+                ? $benchmark->revenueStep($h, $options['benchmark']['stats']) : null;
+            if ($benchmarkStep !== null) {
+                $revenue['step'] = $benchmarkStep;
+                $revenue['step_basis'] = 'benchmark';
             }
             $mixtureAccount = EarlySignals::mixture($h, $ridge, $median, $all);
             $model['subscriptions'] = [

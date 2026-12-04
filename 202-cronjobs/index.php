@@ -404,7 +404,7 @@ function SendSharedBenchmarks(): void
     try {
         $db = getDatabaseConnection();
         $conn = new \Prosper202\Database\Connection($db);
-        $registry = \Prosper202\Benchmarks\Registry::default();
+        $registry = \Prosper202\Benchmarks\Registry::forDatabase($db);
         (new \Prosper202\Benchmarks\BenchmarkDeletes($conn, $db, $registry))->retryQueued(time(), time() + 30);
         $tally = (new \Prosper202\Benchmarks\ContributionSender($conn, $db, $registry))->run(time(), time() + 120);
         if ($tally['sent'] + $tally['queued'] + $tally['refused'] + $tally['expired'] > 0) {
@@ -422,7 +422,7 @@ function RetrySharedBenchmarkDeletes(): void
 {
     try {
         $db = getDatabaseConnection();
-        $tally = (new \Prosper202\Benchmarks\BenchmarkDeletes(new \Prosper202\Database\Connection($db), $db, \Prosper202\Benchmarks\Registry::default()))
+        $tally = (new \Prosper202\Benchmarks\BenchmarkDeletes(new \Prosper202\Database\Connection($db), $db, \Prosper202\Benchmarks\Registry::forDatabase($db)))
             ->retryQueued(time(), time() + 30);
         if ($tally['deleted'] + $tally['pending'] + $tally['refused'] > 0) {
             echo 'Shared benchmark deletes: ' . $tally['deleted'] . ' confirmed, ' . $tally['pending'] . ' still pending, '

@@ -63,6 +63,29 @@ final class PayloadBuilder
         return $out;
     }
 
+    /**
+     * The definition's own group fields of $figures, bucketed as a
+     * contribution would carry them, or null while a group figure is not
+     * known (a young account's first customers, a kind not picked). For
+     * reading the benchmark of a cell before there is enough to send.
+     *
+     * @param array<string, mixed> $figures
+     * @return array<string, mixed>|null
+     * @throws ValueRefused when a known figure fits no band or choice
+     */
+    public static function groupOf(Definition $definition, array $figures): ?array
+    {
+        $out = [];
+        foreach ($definition->groupFields() as $field) {
+            if (!array_key_exists($field->from, $figures) || $figures[$field->from] === null) {
+                return null;
+            }
+            $out[$field->name] = $field->rule->bucket($figures[$field->from], $field->name);
+        }
+
+        return $out;
+    }
+
     /** Whether the window's figures are enough to send: the common days of data, then the definition's gates. */
     public static function enough(Definition $definition, array $figures): bool
     {

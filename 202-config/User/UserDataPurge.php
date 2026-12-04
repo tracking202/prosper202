@@ -213,6 +213,7 @@ final class UserDataPurge
         "DELETE FROM 202_benchmark_sends WHERE user_id = ? AND kind = 'contribute'",
         'DELETE FROM 202_benchmark_tools WHERE user_id = ?',
         'DELETE FROM 202_benchmark_settings WHERE user_id = ?',
+        'DELETE FROM 202_benchmark_source_kinds WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose

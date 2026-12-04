@@ -29,6 +29,36 @@ ads or customers, dates, the currency and the time zone are never sent.
 | `fatigue.wear` (Ad fatigue) | `wear_by_age`: the median weekly change in an ad's conversion rate at 0-13, 14-41 and 42+ days, on a 0.02 grid in [-0.40, 0.20] | `source_type` |
 | `payback.lifetime` (Customer payback) | `churn` at months 1, 2-3 and 4-12 on a 0.01 grid in [0, 0.60]; `revenue_kept_12` on a 0.05 grid in [0, 3] | `source_type`, `price_band` (`<50`, `50-200`, `200+`) |
 
+### Kinds of traffic
+
+`source_type` is the kind of traffic most of the tool's figures came from.
+The account says what each traffic source is under **Kinds of traffic** on
+the same page (search, social, native, display, video or other); nothing is
+guessed from a source's name. A source left unpicked holds the answer only
+when it could change it: the contribution waits, and the page names that
+source.
+
+### Customer payback's figures
+
+`payback.lifetime` counts the account's monthly subscriptions: of the
+renewals that came due in the last 12 months, the share whose subscriber
+left at that renewal, by band (the first renewal, renewals 2-3 and 4-12; a
+band with too few renewals due is left out), and `revenue_kept_12`, the
+twelfth month's revenue over the first month's for the start months that
+reached it. `price_band` is the mean monthly payment per paying customer.
+
+When payback sharing is on, each refit of the payback model also reads the
+benchmark of the account's cell (or the wider group the service falls back
+to) and the model's notes (page, API `learning.shared_benchmark`, CLI) show
+its median churn of each band. It is not blended into the account's churn
+curve: in a simulation of 1000 contributing accounts the blend made young
+accounts' forecasts much less biased but missed the 80% range more often on
+small books, so it stays shown and not blended
+(`PaybackBenchmarkPrior::BLEND_BY_DEFAULT`). Blended, it weighs as at most
+three months of the account's own new subscribers, fading out between 6 and
+12 months of history, and only while the account's own backtests are too
+few to choose a curve.
+
 The daily cron sends a half-year's contribution once. It is sent again, with
 `replaces: true`, only when the account's group or the rounded values change;
 the service counts only the latest. A send the service cannot be reached for
@@ -108,8 +138,11 @@ is kept as refused after one call.
 
 - A tool plugs in with a `Prosper202\Benchmarks\Definition` registered in
   `Registry::definitions()`, and a `ContributionSource` that answers its
-  window figures, wired with `Registry::wire()`. Until a tool wires one,
-  `NullContributionSource` answers nothing and nothing is sent.
+  window figures. `Registry::forDatabase()` wires the real sources (the cron,
+  the page's preview and deletes all build the registry with it); a tool
+  without one answers nothing (`NullContributionSource`) and nothing is sent.
+  `payback.lifetime` is `Sources\PaybackLifetimeSource`
+  (`Ltv\Payback\Learning\PaybackLifetimeFigures`).
 - `BenchmarkPriorSource` reads the published benchmark for a tool's prior,
   cached a day.
 - The service URL is `BENCHMARKS_API_URL` (`connect.php`, with an

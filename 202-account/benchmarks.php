@@ -14,8 +14,10 @@ use Prosper202\Benchmarks\InstallRefusal;
 use Prosper202\Benchmarks\NextContribution;
 use Prosper202\Benchmarks\Period;
 use Prosper202\Benchmarks\Registry;
+use Prosper202\Benchmarks\SourceKinds;
 use Prosper202\Benchmarks\ValueRefused;
 use Prosper202\Database\Connection;
+use Prosper202\Http\PostedId;
 use Prosper202\Http\PostedSwitch;
 
 /*
@@ -34,7 +36,7 @@ AUTH::require_user();
 $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 $userId = (int) $_SESSION['user_own_id'];
 $conn = new Connection($db);
-$registry = Registry::default();
+$registry = Registry::forDatabase($db);
 $store = new BenchmarkStore($conn, $registry);
 // The page waits a few seconds at most for the service; the cron jobs wait longer.
 $client = static fn (): BenchmarksClient => new BenchmarksClient(null, 4);
@@ -43,6 +45,8 @@ $isAdmin = isset($userObj) && is_object($userObj) && method_exists($userObj, 'ha
 
 $errors = [];
 $posted = null;
+// The kinds the kinds form shows: each source's kind, '' for none.
+$kindsShown = static fn (array $sources): array => array_map(static fn (array $source): string => $source['kind'] ?? '', $sources);
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if (!AUTH::check_csrf_token()) {
         p202_account_flash('bad', 'This form expired or did not come from this page, so nothing changed. Reload the page and try again.');
@@ -132,6 +136,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             p202_account_flash('info', 'Nothing was ever sent, so there was nothing to delete. Sharing is switched off.');
         }
         p202_account_redirect($self . '#delete');
+    } elseif ($action === 'kinds') {
+        p202_account_require_shown($db, $userId, 'benchmark_kinds', static fn (): array => $kindsShown((new SourceKinds($conn))->of($userId)), $self . '#kinds');
+        $postedKinds = $_POST['kinds'] ?? null;
+        $kinds = [];
+        if (!is_array($postedKinds)) {
+            $errors['kinds'] = 'The form did not send the kinds of traffic. Reload the page and try again.';
+        } else {
+            foreach ($postedKinds as $key => $kind) {
+                $id = PostedId::read((string) $key);
+                if ($id === null || !is_string($kind)) {
+                    $errors['kinds'] = 'The form sent a traffic source it should not have. Reload the page and try again.';
+                    break;
+                }
+                $kinds[$id] = $kind;
+            }
+        }
+        if ($errors === []) {
+            try {
+                (new SourceKinds($conn))->save($userId, $kinds, time());
+                p202_account_flash('ok', 'Saved the kinds of traffic.');
+                p202_account_redirect($self . '#kinds');
+            } catch (ValueRefused $refused) {
+                $errors['kinds'] = 'Nothing was saved: ' . $refused->field . ' ' . $refused->why . '.';
+            }
+        }
     } else {
         p202_account_flash('bad', 'The form did not say what to do, so nothing changed. Reload the page and try again.');
         p202_account_redirect($self);
@@ -139,6 +168,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 }
 
 $now = time();
+$sourceKinds = (new SourceKinds($conn))->of($userId);
+$kindLabels = ['search' => 'Search', 'social' => 'Social', 'native' => 'Native', 'display' => 'Display', 'video' => 'Video', 'other' => 'Other'];
 $settings = $store->settings($userId);
 $switches = $store->switches($userId);
 $shown = $store->shown($userId);
@@ -328,6 +359,36 @@ template_top('Shared benchmarks');  ?>
                     <p class="form-text">Switching a tool off stops sending; it deletes nothing. To delete what was sent, use Delete below.</p>
                     <button class="btn btn-primary" type="submit">Save</button>
                 </form>
+            </div>
+        </section>
+
+        <section class="p202-panel mb-4" id="kinds">
+            <div class="p202-panel__head"><h2 class="p202-panel__title">Kinds of traffic</h2><span class="p202-panel__sub">sent only as the kind most of your customers came from</span></div>
+            <div class="p202-panel__body">
+                <?php if ($sourceKinds === []) { ?>
+                <p class="mb-0">You have no traffic sources yet.</p>
+                <?php } else { ?>
+                <form method="post" action="<?php echo $e(get_absolute_url() . $self . '#kinds'); ?>">
+                    <?php echo p202_account_token_field(); ?>
+                    <input type="hidden" name="action" value="kinds">
+                    <?php echo p202_account_shown_field('benchmark_kinds', $kindsShown($sourceKinds)); ?>
+                    <p class="form-text mt-0">Each tool sends one kind of traffic: the kind most of its figures came from. Pick each source's kind; nothing is worked out from a source's name, and a source left unpicked holds a tool's send back only when it could change the answer.</p>
+                    <?php foreach ($sourceKinds as $sourceId => $source) {
+                        $fieldId = 'bm-kind-' . $sourceId; ?>
+                    <div class="mb-2">
+                        <label class="form-label" for="<?php echo $e($fieldId); ?>"><?php echo $e($source['name'] . ($source['removed'] ? ' (removed)' : '')); ?></label>
+                        <select class="form-select form-select-sm<?php echo p202_account_invalid($errors, 'kinds'); ?>" id="<?php echo $e($fieldId); ?>" name="kinds[<?php echo $e((string) $sourceId); ?>]">
+                            <option value=""<?php echo $source['kind'] === null ? ' selected' : ''; ?>>Not picked</option>
+                            <?php foreach ($kindLabels as $kind => $label) { ?>
+                            <option value="<?php echo $e($kind); ?>"<?php echo $source['kind'] === $kind ? ' selected' : ''; ?>><?php echo $e($label); ?></option>
+                            <?php } ?>
+                        </select>
+                    </div>
+                    <?php } ?>
+                    <?php echo p202_account_field_error($errors, 'kinds'); ?>
+                    <button class="btn btn-primary" type="submit">Save kinds</button>
+                </form>
+                <?php } ?>
             </div>
         </section>
 

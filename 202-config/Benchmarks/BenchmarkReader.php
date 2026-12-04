@@ -100,7 +100,8 @@ final class BenchmarkReader
      * The account's cell for a tool: the group of what it sends now
      * (NextContribution: the payload about to go, or the one the service
      * holds), else the group of its newest contribution the service held
-     * this period or the last.
+     * this period or the last, else the group its figures name so far
+     * (PayloadBuilder::groupOf()) when there is not enough to send yet.
      *
      * @return array<string, mixed>|null
      */
@@ -119,7 +120,17 @@ final class BenchmarkReader
             }
         }
         if ($json === null) {
-            return null;
+            // Nothing to send yet (too few days or customers): the cell its
+            // own figures name so far, so a young account can start from it.
+            $group = $store->group($userId);
+            try {
+                $figures = $this->registry->source($definition->tool())->windowStats($userId, $now);
+                $own = $group === null || $figures === null ? null : PayloadBuilder::groupOf($definition, $figures);
+            } catch (ValueRefused) {
+                return null;
+            }
+
+            return $own === null ? null : [...$group->toArray(), ...$own];
         }
         $decoded = json_decode($json, true);
         $group = is_array($decoded) ? ($decoded['contribution']['group'] ?? null) : null;

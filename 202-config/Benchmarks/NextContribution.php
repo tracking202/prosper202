@@ -67,7 +67,18 @@ final class NextContribution
             return new self(self::NEEDS_GROUP, $tool, $period, null, 'Pick your business type and region first.');
         }
         $acknowledged = $store->acknowledgedInPeriod($userId, $tool, $definition->version(), $period);
-        $figures = $registry->source($tool)->windowStats($userId, $now);
+        try {
+            $figures = $registry->source($tool)->windowStats($userId, $now);
+        } catch (ValueRefused $refused) {
+            // The source cannot tell a figure the account's own picks decide (a traffic source's kind).
+            if ($acknowledged !== null) {
+                return new self(self::SENT, $tool, $period, (string) $acknowledged['payload'],
+                    'Sent for ' . $words . '. Nothing newer can be sent now: ' . $refused->getMessage() . '.', null,
+                    (int) $acknowledged['send_id']);
+            }
+
+            return new self(self::CANNOT_BUILD, $tool, $period, null, 'Nothing is sent for ' . $words . ': ' . $refused->getMessage() . '.');
+        }
         if ($figures === null || !PayloadBuilder::enough($definition, $figures)) {
             $why = 'it ' . $definition->minimumSentence() . ' and at least ' . ContributionSource::MINIMUM_DAYS . ' days of data';
             if ($acknowledged !== null) {

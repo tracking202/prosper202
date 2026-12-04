@@ -227,6 +227,18 @@ func TestLtvPaybackNoteSaysWhoseFiguresTheyAre(t *testing.T) {
 	}
 }
 
+func TestLtvPaybackNoteSaysHowTheSharedBenchmarkWasUsed(t *testing.T) {
+	note := ltvPaybackNote([]byte(`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null,
+		"shared_benchmark":{"state":"shown","sentence":"The shared benchmark (all businesses, 2026-H1) gives median churn of 11% at the first renewal."}}}`))
+	if !strings.Contains(note, "The shared benchmark (all businesses, 2026-H1) gives median churn of 11% at the first renewal.") {
+		t.Errorf("note = %q", note)
+	}
+	off := ltvPaybackNote([]byte(`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null,"shared_benchmark":null}}`))
+	if strings.Contains(off, "benchmark") {
+		t.Errorf("sharing off, note = %q", off)
+	}
+}
+
 func TestLtvPaybackNoteNamesTheLastFailedFit(t *testing.T) {
 	note := ltvPaybackNote([]byte(`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null,
 		"last_failure":{"message":"Last fit failed: a database read failed.","reason":"a database read failed.",

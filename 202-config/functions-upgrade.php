@@ -5913,6 +5913,7 @@ class UPGRADE
                 \Prosper202\Database\Tables\BenchmarkTables::benchmarkTools(),
                 \Prosper202\Database\Tables\BenchmarkTables::benchmarkSends(),
                 \Prosper202\Database\Tables\BenchmarkTables::benchmarkReads(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSourceKinds(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

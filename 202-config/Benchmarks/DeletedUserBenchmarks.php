@@ -25,7 +25,7 @@ final class DeletedUserBenchmarks
     /** The queued delete's send id, or null when the account never had a contributor id. */
     public static function queueDelete(Connection $conn, int $userId, int $now): ?int
     {
-        $store = new BenchmarkStore($conn, Registry::default());
+        $store = new BenchmarkStore($conn, Registry::forDatabase($conn->writeConnection()));
         $contributorId = $store->settingsForUpdate($userId)['contributor_id'];
         if ($contributorId === null) {
             return null;
