@@ -77,18 +77,40 @@ without the conversions. Auto-tagging switched off, a tracking template or a
 redirect that drops the query, and a tracking link rewritten without the
 parameter all do this silently.
 
-This alert compares each traffic source with itself. A source is expected to
-send a platform's ID when at least 80% of its real clicks carried it in the
-24 hours before the last 3 (at least 50 clicks). It is alerted when the last
-3 hours hold at least 20 of its real clicks and the share carrying the ID has
-fallen to half its usual share or below. The message names each source, the
-ID, and both shares. Real clicks are the click filter's survivors, counted at
-their latest visit; each window reads at most the account's 20,000 latest
-clicks in it. A source that never carried an ID is not alerted: paste its
-ad's link into **Setup › Check Links**, which also checks the link against
-your trackers. The alert is about the account rather than a campaign, is sent
-at most once a UTC day while it lasts, and stores nothing new: it reads the
-click IDs the click path already keeps.
+This alert compares each traffic source with itself at the same hours of
+the day. For each of the 7 days before, it takes the source's real clicks in
+the 6 hours ending at this time of day; a day with at least 10 of them gives
+a share carrying the ID, and the usual share is the median of those days
+(the higher middle day when their number is even; at least 2 days and 50
+clicks). The median is not lowered by an outage that has lasted fewer than
+half of those days. A source is expected to send a platform's ID when its
+usual share is at least 80%.
+
+The last 6 hours are then tested, the last hour first, then the last two,
+and so on: the alert fires when the clicks carrying the ID are significantly
+fewer than half the usual share (an exact binomial test; 0.1% per source and
+hourly run, split over the hours tested). It takes about 16 clicks without the ID
+to be beyond chance, so an outage is caught after its first hour on a source
+with 16 or more clicks an hour, after two at 8, and after about 5 at 3; a source at exactly half its usual share is
+alerted in fewer than 0.1% of hourly runs, and one at its usual share
+practically never. The same test the other way says when the source carries
+the ID again.
+
+The message names each source, the ID, how many of its clicks carried it in
+the hours tested, and its usual share. Real clicks are the click filter's
+survivors, counted at their latest visit; the recent hours read at most the
+account's 20,000 latest clicks in them, and each day before at most 5,000. A
+source that never carried an ID is not alerted: paste its ad's link into
+**Setup › Check Links**, which also checks the link against your trackers.
+The alert is about the account rather than a campaign and is sent once per
+incident: an incident opens when a source is first found without its ID and
+closes when it is found carrying it again, so a source that fails again
+later, or a second source that starts failing, is told again, and an outage
+that lasts days is told once. An incident not seen to close within 7 days
+(the alerts were off, or the source sent nothing) is forgotten, so it cannot
+pass a new drop off as itself. Which incidents are open is kept with the
+alerts' other records; the click IDs are the ones the click path already
+keeps.
 
 Conversions are counted by when they arrived. A reversal does not count as
 one. Each alert is sent once per incident.

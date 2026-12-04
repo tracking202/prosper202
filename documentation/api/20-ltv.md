@@ -897,13 +897,18 @@ hours), `clicks_since_last_conversion`, `usual_clicks_per_converting_hour`,
 `refused_last_hour`, `usual_refused_per_hour`, `baseline_hours`,
 `top_refusals` (a JSON object of the hour's most frequent refusal outcomes
 and their counts) and `inbound_log_kept_per_account`.
-`click_ids_missing` is about the account too, and adds `recent_hours`,
-`baseline_hours` and `sources`: a JSON list with one object per traffic
+`click_ids_missing` is about the account too, and adds `recent_hours` (6,
+the most recent hours tested), `baseline_days` (7, the days before compared
+at the same hours) and `sources`: a JSON list with one object per traffic
 source and ad platform whose click IDs stopped, carrying `ppc_network_id`,
 `traffic_source`, `platform`, `click_ids` (the parameters that platform
-adds), `clicks`, `clicks_with_id`, `share_with_id` and
-`usual_share_with_id` (shares from 0 to 1). See [Money-loss
-alerts](../features/money-loss-alerts.md).
+adds), `hours` (the last hours the drop was found in), `clicks` and
+`clicks_with_id` (in those hours), `share_with_id` and `usual_share_with_id`
+(shares from 0 to 1; the usual one is the median of the days before at the
+same hours), `p_value` (the exact binomial chance of so few clicks with the
+ID at half the usual share) and `since` (the Unix time of the hour the
+incident opened). It is sent once per incident, not once a day. See
+[Money-loss alerts](../features/money-loss-alerts.md).
 
 `subscription.changed` carries `{subscription_id, customer_id, action}`:
 `upsert`, `renewal`, `cancel` or `refund` for a write through the API, and

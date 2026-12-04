@@ -472,8 +472,12 @@ final class UserTables
      * The last incident each alert was sent for, per campaign: the campaign's
      * last conversion for conversions_stopped, the local day's start for
      * spend_without_conversions, the day (in days since 1970, UTC) for
-     * postback_refusals_spiked and click_ids_missing, which are about the
-     * account and are recorded under campaign 0 (Prosper202\Alerts\MysqlAlertStore). A new
+     * postback_refusals_spiked, and the hour (in hours since 1970) the
+     * latest open incident began for click_ids_missing; those two are about
+     * the account and are recorded under campaign 0
+     * (Prosper202\Alerts\MysqlAlertStore). Each open click_ids_missing
+     * incident also has a row under its traffic source's id, kind
+     * `click_ids_missing.<family>`, removed when the source recovers. A new
      * incident has another key, so it is sent again. delivered 0 is an
      * incident every channel failed for, tried again until attempts reaches
      * AlertRun::MAX_ATTEMPTS. The run's own rows are user 0's: its cursor,

@@ -17,29 +17,32 @@ use Prosper202\Database\Connection;
  * platform with (Setup › Offline Conversions, Destinations), so its bidding
  * runs on conversions it never hears of.
  *
- * What a source is expected to send is its own history: a family of ids
- * carried by at least BASELINE_SHARE of its real clicks in the
- * BASELINE_HOURS before the last RECENT_HOURS. It is alerted when the recent
- * window holds at least MIN_RECENT_CLICKS real clicks and their share with
- * the id has fallen to DROP_FACTOR of the baseline's or below. A source that
- * never carried an id is never alerted (the link checker is for that), and
- * nothing new is stored: the ids are the ones the click path already keeps
- * (202_google).
+ * Each source is compared with itself at the same hours of the 7 days
+ * before, and the recent hours are tested for a drop below half its usual
+ * share (ClickIdShare, which holds the method and its numbers). A source
+ * that never carried an id is never alerted (the link checker is for that),
+ * and the ids are the ones the click path already keeps (202_google).
  *
- * Each window reads at most SAMPLE of the account's latest real clicks in
- * it, so an account with millions of clicks a day costs the same bounded
- * read. The alert is about the account (campaign 0, "all campaigns") and is
- * sent at most once a UTC day while it lasts.
+ * The recent read takes at most SAMPLE of the account's latest real clicks
+ * in the last RECENT_HOURS, and each day before at most BASELINE_SAMPLE, so
+ * an account with millions of clicks a day costs the same bounded reads.
+ *
+ * The alert is about the account (campaign 0, "all campaigns"). Which
+ * families of which sources have an open incident is kept in
+ * 202_alert_state, one row per source and family under the source's id with
+ * the kind `click_ids_missing.<family>` and the hour it opened as its key;
+ * the row is removed the first hour the source is clear again. The alert is
+ * told once per incident: again for a source that starts failing, or for
+ * one that recovered and fails again, and not every day while one lasts.
  */
 final class ClickIdsMissingDetector implements AlertDetector
 {
-    public const RECENT_HOURS = 3;
-    public const BASELINE_HOURS = 24;
+    public const RECENT_HOURS = ClickIdShare::RECENT_HOURS;
+    public const BASELINE_DAYS = ClickIdShare::BASELINE_DAYS;
     public const SAMPLE = 20000;
-    public const MIN_BASELINE_CLICKS = 50;
-    public const BASELINE_SHARE = 0.8;
-    public const MIN_RECENT_CLICKS = 20;
-    public const DROP_FACTOR = 0.5;
+    public const BASELINE_SAMPLE = 5000;
+    /** The prefix of the kind each open incident's row of 202_alert_state is kept under. */
+    public const OPEN_KIND = 'click_ids_missing.';
 
     /**
      * The id families, each the ids one platform adds (Google's three are one
@@ -63,53 +66,50 @@ final class ClickIdsMissingDetector implements AlertDetector
     public function detect(Connection $conn, AccountActivity $activity, AlertSettings $settings): array
     {
         $now = $activity->now;
-        $recentStart = $now - self::RECENT_HOURS * 3600;
-        $baselineStart = $recentStart - self::BASELINE_HOURS * 3600;
+        $userId = $activity->userId;
+        $families = array_keys(self::FAMILIES);
 
-        $baseline = $this->shares($conn, $activity->userId, $baselineStart, $recentStart);
-        $expected = [];
-        foreach ($baseline as $networkId => $row) {
-            if ($row['clicks'] < self::MIN_BASELINE_CLICKS) {
-                continue;
-            }
-            foreach (self::FAMILIES as $family => $_) {
-                if ($row[$family] / $row['clicks'] >= self::BASELINE_SHARE) {
-                    $expected[$networkId][$family] = $row[$family] / $row['clicks'];
-                }
+        $baseline = [];
+        for ($day = 1; $day <= self::BASELINE_DAYS; $day++) {
+            $to = $now - $day * 86400;
+            foreach ($this->counts($conn, $userId, $to - self::RECENT_HOURS * 3600, $to, self::BASELINE_SAMPLE, null) as $networkId => $row) {
+                $baseline[$networkId][$day] = $row[0];
             }
         }
-        if ($expected === []) {
+        if ($baseline === []) {
             return [];
         }
+        $recent = $this->counts($conn, $userId, $now - self::RECENT_HOURS * 3600, $now, self::SAMPLE, $now);
 
-        $recent = $this->shares($conn, $activity->userId, $recentStart, $now);
-        $dropped = [];
-        foreach ($expected as $networkId => $families) {
-            $row = $recent[$networkId] ?? null;
-            if ($row === null || $row['clicks'] < self::MIN_RECENT_CLICKS) {
-                continue;
-            }
-            foreach ($families as $family => $usualShare) {
-                $share = $row[$family] / $row['clicks'];
-                if ($share <= $usualShare * self::DROP_FACTOR) {
-                    $dropped[] = [
-                        'ppc_network_id' => $networkId,
-                        'family' => $family,
-                        'clicks' => $row['clicks'],
-                        'with_id' => $row[$family],
-                        'share' => $share,
-                        'usual_share' => $usualShare,
-                    ];
-                }
+        $store = new MysqlAlertStore($conn);
+        $open = [];
+        $storedKey = null;
+        foreach ($store->sentIncidents($userId) as $id => [$key]) {
+            if (preg_match('/\A' . preg_quote(self::OPEN_KIND, '/') . '([a-z]+):([0-9]+)\z/D', $id, $m) === 1) {
+                $open[$m[2] . ':' . $m[1]] = $key;
+            } elseif ($id === AlertKind::ClickIdsMissing->stateKey() . ':0') {
+                $storedKey = $key;
             }
         }
-        if ($dropped === []) {
+
+        $hour = intdiv($now, 3600);
+        $decision = ClickIdShare::decide($recent, $baseline, $open, $storedKey, $hour, $families);
+        foreach (array_diff_key($open, $decision['open']) as $pair => $_) {
+            [$networkId, $family] = explode(':', $pair);
+            $store->closeWatch($userId, (int) $networkId, self::OPEN_KIND . $family);
+        }
+        foreach (array_diff_key($decision['open'], $open) as $pair => $since) {
+            [$networkId, $family] = explode(':', $pair);
+            $store->openWatch($userId, (int) $networkId, self::OPEN_KIND . $family, $since, $now);
+        }
+        $dropped = $decision['dropped'];
+        if ($dropped === [] || $decision['key'] === null) {
             return [];
         }
 
         $names = $this->sourceNames(
             $conn,
-            $activity->userId,
+            $userId,
             array_values(array_unique(array_column($dropped, 'ppc_network_id')))
         );
         $lines = [];
@@ -118,24 +118,27 @@ final class ClickIdsMissingDetector implements AlertDetector
             $family = self::FAMILIES[$d['family']];
             $name = $names[$d['ppc_network_id']] ?? 'traffic source ' . $d['ppc_network_id'];
             $lines[] = sprintf(
-                '%s (%s): %s of %s clicks in the last %d hours, against %s in the %d hours before',
+                '%s (%s): %s of %s clicks in the last %s, against a usual %s at these hours over the %d days before',
                 $name,
                 self::idsText($family['ids']),
                 self::percent($d['share']),
                 number_format($d['clicks']),
-                self::RECENT_HOURS,
+                $d['hours'] === 1 ? 'hour' : $d['hours'] . ' hours',
                 self::percent($d['usual_share']),
-                self::BASELINE_HOURS
+                self::BASELINE_DAYS
             );
             $sources[] = [
                 'ppc_network_id' => $d['ppc_network_id'],
                 'traffic_source' => $name,
                 'platform' => $family['platform'],
                 'click_ids' => $family['ids'],
+                'hours' => $d['hours'],
                 'clicks' => $d['clicks'],
                 'clicks_with_id' => $d['with_id'],
                 'share_with_id' => round($d['share'], 4),
                 'usual_share_with_id' => round($d['usual_share'], 4),
+                'p_value' => (float) sprintf('%.3g', $d['p']),
+                'since' => $d['since_hour'] * 3600,
             ];
         }
         $encoded = json_encode($sources, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -147,10 +150,10 @@ final class ClickIdsMissingDetector implements AlertDetector
 
         return [new Alert(
             AlertKind::ClickIdsMissing,
-            $activity->userId,
+            $userId,
             0,
             'all campaigns',
-            intdiv($now, 86400),
+            $decision['key'],
             sprintf(
                 '%s stopped carrying the ad platform\'s click ID. Share of real clicks with one: %s. Without it, their'
                 . ' conversions can\'t be sent back to the platform, which then bids without them. Check that'
@@ -163,7 +166,7 @@ final class ClickIdsMissingDetector implements AlertDetector
             ),
             [
                 'recent_hours' => self::RECENT_HOURS,
-                'baseline_hours' => self::BASELINE_HOURS,
+                'baseline_days' => self::BASELINE_DAYS,
                 'sources' => $encoded,
             ]
         )];
@@ -171,11 +174,12 @@ final class ClickIdsMissingDetector implements AlertDetector
 
     /**
      * Per traffic source, the window's real clicks (at their latest visit,
-     * at most SAMPLE of the latest) and how many carry each family's id.
+     * at most $sample of the latest) and how many carry each family's id:
+     * in one bucket (index 0), or with $now, in hourly buckets by hours ago.
      *
-     * @return array<int, array<string, int>>
+     * @return array<int, array<int, array<string, int>>>
      */
-    private function shares(Connection $conn, int $userId, int $from, int $to): array
+    private function counts(Connection $conn, int $userId, int $from, int $to, int $sample, ?int $now): array
     {
         $flags = [];
         foreach (self::FAMILIES as $family => $spec) {
@@ -186,29 +190,34 @@ final class ClickIdsMissingDetector implements AlertDetector
             );
             $flags[] = 'SUM(' . implode(' OR ', $has) . ') AS ' . $family;
         }
+        $bucket = $now === null ? '0' : 'FLOOR((? - c.click_time) / 3600)';
 
         $stmt = $conn->prepareRead(
             'SELECT /*+ MAX_EXECUTION_TIME(' . AccountActivity::READ_MS . ') */'
-            . ' s.ppc_network_id, COUNT(*) AS clicks, ' . implode(', ', $flags)
+            . ' s.ppc_network_id, s.ago, COUNT(*) AS clicks, ' . implode(', ', $flags)
             // The ids are read for the sampled clicks only: in the derived
             // table's select list they were read for every click before the
             // LIMIT.
-            . ' FROM (SELECT c.click_id, a.ppc_network_id'
+            . ' FROM (SELECT c.click_id, a.ppc_network_id, ' . $bucket . ' AS ago'
             . ' FROM 202_clicks AS c'
             . ' INNER JOIN 202_ppc_accounts AS a ON a.ppc_account_id = c.ppc_account_id AND a.user_id = c.user_id'
             . ' WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time < ? AND c.click_filtered = 0'
             . ' AND ' . LatestVisit::isLatest('c')
-            . ' ORDER BY c.click_time DESC LIMIT ' . self::SAMPLE . ') AS s'
-            . ' GROUP BY s.ppc_network_id'
+            . ' ORDER BY c.click_time DESC LIMIT ' . $sample . ') AS s'
+            . ' GROUP BY s.ppc_network_id, s.ago'
         );
-        $conn->bind($stmt, 'iii', [$userId, $from, $to]);
+        if ($now === null) {
+            $conn->bind($stmt, 'iii', [$userId, $from, $to]);
+        } else {
+            $conn->bind($stmt, 'iiii', [$now, $userId, $from, $to]);
+        }
         $out = [];
         foreach ($conn->fetchAll($stmt) as $row) {
             $counts = ['clicks' => (int) $row['clicks']];
             foreach (array_keys(self::FAMILIES) as $family) {
                 $counts[$family] = (int) $row[$family];
             }
-            $out[(int) $row['ppc_network_id']] = $counts;
+            $out[(int) $row['ppc_network_id']][(int) $row['ago']] = $counts;
         }
 
         return $out;
