@@ -128,10 +128,12 @@ once.
   (its `__obref` cookie, [kept with the click](chatgpt-ads.md#4-put-openais-pixel-on-your-landing-page))
   goes as `user.obref`, unchanged. The raw
   values are never written to the queue, the log or an error.
-- **How much of the IP address goes** is each destination's own *IP
+- **Whether the IP address goes** is each destination's own *IP
   address* setting (`ip_address`): `full` (the default) sends it as the
-  click stored it, `truncated` sends only its network (an IPv4 address's
-  /24, an IPv6 one's /48), `none` sends no address. It applies wherever an
+  click stored it, `none` sends no address. There is no network-only
+  choice: every platform reads the field as the visitor's own address, so
+  an address cut to its network would name another visitor, and LinkedIn
+  would match on it as though it were the buyer's. It applies wherever an
   address is sent: ChatGPT Ads, Meta, TikTok and LinkedIn, and only on the
   terms above. GA4 and Google Ads are sent no IP address at all; what
   Google learns of an address comes from its own tag in the visitor's
@@ -545,14 +547,19 @@ the visitor's. LinkedIn takes no user agent.
 Switzerland, is never sent to them**: none of the three takes a consent
 signal, so there is nothing to state on their behalf.
 
-- **Meta** *action source* is `website` by default. A website event needs
-  the visitor's browser and the page, so a conversion reported by postback
-  or API fails with a reason that names the setting: choose
-  `system_generated` for a destination that sends those. Events may be
-  7 days old, `physical_store` events 62; older ones fail unsent.
+- **Meta** *action source*: a `website` event needs the visitor's browser
+  and the page, which only a conversion a pixel in the visitor's browser
+  reported carries (with *send hashed email and phone* on); a conversion
+  reported by postback or API fails with a reason that names the setting.
+  Left at *Pick from my sales* (or out of the API's settings), it is chosen
+  from the newest 200 paid sales of the last 30 days of the campaigns it
+  sends: `website`
+  when user data is on and at least 95% of them carry the browser,
+  `system_generated` otherwise. Events may be 7 days old, `physical_store`
+  events 62; older ones fail unsent.
 - **TikTok**: its request's shape is taken from TikTok's Events API 2.0 as
   the payload checker reads it. TikTok publishes no age limit for those
-  events, so none is refused for its age and a backfill offers 7 days.
+  events, so none is refused for its age.
   TikTok answers 200 for a refused event too; its code says so, and the log
   row shows it. Its rate limit (code 40100) and its internal errors (codes
   50000 and up) are tried again like any other "later".
@@ -562,6 +569,27 @@ signal, so there is nothing to state on their behalf.
   them. LinkedIn's own click id (`li_fat_id`) is not recorded on clicks,
   so it is not sent.
 
+**One event a sale, at what it is worth when it goes.** None of the three
+changes a sent event's value or takes a refund afterwards, so a sale goes
+net of the refunds recorded before it is sent, and one refunded in full is
+withheld. A conversion that replaces an earlier one (a campaign that pays
+the latest conversion) goes under the earlier one's event id: before the
+earlier one was sent, it goes at its own amount; after, it is withheld
+with a reason naming the conversion it replaces, because Meta and TikTok
+drop a repeat of an id only within 48 hours and would count a second event
+under it after that. Any other conversion of the click that would go
+under an id already sent (a goal outcome decided again carries its event's
+transaction id) is withheld the same way. A refund recorded after the sale
+was sent does not reach them.
+
+**Backfill and the pixel.** Meta and TikTok drop a server event that
+repeats their pixel's only within 48 hours, so a backfill to them reaches
+back 1 day: an older sale their pixel already reported would be counted
+twice. LinkedIn drops a repeat of an Insight Tag event whenever it comes,
+but only when the tag sent the same event id; a backfill to it reaches back
+90 days, so backfill only when the tag sends the conversion's event id, or
+sends nothing.
+
 A 2xx answer counts as sent only when it says the event was taken: Meta's
 `events_received` of 1 or more, TikTok's code 0. One that cannot be read
 that way is not logged `sent`, and is tried again; the event id lets the
@@ -569,9 +597,18 @@ platform drop the second copy if the first was taken after all.
 
 **Test fire.** Meta and TikTok keep test events out of your reports only
 with a *test event code* from their test events tool: with one set, the
-test fire (and, while it stays set, every event) goes as a test event;
-without one, the test fire is built and checked and not sent, and its log
-row is `withheld`, not `sent`. LinkedIn has no test mode: its test fire is never sent.
+test fire goes as a test event; without one, it is built and checked and
+not sent, and its log row is `withheld`, not `sent`. Real sales always go
+as real events, whether or not a code is set. LinkedIn has no test mode:
+its test fire is never sent.
+
+The test fire's made-up conversion carries a made-up browser (and, for
+LinkedIn, a made-up email), so it can pass where every real sale would
+fail. Each test fire therefore also puts the destination's newest 200
+paid sales of the last 30 days through every check a send makes, sending
+and queueing nothing, and says how many would go, how many would fail and
+the commonest reason (`forecast` in the API's answer, beside the test's
+result on Setup › Destinations, as a warning when any would fail).
 
 ## CLI
 
@@ -606,7 +643,7 @@ p202 destination test 3
 
 # Meta, TikTok, LinkedIn: token.txt holds the platform's access token
 p202 destination create --type meta_capi --name Meta --pixel-id 123456789012 \
-    --access-token-file token.txt --send-user-data --ip-address truncated
+    --access-token-file token.txt --send-user-data
 p202 destination create --type tiktok_events --name TikTok --event-source-id C4ABCDEF123 \
     --access-token-file token.txt
 p202 destination create --type linkedin_capi --name LinkedIn --conversion-rule-id 1234567 \
@@ -673,15 +710,16 @@ POST /api/v3/destinations
 {
   "type": "meta_capi",
   "name": "Meta",
-  "settings": {"pixel_id": "123456789012", "action_source": "system_generated", "send_user_data": true, "ip_address": "truncated"},
+  "settings": {"pixel_id": "123456789012", "action_source": "system_generated", "send_user_data": true, "ip_address": "none"},
   "credentials": {"access_token": "…"}
 }
 ```
 
 `tiktok_events` takes `event_source_id`, `event_name`, `event_source`
 (`web`, `offline`, `crm`) and `test_event_code`; `linkedin_capi` takes
-`conversion_rule_id`. Every type takes `ip_address` (`full`, `truncated`,
-`none`); `full` is the default and is not stored.
+`conversion_rule_id`. Every type takes `ip_address` (`full`, `none`); `full` is the default and
+is not stored. `meta_capi` without `action_source` takes the one its
+campaigns' sales can be sent under (see Meta above).
 
 A read shows `status`: `ready`, `needs_authorisation` (a Google Ads
 destination not connected yet), `needs_account` (connected, with no

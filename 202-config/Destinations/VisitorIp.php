@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace Prosper202\Destinations;
 
-use Prosper202\Http\StoredVisitorIp;
-
 /**
- * How much of the visitor's address a destination sends: the `ip_address`
+ * Whether a destination sends the visitor's address: the `ip_address`
  * setting, one of every destination's own (DestinationStore::COMMON_SETTINGS).
  * `full` sends it as stored (the default, and how a destination saved
- * before the setting existed reads), `truncated` sends its network only (an
- * IPv4 address's /24, an IPv6 one's /48, StoredVisitorIp::mask()), `none`
- * sends no address. Cutting or leaving out the address before it leaves
- * the server is what keeps the operator in control of what a platform gets.
+ * before the setting existed reads), `none` sends no address. There is no
+ * network-only choice: every platform's field for it (Meta's
+ * client_ip_address, TikTok's ip, LinkedIn's PLAINTEXT_IP_ADDRESS, OpenAI's
+ * ip_address) is read as the visitor's own address, so a /24 or /48 sent
+ * there names another visitor, and LinkedIn would take it as the identifier
+ * an event must carry. An address the click stored masked is never sent
+ * (DestinationQueue::visitorAddress()) for the same reason.
  */
 final class VisitorIp
 {
     public const FULL = 'full';
-    public const TRUNCATED = 'truncated';
     public const NONE = 'none';
-    public const VALUES = [self::FULL, self::TRUNCATED, self::NONE];
+    public const VALUES = [self::FULL, self::NONE];
 
     private function __construct()
     {
@@ -49,10 +49,6 @@ final class VisitorIp
             return null;
         }
 
-        return match ($setting) {
-            self::FULL => $address,
-            self::TRUNCATED => StoredVisitorIp::mask($address) ?: null,
-            default => null,
-        };
+        return $setting === self::FULL ? $address : null;
     }
 }

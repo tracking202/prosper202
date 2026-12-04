@@ -26,7 +26,7 @@ var (
 	destinationParamFields  = []string{"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "keyword", "c1", "c2", "c3", "c4", "campaign_id", "click_id"}
 	destinationConsent      = newEnum([]string{"granted", "denied", "unset"}, enumHint("What you state for Google's consent signal; unset stops sending it."))
 	destinationTypes        = newEnum([]string{"ga4", "google_ads", "openai_ads", "meta_capi", "tiktok_events", "linkedin_capi"})
-	destinationIPAddress    = newEnum([]string{"full", "truncated", "none"}, enumHint("full: as the click stored it (the default); truncated: cut to its network, an IPv4 /24 or IPv6 /48; none: never sent."))
+	destinationIPAddress    = newEnum([]string{"full", "none"}, enumHint("full: as the click stored it (the default); none: never sent. A platform reads it as the visitor's own address, so it is never cut to its network."))
 	tiktokEventSources      = newEnum([]string{"web", "offline", "crm"})
 	openAiEventTypes        = []string{"order_created", "checkout_started", "items_added", "contents_viewed", "lead_created", "registration_completed", "appointment_scheduled", "page_viewed", "subscription_created", "trial_started", "custom"}
 	openAiScopes            = newEnum([]string{"oppref", "source", "all"}, enumHint("oppref: only conversions from ChatGPT ad clicks (the default); source: every conversion of --ppc-account-id; all: every conversion."))
@@ -410,9 +410,11 @@ var destinationCreateCmd = &cobra.Command{
 		"--conversion-rule-id (LinkedIn). Each event is checked as `p202 destination check-payload` checks one, and\n" +
 		"one the platform would refuse fails with the reason before it leaves. A visitor who refused consent, or who\n" +
 		"may be in the EEA, the UK or Switzerland, never reaches them. With --send-user-data the visitor's IP\n" +
-		"address goes too: --ip-address truncated cuts it to its network, --ip-address none leaves it out. A Meta\n" +
-		"website event needs the visitor's browser, which only a conversion a pixel reported has: give\n" +
-		"--action-source system_generated for conversions reported by postback or API.",
+		"address goes too (--ip-address none leaves it out). A Meta website event needs the visitor's browser,\n" +
+		"which only a conversion a pixel in that browser reported has; without --action-source the server picks\n" +
+		"website or system_generated from its campaigns' recent sales. A sale goes net of the refunds recorded\n" +
+		"before it is sent, and one that replaces a sale already sent is withheld: none of the three changes a\n" +
+		"sent event's value.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch enumValue(cmd, "type") {
@@ -819,7 +821,9 @@ var destinationTestCmd = &cobra.Command{
 	Short: "Send a made-up conversion to the platform's validation endpoint",
 	Long: "Without --real nothing is saved: GA4's /debug/mp/collect, Google Ads' validateOnly, ChatGPT Ads' validate_only.\n" +
 		"Meta and TikTok send a test event only with a test event code (their test events tool keeps it out of reports);\n" +
-		"without one, and always for LinkedIn, which has no test mode, the event is built and checked and not sent.\n\n" +
+		"without one, and always for LinkedIn, which has no test mode, the event is built and checked and not sent.\n" +
+		"For Meta, TikTok and LinkedIn the answer's forecast puts the newest 200 paid sales of the last 30 days through\n" +
+		"the same checks, sending nothing: would_fail and reasons say how many real sales these settings would lose.\n\n" +
 		"--real (ChatGPT Ads, with an ad connection to the pixel's account) sends a real event, which OpenAI saves and\n" +
 		"counts as a conversion, then reads the account's recent events and says whether it arrived (arrived: true).\n" +
 		"Every --real sends one more counted conversion. When the answer is state not_listed (OpenAI took it, but its\n" +
@@ -953,8 +957,10 @@ var destinationBackfillCmd = &cobra.Command{
 	Short: "Queue recent conversions a destination has no delivery for",
 	Long: "Queues each paid conversion of the last --days that this destination's campaigns take and its log has no\n" +
 		"row for, oldest first, 5,000 a call (the answer's `more` says to run it again). GA4 takes 1 to 3 days\n" +
-		"(it refuses an event more than 72 hours old); ChatGPT Ads, Meta and TikTok 1 to 7; Google Ads and LinkedIn\n" +
-		"1 to 90. They go out with the cron job's runs.\n\n" +
+		"(it refuses an event more than 72 hours old); ChatGPT Ads 1 to 7; Meta and TikTok 1 (they drop a repeat of\n" +
+		"their pixel's event only within 48 hours, so an older sale would be counted twice); Google Ads and LinkedIn\n" +
+		"1 to 90 (LinkedIn drops a repeat of an Insight Tag event only when the tag sent the same event id).\n" +
+		"They go out with the cron job's runs.\n\n" +
 		"  p202 destination backfill 2 --days 30",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -1005,8 +1011,8 @@ func destinationSettingFlags(cmd *cobra.Command) {
 	cmd.Flags().Int("ppc-account-id", 0, "For openai_ads with --scope source: the traffic source account whose conversions are sent")
 	cmd.Flags().String("ip-address", "", "With --send-user-data, the visitor's IP address as it is sent, one of {values}")
 	cmd.Flags().String("access-token-file", "", "For meta_capi, tiktok_events, linkedin_capi: file holding the platform's access token; - reads piped stdin")
-	cmd.Flags().String("action-source", "", "For meta_capi: website (the default; needs the visitor's browser, which only a pixel's conversion has) or system_generated for conversions reported by postback or API; Meta checks its other sources")
-	cmd.Flags().String("test-event-code", "", "For meta_capi, tiktok_events: the test events tool's code; every event goes as a test event while it is set (empty clears it)")
+	cmd.Flags().String("action-source", "", "For meta_capi: website (needs the visitor's browser, which only a pixel's conversion has) or system_generated for conversions reported by postback or API; left out, picked from its campaigns' recent sales; Meta checks its other sources")
+	cmd.Flags().String("test-event-code", "", "For meta_capi, tiktok_events: the test events tool's code; only the test fire goes under it, real sales always go as real events (empty clears it)")
 	cmd.Flags().String("event-source-id", "", "For tiktok_events: the pixel code (web) or event set id (offline, crm) from Events Manager")
 	cmd.Flags().String("event-source", "", "For tiktok_events: one of {values} (default web)")
 	cmd.Flags().String("conversion-rule-id", "", "For linkedin_capi: the conversion's id in Campaign Manager › Conversions")

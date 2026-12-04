@@ -359,7 +359,7 @@ final class DestinationsPageIntegrationTest extends TestCase
         self::assertStringContainsString('or who may be in the EEA, the UK or Switzerland, is never sent', $html);
 
         $add = ['action' => 'create_meta_capi', 'name' => 'Meta', 'pixel_id' => '123456789012345', 'access_token' => $token,
-            'event_name' => 'Purchase', 'action_source' => 'website', 'test_event_code' => '', 'ip_address' => 'truncated', 'send_user_data' => '1'];
+            'event_name' => 'Purchase', 'action_source' => 'website', 'test_event_code' => '', 'ip_address' => 'none', 'send_user_data' => '1'];
         $refused = self::page([], ['pixel_id' => 'px-1'] + $add);
         $form = substr($refused, (int) strpos($refused, 'id="add-meta_capi"'), 6000);
         self::assertStringContainsString('pixel_id must be the Meta Pixel ID', $form, 'the refusal is said in its own form');
@@ -372,17 +372,18 @@ final class DestinationsPageIntegrationTest extends TestCase
         $made = array_values(array_filter(self::store()->list(self::USER), static fn (array $d): bool => $d['type'] === 'meta_capi'));
         self::assertCount(1, $made);
         $id = (int) $made[0]['destination_id'];
-        self::assertSame(['pixel_id' => '123456789012345', 'event_name' => 'Purchase', 'action_source' => 'website', 'campaign_ids' => [], 'send_user_data' => true, 'consent' => [], 'ip_address' => 'truncated'], $made[0]['settings']);
+        self::assertSame(['pixel_id' => '123456789012345', 'event_name' => 'Purchase', 'action_source' => 'website', 'campaign_ids' => [], 'send_user_data' => true, 'consent' => [], 'ip_address' => 'none'], $made[0]['settings']);
         self::assertSame($token, self::store()->forSending(self::USER, $id)['credentials']['access_token']);
 
         $html = self::page();
         self::assertStringContainsString('Meta pixel 123456789012345', $html, 'the list names its pixel');
-        self::assertStringContainsString('IP Network only (IPv4 /24, IPv6 /48)', $html);
+        self::assertStringContainsString('IP Not sent', $html);
         self::assertStringNotContainsString($token, $html, 'the token is never shown');
         $form = self::editForm($html, $id);
         self::assertStringNotContainsString('name="ad_user_data"', $form, 'no consent fields for a platform that takes none');
         self::assertStringNotContainsString('name="client_id_source"', $form, 'nor GA4\'s');
-        self::assertStringContainsString('<option value="truncated" selected>', $form, 'the stored IP setting is offered, selected');
+        self::assertStringContainsString('<option value="none" selected>', $form, 'the stored IP setting is offered, selected');
+        self::assertStringNotContainsString('value="truncated"', $form, 'an address is never cut to its network');
 
         self::page([], [
             'action' => 'update', 'destination_id' => (string) $id, 'name' => 'Meta', 'pixel_id' => '123456789012345', 'access_token' => '',
@@ -401,6 +402,18 @@ final class DestinationsPageIntegrationTest extends TestCase
         self::assertStringContainsString('checked, not sent: Meta would count a test event as a real conversion', $kept);
         $row = self::$db->query("SELECT status, last_status_code, sent_at FROM 202_destination_deliveries WHERE destination_id = $id AND conv_id IS NULL")->fetch_assoc();
         self::assertSame(['withheld', null, null], [$row['status'], $row['last_status_code'], $row['sent_at']], 'no platform answered: the log says withheld, not sent');
+        // The test's forecast is kept for the page beside its result (its wording: DestinationForecastFlashTest).
+        self::assertStringContainsString('s:8:"forecast";a:7:{s:4:"days";i:30;s:5:"sales";i:0;', $kept, 'with no sales, nothing to check yet');
+        self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM 202_destination_deliveries WHERE destination_id = $id AND kind = 'conversion'")->fetch_row()[0]);
+
+        // Left at Pick from my sales, the action source is chosen from the account's sales: none by pixel, so system_generated.
+        self::page([], ['action' => 'create_meta_capi', 'name' => 'Meta picked', 'pixel_id' => '223456789012345', 'access_token' => $token,
+            'event_name' => 'Purchase', 'action_source' => '', 'test_event_code' => '', 'ip_address' => 'full', 'send_user_data' => '1']);
+        $picked = array_values(array_filter(self::store()->list(self::USER), static fn (array $d): bool => ($d['settings']['pixel_id'] ?? '') === '223456789012345'));
+        self::assertSame('system_generated', $picked[0]['settings']['action_source']);
+        // A posted network-only setting is refused, not stored.
+        self::page([], ['ip_address' => 'truncated', 'name' => 'Meta cut', 'pixel_id' => '323456789012345'] + $add);
+        self::assertSame([], array_values(array_filter(self::store()->list(self::USER), static fn (array $d): bool => $d['name'] === 'Meta cut')));
 
         self::page([], ['action' => 'create_linkedin_capi', 'name' => 'LinkedIn', 'conversion_rule_id' => 'urn:lla:llaPartnerConversion:7654321', 'access_token' => 'AQV-linkedin-token-0123456789', 'ip_address' => 'none']);
         $linkedIn = array_values(array_filter(self::store()->list(self::USER), static fn (array $d): bool => $d['type'] === 'linkedin_capi'));

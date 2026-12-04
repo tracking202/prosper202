@@ -720,6 +720,7 @@ if ($logDestination !== null) {
                         foreach ($test['messages'] as $warning) {
                             echo p202_flash('warn', (string) $warning);
                         }
+                        echo p202_destination_forecast_flash($test['forecast'] ?? null);
                     } elseif ($test !== null && (int) $test['id'] === $id) {
                         echo p202_flash($test['valid'] ? 'ok' : 'bad', $test['valid']
                             ? ($d['type'] === OpenAiAdsDestination::TYPE
@@ -915,7 +916,7 @@ if ($logDestination !== null) {
                                 <?php echo p202_setup_options(p202_destination_ip_choices(), $postedAction === 'create_openai_ads' ? $value('oai_ip_address', 'full') : 'full'); ?>
                             </select>
                             <?php echo p202_setup_feedback($oaiErrors, 'settings.ip_address'); ?>
-                            <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server.</div>
+                            <div class="form-text">Sent only with hashed user data on, and only whole: a platform reads the field as the visitor's own address.</div>
                         </div>
                     </div>
                 </details>

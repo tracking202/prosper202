@@ -10,27 +10,32 @@ use Prosper202\Destinations\VisitorUserAgent;
 use Prosper202\InboundLog\InboundReplay;
 
 /**
- * How much of the visitor's address a destination sends (its ip_address
+ * Whether a destination sends the visitor's address (its ip_address
  * setting), and which conversions carry the visitor's own browser.
  */
 final class VisitorIpAndAgentTest extends TestCase
 {
-    public function testTheAddressIsSentWholeCutToItsNetworkOrNotAtAll(): void
+    /**
+     * A platform reads its address field as the visitor's own, so the
+     * address goes whole or not at all: a network address (a /24, a /48)
+     * would name another visitor, and would pass LinkedIn's need for an
+     * email or an address on a value that is not the visitor's.
+     */
+    public function testTheAddressIsSentWholeOrNotAtAllNeverCutToItsNetwork(): void
     {
         self::assertSame('198.51.100.23', VisitorIp::apply('198.51.100.23', VisitorIp::FULL));
-        self::assertSame('198.51.100.0', VisitorIp::apply('198.51.100.23', VisitorIp::TRUNCATED));
-        self::assertSame('2a03:2880:f12c::', VisitorIp::apply('2a03:2880:f12c:83:face:b00c:0:25de', VisitorIp::TRUNCATED));
+        self::assertSame([VisitorIp::FULL, VisitorIp::NONE], VisitorIp::VALUES, 'no network-only choice');
         self::assertNull(VisitorIp::apply('198.51.100.23', VisitorIp::NONE));
+        self::assertNull(VisitorIp::apply('198.51.100.23', 'truncated'), 'a network-only setting stored before sends no address');
         self::assertNull(VisitorIp::apply(null, VisitorIp::FULL));
-        self::assertNull(VisitorIp::apply('', VisitorIp::TRUNCATED));
-        self::assertNull(VisitorIp::apply('not an address', VisitorIp::TRUNCATED));
+        self::assertNull(VisitorIp::apply('', VisitorIp::FULL));
     }
 
     public function testASettingThatCannotBeReadSendsNoAddress(): void
     {
         self::assertSame(VisitorIp::FULL, VisitorIp::setting([]), 'a destination saved before the setting sends as it did');
-        self::assertSame(VisitorIp::TRUNCATED, VisitorIp::setting(['ip_address' => 'truncated']));
-        foreach (['', 'Truncated', 'masked', null, 1, ['none']] as $unread) {
+        self::assertSame(VisitorIp::NONE, VisitorIp::setting(['ip_address' => 'none']));
+        foreach (['', 'truncated', 'Truncated', 'masked', null, 1, ['none']] as $unread) {
             self::assertSame(VisitorIp::NONE, VisitorIp::setting(['ip_address' => $unread]), var_export($unread, true));
         }
     }

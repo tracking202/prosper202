@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Destinations;
 
 use Prosper202\Conversion\FacebookPixelId;
+use Prosper202\Database\Connection;
 use Prosper202\Destinations\Capi\PayloadCheck;
 
 /**
@@ -19,8 +20,13 @@ use Prosper202\Destinations\Capi\PayloadCheck;
  * A website event needs the visitor's browser (client_user_agent) and the
  * page; only a conversion whose own request came from the visitor's browser
  * has one (VisitorUserAgent), so one reported by postback fails with a
- * reason that names the action_source setting. Events may be 7 days old,
- * physical_store events 62.
+ * reason that names the action_source setting. A destination made without
+ * an action_source takes the one its account's sales can send
+ * (actionSourceFor()). Events may be 7 days old, physical_store events 62.
+ *
+ * Meta drops a second event under one event id and name only within 48
+ * hours, so a backfill reaches back one day (backfillDays()): an older sale
+ * a Meta Pixel already reported would be counted twice.
  */
 final class MetaCapiDestination extends ConversionsApiDestination
 {
@@ -28,6 +34,8 @@ final class MetaCapiDestination extends ConversionsApiDestination
     public const HOST = 'graph.facebook.com';
     public const API_VERSION = 'v26.0';
     public const EVENT_NAMES = ['Purchase', 'Lead', 'CompleteRegistration', 'StartTrial', 'Subscribe'];
+    /** The share of recent sales a pixel in the visitor's browser must have reported for website to be chosen. */
+    public const WEBSITE_SHARE = 0.95;
 
     public function platform(): string
     {
@@ -49,9 +57,44 @@ final class MetaCapiDestination extends ConversionsApiDestination
         return self::HOST;
     }
 
+    /** One day: Meta drops a repeat of an event a pixel sent only within 48 hours of it, and a backfill is sent over the next minutes. */
     public function backfillDays(): int
     {
-        return 7;
+        return 1;
+    }
+
+    /**
+     * The action source a destination's sales can be sent under: `website`
+     * only when it sends user data and at least WEBSITE_SHARE of the
+     * account's newest sales (up to DestinationQueue::FORECAST_SAMPLE of the
+     * last FORECAST_DAYS, of $campaigns when it names any) were reported by
+     * a pixel in the visitor's browser,
+     * which is the only sale that carries the browser a website event needs;
+     * otherwise `system_generated`, which Meta takes without one. With
+     * `browser` and `sales`, the counts it was chosen from.
+     *
+     * @param list<int> $campaigns the destination's campaign_ids; empty for every campaign
+     * @return array{action_source: string, browser: int, sales: int}
+     */
+    public static function actionSourceFor(Connection $conn, int $userId, bool $sendUserData, int $now, array $campaigns = []): array
+    {
+        $campaigns = array_values(array_filter($campaigns, 'is_int'));
+        $stmt = $conn->prepareRead('SELECT source, pixel_type, user_agent FROM 202_conversion_logs
+            WHERE user_id = ? AND conv_time >= ? AND deleted = 0 AND superseded_by IS NULL AND reverses_conv_id IS NULL AND payable = 1 AND click_payout >= 0'
+            . ($campaigns === [] ? '' : ' AND campaign_id IN (' . implode(',', array_fill(0, count($campaigns), '?')) . ')')
+            . ' ORDER BY conv_id DESC LIMIT ' . DestinationQueue::FORECAST_SAMPLE);
+        $conn->bind($stmt, 'ii' . str_repeat('i', count($campaigns)), [$userId, $now - DestinationQueue::FORECAST_DAYS * 86400, ...$campaigns]);
+        $sales = 0;
+        $browser = 0;
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $sales++;
+            if (VisitorUserAgent::of($row['source'] ?? null, $row['pixel_type'] ?? null, $row['user_agent'] ?? null) !== null) {
+                $browser++;
+            }
+        }
+        $web = $sendUserData && $sales > 0 && $browser >= self::WEBSITE_SHARE * $sales;
+
+        return ['action_source' => $web ? 'website' : 'system_generated', 'browser' => $browser, 'sales' => $sales];
     }
 
     public function configured(array $settings): bool
@@ -167,8 +210,9 @@ final class MetaCapiDestination extends ConversionsApiDestination
         $event['user_data'] = $user === [] ? new \stdClass() : $user;
         $event['custom_data'] = ['value' => self::amount($facts), 'currency' => $facts->currency];
         $body = ['data' => [$event]];
+        // A test fire's alone: a live sale sent under a test code would be a test event, not counted.
         $code = (string) ($settings['test_event_code'] ?? '');
-        if ($code !== '') {
+        if ($test && $code !== '') {
             $body['test_event_code'] = $code;
         }
 

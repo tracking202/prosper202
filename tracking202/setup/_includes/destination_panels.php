@@ -84,9 +84,49 @@ function p202_destination_ip_choices(): array
 {
     return [
         VisitorIp::FULL => 'Sent as recorded',
-        VisitorIp::TRUNCATED => 'Network only (IPv4 /24, IPv6 /48)',
         VisitorIp::NONE => 'Not sent',
     ];
+}
+
+/**
+ * What a test fire's forecast (DestinationQueue::forecast()) says of the
+ * account's recent sales under the destination's settings: a warning when
+ * any would fail and an error when half or more would, naming the commonest
+ * failure's cause, since a made-up conversion
+ * passing says nothing of the real ones. Empty without one.
+ *
+ * @param array<string, mixed>|null $forecast
+ */
+function p202_destination_forecast_flash(?array $forecast): string
+{
+    if ($forecast === null || !isset($forecast['checked'], $forecast['sales'])) {
+        return '';
+    }
+    $days = (int) ($forecast['days'] ?? DestinationQueue::FORECAST_DAYS);
+    if ((int) $forecast['sales'] === 0) {
+        return p202_flash('info', 'No sales in the last ' . $days . ' days to check these settings against; look at the delivery log after the first real ones.');
+    }
+    $checked = (int) $forecast['checked'];
+    $of = $checked === (int) $forecast['sales'] ? 'Of your ' . number_format($checked) . ' sales of the last ' . $days . ' days'
+        : 'Of your latest ' . number_format($checked) . ' sales (of ' . number_format((int) $forecast['sales']) . ' in the last ' . $days . ' days)';
+    $fail = (int) ($forecast['would_fail'] ?? 0);
+    $held = (int) ($forecast['withheld'] ?? 0);
+    $text = $of . ', ' . number_format((int) ($forecast['would_send'] ?? 0)) . ' would be sent with these settings, '
+        . number_format($fail) . ' would fail unsent and ' . number_format($held) . ' would be held back.';
+    $first = null;
+    foreach ((array) ($forecast['reasons'] ?? []) as $reason) {
+        if (($reason['status'] ?? '') === 'failed') {
+            $first = $reason;
+            break;
+        }
+    }
+    if ($fail > 0 && is_array($first)) {
+        $cause = rtrim((string) preg_replace('/\A(?:not sent|withheld): /', '', (string) $first['reason']), '.');
+
+        return p202_flash($fail * 2 >= $checked ? 'bad' : 'warn', $text . ' The commonest cause (' . number_format((int) $first['n']) . '): ' . $cause . '.');
+    }
+
+    return p202_flash('info', $text);
 }
 
 /**
@@ -106,8 +146,8 @@ function p202_destination_capi_spec(string $type): array
             'token' => 'Events Manager › your pixel › Settings › Conversions API › Generate access token.',
             'selects' => [
                 'event_name' => ['Event name', $same(MetaCapiDestination::EVENT_NAMES), 'The standard event the conversion goes as; Purchase matches a Meta Pixel purchase image of the same sale.'],
-                'action_source' => ['Action source', $same(['website', ...array_values(array_diff(PayloadCheck::META_ACTION, ['website']))]),
-                    'A website event needs the visitor\'s browser and the page, which only a conversion a pixel in their browser reported has, with hashed user data on. Pick system_generated when conversions arrive by postback or API.'],
+                'action_source' => ['Action source', ['' => 'Pick from my sales'] + $same(['website', ...array_values(array_diff(PayloadCheck::META_ACTION, ['website']))]),
+                    'A website event needs the visitor\'s browser and the page, which only a sale a pixel in their browser reported has, with hashed user data on: Meta refuses every other sale as a website event. Pick from my sales chooses website only when hashed user data is on and nearly all of the last 30 days\' sales of the campaigns it sends came from such a pixel, else system_generated. The test fire says how many of your recent sales the saved settings would fail.'],
             ],
             'test_code' => true,
         ],
@@ -176,15 +216,15 @@ function p202_destination_capi_form(string $type, array $errors, ?array $posted,
                 </div>
                 <div class="form-text mb-3">Each event is checked before it goes; one the platform would reject fails unsent, with the reason in its log. <?php echo p202_setup_e(p202_destination_capi_privacy_sentence($privacy)); ?></div>
                 <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-<?php echo p202_setup_e($type); ?>"<?php echo array_intersect_key($errors, array_flip($advancedKeys)) !== [] ? ' open' : ''; ?>>
-                    <summary>Advanced <span class="p202-disclosure__hint"><?php echo $spec['test_code'] ? 'event, test event code, ' : ''; ?>how much of the IP address goes</span></summary>
+                    <summary>Advanced <span class="p202-disclosure__hint"><?php echo $spec['test_code'] ? 'event, test event code, ' : ''; ?>whether the IP address goes</span></summary>
                     <div class="p202-disclosure__body">
                         <?php foreach ($spec['selects'] as $key => [$label, $choices, $help]) {
                             echo $select($key, 'settings.' . $key, $label, $choices, $value($key, (string) array_key_first($choices)), $help);
                         }
                         if ($spec['test_code']) {
-                            echo $input('test_event_code', 'settings.test_event_code', 'Test event code', 'text', $value('test_event_code'), 'From the test events tool. While it is set, the test fire and every event go as test events, kept out of your reports; clear it to send real ones.');
+                            echo $input('test_event_code', 'settings.test_event_code', 'Test event code', 'text', $value('test_event_code'), 'From the test events tool. Only the test fire goes under it, kept out of your reports; real sales always go as real events.');
                         }
-                        echo $select('ip_address', 'settings.ip_address', 'Visitor\'s IP address', p202_destination_ip_choices(), $value('ip_address', VisitorIp::FULL), 'Sent only with hashed user data on. Network only cuts it before it leaves this server.'); ?>
+                        echo $select('ip_address', 'settings.ip_address', 'Visitor\'s IP address', p202_destination_ip_choices(), $value('ip_address', VisitorIp::FULL), 'Sent only with hashed user data on, and only whole: a platform reads the field as the visitor\'s own address.'); ?>
                     </div>
                 </details>
                 <div class="p202-form-actions">
@@ -532,7 +572,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                 </div>
                     <?php }
                     if ($spec['test_code']) {
-                        echo $field('test_event_code', 'settings.test_event_code', 'Test event code', $text('test_event_code', $stored('test_event_code')), 'While it is set, every event goes as a test event, kept out of your reports; clear it to send real ones.');
+                        echo $field('test_event_code', 'settings.test_event_code', 'Test event code', $text('test_event_code', $stored('test_event_code')), 'Only the test fire goes under it, kept out of your reports; real sales always go as real events.');
                     }
                 } elseif ($isAds) {
                     echo $field('customer_id', 'settings.customer_id', 'Customer ID', $text('customer_id', $stored('customer_id')), 'The Google Ads account the conversions go to.', 'text', '123-456-7890');
@@ -629,7 +669,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         <?php echo p202_setup_options(p202_destination_ip_choices(), $choice('ip_address', $ip)); ?>
                     </select>
                     <?php echo p202_setup_feedback($errors, 'settings.ip_address'); ?>
-                    <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server.</div>
+                    <div class="form-text">Sent only with hashed user data on, and only whole: a platform reads the field as the visitor's own address.</div>
                 </div>
                 <?php } ?>
                 <?php if (!$isOai && !$isCapi) { ?>

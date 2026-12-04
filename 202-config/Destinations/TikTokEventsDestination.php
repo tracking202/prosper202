@@ -16,7 +16,9 @@ use Prosper202\Destinations\Capi\PayloadCheck;
  *
  * The request's shape is taken from TikTok's Events API 2.0 as the
  * conversion payload tool reads it; TikTok publishes no age limit for events
- * there, so a backfill offers 7 days and no send is refused for its age.
+ * there, so no send is refused for its age. TikTok drops an event a pixel
+ * sent under the same event id only within 48 hours, so a backfill reaches
+ * back one day: an older sale its pixel reported would be counted twice.
  */
 final class TikTokEventsDestination extends ConversionsApiDestination
 {
@@ -44,9 +46,10 @@ final class TikTokEventsDestination extends ConversionsApiDestination
         return self::HOST;
     }
 
+    /** One day: TikTok drops a repeat of an event a pixel sent only within 48 hours of it. */
     public function backfillDays(): int
     {
-        return 7;
+        return 1;
     }
 
     public function configured(array $settings): bool
@@ -148,8 +151,9 @@ final class TikTokEventsDestination extends ConversionsApiDestination
             $event['page'] = ['url' => $facts->pageUrl];
         }
         $body = ['event_source' => $source, 'event_source_id' => (string) ($settings['event_source_id'] ?? ''), 'data' => [$event]];
+        // A test fire's alone: a live sale sent under a test code would be a test event, not counted.
         $code = (string) ($settings['test_event_code'] ?? '');
-        if ($code !== '') {
+        if ($test && $code !== '') {
             $body['test_event_code'] = $code;
         }
 

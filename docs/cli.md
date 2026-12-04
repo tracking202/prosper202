@@ -1195,7 +1195,7 @@ p202 destination create --type google_ads --name "Search campaigns" --customer-i
     --conversion-action 987654 --credentials-file google-ads.json
 p202 destination connect 2
 p202 destination create --type meta_capi --name Meta --pixel-id 123456789012 \
-    --access-token-file token.txt --send-user-data --ip-address truncated
+    --access-token-file token.txt --send-user-data
 p202 destination check-payload --file body.json
 ```
 
@@ -1206,7 +1206,7 @@ p202 destination check-payload --file body.json
 | `destination update <id>` | `--enable` / `--disable`, `--name`, any setting flag, or a new `--api-secret-file`; only the flags given change |
 | `destination create --type google_ads` | Add a Google Ads destination: `--name`, `--customer-id`, `--conversion-action`, `--credentials-file` (JSON with `developer_token`, `oauth_client_id`, `oauth_client_secret`; a file or `-`) |
 | `destination create --type openai_ads` | Add a ChatGPT Ads destination: `--name`, `--pixel-id`, `--conversions-api-key-file` (a file or `-`); `--event-type`, `--custom-event-name`, `--scope oppref\|source\|all` (default `oppref`), `--ppc-account-id` (with `--scope source`), `--campaign-event-type N=TYPE` |
-| `destination create --type meta_capi\|tiktok_events\|linkedin_capi` | Add a Meta, TikTok or LinkedIn destination: `--name`, `--access-token-file` (a file or `-`) and `--pixel-id` (Meta), `--event-source-id` (TikTok) or `--conversion-rule-id` (LinkedIn); Meta `--action-source` (`website`, or `system_generated` for conversions reported by postback or API), TikTok `--event-source web\|offline\|crm`, Meta and TikTok `--event-name` and `--test-event-code` |
+| `destination create --type meta_capi\|tiktok_events\|linkedin_capi` | Add a Meta, TikTok or LinkedIn destination: `--name`, `--access-token-file` (a file or `-`) and `--pixel-id` (Meta), `--event-source-id` (TikTok) or `--conversion-rule-id` (LinkedIn); Meta `--action-source` (left out, chosen from the recent sales of the campaigns it sends: `website` only when user data is on and nearly every sale came from a pixel in the visitor's browser, else `system_generated`), TikTok `--event-source web\|offline\|crm`, Meta and TikTok `--event-name` and `--test-event-code` (the test fire's alone: real sales always go as real events) |
 | `destination check-payload` | What Meta, TikTok, Google or LinkedIn would refuse in a conversions API payload: `--file` (a file or `-`) or `--payload`; prints `verdict` and `findings`. Nothing is stored or sent to a platform |
 | `destination hash-match` | Which platform's clean-up of an email or phone number gives a SHA-256 hash: `--value` or `--value-file`, `--hash`, `--calling-code` |
 | `destination connect <id>` | Google Ads: prints `authorisation_url` (open it signed in as the same user, within 10 minutes) and the `redirect_uri` to register on the OAuth client |
@@ -1223,7 +1223,7 @@ p202 destination check-payload --file body.json
 | `--campaign-id N` | Only this campaign's conversions (repeatable); none for every campaign |
 | `--send-user-data` | Send SHA-256 hashes of the customer's normalised email and E.164 phone, never the raw values |
 | `--all-campaigns` | Every campaign again (clears `--campaign-id`) |
-| `--ip-address full\|truncated\|none` | With `--send-user-data`, how much of the visitor's IP address goes: as stored (the default), its network (/24, /48), or none |
+| `--ip-address full\|none` | With `--send-user-data`, whether the visitor's IP address goes: as stored (the default), or not at all; a platform reads it as the visitor's own address, so it is never cut to its network |
 | `--ad-user-data`, `--ad-personalization` | Google's consent signals as you state them: `granted`, `denied`, or `unset` to stop sending one |
 | `--customer-id`, `--login-customer-id` | Google Ads: the account the conversions go to, and the manager account your access goes through |
 | `--conversion-action` | Google Ads: the conversion action ID (`ctId`), or `customers/<id>/conversionActions/<id>` |

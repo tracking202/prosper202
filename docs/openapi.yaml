@@ -8849,6 +8849,19 @@ paths:
         Retry-After), and no event was sent; a refusal of the event is
         OpenAI's verdict, a 200 with `sent` false. Every test is logged as a
         delivery of kind `test`; a real one's `summary` has `real: true`.
+
+        For Meta, TikTok and LinkedIn the made-up conversion carries a
+        made-up browser (Meta, TikTok) or customer email (LinkedIn), which a
+        sale reported by postback or API may not have, so it can pass where
+        every real sale would fail. The answer
+        adds `forecast`: the destination's newest 200 paid sales of the
+        last 30 days put through every check a send makes with the
+        destination's settings, sending nothing and queueing nothing.
+        `sales` counts every paid sale of the 30 days the destination's
+        campaigns take, `checked` the ones put through, `would_send`,
+        `would_fail` and `withheld` what the send would make of them, and
+        `reasons` the commonest five reasons with how many sales each
+        stopped.
       operationId: testDestination
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
@@ -8882,6 +8895,24 @@ paths:
                       sent_at: {type: integer, nullable: true, description: "A real test event or a check: the Unix second the event was sent at"}
                       sent:
                         description: What was sent, without identifiers' values (a validation test, an object); true or false for a real test event or a check
+                      forecast:
+                        type: object
+                        description: Meta, TikTok and LinkedIn - what a send would make of the newest sales of the last 30 days with these settings
+                        properties:
+                          days: {type: integer}
+                          sales: {type: integer, description: Paid sales of the window the destination's campaigns take}
+                          checked: {type: integer, description: "The newest of them put through the checks, at most 200"}
+                          would_send: {type: integer}
+                          would_fail: {type: integer}
+                          withheld: {type: integer}
+                          reasons:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                status: {type: string, enum: [failed, withheld]}
+                                reason: {type: string}
+                                n: {type: integer}
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -8986,7 +9017,12 @@ paths:
         destination existed, or while it was off), oldest first, 5,000 a call
         (`more` is true when others remain; call again). `days` is 1 to 3
         for GA4, which refuses an event more than 72 hours old, 1 to 7 for
-        ChatGPT Ads, and 1 to 90 for Google Ads. They are sent by the cron job like any other.
+        ChatGPT Ads, 1 to 90 for Google Ads and LinkedIn, and 1 for Meta and
+        TikTok: they drop a server event that repeats their pixel's under
+        the same event id only within 48 hours, so an older sale their pixel
+        already reported would be counted twice. LinkedIn drops a repeat of
+        an Insight Tag event under its id whenever it comes, but only when
+        the tag sent that same event id. They are sent by the cron job like any other.
       operationId: backfillDestination
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
@@ -24149,12 +24185,12 @@ components:
             Google Ads are sent no IP address.
         ip_address:
           type: string
-          enum: [full, truncated, none]
+          enum: [full, none]
           default: full
           description: >-
-            The visitor's IP address as it is sent, with send_user_data on: full, as the click stored it;
-            truncated, cut to its network (an IPv4 address's /24, an IPv6 one's /48); none, never sent.
-            Only a value other than full is stored and served.
+            The visitor's IP address, with send_user_data on: full, sent as the click stored it; none, never sent.
+            There is no network-only choice: every platform reads the field as the visitor's own address, so an
+            address cut to its network would name someone else's. Only none is stored and served.
         consent:
           type: object
           description: |
@@ -24174,15 +24210,18 @@ components:
         action_source:
           type: string
           enum: [website, email, app, phone_call, chat, physical_store, system_generated, business_messaging, other]
-          default: website
           description: >-
             Meta: where the conversion happened. A website event needs the visitor's browser, which only a conversion
-            a pixel reported carries; set system_generated for conversions reported by postback or API.
+            a pixel in the visitor's browser reported carries (with send_user_data on); a sale reported by postback or
+            API is sent as system_generated. Left out (or empty), it is chosen from the newest 200 paid sales of the
+            last 30 days of the campaigns it sends: website when send_user_data is on and at least 95% of them carry the browser, and
+            system_generated otherwise. A settings object sent whole on update chooses again when it leaves it out.
         test_event_code:
           type: string
           description: >-
-            Meta and TikTok: the code from the platform's test events tool. With one, every event goes as a test
-            event, and a test fire is sent; without one, a test fire is built and checked and not sent.
+            Meta and TikTok: the code from the platform's test events tool. Only the test fire goes under it, so a
+            test fire is sent; without one, a test fire is built and checked and not sent. A real sale never goes as
+            a test event, whether or not a code is set.
         event_source_id:
           type: string
           description: "TikTok: the pixel code (event_source web) or event set id (offline, crm) from Events Manager."

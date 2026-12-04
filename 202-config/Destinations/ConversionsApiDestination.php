@@ -23,8 +23,10 @@ use Prosper202\Destinations\Capi\PayloadCheck;
  * checked, and not sent.
  *
  * The visitor's address and browser go as DestinationQueue hands them over:
- * only when the destination sends user data, and with the address cut to its
- * network or left out when its ip_address setting says so (VisitorIp).
+ * only when the destination sends user data, and the address only when its
+ * ip_address setting says so (VisitorIp). A test event code goes only with a
+ * test fire: a real sale sent under one would be filed as a test event and
+ * counted in no report.
  */
 abstract class ConversionsApiDestination implements DestinationType
 {
@@ -118,26 +120,11 @@ abstract class ConversionsApiDestination implements DestinationType
     public function send(array $settings, array $credentials, ConversionFacts $facts, bool $test, int $now): SendResult
     {
         $token = (string) ($credentials['access_token'] ?? '');
-        try {
-            $body = $this->body($settings, $facts, $test, $now);
-        } catch (DestinationInputException $e) {
-            return new SendResult(false, false, null, $e->getMessage());
+        $built = $this->built($settings, $facts, $test, $now);
+        if ($built instanceof SendResult) {
+            return $built;
         }
-        $summary = $this->summary($body);
-        $limit = $this->maxAgeSeconds($settings);
-        if (!$test && $limit !== null && $now - $facts->convTime > $limit) {
-            return new SendResult(false, false, null, 'not sent: the conversion is more than ' . intdiv($limit, 86400) . ' days old, older than ' . $this->platform() . ' takes', $summary);
-        }
-        $json = json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
-        $check = PayloadCheck::check($json, (float) $now * 1000);
-        if (isset($check['error']) || ($check['kind'] ?? null) !== $this->checkKind()) {
-            return new SendResult(false, false, null, 'not sent: the request built for ' . $this->platform() . ' could not be read back as one; report this', $summary);
-        }
-        $bad = array_values(array_filter($check['findings'], static fn (array $f): bool => $f['severity'] === 'bad'));
-        $warnings = array_map(static fn (array $f): string => $f['where'] . ': ' . $f['message'], array_values(array_filter($check['findings'], static fn (array $f): bool => $f['severity'] === 'warn')));
-        if ($bad !== []) {
-            return new SendResult(false, false, null, 'not sent: ' . $bad[0]['where'] . ': ' . $bad[0]['message'], $summary, $test ? $warnings : []);
-        }
+        [$json, $summary, $warnings] = $built;
         if ($test && !$this->testFireSends($settings)) {
             // Valid as far as can be known without the platform: the log says it was not sent.
             return new SendResult(true, false, null, 'checked, not sent: ' . $this->platform() . ' would count a test event as a real conversion'
@@ -155,6 +142,63 @@ abstract class ConversionsApiDestination implements DestinationType
         }
 
         return $this->answer((int) $sent['status'], (string) $sent['body'], $sent['error'] ?? null, $test, $summary, $redact, $warnings);
+    }
+
+    /**
+     * What send() would do with a real conversion, without sending it: the
+     * body built and read by PayloadCheck as for a send, delivered when
+     * nothing would refuse it before it went (the platform's own verdict is
+     * not known). Used to tell, before any is sent, how many recent sales a
+     * destination's settings would fail (DestinationQueue::forecast()).
+     *
+     * @param array<string, mixed> $settings
+     */
+    public function check(array $settings, ConversionFacts $facts, int $now): SendResult
+    {
+        $built = $this->built($settings, $facts, false, $now);
+        if ($built instanceof SendResult) {
+            return $built;
+        }
+
+        return new SendResult(true, false, null, '', $built[1] + ['sent' => false], $built[2]);
+    }
+
+    /**
+     * The request body as JSON, its summary and the checker's warnings, or
+     * why it is not sent: a body that cannot be built, an event older than
+     * the platform takes, or one the checker would see refused.
+     *
+     * @param array<string, mixed> $settings
+     * @return SendResult|array{0: string, 1: array<string, mixed>, 2: list<string>}
+     */
+    private function built(array $settings, ConversionFacts $facts, bool $test, int $now): SendResult|array
+    {
+        try {
+            $body = $this->body($settings, $facts, $test, $now);
+        } catch (DestinationInputException $e) {
+            return new SendResult(false, false, null, $e->getMessage());
+        }
+        $summary = $this->summary($body);
+        if (!$test && isset($body['test_event_code'])) {
+            // The platform would file a sale under a test code as a test event, counted nowhere.
+            return new SendResult(false, false, null, 'not sent: a real conversion was built with a test event code; report this', $summary);
+        }
+        $limit = $this->maxAgeSeconds($settings);
+        if (!$test && $limit !== null && $now - $facts->convTime > $limit) {
+            return new SendResult(false, false, null, 'not sent: the conversion is more than ' . intdiv($limit, 86400) . ' days old, older than ' . $this->platform() . ' takes', $summary);
+        }
+        $json = json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+        $check = PayloadCheck::check($json, (float) $now * 1000);
+        if (isset($check['error']) || ($check['kind'] ?? null) !== $this->checkKind()) {
+            return new SendResult(false, false, null, 'not sent: the request built for ' . $this->platform() . ' could not be read back as one; report this', $summary);
+        }
+        $bad = array_values(array_filter($check['findings'], static fn (array $f): bool => $f['severity'] === 'bad'));
+        $warnings = array_map(static fn (array $f): string => $f['where'] . ': ' . $f['message'], array_values(array_filter($check['findings'], static fn (array $f): bool => $f['severity'] === 'warn')));
+        if ($bad !== []) {
+            return new SendResult(false, false, null, 'not sent: ' . $bad[0]['where'] . ': ' . $bad[0]['message'], $summary, $test ? $warnings : []);
+        }
+
+        return [$json, $summary, $warnings];
     }
 
     /**

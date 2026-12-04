@@ -295,6 +295,12 @@ final class DestinationStore
                 }
             }
         }
+        if ($adapter instanceof MetaCapiDestination && ($settings['action_source'] ?? '') === '') {
+            // Chosen from the account's sales, as Setup › Destinations' default is: a website event fails
+            // unsent for every sale that came by postback or API.
+            $settings['action_source'] = MetaCapiDestination::actionSourceFor($this->conn, $userId, ($settings['send_user_data'] ?? false) === true, time(),
+                is_array($settings['campaign_ids'] ?? null) ? $settings['campaign_ids'] : [])['action_source'];
+        }
         [$own, $credentials] = $adapter->validate($settings, $credentials);
         $campaigns = $settings['campaign_ids'] ?? [];
         if (!is_array($campaigns) || !array_is_list($campaigns) || count($campaigns) > 500) {

@@ -1734,8 +1734,8 @@ final class DestinationsIntegrationTest extends TestCase
     /**
      * Meta's Conversions API through the real queue: the visitor's browser
      * goes only with a conversion a pixel in that browser reported, the
-     * address goes whole, cut to its network or not at all as the
-     * destination's ip_address setting says, and a visitor who refused
+     * address goes whole or not at all as the destination's ip_address
+     * setting says (never cut to its network), and a visitor who refused
      * consent, or who may be in the EEA, the UK or Switzerland, is sent
      * nothing, as for every type that takes no consent signal.
      */
@@ -1760,14 +1760,14 @@ final class DestinationsIntegrationTest extends TestCase
         $store = $this->capiStore();
         $token = ['access_token' => 'EAAB-test-token-0123456789abcdef'];
         $create = static fn (string $pixel, array $settings): int => (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta ' . $pixel, $settings + ['pixel_id' => $pixel], $token, time())['destination_id'];
-        $full = $create('100000000001', ['send_user_data' => true]);
-        $cut = $create('100000000002', ['send_user_data' => true, 'ip_address' => 'truncated']);
-        $none = $create('100000000003', ['send_user_data' => true, 'ip_address' => 'none']);
+        $full = $create('100000000001', ['send_user_data' => true, 'action_source' => 'website']);
+        $none = $create('100000000003', ['send_user_data' => true, 'ip_address' => 'none', 'action_source' => 'website']);
         $server = $create('100000000004', ['send_user_data' => true, 'action_source' => 'system_generated']);
         $noUserData = $create('100000000005', ['action_source' => 'system_generated']);
-        self::assertSame('truncated', $store->get(1, $cut)['settings']['ip_address']);
+        self::assertSame('none', $store->get(1, $none)['settings']['ip_address']);
         self::assertArrayNotHasKey('ip_address', $store->get(1, $full)['settings'], 'whole is the default and is not stored');
-        foreach (['half', 1, ['none']] as $bad) {
+        // A network address in a platform's field for the visitor's own would name another visitor.
+        foreach (['truncated', 'half', 1, ['none']] as $bad) {
             try {
                 $create('100000000009', ['ip_address' => $bad]);
                 self::fail('refused: ip_address ' . json_encode($bad));
@@ -1793,10 +1793,9 @@ final class DestinationsIntegrationTest extends TestCase
         $pixelConv = $this->record(100, 'ORD-80');
         $fromPixel($pixelConv);
         $run = $queue()->sendDue(20, 5, time() + 1);
-        self::assertSame(5, $run['sent'], json_encode($run));
+        self::assertSame(4, $run['sent'], json_encode($run));
         $sent = $byPixel();
         self::assertSame('198.51.100.7', $sent['100000000001']['user_data']['client_ip_address'], 'the positive control: the whole address');
-        self::assertSame('198.51.100.0', $sent['100000000002']['user_data']['client_ip_address'], 'truncated: its /24');
         self::assertArrayNotHasKey('client_ip_address', $sent['100000000003']['user_data'], 'none: no address');
         self::assertSame($browser, $sent['100000000001']['user_data']['client_user_agent'], 'a pixel\'s request names the visitor\'s browser');
         self::assertSame('fb.1.' . (self::CLICK_TIME * 1000) . '.IwAR3xYz_fb-click', $sent['100000000001']['user_data']['fbc']);
@@ -1813,7 +1812,7 @@ final class DestinationsIntegrationTest extends TestCase
         $postback = $this->record(101, 'ORD-81');
         self::fixture("UPDATE 202_conversion_logs SET source='postback', pixel_type=0, user_agent='curl/8.5.0' WHERE conv_id=$postback");
         $run = $queue()->sendDue(20, 5, time() + 1);
-        self::assertSame([1, 4], [$run['sent'], $run['failed']], json_encode($run));
+        self::assertSame([1, 3], [$run['sent'], $run['failed']], json_encode($run));
         $sent = $byPixel();
         self::assertSame([100000000004], array_keys($sent));
         self::assertArrayNotHasKey('client_user_agent', $sent['100000000004']['user_data']);
@@ -1829,7 +1828,7 @@ final class DestinationsIntegrationTest extends TestCase
         $visit(102);
         $fromPixel($this->record(102, 'ORD-82'));
         $run = $queue(true)->sendDue(20, 5, time() + 1);
-        self::assertSame([0, 5], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([0, 4], [$run['sent'], $run['withheld']], json_encode($run));
         self::assertSame([], $this->capi);
         self::assertStringContainsString('EEA or UK', (string) self::deliveries($server)[2]['last_error']);
 
@@ -1849,13 +1848,13 @@ final class DestinationsIntegrationTest extends TestCase
         ));
         $fromPixel($this->record(103, 'ORD-83'));
         $run = $queue()->sendDue(20, 5, time() + 1);
-        self::assertSame([0, 5], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([0, 4], [$run['sent'], $run['withheld']], json_encode($run));
         self::assertSame([], $this->capi);
         self::assertStringStartsWith(DestinationQueue::REFUSED, (string) self::deliveries($none)[3]['last_error']);
 
-        // TikTok takes the same facts: its ttclid, the browser from the pixel, the address cut as set.
-        $tiktok = (int) $store->create(1, \Prosper202\Destinations\TikTokEventsDestination::TYPE, 'TikTok', ['event_source_id' => 'CABC123XYZ', 'send_user_data' => true, 'ip_address' => 'truncated'], $token, time())['destination_id'];
-        foreach ([$full, $cut, $none, $server, $noUserData] as $off) {
+        // TikTok takes the same facts: its ttclid, the browser from the pixel, the address.
+        $tiktok = (int) $store->create(1, \Prosper202\Destinations\TikTokEventsDestination::TYPE, 'TikTok', ['event_source_id' => 'CABC123XYZ', 'send_user_data' => true], $token, time())['destination_id'];
+        foreach ([$full, $none, $server, $noUserData] as $off) {
             $store->update(1, $off, ['enabled' => false], time());
         }
         $visit(104);
@@ -1866,8 +1865,247 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame('https://business-api.tiktok.com/open_api/v1.3/event/track/', $this->capi[0]['url']);
         self::assertContains('Access-Token: EAAB-test-token-0123456789abcdef', $this->capi[0]['headers']);
         $user = $this->capi[0]['body']['data'][0]['user'];
-        self::assertSame(['E.C.P.tt-click-104', '198.51.100.0', $browser], [$user['ttclid'], $user['ip'], $user['user_agent']]);
+        self::assertSame(['E.C.P.tt-click-104', '198.51.100.7', $browser], [$user['ttclid'], $user['ip'], $user['user_agent']]);
         self::assertCount(1, self::deliveries($tiktok));
+    }
+
+    /** A Meta destination on the conversions-API store; $settings over a server event with no user data. */
+    private function meta(DestinationStore $store, string $pixel, array $settings = []): int
+    {
+        return (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta ' . $pixel, $settings + ['pixel_id' => $pixel, 'action_source' => 'system_generated'],
+            ['access_token' => 'EAAB-test-token-0123456789abcdef'], time())['destination_id'];
+    }
+
+    /** A click of $campaign with a Meta click id, so a server event names a customer field (fbc). */
+    private function fbClick(int $click, int $campaign = 31): void
+    {
+        $this->click($click, $campaign);
+        self::fixture("DELETE FROM 202_google WHERE click_id = $click");
+        self::fixture("INSERT INTO 202_google SET click_id=$click, gclid='', fbclid='IwAR-fb-$click'");
+    }
+
+    private function sale(int $click, string $tx, string $payout, string $source = 'api'): int
+    {
+        return (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => $click, 'payout' => $payout, 'transaction_id' => $tx, 'source' => $source,
+        ], MatchMethod::CLICK_ID)['convId'];
+    }
+
+    /** @return list<array<string, mixed>> the Meta events sent since the last call */
+    private function metaEvents(): array
+    {
+        $events = array_map(static fn (array $r): array => $r['body']['data'][0] + ['test_event_code' => $r['body']['test_event_code'] ?? null], $this->capi);
+        $this->capi = [];
+
+        return $events;
+    }
+
+    /**
+     * A conversion that replaces one already sent (the campaign pays the
+     * latest conversion) goes under the first one's event id. Meta drops a
+     * repeat of an id only within 48 hours and never changes a sent value,
+     * so a new amount under that id would be a second sale after that: the
+     * replacement is withheld, saying why. One whose predecessor was never
+     * sent goes, at its own amount under the first id.
+     */
+    public function testAReplacementOfASaleAlreadySentToAConversionsApiIsWithheldNotSentAgain(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000021');
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        $this->campaign(33, null, 'replace');
+
+        $this->fbClick(110, 33);
+        $this->sale(110, 'ORD-90', '19.90');
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 1)['sent']);
+        $first = $this->metaEvents();
+        self::assertSame([['ORD-90', 19.9]], array_map(static fn (array $e): array => [$e['event_id'], $e['custom_data']['value']], $first));
+
+        $second = $this->sale(110, 'ORD-91', '25.00');
+        $run = $queue->sendDue(20, 5, time() + 2);
+        self::assertSame([0, 1], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([], $this->metaEvents(), 'no second event under ORD-90 with 25.00');
+        $row = self::deliveries($meta)[1];
+        self::assertSame([(string) $second, 'withheld'], [(string) $row['conv_id'], $row['status']]);
+        self::assertStringContainsString('replaces conversion', (string) $row['last_error']);
+        self::assertStringContainsString('already sent to Meta', (string) $row['last_error']);
+
+        // Sent again by hand, it is checked again and withheld again.
+        $delivery = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE conv_id = $second")->fetch_row()[0];
+        $queue->resend(1, $meta, $delivery, 'withheld', time() + 3);
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 4)['withheld']);
+        self::assertSame([], $this->metaEvents());
+
+        // The positive control: replaced before the first went, the replacement goes once, at its own amount.
+        $this->fbClick(111, 33);
+        $this->sale(111, 'ORD-92', '19.90');
+        $this->sale(111, 'ORD-93', '25.00');
+        $run = $queue->sendDue(20, 5, time() + 5);
+        self::assertSame([1, 1], [$run['sent'], $run['cancelled']], json_encode($run));
+        self::assertSame([['ORD-92', 25]], array_map(static fn (array $e): array => [$e['event_id'], $e['custom_data']['value']], $this->metaEvents()));
+    }
+
+    /**
+     * Any second conversion of a click under an event id one of its sales
+     * already went under is withheld, however it came to share the id (a
+     * goal outcome decided again carries its event's transaction id).
+     */
+    public function testASecondConversionUnderAnEventIdAlreadySentIsWithheld(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000027');
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        $this->fbClick(120);
+        $this->sale(120, 'EV-1', '19.90');
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 1)['sent']);
+        $this->metaEvents();
+
+        $again = $this->sale(120, 'EV-2', '25.00');
+        $other = $this->sale(120, 'EV-3', '7.00');
+        self::fixture("UPDATE 202_conversion_logs SET transaction_id = 'EV-1' WHERE conv_id = $again");
+        $run = $queue->sendDue(20, 5, time() + 2);
+        self::assertSame([1, 1], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([['EV-3', 7]], array_map(static fn (array $e): array => [$e['event_id'], $e['custom_data']['value']], $this->metaEvents()), 'a sale under its own id still goes');
+        $held = array_values(array_filter(self::deliveries($meta), static fn (array $d): bool => $d['status'] === 'withheld'));
+        self::assertSame((string) $again, (string) $held[0]['conv_id']);
+        self::assertStringContainsString('under event id EV-1', (string) $held[0]['last_error']);
+    }
+
+    /**
+     * A refund recorded before the sale is sent is netted out of it: the
+     * platform takes no refund afterwards, so the sale goes at what it is
+     * worth when it goes, and one refunded in full does not go at all.
+     */
+    public function testARefundKnownWhenASaleIsSentToAConversionsApiIsNettedOut(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000022');
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+
+        $this->fbClick(112);
+        $this->sale(112, 'S-1', '19.90');
+        $this->sale(112, 'S-1', '-4.90');
+        $this->fbClick(113);
+        $this->sale(113, 'S-2', '30.00');
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 113, 'transaction_id' => 'S-2', 'reversal' => true, 'source' => 'api'], MatchMethod::CLICK_ID);
+        $this->fbClick(114);
+        $this->sale(114, 'S-3', '12.00');
+
+        $run = $queue->sendDue(20, 5, time() + 1);
+        self::assertSame([2, 1], [$run['sent'], $run['withheld']], json_encode($run));
+        $sent = [];
+        foreach ($this->metaEvents() as $e) {
+            $sent[$e['event_id']] = $e['custom_data']['value'];
+        }
+        self::assertSame(['S-1' => 15, 'S-3' => 12], $sent, 'net of the 4.90 refund; the positive control at its own amount');
+        $held = array_values(array_filter(self::deliveries($meta), static fn (array $d): bool => $d['status'] === 'withheld'));
+        self::assertStringContainsString('refunded in full', (string) $held[0]['last_error']);
+    }
+
+    /**
+     * A test event code is the test fire's alone: a real sale sent under it
+     * would be filed as a test event, counted in no report, and logged sent.
+     */
+    public function testATestEventCodeGoesOnlyWithTheTestFire(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000023', ['test_event_code' => 'TEST4821']);
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        $this->fbClick(115);
+        $this->sale(115, 'ORD-95', '10.00');
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 1)['sent']);
+        self::assertSame([null], array_column($this->metaEvents(), 'test_event_code'), 'the real sale goes as a real event');
+
+        $test = $queue->testFire(1, $meta, time());
+        self::assertTrue($test['valid']);
+        self::assertSame(['TEST4821'], array_column($this->metaEvents(), 'test_event_code'), 'the test fire goes under the code');
+        self::assertTrue($test['sent']['test_event_code']);
+    }
+
+    /**
+     * The test fire's made-up conversion carries a browser no postback's
+     * sale has, so it passes where every real sale would fail: its forecast
+     * puts the account's recent sales through the same checks, and says how
+     * many would fail and why. A destination made with no action source
+     * takes the one its sales can be sent under.
+     */
+    public function testATestFireForecastsHowManyRecentSalesTheSettingsWouldFail(): void
+    {
+        $store = $this->capiStore();
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        foreach ([116, 117, 118] as $click) {
+            $this->fbClick($click);
+            $this->sale($click, 'PB-' . $click, '20.00', 'postback');
+        }
+        self::fixture("UPDATE 202_conversion_logs SET conv_time = conv_time - 40 * 86400 WHERE transaction_id = 'PB-118'");
+
+        $website = $this->meta($store, '100000000024', ['action_source' => 'website']);
+        $test = $queue->testFire(1, $website, time());
+        self::assertTrue($test['valid'], 'the made-up conversion passes');
+        $forecast = $test['forecast'];
+        self::assertSame([30, 2, 2, 0, 2, 0], [$forecast['days'], $forecast['sales'], $forecast['checked'], $forecast['would_send'], $forecast['would_fail'], $forecast['withheld']], json_encode($forecast));
+        self::assertSame('failed', $forecast['reasons'][0]['status']);
+        self::assertSame(2, $forecast['reasons'][0]['n']);
+        self::assertStringContainsString('Meta needs the visitor\'s browser', $forecast['reasons'][0]['reason']);
+        self::assertSame([], $this->capi, 'a forecast sends nothing');
+        self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM 202_destination_deliveries WHERE destination_id = $website AND kind = 'conversion'")->fetch_row()[0], 'and queues nothing');
+        // And the forecast is what a real send does: the two sales, queued and sent, both fail for that reason.
+        self::assertSame(['queued' => 2, 'more' => false], $queue->backfill(1, $website, 1, time()));
+        $run = $queue->sendDue(20, 5, time() + 1);
+        self::assertSame([0, 2], [$run['sent'], $run['failed']], json_encode($run));
+        self::assertSame([], $this->capi);
+        foreach (array_filter(self::deliveries($website), static fn (array $d): bool => $d['kind'] === 'conversion') as $d) {
+            self::assertSame('failed', $d['status']);
+            self::assertStringContainsString('Meta needs the visitor\'s browser', (string) $d['last_error']);
+        }
+
+        // With no action source given, the account's postback sales choose system_generated, which sends them.
+        $chosen = (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta chosen', ['pixel_id' => '100000000025', 'send_user_data' => true],
+            ['access_token' => 'EAAB-test-token-0123456789abcdef'], time())['destination_id'];
+        self::assertSame('system_generated', $store->get(1, $chosen)['settings']['action_source']);
+        $forecast = $queue->testFire(1, $chosen, time())['forecast'];
+        self::assertSame([2, 2, 0], [$forecast['checked'], $forecast['would_send'], $forecast['would_fail']], json_encode($forecast));
+
+        // Sales a pixel in the visitor's browser reported, with user data on, choose website; with it off they cannot.
+        self::fixture("UPDATE 202_conversion_logs SET source = 'pixel', pixel_type = 1, user_agent = 'Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0'");
+        $conn = new Connection(self::$db);
+        self::assertSame(['action_source' => 'website', 'browser' => 2, 'sales' => 2], \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, true, time()));
+        self::assertSame('system_generated', \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, false, time())['action_source']);
+        self::fixture("UPDATE 202_conversion_logs SET source = 'postback' WHERE transaction_id = 'PB-117'");
+        self::assertSame('system_generated', \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, true, time())['action_source'], 'one of two by postback is too many for website');
+        // Only the destination's own campaigns' sales choose: campaign 31's are by pixel, 30 has none.
+        self::fixture("UPDATE 202_conversion_logs SET source = 'pixel' WHERE transaction_id = 'PB-117'");
+        self::assertSame('website', \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, true, time(), [31])['action_source']);
+        self::assertSame(['action_source' => 'system_generated', 'browser' => 0, 'sales' => 0], \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, true, time(), [30]));
+        foreach ([31 => 'website', 30 => 'system_generated'] as $campaign => $source) {
+            $made = (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta ' . $campaign, ['pixel_id' => '10000000003' . $campaign % 10, 'send_user_data' => true, 'campaign_ids' => [$campaign]],
+                ['access_token' => 'EAAB-test-token-0123456789abcdef'], time())['destination_id'];
+            self::assertSame($source, $store->get(1, $made)['settings']['action_source'], "a destination of campaign $campaign");
+        }
+    }
+
+    /**
+     * Meta and TikTok drop a repeat of an event a pixel sent only within 48
+     * hours, so a backfill reaches back one day: an older sale their pixel
+     * reported would be counted twice.
+     */
+    public function testAMetaOrTikTokBackfillReachesBackOneDay(): void
+    {
+        $store = $this->capiStore();
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        $this->fbClick(119);
+        $this->sale(119, 'OLD-1', '10.00');
+        $meta = $this->meta($store, '100000000026');
+        self::fixture("DELETE FROM 202_destination_deliveries WHERE destination_id = $meta");
+        try {
+            $queue->backfill(1, $meta, 2, time());
+            self::fail('two days refused');
+        } catch (\Prosper202\Destinations\DestinationInputException $e) {
+            self::assertStringContainsString('days must be 1 to 1', $e->getMessage());
+        }
+        self::assertSame(['queued' => 1, 'more' => false], $queue->backfill(1, $meta, 1, time()));
+        self::assertSame(1, (new \Prosper202\Destinations\TikTokEventsDestination())->backfillDays());
+        self::assertSame(90, (new \Prosper202\Destinations\LinkedInCapiDestination())->backfillDays(), 'LinkedIn drops a repeat of an Insight Tag event under its id whenever it comes');
     }
 
     /**
