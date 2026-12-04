@@ -20,19 +20,21 @@ func aliasTestCommand(t *testing.T, path ...string) *cobra.Command {
 func TestCategoryAndCampaignIdNameTheAffFlags(t *testing.T) {
 	c := aliasTestCommand(t, "report", "breakdown")
 	t.Cleanup(func() { resetAllFlags(rootCmd) })
-	for _, tc := range []struct{ given, flag string }{
-		{"--category-id=4", "aff-network-id"},
-		{"--category_id=4", "aff-network-id"},
-		{"--campaign-id=4", "aff-campaign-id"},
-		{"--campaign_id=4", "aff-campaign-id"},
+	for _, tc := range []struct{ alias, flag string }{
+		{"category-id", "aff-network-id"},
+		{"campaign-id", "aff-campaign-id"},
 	} {
-		resetAllFlags(rootCmd)
-		if err := c.Flags().Parse([]string{tc.given}); err != nil {
-			t.Fatalf("%s: %v", tc.given, err)
-		}
-		f := c.Flags().Lookup(tc.flag)
-		if f == nil || !f.Changed || f.Value.String() != "4" {
-			t.Errorf("%s: --%s = %v, want 4 and changed", tc.given, tc.flag, f)
+		// The kebab spelling and the snake_case one every flag also takes.
+		for _, name := range []string{tc.alias, strings.ReplaceAll(tc.alias, "-", "_")} {
+			resetAllFlags(rootCmd)
+			given := "--" + name + "=4"
+			if err := c.Flags().Parse([]string{given}); err != nil {
+				t.Fatalf("%s: %v", given, err)
+			}
+			f := c.Flags().Lookup(tc.flag)
+			if f == nil || !f.Changed || f.Value.String() != "4" {
+				t.Errorf("%s: --%s = %v, want 4 and changed", given, tc.flag, f)
+			}
 		}
 	}
 }
@@ -59,7 +61,9 @@ func TestAnAliasIsNotAFlagWhereTheCommandLacksIt(t *testing.T) {
 
 func TestBothNamesOfOneFlagAreRefused(t *testing.T) {
 	var stderr bytes.Buffer
-	code := run([]string{"report", "summary", "--category-id", "1", "--aff_network_id", "1"}, &stderr)
+	// The flag's own name in its snake_case spelling is still the same flag.
+	snake := "--" + strings.ReplaceAll("aff-network-id", "-", "_")
+	code := run([]string{"report", "summary", "--category-id", "1", snake, "1"}, &stderr)
 	if code != ExitValidation {
 		t.Fatalf("exit %d, want %d: %s", code, ExitValidation, stderr.String())
 	}
