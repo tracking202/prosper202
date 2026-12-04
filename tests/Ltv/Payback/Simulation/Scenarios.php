@@ -18,8 +18,15 @@ use Prosper202\Ltv\Payback\Learning\Rng;
  * its customers' first week), annual (a large share on yearly plans),
  * repeat_buyers (no subscriptions: customers who buy again and again),
  * mixed (subscriptions and repeat buyers), small (a book of a couple of
- * hundred customers) and new_source (a source that began N days ago, its
- * customers' first week showing more refunds).
+ * hundred customers), new_source (a source that began N days ago, its
+ * customers' first week showing more refunds, in an account that never
+ * launched a source before) and launches (an account that launched five
+ * sources over the last two years and launches one more N days ago, each
+ * launch drawn from the account's own launch distribution: how much worse
+ * or better than its established sources a new one turns out).
+ *
+ * The young source of new_source and launches is the one with 'young' set;
+ * its since_days is what a young-source run varies.
  */
 final class Scenarios
 {
@@ -86,6 +93,7 @@ final class Scenarios
                 $scale = 0.12;
                 break;
             case 'new_source':
+            case 'launches':
                 $base['churn'] = ['type' => 'sbg', 'a' => $j(1.0, 0.2), 'b' => $j(10.0, 0.2)];
                 break;
             default:
@@ -100,7 +108,7 @@ final class Scenarios
         ];
         foreach ($sources as $k => $s) {
             $sources[$k] += ['churn_mult' => $j(1.0, 0.08), 'rev_mult' => $j(1.0, 0.08), 'refund7_p' => null,
-                'since_days' => null, 'buyer_mult' => 1.0];
+                'since_days' => null, 'buyer_mult' => 1.0, 'young' => false];
             $sources[$k]['rate'] = max(1.0, $s['rate'] * $scale);
         }
         if ($kind === 'worse_source') {
@@ -110,7 +118,27 @@ final class Scenarios
         }
         if ($kind === 'new_source') {
             $sources[] = ['id' => 5, 'name' => 'Newcomer', 'network' => 2, 'rate' => 45.0, 'cac_x' => 0.5,
-                'churn_mult' => 1.0, 'rev_mult' => 1.0, 'refund7_p' => 0.35, 'since_days' => 30, 'buyer_mult' => 1.0];
+                'churn_mult' => 1.0, 'rev_mult' => 1.0, 'refund7_p' => 0.35, 'since_days' => 30, 'buyer_mult' => 1.0,
+                'young' => true];
+        }
+        if ($kind === 'launches') {
+            // The account's launch distribution: a launch's churn and revenue
+            // against the established sources', and its first-week refunds.
+            // Its centre differs by account (some launch worse sources than
+            // they keep, some about as good); each launch is a draw from it.
+            $churnCentre = $j(1.25, 0.15);
+            $revCentre = $j(0.93, 0.06);
+            $launch = static fn (int $id, string $name, int $network, float $rate, ?int $since, bool $young): array => [
+                'id' => $id, 'name' => $name, 'network' => $network, 'rate' => $rate, 'cac_x' => 0.5,
+                'churn_mult' => $j($churnCentre, 0.2), 'rev_mult' => $j($revCentre, 0.08),
+                'refund7_p' => min(0.5, 0.06 * $j(1.6, 0.4)), 'since_days' => $since, 'buyer_mult' => 1.0,
+                'young' => $young,
+            ];
+            foreach ([690, 560, 430, 300, 190] as $k => $since) {
+                $sources[] = $launch(5 + $k, 'Launch ' . ($k + 1), 1 + $k % 2, 25.0,
+                    (int) round($since * $j(1.0, 0.08)), false);
+            }
+            $sources[] = $launch(10, 'Newcomer', 2, 45.0, 30, true);
         }
         $base['sources'] = $sources;
 

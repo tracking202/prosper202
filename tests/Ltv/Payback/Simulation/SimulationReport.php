@@ -75,7 +75,7 @@ final class SimulationReport
     {
         $groups = [];
         foreach ($results as $r) {
-            $key = $newSource ? sprintf('day %3d %s', $r['since_days'], $r['early'] ? 'week-one on ' : 'week-one off')
+            $key = $newSource ? sprintf('%s day %3d %s', $r['kind'], $r['since_days'], $r['early'] ? 'on ' : 'off')
                 : $r['kind'];
             $groups[$key][] = $r;
         }

@@ -7,7 +7,11 @@ declare(strict_types=1);
  * against after (the learned model) on simulated books with known truth.
  *
  *   P202_TEST_DB_HOST=... P202_TEST_DB_NAME=<scratch> php tests/Ltv/Payback/Simulation/run.php \
- *       --set=development|holdout [--spec=holdout-v2.json] [--kinds=steady,falling] [--seeds=1,2] [--new-source] [--out=file.json]
+ *       --set=development|holdout [--spec=holdout-v3.json] [--kinds=steady,falling] [--seeds=1,2] [--young] [--out=file.json]
+ *
+ * --young runs each young-source kind (the spec's young.kinds, or --kinds)
+ * with its young source begun each of young.since_days ago, and scores
+ * that source alone, with and without the first-week signals.
  *
  * It truncates the LTV, click and traffic source tables of the database it
  * is pointed at: use a scratch database only.
@@ -30,11 +34,14 @@ if (!function_exists('_mysqli_query')) {
 }
 require_once __DIR__ . '/../../../../202-config/static-endpoint-helpers.php';
 
-$opts = getopt('', ['set:', 'kinds:', 'seeds:', 'new-source', 'out:', 'no-early', 'spec:']);
+$opts = getopt('', ['set:', 'kinds:', 'seeds:', 'young', 'new-source', 'out:', 'no-early', 'spec:']);
 $set = $opts['set'] ?? 'development';
-$specFile = __DIR__ . '/../../../fixtures/payback-learning/' . ($opts['spec'] ?? 'holdout-v2.json');
+$specFile = __DIR__ . '/../../../fixtures/payback-learning/' . ($opts['spec'] ?? 'holdout-v3.json');
 $spec = json_decode((string) file_get_contents($specFile), true, 16, JSON_THROW_ON_ERROR);
-$kinds = isset($opts['kinds']) ? explode(',', (string) $opts['kinds']) : $spec['kinds'];
+// Older specs name the young-source set new_source.
+$youngSpec = $spec['young'] ?? ['kinds' => ['new_source']] + $spec['new_source'];
+$youngRun = isset($opts['young']) || isset($opts['new-source']);
+$kinds = isset($opts['kinds']) ? explode(',', (string) $opts['kinds']) : ($youngRun ? $youngSpec['kinds'] : $spec['kinds']);
 $seeds = isset($opts['seeds']) ? array_map('intval', explode(',', (string) $opts['seeds']))
     : ($set === 'holdout' ? $spec['seeds'] : $spec['development_seeds']);
 if ($set === 'holdout') {
@@ -54,24 +61,35 @@ $db->query("SET SESSION sql_mode=''");
 
 $results = [];
 $options = isset($opts['no-early']) ? ['early' => false] : [];
-if (isset($opts['new-source'])) {
-    $newSeeds = isset($opts['seeds']) ? $seeds : ($set === 'holdout' ? $spec['new_source']['seeds']
-        : ($spec['development_new_source_seeds'] ?? $spec['development_seeds']));
-    foreach ($newSeeds as $seed) {
-        foreach ($spec['new_source']['since_days'] as $days) {
-            $config = Scenarios::make('new_source', $seed);
-            $config['sources'][4]['since_days'] = $days;
-            $book = BookSimulator::simulate($config);
-            SimulationHarness::load($db, $book);
-            foreach ([true, false] as $early) {
-                $run = SimulationHarness::run($db, $book, ['early' => $early]);
-                foreach ($run['rows'] as $row) {
-                    if ($row['source'] === 5) {
-                        $results[] = $row + ['since_days' => $days, 'early' => $early];
+if ($youngRun) {
+    $newSeeds = isset($opts['seeds']) ? $seeds : ($set === 'holdout' ? $youngSpec['seeds']
+        : ($spec['development_young_seeds'] ?? $spec['development_new_source_seeds'] ?? $spec['development_seeds']));
+    foreach ($kinds as $kind) {
+        foreach ($newSeeds as $seed) {
+            foreach ($youngSpec['since_days'] as $days) {
+                $config = Scenarios::make($kind, $seed);
+                $young = null;
+                foreach ($config['sources'] as $k => $source) {
+                    if ($source['young']) {
+                        $young = $source['id'];
+                        $config['sources'][$k]['since_days'] = $days;
                     }
                 }
+                if ($young === null) {
+                    throw new RuntimeException("$kind has no young source");
+                }
+                $book = BookSimulator::simulate($config);
+                SimulationHarness::load($db, $book);
+                foreach ([true, false] as $early) {
+                    $run = SimulationHarness::run($db, $book, ['early' => $early]);
+                    foreach ($run['rows'] as $row) {
+                        if ($row['source'] === $young) {
+                            $results[] = $row + ['since_days' => $days, 'early' => $early];
+                        }
+                    }
+                }
+                fwrite(STDERR, sprintf("%s seed %d day %d done\n", $kind, $seed, $days));
             }
-            fwrite(STDERR, sprintf("new_source seed %d day %d done\n", $seed, $days));
         }
     }
 } else {
@@ -92,4 +110,4 @@ if (isset($opts['new-source'])) {
 if (isset($opts['out'])) {
     file_put_contents((string) $opts['out'], json_encode($results, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
 }
-echo SimulationReport::table($results, isset($opts['new-source']));
+echo SimulationReport::table($results, $youngRun);
