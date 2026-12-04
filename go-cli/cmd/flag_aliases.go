@@ -45,8 +45,10 @@ func flagSetHas(fs *pflag.FlagSet, name string) bool {
 // flagAliasConflict refuses a command line that gives a flag under both of
 // its names: the parser would keep the last one without a word (CLAUDE.md #4).
 func flagAliasConflict(root *cobra.Command, args []string) error {
-	target, _, err := root.Find(args)
-	if err != nil || target == nil {
+	// Where Find cannot place a word, Execute names it; the flags are read
+	// against the deepest command Find reached.
+	target, _, _ := root.Find(args)
+	if target == nil {
 		return nil
 	}
 	seen := map[string]bool{}
