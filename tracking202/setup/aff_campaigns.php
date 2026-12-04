@@ -134,7 +134,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 
 	$aff_campaign_url = trim((string) $_POST['aff_campaign_url']);
 	if (empty($aff_campaign_url)) {
-		$error['aff_campaign_url'] = '<div class="error">What is your affiliate link? Make sure subids can be added to it.</div>';
+		$error['aff_campaign_url'] = '<div class="error">What is your campaign URL? Make sure subids can be added to it.</div>';
 	}
 
 
@@ -170,7 +170,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 		? (is_string($_POST['aff_campaign_currency']) ? strtoupper(trim($_POST['aff_campaign_currency'])) : '')
 		: $accountCurrency;
 
-	//check to see if they are the owners of this affiliate network
+	//check to see if they are the owners of this category
 	$mysql['aff_network_id'] = $db->real_escape_string((string)$_POST['aff_network_id']);
 	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
 	$aff_network_sql = "SELECT * FROM `202_aff_networks` WHERE `user_id`='" . $mysql['user_id'] . "' AND `aff_network_id`='" . $mysql['aff_network_id'] . "'";
@@ -566,7 +566,7 @@ if (isset($_GET['dl_dni']) && isset($_GET['dl_offer_id']) && !isset($_POST['aff_
 	$getDlDniRow = $getDlDniResult->num_rows > 0 ? $getDlDniResult->fetch_assoc() : null;
 }
 
-template_top('Affiliate Campaigns Setup');
+template_top('Campaign Setup');
 ?>
 
 <div class="p202-page-header">

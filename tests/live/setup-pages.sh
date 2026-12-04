@@ -663,7 +663,7 @@ has "$OUT/alc.html" "redirect/go.php?rpi=" "and the redirector offer's"
 has "$OUT/alc.html" "p202-code" "in the v2 code box"
 ajax "$AJAX/get_adv_landing_code.php" "$OUT/alc-bad.html" --data-urlencode "token=$T" --data-urlencode "landing_page_id=$ALP" --data-urlencode "counter=0" \
   --data-urlencode "offer_type1=campaign" --data-urlencode "aff_campaign_id_1=0" --data-urlencode "rotator_id_1=0"
-has "$OUT/alc-bad.html" "Please select an affiliate campaign or rotator" "no offer is refused in words"
+has "$OUT/alc-bad.html" "Please select a campaign or rotator" "no offer is refused in words"
 
 # ─── Another account's ids ──────────────────────────────────────────────
 # Rows another account owns, written straight to the tables. Every endpoint

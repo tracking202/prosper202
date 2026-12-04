@@ -182,7 +182,7 @@ eq "$(api POST /apps '{"store_link":"990088002","app_name":"iOS","install_cap_pe
 eq "$(Q "SELECT CONCAT_WS(',', ctit_min_seconds, install_cap_per_minute, fast_goal_policy) FROM 202_app_registrations WHERE registration_id = $R")" \
    "10,300,count" "nothing refused was stored"
 
-eq "$(api POST /aff-networks '{"aff_network_name":"abuse-pass"}')" 201 "an affiliate network"
+eq "$(api POST /aff-networks '{"aff_network_name":"abuse-pass"}')" 201 "a category"
 NET=$(field "d['data']['aff_network_id']")
 STORE='https://play.google.com/store/apps/details?id=com.p202.abuse.summit&referrer=p202%3D[[p202_install_token]]'
 eq "$(api POST /campaigns "{\"aff_campaign_name\":\"abuse-pass A\",\"aff_campaign_url\":\"$STORE\",\"aff_campaign_payout\":\"2.50\",\"aff_network_id\":$NET,\"payout_mode\":\"accumulate\",\"app_registration_id\":$R}")" 201 "a campaign linked to the app"

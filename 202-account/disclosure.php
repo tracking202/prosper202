@@ -41,7 +41,7 @@ template_top('Product Analytics Disclosure');
 		<ul>
 			<li><strong>Traffic and results:</strong> clicks, conversions, income, cost, and net over the last
 				30 days; top countries and device mix.</li>
-			<li><strong>Your campaign setup:</strong> affiliate network names, traffic source names, campaign
+			<li><strong>Your campaign setup:</strong> category names, traffic source names, campaign
 				names, and the shape of the campaign destination (template) URLs you entered at setup: the address,
 				path words and query names, with only tracking macros (such as {clickid}) and short numeric ids kept
 				as values. A path part, query name or macro is kept only when it reads as short words holding at

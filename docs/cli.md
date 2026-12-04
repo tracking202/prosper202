@@ -91,7 +91,7 @@ the set is refused before any request, with every accepted value in the message.
 
 ## Global flags
 
-Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (`--aff_campaign_id`) is accepted too.
+Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (`--aff_campaign_id`) is accepted too. `--category-id` is accepted for `--aff-network-id` and `--campaign-id` for `--aff-campaign-id` where a command has the flag and no `--campaign-id` of its own (`app:link` keeps its own); giving both names of one option is refused.
 
 | Flag       | Description                              |
 |------------|------------------------------------------|
@@ -247,7 +247,7 @@ Seven resource types share identical CRUD commands:
 | Resource       | Command          |
 |----------------|------------------|
 | Campaigns      | `p202 campaign`  |
-| Affiliate networks | `p202 aff-network` |
+| Categories     | `p202 aff-network` |
 | PPC networks   | `p202 ppc-network` |
 | PPC accounts   | `p202 ppc-account` |
 | Trackers       | `p202 tracker`   |
@@ -332,7 +332,7 @@ Bulk delete (`--ids`) processes each ID individually and reports a summary. If a
 | `--aff-campaign-payout` | Yes | Default payout |
 | `--aff-campaign-currency` | No | Currency code |
 | `--aff-campaign-foreign-payout` | No | Foreign currency payout |
-| `--aff-network-id` | Yes | Category (affiliate network) id, from `p202 aff-network list` |
+| `--aff-network-id` | Yes | Category id, from `p202 aff-network list` |
 | `--aff-campaign-cloaking` | No | Enable cloaking (0/1) |
 | `--aff-campaign-rotate` | No | Enable rotation (0/1) |
 | `--payout-mode` | No | How conversions set a click's value: `replace` (default) or `accumulate` |
@@ -370,7 +370,7 @@ p202 campaign replace-url --undo ~/.p202/undo/replace-url-20260930T101500Z.json
 | `--set <url>` | Replace the whole URL; `{id}` and `{slug}` (campaign name, lowercased and hyphenated) are filled per campaign. Must be absolute `http(s)://` |
 | `--slot <1-5\|all>` | URL slots to consider, comma-separated (default `all`; 1 is `aff_campaign_url`) |
 | `--ids <list>` | Only these campaign IDs |
-| `--aff-network-id <id>` | Only campaigns in this affiliate network |
+| `--aff-network-id <id>` | Only campaigns in this category |
 | `--dry-run` | List the changes without writing |
 | `-f, --force` | Skip the confirmation prompt |
 | `--undo <file>` | Revert a run from its undo manifest (see below); not combinable with `--match`, `--with`, `--set`, `--slot`, `--ids`, `--aff-network-id` |
@@ -417,7 +417,7 @@ rows are still printed, the manifest is printed on stderr after `Undo manifest` 
 file to use with `--undo`), and the command exits 5 (`partial_failure`): the writes happened,
 but their undo record did not.
 
-Find dead offer URLs **without sending a click**. Opening an affiliate link registers one, so by
+Find dead offer URLs **without sending a click**. Opening an offer link can register one, so by
 default no HTTP request is made:
 
 ```bash
@@ -433,7 +433,7 @@ p202 campaign check-urls --aff-network-id 32 --slot 1 --timeout 10s --json
 | `--url-contains <text>` | Only URLs containing the text (case-insensitive, per slot) |
 | `--slot <1-5\|all>` | URL slots to check, comma-separated (default `all`) |
 | `--ids <list>` | Only these campaign IDs |
-| `--aff-network-id <id>` | Only campaigns in this affiliate network |
+| `--aff-network-id <id>` | Only campaigns in this category |
 | `--timeout <duration>` | Time per host for DNS, connect and TLS together, and per `--http` request (default `5s`) |
 | `--http` | Also send one request per URL (see below); asks first |
 | `-f, --force` | Skip the `--http` confirmation |
@@ -456,7 +456,7 @@ goes to stderr.
 
 `--http` also sends one `HEAD` per unique URL on a host that passed (a `GET` only if `HEAD` gets
 405), follows no redirects, and adds `http_status` and `location`. A request that fails is
-reported as `http_failed`. Affiliate networks may record each request as a click, so the command
+reported as `http_failed`. The offer's network may record each request as a click, so the command
 warns and asks first (`--force` skips the question). Tokens are sent as `p202check`.
 `http_status` is reported but not judged: a 4xx leaves `status` as `ok`.
 
@@ -499,11 +499,11 @@ it, an unreachable server, an answer that is not one) fails the command with tha
 and hint, and prints nothing else; it is never shown as an empty ranking. The campaign is the argument:
 `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking.
 
-### Affiliate network (`p202 aff-network`)
+### Category (`p202 aff-network`)
 
 | Flag | Required | Description |
 |------|----------|-------------|
-| `--aff-network-name` | Yes | Network name |
+| `--aff-network-name` | Yes | Category name |
 | `--dni-network-id` | No | DNI network ID |
 
 ### PPC network (`p202 ppc-network`)
@@ -1242,7 +1242,7 @@ All report commands (`report summary|breakdown|timeseries|daypart|weekpart|cross
 | `--time-to`         | End, inclusive: the same forms (a date runs through its last second) |
 | `--aff-campaign-id` | Filter by campaign       |
 | `--ppc-account-id`  | Filter by PPC account    |
-| `--aff-network-id`  | Filter by aff network    |
+| `--aff-network-id`  | Filter by category       |
 | `--ppc-network-id`  | Filter by PPC network    |
 | `--landing-page-id` | Filter by landing page   |
 | `--country-id`      | Filter by country        |
