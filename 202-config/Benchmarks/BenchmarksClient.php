@@ -13,7 +13,7 @@ use Prosper202\Http\FixedHostRoute;
  * are MessagingClient's (MessagingClient::transportOptions()): https only,
  * plain http only to loopback and never through a proxy, no redirects,
  * certificates checked. The contract is the shared benchmarks wire contract
- * (v1): success is 200 with ok:true, a failure a 4xx or 5xx status with
+ * (v2): success is 200 with ok:true, a failure a 4xx or 5xx status with
  * ok:false and the words; a 200 without ok:true is not read as success.
  */
 final class BenchmarksClient
@@ -51,6 +51,11 @@ final class BenchmarksClient
     public function read(string $body): ServiceAnswer
     {
         return $this->post('read', $body);
+    }
+
+    public function accepted(string $body): ServiceAnswer
+    {
+        return $this->post('accepted', $body);
     }
 
     /**

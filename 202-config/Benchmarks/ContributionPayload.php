@@ -12,11 +12,15 @@ namespace Prosper202\Benchmarks;
  */
 final class ContributionPayload
 {
-    /** @param array<string, mixed> $values */
+    /**
+     * @param array<string, mixed> $group the whole group sent: business type, region and the definition's own fields
+     * @param array<string, mixed> $values
+     */
     public function __construct(
         public readonly string $tool,
         public readonly int $version,
-        public readonly string $month,
+        public readonly string $period,
+        public readonly array $group,
         public readonly array $values,
         public readonly string $json
     ) {

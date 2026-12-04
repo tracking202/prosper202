@@ -389,10 +389,11 @@ function RunReviewPlans(): void
 
 /**
  * The daily send of the shared benchmarks: deletes still queued are asked
- * first, then each account with a tool switched on sends its last completed
- * month, for up to two minutes. A month the service could not be reached for
- * stays queued and goes with the next run; only a database error reading
- * what to send lands in the catch, and the next day's run tries again.
+ * first, then each account with a tool switched on sends the open
+ * half-year's contribution, once, or again when its group or values changed,
+ * for up to two minutes. A send the service could not be reached for stays
+ * queued and goes with the next run; only a database error reading what to
+ * send lands in the catch, and the next day's run tries again.
  */
 function SendSharedBenchmarks(): void
 {
@@ -402,9 +403,9 @@ function SendSharedBenchmarks(): void
         $registry = \Prosper202\Benchmarks\Registry::default();
         (new \Prosper202\Benchmarks\BenchmarkDeletes($conn, $db, $registry))->retryQueued(time(), time() + 30);
         $tally = (new \Prosper202\Benchmarks\ContributionSender($conn, $db, $registry))->run(time(), time() + 120);
-        if ($tally['sent'] + $tally['queued'] + $tally['refused'] > 0) {
+        if ($tally['sent'] + $tally['queued'] + $tally['refused'] + $tally['expired'] > 0) {
             echo 'Shared benchmarks: ' . $tally['sent'] . ' sent, ' . $tally['queued'] . ' waiting for the service, '
-                . $tally['refused'] . ' refused<br>';
+                . $tally['refused'] . ' refused, ' . $tally['expired'] . ' expired with their half-year<br>';
             flushOutput();
         }
     } catch (\Throwable $e) {

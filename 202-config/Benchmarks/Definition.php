@@ -8,8 +8,8 @@ namespace Prosper202\Benchmarks;
  * What one tool contributes to the shared benchmarks, and how. A tool plugs
  * in by shipping one of these and a ContributionSource, and registering both
  * (Registry). Nothing here reads the database: the source gives the exact
- * figures, and PayloadBuilder turns them into the values the contract allows
- * through fields().
+ * figures of the trailing 12 months, and PayloadBuilder turns them into the
+ * values the contract allows through groupFields() and fields().
  */
 interface Definition
 {
@@ -24,13 +24,29 @@ interface Definition
     /** What it sends and what it gets back, in plain words. */
     public function explanation(): string;
 
-    /** @return list<Field> in the order they are sent */
+    /**
+     * The definition's own group fields, sent in contribution.group after the
+     * business type and region the person picked.
+     *
+     * @return list<Field>
+     */
+    public function groupFields(): array;
+
+    /** @return list<Field> the values, in the order they are sent */
     public function fields(): array;
 
-    /** Whether the month's figures are enough to contribute. */
+    /**
+     * Source figures that decide whether there is anything to send and are
+     * never sent themselves, such as the number of ads with spend.
+     *
+     * @return list<string>
+     */
+    public function gates(): array;
+
+    /** Whether the window's figures are enough to contribute (its gates). */
     public function meetsMinimum(array $figures): bool;
 
-    /** Why there is nothing to send when they are not, such as "needs at least 5 ads with spend last month". */
+    /** Why there is nothing to send when they are not, such as "needs at least 5 ads with spend in the last 12 months". */
     public function minimumSentence(): string;
 
     /**

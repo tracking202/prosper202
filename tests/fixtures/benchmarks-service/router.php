@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /*
  * A local stand-in for the shared benchmarks service, built from the wire
- * contract (v1) alone: it shares no code with the install's builder, so a
+ * contract (v2) alone: it shares no code with the install's builder, so a
  * builder that sends something the contract does not allow is refused here
  * as the real receiver would refuse it.
  *
@@ -15,19 +15,31 @@ declare(strict_types=1);
  * Environment:
  *   BENCHMARKS_STANDIN_DB     the SQLite file it keeps rows in (required)
  *   BENCHMARKS_STANDIN_LOG    a file each request is appended to as one JSON line (optional)
- *   BENCHMARKS_STANDIN_MIN    contributors a group needs before it is published (default 20)
+ *   BENCHMARKS_STANDIN_MIN    owners a level needs before a field is published there (default 20)
  *   BENCHMARKS_STANDIN_GRACE  days a new install may read without contributing (default 60)
  *
- * It publishes the plain percentiles of what it holds, without the noise,
- * probation or holdout the real service adds: it is for the install's side
- * of the path, not for the statistics.
+ * It publishes the plain percentiles of what it holds for the open period,
+ * without the noise, probation, budget ledger or period-close builds the real
+ * service has: it is for the install's side of the path, not for the
+ * statistics or the privacy.
  */
 
 const TOOLS = [
     'fatigue.wear' => 1,
     'payback.lifetime' => 1,
 ];
-const SOURCE_TYPES = ['search', 'social', 'native', 'display', 'video', 'push', 'email', 'other'];
+const SOURCE_TYPES = ['search', 'social', 'native', 'display', 'video', 'other'];
+/** Each tool's own group fields and their allowed values. */
+const GROUP_FIELDS = [
+    'fatigue.wear' => ['source_type' => SOURCE_TYPES],
+    'payback.lifetime' => ['source_type' => SOURCE_TYPES, 'price_band' => ['<50', '50-200', '200+']],
+];
+/** Each tool's published numeric fields (the contract's F). */
+const STAT_FIELDS = [
+    'fatigue.wear' => ['wear_by_age.0-13', 'wear_by_age.14-41', 'wear_by_age.42+'],
+    'payback.lifetime' => ['churn.1', 'churn.2-3', 'churn.4-12', 'revenue_kept_12'],
+];
+const PUBLISHED = 'Releases already published stay as they are; they are differentially private, and your rows are not in the next one.';
 const BUSINESS_TYPES = ['ecommerce', 'subscription_software', 'lead_generation', 'mobile_app', 'info_products', 'local_services', 'agency', 'other'];
 const REGIONS = ['north_america', 'europe', 'latin_america', 'asia_pacific', 'middle_east_africa', 'global'];
 
@@ -55,8 +67,8 @@ function db(): PDO
     }
     $pdo = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $pdo->exec('PRAGMA busy_timeout = 5000');
-    $pdo->exec('CREATE TABLE IF NOT EXISTS rows (install TEXT, contributor TEXT, tool TEXT, version INTEGER, month TEXT,
-        body TEXT, business_type TEXT, region TEXT, values_json TEXT, receipt TEXT, PRIMARY KEY (install, contributor, tool, version, month))');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS rows (install TEXT, owner TEXT, contributor TEXT, tool TEXT, version INTEGER, period TEXT,
+        body TEXT, group_json TEXT, values_json TEXT, receipt TEXT, PRIMARY KEY (install, contributor, tool, version, period))');
     $pdo->exec('CREATE TABLE IF NOT EXISTS installs (install TEXT PRIMARY KEY, first_seen INTEGER)');
 
     return $pdo;
@@ -89,12 +101,12 @@ function exactKeys(mixed $obj, array $keys, string $path): array
     }
     foreach ($obj as $key => $unused) {
         if (!in_array((string) $key, $keys, true)) {
-            throw new Refusal(422, 'unknown field', $path . '.' . $key);
+            throw new Refusal(422, 'unknown field', ltrim($path . '.' . $key, '.'));
         }
     }
     foreach ($keys as $key) {
         if (!array_key_exists($key, $obj)) {
-            throw new Refusal(422, 'missing field', $path . '.' . $key);
+            throw new Refusal(422, 'missing field', ltrim($path . '.' . $key, '.'));
         }
     }
 
@@ -122,78 +134,56 @@ function checkValues(string $tool, mixed $values): void
 {
     $p = 'contribution.values';
     if ($tool === 'fatigue.wear') {
-        $v = exactKeys($values, ['source_type', 'spend_band', 'ads_band', 'wear_by_age', 'weekday_ratio', 'flags_graded_band', 'flag_precision'], $p);
-        oneOf($v['source_type'], SOURCE_TYPES, "$p.source_type");
-        oneOf($v['spend_band'], ['<1k', '1k-5k', '5k-25k', '25k-100k', '100k+'], "$p.spend_band");
-        oneOf($v['ads_band'], ['5-9', '10-24', '25-99', '100+'], "$p.ads_band");
-        $wear = exactKeys($v['wear_by_age'], ['0-6', '7-13', '14-27', '28-55', '56+'], "$p.wear_by_age");
+        $v = exactKeys($values, ['wear_by_age'], $p);
+        $wear = exactKeys($v['wear_by_age'], ['0-13', '14-41', '42+'], "$p.wear_by_age");
         $any = false;
-        foreach ($wear as $age => $cell) {
-            if ($cell === null) {
-                continue;
-            }
-            $any = true;
-            $cell = exactKeys($cell, ['median_weekly_change', 'iqr'], "$p.wear_by_age.$age");
-            grid($cell['median_weekly_change'], 0.01, -1, 1, "$p.wear_by_age.$age.median_weekly_change");
-            grid($cell['iqr'], 0.01, 0, 2, "$p.wear_by_age.$age.iqr");
+        foreach ($wear as $age => $change) {
+            grid($change, 0.02, -0.40, 0.20, "$p.wear_by_age.$age", true);
+            $any = $any || $change !== null;
         }
         if (!$any) {
             throw new Refusal(422, 'every age is null', "$p.wear_by_age");
         }
-        if (!is_array($v['weekday_ratio']) || !array_is_list($v['weekday_ratio']) || count($v['weekday_ratio']) !== 7) {
-            throw new Refusal(422, 'must be 7 ratios', "$p.weekday_ratio");
-        }
-        foreach ($v['weekday_ratio'] as $i => $r) {
-            grid($r, 0.01, 0, 5, "$p.weekday_ratio.$i");
-        }
-        if (abs(array_sum($v['weekday_ratio']) - 7) > 0.1 + 1e-9) {
-            throw new Refusal(422, 'must add up to 7 +/- 0.1', "$p.weekday_ratio");
-        }
-        oneOf($v['flags_graded_band'], ['0', '1-9', '10-49', '50+'], "$p.flags_graded_band");
-        $few = in_array($v['flags_graded_band'], ['0', '1-9'], true);
-        if ($few && $v['flag_precision'] !== null) {
-            throw new Refusal(422, 'must be null with fewer than 10 graded', "$p.flag_precision");
-        }
-        grid($v['flag_precision'], 0.05, 0, 1, "$p.flag_precision", $few);
 
         return;
     }
-    $v = exactKeys($values, ['source_type', 'price_band', 'customers_band', 'churn_by_tenure', 'revenue_kept', 'annual_share', 'backtest_bias_band'], $p);
-    oneOf($v['source_type'], SOURCE_TYPES, "$p.source_type");
-    oneOf($v['price_band'], ['<20', '20-50', '50-150', '150-500', '500+'], "$p.price_band");
-    oneOf($v['customers_band'], ['20-49', '50-199', '200-999', '1000+'], "$p.customers_band");
-    $churn = exactKeys($v['churn_by_tenure'], ['1', '2', '3', '4-6', '7-12', '13-24'], "$p.churn_by_tenure");
+    $v = exactKeys($values, ['churn', 'revenue_kept_12'], $p);
+    $churn = exactKeys($v['churn'], ['1', '2-3', '4-12'], "$p.churn");
     $any = false;
     foreach ($churn as $k => $c) {
-        grid($c, 0.005, 0, 1, "$p.churn_by_tenure.$k", true);
+        grid($c, 0.01, 0, 0.60, "$p.churn.$k", true);
         $any = $any || $c !== null;
     }
-    if (!$any) {
-        throw new Refusal(422, 'every tenure is null', "$p.churn_by_tenure");
+    grid($v['revenue_kept_12'], 0.05, 0, 3, "$p.revenue_kept_12", true);
+    if (!$any && $v['revenue_kept_12'] === null) {
+        throw new Refusal(422, 'every churn value and revenue_kept_12 are null', "$p.revenue_kept_12");
     }
-    $kept = exactKeys($v['revenue_kept'], ['3', '6', '12'], "$p.revenue_kept");
-    foreach ($kept as $k => $r) {
-        grid($r, 0.01, 0, 5, "$p.revenue_kept.$k", true);
-        if ($r !== null && ($churn['1'] ?? null) == 1) {
-            throw new Refusal(422, 'impossible with churn 1 at tenure 1', "$p.revenue_kept.$k");
-        }
+    if ($churn['1'] !== null && $churn['1'] >= 0.60 - 1e-9 && $v['revenue_kept_12'] !== null && $v['revenue_kept_12'] > 1 + 1e-9) {
+        throw new Refusal(422, 'impossible with churn 1 at 0.60', "$p.revenue_kept_12");
     }
-    grid($v['annual_share'], 0.05, 0, 1, "$p.annual_share");
-    oneOf($v['backtest_bias_band'], ['none', '<-20%', '-20..-5%', '-5..5%', '5..20%', '>20%'], "$p.backtest_bias_band");
 }
 
-function monthsAgo(string $month, int $now): int
+function period(int $now): string
 {
-    [$y, $m] = array_map('intval', explode('-', $month));
-
-    return ((int) gmdate('Y', $now) - $y) * 12 + ((int) gmdate('n', $now) - $m);
+    return gmdate('Y', $now) . '-H' . ((int) gmdate('n', $now) <= 6 ? '1' : '2');
 }
 
-function group(mixed $group, string $path): array
+function previousPeriod(string $period): string
 {
-    $g = exactKeys($group, ['business_type', 'region'], $path);
+    [$y, $h] = [(int) substr($period, 0, 4), substr($period, 6)];
+
+    return $h === '2' ? "$y-H1" : ($y - 1) . '-H2';
+}
+
+function group(string $tool, mixed $group, string $path): array
+{
+    $fields = GROUP_FIELDS[$tool];
+    $g = exactKeys($group, ['business_type', 'region', ...array_keys($fields)], $path);
     oneOf($g['business_type'], BUSINESS_TYPES, "$path.business_type");
     oneOf($g['region'], REGIONS, "$path.region");
+    foreach ($fields as $name => $allowed) {
+        oneOf($g[$name], $allowed, "$path.$name");
+    }
 
     return $g;
 }
@@ -233,6 +223,11 @@ function percentile(array $sorted, float $q): float
     return round($sorted[$lo] + ($sorted[$hi] - $sorted[$lo]) * ($pos - $lo), 4);
 }
 
+function ownersBand(int $owners): string
+{
+    return $owners >= 1000 ? '1000+' : ($owners >= 300 ? '300-999' : ($owners >= 150 ? '150-299' : '1-149'));
+}
+
 $raw = (string) file_get_contents('php://input');
 $path = (string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $log = (string) getenv('BENCHMARKS_STANDIN_LOG');
@@ -262,51 +257,55 @@ try {
     $pdo->prepare('INSERT OR IGNORE INTO installs (install, first_seen) VALUES (?, ?)')->execute([$install, $now]);
     $endpoint = basename($path);
 
+    $owner = $identity['api_key'];
+
     if ($endpoint === 'accepted') {
-        answer(200, ['ok' => true, 'tools' => array_map(static fn ($t, $v) => ['tool' => $t, 'version' => $v, 'fields' => (object) []], array_keys(TOOLS), TOOLS)]);
+        answer(200, ['ok' => true, 'privacy' => ['epsilon_release' => 1.0, 'releases_per_year' => 2],
+            'tools' => array_map(static fn ($t, $v) => ['tool' => $t, 'version' => $v, 'fields' => STAT_FIELDS[$t]], array_keys(TOOLS), TOOLS)]);
     }
 
     if ($endpoint === 'contribute') {
         $id = contributor($body);
-        $c = exactKeys($body['contribution'] ?? null, ['tool', 'version', 'month', 'replaces', 'group', 'values'], 'contribution');
+        exactKeys($body, ['identity', 'contributor_id', 'contribution'], '');
+        $c = exactKeys($body['contribution'] ?? null, ['tool', 'version', 'period', 'encoding', 'replaces', 'group', 'values'], 'contribution');
         if (!is_string($c['tool']) || !isset(TOOLS[$c['tool']])) {
             throw new Refusal(422, 'unknown tool', 'contribution.tool');
         }
         if ($c['version'] !== TOOLS[$c['tool']]) {
             throw new Refusal(422, 'unknown version', 'contribution.version');
         }
-        if (!is_string($c['month']) || preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/D', $c['month']) !== 1) {
-            throw new Refusal(422, 'must be YYYY-MM', 'contribution.month');
+        if ($c['period'] !== period($now)) {
+            throw new Refusal(422, 'must be the open period, ' . period($now), 'contribution.period');
         }
-        $ago = monthsAgo($c['month'], $now);
-        if ($ago < 1 || $ago > 25) {
-            throw new Refusal(422, $ago < 1 ? 'month not complete' : 'month older than 25 months', 'contribution.month');
+        if ($c['encoding'] !== 'plain-v1') {
+            throw new Refusal(422, 'must be plain-v1', 'contribution.encoding');
         }
         if (!is_bool($c['replaces'])) {
             throw new Refusal(422, 'must be true or false', 'contribution.replaces');
         }
-        $g = group($c['group'], 'contribution.group');
+        $g = group($c['tool'], $c['group'], 'contribution.group');
         checkValues($c['tool'], $c['values']);
         $canonical = json_encode(canonical(['group' => $g, 'values' => $c['values']]), JSON_PRESERVE_ZERO_FRACTION);
-        $stmt = $pdo->prepare('SELECT body, receipt FROM rows WHERE install = ? AND contributor = ? AND tool = ? AND version = ? AND month = ?');
-        $stmt->execute([$install, $id, $c['tool'], $c['version'], $c['month']]);
+        $stmt = $pdo->prepare('SELECT body, receipt FROM rows WHERE install = ? AND contributor = ? AND tool = ? AND version = ? AND period = ?');
+        $stmt->execute([$install, $id, $c['tool'], $c['version'], $c['period']]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if ($row !== false && $row['body'] === $canonical) {
             answer(200, ['ok' => true, 'status' => 'already_stored', 'receipt_id' => $row['receipt']]);
         }
         if ($row !== false && !$c['replaces']) {
-            throw new Refusal(409, 'a different contribution is stored for ' . $c['tool'] . ' v' . $c['version'] . ' ' . $c['month'], 'contribution.month');
+            throw new Refusal(409, 'a different contribution is stored for ' . $c['tool'] . ' v' . $c['version'] . ' ' . $c['period'], 'contribution.period');
         }
         $receipt = 'rcpt_' . bin2hex(random_bytes(8));
         $pdo->prepare('INSERT OR REPLACE INTO rows VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([
-            $install, $id, $c['tool'], $c['version'], $c['month'], $canonical, $g['business_type'], $g['region'], json_encode($c['values']), $receipt,
+            $install, $owner, $id, $c['tool'], $c['version'], $c['period'], $canonical, json_encode($g), json_encode($c['values'], JSON_PRESERVE_ZERO_FRACTION), $receipt,
         ]);
         answer(200, ['ok' => true, 'status' => $row === false ? 'stored' : 'replaced', 'receipt_id' => $receipt]);
     }
 
     if ($endpoint === 'delete') {
         $id = contributor($body);
-        $tool = $body['tool'] ?? null;
+        exactKeys($body, ['identity', 'contributor_id', 'tool'], '');
+        $tool = $body['tool'];
         if ($tool !== null && (!is_string($tool) || !isset(TOOLS[$tool]))) {
             throw new Refusal(422, 'unknown tool', 'tool');
         }
@@ -321,65 +320,69 @@ try {
             $deleted[$each] = $stmt->rowCount();
         }
         $pdo->commit();
-        answer(200, ['ok' => true, 'receipt_id' => 'del_' . bin2hex(random_bytes(8)), 'deleted' => $deleted, 'benchmarks_rebuilt' => 'next nightly build']);
+        answer(200, ['ok' => true, 'receipt_id' => 'del_' . bin2hex(random_bytes(8)), 'deleted' => $deleted, 'published' => PUBLISHED]);
     }
 
     if ($endpoint === 'read') {
         $id = contributor($body);
-        $tool = $body['tool'] ?? null;
+        exactKeys($body, ['identity', 'contributor_id', 'tool', 'version', 'group'], '');
+        $tool = $body['tool'];
         if (!is_string($tool) || !isset(TOOLS[$tool])) {
             throw new Refusal(422, 'unknown tool', 'tool');
         }
-        if (($body['version'] ?? null) !== TOOLS[$tool]) {
+        if ($body['version'] !== TOOLS[$tool]) {
             throw new Refusal(422, 'unknown version', 'version');
         }
-        $g = group($body['group'] ?? null, 'group');
+        $g = group($tool, $body['group'], 'group');
         $first = $pdo->prepare('SELECT first_seen FROM installs WHERE install = ?');
         $first->execute([$install]);
         $grace = (int) (getenv('BENCHMARKS_STANDIN_GRACE') === false ? 60 : getenv('BENCHMARKS_STANDIN_GRACE'));
         $isNew = $now - (int) $first->fetchColumn() < $grace * 86400;
-        $mine = $pdo->prepare('SELECT month FROM rows WHERE install = ? AND contributor = ? AND tool = ?');
-        $mine->execute([$install, $id, $tool]);
-        $recent = false;
-        foreach ($mine->fetchAll(PDO::FETCH_COLUMN) as $month) {
-            $recent = $recent || (monthsAgo((string) $month, $now) >= 1 && monthsAgo((string) $month, $now) <= 2);
-        }
-        if (!$recent && !$isNew) {
+        $mine = $pdo->prepare('SELECT COUNT(*) FROM rows WHERE install = ? AND contributor = ? AND tool = ? AND period IN (?, ?)');
+        $mine->execute([$install, $id, $tool, period($now), previousPeriod(period($now))]);
+        if ((int) $mine->fetchColumn() === 0 && !$isNew) {
             throw new Refusal(403, 'contribute to read');
         }
         $min = (int) (getenv('BENCHMARKS_STANDIN_MIN') ?: 20);
+        $stmt = $pdo->prepare('SELECT owner, group_json, values_json FROM rows WHERE tool = ? AND version = ? AND period = ?');
+        $stmt->execute([$tool, TOOLS[$tool], period($now)]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         $levels = [
-            'business_type+region' => ['business_type = ? AND region = ?', [$g['business_type'], $g['region']], $g],
-            'business_type' => ['business_type = ?', [$g['business_type']], ['business_type' => $g['business_type']]],
-            'all' => ['1 = 1', [], (object) []],
+            'cell' => static fn (array $rg): bool => $rg == $g,
+            'business_type' => static fn (array $rg): bool => $rg['business_type'] === $g['business_type'],
+            'all' => static fn (array $rg): bool => true,
         ];
-        foreach ($levels as $level => [$where, $args, $shown]) {
-            $stmt = $pdo->prepare("SELECT install, contributor, values_json FROM rows WHERE tool = ? AND $where");
-            $stmt->execute([$tool, ...$args]);
-            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            $installs = count(array_unique(array_column($rows, 'install')));
-            if (count(array_unique(array_map(static fn ($r) => $r['install'] . $r['contributor'], $rows))) < $min) {
-                continue;
-            }
-            $series = [];
+        foreach ($levels as $level => $in) {
+            // One vote per owner: the first of its rows at this level.
+            $byOwner = [];
             foreach ($rows as $r) {
-                foreach (numbers(json_decode($r['values_json'], true)) as $leaf => $n) {
-                    $series[$leaf][] = $n;
+                if ($in(json_decode($r['group_json'], true)) && !isset($byOwner[$r['owner']])) {
+                    $byOwner[$r['owner']] = numbers(json_decode($r['values_json'], true));
                 }
             }
             $stats = [];
-            foreach ($series as $leaf => $list) {
+            $any = false;
+            foreach (STAT_FIELDS[$tool] as $field) {
+                $list = array_values(array_filter(array_map(static fn ($n) => $n[$field] ?? null, $byOwner), static fn ($x) => $x !== null));
+                if (count($list) < $min) {
+                    $stats[$field] = null;
+                    continue;
+                }
                 sort($list);
-                $stats[$leaf] = ['p25' => percentile($list, 0.25), 'p50' => percentile($list, 0.5), 'p75' => percentile($list, 0.75),
-                    'spread' => round(percentile($list, 0.75) - percentile($list, 0.25), 4)];
+                $any = true;
+                $stats[$field] = ['p25' => percentile($list, 0.25), 'p50' => percentile($list, 0.5), 'p75' => percentile($list, 0.75)];
             }
+            if (!$any) {
+                continue;
+            }
+            $shown = $level === 'cell' ? $g : ($level === 'business_type' ? ['business_type' => $g['business_type']] : (object) []);
             answer(200, ['ok' => true, 'benchmark' => [
-                'tool' => $tool, 'version' => TOOLS[$tool], 'group_level' => $level, 'group' => $shown,
-                'installs_band' => $installs < 50 ? '20-49' : ($installs < 100 ? '50-99' : ($installs < 250 ? '100-249' : '250+')),
-                'built_at' => gmdate('Y-m-d\TH:00:00\Z', $now), 'noise' => ['mechanism' => 'laplace', 'epsilon' => 1.0], 'stats' => $stats,
+                'tool' => $tool, 'version' => TOOLS[$tool], 'period' => period($now), 'group_level' => $level, 'group' => $shown,
+                'owners_band' => ownersBand(count($byOwner)), 'built_at' => gmdate('Y-m-d\TH:00:00\Z', $now),
+                'privacy' => ['mechanism' => 'laplace', 'epsilon' => 1.0, 'releases_per_year' => 2], 'stats' => $stats,
             ]]);
         }
-        throw new Refusal(404, 'no group level has enough contributors yet');
+        throw new Refusal(404, 'no level has enough owners for any field yet');
     }
 
     throw new Refusal(404, 'no such endpoint: ' . $path);

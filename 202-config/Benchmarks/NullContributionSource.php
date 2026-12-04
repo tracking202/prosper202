@@ -10,7 +10,7 @@ namespace Prosper202\Benchmarks;
  */
 final class NullContributionSource implements ContributionSource
 {
-    public function monthStats(int $userId, string $month): ?array
+    public function windowStats(int $userId, int $asOf): ?array
     {
         return null;
     }

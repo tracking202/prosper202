@@ -9,51 +9,70 @@ namespace Prosper202\Benchmarks;
  * preview, the API's preview and the sender all call contribution() (held
  * by PreviewIsThePayloadTest), so what a person is shown is what goes.
  *
- * Every field goes through its rule: an amount or count becomes a band, a
- * ratio is rounded to its grid, and a figure that fits no band or grid, a
- * figure the definition does not name, or one it names that is missing, is
- * refused with the field's path (ValueRefused). Nothing is defaulted.
+ * Every field goes through its rule: a price becomes a band, a ratio is
+ * rounded to its grid, and a figure that fits no band or grid, a figure the
+ * definition does not name, or one it names that is missing, is refused
+ * with the field's path (ValueRefused). Nothing is defaulted.
  */
 final class PayloadBuilder
 {
     /** The contract's body limit. */
     public const MAX_BODY_BYTES = 65536;
+    /** The only encoding the contract accepts in this phase. */
+    public const ENCODING = 'plain-v1';
 
     private function __construct()
     {
     }
 
     /**
-     * @param array<string, mixed> $figures the source's month figures
-     * @return array<string, mixed> the bucketed values, by field name, in the definition's order
+     * The bucketed group fields and values of $figures. The figures must be
+     * exactly the definition's: each field's source figure, each gate and
+     * days_of_data; a key it does not name is refused as figures.<key>, one
+     * it names that is missing as the field's name.
+     *
+     * @param array<string, mixed> $figures the source's window figures
+     * @return array{group: array<string, mixed>, values: array<string, mixed>} each in the definition's order
      * @throws ValueRefused
      */
-    public static function values(Definition $definition, array $figures): array
+    public static function bucket(Definition $definition, array $figures): array
     {
-        $fields = $definition->fields();
-        $from = [];
-        foreach ($fields as $field) {
-            $from[$field->from] = $field->name;
+        $known = [ContributionSource::DAYS_OF_DATA => true];
+        foreach ([...$definition->groupFields(), ...$definition->fields()] as $field) {
+            $known[$field->from] = true;
+        }
+        foreach ($definition->gates() as $gate) {
+            $known[$gate] = true;
         }
         foreach (array_keys($figures) as $key) {
-            if (!isset($from[(string) $key])) {
-                throw new ValueRefused('figures.' . $key, 'is not a figure ' . $definition->tool() . ' sends');
+            if (!isset($known[(string) $key])) {
+                throw new ValueRefused('figures.' . $key, 'is not a figure ' . $definition->tool() . ' reads');
             }
         }
-        $values = [];
-        foreach ($fields as $field) {
-            if (!array_key_exists($field->from, $figures)) {
-                throw new ValueRefused($field->name, 'its figure ' . $field->from . ' is missing');
+        $out = ['group' => [], 'values' => []];
+        foreach (['group' => $definition->groupFields(), 'values' => $definition->fields()] as $part => $fields) {
+            foreach ($fields as $field) {
+                if (!array_key_exists($field->from, $figures)) {
+                    throw new ValueRefused($field->name, 'its figure ' . $field->from . ' is missing');
+                }
+                $out[$part][$field->name] = $field->rule->bucket($figures[$field->from], $field->name);
             }
-            $values[$field->name] = $field->rule->bucket($figures[$field->from], $field->name);
         }
-        $definition->refuseImpossible($values);
+        $definition->refuseImpossible($out['values']);
 
-        return $values;
+        return $out;
+    }
+
+    /** Whether the window's figures are enough to send: the common days of data, then the definition's gates. */
+    public static function enough(Definition $definition, array $figures): bool
+    {
+        $days = $figures[ContributionSource::DAYS_OF_DATA] ?? null;
+
+        return is_int($days) && $days >= ContributionSource::MINIMUM_DAYS && $definition->meetsMinimum($figures);
     }
 
     /**
-     * The contribution of $figures for $month, as sent.
+     * The contribution of $figures for $period, as sent.
      *
      * @param array<string, mixed> $figures
      * @throws ValueRefused
@@ -61,31 +80,87 @@ final class PayloadBuilder
     public static function contribution(
         Definition $definition,
         array $figures,
-        string $month,
+        string $period,
         Group $group,
         string $contributorId,
         bool $replaces = false
     ): ContributionPayload {
-        if (!Month::isMonth($month)) {
-            throw new ValueRefused('contribution.month', 'must be a month written YYYY-MM');
+        if (!Period::isPeriod($period)) {
+            throw new ValueRefused('contribution.period', 'must be a period written YYYY-H1 or YYYY-H2');
         }
         if (!ContributorId::isId($contributorId)) {
             throw new ValueRefused('contributor_id', 'must be 32 lower-case hex characters');
         }
-        $values = self::values($definition, $figures);
+        $bucketed = self::bucket($definition, $figures);
+        $fullGroup = [...$group->toArray(), ...$bucketed['group']];
         $json = self::encode([
             'contributor_id' => $contributorId,
             'contribution' => [
                 'tool' => $definition->tool(),
                 'version' => $definition->version(),
-                'month' => $month,
+                'period' => $period,
+                'encoding' => self::ENCODING,
                 'replaces' => $replaces,
-                'group' => $group->toArray(),
-                'values' => $values,
+                'group' => $fullGroup,
+                'values' => $bucketed['values'],
             ],
         ]);
 
-        return new ContributionPayload($definition->tool(), $definition->version(), $month, $values, $json);
+        return new ContributionPayload($definition->tool(), $definition->version(), $period, $fullGroup, $bucketed['values'], $json);
+    }
+
+    /**
+     * The numeric fields a release publishes for a definition, as dotted
+     * paths (wear_by_age.0-13): the contract's F, and the keys of a read's
+     * stats.
+     *
+     * @return list<string>
+     */
+    public static function statFields(Definition $definition): array
+    {
+        $paths = [];
+        foreach ($definition->fields() as $field) {
+            array_push($paths, ...self::numericPaths($field->rule, $field->name));
+        }
+
+        return $paths;
+    }
+
+    /** @return list<string> */
+    private static function numericPaths(Rule\Rule $rule, string $path): array
+    {
+        if ($rule instanceof Rule\Nullable) {
+            return self::numericPaths($rule->inner, $path);
+        }
+        if ($rule instanceof Rule\Keyed) {
+            $paths = [];
+            foreach ($rule->keys as $key => $inner) {
+                array_push($paths, ...self::numericPaths($inner, $path . '.' . $key));
+            }
+
+            return $paths;
+        }
+
+        return $rule instanceof Rule\Grid ? [$path] : [];
+    }
+
+    /**
+     * The /read body without identity, for a contributor's cell.
+     *
+     * @param array<string, mixed> $group business_type, region and the definition's group fields
+     */
+    public static function readRequest(Definition $definition, string $contributorId, array $group): string
+    {
+        if (!ContributorId::isId($contributorId)) {
+            throw new ValueRefused('contributor_id', 'must be 32 lower-case hex characters');
+        }
+
+        return self::encode([
+            'contributor_id' => $contributorId,
+            'tool' => $definition->tool(),
+            'version' => $definition->version(),
+            'group' => $group,
+        ], false);
     }
 
     /** The /delete body without identity: one tool, or null for every tool. */

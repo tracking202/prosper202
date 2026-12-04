@@ -18,7 +18,9 @@ use Prosper202\Database\Connection;
  */
 final class BenchmarkDeletes
 {
-    public const REBUILT_SENTENCE = 'Your rows are deleted now. Benchmarks already published are rebuilt without them at the next nightly update.';
+    /** What a confirmed delete means, shown with its receipt. */
+    public const DELETED_SENTENCE = 'Your rows are deleted now and kept out of every future benchmark. Benchmarks already'
+        . ' published stay as they are, because they are built so that no one can tell whether a business took part.';
 
     /** @var \Closure(): BenchmarksClient */
     private \Closure $client;
@@ -53,6 +55,7 @@ final class BenchmarkDeletes
         }
         $payload = PayloadBuilder::deletion($contributorId, $tool === BenchmarkStore::EVERY_TOOL ? null : $tool);
         $sendId = $this->conn->transaction(function () use ($store, $userId, $tool, $payload, $now): int {
+            $store->settingsForUpdate($userId);
             $store->switchOff($userId, $tool, $now);
 
             return $store->queueDelete($userId, $tool, $payload, $now);
@@ -97,10 +100,14 @@ final class BenchmarkDeletes
 
                 return ['state' => 'pending', 'send_id' => $sendId, 'deleted' => [], 'receipt_id' => null, 'error' => $error];
             }
-            $kept = json_encode(['deleted' => $deleted, 'benchmarks_rebuilt' => (string) ($answer->json['benchmarks_rebuilt'] ?? '')], JSON_THROW_ON_ERROR);
+            // The service's own sentence about published releases is kept with
+            // the receipt as it said it; the page shows DELETED_SENTENCE.
+            $published = is_string($answer->json['published'] ?? null) ? mb_substr($answer->json['published'], 0, 500) : null;
+            $kept = json_encode(['deleted' => $deleted, 'published' => $published], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
             $this->conn->transaction(function () use ($store, $userId, $sendId, $receipt, $kept, $tool, $now): void {
+                $store->settingsForUpdate($userId);
                 $store->recordAttempt($userId, $sendId, BenchmarkStore::DELETED, $receipt, $kept, null, $now);
-                $store->clearAfterDelete($userId, $tool);
+                $store->clearAfterDelete($userId, $tool, $now);
             });
 
             return ['state' => 'deleted', 'send_id' => $sendId, 'deleted' => $deleted, 'receipt_id' => $receipt, 'error' => ''];

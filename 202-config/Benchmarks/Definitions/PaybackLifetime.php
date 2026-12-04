@@ -11,29 +11,27 @@ use Prosper202\Benchmarks\Rule\Choice;
 use Prosper202\Benchmarks\Rule\Grid;
 use Prosper202\Benchmarks\Rule\Keyed;
 use Prosper202\Benchmarks\Rule\Nullable;
-use Prosper202\Benchmarks\Rule\NullAs;
 use Prosper202\Benchmarks\ValueRefused;
 
 /**
- * payback.lifetime v1: how paying customers churn by month of tenure, how
- * much revenue a starting customer still brings after 3, 6 and 12 months,
- * and how far the tool's earlier forecasts were off.
+ * payback.lifetime v1: how paying customers churn by month of tenure and how
+ * much revenue a starting customer still brings in month 12, over the
+ * trailing 12 months.
  *
  * Source figures (exact; bucketed here, never sent as they are):
- *   source_type                   string, SourceType::ALL
+ *   source_type                   string, SourceType::ALL: the largest by new customers
  *   monthly_revenue_per_customer  revenue per paying customer per month, account currency
- *   paying_customers              paying customers who started in the last 24 months (minimum 20)
- *   churn_by_tenure               {"1"|"2"|"3"|"4-6"|"7-12"|"13-24": null|monthly churn}
- *   kept_ratio                    {"3"|"6"|"12": null|ratio to month-1 revenue per starting customer}
- *   annual_share                  share of customers on yearly plans
- *   backtest_bias                 relative bias of last year's forecast (-0.12 = 12% under); null when not measured
+ *   churn                         {"1"|"2-3"|"4-12": null | monthly churn rate at that month of tenure}
+ *   revenue_kept_12               null | month-12 revenue per starting customer over month-1's
+ *   paying_customers              gate, never sent: paying customers who started in the window (minimum 20)
+ *   days_of_data                  gate, never sent (ContributionSource::MINIMUM_DAYS)
  */
 final class PaybackLifetime implements Definition
 {
     public const TOOL = 'payback.lifetime';
     public const MINIMUM_CUSTOMERS = 20;
-    public const TENURES = ['1', '2', '3', '4-6', '7-12', '13-24'];
-    public const KEPT = ['3', '6', '12'];
+    public const TENURES = ['1', '2-3', '4-12'];
+    public const CHURN_MAX = 0.60;
 
     public function tool(): string
     {
@@ -52,27 +50,37 @@ final class PaybackLifetime implements Definition
 
     public function explanation(): string
     {
-        return 'Sends, once a month, the share of paying customers who leave in each month of their tenure, how'
-            . ' much of their first month\'s revenue they still bring after 3, 6 and 12 months, the share on'
-            . ' yearly plans and how far earlier forecasts were off, with your price and number of customers only'
-            . ' as broad ranges. You get back the same figures for businesses like yours, which the payback tool'
-            . ' can use as a starting point while your own customers are few or new.';
+        return 'Sends, once each half-year, the share of paying customers who leave in their first month, in'
+            . ' months 2 and 3, and in months 4 to 12, rounded to whole points, and how much a starting'
+            . ' customer still brings in month 12 compared with month 1, rounded to steps of 5 points, over your'
+            . ' last 12 months, with the kind of traffic most new customers came from and your monthly price as'
+            . ' a broad range. Your revenue, your customers and their details are not sent. You get back the same'
+            . ' figures for businesses like yours, which the payback tool can use as a starting point while your'
+            . ' own customers are few or new.';
+    }
+
+    public function groupFields(): array
+    {
+        return [
+            new Field('source_type', 'source_type', new Choice(SourceType::ALL), 'The kind of traffic most new customers came from'),
+            new Field('price_band', 'monthly_revenue_per_customer', new Band(['<50' => 0, '50-200' => 50, '200+' => 200], Band::PRICE),
+                'Monthly revenue per paying customer, as a range (in your own currency, not converted)'),
+        ];
     }
 
     public function fields(): array
     {
-        $churn = new Nullable(new Grid(0.005, 0.0, 1.0));
-        $kept = new Nullable(new Grid(0.01, 0.0, 5.0));
-
         return [
-            new Field('source_type', 'source_type', new Choice(SourceType::ALL), 'The kind of traffic most customers came from'),
-            new Field('price_band', 'monthly_revenue_per_customer', new Band(['<20' => 0, '20-50' => 20, '50-150' => 50, '150-500' => 150, '500+' => 500], Band::MONEY), 'Monthly revenue per paying customer, as a range (your currency, not converted)'),
-            new Field('customers_band', 'paying_customers', new Band(['20-49' => 20, '50-199' => 50, '200-999' => 200, '1000+' => 1000], Band::COUNT), 'Paying customers who started in the last 24 months, as a range'),
-            new Field('churn_by_tenure', 'churn_by_tenure', new Keyed(array_fill_keys(self::TENURES, $churn), true), 'By month of tenure: the share of customers who leave that month (empty where too few reached it)'),
-            new Field('revenue_kept', 'kept_ratio', new Keyed(array_fill_keys(self::KEPT, $kept)), 'Revenue per starting customer after 3, 6 and 12 months, compared with the first month'),
-            new Field('annual_share', 'annual_share', new Grid(0.05, 0.0, 1.0), 'The share of customers on yearly plans'),
-            new Field('backtest_bias_band', 'backtest_bias', new NullAs('none', new Band(['<-20%' => -INF, '-20..-5%' => -0.20, '-5..5%' => -0.05, '5..20%' => 0.05, '>20%' => 0.20], Band::RATIO)), 'How far last year\'s forecast was off, as a range ("none" when not measured yet)'),
+            new Field('churn', 'churn', new Keyed(array_fill_keys(self::TENURES, new Nullable(new Grid(0.01, 0.0, self::CHURN_MAX)))),
+                'By month of tenure: the share of paying customers who leave in a month (0.08 is 8%; empty where too few customers reached it)'),
+            new Field('revenue_kept_12', 'revenue_kept_12', new Nullable(new Grid(0.05, 0.0, 3.0)),
+                'Revenue per starting customer in month 12, compared with month 1 (0.60 is 60%; empty where not measured)'),
         ];
+    }
+
+    public function gates(): array
+    {
+        return ['paying_customers'];
     }
 
     public function meetsMinimum(array $figures): bool
@@ -82,17 +90,16 @@ final class PaybackLifetime implements Definition
 
     public function minimumSentence(): string
     {
-        return 'needs at least ' . self::MINIMUM_CUSTOMERS . ' paying customers who started in the last 24 months';
+        return 'needs at least ' . self::MINIMUM_CUSTOMERS . ' paying customers who started in the last 12 months';
     }
 
     public function refuseImpossible(array $values): void
     {
-        if ($values['churn_by_tenure']['1'] === 1.0) {
-            foreach ($values['revenue_kept'] as $key => $kept) {
-                if ($kept !== null) {
-                    throw new ValueRefused('revenue_kept.' . $key, 'cannot be given when every customer left in their first month');
-                }
-            }
+        if ($values['revenue_kept_12'] === null && array_filter($values['churn'], static fn ($c): bool => $c !== null) === []) {
+            throw new ValueRefused('revenue_kept_12', 'and every churn value are empty, so there is nothing to send');
+        }
+        if ($values['churn']['1'] !== null && $values['churn']['1'] >= self::CHURN_MAX && $values['revenue_kept_12'] !== null && $values['revenue_kept_12'] > 1.0) {
+            throw new ValueRefused('revenue_kept_12', 'cannot be above 1 when ' . self::CHURN_MAX . ' or more of customers leave in their first month');
         }
     }
 }

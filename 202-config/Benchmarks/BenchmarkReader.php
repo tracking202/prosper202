@@ -7,17 +7,21 @@ namespace Prosper202\Benchmarks;
 use Prosper202\Database\Connection;
 
 /**
- * Reads a tool's benchmark for the account's group from /read. The
- * service's answer (a benchmark, 403 contribute to read, 404 not enough
- * data yet) is kept a day per account, tool, version and group in
- * 202_benchmark_reads, so the key names whose answer it is and a change of
- * group asks again; a transport failure or an answer that does not read is
- * never kept (CLAUDE.md #11). An acknowledged contribution or a confirmed
- * delete clears the tool's kept answers, since either can change them.
+ * Reads from the service: a tool's published benchmark for the account's
+ * cell (/read), and the privacy settings releases are built with
+ * (/accepted). Answers are kept a day per account and request in
+ * 202_benchmark_reads; the request key is the SHA-256 of the request body
+ * without its identity, so it names the contributor, tool, version and the
+ * whole group, and a change of group asks again. The service's answers (a
+ * benchmark, 403 contribute to read, 404 not enough data yet) are kept; a
+ * transport failure or an answer that does not read is never kept
+ * (CLAUDE.md #11). An acknowledged contribution or a confirmed delete clears
+ * the tool's kept answers, since either can change them.
  */
 final class BenchmarkReader
 {
     public const KEEP_SECONDS = 86400;
+    public const GROUP_LEVELS = ['cell', 'business_type', 'all'];
 
     /** @var \Closure(): BenchmarksClient */
     private \Closure $client;
@@ -38,68 +42,192 @@ final class BenchmarkReader
         $store = new BenchmarkStore($this->conn, $this->registry);
         $contributorId = $store->settings($userId)['contributor_id'];
         if ($contributorId === null) {
-            return ReadResult::none(ReadResult::NOT_OPTED_IN, 'Benchmarks are read for accounts that share; switch a tool on to read.');
+            return ReadResult::none(ReadResult::NOT_OPTED_IN, 'Benchmarks are read by accounts that share; switch a tool on to read.');
         }
-        $group = $store->group($userId);
-        if ($group === null) {
+        if ($store->group($userId) === null) {
             return ReadResult::none(ReadResult::NO_GROUP, 'Pick your business type and region first.');
         }
-        $kept = $store->keptRead($userId, $tool, $definition->version(), $group);
-        if ($kept !== null && $kept['fetched_at'] > $now - self::KEEP_SECONDS && $kept['fetched_at'] <= $now) {
-            $decoded = json_decode($kept['answer'], true);
-            if (is_array($decoded) && is_int($decoded['status'] ?? null) && is_array($decoded['json'] ?? null)) {
-                $result = $this->interpret($definition, $decoded['status'], $decoded['json']);
-                if ($result->reason !== ReadResult::UNREACHABLE) {
-                    return new ReadResult($result->benchmark, $result->reason, $result->words, true);
+        $group = $this->cell($store, $definition, $userId, $now);
+        if ($group === null) {
+            return ReadResult::none(ReadResult::NO_GROUP,
+                'There is no cell to read yet: the account has nothing to contribute to ' . $definition->title() . ', so its kind of traffic is not known.');
+        }
+        $request = PayloadBuilder::readRequest($definition, $contributorId, $group);
+        $answer = $this->ask($store, $userId, $tool, 'read', $request, $now);
+        if ($answer === null) {
+            return ReadResult::none(ReadResult::UNREACHABLE, 'The account is not active.');
+        }
+        if ($answer['status'] === null) {
+            return ReadResult::none(ReadResult::UNREACHABLE, 'The benchmarks service could not be reached: ' . $answer['error'] . '.');
+        }
+
+        return $this->interpret($definition, $answer['status'], $answer['json'], $answer['kept']);
+    }
+
+    /**
+     * The privacy settings the service builds releases with, from /accepted:
+     * the strength per release (epsilon) and releases per year, or null with
+     * the reason they are not known.
+     *
+     * @return array{privacy: ?array{epsilon_release: float, releases_per_year: int}, words: string}
+     */
+    public function privacy(int $userId, int $now): array
+    {
+        $store = new BenchmarkStore($this->conn, $this->registry);
+        $answer = $this->ask($store, $userId, '', 'accepted', '{}', $now);
+        if ($answer === null || $answer['status'] === null) {
+            return ['privacy' => null, 'words' => 'The benchmarks service could not be reached'
+                . ($answer === null ? ' (the account is not active)' : ': ' . $answer['error']) . '.'];
+        }
+        $privacy = $answer['json']['privacy'] ?? null;
+        $epsilon = is_array($privacy) ? ($privacy['epsilon_release'] ?? null) : null;
+        $releases = is_array($privacy) ? ($privacy['releases_per_year'] ?? null) : null;
+        if ($answer['status'] !== 200 || !(is_int($epsilon) || is_float($epsilon)) || !is_finite((float) $epsilon) || $epsilon <= 0
+            || !is_int($releases) || $releases < 1) {
+            return ['privacy' => null, 'words' => 'The benchmarks service did not say how releases are built (HTTP ' . $answer['status'] . ').'];
+        }
+
+        return ['privacy' => ['epsilon_release' => (float) $epsilon, 'releases_per_year' => $releases], 'words' => ''];
+    }
+
+    /**
+     * The account's cell for a tool: the group of what it sends now
+     * (NextContribution: the payload about to go, or the one the service
+     * holds), else the group of its newest contribution the service held
+     * this period or the last.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function cell(BenchmarkStore $store, Definition $definition, int $userId, int $now): ?array
+    {
+        $next = NextContribution::of($store, $this->registry, $userId, $definition->tool(), $now);
+        $json = $next->json;
+        if ($json === null) {
+            $period = Period::current($now);
+            foreach ([$period, Period::previous($period)] as $each) {
+                $row = $store->acknowledgedInPeriod($userId, $definition->tool(), $definition->version(), $each);
+                if ($row !== null) {
+                    $json = (string) $row['payload'];
+                    break;
                 }
             }
         }
+        if ($json === null) {
+            return null;
+        }
+        $decoded = json_decode($json, true);
+        $group = is_array($decoded) ? ($decoded['contribution']['group'] ?? null) : null;
 
+        return is_array($group) ? $group : null;
+    }
+
+    /**
+     * The kept answer to $request at $endpoint, or the service's.
+     *
+     * @return array{status: ?int, json: array<string, mixed>, error: string, kept: bool}|null null when the account has no identity
+     */
+    private function ask(BenchmarkStore $store, int $userId, string $tool, string $endpoint, string $request, int $now): ?array
+    {
+        $key = hash('sha256', $endpoint . "\n" . $request);
+        $kept = $store->keptRead($userId, $key);
+        if ($kept !== null && $kept['fetched_at'] > $now - self::KEEP_SECONDS && $kept['fetched_at'] <= $now) {
+            $decoded = json_decode($kept['answer'], true);
+            if (is_array($decoded) && is_int($decoded['status'] ?? null) && is_array($decoded['json'] ?? null)) {
+                return ['status' => $decoded['status'], 'json' => $decoded['json'], 'error' => '', 'kept' => true];
+            }
+        }
         $identity = BenchmarkIdentity::forUser($this->db, $userId);
         if ($identity === null) {
-            return ReadResult::none(ReadResult::UNREACHABLE, 'The account is not active.');
+            return null;
         }
-        $body = PayloadBuilder::body($identity, json_encode([
-            'contributor_id' => $contributorId,
-            'tool' => $tool,
-            'version' => $definition->version(),
-            'group' => $group->toArray(),
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
         try {
-            $answer = ($this->client)()->read($body);
-        } catch (\RuntimeException $e) {
-            return ReadResult::none(ReadResult::UNREACHABLE, $e->getMessage());
+            $client = ($this->client)();
+            $body = PayloadBuilder::body($identity, $request);
+            $answer = $endpoint === 'accepted' ? $client->accepted($body) : $client->read($body);
+        } catch (\RuntimeException | \LengthException $e) {
+            return ['status' => null, 'json' => [], 'error' => $e->getMessage(), 'kept' => false];
         }
         if ($answer->status === null || $answer->json === null) {
-            return ReadResult::none(ReadResult::UNREACHABLE, 'The benchmarks service could not be reached: ' . $answer->error . '.');
+            return ['status' => null, 'json' => [], 'error' => $answer->error, 'kept' => false];
         }
-        $result = $this->interpret($definition, $answer->status, $answer->json);
-        if (in_array($result->reason, [null, ReadResult::CONTRIBUTE_TO_READ, ReadResult::NOT_ENOUGH_DATA], true)) {
-            $store->keepRead($userId, $tool, $definition->version(), $group,
-                json_encode(['status' => $answer->status, 'json' => $answer->json], JSON_THROW_ON_ERROR), $now);
+        if (in_array($answer->status, [200, 403, 404], true)) {
+            $store->keepRead($userId, $key, $tool,
+                json_encode(['status' => $answer->status, 'json' => $answer->json], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION), $now);
         }
 
-        return $result;
+        return ['status' => $answer->status, 'json' => $answer->json, 'error' => $answer->error, 'kept' => false];
     }
 
     /** @param array<string, mixed> $json */
-    private function interpret(Definition $definition, int $status, array $json): ReadResult
+    private function interpret(Definition $definition, int $status, array $json, bool $kept): ReadResult
     {
         if ($status === 403) {
-            return ReadResult::none(ReadResult::CONTRIBUTE_TO_READ, 'Benchmarks are read by accounts that contributed in the last two months.');
+            return ReadResult::none(ReadResult::CONTRIBUTE_TO_READ,
+                'Benchmarks are read by accounts that contributed to ' . $definition->title() . ' this half-year or the last.', $kept);
         }
         if ($status === 404) {
-            return ReadResult::none(ReadResult::NOT_ENOUGH_DATA, 'Not enough businesses like yours have shared yet.');
+            return ReadResult::none(ReadResult::NOT_ENOUGH_DATA, 'Not enough businesses like yours have shared yet.', $kept);
         }
         if ($status !== 200) {
             return ReadResult::none(ReadResult::REFUSED, 'The service refused the read: HTTP ' . $status . '.');
         }
         $benchmark = $json['benchmark'] ?? null;
-        if (!is_array($benchmark) || ($benchmark['tool'] ?? null) !== $definition->tool()
-            || ($benchmark['version'] ?? null) !== $definition->version() || !is_array($benchmark['stats'] ?? null)
-            || !in_array($benchmark['group_level'] ?? null, ['business_type+region', 'business_type', 'all'], true)) {
-            return ReadResult::none(ReadResult::UNREACHABLE, 'The service\'s benchmark did not read as ' . $definition->tool() . ' v' . $definition->version() . '.');
+        $problem = is_array($benchmark) ? self::benchmarkProblem($definition, $benchmark) : 'there is no benchmark object';
+        if ($problem !== null) {
+            return ReadResult::none(ReadResult::UNREACHABLE,
+                'The service\'s answer did not read as a ' . $definition->tool() . ' v' . $definition->version() . ' benchmark: ' . $problem . '.');
         }
-        return new ReadResult($benchmark, null, 'Built from ' . (string) ($benchmark['installs_band'] ?? '?') . ' installs.');
+
+        return new ReadResult($benchmark, null, 'Built for ' . Period::words((string) $benchmark['period'])
+            . ' from ' . (string) $benchmark['owners_band'] . ' businesses.', $kept);
+    }
+
+    /** @param array<string, mixed> $b */
+    private static function benchmarkProblem(Definition $definition, array $b): ?string
+    {
+        if (($b['tool'] ?? null) !== $definition->tool() || ($b['version'] ?? null) !== $definition->version()) {
+            return 'another tool or version';
+        }
+        if (!Period::isPeriod($b['period'] ?? null)) {
+            return 'period';
+        }
+        if (!in_array($b['group_level'] ?? null, self::GROUP_LEVELS, true) || !is_array($b['group'] ?? null)) {
+            return 'group_level';
+        }
+        if (!is_string($b['owners_band'] ?? null) || preg_match('/^[0-9]+(?:-[0-9]+|\+)$/D', $b['owners_band']) !== 1) {
+            return 'owners_band';
+        }
+        if (!is_string($b['built_at'] ?? null)) {
+            return 'built_at';
+        }
+        $privacy = $b['privacy'] ?? null;
+        if (!is_array($privacy) || !(is_int($privacy['epsilon'] ?? null) || is_float($privacy['epsilon'] ?? null))
+            || !is_int($privacy['releases_per_year'] ?? null)) {
+            return 'privacy';
+        }
+        $stats = $b['stats'] ?? null;
+        $fields = PayloadBuilder::statFields($definition);
+        $keys = is_array($stats) ? array_map('strval', array_keys($stats)) : [];
+        sort($keys);
+        sort($fields);
+        if (!is_array($stats) || $keys !== $fields) {
+            return 'stats must name ' . implode(', ', $fields);
+        }
+        foreach ($stats as $field => $stat) {
+            if ($stat === null) {
+                continue;
+            }
+            $p = is_array($stat) ? [$stat['p25'] ?? null, $stat['p50'] ?? null, $stat['p75'] ?? null] : [null];
+            foreach ($p as $value) {
+                if (!is_int($value) && !is_float($value)) {
+                    return 'stats.' . $field;
+                }
+            }
+            if (!($p[0] <= $p[1] && $p[1] <= $p[2]) || count($stat) !== 3) {
+                return 'stats.' . $field;
+            }
+        }
+
+        return null;
     }
 }

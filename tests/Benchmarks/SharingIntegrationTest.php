@@ -13,7 +13,9 @@ use Prosper202\Benchmarks\ContributionSender;
 use Prosper202\Benchmarks\ContributorId;
 use Prosper202\Benchmarks\Definitions\FatigueWear;
 use Prosper202\Benchmarks\Definitions\PaybackLifetime;
-use Prosper202\Benchmarks\Month;
+use Prosper202\Benchmarks\Period;
+use Prosper202\Benchmarks\PayloadBuilder;
+use Prosper202\Benchmarks\Group;
 use Prosper202\Benchmarks\NextContribution;
 use Prosper202\Benchmarks\ReadResult;
 use Prosper202\Benchmarks\Registry;
@@ -25,12 +27,14 @@ use Prosper202\Database\Tables\BenchmarkTables;
 
 /**
  * Shared benchmarks on a real server against the local stand-in service
- * (tests/fixtures/benchmarks-service/router.php on loopback): switches off
- * until turned on, the group required first, the preview sent byte for
- * byte, a month sent once, a transport failure queued and its same bytes
- * sent again, a refusal kept, deletes queued while the service is down and
- * confirmed by the retry, reads kept a day, and each account's rows only
- * its own.
+ * (tests/fixtures/benchmarks-service/router.php on loopback, contract v2):
+ * switches off until turned on, the group required first, the preview sent
+ * byte for byte, one contribution per period with a replacement only when
+ * the group or values change, a transport failure queued and its same bytes
+ * sent again, a queued row of a closed period expired, a refusal kept,
+ * deletes queued while the service is down and confirmed by the retry,
+ * reads and privacy settings kept a day, the budget per tool and year, and
+ * each account's rows only its own.
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
@@ -47,7 +51,7 @@ final class SharingIntegrationTest extends TestCase
     private ?StandInService $service = null;
     private FixtureContributionSource $fatigue;
     private FixtureContributionSource $payback;
-    private string $month;
+    private string $period;
 
     public static function setUpBeforeClass(): void
     {
@@ -67,6 +71,9 @@ final class SharingIntegrationTest extends TestCase
             (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
         );
         $db->query("SET SESSION sql_mode=''");
+        foreach (array_reverse(BenchmarkTables::getDefinitions()) as $definition) {
+            $db->query('DROP TABLE IF EXISTS `' . $definition->tableName . '`');
+        }
         (new SchemaInstaller($db))->install();
         self::$db = $db;
     }
@@ -85,12 +92,12 @@ final class SharingIntegrationTest extends TestCase
                 install_hash, user_hash, user_active, user_deleted, p202_customer_api_key, user_timezone)
                 VALUES ($id, 'bm$id', 'x', 'bm$id@example.com', '', 1700000000, 'install-$id', 'uh', 1, 0, 'key-$id', 'UTC')");
         }
-        $this->month = Month::lastCompleted('UTC', time());
+        $this->period = Period::current(time());
         $this->fatigue = new FixtureContributionSource([
-            self::OWNER => [$this->month => Figures::fatigue()],
-            self::OTHER => [$this->month => ['ads_with_spend' => 6, 'spend' => 800.0] + Figures::fatigue()],
+            self::OWNER => Figures::fatigue(),
+            self::OTHER => ['ads_with_spend' => 6, 'wear_by_age' => ['0-13' => -0.05, '14-41' => null, '42+' => null]] + Figures::fatigue(),
         ]);
-        $this->payback = new FixtureContributionSource([self::OWNER => [$this->month => Figures::payback()]]);
+        $this->payback = new FixtureContributionSource([self::OWNER => Figures::payback()]);
     }
 
     protected function tearDown(): void
@@ -139,7 +146,31 @@ final class SharingIntegrationTest extends TestCase
 
     private function next(int $userId, string $tool = FatigueWear::TOOL): NextContribution
     {
-        return NextContribution::of($this->store(), $this->registry(), $userId, $tool, 'UTC', time());
+        return NextContribution::of($this->store(), $this->registry(), $userId, $tool, time());
+    }
+
+    /** @return array<string, mixed>|null */
+    private function latest(int $userId, string $tool = FatigueWear::TOOL): ?array
+    {
+        return $this->store()->latestInPeriod($userId, $tool, 1, $this->period);
+    }
+
+    /** @return array<string, mixed> the decoded contribution of a posted body */
+    private static function contribution(string $body): array
+    {
+        return json_decode($body, true, 512, JSON_THROW_ON_ERROR)['contribution'];
+    }
+
+    /** An acknowledged contribution of the period before this one, as an earlier run would have left it. */
+    private function lastPeriodsRow(int $userId): int
+    {
+        $previous = Period::previous($this->period);
+        $payload = PayloadBuilder::contribution(new FatigueWear(), Figures::fatigue(), $previous, Group::of('ecommerce', 'europe'),
+            (string) $this->store()->settings($userId)['contributor_id']);
+        $sendId = $this->store()->queueContribution($userId, $payload, 0, Period::startsAt($previous) + 86400);
+        $this->store()->recordAttempt($userId, $sendId, 'stored', 'rcpt_old', null, null, Period::startsAt($previous) + 86400);
+
+        return $sendId;
     }
 
     /** @return list<array{path: string, body: string}> */
@@ -153,7 +184,7 @@ final class SharingIntegrationTest extends TestCase
         $this->assertSame([FatigueWear::TOOL => false, PaybackLifetime::TOOL => false], $this->store()->switches(self::OWNER));
         $this->assertNull($this->store()->settings(self::OWNER)['contributor_id']);
         $tally = $this->sender($this->client())->run(time(), time() + 60);
-        $this->assertSame(['sent' => 0, 'queued' => 0, 'refused' => 0, 'nothing' => 0], $tally);
+        $this->assertSame(['sent' => 0, 'queued' => 0, 'refused' => 0, 'nothing' => 0, 'expired' => 0], $tally);
         $this->assertSame([], $this->posted('contribute'));
         $this->assertSame([], $this->fatigue->asked, 'A source is not even asked for an account that has not switched on.');
     }
@@ -197,6 +228,14 @@ final class SharingIntegrationTest extends TestCase
         // The group alone can be saved, with every switch off.
         $this->store()->save(self::OWNER, 'agency', null, [FatigueWear::TOOL => false], time());
         $this->assertNull($this->store()->settings(self::OWNER)['contributor_id']);
+        // A switch already on cannot outlive the group either.
+        $this->optIn(self::OWNER);
+        try {
+            $this->store()->save(self::OWNER, null, 'europe', [], time());
+            $this->fail('The group was cleared under a switch that is on.');
+        } catch (ValueRefused $refused) {
+            $this->assertSame('business_type', $refused->field);
+        }
         $this->expectException(ValueRefused::class);
         $this->store()->save(self::OWNER, 'agency', 'europe', ['made.up' => true], time());
     }
@@ -230,18 +269,20 @@ final class SharingIntegrationTest extends TestCase
         $posted = $this->posted('contribute');
         $this->assertCount(2, $posted);
         foreach ($posted as $request) {
-            $tool = json_decode($request['body'], true)['contribution']['tool'];
+            $tool = self::contribution($request['body'])['tool'];
             $this->assertStringContainsString(substr($previews[$tool], 1, -1), $request['body'], 'The body carries the preview\'s bytes.');
-            $row = $this->store()->contribution(self::OWNER, $tool, 1, $this->month);
+            $row = $this->latest(self::OWNER, $tool);
             $this->assertSame($previews[$tool], $row['payload'], 'The log holds the preview\'s bytes.');
             $this->assertSame('stored', $row['status']);
+            $this->assertSame($this->period, $row['period']);
+            $this->assertSame(0, (int) $row['revision']);
             $this->assertStringStartsWith('rcpt_', (string) $row['receipt_id']);
             $identity = json_decode($request['body'], true)['identity'];
             $this->assertSame(['api_key' => 'key-9801', 'install_hash' => 'install-9801', 'p202_version' => defined('PROSPER202_VERSION') ? (string) constant('PROSPER202_VERSION') : ''], $identity);
         }
     }
 
-    public function testAMonthIsSentOnceAndTheNextSendWaitsForTheNextMonth(): void
+    public function testAPeriodIsSentOnceAndAgainOnlyWhenTheGroupOrValuesChange(): void
     {
         $this->optIn(self::OWNER);
         $client = $this->client();
@@ -250,7 +291,30 @@ final class SharingIntegrationTest extends TestCase
         $this->assertCount(1, $this->posted('contribute'));
         $next = $this->next(self::OWNER);
         $this->assertSame(NextContribution::SENT, $next->state);
-        $this->assertStringContainsString(Month::words(Month::next($this->month)), $next->reason);
+        $this->assertStringContainsString(gmdate('j F Y', Period::startsAt(Period::next($this->period))), $next->reason);
+
+        // A recomputation that buckets to the same values sends nothing.
+        $this->fatigue->figures[self::OWNER]['wear_by_age']['0-13'] = 0.0261;
+        $this->assertSame(0, $this->sender($client)->run(time(), time() + 60)['sent']);
+
+        // Values that change are sent again, replacing the period's.
+        $this->fatigue->figures[self::OWNER]['wear_by_age']['0-13'] = 0.1;
+        $this->assertSame(NextContribution::READY, $this->next(self::OWNER)->state);
+        $this->assertSame(1, $this->sender($client)->run(time(), time() + 60)['sent']);
+        // So is a change of group.
+        $this->store()->save(self::OWNER, 'agency', 'europe', [], time());
+        $this->assertSame(1, $this->sender($client)->run(time(), time() + 60)['sent']);
+        $this->assertSame(0, $this->sender($client)->run(time(), time() + 60)['sent']);
+
+        $posted = array_map(static fn (array $r): array => self::contribution($r['body']), $this->posted('contribute'));
+        $this->assertSame([false, true, true], array_column($posted, 'replaces'));
+        $this->assertSame([0.02, 0.1, 0.1], array_map(static fn (array $c) => $c['values']['wear_by_age']['0-13'], $posted));
+        $this->assertSame(['ecommerce', 'ecommerce', 'agency'], array_map(static fn (array $c) => $c['group']['business_type'], $posted));
+        $this->assertSame('replaced', $this->latest(self::OWNER)['status']);
+        $this->assertSame(2, (int) $this->latest(self::OWNER)['revision']);
+        $this->assertCount(3, $this->store()->sends(self::OWNER), 'Each send is in the log.');
+        $this->assertSame(1, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'fatigue.wear'")->fetchColumn(),
+            'The service keeps one row for the period.');
     }
 
     public function testAFailedTransportStaysQueuedAndTheSameBytesGoNext(): void
@@ -258,50 +322,85 @@ final class SharingIntegrationTest extends TestCase
         $this->optIn(self::OWNER);
         $tally = $this->sender($this->client($this->deadUrl()))->run(time(), time() + 60);
         $this->assertSame(1, $tally['queued']);
-        $row = $this->store()->contribution(self::OWNER, FatigueWear::TOOL, 1, $this->month);
+        $row = $this->latest(self::OWNER);
         $this->assertSame(BenchmarkStore::QUEUED, $row['status']);
         $this->assertStringContainsString('could not be reached', (string) $row['error']);
         $this->assertSame(NextContribution::QUEUED, $this->next(self::OWNER)->state);
+        $this->assertSame(1, $this->sender($this->client($this->deadUrl()))->run(time(), time() + 60)['queued'],
+            'A second failed run retries the same row and queues nothing new.');
+        $this->assertCount(1, $this->store()->sends(self::OWNER));
 
-        // The figures change before the retry: the queued bytes go, not new ones.
-        $this->fatigue->figures[self::OWNER][$this->month]['spend'] = 99.0;
+        // The figures change before the retry: the queued bytes go first, then
+        // the change, as a replacement.
+        $this->fatigue->figures[self::OWNER]['wear_by_age']['0-13'] = 0.1;
         $tally = $this->sender($this->client())->run(time(), time() + 60);
-        $this->assertSame(1, $tally['sent'], json_encode($tally));
+        $this->assertSame(2, $tally['sent'], json_encode($tally));
+        $posted = $this->posted('contribute');
+        $this->assertCount(2, $posted);
+        $this->assertStringContainsString(substr((string) $row['payload'], 1, -1), $posted[0]['body']);
+        $this->assertTrue(self::contribution($posted[1]['body'])['replaces']);
+        $first = $this->store()->sends(self::OWNER)[1];
+        $this->assertSame($row['send_id'], $first['send_id']);
+        $this->assertSame('stored', $first['status']);
+        $this->assertSame(3, (int) $first['attempts']);
+    }
+
+    public function testAQueuedRowWhosePeriodClosedExpiresUnsent(): void
+    {
+        $this->optIn(self::OWNER);
+        $previous = Period::previous($this->period);
+        $old = NextContribution::of($this->store(), $this->registry(), self::OWNER, FatigueWear::TOOL, Period::startsAt($previous) + 86400);
+        $this->assertSame($previous, $old->period);
+        $sendId = $this->store()->queueContribution(self::OWNER, $old->payload, 0, Period::startsAt($previous) + 86400);
+
+        $tally = $this->sender($this->client())->run(time(), time() + 60);
+        $this->assertSame(1, $tally['expired']);
+        $this->assertSame(1, $tally['sent'], 'The open period is sent.');
         $posted = $this->posted('contribute');
         $this->assertCount(1, $posted);
-        $this->assertStringContainsString(substr((string) $row['payload'], 1, -1), $posted[0]['body']);
-        $after = $this->store()->contribution(self::OWNER, FatigueWear::TOOL, 1, $this->month);
-        $this->assertSame('stored', $after['status']);
-        $this->assertSame(2, (int) $after['attempts']);
-        $this->assertSame($row['send_id'], $after['send_id']);
+        $this->assertSame($this->period, self::contribution($posted[0]['body'])['period']);
+        $expired = array_values(array_filter($this->store()->sends(self::OWNER), static fn (array $r): bool => (int) $r['send_id'] === $sendId));
+        $this->assertSame(BenchmarkStore::EXPIRED, $expired[0]['status']);
+        $this->assertSame([FatigueWear::TOOL => [Period::year($this->period) => [$this->period]]], $this->store()->budget(self::OWNER),
+            'An expired row spent nothing.');
     }
 
     public function testARefusalIsKeptAndNotSentAgain(): void
     {
         $this->optIn(self::OWNER);
         $client = $this->client();
-        // The service already holds another body for this account's month.
+        // The service already holds another body for this account's period.
         $contributor = (string) $this->store()->settings(self::OWNER)['contributor_id'];
-        $this->service?->sqlite()->exec("CREATE TABLE IF NOT EXISTS rows (install TEXT, contributor TEXT, tool TEXT, version INTEGER, month TEXT,
-            body TEXT, business_type TEXT, region TEXT, values_json TEXT, receipt TEXT, PRIMARY KEY (install, contributor, tool, version, month))");
-        $this->service?->sqlite()->exec("INSERT INTO rows VALUES ('install-9801', '$contributor', 'fatigue.wear', 1, '{$this->month}', '{}', 'ecommerce', 'europe', '{}', 'r0')");
+        $this->service?->sqlite()->exec("CREATE TABLE IF NOT EXISTS rows (install TEXT, owner TEXT, contributor TEXT, tool TEXT, version INTEGER, period TEXT,
+            body TEXT, group_json TEXT, values_json TEXT, receipt TEXT, PRIMARY KEY (install, contributor, tool, version, period))");
+        $this->service?->sqlite()->exec("INSERT INTO rows VALUES ('install-9801', 'key-9801', '$contributor', 'fatigue.wear', 1, '{$this->period}', '{}', '{}', '{}', 'r0')");
         $this->assertSame(1, $this->sender($client)->run(time(), time() + 60)['refused']);
-        $row = $this->store()->contribution(self::OWNER, FatigueWear::TOOL, 1, $this->month);
+        $row = $this->latest(self::OWNER);
         $this->assertSame(BenchmarkStore::REFUSED, $row['status']);
         $this->assertStringContainsString('HTTP 409', (string) $row['error']);
         $this->assertSame(0, $this->sender($client)->run(time(), time() + 60)['refused']);
         $this->assertCount(1, $this->posted('contribute'));
         $this->assertSame(NextContribution::REFUSED, $this->next(self::OWNER)->state);
+        $this->assertSame([], $this->store()->budget(self::OWNER), 'A refusal spent nothing.');
     }
 
     public function testNothingToSendSaysWhy(): void
     {
         $this->optIn(self::OWNER);
-        $this->fatigue->figures[self::OWNER][$this->month]['ads_with_spend'] = 4;
+        $this->fatigue->figures[self::OWNER]['ads_with_spend'] = 4;
         $next = $this->next(self::OWNER);
         $this->assertSame(NextContribution::NOTHING, $next->state);
-        $this->assertStringContainsString('needs at least 5 ads with spend last month', $next->reason);
+        $this->assertStringContainsString('needs at least 5 ads with spend in the last 12 months', $next->reason);
+        $this->fatigue->figures[self::OWNER] = Figures::fatigue();
+        $this->fatigue->figures[self::OWNER]['days_of_data'] = 89;
+        $this->assertSame(NextContribution::NOTHING, $this->next(self::OWNER)->state);
         $this->assertSame(NextContribution::NEEDS_GROUP, $this->next(self::OTHER, PaybackLifetime::TOOL)->state);
+        $this->fatigue->figures[self::OWNER] = ['wear_by_age' => ['0-13' => 0.9, '14-41' => null, '42+' => null]] + Figures::fatigue();
+        $next = $this->next(self::OWNER);
+        $this->assertSame(NextContribution::CANNOT_BUILD, $next->state);
+        $this->assertStringContainsString('wear_by_age.0-13', $next->reason);
+        $this->assertSame(1, $this->sender($this->client())->run(time(), time() + 60)['nothing']);
+        $this->assertSame([], $this->posted('contribute'));
     }
 
     public function testADeleteWhileTheServiceIsDownIsPendingUntilTheRetryConfirmsIt(): void
@@ -317,34 +416,49 @@ final class SharingIntegrationTest extends TestCase
         $this->assertTrue($this->store()->switches(self::OWNER)[PaybackLifetime::TOOL]);
         $queued = $this->store()->queuedDeletes(self::OWNER);
         $this->assertCount(1, $queued);
-        $this->assertNotNull($this->store()->contribution(self::OWNER, FatigueWear::TOOL, 1, $this->month), 'Nothing is cleared before the service confirms.');
+        $this->assertNotNull($this->latest(self::OWNER), 'Nothing is cleared before the service confirms.');
         $this->assertSame([], $this->posted('delete'));
+        // Switching the tool back on while the delete waits sends nothing.
+        $this->optIn(self::OWNER, [FatigueWear::TOOL => true]);
+        $this->fatigue->figures[self::OWNER]['wear_by_age']['0-13'] = 0.1;
+        $this->assertSame(0, $this->sender($live)->run(time(), time() + 60)['sent']);
 
         $tally = (new BenchmarkDeletes($this->conn(), self::$db, $this->registry(), $live))->retryQueued(time(), time() + 60);
         $this->assertSame(['deleted' => 1, 'pending' => 0, 'refused' => 0], $tally);
         $this->assertSame([], $this->store()->queuedDeletes(self::OWNER));
-        $this->assertNull($this->store()->contribution(self::OWNER, FatigueWear::TOOL, 1, $this->month), 'The tool\'s log is cleared.');
-        $this->assertNotNull($this->store()->contribution(self::OWNER, PaybackLifetime::TOOL, 1, $this->month), 'Another tool\'s is not.');
+        $this->assertNull($this->latest(self::OWNER), 'The tool\'s log is cleared.');
+        $this->assertNotNull($this->latest(self::OWNER, PaybackLifetime::TOOL), 'Another tool\'s is not.');
         $receipt = $this->store()->sends(self::OWNER)[0];
         $this->assertSame('delete', $receipt['kind']);
         $this->assertSame(BenchmarkStore::DELETED, $receipt['status']);
-        $this->assertSame(['fatigue.wear' => 1, 'payback.lifetime' => 0], json_decode((string) $receipt['answer'], true)['deleted']);
+        $answer = json_decode((string) $receipt['answer'], true);
+        $this->assertSame(['fatigue.wear' => 1, 'payback.lifetime' => 0], $answer['deleted']);
+        $this->assertStringContainsString('stay as they are', $answer['published']);
         $this->assertSame(0, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'fatigue.wear'")->fetchColumn());
         $this->assertSame(1, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'payback.lifetime'")->fetchColumn());
     }
 
-    public function testDeleteAllClearsEveryToolButKeepsTheReceipt(): void
+    public function testDeleteAllClearsEveryToolButKeepsTheReceiptAndTheClosedPeriodsRecord(): void
     {
         $this->optIn(self::OWNER, [FatigueWear::TOOL => true, PaybackLifetime::TOOL => true]);
         $this->optIn(self::OTHER);
+        $oldId = $this->lastPeriodsRow(self::OWNER);
         $live = $this->client();
         $this->sender($live)->run(time(), time() + 60);
+        $previous = Period::previous($this->period);
+        $this->assertSame([$previous, $this->period], array_merge(...array_values($this->store()->budget(self::OWNER)[FatigueWear::TOOL])));
+
         $result = (new BenchmarkDeletes($this->conn(), self::$db, $this->registry(), $live))->request(self::OWNER, BenchmarkStore::EVERY_TOOL, time());
         $this->assertSame('deleted', $result['state']);
         $this->assertSame(['fatigue.wear' => 1, 'payback.lifetime' => 1], $result['deleted']);
         $sends = $this->store()->sends(self::OWNER);
-        $this->assertCount(1, $sends);
+        $this->assertSame(['delete', 'contribute'], array_column($sends, 'kind'), 'The receipt and the closed period\'s record stay.');
         $this->assertSame('*', $sends[0]['tool']);
+        $this->assertSame($oldId, (int) $sends[1]['send_id']);
+        $this->assertSame(BenchmarkStore::WITHDRAWN, $sends[1]['status']);
+        $this->assertSame('', $sends[1]['payload'], 'Its payload is cleared.');
+        $this->assertSame([FatigueWear::TOOL => [Period::year($previous) => [$previous]]], $this->store()->budget(self::OWNER),
+            'The closed period may have been in a release; the open one is not any more.');
         $this->assertSame([FatigueWear::TOOL => false, PaybackLifetime::TOOL => false], $this->store()->switches(self::OWNER));
         $this->assertCount(1, $this->store()->sends(self::OTHER), 'Another account\'s log is untouched.');
         $this->assertSame(1, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE install = 'install-9802'")->fetchColumn());
@@ -366,18 +480,19 @@ final class SharingIntegrationTest extends TestCase
         $this->sender($this->client())->run(time(), time() + 60);
         $owners = array_unique(array_map(static fn (array $r): int => (int) $r['user_id'], $this->store()->sends(self::OTHER)));
         $this->assertSame([self::OTHER], array_values($owners));
-        $mine = $this->store()->contribution(self::OWNER, FatigueWear::TOOL, 1, $this->month);
+        $mine = $this->latest(self::OWNER);
         try {
             $this->store()->recordAttempt(self::OTHER, (int) $mine['send_id'], BenchmarkStore::REFUSED, null, null, 'x', time());
             $this->fail('An account wrote another account\'s row.');
         } catch (\RuntimeException) {
         }
-        $this->assertSame('stored', $this->store()->contribution(self::OWNER, FatigueWear::TOOL, 1, $this->month)['status']);
-        $this->store()->clearAfterDelete(self::OTHER, BenchmarkStore::EVERY_TOOL);
-        $this->assertNotNull($this->store()->contribution(self::OWNER, FatigueWear::TOOL, 1, $this->month));
+        $this->assertSame('stored', $this->latest(self::OWNER)['status']);
+        $this->store()->clearAfterDelete(self::OTHER, BenchmarkStore::EVERY_TOOL, time());
+        $this->assertNotNull($this->latest(self::OWNER));
+        $this->assertNull($this->latest(self::OTHER));
         $everyone = array_unique(array_map(static fn (array $r): int => (int) $r['user_id'], $this->store()->sends(null)));
-        sort($everyone);
         $this->assertSame([self::OWNER], array_values(array_intersect($everyone, [self::OWNER, self::OTHER])));
+        $this->assertSame([], $this->store()->budget(self::OTHER));
         $this->assertNotEquals($this->store()->settings(self::OWNER)['contributor_id'], $this->store()->settings(self::OTHER)['contributor_id']);
     }
 
@@ -391,6 +506,8 @@ final class SharingIntegrationTest extends TestCase
         $again = $reader->read(self::OWNER, FatigueWear::TOOL, time());
         $this->assertTrue($again->fromKept);
         $this->assertCount(1, $this->posted('read'));
+        $this->assertSame(['business_type' => 'ecommerce', 'region' => 'europe', 'source_type' => 'social'],
+            json_decode($this->posted('read')[0]['body'], true)['group'], 'The read names the whole cell.');
         // A day later it is asked again.
         $this->assertFalse($reader->read(self::OWNER, FatigueWear::TOOL, time() + 86401)->fromKept);
         $this->assertCount(2, $this->posted('read'));
@@ -399,11 +516,28 @@ final class SharingIntegrationTest extends TestCase
         $read = $reader->read(self::OWNER, FatigueWear::TOOL, time());
         $this->assertNull($read->reason, $read->words);
         $this->assertFalse($read->fromKept);
-        $this->assertSame('business_type+region', $read->benchmark['group_level']);
-        $this->assertSame(0.65, $read->benchmark['stats']['flag_precision']['p50']);
+        $this->assertSame('cell', $read->benchmark['group_level']);
+        $this->assertSame($this->period, $read->benchmark['period']);
+        $this->assertSame(['wear_by_age.0-13', 'wear_by_age.14-41', 'wear_by_age.42+'], array_keys($read->benchmark['stats']));
+        $this->assertSame(0.02, $read->benchmark['stats']['wear_by_age.0-13']['p50']);
+        $this->assertNull($read->benchmark['stats']['wear_by_age.42+']);
         // A change of group is another key.
         $this->store()->save(self::OWNER, 'agency', 'europe', [], time());
         $this->assertFalse($reader->read(self::OWNER, FatigueWear::TOOL, time())->fromKept);
+    }
+
+    public function testThePrivacySettingsAreReadFromTheServiceAndKeptADay(): void
+    {
+        $this->optIn(self::OWNER);
+        $reader = new BenchmarkReader($this->conn(), self::$db, $this->registry(), $this->client());
+        $this->assertSame(['privacy' => ['epsilon_release' => 1.0, 'releases_per_year' => 2], 'words' => ''], $reader->privacy(self::OWNER, time()));
+        $reader->privacy(self::OWNER, time());
+        $this->assertCount(1, $this->posted('accepted'));
+        $dead = new BenchmarkReader($this->conn(), self::$db, $this->registry(), $this->client($this->deadUrl()));
+        $this->assertNotNull($dead->privacy(self::OWNER, time())['privacy'], 'A kept answer is used while the service is down.');
+        $answer = $dead->privacy(self::OWNER, time() + 86401);
+        $this->assertNull($answer['privacy']);
+        $this->assertStringContainsString('could not be reached', $answer['words']);
     }
 
     public function testAnUnreachableReadIsNeverKept(): void
@@ -411,6 +545,7 @@ final class SharingIntegrationTest extends TestCase
         $this->optIn(self::OWNER);
         $reader = new BenchmarkReader($this->conn(), self::$db, $this->registry(), $this->client($this->deadUrl()));
         $this->assertSame(ReadResult::UNREACHABLE, $reader->read(self::OWNER, FatigueWear::TOOL, time())->reason);
+        $this->assertNull($reader->privacy(self::OWNER, time())['privacy']);
         $kept = self::$db->query('SELECT COUNT(*) AS n FROM 202_benchmark_reads WHERE user_id = ' . self::OWNER)->fetch_assoc();
         $this->assertSame(0, (int) $kept['n']);
     }

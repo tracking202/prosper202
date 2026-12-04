@@ -65,13 +65,18 @@ final class BenchmarkTables
     }
 
     /**
-     * Everything sent, newest last: a month's contribution (kind contribute,
-     * one row per account, tool, version and month, retried in place) or a
-     * request to delete (kind delete, tool '*' for every tool). payload is
-     * the body without its identity block, byte for byte; status is queued
-     * (not sent yet, or the service could not be reached), stored,
-     * already_stored or replaced (acknowledged), deleted (a delete's receipt)
-     * or refused (the service answered no; error says why).
+     * Everything sent, newest last: a period's contribution (kind
+     * contribute; revision 0 first, then one row per replacement within the
+     * period, each retried in place) or a request to delete (kind delete,
+     * tool '*' for every tool; period and version NULL). payload is the body
+     * without its identity block, byte for byte; status is queued (not sent
+     * yet, or the service could not be reached), stored, already_stored or
+     * replaced (acknowledged), deleted (a delete's receipt), refused (the
+     * service answered no; error says why), expired (still queued when its
+     * period closed, so never sent) or withdrawn (an acknowledged
+     * contribution of a closed period, deleted on request: its payload is
+     * gone and the row stays as the record that the period's release may
+     * have used it).
      */
     public static function benchmarkSends(): SchemaDefinition
     {
@@ -83,7 +88,8 @@ final class BenchmarkTables
                 `kind` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `tool` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
                 `tool_version` smallint(5) unsigned DEFAULT NULL,
-                `month` char(7) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `period` char(7) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `revision` smallint(5) unsigned NOT NULL DEFAULT '0',
                 `payload` mediumtext NOT NULL,
                 `status` varchar(16) NOT NULL,
                 `receipt_id` varchar(64) DEFAULT NULL,
@@ -94,7 +100,7 @@ final class BenchmarkTables
                 `sent_at` int(10) unsigned DEFAULT NULL,
                 `answered_at` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`send_id`),
-                UNIQUE KEY `contribution` (`user_id`, `kind`, `tool`, `tool_version`, `month`),
+                UNIQUE KEY `contribution` (`user_id`, `kind`, `tool`, `tool_version`, `period`, `revision`),
                 KEY `status` (`status`, `kind`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='Shared benchmarks: every contribution and delete sent, as sent'"
@@ -102,10 +108,13 @@ final class BenchmarkTables
     }
 
     /**
-     * The service's answer to a read of a tool's benchmark for a group,
-     * kept a day: a benchmark, or why there is none (a transport failure is
-     * never kept). Cleared for a tool when the account's contribution to it
-     * is acknowledged, since that can change the answer.
+     * The service's answers to /read and /accepted, kept a day per account
+     * and request: request_key is the SHA-256 of the request body without
+     * its identity (contributor, tool, version and the whole group), so a
+     * change of group asks again. A benchmark, or why there is none; a
+     * transport failure is never kept. Cleared for a tool when the account's
+     * contribution to it is acknowledged or deleted, since either can change
+     * the answer.
      */
     public static function benchmarkReads(): SchemaDefinition
     {
@@ -113,13 +122,12 @@ final class BenchmarkTables
             TableRegistry::BENCHMARK_READS,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::BENCHMARK_READS . "` (
                 `user_id` mediumint(8) unsigned NOT NULL,
+                `request_key` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `tool` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-                `tool_version` smallint(5) unsigned NOT NULL,
-                `business_type` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-                `region` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
                 `answer` mediumtext NOT NULL,
                 `fetched_at` int(10) unsigned NOT NULL,
-                PRIMARY KEY (`user_id`, `tool`, `tool_version`, `business_type`, `region`)
+                PRIMARY KEY (`user_id`, `request_key`),
+                KEY `tool` (`user_id`, `tool`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='Shared benchmarks: the service''s answers to reads, kept a day'"
         );

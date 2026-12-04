@@ -17,7 +17,11 @@ final class BenchmarkStore
     public const QUEUED = 'queued';
     public const REFUSED = 'refused';
     public const DELETED = 'deleted';
-    /** The service's answers that mean it has the month. */
+    /** Still queued when its period closed: never sent, and never will be. */
+    public const EXPIRED = 'expired';
+    /** An acknowledged contribution of a closed period, deleted on request; its payload is gone. */
+    public const WITHDRAWN = 'withdrawn';
+    /** The service's answers that mean it holds the contribution. */
     public const ACKNOWLEDGED = ['stored', 'already_stored', 'replaced'];
 
     public const KIND_CONTRIBUTE = 'contribute';
@@ -171,8 +175,14 @@ final class BenchmarkStore
         $stmt->close();
     }
 
-    /** @return array{contributor_id: ?string} */
-    private function settingsForUpdate(int $userId): array
+    /**
+     * Lock the account's settings row for the rest of the caller's
+     * transaction: every write to the account's sent log happens under it,
+     * so two runs cannot queue the same revision (CLAUDE.md #36).
+     *
+     * @return array{contributor_id: ?string}
+     */
+    public function settingsForUpdate(int $userId): array
     {
         $stmt = $this->conn->prepareWrite('SELECT contributor_id FROM 202_benchmark_settings WHERE user_id = ? FOR UPDATE');
         $this->conn->bind($stmt, 'i', [$userId]);
@@ -209,42 +219,73 @@ final class BenchmarkStore
         return $out;
     }
 
-    /** @return array<string, mixed>|null the account's row for that month's contribution */
-    public function contribution(int $userId, string $tool, int $version, string $month): ?array
+    /**
+     * The account's newest contribution row of a tool, version and period
+     * (the highest revision), or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function latestInPeriod(int $userId, string $tool, int $version, string $period): ?array
     {
         $stmt = $this->conn->prepareRead(
             'SELECT * FROM 202_benchmark_sends
-              WHERE user_id = ? AND kind = ? AND tool = ? AND tool_version = ? AND month = ?'
+              WHERE user_id = ? AND kind = ? AND tool = ? AND tool_version = ? AND period = ?
+              ORDER BY revision DESC LIMIT 1'
         );
-        $this->conn->bind($stmt, 'issis', [$userId, self::KIND_CONTRIBUTE, $tool, $version, $month]);
+        $this->conn->bind($stmt, 'issis', [$userId, self::KIND_CONTRIBUTE, $tool, $version, $period]);
 
         return $this->conn->fetchOne($stmt);
     }
 
-    /** The account's newest contribution row for a tool, any month. */
-    public function latestContribution(int $userId, string $tool): ?array
+    /**
+     * The account's newest acknowledged contribution row of a tool, version
+     * and period: what the service holds, or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function acknowledgedInPeriod(int $userId, string $tool, int $version, string $period): ?array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT * FROM 202_benchmark_sends WHERE user_id = ? AND kind = ? AND tool = ?
-              ORDER BY month DESC, send_id DESC LIMIT 1'
+            'SELECT * FROM 202_benchmark_sends
+              WHERE user_id = ? AND kind = ? AND tool = ? AND tool_version = ? AND period = ?
+                AND status IN (?, ?, ?)
+              ORDER BY revision DESC LIMIT 1'
         );
-        $this->conn->bind($stmt, 'iss', [$userId, self::KIND_CONTRIBUTE, $tool]);
+        $this->conn->bind($stmt, 'ississss', [$userId, self::KIND_CONTRIBUTE, $tool, $version, $period, ...self::ACKNOWLEDGED]);
 
         return $this->conn->fetchOne($stmt);
     }
 
-    /** Record a contribution as queued, before it is posted: the log shows it whatever happens next. */
-    public function queueContribution(int $userId, ContributionPayload $payload, int $now): int
+    /**
+     * Record a contribution as queued, before it is posted: the log shows it
+     * whatever happens next. Call it under settingsForUpdate().
+     */
+    public function queueContribution(int $userId, ContributionPayload $payload, int $revision, int $now): int
     {
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_benchmark_sends (user_id, kind, tool, tool_version, month, payload, status, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO 202_benchmark_sends (user_id, kind, tool, tool_version, period, revision, payload, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        $this->conn->bind($stmt, 'ississsi', [
-            $userId, self::KIND_CONTRIBUTE, $payload->tool, $payload->version, $payload->month, $payload->json, self::QUEUED, $now,
+        $this->conn->bind($stmt, 'issisissi', [
+            $userId, self::KIND_CONTRIBUTE, $payload->tool, $payload->version, $payload->period, $revision, $payload->json, self::QUEUED, $now,
         ]);
 
         return $this->conn->executeInsert($stmt);
+    }
+
+    /** A queued contribution whose period closed before it could be sent: it never will be. */
+    public function expire(int $userId, int $sendId, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'UPDATE 202_benchmark_sends SET status = ?, error = ?, answered_at = ?
+              WHERE send_id = ? AND user_id = ? AND kind = ? AND status = ?'
+        );
+        $this->conn->bind($stmt, 'ssiiiss', [
+            self::EXPIRED, 'its period closed before the service could be reached', $now, $sendId, $userId, self::KIND_CONTRIBUTE, self::QUEUED,
+        ]);
+        if ($this->conn->executeUpdate($stmt) !== 1) {
+            throw new \RuntimeException('The queued contribution ' . $sendId . ' of account ' . $userId . ' was not marked expired.');
+        }
     }
 
     /** Record a request to delete, queued until the service confirms it. */
@@ -338,26 +379,73 @@ final class BenchmarkStore
     }
 
     /**
-     * After the service confirmed a delete: the account's contributions of
-     * that tool (or every tool) leave the log, and so do the reads kept for
-     * it. Delete receipts stay.
+     * After the service confirmed a delete of $tool ('*' for every tool) at
+     * $now: the account's contributions of it leave the log, except that an
+     * acknowledged contribution of a period already closed stays as a
+     * withdrawn row with its payload gone, the record that the period's
+     * release may have used it (budget()). The reads kept for it go too.
+     * Delete receipts stay.
      */
-    public function clearAfterDelete(int $userId, string $tool): void
+    public function clearAfterDelete(int $userId, string $tool, int $now): void
     {
+        $toolWhere = $tool === self::EVERY_TOOL ? '' : ' AND tool = ?';
+        $rows = $this->conn->prepareRead(
+            'SELECT send_id, period, status FROM 202_benchmark_sends WHERE user_id = ? AND kind = ?' . $toolWhere
+        );
+        $this->conn->bind($rows, $tool === self::EVERY_TOOL ? 'is' : 'iss',
+            $tool === self::EVERY_TOOL ? [$userId, self::KIND_CONTRIBUTE] : [$userId, self::KIND_CONTRIBUTE, $tool]);
+        foreach ($this->conn->fetchAll($rows) as $row) {
+            $sendId = (int) $row['send_id'];
+            $spent = in_array((string) $row['status'], [...self::ACKNOWLEDGED, self::WITHDRAWN], true)
+                && Period::isClosed((string) $row['period'], $now);
+            if ($spent) {
+                $stmt = $this->conn->prepareWrite(
+                    "UPDATE 202_benchmark_sends SET status = ?, payload = '', answer = NULL WHERE send_id = ? AND user_id = ?"
+                );
+                $this->conn->bind($stmt, 'sii', [self::WITHDRAWN, $sendId, $userId]);
+            } else {
+                $stmt = $this->conn->prepareWrite('DELETE FROM 202_benchmark_sends WHERE send_id = ? AND user_id = ?');
+                $this->conn->bind($stmt, 'ii', [$sendId, $userId]);
+            }
+            if ($this->conn->executeUpdate($stmt) !== 1) {
+                throw new \RuntimeException('The sent log row ' . $sendId . ' of account ' . $userId . ' was not cleared.');
+            }
+        }
         if ($tool === self::EVERY_TOOL) {
-            $stmt = $this->conn->prepareWrite('DELETE FROM 202_benchmark_sends WHERE user_id = ? AND kind = ?');
-            $this->conn->bind($stmt, 'is', [$userId, self::KIND_CONTRIBUTE]);
-            $this->conn->executeUpdate($stmt);
             $stmt = $this->conn->prepareWrite('DELETE FROM 202_benchmark_reads WHERE user_id = ?');
             $this->conn->bind($stmt, 'i', [$userId]);
             $this->conn->executeUpdate($stmt);
 
             return;
         }
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_benchmark_sends WHERE user_id = ? AND kind = ? AND tool = ?');
-        $this->conn->bind($stmt, 'iss', [$userId, self::KIND_CONTRIBUTE, $tool]);
-        $this->conn->executeUpdate($stmt);
         $this->clearReads($userId, $tool);
+    }
+
+    /**
+     * The periods the account's contributions may have been counted in, per
+     * tool and year: one per period acknowledged (or withdrawn after its
+     * period closed), whatever its revisions, since only the latest of a
+     * period counts. Each is one release's privacy budget.
+     *
+     * @return array<string, array<int, list<string>>> tool => year => periods
+     */
+    public function budget(int $userId): array
+    {
+        $stmt = $this->conn->prepareRead(
+            'SELECT DISTINCT tool, period FROM 202_benchmark_sends
+              WHERE user_id = ? AND kind = ? AND status IN (?, ?, ?, ?)
+              ORDER BY tool, period'
+        );
+        $this->conn->bind($stmt, 'isssss', [$userId, self::KIND_CONTRIBUTE, ...self::ACKNOWLEDGED, self::WITHDRAWN]);
+        $out = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $period = (string) $row['period'];
+            if (Period::isPeriod($period)) {
+                $out[(string) $row['tool']][Period::year($period)][] = $period;
+            }
+        }
+
+        return $out;
     }
 
     public function clearReads(int $userId, string $tool): void
@@ -368,26 +456,24 @@ final class BenchmarkStore
     }
 
     /** @return array{answer: string, fetched_at: int}|null */
-    public function keptRead(int $userId, string $tool, int $version, Group $group): ?array
+    public function keptRead(int $userId, string $requestKey): ?array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT answer, fetched_at FROM 202_benchmark_reads
-              WHERE user_id = ? AND tool = ? AND tool_version = ? AND business_type = ? AND region = ?'
+            'SELECT answer, fetched_at FROM 202_benchmark_reads WHERE user_id = ? AND request_key = ?'
         );
-        $this->conn->bind($stmt, 'isiss', [$userId, $tool, $version, $group->businessType, $group->region]);
+        $this->conn->bind($stmt, 'is', [$userId, $requestKey]);
         $row = $this->conn->fetchOne($stmt);
 
         return $row === null ? null : ['answer' => (string) $row['answer'], 'fetched_at' => (int) $row['fetched_at']];
     }
 
-    public function keepRead(int $userId, string $tool, int $version, Group $group, string $answer, int $now): void
+    public function keepRead(int $userId, string $requestKey, string $tool, string $answer, int $now): void
     {
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_benchmark_reads (user_id, tool, tool_version, business_type, region, answer, fetched_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE answer = VALUES(answer), fetched_at = VALUES(fetched_at)'
+            'INSERT INTO 202_benchmark_reads (user_id, request_key, tool, answer, fetched_at) VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE tool = VALUES(tool), answer = VALUES(answer), fetched_at = VALUES(fetched_at)'
         );
-        $this->conn->bind($stmt, 'isisssi', [$userId, $tool, $version, $group->businessType, $group->region, $answer, $now]);
+        $this->conn->bind($stmt, 'isssi', [$userId, $requestKey, $tool, $answer, $now]);
         $this->conn->execute($stmt);
         $stmt->close();
     }

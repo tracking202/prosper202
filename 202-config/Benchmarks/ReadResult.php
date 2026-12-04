@@ -5,17 +5,18 @@ declare(strict_types=1);
 namespace Prosper202\Benchmarks;
 
 /**
- * A tool's published benchmark for the account's group, or the reason there
+ * A tool's published benchmark for the account's cell, or the reason there
  * is none. $benchmark is the service's object as it sent it (tool, version,
- * group_level, group, installs_band, built_at, noise, stats).
+ * period, group_level, group, owners_band, built_at, privacy, stats), read
+ * against the contract by BenchmarkReader.
  */
 final class ReadResult
 {
     /** The account has never switched a tool on, so it has no contributor id. */
     public const NOT_OPTED_IN = 'not_opted_in';
-    /** No business type and region picked. */
+    /** No business type and region picked, or no cell to read yet. */
     public const NO_GROUP = 'no_group';
-    /** The service reads only to contributors (and new installs): 403. */
+    /** The service answers reads only to contributors of this period or the last (and new installs): 403. */
     public const CONTRIBUTE_TO_READ = 'contribute_to_read';
     /** No group level has enough contributors yet: 404. */
     public const NOT_ENOUGH_DATA = 'not_enough_data';
@@ -33,8 +34,8 @@ final class ReadResult
     ) {
     }
 
-    public static function none(string $reason, string $words): self
+    public static function none(string $reason, string $words, bool $fromKept = false): self
     {
-        return new self(null, $reason, $words);
+        return new self(null, $reason, $words, $fromKept);
     }
 }
