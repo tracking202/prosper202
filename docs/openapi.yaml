@@ -2689,9 +2689,14 @@ paths:
         from copying, a second `?`, parameters after `#`, an unencoded link
         inside a parameter, spaces, a fixed click id (`gclid=Cj0...` pasted
         from one click), another platform's macros or a macro in the wrong
-        case, utm parameters in the wrong case or missing, and utm values
-        Google Analytics would put in the wrong channel or spell two ways
-        across the links. `fixed` is the link with every fix made, or null
+        case, utm parameters in the wrong case or missing, a parameter
+        Prosper202 reads sent with brackets (`c1[]=`, which PHP reads as a
+        list, so the click records no `c1`), and utm values Google Analytics
+        would put in the wrong channel or spell two ways across the links. A
+        missing `utm_source` or an unpaid channel on a Google Ads link, and a
+        missing `utm_source` on a Microsoft Ads link, is a warning: the
+        platform's auto-tagging, an account setting the check cannot see,
+        sets the source when it is on. `fixed` is the link with every fix made, or null
         when there is nothing to fix or the link would still break (a
         foreign macro with no equivalent, a `t202id` that names none of the
         caller's trackers).

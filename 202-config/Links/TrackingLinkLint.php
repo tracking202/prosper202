@@ -148,6 +148,16 @@ final class TrackingLinkLint
         'irclickid' => 'impact.com',
     ];
 
+    /**
+     * The parameters Prosper202's click path reads by name besides the utm_
+     * ones and CLICK_IDS: a name sent with brackets reaches it as a list and
+     * is not read.
+     */
+    private const TRACKER_PARAMS = ['t202id', 't202kw', 't202ref', 't202b', 'c1', 'c2', 'c3', 'c4'];
+
+    /** The click ids whose auto-tagging gives Google Analytics a visit's source, or adds the missing utm tags. */
+    private const AUTO_TAG_IDS = ['gclid' => 'google', 'gbraid' => 'google', 'wbraid' => 'google', 'msclkid' => 'microsoft'];
+
     private const SHORTENERS = [
         'bit.ly', 'tinyurl.com', 't.co', 'ow.ly', 'buff.ly', 'rebrand.ly', 'cutt.ly', 'is.gd', 'lnkd.in', 'goo.gl',
         'tiny.cc', 'shorturl.at', 'rb.gy', 'bl.ink', 't.ly', 'dub.sh', 'short.io',
@@ -590,7 +600,52 @@ final class TrackingLinkLint
             $pairs[] = ['k' => $inner['key'], 'v' => self::encodeComponent($inner['value'])];
         }
 
-        /** @var array<string, array{k: string, v: string, noeq?: bool}> $seen */
+        // A name with brackets ("c1[]", "c1%5B%5D") is a list to PHP, which
+        // Prosper202 runs on: parse_str() turns c1[]=a&c1[]=b into
+        // c1 = [a, b], and the click path reads only a value, so it takes none.
+        /** @var array<string, int> $bracketed base name => how many times it is sent with brackets */
+        $bracketed = [];
+        /** @var array<string, string> $autoTagKeys the auto-tagging click ids the link names, as the platform's */
+        $autoTagKeys = [];
+        foreach ($pairs as $i => $p) {
+            $name = strtolower(rawurldecode($p['k']));
+            if (
+                preg_match('/\A([^\[\]]+)\[[^\]]*\]/', rawurldecode($p['k']), $b) === 1
+                && self::readByTracker(strtolower($b[1]))
+                && (strtolower($b[1]) !== 't202id' || $b[1] === 't202id')   // read only as spelled
+            ) {
+                $name = strtolower($b[1]);
+                $pairs[$i]['bracket'] = $p['k'];
+                $pairs[$i]['k'] = $name;
+                $bracketed[$name] = ($bracketed[$name] ?? 0) + 1;
+            }
+            if (isset(self::AUTO_TAG_IDS[$name])) {
+                $autoTagKeys[$name] = self::AUTO_TAG_IDS[$name];
+            }
+        }
+        foreach ($bracketed as $name => $times) {
+            $sent = '';
+            foreach ($pairs as $p) {
+                if (($p['bracket'] ?? null) !== null && $p['k'] === $name) {
+                    $sent = (string) $p['bracket'];
+                    break;
+                }
+            }
+            $add('break', 'bracket', sprintf(
+                '%s, so PHP, which Prosper202 runs on, reads %s as a list instead of one value, and Prosper202 records '
+                . 'no %s for these clicks%s.',
+                $times === 1
+                    ? sprintf('“%s” has brackets', self::quote(self::decode($sent)))
+                    : sprintf('“%s” is sent %d times with brackets', self::quote(self::decode($sent)), $times),
+                $name,
+                $name,
+                str_starts_with($name, 'utm_')
+                    ? sprintf('. Google Analytics reads only the exact name %s, so it ignores this one too', $name)
+                    : ''
+            ), $times === 1 ? 'Renamed to ' . $name . '.' : 'Renamed to ' . $name . ', keeping the first value.', $name);
+        }
+
+        /** @var array<string, array{k: string, v: string, noeq?: bool, bracket?: string}> $seen */
         $seen = [];
         $keep = [];
         /** @var array<string, array{n: int, values: list<string>, differs: bool, more: bool}> $dups */
@@ -650,7 +705,14 @@ final class TrackingLinkLint
                 ), sprintf('Removed %s. %s adds a fresh one per click.', $lower, $owner), $lower);
                 continue;
             }
+            if (isset($seen[$lower]) && str_ends_with(rawurldecode($lower), '[]')) {
+                $keep[] = $p;   // a list by design ("filter[]=a&filter[]=b"): each value counts
+                continue;
+            }
             if (isset($seen[$lower])) {
+                if (($p['bracket'] ?? null) !== null && ($seen[$lower]['bracket'] ?? null) !== null) {
+                    continue;   // the bracket issue above names it and keeps the first
+                }
                 $dups[$lower] ??= [
                     'n' => 1, 'values' => [self::decode($seen[$lower]['v'])], 'differs' => false, 'more' => false,
                 ];
@@ -686,7 +748,8 @@ final class TrackingLinkLint
                 );
             } else {
                 $add('break', 'dup', sprintf(
-                    '“%s” appears %s (“%s”%s). Tools disagree on which one counts, so reports won’t match.',
+                    '“%s” appears %s (“%s”%s). PHP, which Prosper202 runs on, keeps the last one, and other tools '
+                    . 'can read the first, so reports won’t match.',
                     self::quote($lower),
                     $times,
                     implode(count($shown) === 2 ? '” and “' : '”, “', $shown),
@@ -835,12 +898,28 @@ final class TrackingLinkLint
                 break;
             }
         }
+        // Auto-tagging: Google Ads adds a gclid to each click and Google
+        // Analytics takes a linked account's clicks' source and medium from it
+        // rather than from utm_; Microsoft Ads' auto-tagging of UTM tags adds
+        // the ones a link lacks. Either is an account setting this can't see.
+        $autoTag = in_array($chosen, ['google', 'microsoft'], true)
+            ? (string) $chosen
+            : ($autoTagKeys !== [] ? (string) reset($autoTagKeys) : null);
         if ($hasUtm) {
             if ($src === null) {
                 $add(
-                    'break',
+                    $autoTag !== null ? 'warn' : 'break',
                     'nosource',
-                    'Has utm_ parameters but no utm_source. Google Analytics shows the visit as “(not set)”.',
+                    match ($autoTag) {
+                        'google' => 'Has utm_ parameters but no utm_source. With Google Ads auto-tagging on and the '
+                            . 'Ads account linked to Google Analytics, the gclid gives the visit its source (google / '
+                            . 'cpc); with auto-tagging off, Google Analytics shows the source as “(not set)”.',
+                        'microsoft' => 'Has utm_ parameters but no utm_source. Microsoft Ads’ auto-tagging of UTM '
+                            . 'tags adds utm_source=bing when it is on; with it off, Google Analytics shows the source '
+                            . 'as “(not set)”.',
+                        default => 'Has utm_ parameters but no utm_source. Google Analytics shows the visit as '
+                            . '“(not set)”.',
+                    },
                     $P !== null ? 'Added utm_source=' . $P['source'] . '.' : null
                 );
             }
@@ -910,7 +989,19 @@ final class TrackingLinkLint
             : null;
         $paid = $channel !== null && preg_match('/^Paid|Display/', $channel) === 1;
         $paidFix = $channel !== null && $P !== null && $from !== 'source' && !$paid;
-        if ($paidFix) {
+        if ($paidFix && $autoTag === 'google') {
+            $add(
+                'warn',
+                'channel',
+                sprintf(
+                    'With Google Ads auto-tagging on, Google Analytics takes these clicks’ source and medium from the '
+                    . 'gclid and files them as paid; with it off, it files them as %s, not paid, so the spend has '
+                    . 'nothing to match against.',
+                    $channel
+                ),
+                'Set utm_medium=' . $P['medium'] . '.'
+            );
+        } elseif ($paidFix) {
             $add(
                 'break',
                 'channel',
@@ -1140,7 +1231,7 @@ final class TrackingLinkLint
             return 'Email';
         }
         if ($m === 'affiliate') {
-            return 'Affiliates';
+            return 'Affiliates';    // GA4's own name for this default channel group
         }
         if (in_array($m, ['referral', 'app', 'link'], true)) {
             return 'Referral';
@@ -1324,6 +1415,13 @@ final class TrackingLinkLint
     public static function quote(string $value): string
     {
         return mb_strlen($value) > self::QUOTE_CHARS ? mb_substr($value, 0, self::QUOTE_CHARS - 1) . '…' : $value;
+    }
+
+    /** Whether Prosper202's click path reads a parameter of this (lowercase) name. */
+    private static function readByTracker(string $name): bool
+    {
+        return in_array($name, self::TRACKER_PARAMS, true) || str_starts_with($name, 'utm_')
+            || isset(self::CLICK_IDS[$name]);
     }
 
     /** @param list<string> $list */

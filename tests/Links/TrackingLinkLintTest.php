@@ -40,7 +40,7 @@ final class TrackingLinkLintTest extends TestCase
         ];
         yield 'parameters after #' => [
             'https://lp.example/a#top?utm_source=google',
-            'google', 'break', ['hashfirst', 'channel', 'nomedium', 'nocampaign'],
+            'google', 'break', ['hashfirst', 'nomedium', 'nocampaign', 'channel'],
             'https://lp.example/a?utm_source=google&utm_medium=cpc#top',
         ];
         yield 'an unencoded inner link' => [
@@ -81,8 +81,37 @@ final class TrackingLinkLintTest extends TestCase
             'https://lp.example/a?utm_source=facebook&utm_medium=paid_social&utm_campaign=x',
         ];
         yield 'no utm_source' => [
-            'https://lp.example/a?utm_medium=cpc&utm_campaign=x', 'google', 'break', ['nosource'],
+            'https://lp.example/a?utm_medium=paid_social&utm_campaign=x', 'meta', 'break', ['nosource'],
+            'https://lp.example/a?utm_source=facebook&utm_medium=paid_social&utm_campaign=x',
+        ];
+        // Google Ads' gclid gives Google Analytics the source; Microsoft Ads'
+        // UTM auto-tagging adds a missing one. Only with those settings on.
+        yield 'no utm_source on a Google link' => [
+            'https://lp.example/a?utm_medium=cpc&utm_campaign=x', 'google', 'warn', ['nosource'],
             'https://lp.example/a?utm_source=google&utm_medium=cpc&utm_campaign=x',
+        ];
+        yield 'no utm_source on a Microsoft link' => [
+            'https://lp.example/a?utm_medium=cpc&utm_campaign=x', 'microsoft', 'warn', ['nosource'],
+            'https://lp.example/a?utm_source=bing&utm_medium=cpc&utm_campaign=x',
+        ];
+        yield 'no utm_source beside msclkid' => [
+            'https://lp.example/a?utm_medium=cpc&utm_campaign=x&msclkid={msclkid}', null, 'warn', ['nosource'],
+            'https://lp.example/a?utm_source=bing&utm_medium=cpc&utm_campaign=x&msclkid={msclkid}',
+        ];
+        yield 'a Google link whose utm_medium is unpaid' => [
+            'https://lp.example/a?utm_source=google&utm_medium=email&utm_campaign={campaignid}', null, 'warn',
+            ['channel'], 'https://lp.example/a?utm_source=google&utm_medium=cpc&utm_campaign={campaignid}',
+        ];
+        yield 'c1[] sent twice' => [
+            'https://t.example/tracking202/redirect/dl.php?t202id=12&c1[]=a&c1[]=b&t202kw=', null, 'break',
+            ['bracket'], 'https://t.example/tracking202/redirect/dl.php?t202id=12&c1=a&t202kw=',
+        ];
+        yield 'c1[] once, encoded' => [
+            'https://t.example/tracking202/redirect/dl.php?t202id=12&c1%5B%5D={keyword}&t202kw=', null, 'break',
+            ['bracket'], 'https://t.example/tracking202/redirect/dl.php?t202id=12&c1={keyword}&t202kw=',
+        ];
+        yield 'a page\'s own list parameter' => [
+            'https://lp.example/a?filter[]=red&filter[]=blue', null, 'ok', [], null,  // a list, as PHP reads it
         ];
         yield 'a parameter twice' => [
             'https://lp.example/a?a=1&a=2', 'google', 'break', ['dup'], 'https://lp.example/a?a=1',
@@ -140,6 +169,28 @@ final class TrackingLinkLintTest extends TestCase
         self::assertSame($codes, array_column($result['issues'], 'code'));
         self::assertSame($status, $result['status']);
         self::assertSame($fixed, $result['fixed']);
+    }
+
+    public function testBracketsAndDuplicatesSayWhatPhpDoes(): void
+    {
+        $issues = TrackingLinkLint::check('https://t.example/x?t202id=1&c1[]=a&c1[]=b')['issues'];
+        self::assertSame(
+            '“c1[]” is sent 2 times with brackets, so PHP, which Prosper202 runs on, reads c1 as a list instead of '
+            . 'one value, and Prosper202 records no c1 for these clicks.',
+            $issues[0]['text']
+        );
+        $issues = TrackingLinkLint::check('https://lp.example/a?utm_source[]=google&utm_medium=cpc')['issues'];
+        self::assertStringContainsString('Google Analytics reads only the exact name utm_source', $issues[0]['text']);
+        $issues = TrackingLinkLint::check('https://lp.example/a?a=1&a=2', 'google')['issues'];
+        self::assertStringContainsString('PHP, which Prosper202 runs on, keeps the last one', $issues[0]['text']);
+
+        // The tracker reads t202id only as spelled, so T202ID[] is not its t202id.
+        $codes = array_column(TrackingLinkLint::check('https://t.example/x?T202ID[]=1&c1=a')['issues'], 'code');
+        self::assertNotContains('bracket', $codes);
+        $long = str_repeat('x', 150);
+        $issues = TrackingLinkLint::check("https://t.example/x?t202id=1&c1[$long]=a")['issues'];
+        self::assertSame('bracket', $issues[0]['code']);
+        self::assertLessThan(260, mb_strlen($issues[0]['text']), 'the name is quoted, not repeated whole');
     }
 
     public function testAFixedLinkChecksClean(): void
