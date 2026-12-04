@@ -323,4 +323,63 @@ final class FatigueModelEdgeTest extends TestCase
             }
         }
     }
+
+    public function testAnHoursRateIsDrawnTowardTheAccountsByItsTraffic(): void
+    {
+        // 2% by day over a million impressions, 1% at night over a hundred.
+        $p = FatigueModel::hourProfile([14 => [1000000, 20000], 2 => [100, 1]]);
+        self::assertNotNull($p);
+        self::assertCount(24, $p);
+        $rate = 20001 / 1000100;
+        self::assertEqualsWithDelta(0.02 / $rate, $p[14], 0.001, 'a busy hour keeps its own rate');
+        self::assertEqualsWithDelta((1 + 20) / (100 + 20 / $rate) / $rate, $p[2], 1e-12);
+        self::assertGreaterThan(0.95, $p[2], 'a quiet hour stays near the average');
+        self::assertSame(1.0, round($p[7], 12), 'an hour with no traffic is the average');
+        self::assertNull(FatigueModel::hourProfile([3 => [500, 0]]), 'nothing happened');
+        self::assertNull(FatigueModel::hourProfile([]));
+        $this->expectException(\InvalidArgumentException::class);
+        FatigueModel::hourProfile([24 => [10, 1]]);
+    }
+
+    public function testAMoveToHoursThatClickLessIsNotWear(): void
+    {
+        // One ad alone, steady at the hours it shows; from day 14 it shows at
+        // hours that click 30% less (mix 0.7). Read by its days alone that is
+        // a fall; read with its hours it holds, and says its hours moved.
+        $rows = static function (float $perDay, int $from, float $factor): array {
+            $days = [];
+            for ($t = 0; $t < 21; $t++) {
+                $mix = $t >= $from ? $factor : 1.0;
+                $n = (int) round(300 * $mix * exp(-$perDay * $t));
+                $days[] = [
+                    'd' => 100 + $t, 'impr' => 1000, 'clicks' => $n, 'spend' => 10.0, 'conv' => $n, 'mix' => $mix,
+                ];
+            }
+
+            return $days;
+        };
+        $moved = ['name' => 'Moved', 'days' => $rows(0.0, 14, 0.7)];
+        $noHours = $moved;
+        foreach ($noHours['days'] as $j => $day) {
+            unset($noHours['days'][$j]['mix']);
+        }
+        self::assertContains(self::analyze([$noHours])['ads'][0]['status'], ['wearing', 'worn'], 'its days alone fall');
+        $a = self::analyze([$moved])['ads'][0];
+        self::assertSame('holding', $a['status']);
+        self::assertEqualsWithDelta(0.0, $a['week'], 0.01);
+        self::assertEqualsWithDelta(-0.3, $a['mixChange'], 1e-9);
+        self::assertEqualsWithDelta(0.21, $a['ctrNow'], 0.005, 'its rate now is at the hours it shows now');
+
+        // Wear the hours hide: falling 3% a day while moving to hours that
+        // click 30% more reads as the same fall as at hours that never moved.
+        $hidden = ['name' => 'Hidden', 'days' => $rows(0.03, 10, 1.3)];
+        $unmoved = self::analyze([['name' => 'Unmoved', 'days' => $rows(0.03, 10, 1.0)]])['ads'][0];
+        $h = self::analyze([$hidden])['ads'][0];
+        self::assertContains($h['status'], ['wearing', 'worn']);
+        self::assertEqualsWithDelta($unmoved['week'], $h['week'], 0.005);
+        foreach ($hidden['days'] as $j => $day) {
+            unset($hidden['days'][$j]['mix']);
+        }
+        self::assertSame('holding', self::analyze([$hidden])['ads'][0]['status'], 'its days alone hide it');
+    }
 }

@@ -141,6 +141,27 @@ final class FatigueOutcomesTest extends TestCase
         self::assertEqualsWithDelta(0.0, $offsets['a'][50], 0.05);
     }
 
+    public function testAnAdMovedToHoursThatClickLessIsNotFellWhereItsHoursAreKnown(): void
+    {
+        // From day 31 ad a shows at hours that click 30% less, its rate at those hours unchanged.
+        $moved = static fn (int $d): array => [10000, $d > 30 ? 700 : 1000];
+        $steady = static fn (int $d): array => [10000, 1000];
+        $history = self::history([['a', $moved], ['b', $steady], ['c', $steady]], 1, 60);
+        self::assertSame(FatigueOutcomes::FELL, FatigueOutcomes::label($history, 1, 60)['labels'][30]['a'], 'read by its days');
+        foreach ($history['ads'] as $k => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                $history['ads'][$k]['days'][$j]['mix'] = $ad['name'] === 'a' && $r['d'] > 30 ? 0.07 : 0.1;
+            }
+        }
+        $out = FatigueOutcomes::label($history, 1, 60);
+        self::assertSame(FatigueOutcomes::STEADY, $out['labels'][30]['a'], 'read by its hours');
+        self::assertSame(0.0, $out['extra_variation'], 'the move is no noise');
+        // One day without its hours: the ad is read by its days, as the model reads it.
+        $history['ads'][0]['days'][5]['mix'] = null;
+        self::assertFalse(FatigueOutcomes::hourly(array_column($history['ads'][0]['days'], null, 'd')));
+        self::assertSame(FatigueOutcomes::FELL, FatigueOutcomes::label($history, 1, 60)['labels'][30]['a']);
+    }
+
     public function testAnAdWithNoOtherToReadTheSharedSwingsFromIsUnclear(): void
     {
         $out = FatigueOutcomes::label(self::history([['a', static fn (int $d): array => [10000, $d > 30 ? 500 : 1000]]], 1, 60), 1, 60);

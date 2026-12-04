@@ -54,6 +54,47 @@ final class FatigueReplayTest extends TestCase
         self::assertSame(['days' => [], 'from' => 5, 'to' => 4, 'ad_reads' => 0, 'cut' => false], FatigueReplay::run($history, 1.0, 5, 4, 10));
     }
 
+    public function testTheHoursEachDayShowedAtReachTheModel(): void
+    {
+        // Every ad known by the hour, one moved to hours that click 30% less half way: the replay reads
+        // its days with their hours, as the model reads them, and the moved ad's trend is not its move.
+        $account = FatigueSimulator::account('baseline', 7101);
+        $history = FatigueEvaluation::history($account, 60);
+        $to = $history['last'];
+        $live = array_key_first(array_filter($history['ads'], static fn (array $ad): bool => end($ad['days'])['d'] === $to
+            && count($ad['days']) >= FatigueReplay::WINDOW));
+        $moved = $history['ads'][$live]['name'];
+        $byHour = $history;
+        foreach ($byHour['ads'] as $k => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                $later = $k === $live && $r['d'] > $to - 10;
+                $byHour['ads'][$k]['days'][$j]['mix'] = $later ? 0.014 : 0.02;
+                if ($later) {
+                    $byHour['ads'][$k]['days'][$j]['clicks'] = (int) round($r['clicks'] * 0.7);
+                }
+            }
+        }
+        $byDays = $byHour;
+        foreach ($byDays['ads'] as $k => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                unset($byDays['ads'][$k]['days'][$j]['mix']);
+            }
+        }
+        $hours = FatigueReplay::run($byHour, $account['target'], $to, $to, 1000)['days'][$to][$moved];
+        $days = FatigueReplay::run($byDays, $account['target'], $to, $to, 1000)['days'][$to][$moved];
+        $window = ['ads' => [], 'has_spend' => $byHour['has_spend'], 'has_conv' => $byHour['has_conv'],
+            'first' => max($history['first'], $to - FatigueReplay::WINDOW + 1), 'last' => $to];
+        foreach ($byHour['ads'] as $ad) {
+            $rows = array_values(array_filter($ad['days'], static fn (array $r): bool => $r['d'] > $to - FatigueReplay::WINDOW));
+            if ($rows !== []) {
+                $window['ads'][] = ['name' => $ad['name'], 'days' => $rows];
+            }
+        }
+        $read = array_column(FatigueModel::reads($window, ['target' => $account['target']])['ads'], null, 'name')[$moved];
+        self::assertSame((float) $read['fit']['b'], $hours[FatigueReplay::B]);
+        self::assertLessThan($hours[FatigueReplay::B], $days[FatigueReplay::B], 'read by its days, the move reads as a fall');
+    }
+
     public function testAPriorChangesTheReads(): void
     {
         $account = FatigueSimulator::account('few', 7101);

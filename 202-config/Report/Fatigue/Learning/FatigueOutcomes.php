@@ -159,6 +159,7 @@ final class FatigueOutcomes
         }
         $weeks = [];
         foreach ($series as $rows) {
+            $hourly = self::hourly($rows);
             $start = min(array_keys($rows));
             $end = max(array_keys($rows));
             for ($w = $start; $w + 6 <= $end; $w += 7) {
@@ -183,7 +184,7 @@ final class FatigueOutcomes
                     [$dc, $di] = $shift[$d];
                     // The other ads' day against their week; 1 where they had none to read.
                     $move = $oc > 0 && $di > 0 && $dc > 0 ? ($dc / $di) / ($oc / $oi) : 1.0;
-                    $weight[$d] = $rows[$d]['impr'] * $move;
+                    $weight[$d] = self::exposure($rows[$d], $hourly) * $move;
                     $sum += $weight[$d];
                 }
                 $chi = 0.0;
@@ -228,6 +229,8 @@ final class FatigueOutcomes
         $days = [0, 0];
         $read = [0, 0];
         $swing = [0.0, 0.0];
+        $mixed = [0.0, 0.0];
+        $hourly = self::hourly($rows);
         for ($k = $d - self::WINDOW + 1; $k <= $d + self::WINDOW; $k++) {
             $r = $rows[$k] ?? null;
             if ($r === null || $r['impr'] <= 0) {
@@ -241,13 +244,15 @@ final class FatigueOutcomes
                 $read[$side]++;
             }
             $swing[$side] += $r['impr'] * ($offsets[$k] ?? 0.0);
+            $mixed[$side] += self::exposure($r, $hourly);
         }
         if ($days[0] < self::MIN_DAYS || $days[1] < self::MIN_DAYS) {
             return null;
         }
+        // A move to hours that click less is not wear (FatigueModel reads an ad known by the hour so).
         $season = $read[0] < self::MIN_DAYS || $read[1] < self::MIN_DAYS
             ? null
-            : exp($swing[1] / $out[3] - $swing[0] / $out[1]);
+            : exp($swing[1] / $out[3] - $swing[0] / $out[1]) * ($mixed[1] / $out[3]) / ($mixed[0] / $out[1]);
 
         return [...$out, $days[0] + $days[1], $season];
     }
@@ -268,6 +273,7 @@ final class FatigueOutcomes
     {
         $res = [];
         foreach ($series as $name => $rows) {
+            $hourly = self::hourly($rows);
             foreach ($rows as $k => $r) {
                 if ($r['impr'] <= 0) {
                     continue;
@@ -276,13 +282,13 @@ final class FatigueOutcomes
                 for ($j = $k - self::LEVEL_HALF; $j <= $k + self::LEVEL_HALF; $j++) {
                     if (isset($rows[$j]) && $rows[$j]['impr'] > 0) {
                         $c += $rows[$j]['clicks'];
-                        $i += $rows[$j]['impr'];
+                        $i += self::exposure($rows[$j], $hourly);
                     }
                 }
                 if ($c < self::LEVEL_EVENTS) {
                     continue;
                 }
-                $mu = $r['impr'] * $c / $i;
+                $mu = self::exposure($r, $hourly) * $c / $i;
                 $res[$name][$k] = [log(($r['clicks'] + 0.5) / ($mu + 0.5)), $mu / (1 + $extra * $mu)];
             }
         }
@@ -325,6 +331,38 @@ final class FatigueOutcomes
         }
 
         return $out;
+    }
+
+    /**
+     * Whether every day the ad showed is known by the hour (a day's `mix`,
+     * the rate its hours predict): an ad with any day without is read by
+     * its days, as FatigueModel reads the ledger.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     */
+    public static function hourly(array $rows): bool
+    {
+        if ($rows === []) {
+            return false;
+        }
+        foreach ($rows as $r) {
+            if ($r['impr'] > 0 && !(($r['mix'] ?? 0) > 0)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * A day's exposures weighted by the rate its hours predict, for an ad
+     * read by its hours.
+     *
+     * @param array<string, mixed> $r
+     */
+    private static function exposure(array $r, bool $hourly): float
+    {
+        return $r['impr'] * ($hourly ? (float) $r['mix'] : 1.0);
     }
 
     /** P(X <= k) for X binomial(n, p): exact while the spread is small, normal with continuity correction past it. */

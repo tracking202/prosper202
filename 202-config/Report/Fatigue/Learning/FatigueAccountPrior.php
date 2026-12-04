@@ -16,7 +16,8 @@ namespace Prosper202\Report\Fatigue\Learning;
  *  - tau: the spread of its ads' trends a day (method of moments on the
  *    fits, each day's median trend taken out, less their errors);
  *  - weekday: its rate's log offset by day of week, each ad's days against
- *    its own centred week, shrunk toward none by its noise.
+ *    its own centred week (weighted by the hours each day showed at, where
+ *    the ad is known by the hour), shrunk toward none by its noise.
  *
  * Fits are sampled every SAMPLE_EVERY days so overlapping windows do not
  * count one stretch of an ad many times.
@@ -191,6 +192,16 @@ final class FatigueAccountPrior
             foreach ($ad['days'] as $r) {
                 $rows[$r['d']] = $r;
             }
+            // An ad known by the hour on every day it showed: each day's exposure is weighted by the rate
+            // its hours predict, as FatigueModel reads it, so a weekday shown at other hours is not a weekday cycle.
+            $hourly = $rows !== [];
+            foreach ($rows as $r) {
+                if ($r['impr'] > 0 && !(($r['mix'] ?? 0) > 0)) {
+                    $hourly = false;
+                    break;
+                }
+            }
+            $exposure = static fn (array $r): float => $r['impr'] * ($hourly ? (float) $r['mix'] : 1.0);
             foreach ($rows as $d => $r) {
                 if ($r['impr'] <= 0) {
                     continue;
@@ -200,7 +211,7 @@ final class FatigueAccountPrior
                 for ($k = $d - 3; $k <= $d + 3; $k++) {
                     if (isset($rows[$k]) && $rows[$k]['impr'] > 0) {
                         $c += $rows[$k]['clicks'];
-                        $i += $rows[$k]['impr'];
+                        $i += $exposure($rows[$k]);
                         $have++;
                     }
                 }
@@ -209,7 +220,7 @@ final class FatigueAccountPrior
                 }
                 $w = ($d + 4) % 7;
                 $obs[$w] += $r['clicks'];
-                $exp[$w] += $r['impr'] * $c / $i;
+                $exp[$w] += $exposure($r) * $c / $i;
             }
         }
         $m = $var = [];

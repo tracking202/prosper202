@@ -100,7 +100,100 @@ final class FatigueCases
                 'fall' => ['chance' => 0.87, 'week' => -0.05],
             ]],
             ['data' => self::data($falling, true, true), 'options' => ['prior' => ['tau' => 9, 'weekday' => [1, 2]]]],
+            // The newest two days still short of the sales to come, read with and without them left out.
+            [
+                'data' => $late = self::data(self::lateSales(self::withRevenue($mixed, 55.0), 2), true, true),
+                'options' => [],
+            ],
+            ['data' => $late, 'options' => ['salesSettled' => $late['last'] - 2]],
+            ['data' => $late, 'options' => ['salesSettled' => $late['last'] - 2, 'target' => 40.0]],
+            [
+                'data' => $lateWear = self::data(self::lateSales($wearing, 1), true, true),
+                'options' => ['salesSettled' => $lateWear['last'] - 1],
+            ],
+            // Hours read: one steady ad moved to hours that click 30% less, the others' hours wandering.
+            [
+                'data' => self::data(self::hours(new FatigueRandom(20261208), $wearing, 1, 20, 0.7), true, true),
+                'options' => [],
+            ],
+            [
+                'data' => self::data(self::hours(new FatigueRandom(20261209), $mixed, 2, 12, 1.25), true, true),
+                'options' => [],
+            ],
+            // One day without its hours: that ad is read by its days alone.
+            [
+                'data' => self::data(
+                    self::withoutMix(self::hours(new FatigueRandom(20261210), $fading, 1, 18, 0.75), 2, 5),
+                    true,
+                    true
+                ),
+                'options' => [],
+            ],
+            // Hours read with an account's own weekly cycle and bar: both offsets in one fit.
+            [
+                'data' => self::data(self::hours(new FatigueRandom(20261211), $wearing, 1, 20, 0.7), true, true),
+                'options' => [
+                    'prior' => ['tau' => 0.03, 'phi' => 2.5, 'phiWeight' => 15,
+                        'weekday' => [0.1, -0.05, 0.0, 0.08, -0.12, 0.02, -0.03]],
+                    'fall' => ['chance' => 0.87, 'week' => -0.05],
+                ],
+            ],
         ];
+    }
+
+    /**
+     * The same ads with no sales yet on each one's last $days days.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function lateSales(array $ads, int $days): array
+    {
+        foreach ($ads as $i => $ad) {
+            $n = count($ad['days']);
+            for ($j = max(0, $n - $days); $j < $n; $j++) {
+                $ads[$i]['days'][$j]['conv'] = 0;
+                $ads[$i]['days'][$j]['revenue'] = 0;
+            }
+        }
+
+        return $ads;
+    }
+
+    /**
+     * The same ads with the hours they showed at: each day's mix (the rate
+     * its hours predict, 1 = the account's average) wanders by up to 10%, and
+     * ad $moved moves to hours at $factor from its day $from on, its clicks
+     * moving with them.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function hours(FatigueRandom $rng, array $ads, int $moved, int $from, float $factor): array
+    {
+        foreach ($ads as $i => $ad) {
+            foreach ($ad['days'] as $j => $day) {
+                $wander = 0.9 + 0.2 * $rng->next();
+                $step = $i === $moved && $j >= $from ? $factor : 1.0;
+                $ads[$i]['days'][$j]['mix'] = round($wander * $step, 6);
+                $ads[$i]['days'][$j]['clicks'] = (int) round($day['clicks'] * $wander * $step);
+            }
+        }
+
+        return $ads;
+    }
+
+    /**
+     * The same ads with ad $ad's day $day missing its hours.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function withoutMix(array $ads, int $ad, int $day): array
+    {
+        unset($ads[$ad]['days'][$day]['mix']);
+
+        return $ads;
     }
 
     /**

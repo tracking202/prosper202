@@ -9,6 +9,7 @@ use Api\V3\Exception\ConflictException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Report\Fatigue\FatigueModel;
 use Prosper202\Report\Fatigue\Learning\FatigueLearner;
 use Prosper202\Report\Fatigue\Learning\FatigueLearningLock;
 use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
@@ -117,6 +118,70 @@ final class FatigueLearningIntegrationTest extends TestCase
         self::assertNotContains(self::USER, $store->due($now, 1000), 'learned this week');
         self::q('UPDATE 202_fatigue_learning SET learned_at = ' . ($now - 8 * 86400) . ' WHERE user_id = ' . self::USER);
         self::assertContains(self::USER, $store->due($now, 1000), 'due again after a week');
+    }
+
+    public function testALedgerKnownByTheHourIsLearnedWithEachDaysHours(): void
+    {
+        // Each ad-day written as two hours: 09:00 clicks at 1.2 times the 21:00 rate's 0.7. The first ad
+        // moves most of its impressions to 21:00 for its last 40 days; the day's totals are as before.
+        $zone = new \DateTimeZone(self::ZONE);
+        $at = static function (int $day, int $hour) use ($zone): int {
+            return \DateTimeImmutable::createFromFormat('!Y-m-d H:i', gmdate('Y-m-d', $day * 86400) . sprintf(' %02d:00', $hour), $zone)
+                ->getTimestamp();
+        };
+        self::q('DELETE FROM 202_spend_ledger WHERE user_id = ' . self::USER);
+        $rows = [];
+        $split = [];
+        $moved = self::$history['ads'][0]['name'];
+        foreach (self::$history['ads'] as $ad) {
+            foreach ($ad['days'] as $r) {
+                $late = $ad['name'] === $moved && $r['d'] > self::$history['last'] - 40 ? 0.8 : 0.4;
+                $i21 = (int) round($r['impr'] * $late);
+                $i9 = $r['impr'] - $i21;
+                $c9 = (int) round($r['clicks'] * $i9 * 1.2 / ($i9 * 1.2 + $i21 * 0.7));
+                $c21 = $r['clicks'] - $c9;
+                $spend9 = round($r['spend'] * $i9 / max(1, $r['impr']), 2);
+                foreach ([[9, $i9, $c9, $spend9], [21, $i21, $c21, round($r['spend'] - $spend9, 2)]] as [$h, $i, $c, $sp]) {
+                    $rows[] = ['platform' => 'meta', 'account_ref' => 'act_1', 'campaign_ref' => 'cmp_1', 'ad_group_ref' => null,
+                        'ad_ref' => $ad['name'], 'hour_start' => $at($r['d'], $h), 'impressions' => $i, 'clicks' => $c,
+                        'spend' => number_format($sp, 2, '.', ''), 'currency' => 'USD'];
+                }
+                $split[$ad['name']][$r['d']] = [9 => $i9, 21 => $i21];
+            }
+        }
+        $ledger = new SpendLedger(new Connection(self::$db));
+        foreach (array_chunk($rows, 2000) as $chunk) {
+            [$parsed, $errors] = $ledger->parse(self::USER, $chunk);
+            self::assertSame([], $errors);
+            $ledger->write(self::USER, $parsed);
+        }
+        // Each day's mix as the report reads it: the account's clicks per impression by hour (FatigueModel::hourProfile).
+        $byHour = [9 => [0, 0], 21 => [0, 0]];
+        foreach ($rows as $row) {
+            $h = (int) (new \DateTimeImmutable('@' . $row['hour_start']))->setTimezone($zone)->format('G');
+            $byHour[$h][0] += $row['impressions'];
+            $byHour[$h][1] += $row['clicks'];
+        }
+        $profile = array_map(static fn (float $p): float => (float) sprintf('%.15e', $p), FatigueModel::hourProfile($byHour));
+        $history = self::$history;
+        foreach ($history['ads'] as $k => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                $i = $split[$ad['name']][$r['d']];
+                $history['ads'][$k]['days'][$j]['mix'] = ($i[9] * $profile[9] + $i[21] * $profile[21]) / $r['impr'];
+            }
+        }
+
+        $store = self::store();
+        self::assertTrue((new FatigueController(self::$db, self::USER))->learnInto($store, time()));
+        $stored = $store->find(self::USER, FatigueLearningStore::LEDGER)['learned'];
+        $pool = $store->observations(FatigueLearningStore::LEDGER, self::USER);
+        $byHours = FatigueLearner::conclude(FatigueLearner::observe($history, null), $pool, self::USER);
+        $byDays = FatigueLearner::conclude(FatigueLearner::observe(self::$history, null), $pool, self::USER);
+        self::assertEqualsWithDelta(self::normal($byHours), self::normal($stored), 1e-9, 'learned with each day\'s hours');
+        // Read by its days, the moved ad's move is wear: the record, the labels' noise and the observation differ.
+        self::assertNotEquals(self::normal($byDays)['default_record'], self::normal($stored)['default_record']);
+        self::assertNotEquals($byDays['extra_variation'], $stored['extra_variation']);
+        self::assertNotEquals(self::normal($byDays)['observation'], self::normal($stored)['observation']);
     }
 
     public function testALearningPoolsTheOtherAccountsObservationsAndNothingElseOfThem(): void

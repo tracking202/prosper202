@@ -33,6 +33,28 @@ final class FatigueAccountPriorTest extends TestCase
         }
     }
 
+    public function testWeekdaysShownAtHoursThatClickLessAreNoWeekdayCycle(): void
+    {
+        // No weekday cycle; two weekdays shown at hours that click 30% less. Read by its hours, the account
+        // has no cycle (the model takes the hours out itself); read by its days, those weekdays look 30% down.
+        $hours = [1.0, 1.0, 1.0, 1.0, 0.7, 0.7, 1.0];
+        $history = self::history(array_map(static fn (float $m): float => log($m), $hours));
+        $byDay = FatigueAccountPrior::estimate($history, self::replay(30, 1.0), new FatigueDefaultPrior())['prior']['weekday'];
+        self::assertLessThan(-0.2, $byDay[4] - $byDay[0]);
+        foreach ($history['ads'] as $a => $ad) {
+            foreach ($ad['days'] as $k => $r) {
+                $history['ads'][$a]['days'][$k]['mix'] = 0.02 * $hours[($r['d'] + 4) % 7];
+            }
+        }
+        foreach (FatigueAccountPrior::estimate($history, self::replay(30, 1.0), new FatigueDefaultPrior())['prior']['weekday'] as $v) {
+            self::assertEqualsWithDelta(0.0, $v, 0.002);
+        }
+        // One day without its hours: that ad is read by its days, as the model reads it.
+        $history['ads'][0]['days'][5]['mix'] = null;
+        $raw = FatigueAccountPrior::raw($history, self::replay(30, 1.0));
+        self::assertLessThan(-0.01, $raw['weekday'][0][4] - $raw['weekday'][0][0]);
+    }
+
     public function testADispersionAllAdsShareIsPooledWithWeight(): void
     {
         $same = FatigueAccountPrior::estimate(self::history([]), self::replay(30, 3.0), new FatigueDefaultPrior())['prior'];
