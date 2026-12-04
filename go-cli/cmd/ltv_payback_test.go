@@ -172,3 +172,97 @@ func TestLtvPaybackOnAnOlderServerNamesTheVersion(t *testing.T) {
 		t.Errorf("hint = %q, want it to name 1.9.81", hintFor(err))
 	}
 }
+
+func TestLtvPaybackSendsTheCostTargets(t *testing.T) {
+	srv := newLtvServer(t, func(ltvRequest) (int, string) { return 200, ltvPaybackAnswer })
+	if _, _, err := executeCommand("ltv", "payback", "--gross-margin-pct", "80", "--payback-window-months", "6",
+		"--target-ltv-cac", "2.5"); err != nil {
+		t.Fatalf("ltv payback: %v", err)
+	}
+	q := queryOf(t, srv.only(t).RawQuery)
+	if q.Get("payback_window_months") != "6" || q.Get("target_ltv_cac") != "2.5" {
+		t.Errorf("query = %v", q)
+	}
+}
+
+func TestLtvPaybackRefusesCostTargetsTheServerWould(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--payback-window-months", "0"}, "1 to 60"},
+		{[]string{"--payback-window-months", "61"}, "1 to 60"},
+		{[]string{"--payback-window-months", "6.5"}, "1 to 60"},
+		{[]string{"--target-ltv-cac", "0"}, "above 0"},
+		{[]string{"--target-ltv-cac", "101"}, "at most 100"},
+		{[]string{"--target-ltv-cac", "3x"}, "plain number"},
+	} {
+		srv := newLtvServer(t, nil)
+		_, _, err := executeCommand(append([]string{"ltv", "payback", "--gross-margin-pct", "80"}, tc.args...)...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.want)
+			continue
+		}
+		if code := exitCodeForError(err); code != ExitValidation {
+			t.Errorf("%v: exit %d", tc.args, code)
+		}
+		if hintFor(err) == "" {
+			t.Errorf("%v: no hint", tc.args)
+		}
+		if reqs := srv.seen(); len(reqs) != 0 {
+			t.Errorf("%v: sent %+v", tc.args, reqs)
+		}
+	}
+}
+
+func TestLtvPaybackNoteSaysWhoseFiguresTheyAre(t *testing.T) {
+	fitted := ltvPaybackNote([]byte(`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null,
+		"backtest":{"track_record":"Forecasts were within 6%."}}}`))
+	if !strings.Contains(fitted, "fitted model's forecasts") || !strings.Contains(fitted, "Track record: Forecasts were within 6%.") {
+		t.Errorf("fitted note = %q", fitted)
+	}
+	none := ltvPaybackNote([]byte(`{"data":[],"total":{"main":null},"learning":{"status":"none","reason":"x"}}`))
+	if !strings.Contains(none, "p202 ltv payback refit") {
+		t.Errorf("none note = %q", none)
+	}
+}
+
+func TestLtvPaybackRefitPostsAnEmptyBody(t *testing.T) {
+	srv := newLtvServer(t, func(ltvRequest) (int, string) {
+		return 200, `{"data":{"status":"fitted","currency":"USD","fitted_at":1795132800,"fit_seconds":2.1,
+			"churn_model":{"chosen":"sbg","reason":"It forecast better."},"backtest":{"track_record":"Within 6%."}}}`
+	})
+	stdout, stderr, err := executeCommand("ltv", "payback", "refit")
+	if err != nil {
+		t.Fatalf("refit: %v", err)
+	}
+	req := srv.only(t)
+	if req.Method != "POST" || req.Path != "/reports/payback/learning" {
+		t.Fatalf("request = %s %s", req.Method, req.Path)
+	}
+	if strings.TrimSpace(req.Body) != "{}" {
+		t.Errorf("body = %q, want {}", req.Body)
+	}
+	if !strings.Contains(stdout, "fitted") {
+		t.Errorf("stdout = %q", stdout)
+	}
+	if !strings.Contains(stderr, "Churn model: sbg. It forecast better.") || !strings.Contains(stderr, "Track record: Within 6%.") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
+
+func TestLtvPaybackRefitFailureIsTheServers(t *testing.T) {
+	newLtvServer(t, func(ltvRequest) (int, string) {
+		return 500, `{"error":true,"status":500,"message":"Internal server error"}`
+	})
+	stdout, _, err := executeCommand("ltv", "payback", "refit")
+	if err == nil {
+		t.Fatal("want the 500 back")
+	}
+	if code := exitCodeForError(err); code == 0 {
+		t.Errorf("exit 0 on a failed refit")
+	}
+	if strings.TrimSpace(stdout) != "" {
+		t.Errorf("stdout = %q", stdout)
+	}
+}

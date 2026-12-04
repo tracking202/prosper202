@@ -40,10 +40,17 @@ var ltvPaybackCmd = &cobra.Command{
 		"source has little history (measured.basis: source, blended or account).\n\n" +
 		"Prosper202 does not know your gross margin: --gross-margin-pct gives it, and when left out the margin\n" +
 		"saved on Analyze › Payback is used. --json adds each source's levers, the account's total and a summary\n" +
-		"of the verdicts with the spend each holds. Analyze › Payback in the app shows the same.",
+		"of the verdicts with the spend each holds. Analyze › Payback in the app shows the same.\n\n" +
+		"Once the account's model is fitted (daily, or `p202 ltv payback refit`), each source's figures are its\n" +
+		"forecasts and the measured ones stay under learning.baseline. Each row's learning block also gives\n" +
+		"cac_ceiling, the most a new customer can cost and still pay back within --payback-window-months and\n" +
+		"reach --target-ltv-cac at the cautious end of the range, and predicted_value, what a new customer is\n" +
+		"predicted to bring in (shown only; nothing is sent). The answer's learning block says which churn model\n" +
+		"was chosen and why, each source's credibility weight, the backtest track record and the corrections.",
 	Example: "  p202 ltv payback\n" +
 		"  p202 ltv payback --gross-margin-pct 75 --by campaign --period last30 --json\n" +
-		"  p202 ltv payback --other-spend 12000 --horizon-months 36",
+		"  p202 ltv payback --other-spend 12000 --horizon-months 36\n" +
+		"  p202 ltv payback --payback-window-months 6 --target-ltv-cac 4 --json",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		params, err := collectLtvPaybackParams(cmd)
 		if err != nil {
@@ -118,6 +125,22 @@ func collectLtvPaybackParams(cmd *cobra.Command) (map[string]string, error) {
 		}
 		params[d.param] = d.value
 	}
+	if v := getStringFlagOrDefault(cmd, "ltv", "target_ltv_cac"); v != "" {
+		n, perr := strconv.ParseFloat(v, 64)
+		if !ltvPaybackDecimal.MatchString(v) || perr != nil || n <= 0 || n > 100 {
+			return nil, validationError("--target-ltv-cac must be a plain number above 0 and at most 100, got %q", v).
+				WithHint("The LTV:CAC a source has to reach for its cost ceiling, for example --target-ltv-cac 3 (the default).")
+		}
+		params["target_ltv_cac"] = v
+	}
+	if v := getStringFlagOrDefault(cmd, "ltv", "payback_window_months"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 60 {
+			return nil, validationError("--payback-window-months must be a whole number from 1 to 60, got %q", v).
+				WithHint("The months a new customer has to pay back its cost, for the cost ceiling; 12 when left out.")
+		}
+		params["payback_window_months"] = strconv.Itoa(n)
+	}
 	if v := getStringFlagOrDefault(cmd, "ltv", "horizon_months"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 12 || n > 240 {
@@ -154,6 +177,13 @@ func ltvPaybackNote(data []byte) string {
 			GrossMarginPct    *float64 `json:"gross_margin_pct"`
 			GrossMarginSource string   `json:"gross_margin_source"`
 		} `json:"settings"`
+		Learning *struct {
+			Status   string  `json:"status"`
+			Reason   *string `json:"reason"`
+			Backtest *struct {
+				TrackRecord string `json:"track_record"`
+			} `json:"backtest"`
+		} `json:"learning"`
 	}
 	if json.Unmarshal(data, &resp) != nil {
 		return ""
@@ -209,6 +239,25 @@ func ltvPaybackNote(data []byte) string {
 		parts = append(parts, fmt.Sprintf("%d source(s) have too little history for rates of their own: %d blended "+
 			"with the account's, %d on the account's alone.", blended+borrowed, blended, borrowed))
 	}
+	if l := resp.Learning; l != nil {
+		switch l.Status {
+		case "fitted", "stale":
+			line := "Figures are the fitted model's forecasts (the measured ones are under learning.baseline)."
+			if l.Status == "stale" && l.Reason != nil {
+				line += " " + *l.Reason
+			}
+			if l.Backtest != nil && l.Backtest.TrackRecord != "" {
+				line += " Track record: " + l.Backtest.TrackRecord
+			}
+			parts = append(parts, line)
+		case "none":
+			parts = append(parts, "Figures are the measured ones: no model is fitted yet (`p202 ltv payback refit` fits one).")
+		default:
+			if l.Reason != nil {
+				parts = append(parts, "Figures are the measured ones: "+*l.Reason)
+			}
+		}
+	}
 	if resp.Settings.GrossMarginSource == "saved" && resp.Settings.GrossMarginPct != nil {
 		parts = append(parts, fmt.Sprintf("Gross margin %s%%, the one saved on Analyze › Payback.",
 			strconv.FormatFloat(*resp.Settings.GrossMarginPct, 'f', -1, 64)))
@@ -223,7 +272,69 @@ func init() {
 	ltvPaybackCmd.Flags().String("gross_margin_pct", "", "Your gross margin as a percent of revenue, above 0, up to 100 (default: the one saved on Analyze › Payback)")
 	ltvPaybackCmd.Flags().String("other_spend", "", "Spend in the window no click carries (salaries, tools), for the account's blended figure")
 	ltvPaybackCmd.Flags().String("horizon_months", "", "Months of gross profit lifetime value counts (12-240, default 60)")
+	ltvPaybackCmd.Flags().String("payback_window_months", "", "Months to pay back a customer's cost, for the cost ceiling (1-60, default 12)")
+	ltvPaybackCmd.Flags().String("target_ltv_cac", "", "LTV:CAC to reach, for the cost ceiling (above 0 to 100, default 3)")
 	ltvPaybackCmd.Flags().StringP("limit", "l", "", "Rows per page (max 500)")
 	ltvPaybackCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 	ltvCmd.AddCommand(ltvPaybackCmd)
+	ltvPaybackCmd.AddCommand(ltvPaybackRefitCmd)
+}
+
+var ltvPaybackRefitCmd = &cobra.Command{
+	Use:   "refit",
+	Short: "Refit the payback model now",
+	Long: "Fits the account's payback model now, as the daily maintenance does: the churn curve chosen by\n" +
+		"backtest, the repeat-purchase model, each source's credibility weights, the first-week signals and the\n" +
+		"corrections from past forecasts. It reads and stores on the server only; nothing leaves the install.\n" +
+		"It can take tens of seconds on a large account. `p202 ltv payback` then shows the fitted figures.",
+	Example: "  p202 ltv payback refit\n  p202 ltv payback refit --json",
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if api.StagedMode() {
+			return validationError("--staged cannot apply to `%s`: a refit cannot be staged (it stores the account's model and the server records no proposal for it), so nothing was sent", cmd.CommandPath()).
+				WithHint("Drop --staged to refit directly.")
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Post("reports/payback/learning", map[string]interface{}{})
+		if err != nil {
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) && apiErr.Status == 404 {
+				return withHint(err, "POST /reports/payback/learning is served from Prosper202 1.9.81; upgrade the server.")
+			}
+			return err
+		}
+		renderWithColumns(data, []string{"status", "currency", "fitted_at", "fit_seconds"}, nil)
+		noteForPeople(cmd, ltvPaybackRefitNote(data))
+		return nil
+	},
+}
+
+// ltvPaybackRefitNote is the line under a refit: the churn model chosen and
+// why, and the track record.
+func ltvPaybackRefitNote(data []byte) string {
+	var resp struct {
+		Data struct {
+			ChurnModel *struct {
+				Chosen string `json:"chosen"`
+				Reason string `json:"reason"`
+			} `json:"churn_model"`
+			Backtest *struct {
+				TrackRecord string `json:"track_record"`
+			} `json:"backtest"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(data, &resp) != nil {
+		return ""
+	}
+	var parts []string
+	if m := resp.Data.ChurnModel; m != nil {
+		parts = append(parts, "Churn model: "+m.Chosen+". "+m.Reason)
+	}
+	if b := resp.Data.Backtest; b != nil && b.TrackRecord != "" {
+		parts = append(parts, "Track record: "+b.TrackRecord)
+	}
+	return strings.Join(parts, " ")
 }
