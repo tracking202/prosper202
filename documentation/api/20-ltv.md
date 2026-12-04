@@ -79,6 +79,7 @@ A write that needs a customer and names none is a `422`
 | `GET` | `/ltv/mrr` | Active MRR/ARR, status counts, monthly churn with its inputs |
 | `GET` | `/ltv/predict` | A deterministic LTV projection with its guards and inputs (`by` as for breakdown) |
 | `GET` | `/reports/payback` | Payback months and LTV:CAC per traffic source (below; a reports read) |
+| `POST` | `/reports/payback/learning` | Fit the account's payback model now (below; a reports write) |
 | `GET` | `/ltv/products` | The product catalog, newest first |
 | `GET` | `/ltv/subscriptions` | Subscriptions joined to customers (`status`: `trialing`, `active`, `past_due`, `paused`, `canceled`) |
 | `GET` | `/ltv/companies` | Companies (ABM accounts) with live rollups |
@@ -241,6 +242,157 @@ carries.
 ```bash
 p202 ltv payback
 p202 ltv payback --gross-margin-pct 75 --by campaign --period last30 --json
+```
+
+#### The fitted model: `learning`
+
+The figures above are measured: one churn rate per source over the last 90
+days, held for life. Once the account's payback model is fitted, each row's
+`ltv`, `ltv_cac`, `payback_months`, `cac` and their ranges, `confidence` and
+`verdict` are the model's forecasts instead, the measured ones stay under
+`learning.baseline`, and `customers_to_settle` is `null`. The hourly
+maintenance refits each account once a day within a 45-second budget;
+`POST /reports/payback/learning` (empty body, `reports:write`) fits it now
+within the same budget and answers what it fitted, a `500` that keeps the
+model fitted before it, or a `409` while another fit of the account runs
+(`details.running_by`: `maintenance` or `request`, `details.running_since`).
+A fit that fails is tried again an hour later, then after twice as long
+each time it fails again, at most a day; `learning.last_failure` says why
+the last one failed and when the next is due. The model is fitted from the
+account's own customers, in its currency, and stored in
+`202_payback_learning`; nothing is sent anywhere.
+
+A measured problem stops the model's figures on a row unless it is only
+about too little history (`learning.problem_decisions` gives each
+problem's cause and decision, `learning.blocked_by` the ones that
+stopped it):
+
+| Cause | Decision |
+|---|---|
+| `no_churn_measured`, `no_active_subscription` | `history`: the model's figures stand |
+| `refunds_took_everything`, `other_currency`, `gross_margin`, `churn_out_of_range`, `everyone_stopped_paying`, `paid_customers_exceed_all`, any other | `blocks`: the measured figures and problems stay |
+| `no_cost` | the lifetime value is the model's; the ratios stay empty |
+| `partial_costs` | `ratios`: the lifetime value is the model's; the ratios, verdict and cost per customer stay empty and the problem stays |
+
+`partial_cost` is read from the day-by-day cost of each source over the
+range: a source with cost on some days and, on others, 5 or more clicks with
+no cost recorded has a cost per customer that would read as lower than it
+is, so every figure resting on it is left empty and the problem names the
+days and clicks. When the day-by-day series of every source is longer than
+the reports' 2000 rows, each costed source on the page is read on its own,
+and a range of more than 2000 days is then refused (`422`, `time_from`).
+
+Inputs that look incomplete do not stop the figures but leave them at
+`low` confidence with an `unsure` verdict (`learning.input_warnings` on a
+row; `learning.input_checks` for the account): `data_gap` (a month with
+next to no payments between full ones), `refunds_missing` (no refund or
+chargeback against 500 or more payments over a year or more) and
+`other_currency` (the source's subscriptions billing in another currency,
+not counted).
+
+- **How long subscribers stay** (`learning.churn_model`): a shifted-beta-
+  geometric curve (churn that falls as the customers who were going to leave
+  have left), fitted by maximum likelihood with a weak prior on the
+  account's monthly subscriptions, or one constant rate measured on the last
+  six months of renewals. Which one is used is decided by backtest: as of
+  each of the last 18 month ends, both are fitted on what was known then and
+  forecast that month's new customers' revenue, and the one off by less
+  (mean absolute log error, `scores`) is chosen. Fewer than four scored
+  forecasts keep the constant rate. Yearly plans renew at a yearly rate
+  estimated from their own renewals, weighted against the monthly curve.
+  A cancellation counts once its paid period has ended; one before then is
+  still a customer for the months already paid.
+- **How often buyers come back** (`learning.repeat_model`): customers who buy
+  without subscribing are fitted with BG/NBD (repeat purchases while still a
+  customer) and Gamma-Gamma (what each purchase is worth), or one constant
+  rate when that forecast the last six months better.
+- **Small sources** (`learning.credibility`, and each row's
+  `learning.credibility`): each source's churn (cancellations against
+  expected), revenue, yearly share, buyer share, repeat rate and first
+  purchase are weighted against the account's by Bühlmann-Straub
+  credibility: `z = weight / (weight + k)`, where `k` is the account's
+  process variance over the variance between its sources, both estimated
+  from the data (`basis` says from what). Sources that really differ get
+  their own figures sooner; sources that do not stay near the account.
+- **Seasons**: the calendar month
+  a subscriber signed up in, against the same month of other years. A
+  month is indexed only once the history holds a cohort of it begun 12 or
+  more months ago, each cohort read over its first 12 renewals and weighted
+  by credibility; with less history there is no index.
+- **The first week** (`learning.early_signals`): whether a subscriber started
+  on a trial, was refunded in the first week, paid more than once in it,
+  and how the first payment compares with the account's, are learned as
+  predictors of churn by a ridge-regularised Poisson model whose penalty is
+  chosen by five-fold cross-validation (a large penalty means the signals
+  did not predict). A source's recent subscribers' first weeks move its
+  forecast (`learning.early_signals.survival_12m_relative` on a row). A
+  first week still running counts as what it may yet show (a refund not
+  yet seen at the account's chance of one still coming), and trials not yet
+  paid count at the share of trials that pay, so a source in its first
+  weeks does not read as one whose customers never refund or never trial.
+  The cost per customer counts a customer still on a trial at the share of
+  the source's own trials that pay: the spend bought them too. A trial
+  counts toward that share once it began 45 or more days ago, paid or
+  not, and a source's share is weighted against the account's by
+  credibility (`learning.credibility.trial_conversion`), so a source with
+  no ended trials of its own takes the account's. A trial still running is
+  counted at the chance that one that far in pays: of the account's ended
+  trials still running that many days in, the share that went on to pay,
+  with the source's share in place of the account's (a trial running
+  longer than any that ended counts at the share itself). The range takes
+  the spread of that share between sources (at least a tenth of it), so a
+  source most of whose customers are still on a trial shows a wider cost
+  per customer.
+- **New sources** (each row's `learning.young`): a source first seen 90 or
+  more days after the account's first subscriber, within the last year, is
+  a launch. Until its own cancellations carry its figures (churn `z` below
+  0.3, `young: true`) they are the account's, moved by its first weeks, and
+  `label` says so. Where the account has 3 or more earlier launches first
+  seen 150 or more days ago with 30 or more subscribers, each (the 20 most
+  recent) is read twice: as it looked 7 and 14 days in (the account's
+  figures moved by the first weeks its subscribers had shown by then) and as
+  it turned out. The mean of
+  the log of turned out over looked (`shift`, as a share), with one launch's
+  worth of no shift added, moves a young source's figures, and their spread
+  (`spread`, a log standard deviation, the mean's own uncertainty included)
+  widens its ranges, both in proportion to the share of its figures its own
+  history does not carry (`weight`, `1 - z`). With fewer launches (`basis:
+  default`) nothing moves it, its ranges widen by a log spread of 0.10, and
+  a young source's verdict is `unsure` at `low` confidence: it is not judged
+  on the account's figures alone.
+- **Track record** (`learning.backtest`): the backtest forecasts scored at 3,
+  6 and 12 months against what the customers paid: median error, mean
+  error and how often the outcome fell inside the 80% range, in one
+  sentence (`track_record`).
+- **Corrections**: a lean in past forecasts is corrected by a factor
+  shrunk toward none by how few forecasts it rests on
+  (`learning.bias_correction`), and when past 80% ranges held the outcome
+  less than 80% of the time, every range is widened by the factor that
+  would have made them hold (`learning.range_calibration`, conformal,
+  from 10 scored forecasts).
+- **Ranges** come from 200 draws of the model's parameters, each
+  customer's own ups and downs and the cost per customer.
+- **The most a customer can cost** (each row's `learning.cac_ceiling`): the
+  lower of the cautious (10%) LTV over `target_ltv_cac` (default 3) and the
+  cautious gross profit within `payback_window_months` (1–60, default 12),
+  with `headroom` against today's cost.
+- **Predicted value** (each row's `learning.predicted_value`, and
+  `total.learning`): what a new paying customer from the source is
+  predicted to bring in over 12 months and over `horizon_months`, with its
+  range. It is shown only (`sent: false`).
+
+`learning.status` is `fitted`, `stale` (fitted more than two days ago),
+`none` (nothing fitted yet) or `unusable` (`reason` says why); with `none`
+or `unusable` the figures are the measured ones. `learning.caveats` names
+what the model takes as it is: each source's plan mix (read from its
+recent customers) and refunds (counted where they land; refunds never
+imported cannot be seen). `learning.prior` names
+the prior each part was fitted against: Prosper202's defaults, then the
+account's own fit; a slot for a shared benchmark is left empty.
+
+```bash
+p202 ltv payback refit
+p202 ltv payback --payback-window-months 6 --target-ltv-cac 4 --json
 ```
 
 ## Revenue from another system: `POST /ltv/revenue`

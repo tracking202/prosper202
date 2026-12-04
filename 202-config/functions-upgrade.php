@@ -5874,6 +5874,9 @@ class UPGRADE
                 // A rotated LTV webhook secret signs alongside the new one
                 // until it expires (previous_secret, previous_secret_expires_at).
                 \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
+                // The payback model fitted from each account's customers
+                // (Prosper202\Ltv\Payback\Learning\PaybackLearningStore).
+                \Prosper202\Database\Tables\LtvTables::paybackLearning(),
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
