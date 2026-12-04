@@ -1,0 +1,109 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Benchmarks;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Benchmarks\BenchmarksClient;
+use Prosper202\Benchmarks\PayloadBuilder;
+use Prosper202\Benchmarks\ServiceAnswer;
+
+/**
+ * The benchmarks client carries the install key, so it takes the product
+ * analytics' transport decision (MessagingClient::transportOptions()):
+ * https, or plain http only to loopback; anything else is refused before a
+ * request is made. A 200 without ok:true, a redirect or an answer that is
+ * not JSON is never read as success.
+ */
+final class BenchmarksTransportTest extends TestCase
+{
+    /** @return iterable<string, array{string}> */
+    public static function refused(): iterable
+    {
+        yield 'http to a public host' => ['http://my.tracking202.com/api/v3/benchmarks'];
+        yield 'http to a private address' => ['http://10.0.0.5/api/v3/benchmarks'];
+        yield 'http to a host named like loopback' => ['http://127.0.0.1.example.com/api/v3/benchmarks'];
+        yield 'another scheme' => ['ftp://127.0.0.1/benchmarks'];
+        yield 'no scheme' => ['my.tracking202.com/api/v3/benchmarks'];
+    }
+
+    /** @dataProvider refused */
+    public function testCleartextOffTheHostIsRefused(string $url): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('BENCHMARKS_API_URL must be an https:// URL');
+        new BenchmarksClient($url);
+    }
+
+    public function testHttpsAndLoopbackAreTaken(): void
+    {
+        foreach (['https://my.tracking202.com/api/v3/benchmarks', 'http://127.0.0.1:8788/x', 'http://localhost/x', ' http://[::1]:9/x '] as $url) {
+            $this->assertInstanceOf(BenchmarksClient::class, new BenchmarksClient($url));
+        }
+    }
+
+    public function testAnAnswerIsReadByItsStatus(): void
+    {
+        $this->assertTrue(ServiceAnswer::answered(200, ['ok' => true])->ok());
+        foreach ([409, 422, 403, 404, 413] as $status) {
+            $answer = ServiceAnswer::answered($status, ['ok' => false, 'error' => 'no', 'field' => 'contribution.month']);
+            $this->assertTrue($answer->refused(), (string) $status);
+            $this->assertStringContainsString('contribution.month', $answer->error);
+        }
+        foreach ([401, 429, 500, 503] as $status) {
+            $this->assertTrue(ServiceAnswer::answered($status, ['ok' => false])->retryLater(), (string) $status);
+        }
+        $this->assertTrue(ServiceAnswer::unreachable('down')->retryLater());
+    }
+
+    public function testFailuresInsideA200AndRedirectsAreNotSuccess(): void
+    {
+        $service = self::oneShot([
+            '/ok-false' => [200, '{"ok":false,"error":"nope"}'],
+            '/redirect' => [302, '{"ok":true}'],
+            '/not-json' => [200, '<html>'],
+        ]);
+        try {
+            foreach (['/ok-false', '/redirect', '/not-json'] as $path) {
+                $answer = (new BenchmarksClient($service['url'] . $path, 5))->contribute('{"identity":{}}');
+                $this->assertNull($answer->status, $path . ': ' . $answer->error);
+                $this->assertTrue($answer->retryLater());
+            }
+        } finally {
+            proc_terminate($service['process']);
+            proc_close($service['process']);
+        }
+    }
+
+    public function testABodyOverTheLimitIsNotSent(): void
+    {
+        $answer = (new BenchmarksClient('http://127.0.0.1:9/x'))->contribute(str_repeat('x', PayloadBuilder::MAX_BODY_BYTES + 1));
+        $this->assertNull($answer->status);
+        $this->assertStringContainsString('64KB', $answer->error);
+    }
+
+    /**
+     * @param array<string, array{int, string}> $answers path prefix => status, body
+     * @return array{url: string, process: resource}
+     */
+    private static function oneShot(array $answers): array
+    {
+        $dir = sys_get_temp_dir() . '/p202-bm-oneshot-' . bin2hex(random_bytes(5));
+        mkdir($dir, 0700);
+        file_put_contents($dir . '/router.php', '<?php $a = ' . var_export($answers, true) . ';'
+            . ' foreach ($a as $p => [$s, $b]) { if (str_starts_with($_SERVER["REQUEST_URI"], $p)) { http_response_code($s);'
+            . ' if ($s === 302) { header("Location: http://127.0.0.1:9/"); } echo $b; exit; } } http_response_code(404);');
+        $port = StandInService::freePort();
+        $process = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, $dir . '/router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        if (!is_resource($process)) {
+            throw new \RuntimeException('no server');
+        }
+        $until = microtime(true) + 5;
+        while (microtime(true) < $until && !is_resource(@fsockopen('127.0.0.1', $port, $e, $s, 0.2))) {
+            usleep(50000);
+        }
+
+        return ['url' => 'http://127.0.0.1:' . $port, 'process' => $process];
+    }
+}

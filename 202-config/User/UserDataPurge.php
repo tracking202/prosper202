@@ -204,6 +204,12 @@ final class UserDataPurge
         'DELETE FROM 202_review_plan_runs WHERE user_id = ?',
         'DELETE FROM 202_review_plan_checks WHERE user_id = ?',
         'DELETE FROM 202_review_plans WHERE user_id = ?',
+        // Shared benchmarks: the switches, group and contributor id, and
+        // the record of what was sent.
+        'DELETE FROM 202_benchmark_reads WHERE user_id = ?',
+        'DELETE FROM 202_benchmark_sends WHERE user_id = ?',
+        'DELETE FROM 202_benchmark_tools WHERE user_id = ?',
+        'DELETE FROM 202_benchmark_settings WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose

@@ -71,6 +71,12 @@ if (!defined('MESSAGING_API_URL')) {
 if (!defined('CHAT_PASS_URL')) {
     DEFINE('CHAT_PASS_URL', getenv('CHAT_PASS_URL') ?: 'https://my.tracking202.com/api/v3/chat/pass');
 }
+// The shared benchmarks service (Prosper202\Benchmarks\BenchmarksClient), with
+// the same environment override, e.g.
+// BENCHMARKS_API_URL=http://127.0.0.1:8788/api/v3/benchmarks (http only on loopback).
+if (!defined('BENCHMARKS_API_URL')) {
+    DEFINE('BENCHMARKS_API_URL', getenv('BENCHMARKS_API_URL') ?: 'https://my.tracking202.com/api/v3/benchmarks');
+}
 if (!defined('MESSAGING_SYNC_THROTTLE')) {
     DEFINE('MESSAGING_SYNC_THROTTLE', (int) (getenv('MESSAGING_SYNC_THROTTLE') ?: 20)); // seconds between per-user analytics deliveries
 }

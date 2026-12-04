@@ -183,6 +183,10 @@ function RunDailyCronjob()
         // purge. The subscription sweep is the hourly tier's.
         RunLtvMaintenance(\Prosper202\Ltv\LtvMaintenance::DAILY_JOBS, \Prosper202\Ltv\LtvMaintenance::DAILY_SECONDS);
 
+        // Shared benchmarks: each opted-in account's last completed month,
+        // sent once (Prosper202\Benchmarks\ContributionSender).
+        SendSharedBenchmarks();
+
         /* -------- NOW DELETE ALL THE OLD CRONJOB ENTRIES STUFF --------- */
         $mysql['cronjob_time'] = (int)$mysql['cronjob_time'] - 86400;
         $delete_sql = "DELETE FROM 202_cronjobs WHERE cronjob_time < " . $mysql['cronjob_time'] . "";
@@ -280,6 +284,10 @@ function RunHourlyCronJob()
         // report and records the rows past its action points.
         RunReviewPlans();
 
+        // Shared benchmarks: deletes the service could not be reached for,
+        // asked again until it confirms them.
+        RetrySharedBenchmarkDeletes();
+
         // LTV subscriptions that stopped renewing (trials and pauses too):
         // past_due once their period and grace are over, canceled 30 days
         // later, which MRR, churn and the customers' rollups read. Last,
@@ -376,6 +384,48 @@ function RunReviewPlans(): void
         }
     } catch (\Throwable $e) {
         error_log('Review plans failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The daily send of the shared benchmarks: deletes still queued are asked
+ * first, then each account with a tool switched on sends its last completed
+ * month, for up to two minutes. A month the service could not be reached for
+ * stays queued and goes with the next run; only a database error reading
+ * what to send lands in the catch, and the next day's run tries again.
+ */
+function SendSharedBenchmarks(): void
+{
+    try {
+        $db = getDatabaseConnection();
+        $conn = new \Prosper202\Database\Connection($db);
+        $registry = \Prosper202\Benchmarks\Registry::default();
+        (new \Prosper202\Benchmarks\BenchmarkDeletes($conn, $db, $registry))->retryQueued(time(), time() + 30);
+        $tally = (new \Prosper202\Benchmarks\ContributionSender($conn, $db, $registry))->run(time(), time() + 120);
+        if ($tally['sent'] + $tally['queued'] + $tally['refused'] > 0) {
+            echo 'Shared benchmarks: ' . $tally['sent'] . ' sent, ' . $tally['queued'] . ' waiting for the service, '
+                . $tally['refused'] . ' refused<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Shared benchmarks send failed: ' . $e->getMessage());
+    }
+}
+
+/** The shared benchmarks' deletes still queued, asked again every hour until the service confirms them. */
+function RetrySharedBenchmarkDeletes(): void
+{
+    try {
+        $db = getDatabaseConnection();
+        $tally = (new \Prosper202\Benchmarks\BenchmarkDeletes(new \Prosper202\Database\Connection($db), $db, \Prosper202\Benchmarks\Registry::default()))
+            ->retryQueued(time(), time() + 30);
+        if ($tally['deleted'] + $tally['pending'] + $tally['refused'] > 0) {
+            echo 'Shared benchmark deletes: ' . $tally['deleted'] . ' confirmed, ' . $tally['pending'] . ' still pending, '
+                . $tally['refused'] . ' refused<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Shared benchmark deletes failed: ' . $e->getMessage());
     }
 }
 

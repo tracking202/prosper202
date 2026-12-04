@@ -5903,6 +5903,12 @@ class UPGRADE
                 \Prosper202\Database\Tables\MiscTables::reviewPlans(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanRuns(),
+                // Shared benchmarks: every tool off until the account switches
+                // it on (no switch row is off), and the record of what is sent.
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSettings(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkTools(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSends(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkReads(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

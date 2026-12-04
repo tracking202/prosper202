@@ -273,6 +273,12 @@ final class TableRegistry
     public const string BOT202_FACEBOOK_PIXEL_CONTENT_TYPE = '202_bot202_facebook_pixel_content_type';
     public const string BOT202_FACEBOOK_PIXEL_CLICK_EVENTS = '202_bot202_facebook_pixel_click_events';
 
+    // Shared benchmarks (BenchmarkTables): each account's switches, group and what it sent
+    public const string BENCHMARK_SETTINGS = '202_benchmark_settings';
+    public const string BENCHMARK_TOOLS = '202_benchmark_tools';
+    public const string BENCHMARK_SENDS = '202_benchmark_sends';
+    public const string BENCHMARK_READS = '202_benchmark_reads';
+
     // ChatGPT Ads pixel on a landing page
     public const string LANDING_PAGE_OPENAI_PIXEL = '202_landing_page_openai_pixel';
 
