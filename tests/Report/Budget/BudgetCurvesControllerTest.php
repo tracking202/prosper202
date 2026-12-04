@@ -513,6 +513,7 @@ final class BudgetCurvesControllerTest extends TestCase
     {
         foreach ([[[], 1.0], [['break_even' => '2.5'], 2.5], [['break_even' => '0.4'], 0.4]] as [$params, $threshold]) {
             $answer = $this->controller(self::shoes())->curves($params);
+            $days = array_column(self::shoes(), 'days', 'name');
             self::assertSame(
                 ['basis' => 'return', 'value' => $threshold, 'source' => $params === [] ? 'default' : 'asked'],
                 $answer['break_even']
@@ -525,12 +526,11 @@ final class BudgetCurvesControllerTest extends TestCase
                 self::assertNotNull($row['break_even_spend'], $at);
                 self::assertSame($row['marginal'] >= $threshold, $row['today'] <= $row['break_even_spend'], $at);
                 self::assertNotNull($row['chance_pays'], $at);
-                $byChance = BreakEven::action($row['chance_pays']);
-                if (BreakEven::cutNeedsOwnDays($byChance, $row['average'], $threshold)) {
-                    self::assertContains($row['action'], [BreakEven::CUT, BreakEven::HOLD], $at);
-                } else {
-                    self::assertSame($byChance, $row['action'], $at);
-                }
+                self::assertSame(
+                    BreakEven::call($days[$row['name']], 'rev', $row['today'], $threshold, true)['action'],
+                    $row['action'],
+                    $at
+                );
                 self::assertEqualsWithDelta(
                     BreakEven::target($row['action'], $row['today'], $row['break_even_spend']),
                     $row['action_to'],
@@ -723,7 +723,7 @@ final class BudgetCurvesControllerTest extends TestCase
         $out = [];
         foreach ($rows as $i => $r) {
             $out[] = $r + ['name' => "S$i", 'state' => 'fit', 'note' => null, 'today' => 100.0, 'new' => 100.0,
-                'action' => null, 'ready_in_days' => null];
+                'action' => null, 'chance_pays' => null, 'ready_in_days' => null];
         }
 
         return $out;
@@ -770,6 +770,11 @@ final class BudgetCurvesControllerTest extends TestCase
             'the costliest flat source' => [
                 ['vary_spend', null, 'S1'], 'keep',
                 [$hold, $flat + ['today' => 300.0], $flat + ['today' => 200.0]],
+            ],
+            'the costliest hold that leans to a cut' => [
+                ['vary_spend', null, 'S2'], 'keep',
+                [$hold + ['chance_pays' => 0.5, 'today' => 900.0], $hold + ['chance_pays' => 0.2, 'today' => 100.0],
+                    $hold + ['chance_pays' => 0.05, 'today' => 400.0]],
             ],
             'curves but no limit' => [['needs_max_cpa', null, null], 'keep', [[], []], false],
             'the nearest wait' => [

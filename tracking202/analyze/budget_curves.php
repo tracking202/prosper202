@@ -346,7 +346,7 @@ template_top('Budget Curves');
             ? 'Raise where the next dollar very likely brings back at least ' . $evenText
             : 'Raise where the next conversion very likely costs at most ' . $evenText)
             . ', cut where it very likely does not, and hold the rest. No step is more than half of today\'s spend.',
-        'vary_spend' => 'Its spend has barely moved, so its own days cannot show where returns fall off.'
+        'vary_spend' => 'Its own days cannot yet show where its returns fall off.'
             . ' A week at a different budget gives its curve something to read.',
         'wait' => 'A curve needs 7 days with spend for each source.',
         'needs_max_cpa' => 'The next conversion always costs more than the average one, so there is no safe'
@@ -418,12 +418,14 @@ template_top('Budget Curves');
         ) {
             $note = 'Pays for itself overall, but its last dollars do not, so cutting back raises profit.';
         }
-        if (
-            $note === '' && $row['action'] === 'hold' && $row['chance_pays'] !== null
-            && $row['chance_pays'] <= BreakEven::CUT_CHANCE
-        ) {
-            $note = 'Pays for itself overall. Sources usually earn less on their last dollars, '
-                . 'but its own days do not show that yet, so it is left as it is.';
+        if ($note === '' && $row['action'] === 'hold' && $row['chance_pays'] !== null) {
+            if ($row['chance_pays'] <= BreakEven::CUT_CHANCE) {
+                $note = 'Its last dollars probably earn less than they cost, but its own days cannot yet show '
+                    . 'how fast its returns fall off, so it is left as it is.';
+            } elseif ($row['chance_pays'] >= BreakEven::SCALE_CHANCE) {
+                $note = 'Probably has room to grow, but its own days cannot yet rule out returns that fall off '
+                    . 'fast, so it is left as it is.';
+            }
         }
 
         return [$do, $doTone, $paysTo, $change, $note];

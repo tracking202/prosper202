@@ -5725,21 +5725,25 @@ paths:
         the most a conversion may cost (`max_cpa`, no default, since the
         next conversion always costs more than the average one).
         `break_even_spend` is the spend a day at which its next dollar brings
-        exactly that, and `action` is `scale` when the next dollar at today's
-        spend very likely pays for itself (in at least 80% of 400 draws of
-        the curve, `chance_pays`), `cut` when it very likely does not (at
-        most 20%), `hold` otherwise. A source whose average dollar pays for
-        itself is cut only when its own days, fitted with a wide prior on the
-        bend, also give at most 20%; otherwise it holds, whatever
-        `chance_pays` says. `action_to` is the budget a day to go
-        to, never more than half of today away. A source whose spend barely
-        moved has no curve to judge it by and no action unless its average
-        is below the break-even. `advice` is the one thing to do first:
+        exactly that. `chance_pays` is the chance, in 400 draws of the
+        curve, that the next dollar at today's spend pays for itself. The
+        curve's bend leans on the account's other sources where a source's
+        own days cannot show it, so `action` is read from its own days
+        twice: once leaning to returns that stay flat (a prior of 1.3 on the
+        bend, capped at 1) and once to returns that fall off fast (0.4).
+        `cut` when, even read flat, its next dollar brings at least 90% of
+        the break-even in at most 10% of draws; `scale` when, even read
+        steep, it brings more than 110% of it in at least 80%; `hold`
+        otherwise. `action_to` is the budget a day to go to, never more than
+        half of today away. A source whose spend barely moved has no curve
+        to judge it by and no action unless the flat read cuts it. `advice`
+        is the one thing to do first:
         `spend_less` (every source with spend is cut), `move`, `adjust` (act
         on each row's `action`, including when a move would give budget to
         a source the break-even cuts), `vary_spend` (change
         `vary_spend_of`'s budget by about 20% for a week so its curve can be
-        read), `wait` (`ready_in_days` more days of spend), `needs_max_cpa`,
+        read: its spend barely moved, or it holds though its curve gives
+        `chance_pays` of at most 20%), `wait` (`ready_in_days` more days of spend), `needs_max_cpa`,
         `not_enough`, `keep` or `no_spend`.
 
 
@@ -5842,7 +5846,9 @@ paths:
                   vary_spend_of:
                     type: string
                     nullable: true
-                    description: With advice vary_spend, the costliest source whose spend barely moved.
+                    description: >-
+                      With advice vary_spend, the costliest source whose own days cannot
+                      yet show where its returns fall off.
                   break_even:
                     type: object
                     required: [basis, value, source]
@@ -6016,7 +6022,10 @@ paths:
                         chance_pays:
                           type: number
                           nullable: true
-                          description: The chance (0 to 1) the next unit of spend at today's budget pays for itself.
+                          description: >-
+                            The chance (0 to 1), on the source's curve, that the next unit of
+                            spend at today's budget pays for itself. action is read from the
+                            source's own days, so it can hold where this is low or high.
                         ready_in_days:
                           type: integer
                           nullable: true

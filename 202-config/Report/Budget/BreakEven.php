@@ -15,16 +15,34 @@ namespace Prosper202\Report\Budget;
  * dollar at spend s brings A·b·s^(b-1), so it brings exactly the threshold t
  * at s = (A·b / t)^(1 / (1 - b)); b is clamped below 1, so that is defined.
  *
- * How sure that is comes from the fit's own error: the chance the next
- * dollar at today's spend brings at least t, over seeded draws of the curve
- * (as BudgetPlanner draws it). Scale when that is at least SCALE_CHANCE, cut
- * when it is at most CUT_CHANCE, hold otherwise; decide() holds a cut on a
- * source whose average dollar pays unless its own days carry the cut too.
+ * How sure that is comes from a fit's own error: the chance the next dollar
+ * at today's spend brings at least t, over seeded draws of the curve (as
+ * BudgetPlanner draws it). On the plan's curve that is chance_pays, and
+ * action() reads it alone.
+ *
+ * The call (call()) does not rest on the plan's curve, whose bend leans on
+ * the account's other sources: where a source's own days cannot show how
+ * fast its returns fall off, that bend is a guess, and a guess cuts sources
+ * whose returns stay flat. So its own days are read twice, once leaning to
+ * flat returns (FLAT_BEND) and once to returns that fall off fast
+ * (STEEP_BEND). Cut only when, even read flat, its next dollar very likely
+ * brings less than CUT_BELOW of t; raise only when, even read steep, it very
+ * likely brings more than RAISE_ABOVE of t; hold otherwise. Days that do
+ * show the bend move both reads to it, so the call follows them.
  */
 final class BreakEven
 {
     public const float SCALE_CHANCE = 0.8;
     public const float CUT_CHANCE = 0.2;
+    /** A cut needs the flat read to give its next dollar at most this chance of CUT_BELOW of t. */
+    public const float SURE_CUT_CHANCE = 0.1;
+    public const float CUT_BELOW = 0.9;
+    public const float RAISE_ABOVE = 1.1;
+    /** The prior on the bend of the flat read (draws capped at 1: no falloff) and of the steep read. */
+    public const float FLAT_BEND = 1.3;
+    public const float FLAT_SD = 0.5;
+    public const float STEEP_BEND = 0.4;
+    public const float STEEP_SD = 0.4;
     /** The most one suggestion cuts or raises a source's budget at once, as a share of today. */
     public const float MOST_CUT = 0.5;
     public const float MOST_RAISE = 0.5;
@@ -56,15 +74,20 @@ final class BreakEven
 
     /**
      * The chance the next dollar at $spend brings at least $threshold, over
-     * DRAWS seeded draws from the fit's error.
+     * DRAWS seeded draws from the fit's error, each draw's bend capped at
+     * $bendMax.
      *
      * @param array{
      *     a: float, b: float, m: float,
      *     cov: array{0: array{0: float, 1: float}, 1: array{0: float, 1: float}}
      * } $fit
      */
-    public static function chancePays(array $fit, float $spend, float $threshold): ?float
-    {
+    public static function chancePays(
+        array $fit,
+        float $spend,
+        float $threshold,
+        float $bendMax = BudgetPlanner::BEND_MAX
+    ): ?float {
         if (!($spend > 0) || !($threshold > 0)) {
             return null;
         }
@@ -90,7 +113,12 @@ final class BreakEven
         for ($k = 0; $k < self::DRAWS; $k++) {
             $z0 = $gauss();
             $z1 = $gauss();
-            $curve = BudgetPlanner::curveOf($fit['a'] + $l00 * $z0, $fit['b'] + $l10 * $z0 + $l11 * $z1, $fit['m']);
+            $curve = BudgetPlanner::curveOf(
+                $fit['a'] + $l00 * $z0,
+                $fit['b'] + $l10 * $z0 + $l11 * $z1,
+                $fit['m'],
+                $bendMax
+            );
             $pays += BudgetPlanner::marginal($curve, $spend) >= $threshold ? 1 : 0;
         }
 
@@ -107,30 +135,38 @@ final class BreakEven
     }
 
     /**
-     * Whether a cut must also be carried by the source's own days: when its
-     * average dollar pays for itself, only the curve's bend says its next
-     * one does not, and a source with few sales takes that bend mostly from
-     * how sources usually bend (BudgetPlanner's prior).
+     * The call on a source from its own days at today's $spend: the action
+     * and the two reads' chances (null when a read could not be fitted).
+     *
+     * @param list<array{d: int, spend: float, conv: float, rev: float}> $days
+     * @param 'rev'|'conv' $goal
+     * @return array{action: string, flat: ?float, steep: ?float}
      */
-    public static function cutNeedsOwnDays(string $action, ?float $average, float $threshold): bool
+    public static function call(array $days, string $goal, float $spend, float $threshold, bool $weekdays): array
     {
-        return $action === self::CUT && $average !== null && $average >= $threshold;
+        $flatFit = BudgetPlanner::ownFit($days, $goal, self::FLAT_BEND, self::FLAT_SD, $weekdays);
+        $steepFit = BudgetPlanner::ownFit($days, $goal, self::STEEP_BEND, self::STEEP_SD, $weekdays);
+        $flat = $flatFit === null ? null : self::chancePays($flatFit, $spend, $threshold * self::CUT_BELOW, 1.0);
+        $steep = $steepFit === null ? null : self::chancePays($steepFit, $spend, $threshold * self::RAISE_ABOVE);
+
+        return ['action' => self::decide($flat, $steep), 'flat' => $flat, 'steep' => $steep];
     }
 
     /**
-     * The action, with such a cut held unless the source's days fitted with
-     * a wide prior on the bend (BudgetPlanner::ownFit()) also give at most
-     * CUT_CHANCE ($ownChance; null when they could not be fitted).
+     * Cut when the flat read gives at most SURE_CUT_CHANCE, raise when the
+     * steep read gives at least SCALE_CHANCE, hold when neither or both (or
+     * a read is missing for its side).
      */
-    public static function decide(float $chance, ?float $ownChance, ?float $average, float $threshold): string
+    public static function decide(?float $flat, ?float $steep): string
     {
-        $action = self::action($chance);
-        $ownCuts = $ownChance !== null && $ownChance <= self::CUT_CHANCE;
-        if (self::cutNeedsOwnDays($action, $average, $threshold) && !$ownCuts) {
-            return self::HOLD;
-        }
+        $cut = $flat !== null && $flat <= self::SURE_CUT_CHANCE;
+        $raise = $steep !== null && $steep >= self::SCALE_CHANCE;
 
-        return $action;
+        return match (true) {
+            $cut && !$raise => self::CUT,
+            $raise && !$cut => self::SCALE,
+            default => self::HOLD,
+        };
     }
 
     /**

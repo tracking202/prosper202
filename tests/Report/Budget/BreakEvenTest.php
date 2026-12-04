@@ -49,72 +49,85 @@ final class BreakEvenTest extends TestCase
         self::assertSame(BreakEven::CUT, BreakEven::action(0.0));
     }
 
-    public function testACutOnASourceWhoseAverageDollarPaysNeedsItsOwnDays(): void
+    public function testACutNeedsTheFlatReadAndARaiseTheSteepOne(): void
     {
-        // Average below break-even: the cut needs nothing more.
-        self::assertFalse(BreakEven::cutNeedsOwnDays(BreakEven::CUT, 0.9, 1.0));
-        self::assertSame(BreakEven::CUT, BreakEven::decide(0.1, null, 0.9, 1.0));
-        self::assertSame(BreakEven::CUT, BreakEven::decide(0.1, 0.9, 0.9, 1.0));
-        // Average at or above it: cut only when its own days say so too.
-        self::assertTrue(BreakEven::cutNeedsOwnDays(BreakEven::CUT, 1.0, 1.0));
-        self::assertSame(BreakEven::CUT, BreakEven::decide(0.1, 0.2, 1.2, 1.0));
-        self::assertSame(BreakEven::HOLD, BreakEven::decide(0.1, 0.21, 1.2, 1.0));
-        self::assertSame(BreakEven::HOLD, BreakEven::decide(0.1, null, 1.2, 1.0), 'no own fit, no cut');
-        self::assertSame(BreakEven::HOLD, BreakEven::decide(0.1, 0.95, 1.2, 1.0), 'a hold, never a raise');
-        // Other actions are the chance's own.
-        self::assertFalse(BreakEven::cutNeedsOwnDays(BreakEven::SCALE, 1.2, 1.0));
-        self::assertSame(BreakEven::SCALE, BreakEven::decide(0.9, 0.0, 1.2, 1.0));
-        self::assertSame(BreakEven::HOLD, BreakEven::decide(0.5, 0.0, 1.2, 1.0));
+        self::assertSame(BreakEven::CUT, BreakEven::decide(0.1, 0.0));
+        self::assertSame(BreakEven::CUT, BreakEven::decide(0.0, null));
+        self::assertSame(BreakEven::HOLD, BreakEven::decide(0.11, 0.0), 'flat read not sure enough');
+        self::assertSame(BreakEven::SCALE, BreakEven::decide(0.9, 0.8));
+        self::assertSame(BreakEven::SCALE, BreakEven::decide(null, 1.0));
+        self::assertSame(BreakEven::HOLD, BreakEven::decide(0.9, 0.79), 'steep read not sure enough');
+        self::assertSame(BreakEven::HOLD, BreakEven::decide(0.05, 0.9), 'both fire: the reads disagree');
+        self::assertSame(BreakEven::HOLD, BreakEven::decide(null, null), 'no fit, no call');
+    }
+
+    /** @return array{0: list<array{d: int, spend: float, conv: float, rev: float}>, 1: float, 2: float, 3: array<string, mixed>} days, today's spend, average, plan fit */
+    private static function source(int $seed, float $sales, float $bend, float $value): array
+    {
+        $groups = (new BudgetDays($seed))->make(
+            [['name' => 'S', 'spend' => 100.0, 'sales' => $sales, 'bend' => $bend, 'value' => $value]],
+            42
+        );
+        $c = BudgetPlanner::plan($groups, 20441, true, ['weekdays' => true])['camps'][0];
+        self::assertSame(BudgetPlanner::STATE_FIT, $c['state']);
+
+        return [$groups[0]['days'], $c['cur'], $c['y'] / $c['spend'], $c['fit']];
     }
 
     /**
-     * A source with constant returns (bend 1, $1.20 back per dollar) and few
-     * sales: its bend comes mostly from the prior, which says its next dollar
-     * earns less than its average, so the chance alone cuts it.
+     * Constant returns (bend 1, $1.20 back per dollar) and few sales: the
+     * plan's prior bend alone says its next dollar loses, but its own days
+     * cannot rule out that it keeps paying, so it is left as it is.
      */
     public function testAFewSalesSourceThatPaysIsHeldNotCutOnThePriorAlone(): void
     {
-        $groups = (new BudgetDays(5))->make(
-            [['name' => 'Flat', 'spend' => 100.0, 'sales' => 1.2, 'bend' => 1.0, 'value' => 100.0]],
-            42
-        );
-        $c = BudgetPlanner::plan($groups, 20441, true, ['weekdays' => true])['camps'][0];
-        self::assertSame(BudgetPlanner::STATE_FIT, $c['state']);
-        $average = $c['y'] / $c['spend'];
+        [$days, $cur, $average, $fit] = self::source(5, 1.2, 1.0, 100.0);
         self::assertGreaterThan(1.0, $average);
-        $chance = BreakEven::chancePays($c['fit'], $c['cur'], 1.0);
+        $chance = BreakEven::chancePays($fit, $cur, 1.0);
         self::assertNotNull($chance);
-        self::assertSame(BreakEven::CUT, BreakEven::action($chance), 'the prior-led curve cuts it');
-        self::assertLessThan(BudgetPlanner::OWN_SHARE_FLAT, $c['fit']['own']);
-
-        $own = BudgetPlanner::ownFit($groups[0]['days'], 'rev', $c['prior'], true);
-        self::assertNotNull($own);
-        $ownChance = BreakEven::chancePays($own, $c['cur'], 1.0);
-        self::assertGreaterThan(BreakEven::CUT_CHANCE, $ownChance);
-        self::assertSame(BreakEven::HOLD, BreakEven::decide($chance, $ownChance, $average, 1.0));
+        self::assertSame(BreakEven::CUT, BreakEven::action($chance), 'the plan curve alone cuts it');
+        $call = BreakEven::call($days, 'rev', $cur, 1.0, true);
+        self::assertGreaterThan(BreakEven::SURE_CUT_CHANCE, $call['flat']);
+        self::assertSame(BreakEven::HOLD, $call['action']);
     }
 
-    /** Bend 0.4 and many sales: the next dollar brings about $0.56 though the average brings $1.40. */
-    public function testASourceWhoseOwnDaysShowTheFalloffIsStillCut(): void
+    /** Bend 0.4 and many sales: the next dollar brings about $0.53 though the average brings $1.30. */
+    public function testASourceWhoseOwnDaysShowTheFalloffIsCut(): void
     {
-        $groups = (new BudgetDays(1))->make(
-            [['name' => 'Bent', 'spend' => 100.0, 'sales' => 40.0, 'bend' => 0.4, 'value' => 3.5]],
-            42
-        );
-        $c = BudgetPlanner::plan($groups, 20441, true, ['weekdays' => true])['camps'][0];
-        self::assertSame(BudgetPlanner::STATE_FIT, $c['state']);
-        $average = $c['y'] / $c['spend'];
+        [$days, $cur, $average] = self::source(1, 40.0, 0.4, 3.5);
         self::assertGreaterThan(1.0, $average);
-        $chance = BreakEven::chancePays($c['fit'], $c['cur'], 1.0);
-        self::assertNotNull($chance);
-        $own = BudgetPlanner::ownFit($groups[0]['days'], 'rev', $c['prior'], true);
-        self::assertNotNull($own);
-        self::assertLessThan(0.6, $own['b']);
-        $ownChance = BreakEven::chancePays($own, $c['cur'], 1.0);
-        self::assertSame(BreakEven::CUT, BreakEven::decide($chance, $ownChance, $average, 1.0));
+        $call = BreakEven::call($days, 'rev', $cur, 1.0, true);
+        self::assertLessThanOrEqual(BreakEven::SURE_CUT_CHANCE, $call['flat'], 'losing even read flat');
+        self::assertSame(BreakEven::CUT, $call['action']);
     }
 
-    public function testTheOwnFitIsTheWidePriorOneAndFollowsTheWeekdays(): void
+    public function testASourceLosingOnAverageIsCut(): void
+    {
+        [$days, $cur, $average] = self::source(2, 30.0, 1.0, 2.5);
+        self::assertLessThan(0.8, $average);
+        self::assertSame(BreakEven::CUT, BreakEven::call($days, 'rev', $cur, 1.0, true)['action']);
+    }
+
+    /** Bend 0.9, $1.99 back per dollar on average: paying even read steep. */
+    public function testASourceThatPaysEvenIfReturnsFallOffFastIsRaised(): void
+    {
+        [$days, $cur, $average] = self::source(3, 40.0, 0.9, 5.0);
+        self::assertGreaterThan(1.5, $average);
+        $call = BreakEven::call($days, 'rev', $cur, 1.0, true);
+        self::assertGreaterThanOrEqual(BreakEven::SCALE_CHANCE, $call['steep']);
+        self::assertSame(BreakEven::SCALE, $call['action']);
+        self::assertSame(BreakEven::SCALE, BreakEven::call($days, 'rev', $cur, 1.0, false)['action']);
+    }
+
+    public function testNoDaysNoCall(): void
+    {
+        self::assertSame(
+            ['action' => BreakEven::HOLD, 'flat' => null, 'steep' => null],
+            BreakEven::call([], 'rev', 100.0, 1.0, true)
+        );
+    }
+
+    public function testTheReadsAreFittedFromTheSourcesOwnDaysAndFollowTheWeekdays(): void
     {
         $days = (new BudgetDays(3))->make(
             [['name' => 'S', 'spend' => 100.0, 'sales' => 1.2, 'bend' => 1.0, 'value' => 100.0]],
@@ -122,15 +135,27 @@ final class BreakEvenTest extends TestCase
         )[0]['days'];
         $pts = array_map(static fn (array $r): array => ['s' => $r['spend'], 'y' => $r['rev']], $days);
         self::assertSame(
-            BudgetPlanner::fitCurve($pts, 0.6, BudgetPlanner::OWN_SD, false),
-            BudgetPlanner::ownFit($days, 'rev', 0.6, false)
+            BudgetPlanner::fitCurve($pts, 1.3, 0.5, false),
+            BudgetPlanner::ownFit($days, 'rev', 1.3, 0.5, false)
         );
-        $withDays = BudgetPlanner::ownFit($days, 'rev', 0.6, true);
+        $withDays = BudgetPlanner::ownFit($days, 'rev', 1.3, 0.5, true);
         self::assertNotNull($withDays);
         self::assertArrayHasKey('weekday', $withDays);
-        $conv = BudgetPlanner::ownFit($days, 'conv', 0.6, false);
         $convPts = array_map(static fn (array $r): array => ['s' => $r['spend'], 'y' => $r['conv']], $days);
-        self::assertSame(BudgetPlanner::fitCurve($convPts, 0.6, BudgetPlanner::OWN_SD, true), $conv);
+        self::assertSame(
+            BudgetPlanner::fitCurve($convPts, 0.4, 0.4, true),
+            BudgetPlanner::ownFit($days, 'conv', 0.4, 0.4, false)
+        );
+    }
+
+    public function testTheFlatReadLetsTheBendReachAStraightLine(): void
+    {
+        $fit = ['a' => log(500.0), 'b' => 1.3, 'm' => log(300.0), 'cov' => [[0.01, 0.002], [0.002, 0.02]]];
+        $capped = BreakEven::chancePays($fit, 300.0, 2.0);
+        $straight = BreakEven::chancePays($fit, 300.0, 2.0, 1.0);
+        self::assertNotNull($capped);
+        self::assertNotNull($straight);
+        self::assertGreaterThan($capped, $straight);
     }
 
     public function testOneSuggestionMovesABudgetAtMostHalfOfToday(): void

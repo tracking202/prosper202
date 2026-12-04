@@ -50,11 +50,12 @@ var reportBudgetCmd = &cobra.Command{
 		"Each source is also held to a break-even: --break-even, the revenue a dollar has to bring back (default 1; 2.5\n" +
 		"at a 40% margin), or with --goal conversions --max-cpa, the most a conversion may cost (no default: without it\n" +
 		"no source is raised or cut). break_even_spend is the spend a day where its next dollar stops paying for itself,\n" +
-		"and action is scale, hold or cut: scale when the next dollar at today's spend pays in 8 of 10 draws of its\n" +
-		"curve, cut when in 2 or fewer, to action_to (at most half of today's spend either way). advice is the one\n" +
-		"thing to do first: spend_less, move, adjust, vary_spend (spend barely moved, so change vary_spend_of's budget\n" +
-		"by about 20% for a week), wait (ready_in_days more days of spend), needs_max_cpa, not_enough, keep or\n" +
-		"no_spend.\n\n" +
+		"and action is scale, hold or cut, to action_to (at most half of today's spend either way): cut when, even if\n" +
+		"its returns stay flat, its next dollar very likely brings less than 90% of the break-even; scale when, even\n" +
+		"if they fall off fast, it very likely brings more than 110%; hold otherwise (chance_pays is how sure its\n" +
+		"fitted curve alone is). advice is the one thing to do first: spend_less, move, adjust, vary_spend (its days\n" +
+		"cannot yet show where returns fall off, so change vary_spend_of's budget by about 20% for a week), wait\n" +
+		"(ready_in_days more days of spend), needs_max_cpa, not_enough, keep or no_spend.\n\n" +
 		"verdict is move, keep (the gain is too small or too unsure), not_enough (fewer than two sources with 7 days of\n" +
 		"spend and something back) or no_spend. A source without enough days keeps its budget (state held or paused,\n" +
 		"and a note saying why); one with spend and nothing back (no_outcome) can give budget but takes none. The 20\n" +
@@ -466,7 +467,7 @@ func budgetSummaryNote(a budgetAnswer) string {
 		if a.VarySpendOf != nil {
 			name = *a.VarySpendOf
 		}
-		note = fmt.Sprintf("Change %s's budget by about 20%% for a week: its spend has barely moved, so its own days cannot show where returns fall off.", name)
+		note = fmt.Sprintf("Change %s's budget by about 20%% for a week: its own days cannot yet show where its returns fall off.", name)
 	case "wait":
 		days := 1
 		if a.ReadyInDays != nil {

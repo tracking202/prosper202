@@ -41,8 +41,6 @@ final class BudgetPlanner
     public const int MIN_SPEND_DAYS = 7;
     /** Below this share of what is known about its bend coming from its own days, a curve is "flat". */
     public const float OWN_SHARE_FLAT = 0.35;
-    /** The prior's spread on b when a source's own days are asked to carry a call (ownFit()). */
-    public const float OWN_SD = 1.0;
     /** z for the 10th and 90th percentiles. */
     public const float Z80 = 1.2816;
 
@@ -173,21 +171,22 @@ final class BudgetPlanner
     }
 
     /**
-     * A source's days refitted with a wide prior on the bend (OWN_SD around
-     * $priorMean), so what its own days say can be told from how sources
-     * usually bend. Weekdays are fitted as plan() fits them.
+     * A source's days fitted on their own, with the prior on the bend given
+     * ($priorMean, $priorSd) in place of the account's, so a call can be read
+     * under a bend its days cannot rule out. Weekdays are fitted as plan()
+     * fits them.
      *
      * @param list<array{d: int, spend: float, conv: float, rev: float}> $days
      * @param 'rev'|'conv' $goal
      * @return array<string, mixed>|null fitCurve()'s record, or WeekdayCurve::fit()'s
      */
-    public static function ownFit(array $days, string $goal, float $priorMean, bool $weekdays): ?array
+    public static function ownFit(array $days, string $goal, float $priorMean, float $priorSd, bool $weekdays): ?array
     {
         $pts = self::points($days, $goal);
 
         return $weekdays && WeekdayCurve::enough($pts)
-            ? WeekdayCurve::fit($pts, $priorMean, self::OWN_SD, $goal !== 'rev')
-            : self::fitCurve($pts, $priorMean, self::OWN_SD, $goal !== 'rev');
+            ? WeekdayCurve::fit($pts, $priorMean, $priorSd, $goal !== 'rev')
+            : self::fitCurve($pts, $priorMean, $priorSd, $goal !== 'rev');
     }
 
     /**
@@ -210,10 +209,14 @@ final class BudgetPlanner
         return $pts;
     }
 
-    /** @return array{A: float, b: float} */
-    public static function curveOf(float $a, float $b, float $m): array
+    /**
+     * The curve of fitted (a, b, m), b clamped to [BEND_MIN, $bendMax].
+     *
+     * @return array{A: float, b: float}
+     */
+    public static function curveOf(float $a, float $b, float $m, float $bendMax = self::BEND_MAX): array
     {
-        $bb = self::jsMin(self::BEND_MAX, self::jsMax(self::BEND_MIN, $b));
+        $bb = self::jsMin($bendMax, self::jsMax(self::BEND_MIN, $b));
 
         return ['A' => exp($a - $bb * $m), 'b' => $bb];
     }

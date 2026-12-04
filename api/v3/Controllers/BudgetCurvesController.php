@@ -460,26 +460,17 @@ final class BudgetCurvesController
         }
         $curve = $c['curve'];
         $evenAt = $threshold === null || $note === 'spend_barely_moved' ? null : BreakEven::spend($curve, $threshold);
+        $call = $threshold === null ? null : BreakEven::call($group['days'], $goal, $c['cur'], $threshold, true);
         if ($note === 'spend_barely_moved') {
             // Its own days cannot show how returns change with spend, so its
-            // break-even is not read off the curve. The next dollar brings no
-            // more than the average one (b < 1), so a source whose average
-            // dollar is below break-even is cut; any other waits for a change.
+            // break-even is not read off the curve. Read flat, its next dollar
+            // brings what its average one does, so it is cut when that is
+            // surely below break-even; any other waits for a change.
             $chance = null;
-            $action = $threshold !== null && $row['average'] !== null && $row['average'] < $threshold
-                ? BreakEven::CUT
-                : null;
+            $action = $call !== null && $call['action'] === BreakEven::CUT ? BreakEven::CUT : null;
         } else {
             $chance = $threshold === null ? null : BreakEven::chancePays($c['fit'], $c['cur'], $threshold);
-            $action = null;
-            if ($chance !== null && $threshold !== null) {
-                $own = null;
-                if (BreakEven::cutNeedsOwnDays(BreakEven::action($chance), $row['average'], $threshold)) {
-                    $ownFit = BudgetPlanner::ownFit($group['days'], $goal, $c['prior'], true);
-                    $own = $ownFit === null ? null : BreakEven::chancePays($ownFit, $c['cur'], $threshold);
-                }
-                $action = BreakEven::decide($chance, $own, $row['average'], $threshold);
-            }
+            $action = $call === null ? null : $call['action'];
         }
         $row += [
             'action' => $action,
@@ -589,9 +580,14 @@ final class BudgetCurvesController
         if (array_filter($actions, static fn (string $a): bool => $a !== BreakEven::HOLD) !== []) {
             return ['adjust', null, null];
         }
+        // A source whose spend barely moved, or one held because its days
+        // cannot yet show whether its returns fall off though its curve leans
+        // to a cut, is read once its budget changes.
         $flat = array_values(array_filter(
             $rows,
-            static fn (array $r): bool => $r['note'] === 'spend_barely_moved' && $r['action'] === null
+            static fn (array $r): bool => ($r['note'] === 'spend_barely_moved' && $r['action'] === null)
+                || ($r['action'] === BreakEven::HOLD && $r['chance_pays'] !== null
+                    && $r['chance_pays'] <= BreakEven::CUT_CHANCE)
         ));
         if ($flat !== []) {
             usort($flat, static fn (array $a, array $b): int => $b['today'] <=> $a['today']);

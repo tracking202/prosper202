@@ -213,14 +213,14 @@ final class BudgetCurvesIntegrationTest extends TestCase
             // held to the default break-even, revenue back per dollar of 1
             $even = BreakEven::spend($c['curve'], 1.0);
             self::assertEqualsWithDelta($even, $row['break_even_spend'], $even * 1e-9, $c['name']);
-            $chance = BreakEven::chancePays($c['fit'], $c['cur'], 1.0);
-            $average = $c['y'] / $c['spend'];
-            $own = null;
-            if (BreakEven::cutNeedsOwnDays(BreakEven::action($chance), $average, 1.0)) {
-                $ownFit = BudgetPlanner::ownFit($c['days'], 'rev', $c['prior'], true);
-                $own = $ownFit === null ? null : BreakEven::chancePays($ownFit, $c['cur'], 1.0);
+            // read from the source's own days as stored
+            $call = BreakEven::call($c['days'], 'rev', $c['cur'], 1.0, true)['action'];
+            if ($row['note'] === 'spend_barely_moved') {
+                self::assertSame($call === BreakEven::CUT ? BreakEven::CUT : null, $row['action'], $c['name']);
+            } else {
+                self::assertSame(BreakEven::chancePays($c['fit'], $c['cur'], 1.0), $row['chance_pays'], $c['name']);
+                self::assertSame($call, $row['action'], $c['name']);
             }
-            self::assertSame(BreakEven::decide($chance, $own, $average, 1.0), $row['action'], $c['name']);
         }
         self::assertSame(['basis' => 'return', 'value' => 1.0, 'source' => 'default'], $answer['break_even']);
         self::assertContains($answer['advice'], BudgetCurvesController::ADVICE);
