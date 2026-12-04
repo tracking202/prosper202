@@ -51,7 +51,9 @@ final class LtvTables
      * (Prosper202\Ltv\Payback\Learning\PaybackLearner): one row per account
      * and currency, the fit as JSON with its backtests, refreshed by the
      * hourly maintenance once a day and on demand, so a report reads it without fitting.
-     * status is 'fitted' or 'failed' (message says why).
+     * status is 'fitted' or 'failed' (message says why); tried_at is the last
+     * attempt, fitted or not, so an account whose fit keeps failing waits
+     * behind the others.
      */
     public static function paybackLearning(): SchemaDefinition
     {
@@ -65,6 +67,7 @@ final class LtvTables
                 `message` varchar(500) DEFAULT NULL,
                 `fitted_at` int(10) unsigned NOT NULL,
                 `data_through` int(10) unsigned NOT NULL,
+                `tried_at` int(10) unsigned NOT NULL DEFAULT 0,
                 `fit_seconds` decimal(8,2) NOT NULL DEFAULT '0.00',
                 `model` mediumtext DEFAULT NULL,
                 PRIMARY KEY (`user_id`,`currency`)

@@ -285,7 +285,7 @@ final class PaybackLearningIntegrationTest extends TestCase
         $store->read(1, 'USD');
     }
 
-    public function testTheMaintenanceRefitsAccountsWithRevenueOldestFirst(): void
+    public function testTheMaintenanceRefitsAccountsWithRevenueLeastRecentlyTriedFirst(): void
     {
         $this->events([[1, 1, null, 'payment', 10, 100], [2, 1, null, 'payment', 10, 100], [3, 1, null, 'payment', 10, 100],
             [4, 1, null, 'payment', 10, 100]]);
@@ -300,8 +300,12 @@ final class PaybackLearningIntegrationTest extends TestCase
         $store->saveFitted(4, 'USD', $model, 9600, 1.0);
         $this->exec('UPDATE 202_payback_learning SET model_version = model_version - 1 WHERE user_id = 4');
         // 5 has no revenue; 3 is fitted after the cut; 4's is of an older version.
-        self::assertSame([1, 4, 2], $store->due(9000, 10));
+        self::assertSame([1, 2, 4], $store->due(9000, 10));
         self::assertSame([1], $store->due(9000, 1));
+        // 2's refit failed: its old model stays due, behind the accounts not tried since.
+        $store->saveFailed(2, 'USD', 'No luck.', 9700);
+        self::assertSame([1, 4, 2], $store->due(9000, 10));
+        self::assertSame(5000, $store->read(2, 'USD')['fitted_at']);
     }
 
     public function testARefreshFitsTheAccountInItsCurrencyAndAFailureIsRecorded(): void

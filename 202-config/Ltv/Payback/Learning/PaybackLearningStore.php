@@ -69,19 +69,21 @@ final class PaybackLearningStore
         }
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_payback_learning
-                 (user_id, currency, model_version, status, message, fitted_at, data_through, fit_seconds, model)
-             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)
+                 (user_id, currency, model_version, status, message, fitted_at, data_through, tried_at, fit_seconds,
+                  model)
+             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE model_version = VALUES(model_version), status = VALUES(status), message = NULL,
-                 fitted_at = VALUES(fitted_at), data_through = VALUES(data_through),
+                 fitted_at = VALUES(fitted_at), data_through = VALUES(data_through), tried_at = VALUES(tried_at),
                  fit_seconds = VALUES(fit_seconds), model = VALUES(model)'
         );
-        $this->conn->bind($stmt, 'isisiids', [
+        $this->conn->bind($stmt, 'isisiiids', [
             $userId,
             $currency,
             PaybackLearner::MODEL_VERSION,
             self::FITTED,
             $fittedAt,
             (int) $model['now'],
+            $fittedAt,
             round($seconds, 2),
             $json,
         ]);
@@ -93,19 +95,22 @@ final class PaybackLearningStore
     {
         $stmt = $this->conn->prepareWrite(
             "INSERT INTO 202_payback_learning
-                 (user_id, currency, model_version, status, message, fitted_at, data_through, fit_seconds, model)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL)
+                 (user_id, currency, model_version, status, message, fitted_at, data_through, tried_at, fit_seconds,
+                  model)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
              ON DUPLICATE KEY UPDATE
+                 tried_at = VALUES(tried_at),
                  message = IF(status = 'fitted', message, VALUES(message)),
                  fitted_at = IF(status = 'fitted', fitted_at, VALUES(fitted_at)),
                  data_through = IF(status = 'fitted', data_through, VALUES(data_through))"
         );
-        $this->conn->bind($stmt, 'isissii', [
+        $this->conn->bind($stmt, 'isissiii', [
             $userId,
             $currency,
             PaybackLearner::MODEL_VERSION,
             self::FAILED,
             mb_substr($message, 0, 500),
+            $at,
             $at,
             $at,
         ]);
@@ -114,7 +119,9 @@ final class PaybackLearningStore
 
     /**
      * Accounts with Customer LTV revenue whose model is missing, of another
-     * version or fitted before $before, fewest-recently fitted first.
+     * version or fitted before $before, least recently tried first: an
+     * account whose fit keeps failing keeps its old fitted_at, and would
+     * otherwise come first every hour and take the budget from the rest.
      *
      * @return list<int>
      */
@@ -127,10 +134,10 @@ final class PaybackLearningStore
              WHERE EXISTS (SELECT 1 FROM 202_revenue_events re WHERE re.user_id = u.user_id)
              GROUP BY u.user_id
              HAVING COALESCE(MAX(CASE WHEN pl.model_version = ? THEN pl.fitted_at END), 0) < ?
-             ORDER BY COALESCE(MAX(CASE WHEN pl.model_version = ? THEN pl.fitted_at END), 0), u.user_id
+             ORDER BY COALESCE(MAX(pl.tried_at), 0), u.user_id
              LIMIT ?'
         );
-        $this->conn->bind($stmt, 'iiii', [PaybackLearner::MODEL_VERSION, $before, PaybackLearner::MODEL_VERSION, $limit]);
+        $this->conn->bind($stmt, 'iii', [PaybackLearner::MODEL_VERSION, $before, $limit]);
         $ids = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $ids[] = (int) $row['user_id'];
