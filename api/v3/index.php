@@ -844,6 +844,15 @@ try {
                 return $crud($cls)->botClicks($queryParams);
             });
         });
+        // Payback months and LTV:CAC per traffic source: the reports' cost
+        // beside per-source revenue, churn and expansion, and no customer's
+        // details, so it is the reports' (an AI connection reads it without
+        // Customer LTV's customer records). Money that a role without
+        // access_to_campaign_data would see masked is refused, not masked.
+        $router->get('/reports/payback', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PaybackController::class)->payback($queryParams);
+        });
 
         // The media buyer skills: instructions for an AI assistant, written
         // for the settings sent and the account's currency. They hold no
@@ -1762,7 +1771,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|fatigue|bot-clicks|skills[/{id}|/check]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|fatigue|payback|bot-clicks|skills[/{id}|/check]|review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',

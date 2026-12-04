@@ -87,8 +87,9 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// 35,811, to 45,900 for report_bot_clicks, which brought it to 45,856, and
 	// to 47,300 for text_ad_check_copy, which met it at 45,856.
 	// Raised to 49,600 for report_late_sales, which met it at 49,562, and to
-	// 52,100 for report_fatigue, which met it at 52,068.
-	const budget = 52100
+	// 52,100 for report_fatigue, which met it at 52,068, and to 54,000 for
+	// ltv_payback (1,878), which brought it to 53,970.
+	const budget = 54000
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -411,6 +412,7 @@ var mcpDeferredAnswerSources = map[string]string{
 	"spend":         "SpendLedgerController.php",
 	"ppc-account":   "PpcAccountPixelsController.php",
 	"maxx":          "MaxxController.php",
+	"ltv":           "PaybackController.php",
 	"text-ad":       "TextAdsController.php",
 	"report":        "ReportsController.php",
 	"skill":         "SkillsController.php",
@@ -483,19 +485,19 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		return out
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,destination_test,ad_connection_list,ad_connection_check,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
+		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,report_fatigue,report_late_sales,text_ad_check_copy,report_bot_clicks,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete" {
 		t.Errorf("--deferred lists %s", got)
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ppc_account_pixel_list,"+
+	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ppc_account_pixel_list,"+
 		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,report_fatigue,report_late_sales,text_ad_check_copy,report_bot_clicks,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "destination_list,destination_deliveries,ad_connection_list,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
+		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,report_fatigue,report_late_sales,text_ad_check_copy,report_bot_clicks,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs" {

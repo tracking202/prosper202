@@ -188,6 +188,7 @@ final class UserTables
                 `user_ltv_personalization_fields` varchar(500) NOT NULL DEFAULT '',
                 `user_ltv_score_weights` varchar(100) NOT NULL DEFAULT '',
                 `user_ltv_rec_fatigue` varchar(20) NOT NULL DEFAULT '',
+                `user_payback_margin_pct` decimal(5,2) DEFAULT NULL,
                 `lpo_site_key` varchar(64) NOT NULL DEFAULT '',
                 `lpo_status` varchar(16) NOT NULL DEFAULT '',
                 `lpo_bridge_config` text DEFAULT NULL,

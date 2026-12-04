@@ -5895,7 +5895,8 @@ class UPGRADE
                 // Consent: the banner's settings, off for the accounts already
                 // here (_upgrade_consent_banner()), and the record of each
                 // visitor's choice with the wording it was made under
-                // (Prosper202\Consent).
+                // (Prosper202\Consent). usersPref() also brings the gross margin
+                // Analyze › Payback saves, NULL until an account saves one.
                 \Prosper202\Database\Tables\UserTables::usersPref(),
                 \Prosper202\Database\Tables\ClickTables::consentRecords(),
                 \Prosper202\Database\Tables\ClickTables::consentNotices(),

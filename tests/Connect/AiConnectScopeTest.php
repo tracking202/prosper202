@@ -15,11 +15,12 @@ use Tests\TestCase;
  */
 final class AiConnectScopeTest extends TestCase
 {
-    private function keyFor(string $access): Auth
+    private function keyFor(string $access, bool $customerRecords = false): Auth
     {
+        $scope = (string) AiConnect::scopeFor($access, $customerRecords);
         $db = $this->createMysqliMock([
             "SHOW COLUMNS FROM 202_api_keys LIKE 'scope'" => ['Field' => 'scope'],
-            '202_api_keys' => ['user_id' => 5, 'user_active' => 1, 'scope' => (string) AiConnect::scopeFor($access)],
+            '202_api_keys' => ['user_id' => 5, 'user_active' => 1, 'scope' => $scope],
             '202_user_role' => [['role_name' => 'admin']],
         ]);
         return Auth::fromRequest(['Authorization' => 'Bearer key'], $db);
@@ -62,6 +63,45 @@ final class AiConnectScopeTest extends TestCase
             // that reaches users, API keys or settings.
             foreach (['*', 'read', 'stage', 'write'] as $global) {
                 self::assertFalse($key->coversScopeToken($global), "$access mints $global");
+            }
+        }
+    }
+
+    /**
+     * Customer LTV carries each customer's personal details, so a connection
+     * reads it only when the person approving ticked the customer records;
+     * payback per source is a reports read, which every connection has.
+     */
+    public function testCustomerLtvIsReadOnlyWithTheCustomerRecords(): void
+    {
+        self::assertSame(['ltv'], AiConnect::OPT_IN_READ_AREAS);
+        self::assertSame([], array_values(array_intersect(AiConnect::OPT_IN_READ_AREAS, AiConnect::READ_AREAS)));
+        self::assertSame('reports', Auth::scopeAreaForPath('/reports/payback'));
+        foreach (AiConnect::ACCESSES as $access) {
+            $plain = $this->keyFor($access);
+            $ticked = $this->keyFor($access, true);
+            self::assertFalse($plain->hasScope('ltv:read'), "$access ltv:read unticked");
+            self::assertTrue($ticked->hasScope('ltv:read'), "$access ltv:read ticked");
+            foreach (['ltv:stage', 'ltv:write'] as $more) {
+                self::assertFalse($ticked->hasScope($more), "$access $more");
+            }
+            foreach ([$plain, $ticked] as $key) {
+                self::assertTrue($key->hasScope('reports:read'), "$access reports:read");
+            }
+            foreach (Auth::KNOWN_SCOPE_AREAS as $area) {
+                if ($area === 'ltv') {
+                    continue;
+                }
+                foreach (['read', 'stage', 'write'] as $kind) {
+                    self::assertSame(
+                        $plain->hasScope("$area:$kind"),
+                        $ticked->hasScope("$area:$kind"),
+                        "$access $area:$kind"
+                    );
+                }
+            }
+            foreach (['*', 'read', 'stage', 'write'] as $global) {
+                self::assertFalse($ticked->coversScopeToken($global), "$access mints $global");
             }
         }
     }
