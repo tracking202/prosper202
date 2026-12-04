@@ -892,6 +892,7 @@ final class SharingIntegrationTest extends TestCase
         (new SourceKinds($this->conn()))->save($u, [1 => 'search', 2 => 'social'], time());
         $registry = Registry::forDatabase(self::$db);
         $this->assertInstanceOf(PaybackLifetimeSource::class, $registry->source(PaybackLifetime::TOOL), 'The cron and the page read the real source.');
+        $this->assertSame([PaybackLifetime::TOOL], $registry->tools(), 'A tool with no source of its own is not offered.');
         (new BenchmarkStore($this->conn(), $registry))->save($u, 'subscription_software', 'north_america', [PaybackLifetime::TOOL => true], time());
 
         return $registry;

@@ -14,8 +14,8 @@ use Prosper202\Database\Connection;
  * with the source of its figures. A tool plugs in by adding its definition
  * to definitions() and its source to forDatabase(), which every entry point
  * that sends, previews, deletes or reads builds its registry with; until it
- * does, its source is NullContributionSource and there is never anything to
- * send for it. wire() puts a fixture's source in place of a tool's own.
+ * does, forDatabase() leaves it out and default() gives it
+ * NullContributionSource, which never has anything to send. wire() puts a fixture's source in place of a tool's own.
  */
 final class Registry
 {
@@ -49,8 +49,10 @@ final class Registry
     /**
      * The registered definitions with the sources that read this install's
      * database: what the daily send, the sharing page's preview, its deletes
-     * and the tools' benchmark reads use. A tool without a source of its own
-     * yet keeps NullContributionSource; one wired (wire()) is used instead.
+     * and the tools' benchmark reads use. Only tools with a source are
+     * offered: a switch for a tool that can never send would read as a promise.
+     * fatigue.wear has none, since the fatigue model has no prior its figure
+     * could fill. One wired (wire()) is used before the tool's own.
      */
     public static function forDatabase(\mysqli $db): self
     {
@@ -61,7 +63,10 @@ final class Registry
         $entries = [];
         foreach (self::definitions() as $definition) {
             $tool = $definition->tool();
-            $entries[] = [$definition, self::$wired[$tool] ?? $sources[$tool] ?? new NullContributionSource()];
+            $source = self::$wired[$tool] ?? $sources[$tool] ?? null;
+            if ($source !== null) {
+                $entries[] = [$definition, $source];
+            }
         }
 
         return new self($entries);

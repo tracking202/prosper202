@@ -49,7 +49,7 @@ final class FatigueWear implements Definition
             . ' to the next when the ad is up to 2 weeks old, 2 to 6 weeks old, and older, over your last 12'
             . ' months, rounded to steps of 2 points, with the kind of traffic most of your spend went to. Your'
             . ' spend, your ads and their names are not sent. You get back the same figures for businesses like'
-            . ' yours, which the ad fatigue tool can use as a starting point while your own history is short.';
+            . ' yours.';
     }
 
     public function groupFields(): array

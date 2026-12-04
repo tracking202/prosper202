@@ -26,8 +26,13 @@ ads or customers, dates, the currency and the time zone are never sent.
 
 | Tool | Values | Group fields |
 |---|---|---|
-| `fatigue.wear` (Ad fatigue) | `wear_by_age`: the median weekly change in an ad's conversion rate at 0-13, 14-41 and 42+ days, on a 0.02 grid in [-0.40, 0.20] | `source_type` |
 | `payback.lifetime` (Customer payback) | `churn` at months 1, 2-3 and 4-12 on a 0.01 grid in [0, 0.60]; `revenue_kept_12` on a 0.05 grid in [0, 3] | `source_type`, `price_band` (`<50`, `50-200`, `200+`) |
+| `fatigue.wear` (Ad fatigue, defined but not offered) | `wear_by_age`: the median weekly change in an ad's conversion rate at 0-13, 14-41 and 42+ days, on a 0.02 grid in [-0.40, 0.20] | `source_type` |
+
+`fatigue.wear` has no source on the install, so the page offers no switch for
+it and nothing is sent. The fatigue model learns from clicks per impression on
+the spend ledger and its prior has no typical slope by ad age, so the figure
+has nowhere to go until the model takes an age-dependent prior mean.
 
 ### Kinds of traffic
 

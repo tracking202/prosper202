@@ -55,8 +55,7 @@ final class PaybackLifetime implements Definition
             . ' customer still brings in month 12 compared with month 1, rounded to steps of 5 points, over your'
             . ' last 12 months, with the kind of traffic most new customers came from and your monthly price as'
             . ' a broad range. Your revenue, your customers and their details are not sent. You get back the same'
-            . ' figures for businesses like yours, which the payback tool can use as a starting point while your'
-            . ' own customers are few or new.';
+            . ' figures for businesses like yours, shown beside your own payback estimate. They do not change it.';
     }
 
     public function groupFields(): array
