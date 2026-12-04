@@ -37,7 +37,15 @@ final class PlatformClaimsController
     /** A claimed figure: digits, up to 4 decimals, no sign or thousands separators. */
     private const string VALUE = '[0-9]{1,13}(?:\.[0-9]{1,4})?';
 
-    private const array OWN_PARAMS = ['claimed_conversions', 'claimed_revenue', 'claimed_view_through', 'click_only'];
+    private const array OWN_PARAMS = ['claimed_conversions', 'claimed_revenue', 'claimed_view_through', 'click_only', 'counting'];
+
+    /**
+     * How the platforms count, as Google Ads names its conversion setting:
+     * `every` purchase (Meta, TikTok and Google's purchase default), or `one`
+     * per click (Google's "One", used for leads). Prosper202's side is
+     * counted the same way: every counted sale, or each click that sold.
+     */
+    public const array COUNTING = ['every', 'one'];
 
     public function __construct(
         private readonly \mysqli $db,
@@ -74,6 +82,15 @@ final class PlatformClaimsController
         $revenue = self::claimList($params, 'claimed_revenue', false);
         $views = self::claimList($params, 'claimed_view_through', false);
         $clickOnly = RequestFlag::param($params, 'click_only', false);
+        $counting = $params['counting'] ?? '';
+        if ($counting === '') {
+            $counting = 'every';
+        }
+        if (!is_string($counting) || !in_array($counting, self::COUNTING, true)) {
+            throw new ValidationException('Invalid counting', [
+                'counting' => 'Valid values: every (each purchase, as Meta, TikTok and Google count purchases), one (each click that converted, as Google counts with its "One" setting)',
+            ]);
+        }
         foreach (['claimed_revenue' => $revenue, 'claimed_view_through' => $views] as $name => $list) {
             $stray = array_diff(array_keys($list), array_keys($conversions));
             if ($stray !== []) {
@@ -111,16 +128,26 @@ final class PlatformClaimsController
 
         $tracked = [];
         foreach ($names as $id => $name) {
-            $tracked[$id] = ['name' => $name, 'conversions' => 0, 'revenue' => 0.0, 'cost' => 0.0];
+            $tracked[$id] = ['name' => $name, 'conversions' => 0, 'revenue' => 0.0, 'refunds' => 0.0, 'cost' => 0.0];
         }
+        // A platform counts a sale it was told of and keeps it when the sale
+        // is refunded later, so its claim is held to every sale and to the
+        // revenue before refunds. Converting clicks undercount a click that
+        // sold twice: an honest platform read as over-claiming.
+        $sales = $reports->salesBySource($filters);
         foreach ($breakdown['data'] as $row) {
             $id = self::intOf($row['id'] ?? null);
             if ($id === null || !isset($tracked[$id])) {
                 throw new DatabaseException('The traffic source breakdown answered a source not asked for');
             }
-            $tracked[$id]['conversions'] = (int) $row['total_leads'];
+            $tracked[$id]['conversions'] = $counting === 'one'
+                ? (int) $row['total_leads']
+                : ($sales[$id]['conversions'] ?? 0);
             $tracked[$id]['revenue'] = (float) $row['total_income'];
             $tracked[$id]['cost'] = (float) $row['total_cost'];
+        }
+        foreach ($tracked as $id => $_) {
+            $tracked[$id]['refunds'] = $sales[$id]['refund_amount'] ?? 0.0;
         }
 
         $claims = [];
@@ -128,11 +155,15 @@ final class PlatformClaimsController
             $claims[] = ['id' => $id, 'conversions' => $count, 'revenue' => $revenue[$id] ?? null, 'view_through' => $views[$id] ?? null];
         }
         $compared = PlatformClaims::compare($claims, $tracked, [
-            'conversions' => (int) $summary['data']['total_leads'],
+            'conversions' => $counting === 'one'
+                ? (int) $summary['data']['total_leads']
+                : array_sum(array_column($sales, 'conversions')),
             'revenue' => (float) $summary['data']['total_income'],
+            'refunds' => array_sum(array_column($sales, 'refund_amount')),
         ], $clickOnly);
 
         return $compared + [
+            'counting' => $counting,
             'currency' => $summary['data']['currency'],
             'other_currencies' => $summary['other_currencies'],
             'platforms' => array_map(

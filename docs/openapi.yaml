@@ -4949,7 +4949,8 @@ paths:
 
 
         `over_claim` is the claim divided by the source's own conversions
-        (null when it had none); `likely_share` is what the claims alone
+        (null when it had none), counted as `counting` says; claimed revenue
+        is compared with the revenue before refunds. `likely_share` is what the claims alone
         suggest each platform drove if the sales two platforms both claim
         were split evenly over the sources claimed, with
         `likely_share_low` and `likely_share_high` its bounds (assuming the
@@ -5003,6 +5004,18 @@ paths:
           schema:
             type: string
             enum: ["0", "1", "true", "false"]
+        - name: counting
+          in: query
+          description: >-
+            How the platforms count. every (the default) counts each
+            purchase, as ad platforms count purchases, so a click that bought
+            twice is two and a refunded sale stays counted; one counts each
+            click that bought once, for a platform set to count one
+            conversion per click.
+          schema:
+            type: string
+            enum: [every, one]
+            default: every
         - $ref: "#/components/parameters/period"
         - $ref: "#/components/parameters/windowFrom"
         - $ref: "#/components/parameters/windowTo"
@@ -5031,7 +5044,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, totals, click_only, currency, other_currencies, platforms]
+                required: [data, totals, click_only, counting, currency, other_currencies, platforms]
                 properties:
                   data:
                     type: array
@@ -5062,7 +5075,10 @@ paths:
                           description: The claim as compared, view-through taken out under click_only
                         tracked_conversions:
                           type: integer
-                          description: The conversions Prosper202 counted for the source
+                          description: >-
+                            The conversions Prosper202 counted for the source: every
+                            counted sale under counting=every, each click that bought
+                            under counting=one
                         extra_conversions:
                           type: number
                           description: counted_conversions minus tracked_conversions
@@ -5089,6 +5105,13 @@ paths:
                           nullable: true
                         tracked_revenue:
                           type: number
+                          description: The source's revenue after refunds
+                        tracked_revenue_before_refunds:
+                          type: number
+                          description: The source's revenue before refunds, which claimed revenue is compared with
+                        refunded:
+                          type: number
+                          description: What refunds took back from the source's sales
                         revenue_over_claim:
                           type: number
                           nullable: true
@@ -5138,6 +5161,10 @@ paths:
                         type: number
                       claimed_sources_revenue:
                         type: number
+                      revenue_before_refunds:
+                        type: number
+                      claimed_sources_revenue_before_refunds:
+                        type: number
                       claimed_revenue:
                         type: number
                         nullable: true
@@ -5145,6 +5172,9 @@ paths:
                         type: number
                   click_only:
                     type: boolean
+                  counting:
+                    type: string
+                    enum: [every, one]
                   currency:
                     type: string
                   other_currencies:

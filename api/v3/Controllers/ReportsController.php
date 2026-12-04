@@ -445,6 +445,58 @@ class ReportsController
     }
 
     /**
+     * Every traffic source's sales over the clicks the report filters
+     * select, counted as the platforms count purchases: each counted ledger
+     * row that is not a reversal (a click with three sales is three), and a
+     * click that converted before the ledger, which has no counted row until
+     * its next conversion carries it in (MysqlConversionLedger::ensureManaged()),
+     * as the one sale its lead records. `refund_amount` is what the counted
+     * reversals took back. Keyed by traffic source id, 0 for clicks with
+     * none; sources with no clicks in the window are absent.
+     *
+     * @param array<string, mixed> $params window and report filters, already
+     *   through rejectUnknown() by the caller's own report
+     * @return array<int, array{conversions: int, refund_amount: float}>
+     */
+    public function salesBySource(array $params): array
+    {
+        [$where, $binds, $types] = $this->filtered($params);
+        $counted = LedgerReportSql::countedPredicate('l');
+        $stmt = $this->prepare(
+            "SELECT COALESCE(de.ppc_network_id, 0) AS id,
+                COALESCE(SUM(GREATEST(COALESCE(lc.sales, 0), IF(de.leads > 0, 1, 0))), 0) AS conversions,
+                COALESCE(SUM(lc.refund_amount), 0) AS refund_amount
+            FROM 202_dataengine de
+            LEFT JOIN (
+                SELECT l.click_id, l.user_id,
+                    SUM(l.reverses_conv_id IS NULL) AS sales,
+                    -SUM(CASE WHEN l.reverses_conv_id IS NOT NULL THEN l.click_payout ELSE 0 END) AS refund_amount
+                FROM 202_conversion_logs l
+                WHERE l.user_id = ? AND $counted
+                GROUP BY l.click_id, l.user_id
+            ) lc ON lc.click_id = de.click_id AND lc.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY COALESCE(de.ppc_network_id, 0)'
+        );
+        $this->bind($stmt, 'i' . $types, $this->userId, ...$binds);
+        $this->execute($stmt, 'Sales by traffic source failed');
+        $result = $this->resultOf($stmt, 'Sales by traffic source failed');
+        $out = [];
+        while ($row = $result->fetch_assoc()) {
+            foreach (['id', 'conversions', 'refund_amount'] as $field) {
+                if (!is_numeric($row[$field] ?? null)) {
+                    $stmt->close();
+                    throw new DatabaseException("Report metric $field is not a number");
+                }
+            }
+            $out[(int) $row['id']] = ['conversions' => (int) $row['conversions'], 'refund_amount' => (float) $row['refund_amount']];
+        }
+        $stmt->close();
+
+        return $out;
+    }
+
+    /**
      * The account's conversions the inbound log refused for naming no click
      * here (InboundLog::unmatched()), received in the summary's window:
      * `conversions`, and `complete`, false when the log's limits may have

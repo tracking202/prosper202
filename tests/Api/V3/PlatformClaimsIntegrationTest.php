@@ -12,7 +12,10 @@ use Prosper202\Database\SchemaInstaller;
 /**
  * GET /reports/claims on a real server (CLAUDE.md #9): each claimed source's
  * own conversions, revenue and cost, the account's total, and so the sales
- * no claimed source had, read through the reports' own queries; another
+ * no claimed source had, read through the reports' own queries; each
+ * purchase counted as the platforms count them (a click that bought twice
+ * is two, a refunded sale is still one) unless the caller asks for one per
+ * click; claimed revenue held to the revenue before refunds; another
  * account's traffic source is refused by name and its clicks never counted.
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
@@ -90,6 +93,7 @@ final class PlatformClaimsIntegrationTest extends TestCase
     {
         foreach ([self::USER, self::OTHER] as $u) {
             self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_conversion_logs WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_ppc_networks WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
         }
@@ -224,6 +228,74 @@ final class PlatformClaimsIntegrationTest extends TestCase
         self::assertSame(65, $out['totals']['other_conversions']);
         self::assertNull($out['totals']['over_claim']);
         self::assertSame('over', $out['totals']['verdict']);
+    }
+
+    public function testEveryPurchaseIsASaleAndRevenueIsComparedBeforeRefunds(): void
+    {
+        self::q("INSERT INTO 202_ppc_networks SET user_id = " . self::USER . ", ppc_network_name = 'Shop', ppc_network_time = 0");
+        $shop = (int) self::$db->insert_id;
+        $now = time() - 3600;
+        $seq = 0;
+        $click = static function (int $n, int $leads, float $income) use ($shop, $now): void {
+            self::q("INSERT INTO 202_dataengine SET user_id = " . self::USER . ", click_id = " . (620300 + $n)
+                . ", click_time = $now, ppc_account_id = 1, ppc_network_id = $shop, keyword_id = 0, clicks = 1,"
+                . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0,'
+                . ' utm_source_id = 0, rotator_id = 0, rule_id = 0,'
+                . " click_out = 1, leads = $leads, click_lead = $leads, click_filtered = 0, click_bot = 0,"
+                . " payout = 0, income = $income, cost = 0");
+        };
+        $sale = static function (int $n, string $amount, ?int $reverses = null) use (&$seq, $now): int {
+            $seq++;
+            self::q('INSERT INTO 202_conversion_logs SET click_id = ' . (620300 + $n) . ', user_id = ' . self::USER
+                . ", campaign_id = 0, click_payout = $amount, click_time = $now, conv_time = $now, time_difference = '',"
+                . " pixel_type = 0, user_agent = '', source = 'postback', dedupe_key = 'pc:$seq', payable = 1, deleted = 0,"
+                . ' reverses_conv_id = ' . ($reverses ?? 'NULL'));
+
+            return (int) self::$db->insert_id;
+        };
+        try {
+            // Ten clicks that each bought twice, at 50 a purchase.
+            for ($n = 1; $n <= 10; $n++) {
+                $click($n, 1, 100.0);
+                $sale($n, '50.00000');
+                $sale($n, '50.00000');
+            }
+            // A sale refunded in full: its click is worth nothing now.
+            $click(11, 0, 0.0);
+            $sale(11, '-50.00000', $sale(11, '50.00000'));
+            // A click that converted before the ledger: one sale, no row.
+            $click(12, 1, 50.0);
+
+            $claims = static fn (array $more = []): array => (new PlatformClaimsController(self::$db, self::USER))->claims($more + [
+                'time_from' => (string) (time() - 86400),
+                'claimed_conversions' => "$shop:22",
+                'claimed_revenue' => "$shop:1100",
+            ]);
+
+            $every = $claims();
+            $row = $every['data'][0];
+            self::assertSame('every', $every['counting']);
+            self::assertSame(22, $row['tracked_conversions']);
+            self::assertSame(1.0, $row['over_claim']);
+            self::assertSame(1050.0, $row['tracked_revenue']);
+            self::assertSame(1100.0, $row['tracked_revenue_before_refunds']);
+            self::assertSame(50.0, $row['refunded']);
+            self::assertSame(1.0, $row['revenue_over_claim']);
+            self::assertSame('matches', $every['totals']['verdict']);
+            self::assertSame(65 + 22, $every['totals']['conversions']);
+
+            // Counted one per click, the same claim runs twice past the 11 clicks that bought.
+            $one = $claims(['counting' => 'one']);
+            self::assertSame('one', $one['counting']);
+            self::assertSame(11, $one['data'][0]['tracked_conversions']);
+            self::assertSame(2.0, $one['data'][0]['over_claim']);
+            self::assertSame('over', $one['totals']['verdict']);
+            self::assertSame(65 + 11, $one['totals']['conversions']);
+        } finally {
+            self::q('DELETE FROM 202_conversion_logs WHERE click_id BETWEEN 620301 AND 620399');
+            self::q('DELETE FROM 202_dataengine WHERE click_id BETWEEN 620301 AND 620399');
+            self::q("DELETE FROM 202_ppc_networks WHERE ppc_network_id = $shop");
+        }
     }
 
     public function testTheSourceListOffersDeletedSourcesLast(): void

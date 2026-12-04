@@ -3,7 +3,7 @@
 /**
  * Analyze › Platform Claims: what each ad platform says it drove, beside
  * what Prosper202 counted for that traffic source over the same range, and
- * how far the platforms' claims add up past the sales that happened.
+ * how far the platforms' claims add up past the sales Prosper202 counted.
  *
  * The person types each platform's claimed conversions (and, under
  * Advanced, its claimed revenue and view-through) against the traffic
@@ -117,6 +117,17 @@ if (array_key_exists('click_only', $_GET)) {
     }
 }
 
+// How a platform counts: Every purchase (the default for sales in Google Ads,
+// and how Meta counts purchases) or One per click, as a lead form counts.
+$counting = 'every';
+if (array_key_exists('counting', $_GET)) {
+    if (is_string($_GET['counting']) && in_array($_GET['counting'], PlatformClaimsController::COUNTING, true)) {
+        $counting = $_GET['counting'];
+    } else {
+        $fieldErrors[] = 'Platforms count: not a value this form sends.';
+    }
+}
+
 $list = static function (array $values): string {
     $parts = [];
     foreach ($values as $id => $value) {
@@ -137,6 +148,7 @@ if ($fieldErrors === [] && $typed['conv'] !== []) {
             'claimed_revenue' => $list(array_intersect_key($typed['rev'], $typed['conv'])),
             'claimed_view_through' => $list(array_intersect_key($typed['view'], $typed['conv'])),
             'click_only' => $clickOnly ? '1' : '',
+            'counting' => $counting,
         ], static fn (string $v): bool => $v !== ''));
     } catch (ValidationException $invalid) {
         $fieldErrors = array_values($invalid->getFieldErrors()) ?: [$invalid->getMessage()];
@@ -158,7 +170,7 @@ template_top('Platform Claims');
     <div class="p202-page-header__icon"><i class="bi bi-bullseye"></i></div>
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">Platform Claims</h1>
-        <p class="p202-page-header__desc">Type what each ad platform says it drove. Prosper202 puts it beside the sales it counted from that traffic source, and shows how far the claims add up past what really happened.</p>
+        <p class="p202-page-header__desc">Type what each ad platform says it drove. Prosper202 puts it beside the sales it counted from that traffic source, and shows how far the claims add up past what Prosper202 counted.</p>
     </div>
 </div>
 
@@ -208,9 +220,9 @@ template_top('Platform Claims');
         </table>
     </div>
     <?php // A set value is never folded out of sight: p202-ui.js would restore a remembered "closed" over `open`.
-    $advancedSet = $typed['rev'] !== [] || $typed['view'] !== [] || $clickOnly; ?>
+    $advancedSet = $typed['rev'] !== [] || $typed['view'] !== [] || $clickOnly || $counting !== 'every'; ?>
     <details class="p202-disclosure mb-3"<?php echo $advancedSet ? ' open' : ' data-p202-remember="claims-advanced"'; ?>>
-        <summary>Advanced <span class="p202-disclosure__hint">claimed revenue, view-through</span></summary>
+        <summary>Advanced <span class="p202-disclosure__hint">claimed revenue, view-through, how the platforms count</span></summary>
         <div class="p202-disclosure__body">
             <div class="p202-table-wrap mb-3">
                 <table class="table p202-table">
@@ -238,6 +250,18 @@ template_top('Platform Claims');
                 <label class="form-check-label" for="claims-click-only">Count clicks only</label>
                 <div class="form-text">Takes the view-through conversions out of each claim, and the same share of its revenue.</div>
             </div>
+            <fieldset class="mt-3">
+                <legend class="form-label fs-6">The platforms count</legend>
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" form="claims" id="claims-counting-every" name="counting" value="every"<?php echo $counting === 'every' ? ' checked' : ''; ?>>
+                    <label class="form-check-label" for="claims-counting-every">Every purchase</label>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" form="claims" id="claims-counting-one" name="counting" value="one"<?php echo $counting === 'one' ? ' checked' : ''; ?>>
+                    <label class="form-check-label" for="claims-counting-one">One per click</label>
+                </div>
+                <div class="form-text">Match the platform's setting. Ads platforms count every purchase by default, so a click that bought twice is two sales on both sides. Choose one per click when the platform counts a conversion once per ad interaction, as for leads.</div>
+            </fieldset>
         </div>
     </details>
     <p><button type="submit" class="btn btn-primary" form="claims">Check claims</button></p>
@@ -250,7 +274,7 @@ template_top('Platform Claims');
             ? 'The platforms claim ' . $count($t['claimed']) . ' sales. Prosper202 counted none from those sources, and '
                 . $count($t['other_conversions']) . ' from others: check that their conversions reach Prosper202.'
             : 'The platforms claim ' . $count($t['claimed']) . ' sales. Prosper202 counted ' . $count($t['claimed_sources_conversions'])
-            . ' from those sources: ' . $times($t['over_claim']) . ', ' . $count($t['extra_conversions']) . ' more than happened.',
+            . ' from those sources: ' . $times($t['over_claim']) . ', ' . $count($t['extra_conversions']) . ' more than Prosper202 counted.',
         'under' => 'The platforms claim ' . $count($t['claimed']) . ' sales, fewer than the ' . $count($t['claimed_sources_conversions'])
             . ' Prosper202 counted from those sources. A platform that cannot see every sale under-reports.',
         'matches' => 'The platforms claim ' . $count($t['claimed']) . ' sales, about the ' . $count($t['claimed_sources_conversions'])
@@ -273,7 +297,7 @@ template_top('Platform Claims');
         <div class="p202-tile">
             <div class="p202-tile__label">Prosper202 counted</div>
             <div class="p202-tile__value"><?php echo $count($t['claimed_sources_conversions']); ?></div>
-            <div class="p202-tile__sub">from these sources</div>
+            <div class="p202-tile__sub"><?php echo $report['counting'] === 'one' ? 'clicks that bought, from these sources' : 'purchases from these sources'; ?></div>
         </div>
         <div class="p202-tile">
             <div class="p202-tile__label">Over-claim</div>
@@ -319,7 +343,7 @@ template_top('Platform Claims');
             </tbody>
         </table>
     </div>
-    <p class="form-text">Over-claim is the claim divided by the sales Prosper202 counted from that traffic source. Likely share is what the claims alone suggest each platform drove if the sales they both claim were split evenly; a source whose own count is far below it may be missing conversions in Prosper202. CPA and ROAS are on Prosper202's cost and revenue for the source.</p>
+    <p class="form-text">Over-claim is the claim divided by the sales Prosper202 counted from that traffic source. Likely share is what the claims alone suggest each platform drove if the sales they both claim were split evenly; the figures in brackets are the same share if the claims overlap as much, or as little, as they can, not a statistical interval. A source whose own count is far below it may be missing conversions in Prosper202. Claimed revenue is compared with Prosper202's revenue before refunds, because the platforms keep a sale they credited when it is refunded; CPA and ROAS on Prosper202's side are after refunds.</p>
 
     <details class="p202-disclosure mb-3" data-p202-remember="claims-why">
         <summary>Why the platforms claim more</summary>
@@ -329,7 +353,8 @@ template_top('Platform Claims');
                 <li>Different windows: each platform counts a sale if it came within its own days after a click or view, so two platforms can both claim one sale.</li>
                 <li>Modeled conversions: platforms add estimated conversions they could not observe.</li>
                 <li>Dates: Google Ads reports a conversion on the day of the click, not the sale.</li>
-                <li>Refunds and time zones: Prosper202 counts in your account's time zone, after the refunds it was told about; set the platforms' reports to match.</li>
+                <li>Time zones: Prosper202 counts days in your account's time zone, and each platform in its ad account's. Near the ends of the range a few sales can fall on different days.</li>
+                <li>Counting: a platform set to count one conversion per click claims fewer than every purchase. Match it under Advanced.</li>
             </ul>
         </div>
     </details>

@@ -61,7 +61,7 @@ func claimsAnswers(status int, body string) func(url.Values) (int, string) {
 func TestReportClaimsSendsItsFlagsAndPassesTheAnswerOn(t *testing.T) {
 	requests := claimsServer(t, true, claimsAnswers(200, claimsBody))
 	stdout, stderr, err := executeCommand("report", "claims", "--claimed-conversions", "3:480, 5:260", "--claimed-revenue", "3:24000.5",
-		"--claimed-view-through", "3:120", "--click-only", "--period", "last30", "--aff-campaign-id", "7", "--json")
+		"--claimed-view-through", "3:120", "--click-only", "--counting", "one", "--period", "last30", "--aff-campaign-id", "7", "--json")
 	if err != nil {
 		t.Fatalf("%v (stderr %q)", err, stderr)
 	}
@@ -71,7 +71,7 @@ func TestReportClaimsSendsItsFlagsAndPassesTheAnswerOn(t *testing.T) {
 	}
 	q := reqs[0].query
 	want := map[string]string{"claimed_conversions": "3:480,5:260", "claimed_revenue": "3:24000.5", "claimed_view_through": "3:120",
-		"click_only": "1", "period": "last30", "aff_campaign_id": "7"}
+		"click_only": "1", "counting": "one", "period": "last30", "aff_campaign_id": "7"}
 	for k, v := range want {
 		if q.Get(k) != v {
 			t.Errorf("query %s = %q, want %q (%v)", k, q.Get(k), v, q)
@@ -99,7 +99,7 @@ func TestReportClaimsTableSaysHowFarTheClaimsRunOver(t *testing.T) {
 	if !strings.Contains(stdout, "Facebook") || strings.Contains(stdout, "platform_window") || strings.Contains(stdout, "engage-through") {
 		t.Errorf("table: the comparing columns only:\n%s", stdout)
 	}
-	want := "The platforms claim 740; Prosper202 counted 550 from those sources (450 from sources not claimed, 1000 in all): 1.3455x, 190 more than happened."
+	want := "The platforms claim 740; Prosper202 counted 550 from those sources (450 from sources not claimed, 1000 in all): 1.3455x, 190 more than Prosper202 counted."
 	if !strings.Contains(stderr, want) {
 		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 	}
@@ -144,6 +144,7 @@ func TestReportClaimsRefusesBadClaimsBeforeAnyRequest(t *testing.T) {
 		{[]string{"--claimed-conversions", "3:5", "--click-only"}, "--click-only takes view-through out"},
 		{[]string{"--claimed-conversions", "3:1000000000000.1"}, "is above 1000000000000"},
 		{[]string{"--claimed-conversions", "3:4", "--claimed-view-through", "3:5"}, "is more than its claimed conversions"},
+		{[]string{"--claimed-conversions", "3:5", "--counting", "all"}, `invalid --counting "all"`},
 		{[]string{"--claimed-conversions", "3:5", "--ppc-network-id", "3"}, "--ppc-network-id is not a filter of this report"},
 		{[]string{"--claimed-conversions", "1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,17:1,18:1,19:1,20:1,21:1"}, "at most 20"},
 	}

@@ -342,6 +342,7 @@ to any ad platform.
 | `claimed_revenue` | The revenue each platform claims, in the same form, for sources in `claimed_conversions` only |
 | `claimed_view_through` | The part of each claim the platform credits to ad views, in the same form, at most the source's claimed conversions |
 | `click_only` | `1` takes each claim's view-through out, and the same share of its claimed revenue, before comparing; needs `claimed_view_through` |
+| `counting` | How the platforms count: `every` (the default) counts each purchase, as ad platforms count purchases, so a click that bought twice is two and a refunded sale stays counted; `one` counts each click that bought once, for a platform set to count one conversion per click |
 
 Every report window and filter applies except `ppc_network_id`, which is a
 `422` (the claims name the sources, and the other sources are what they are
@@ -362,7 +363,14 @@ it).
 ```
 
 `over_claim` is the claim divided by the source's own conversions (null when
-it had none). `likely_share` is what the claims alone suggest each platform
+it had none). Under `counting=every` a source's conversions are its counted
+ledger sales that are not reversals, plus one for each click that converted
+before the ledger and has had no conversion since; under `one` they are the
+clicks that converted. Claimed revenue is compared with the revenue before
+refunds (`tracked_revenue_before_refunds`, with `refunded` the part refunds
+took back), since a platform keeps a sale it credited when the sale is
+refunded; `tracked_revenue`, CPA and ROAS on Prosper202's side are after
+refunds. The answer names the `counting` it used. `likely_share` is what the claims alone suggest each platform
 drove if the sales two platforms both claim were split evenly over the sources
 claimed; `likely_share_low` and `likely_share_high` bound it (the claims
 overlapping fully nested, or spread out). A source whose own count is far

@@ -38,7 +38,10 @@ var reportClaimsCmd = &cobra.Command{
 	Short: "What each ad platform claims it drove, beside the sales Prosper202 counted from that traffic source",
 	Long: "Puts the conversions (and revenue) each ad platform reports beside what Prosper202 counted for the traffic\n" +
 		"source that platform sends, over the same window and filters, and how far the claims add up past the sales\n" +
-		"that happened: over_claim is the claim divided by Prosper202's count, extra_conversions the difference.\n" +
+		"Prosper202 counted: over_claim is the claim divided by Prosper202's count, extra_conversions the difference.\n" +
+		"Each purchase counts, as the platforms count purchases (a click that bought twice is two, and a refunded\n" +
+		"sale stays counted); --counting one counts each click that bought once, for a platform set to count one\n" +
+		"conversion per click. Claimed revenue is compared with Prosper202's revenue before refunds.\n" +
 		"likely_share is what the claims alone suggest each platform drove when the sales they both claim are split\n" +
 		"evenly, with likely_share_low and likely_share_high the bounds.\n\n" +
 		"Give each claim against its traffic source id (from `p202 ppc-network list`) as ID:NUMBER pairs:\n" +
@@ -160,6 +163,14 @@ func claimsParams(cmd *cobra.Command) (map[string]string, error) {
 		}
 		params["click_only"] = "1"
 	}
+	counting, _ := cmd.Flags().GetString("counting")
+	switch counting {
+	case "every", "one":
+		params["counting"] = counting
+	default:
+		return nil, validationError("invalid --counting %q: every (each purchase, as the platforms count purchases) or one (each click that bought, once)", counting).
+			WithHint("Match the platform's conversion counting setting: --counting every for purchases, --counting one for leads counted once per click.")
+	}
 	return params, nil
 }
 
@@ -227,7 +238,7 @@ func claimsSummaryNote(t claimsTotals, clickOnly bool) string {
 		if t.ClaimedSources.String() == "0" {
 			return claimed + "; " + counted + ": none from the claimed sources, so check that their conversions reach Prosper202."
 		}
-		return fmt.Sprintf("%s; %s: %sx, %s more than happened.", claimed, counted, t.OverClaim, t.Extra)
+		return fmt.Sprintf("%s; %s: %sx, %s more than Prosper202 counted.", claimed, counted, t.OverClaim, t.Extra)
 	case "under":
 		return fmt.Sprintf("%s; %s: fewer than counted, so a platform may not see every sale.", claimed, counted)
 	case "matches":
@@ -243,6 +254,7 @@ func init() {
 	for _, f := range claimFlags {
 		reportClaimsCmd.Flags().String(f.flag, "", "The "+f.what+", as ID:NUMBER pairs: traffic source id and figure (3:480,5:260)")
 	}
+	reportClaimsCmd.Flags().String("counting", "every", "How the platforms count: every purchase, or one per click that bought")
 	reportClaimsCmd.Flags().Bool("click-only", false, "Take each claim's view-through (and the same share of its revenue) out before comparing")
 	reportCmd.AddCommand(reportClaimsCmd)
 }

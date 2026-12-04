@@ -86,8 +86,9 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// 40,000 for the eight review_plan tools (6,759), which met the list at
 	// 35,811, to 45,900 for report_bot_clicks, which brought it to 45,856, and
 	// to 47,300 for text_ad_check_copy, which met it at 45,856.
-	// Raised to 49,900 for report_claims, which met it at 49,847.
-	const budget = 49900
+	// Raised to 49,900 for report_claims, which met it at 49,847, and to
+	// 50,000 for its counting argument.
+	const budget = 50000
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

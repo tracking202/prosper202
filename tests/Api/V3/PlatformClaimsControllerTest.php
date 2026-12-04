@@ -39,6 +39,8 @@ final class PlatformClaimsControllerTest extends TestCase
         yield 'click only unreadable' => [['claimed_conversions' => '3:4', 'claimed_view_through' => '3:1', 'click_only' => 'maybe'], 'click_only', ''];
         yield 'traffic source filter' => [['claimed_conversions' => '3:4', 'ppc_network_id' => '3'], 'ppc_network_id', 'the claims name the traffic sources'];
         yield 'unknown parameter' => [['claimed_conversions' => '3:4', 'claims' => '3:4'], 'claims', 'Not a parameter of this report'];
+        yield 'counting unknown' => [['claimed_conversions' => '3:4', 'counting' => 'all'], 'counting', 'Valid values: every'];
+        yield 'counting array' => [['claimed_conversions' => '3:4', 'counting' => ['one']], 'counting', ''];
         yield 'array' => [['claimed_conversions' => '3:4', 'claimed_revenue' => ['3:1']], 'claimed_revenue', ''];
     }
 
