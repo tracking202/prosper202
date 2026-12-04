@@ -86,7 +86,37 @@ final class FatigueCases
             ['data' => self::data($wearing, true, true), 'options' => []],
             ['data' => self::data(self::withRevenue($mixed, 55.0), true, true), 'options' => []],
             ['data' => self::data(self::withRevenue($mixed, 55.0), true, true), 'options' => ['target' => 40.0]],
+            // The newest two days still short of the sales to come, read with and without them left out.
+            [
+                'data' => $late = self::data(self::lateSales(self::withRevenue($mixed, 55.0), 2), true, true),
+                'options' => [],
+            ],
+            ['data' => $late, 'options' => ['salesSettled' => $late['last'] - 2]],
+            ['data' => $late, 'options' => ['salesSettled' => $late['last'] - 2, 'target' => 40.0]],
+            [
+                'data' => $lateWear = self::data(self::lateSales($wearing, 1), true, true),
+                'options' => ['salesSettled' => $lateWear['last'] - 1],
+            ],
         ];
+    }
+
+    /**
+     * The same ads with no sales yet on each one's last $days days.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function lateSales(array $ads, int $days): array
+    {
+        foreach ($ads as $i => $ad) {
+            $n = count($ad['days']);
+            for ($j = max(0, $n - $days); $j < $n; $j++) {
+                $ads[$i]['days'][$j]['conv'] = 0;
+                $ads[$i]['days'][$j]['revenue'] = 0;
+            }
+        }
+
+        return $ads;
     }
 
     /**

@@ -1,9 +1,10 @@
-// Runs the fatigue engine on the cases in argv[2] (JSON: [{data, options}])
+// Runs the fatigue engine on the cases read from standard input (JSON: [{data, options}])
 // and prints what it answers, each ad in the order the engine sorts them.
+// argv[2], when given, names another copy of the engine to run.
 'use strict';
-const engine = require('./fatigue-engine.js');
+const engine = require(process.argv[2] ? require('path').resolve(process.argv[2]) : './fatigue-engine.js');
 const num = v => (typeof v === 'number' && !isFinite(v)) ? (v > 0 ? 'INF' : '-INF') : v;
-const cases = JSON.parse(process.argv[2]);
+const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const out = cases.map(({ data, options }) => {
   const r = engine.analyze(data, options);
   const keys = ['name', 'status', 'first', 'last', 'activeDays', 'impr', 'clicks', 'spend', 'conv', 'spend7', 'impr7', 'clicks7', 'conv7',

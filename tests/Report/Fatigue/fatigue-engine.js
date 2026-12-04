@@ -404,27 +404,36 @@
   const WINDOW = 28; // days of each ad's own most recent data the trend reads
   const HALF_LIFE = 7; // a day weighs half as much as the day a week newer
   const sum = (rs, k) => rs.reduce((s, r) => s + (r[k] || 0), 0);
-  // opts: { target: cost per sale, lead: days you need to get a new ad live }
+  // opts: { target: cost per sale, lead: days you need to get a new ad live, salesSettled: the last day whose sales are all in }
+  // Sales reach a click's own day as they arrive, so the newest days are short of sales still to come. With salesSettled, the
+  // sale rate, cost per sale and target leave out the days after it; the click-rate trend still reads every day.
   function analyze(D, opts) {
     opts = opts || {};
     const lead = isFinite(opts.lead) && opts.lead >= 0 ? Math.min(60, Math.round(opts.lead)) : 5;
-    const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 };
-    D.ads.forEach(a => a.days.forEach(r => { tot.impr += r.impr; tot.clicks += r.clicks; tot.spend += r.spend || 0; tot.conv += r.conv || 0; tot.revenue += r.revenue || 0; }));
-    const pooledCvr = D.hasConv && tot.clicks > 0 ? tot.conv / tot.clicks : null;
-    const avgCpa = D.hasConv && D.hasSpend && tot.conv > 0 && tot.spend > 0 ? tot.spend / tot.conv : null;
+    const salesSettled = Number.isFinite(opts.salesSettled) ? opts.salesSettled : null;
+    const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 }, sold = { clicks: 0, spend: 0, conv: 0, revenue: 0 };
+    D.ads.forEach(a => a.days.forEach(r => {
+      tot.impr += r.impr; tot.clicks += r.clicks; tot.spend += r.spend || 0; tot.conv += r.conv || 0; tot.revenue += r.revenue || 0;
+      if (salesSettled == null || r.d <= salesSettled) { sold.clicks += r.clicks; sold.spend += r.spend || 0; sold.conv += r.conv || 0; sold.revenue += r.revenue || 0; }
+    }));
+    const pooledCvr = D.hasConv && sold.clicks > 0 ? sold.conv / sold.clicks : null;
+    const avgCpa = D.hasConv && D.hasSpend && sold.conv > 0 && sold.spend > 0 ? sold.spend / sold.conv : null;
     const userTarget = isFinite(opts.target) && opts.target > 0;
     // without a target of your own: what a sale brings in, the cost per sale past which an ad loses money; with no revenue,
     // 20% above your average cost per sale, so an ad that is merely average isn't 'over target'
-    const revenuePerSale = D.hasConv && tot.conv > 0 && tot.revenue > 0 ? tot.revenue / tot.conv : null;
+    const revenuePerSale = D.hasConv && sold.conv > 0 && sold.revenue > 0 ? sold.revenue / sold.conv : null;
     const targetBasis = !(D.hasConv && D.hasSpend) ? null : userTarget ? 'yours' : revenuePerSale != null ? 'break_even' : avgCpa != null ? 'above_average' : null;
     const target = targetBasis === 'yours' ? opts.target : targetBasis === 'break_even' ? revenuePerSale : targetBasis === 'above_average' ? avgCpa * 1.2 : null;
-    const readAd = (D, ad, drift, off) => {
+    const readAd = (D, ad, drift, off, settledSales) => {
       const act = ad.days.filter(r => r.impr > 0).map(r => ({ ...r }));
       const t0 = act.length ? act[0].d : 0;
       act.forEach(r => { r.t = r.d - t0; r.x = r.d - D.first; });
       const last = act.length ? act[act.length - 1].d : null;
       const win = act.filter(r => r.d > last - WINDOW), r7 = act.filter(r => r.d > last - 7);
       win.forEach(r => { r.off = off.has(r.d) ? off.get(r.d) : 0; });
+      // the days whose sales are all in, and their last week: what the sale rate and cost per sale read
+      const sale = settledSales == null ? act : act.filter(r => r.d <= settledSales);
+      const saleLast = sale.length ? sale[sale.length - 1].d : last, s7 = sale.filter(r => r.d > saleLast - 7);
       const o = {
         name: ad.name, days: act, win, first: act.length ? t0 : null, last, launched: act.length > 0 && t0 > D.first, ageDays: act.length ? last - t0 + 1 : 0, activeDays: act.length,
         stopped: last != null && last < D.last - 2,
@@ -435,7 +444,7 @@
       o.launchCtr = eI > 0 ? sum(early, 'clicks') / eI : null;
       o.ctr7 = o.impr7 > 0 ? o.clicks7 / o.impr7 : null;
       o.cpm7 = D.hasSpend && o.impr7 > 0 ? o.spend7 / o.impr7 * 1000 : null;
-      o.cpa7 = D.hasSpend && D.hasConv && o.conv7 > 0 ? o.spend7 / o.conv7 : null;
+      o.cpa7 = D.hasSpend && D.hasConv && sum(s7, 'conv') > 0 ? sum(s7, 'spend') / sum(s7, 'conv') : null;
       const fr = act.filter(r => isFinite(r.freq) && r.freq > 0);
       o.freqNow = fr.length ? fr.slice(-3).reduce((s, r) => s + r.freq, 0) / Math.min(3, fr.length) : null;
       o.freqStart = fr.length ? fr.slice(0, 3).reduce((s, r) => s + r.freq, 0) / Math.min(3, fr.length) : null;
@@ -461,7 +470,7 @@
       o.falling = o.ratePDown >= 0.9 && o.rateWeek <= -0.05;
       o.drop = o.launchCtr ? 1 - o.ctrNow / o.launchCtr : null;
       // conversion rate per click, pulled toward the account's rate with 5 conversions' worth of weight
-      o.cvr = pooledCvr ? (o.conv + 5) / (o.clicks + 5 / pooledCvr) : null;
+      o.cvr = pooledCvr ? (sum(sale, 'conv') + 5) / (sum(sale, 'clicks') + 5 / pooledCvr) : null;
       o.cpaNow = o.cpm7 != null && o.cvr ? o.cpm7 / (1000 * o.ctrNow * o.cvr) : null;
       o.crossIn = null; o.crossLo = null; o.crossHi = null;
       if (o.cpaNow != null && target) {
@@ -477,8 +486,8 @@
     };
     // every ad read, and each fitted one judged on its own wear: the slope of its click rate now once the days all ads shared
     // and the account's slope are taken out, averaged over the shapes wear takes
-    const judge = D => {
-      const read = (drift, offs) => D.ads.map((ad, k) => readAd(D, ad, drift, offs.get(k) || new Map()));
+    const judge = (D, settledSales) => {
+      const read = (drift, offs) => D.ads.map((ad, k) => readAd(D, ad, drift, offs.get(k) || new Map(), settledSales));
       // read once to measure how far the account's swings carry over, then again with the trends' errors widened by it;
       // then both again with the days every ad shared taken out
       let drift_ = drift(read(0, new Map()));
@@ -499,10 +508,10 @@
     };
     // the data as it stood on a day: every ad's days up to it
     const through = (D, day) => ({ ...D, ads: D.ads.map(a => ({ ...a, days: a.days.filter(r => r.d <= day) })), last: day });
-    const now = judge(D);
+    const now = judge(D, salesSettled);
     // yesterday's read: the same model on the days up to the day before. An ad is wearing out only when both reads find it
     // falling on its own, so one uneven day doesn't flag it.
-    const before = judge(through(D, D.last - 1));
+    const before = judge(through(D, D.last - 1), salesSettled == null ? null : salesSettled - 1);
     const fellBefore = new Map();
     for (const a of before.ads) if (a.own) fellBefore.set(a.name, fallsOnItsOwn(a.own));
     const ads = now.ads, mature = now.mature, accountDrift = now.drift;
