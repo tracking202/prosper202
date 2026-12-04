@@ -51,10 +51,11 @@ final class FatigueLearningTest extends TestCase
     /** @return array<string, array{0: string, 1: int, 2: int, 3: bool}> */
     public static function accounts(): array
     {
-        // Simulated accounts (tuning seeds) whose learned prior is kept and refused.
+        // Simulated accounts (tuning seeds) whose learned prior is kept (as many caught, one false alarm fewer)
+        // and refused (one fewer caught).
         return [
-            'kept' => ['steady', 433243, 120, true],
-            'refused' => ['few', 430244, 180, false],
+            'kept' => ['fast', 425243, 120, true],
+            'refused' => ['holiday', 429242, 120, false],
         ];
     }
 
@@ -86,11 +87,13 @@ final class FatigueLearningTest extends TestCase
         self::assertSame(array_column($plain['ads'], 'name'), array_column($read['ads'], 'name'));
     }
 
-    public function testAPriorIsUsedOnlyWhenItFlagsNoMoreSteadyAdsAndCatchesNoFewer(): void
+    public function testAPriorIsUsedOnlyWhenItIsStrictlyBetterAndATieKeepsTheDefault(): void
     {
         $was = ['false_alarms' => 2, 'caught' => 10];
-        self::assertTrue(FatigueLearner::priorHelps($was, ['false_alarms' => 2, 'caught' => 10]), 'a tie costs nothing');
+        self::assertFalse(FatigueLearner::priorHelps($was, ['false_alarms' => 2, 'caught' => 10]), 'a tie keeps the default');
+        self::assertTrue(FatigueLearner::priorHelps($was, ['false_alarms' => 2, 'caught' => 11]), 'more caught, as many false alarms');
         self::assertTrue(FatigueLearner::priorHelps($was, ['false_alarms' => 1, 'caught' => 11]));
+        self::assertTrue(FatigueLearner::priorHelps($was, ['false_alarms' => 1, 'caught' => 10]), 'as many caught, fewer false alarms');
         self::assertFalse(FatigueLearner::priorHelps($was, ['false_alarms' => 3, 'caught' => 14]), 'more false alarms');
         self::assertFalse(FatigueLearner::priorHelps($was, ['false_alarms' => 0, 'caught' => 9]), 'fewer caught');
     }
@@ -103,7 +106,7 @@ final class FatigueLearningTest extends TestCase
             'prior' => ['used' => $used, 'from' => 'default', 'samples' => 40,
                 'estimate' => ['tau' => 0.02, 'phi' => 2.5, 'phiWeight' => 10.0, 'weekday' => array_fill(0, 7, 0.0)],
                 'record' => null],
-            'warnings' => ['graded' => 0, 'model_covered' => 0, 'calibrated' => null],
+            'warnings' => ['graded' => 0, 'model_covered' => 0, 'checked' => 0, 'checked_covered' => 0, 'calibrated' => null],
         ];
     }
 }

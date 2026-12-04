@@ -8,34 +8,54 @@ use Prosper202\Report\Fatigue\FatigueModel;
 
 /**
  * "Crosses the target in about N days (a to b)": the model's own crossing,
- * calibrated on the account's past forecasts.
+ * calibrated on the account's past forecasts, and shown only where the
+ * account's own replay shows it holding.
  *
  * Every forecast a replay made (an ad's first day with a crossing ahead) is
- * graded by when it then happened: the first later day whose 7-day rate fell
- * to the rate at which the ad's cost per sale meets the target (its cost
- * per exposure and sale rate held at the forecast's). A forecast whose ad
- * ran on at least twice as long without crossing is graded as crossing
- * beyond any range; one that stopped sooner is not graded.
+ * graded by when it then happened: the first later day whose rate over the
+ * 14 days around it (the 7 before, the day and the 6 after) fell to
+ * the rate at which the ad's cost per sale meets the target (its cost per
+ * exposure and sale rate held at the forecast's), on a day whose window held
+ * enough events to read a rate from. A forecast whose ad ran on at least
+ * twice as long without crossing is graded as crossing beyond any range; one
+ * that stopped sooner is not graded.
  *
  * Two axes are compared: days as the model reads them (time), and days
  * scaled by the ad's exposures now against its window's (exposure: an ad
- * worn by each impression wears faster when it is shown more). The forecasts
- * are split by day: the older half chooses the axis and the estimate (the
- * median log of happened over forecast), the newer half sets each end of
- * the range so it holds COVERAGE of them (split conformal on the log of
- * happened over forecast, each tail its own: the floor((n + 1) 10%)-th and
- * ceil((n + 1) 90%)-th of n held out), so the range's coverage is a
- * measured one, not the model's assumed 80%. A forecast that never came
- * true counts as the latest outcome, so a later end it reaches is open.
- * With fewer than MIN graded forecasts, nothing is calibrated and the
- * model's own range stands.
+ * worn by each impression wears faster when it is shown more). The range is
+ * split conformal on the log of happened over forecast, each tail its own
+ * (the floor((n + 1) 10%)-th and ceil((n + 1) 90%)-th of n), so its coverage
+ * is a measured one, not the model's assumed 80%. A forecast that never
+ * came true counts as the latest outcome, so a later end it reaches is open,
+ * and the earlier end then takes all of the 20% (ends()).
+ *
+ * Whether it holds is checked on the replay in order: each forecast after
+ * the first FIRST is tested against the range made from the forecasts
+ * before it alone. The range is shown only when at least CHECK_MIN were
+ * tested and the share inside is within TOLERANCE of COVERAGE; otherwise no
+ * learned range is shown.
  */
 final class FatigueWarnings
 {
-    /** Graded forecasts a calibration needs: half held out, 9 the fewest whose 10% and 90% ends are both outcomes. */
-    public const int MIN = 18;
+    /** Forecasts the first tested range is made from: 9, the fewest whose 10% and 90% ends are both outcomes. */
+    public const int FIRST = 9;
+
+    /** Forecasts tested a range needs before it is shown. */
+    public const int CHECK_MIN = 10;
 
     public const float COVERAGE = 0.8;
+
+    /** How far the tested share may sit from COVERAGE. */
+    public const float TOLERANCE = 0.05;
+
+    /** Days either side of a day its rate is read over: the day and 6 after, the 7 before. */
+    private const int HALF = 7;
+
+    /** Days with exposures a crossing's window needs. */
+    private const int WINDOW_DAYS = 10;
+
+    /** Events (scaled by their dispersion, FatigueOutcomes) a crossing's window must expect at the bar. */
+    private const float WINDOW_EVENTS = 20.0;
 
     /** A forecast is graded "beyond the range" when its ad ran this many times as long without crossing. */
     private const float CENSOR_FACTOR = 2.0;
@@ -47,29 +67,65 @@ final class FatigueWarnings
     /**
      * @param array<string, mixed> $history as FatigueReplay::run() takes it
      * @param array{days: array<int, array<string, list<float>>>} $replay
-     * @return array{graded: int, model_covered: int, calibrated: ?array{axis: string, bias: float, lo: float,
-     *   hi: float, coverage: float, fitted_on: int, held_out: int, held_out_covered: int}} lo, hi: the log of
-     *   happened over forecast at each end (-INF, INF: open)
+     * @param float $extra FatigueOutcomes::extraVariation()'s for the account
+     * @return array{graded: int, model_covered: int, checked: int, checked_covered: int,
+     *   calibrated: ?array{axis: string, bias: float, lo: float, hi: float, coverage: float, fitted_on: int}}
+     *   lo, hi: the log of happened over forecast at each end (-INF, INF: open); calibrated null when the
+     *   check did not hold
      */
-    public static function fit(array $history, array $replay, ?float $target): array
+    public static function fit(array $history, array $replay, ?float $target, float $extra = 0.0): array
     {
-        $graded = self::graded($history, $replay, $target);
+        $graded = self::graded($history, $replay, $target, $extra);
         $modelCovered = 0;
         foreach ($graded as $g) {
             $modelCovered += $g['happened'] >= $g['lo'] && $g['happened'] <= $g['hi'] ? 1 : 0;
         }
-        $out = ['graded' => count($graded), 'model_covered' => $modelCovered, 'calibrated' => null];
-        if (count($graded) < self::MIN) {
+        usort($graded, static fn (array $a, array $b): int => $a['d'] <=> $b['d']);
+        $checked = 0;
+        $inside = 0;
+        for ($i = self::FIRST; $i < count($graded); $i++) {
+            $cal = self::calibrate(array_slice($graded, 0, $i));
+            if ($cal === null) {
+                continue;
+            }
+            $r = self::residual($graded[$i], $cal['axis']);
+            $checked++;
+            $inside += $r >= $cal['lo'] && $r <= $cal['hi'] ? 1 : 0;
+        }
+        $out = [
+            'graded' => count($graded), 'model_covered' => $modelCovered,
+            'checked' => $checked, 'checked_covered' => $inside, 'calibrated' => null,
+        ];
+        if (!self::holds($inside, $checked)) {
             return $out;
         }
-        usort($graded, static fn (array $a, array $b): int => $a['d'] <=> $b['d']);
-        $half = intdiv(count($graded), 2);
-        $fit = array_slice($graded, 0, $half);
-        $hold = array_slice($graded, $half);
+        $cal = self::calibrate($graded);
+        if ($cal !== null) {
+            $out['calibrated'] = $cal + ['coverage' => self::COVERAGE, 'fitted_on' => count($graded)];
+        }
+
+        return $out;
+    }
+
+    /** Whether $inside of $checked tested forecasts show the range holding COVERAGE. */
+    public static function holds(int $inside, int $checked): bool
+    {
+        return $checked >= self::CHECK_MIN && abs($inside / $checked - self::COVERAGE) <= self::TOLERANCE + 1e-9;
+    }
+
+    /**
+     * The axis, estimate and ends a set of graded forecasts gives; null when
+     * none has a finite residual.
+     *
+     * @param list<array<string, float|int>> $graded
+     * @return ?array{axis: string, bias: float, lo: float, hi: float}
+     */
+    private static function calibrate(array $graded): ?array
+    {
         $best = null;
         foreach (['time', 'exposure'] as $axis) {
             $res = array_values(array_filter(
-                array_map(static fn (array $g): float => self::residual($g, $axis), $fit),
+                array_map(static fn (array $g): float => self::residual($g, $axis), $graded),
                 'is_finite'
             ));
             if ($res === []) {
@@ -83,29 +139,20 @@ final class FatigueWarnings
             }
         }
         if ($best === null) {
-            return $out;
+            return null;
         }
-        // Split conformal, each end on its own: the range holds COVERAGE of the held-out forecasts' outcomes,
-        // (1 - COVERAGE) / 2 missed early and as many late; an end past every outcome is open (INF).
-        $scores = array_map(static fn (array $g): float => self::residual($g, $best['axis']), $hold);
-        $n = count($scores);
-        [$lo, $hi] = self::ends($scores);
-        $covered = 0;
-        foreach ($scores as $r) {
-            $covered += $r >= $lo && $r <= $hi ? 1 : 0;
-        }
-        $out['calibrated'] = [
-            'axis' => $best['axis'], 'bias' => $best['bias'], 'lo' => $lo, 'hi' => $hi, 'coverage' => self::COVERAGE,
-            'fitted_on' => count($fit), 'held_out' => $n, 'held_out_covered' => $covered,
-        ];
+        [$lo, $hi] = self::ends(array_map(static fn (array $g): float => self::residual($g, $best['axis']), $graded));
 
-        return $out;
+        return ['axis' => $best['axis'], 'bias' => $best['bias'], 'lo' => $lo, 'hi' => $hi];
     }
 
     /**
-     * The range's two ends from the held-out residuals: the
-     * floor((n + 1) tail)-th smallest and the ceil((n + 1) (1 - tail))-th, an
-     * end past every residual open (-INF, INF).
+     * The range's two ends from a set of residuals: the
+     * floor((n + 1) tail)-th smallest and the ceil((n + 1) (1 - tail))-th,
+     * an end past every residual open (-INF, INF). When the later end is
+     * open (enough forecasts never came true), every miss is early, so the
+     * earlier end takes the whole 1 - COVERAGE: the
+     * floor((n + 1) (1 - COVERAGE))-th.
      *
      * @param list<float> $scores
      * @return array{0: float, 1: float}
@@ -116,10 +163,11 @@ final class FatigueWarnings
         $n = count($scores);
         $tail = (1 - self::COVERAGE) / 2;
         // (1 - 0.8) / 2 is 0.0999...: a rank that is whole on paper is read as whole.
-        $loRank = (int) floor(($n + 1) * $tail + 1e-9);
         $hiRank = (int) ceil(($n + 1) * (1 - $tail) - 1e-9);
+        $hi = $hiRank > $n ? INF : $scores[$hiRank - 1];
+        $loRank = (int) floor(($n + 1) * (is_finite($hi) ? $tail : 2 * $tail) + 1e-9);
 
-        return [$loRank < 1 ? -INF : $scores[$loRank - 1], $hiRank > $n ? INF : $scores[$hiRank - 1]];
+        return [$loRank < 1 ? -INF : $scores[$loRank - 1], $hi];
     }
 
     /**
@@ -150,7 +198,7 @@ final class FatigueWarnings
      *
      * @return list<array{d: int, n: float, lo: float, hi: float, ratio: float, happened: float}>
      */
-    private static function graded(array $history, array $replay, ?float $target): array
+    private static function graded(array $history, array $replay, ?float $target, float $extra): array
     {
         if ($target === null || $target <= 0) {
             return [];
@@ -177,7 +225,7 @@ final class FatigueWarnings
                     continue;
                 }
                 $bar = $read[FatigueReplay::RATE] * $read[FatigueReplay::CPA] / $target;
-                $happened = self::crossing($rows[$name] ?? [], $d, $lastOf[$name] ?? $d, $bar, $cross);
+                $happened = self::crossing($rows[$name] ?? [], $d, $lastOf[$name] ?? $d, $bar, $cross, $extra);
                 if ($happened === null) {
                     continue;
                 }
@@ -186,7 +234,7 @@ final class FatigueWarnings
                 $gap = log($target / $read[FatigueReplay::CPA]);
                 $days = static fn (float $slope): float => $slope < 0 ? $gap / -$slope : INF;
                 $out[] = [
-                    'd' => $d, 'n' => $cross,
+                    'ad' => $name, 'd' => $d, 'n' => $cross,
                     'lo' => min($cross, max(1.0, ceil($days($b - 1.2816 * $se)))),
                     'hi' => max($cross, ceil($days($b + 1.2816 * $se))),
                     'ratio' => $read[FatigueReplay::IMPR_7] > 0
@@ -201,25 +249,45 @@ final class FatigueWarnings
     }
 
     /**
-     * Days after $d until the 7-day rate is at or below $bar; INF when the ad
-     * ran CENSOR_FACTOR times the forecast without; null when it stopped sooner.
+     * Days after $d until the rate over the days around a day (the 7 before
+     * it, it and the 6 after) is at or below $bar, on a day whose window has
+     * WINDOW_DAYS days with exposures and expects WINDOW_EVENTS events at the
+     * bar (scaled by its dispersion, FatigueOutcomes); INF when such days
+     * reached CENSOR_FACTOR times the forecast without; null when they
+     * stopped sooner.
      *
      * @param array<int, array<string, int|float>> $rows
      */
-    private static function crossing(array $rows, int $d, int $last, float $bar, float $forecast): ?float
+    private static function crossing(array $rows, int $d, int $last, float $bar, float $forecast, float $extra): ?float
     {
-        for ($t = $d + 1; $t <= $last; $t++) {
+        $readTo = $d;
+        for ($t = $d + 1; $t + self::HALF - 1 <= $last; $t++) {
             $clicks = $impr = 0.0;
-            for ($k = $t - 6; $k <= $t; $k++) {
-                $clicks += $rows[$k]['clicks'] ?? 0;
-                $impr += $rows[$k]['impr'] ?? 0;
+            $days = 0;
+            for ($k = $t - self::HALF; $k <= $t + self::HALF - 1; $k++) {
+                $r = $rows[$k] ?? null;
+                if ($r === null || $r['impr'] <= 0) {
+                    continue;
+                }
+                $clicks += $r['clicks'];
+                $impr += $r['impr'];
+                $days++;
             }
-            if ($impr > 0 && $clicks / $impr <= $bar) {
+            if ($days < self::WINDOW_DAYS) {
+                continue;
+            }
+            $atBar = $bar * $impr;
+            if ($atBar / FatigueOutcomes::dispersion($extra, $atBar / $days) < self::WINDOW_EVENTS) {
+                continue;
+            }
+            if ($clicks / $impr <= $bar) {
                 return (float) ($t - $d);
             }
+            $readTo = $t;
         }
 
-        return $last - $d >= self::CENSOR_FACTOR * $forecast ? INF : null;
+        // Never crossed: beyond any range once it was read on days reaching CENSOR_FACTOR times the forecast.
+        return $readTo - $d >= self::CENSOR_FACTOR * $forecast ? INF : null;
     }
 
     private static function residual(array $g, string $axis): float

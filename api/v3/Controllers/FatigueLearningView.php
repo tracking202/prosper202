@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Prosper202\Report\Fatigue\Learning\BinomialBound;
 use Prosper202\Report\Fatigue\Learning\FatigueGrader;
 use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
+use Prosper202\Report\Fatigue\Learning\FatigueWarnings;
 
 /**
  * The `learning` block of GET /reports/fatigue: what the account's own
@@ -60,6 +61,8 @@ final class FatigueLearningView
                 'days_replayed' => (int) $l['replay']['days'],
                 'ads' => (int) $l['replay']['ads'],
                 'replay_cut' => (bool) $l['replay']['cut'],
+                'ad_days_graded' => (int) $rec['graded_days'],
+                'ad_days_unclear' => (int) $rec['unclear_days'],
             ],
             'record' => self::record($rec),
             'default_record' => self::record($default),
@@ -81,9 +84,9 @@ final class FatigueLearningView
                 'graded' => (int) $warn['graded'],
                 'model_range_covered' => (int) $warn['model_covered'],
                 'calibrated' => $cal !== null,
-                'coverage_target' => $cal === null ? null : (float) $cal['coverage'],
-                'held_out' => $cal === null ? null : (int) $cal['held_out'],
-                'held_out_covered' => $cal === null ? null : (int) $cal['held_out_covered'],
+                'coverage_target' => FatigueWarnings::COVERAGE,
+                'checked' => (int) $warn['checked'],
+                'checked_covered' => (int) $warn['checked_covered'],
                 'by' => $cal === null ? null : ($cal['axis'] === 'exposure' ? 'impressions' : 'days'),
             ],
         ];
@@ -108,7 +111,7 @@ final class FatigueLearningView
         $warn = $block['warnings'];
         $count = static fn (int $k, int $n): string => number_format($k) . ' of ' . number_format($n);
         $out = 'Replayed on this account\'s last ' . number_format((int) $block['history']['days_replayed'])
-            . ' days and graded two weeks later: ' . $count((int) $r['flags_right'], (int) $r['flags'])
+            . ' days and graded by what each ad\'s own clicks did over the next two weeks: ' . $count((int) $r['flags_right'], (int) $r['flags'])
             . ' ads flagged as wearing were, ' . $count((int) $r['false_alarms'], (int) $r['steady_units'])
             . ' steady ads were flagged, and ' . $count((int) $r['caught'], (int) $r['wearing_units'])
             . ' ads that wore out were flagged within a week.';
@@ -125,8 +128,8 @@ final class FatigueLearningView
         }
         if ($warn['calibrated']) {
             $out .= ' The range beside each crossing date is where ' . number_format(100 * (float) $warn['coverage_target'], 0)
-                . '% of this account\'s past forecasts came true (' . $count((int) $warn['held_out_covered'], (int) $warn['held_out'])
-                . ' of the newest did).';
+                . '% of this account\'s past forecasts came true (' . $count((int) $warn['checked_covered'], (int) $warn['checked'])
+                . ' did, each against the range its earlier forecasts gave).';
         }
 
         return $out;

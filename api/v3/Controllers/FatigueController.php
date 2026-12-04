@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
@@ -16,6 +17,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Report\Fatigue\FatigueModel;
 use Prosper202\Report\Fatigue\Learning\FatigueLearner;
 use Prosper202\Report\Fatigue\Learning\FatigueLearning;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningLock;
 use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
 use Prosper202\Report\Fatigue\Learning\FatigueReplay;
 use Prosper202\Report\LocalTime;
@@ -215,7 +217,9 @@ final class FatigueController
     /**
      * POST /reports/fatigue/learn: learn the account's fatigue settings from
      * its ledger now (the hourly cron does so weekly), and answer the
-     * `learning` block GET /reports/fatigue then shows.
+     * `learning` block GET /reports/fatigue then shows. One learning per
+     * account runs at a time: while another holds the account's lock, 409
+     * names it.
      *
      * @param array<string, mixed> $payload nothing is taken
      * @return array<string, mixed>
@@ -223,10 +227,30 @@ final class FatigueController
     public function learn(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, [], 'the fatigue learning');
-        $store = new FatigueLearningStore(new Connection($this->db));
-        $this->learnInto($store, time());
+        $conn = new Connection($this->db);
+        $store = new FatigueLearningStore($conn);
+        $run = $this->learnExclusive($conn, $store, time());
+        if ($run['ran'] === false) {
+            throw new ConflictException(
+                'A fatigue learning for this account is already running (lock ' . $run['lock']
+                . ($run['holder'] === null ? '' : ', held by database connection ' . $run['holder'])
+                . '); try again once it ends, in up to a few minutes.',
+                ['job' => 'fatigue_learning', 'lock' => $run['lock'], 'holder_connection_id' => $run['holder']]
+            );
+        }
 
         return ['learning' => FatigueLearningView::block(true, $store->find($this->userId, FatigueLearningStore::LEDGER))];
+    }
+
+    /**
+     * learnInto() under the account's lock (FatigueLearningLock), so the API
+     * and the cron job never learn one account at once.
+     *
+     * @return array{ran: true, result: bool}|array{ran: false, lock: string, holder: ?int}
+     */
+    public function learnExclusive(Connection $conn, FatigueLearningStore $store, int $now): array
+    {
+        return FatigueLearningLock::run($conn, $this->userId, fn (): bool => $this->learnInto($store, $now));
     }
 
     /**

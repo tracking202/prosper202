@@ -10,6 +10,8 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Report\Fatigue\FatigueModel;
+use Prosper202\Report\Fatigue\Learning\FatigueLearner;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
 use Prosper202\Spend\SpendLedger;
 
 /**
@@ -112,6 +114,7 @@ final class FatigueReportIntegrationTest extends TestCase
     {
         foreach ([self::USER, self::OTHER] as $u) {
             self::q("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::q("DELETE FROM 202_fatigue_learning WHERE user_id = $u");
             self::q("DELETE FROM 202_spend_ledger WHERE user_id = $u");
             self::q("DELETE FROM 202_users_pref WHERE user_id = $u");
             self::q("DELETE FROM 202_users WHERE user_id = $u");
@@ -278,6 +281,43 @@ final class FatigueReportIntegrationTest extends TestCase
             json_encode($report['data'], JSON_PRESERVE_ZERO_FRACTION)
         );
         self::assertSame(json_encode($expected['summary']), json_encode($report['summary']));
+    }
+
+    /**
+     * The account's learning is the ledger's (clicks per impression): a
+     * click dimension reads as if none were stored, though the same learning
+     * applied to its ads would change what they say.
+     */
+    public function testALedgerLearningIsNotReadByAClickDimension(): void
+    {
+        self::seedTrackedAds();
+        $params = self::window() + ['by' => 'utm_content', 'target' => '12'];
+        $before = self::report($params);
+        $learned = [
+            'version' => FatigueLearner::VERSION, 'basis' => 'account',
+            'fall' => ['chance' => 0.8, 'week' => -0.03, 'held' => true, 'step' => 7, 'default_step' => 3],
+            'prior' => ['used' => false, 'from' => 'default', 'samples' => 0, 'estimate' => null, 'record' => null],
+            'warnings' => ['graded' => 30, 'model_covered' => 10, 'checked' => 20, 'checked_covered' => 16,
+                'calibrated' => ['axis' => 'time', 'bias' => log(2), 'lo' => 0.0, 'hi' => log(3), 'coverage' => 0.8,
+                    'fitted_on' => 30]],
+        ];
+        (new FatigueLearningStore(new Connection(self::$db)))
+            ->save(self::USER, FatigueLearningStore::LEDGER, $learned, self::$firstDay - 200, self::$firstDay, time());
+
+        $after = self::report($params);
+        self::assertSame(['applies' => false, 'status' => 'not_applicable'], array_slice($after['learning'], 0, 2));
+        self::assertSame(
+            json_encode($before['data'], JSON_PRESERVE_ZERO_FRACTION),
+            json_encode($after['data'], JSON_PRESERVE_ZERO_FRACTION),
+            'the ledger\'s learning is not applied to a click dimension'
+        );
+        self::assertSame(json_encode($before['summary']), json_encode($after['summary']));
+
+        // Applied, the learning would give the falling ad's crossing a learned range: the comparison above sees it.
+        $falling = array_column($before['data'], null, 'name')['spring-video'];
+        self::assertIsInt($falling['crosses_target']['in_days'] ?? null);
+        self::assertGreaterThan(0, $falling['crosses_target']['in_days']);
+        self::assertNull($falling['crosses_target']['learned'], 'no learned range');
     }
 
     /**

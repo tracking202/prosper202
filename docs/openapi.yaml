@@ -5732,18 +5732,22 @@ paths:
 
         With `by=ad`, the report reads with what the account's own ledger
         taught it (`learning`): the model replayed on each of up to 180 past
-        days, each read graded by the read of the same ad 14 days later.
-        From that record the bar a fall must pass is set to the loosest of
-        eight bars, tested strict to loose and stopping at the first that
-        fails, at which the account's steady ads, in 28-day units, show a
-        false-alarm rate of at most 5% with 90% confidence (an exact binomial
-        bound: 45 clean units at the least); when none holds, the model's
-        own bar stands. Its prior (its ads'
+        days, each read graded by what the ad's own clicks then did: its
+        rate over the 14 days after against the 14 before, beside the
+        account's other ads, tested exactly (fell, steady, or too little to
+        say, which is graded as neither). From that record the bar a fall
+        must pass is set to the loosest of eight bars, tested strict to loose
+        and stopping at the first that fails, at which the account's steady
+        ads, in 28-day units, show a false-alarm rate of at most 5% with 90%
+        confidence (an exact binomial bound: 45 clean units at the least);
+        when none holds, the model's own bar stands. Its prior (its ads'
         dispersion, the spread of their trends and its weekday cycle) is
-        used only where it flags no more steady units and catches no fewer
-        wearing ones than the fixed one on the same days; and its crossing
+        used only where, on the same days, it catches more wearing units
+        with no more false alarms, or as many with fewer; and its crossing
         forecasts are graded by when they came true, giving each ad a
-        calibrated range (`crosses_target.learned`) once 18 have been. Until
+        calibrated range (`crosses_target.learned`) only where the
+        account's past forecasts, each checked against the range those
+        before it gave, came true inside it within 5 points of 80%. Until
         then the model reads as described above (`learning.basis:
         default`). The hourly cron learns each account with impressions in
         the last 30 days once a week; POST /reports/fatigue/learn learns now.
@@ -6091,7 +6095,9 @@ paths:
         account's record supports (see GET /reports/fatigue, `learning`). The
         hourly cron does this once a week; this does it now, which can take
         up to about 90 seconds on a large account. The body is empty or `{}`.
-        Needs access_to_campaign_data.
+        Needs access_to_update_section (as POST /spend-ledger) and
+        access_to_campaign_data. One learning per account runs at a time,
+        here or in the cron; a second is answered 409.
       operationId: learnReportFatigue
       requestBody:
         required: false
@@ -6115,6 +6121,17 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          description: >-
+            A learning for this account is already running; nothing was
+            learned. `details` names it: `job` (`fatigue_learning`), `lock`
+            (the named lock it holds) and `holder_connection_id` (the
+            database connection holding it, null when it ended before it
+            could be read).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -18455,9 +18472,13 @@ components:
       description: >-
         What the account's own history taught the fatigue report. Rates come
         with a 90% range (exact binomial, `low` to `high`) and are null with
-        nothing counted. A unit is an ad's 28-day block of graded days:
-        steady when none of them fell, wearing when its hindsight read found
-        it falling 10% a week or more.
+        nothing counted. Each ad's day is graded by what its own clicks per
+        impression then did: fell when its rate over the next 14 days, beside
+        the account's other ads, was below 93% of its rate over the 14 days to
+        it (95% sure, exact binomial on its counts scaled by their dispersion),
+        steady when it was above, unclear (neither) otherwise. A unit is an ad's
+        28-day block of days: steady when none fell and 7 or more were steady,
+        wearing when one fell.
       required: [applies, status, basis]
       properties:
         applies:
@@ -18485,6 +18506,8 @@ components:
             replay_cut:
               type: boolean
               description: True when the replay's cost bound kept only the newest days
+            ad_days_graded: {type: integer, description: Ad-days graded fell or steady}
+            ad_days_unclear: {type: integer, description: Ad-days with too little data to say, or none to read, graded as neither}
         record:
           allOf:
             - $ref: "#/components/schemas/FatigueTrackRecord"
@@ -18522,10 +18545,10 @@ components:
           properties:
             graded: {type: integer, description: Past crossing forecasts whose outcome is known}
             model_range_covered: {type: integer, description: Of those, how many came true inside the model's own range}
-            calibrated: {type: boolean}
-            coverage_target: {type: number, nullable: true}
-            held_out: {type: integer, nullable: true, description: The newer half of the forecasts, which set the range's ends}
-            held_out_covered: {type: integer, nullable: true}
+            calibrated: {type: boolean, description: True when a learned range is shown (checked within 5 points of coverage_target)}
+            coverage_target: {type: number}
+            checked: {type: integer, description: "Forecasts after the first 9, each tested against the range the forecasts before it gave"}
+            checked_covered: {type: integer, description: Of those, how many came true inside it}
             by:
               type: string
               nullable: true
@@ -18535,13 +18558,13 @@ components:
       type: object
       properties:
         flags: {type: integer, description: Flags raised on graded days}
-        flags_right: {type: integer, description: Of those, the ads the hindsight read found falling}
+        flags_right: {type: integer, description: Of those, on a day graded fell}
         hit_rate: {$ref: "#/components/schemas/FatigueRate"}
         steady_units: {type: integer}
         false_alarms: {type: integer, description: Steady units flagged on any day}
         false_alarm_rate: {$ref: "#/components/schemas/FatigueRate"}
         wearing_units: {type: integer}
-        caught: {type: integer, description: Wearing units flagged within a week of the day they were found wearing}
+        caught: {type: integer, description: Wearing units flagged within a week of their first day graded fell}
         catch_rate: {$ref: "#/components/schemas/FatigueRate"}
     FatigueRate:
       type: object

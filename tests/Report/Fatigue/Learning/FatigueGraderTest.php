@@ -6,28 +6,35 @@ namespace Tests\Report\Fatigue\Learning;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Report\Fatigue\Learning\FatigueGrader;
+use Prosper202\Report\Fatigue\Learning\FatigueOutcomes;
 
 final class FatigueGraderTest extends TestCase
 {
-    public function testAHindsightReadGradesTheReadFourteenDaysBefore(): void
+    public function testEachReadIsGradedByItsDaysLabelAndUnclearDaysByNothing(): void
     {
-        // Days 1-60 read flat; days 45 on read as falling for sure: days 31 on are graded "fell".
-        $replay = self::replay(60, static fn (int $d): array => $d >= 45 ? [0.99, -0.2] : [0.5, 0.0]);
-        $grade = FatigueGrader::grade($replay);
-        self::assertSame(46, $grade['graded_days']); // days 1-46 have a read 14 days later
+        // Days 1-60 replayed; labels to day 46 (60 - 14): fell from 31, unclear on 10-12, none on 20.
+        $replay = self::replay(60, static fn (int $d): array => [0.5, 0.0]);
+        $labels = self::labels(46, static fn (int $d): ?string => match (true) {
+            $d === 20 => null,
+            $d >= 10 && $d <= 12 => FatigueOutcomes::UNCLEAR,
+            $d >= 31 => FatigueOutcomes::FELL,
+            default => FatigueOutcomes::STEADY,
+        });
+        $grade = FatigueGrader::grade($replay, $labels);
+        self::assertSame(42, $grade['graded_days']);
+        self::assertSame(4, $grade['unclear_days']);
         self::assertSame(46, $grade['last_graded']);
         $fell = array_map(static fn (array $o): bool => $o[2], $grade['onsets']);
-        self::assertSame(array_fill(0, 30, false), array_slice($fell, 0, 30));
-        self::assertSame(array_fill(0, 16, true), array_slice($fell, 30));
+        self::assertSame(26, count(array_filter($fell, static fn (bool $f): bool => !$f)));
+        self::assertSame(16, count(array_filter($fell)));
     }
 
     public function testAFlagNeedsTwoDaysAndCountsOnceAtItsStepAndLooser(): void
     {
-        // Steady throughout (graded by a flat hindsight, so the flagged reads grade nothing themselves);
-        // days 30 and 31 pass the default bar (0.93, -7%) but not step 2's (0.95, -10%).
-        $flat = self::replay(80, static fn (int $d): array => [0.5, 0.0]);
+        // Steady throughout; days 30 and 31 pass the default bar (0.93, -7%) but not step 2's (0.95, -10%).
+        $steady = self::labels(66, static fn (int $d): string => FatigueOutcomes::STEADY);
         $replay = self::replay(80, static fn (int $d): array => in_array($d, [30, 31], true) ? [0.94, -0.08] : [0.5, 0.0]);
-        $grade = FatigueGrader::grade($replay, $flat);
+        $grade = FatigueGrader::grade($replay, $steady);
         self::assertSame(0, FatigueGrader::at($grade, 2)['false_alarms']);
         $at3 = FatigueGrader::at($grade, 3);
         self::assertSame(1, $at3['false_alarms']);
@@ -36,30 +43,35 @@ final class FatigueGraderTest extends TestCase
         self::assertSame(1, FatigueGrader::at($grade, 7)['false_alarms']);
 
         $once = self::replay(80, static fn (int $d): array => $d === 30 ? [0.99, -0.3] : [0.5, 0.0]);
-        self::assertSame(0, FatigueGrader::at(FatigueGrader::grade($once, $flat), 7)['false_alarms'], 'one day alone is no flag');
+        self::assertSame(0, FatigueGrader::at(FatigueGrader::grade($once, $steady), 7)['false_alarms'], 'one day alone is no flag');
 
         $run = self::replay(80, static fn (int $d): array => $d >= 30 && $d <= 34 ? [0.94, -0.08] : [0.5, 0.0]);
-        self::assertSame(1, FatigueGrader::at(FatigueGrader::grade($run, $flat), 3)['flags'], 'a run of flagged days is one flag');
+        self::assertSame(1, FatigueGrader::at(FatigueGrader::grade($run, $steady), 3)['flags'], 'a run of flagged days is one flag');
     }
 
     public function testUnitsAreTwentyEightDayBlocksAndAShortOneIsNotCounted(): void
     {
-        // 80 days: graded 1-66; blocks counted back from 66 are 39-66, 11-38 and 1-10 (10 days: counted).
-        $grade = FatigueGrader::grade(self::replay(80, static fn (int $d): array => [0.5, 0.0]));
+        // 80 days: labelled 1-66; blocks counted back from 66 are 39-66, 11-38 and 1-10 (10 days: counted).
+        $steady = static fn (int $d): string => FatigueOutcomes::STEADY;
+        $grade = FatigueGrader::grade(self::replay(80, static fn (int $d): array => [0.5, 0.0]), self::labels(66, $steady));
         self::assertCount(3, $grade['steady']);
-        $short = FatigueGrader::grade(self::replay(20, static fn (int $d): array => [0.5, 0.0], 1));
+        $short = FatigueGrader::grade(self::replay(20, static fn (int $d): array => [0.5, 0.0], 1), self::labels(6, $steady));
         self::assertSame([], $short['steady'], '6 graded days are no unit');
+        // A block whose steady days are under 7 (the rest unclear) is no steady unit either.
+        $thin = self::labels(66, static fn (int $d): string => $d >= 39 && $d <= 60 ? FatigueOutcomes::UNCLEAR : FatigueOutcomes::STEADY);
+        self::assertCount(2, FatigueGrader::grade(self::replay(80, static fn (int $d): array => [0.5, 0.0]), $thin)['steady']);
     }
 
-    public function testAnotherReplayCanSupplyTheHindsight(): void
+    public function testAFallIsCaughtByAFlagWithinAWeekOfItsFirstDay(): void
     {
-        $flat = self::replay(60, static fn (int $d): array => [0.5, 0.0]);
-        $falling = self::replay(60, static fn (int $d): array => [0.99, -0.2]);
-        $own = FatigueGrader::grade($falling);
-        $judged = FatigueGrader::grade($falling, $flat);
-        self::assertSame([], $own['steady']);
-        self::assertCount(2, $judged['steady'], 'graded by the flat replay, every unit is steady');
-        self::assertSame(2, FatigueGrader::at($judged, 0)['false_alarms']);
+        // The unit 39-66 falls from day 50; a flag on days 41-42 (8 days before) misses, one on 43-44 catches.
+        $labels = self::labels(66, static fn (int $d): string => $d >= 50 ? FatigueOutcomes::FELL : FatigueOutcomes::STEADY);
+        $early = self::replay(80, static fn (int $d): array => in_array($d, [41, 42], true) ? [0.99, -0.2] : [0.5, 0.0]);
+        $grade = FatigueGrader::grade($early, $labels);
+        self::assertSame(1, FatigueGrader::at($grade, 7)['fell_units']);
+        self::assertSame(0, FatigueGrader::at($grade, 7)['caught']);
+        $inTime = self::replay(80, static fn (int $d): array => in_array($d, [42, 43], true) ? [0.99, -0.2] : [0.5, 0.0]);
+        self::assertSame(1, FatigueGrader::at(FatigueGrader::grade($inTime, $labels), 0)['caught']);
     }
 
     public function testStepIsTheStrictestBarAReadPasses(): void
@@ -84,5 +96,24 @@ final class FatigueGraderTest extends TestCase
         }
 
         return ['days' => $out, 'from' => $from, 'to' => $days, 'ad_reads' => $days - $from + 1, 'cut' => false];
+    }
+
+    /**
+     * The ad's label on days 1 to $last (null: none).
+     *
+     * @param callable(int): ?string $label
+     * @return array<int, array<string, string>>
+     */
+    private static function labels(int $last, callable $label): array
+    {
+        $out = [];
+        for ($d = 1; $d <= $last; $d++) {
+            $l = $label($d);
+            if ($l !== null) {
+                $out[$d] = ['ad' => $l];
+            }
+        }
+
+        return $out;
     }
 }

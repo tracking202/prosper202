@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Tests\Report\Fatigue\Learning;
 
 use Api\V3\Controllers\FatigueController;
+use Api\V3\Exception\ConflictException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Report\Fatigue\Learning\FatigueLearner;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningLock;
 use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
 use Prosper202\Spend\SpendLedger;
 
@@ -16,7 +18,8 @@ use Prosper202\Spend\SpendLedger;
  * Learning on a real server (CLAUDE.md #9, #10): a simulated account's days,
  * written to the spend ledger, are read back as the days the learner is
  * handed, learned and stored for the account alone, and GET
- * /reports/fatigue reads with what was learned.
+ * /reports/fatigue reads with what was learned; one learning per account
+ * runs at a time (FatigueLearningLock).
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
@@ -137,6 +140,41 @@ final class FatigueLearningIntegrationTest extends TestCase
         self::assertSame('not_learned', $other['learning']['status']);
     }
 
+    public function testOneLearningPerAccountRunsAtATimeAndASecondIsToldWhichHoldsIt(): void
+    {
+        $conn = new Connection(self::$db);
+        $name = FatigueLearningLock::name($conn, self::USER);
+        self::assertNotSame($name, FatigueLearningLock::name($conn, self::OTHER), 'each account its own lock');
+        self::assertLessThanOrEqual(64, strlen($name));
+        // Another session (another request, or the cron job) is learning this account.
+        $holder = self::connect();
+        try {
+            self::assertSame('1', self::one($holder, "SELECT GET_LOCK('$name', 0)"));
+            $holderId = (int) self::one($holder, 'SELECT CONNECTION_ID()');
+            try {
+                (new FatigueController(self::$db, self::USER))->learn([]);
+                self::fail('a second learning of the account ran');
+            } catch (ConflictException $e) {
+                self::assertSame(409, $e->getCode());
+                self::assertStringContainsString("already running (lock $name, held by database connection $holderId)", $e->getMessage());
+                self::assertSame(['job' => 'fatigue_learning', 'lock' => $name, 'holder_connection_id' => $holderId], $e->getDetails());
+            }
+            $store = self::store();
+            self::assertNull($store->find(self::USER, FatigueLearningStore::LEDGER), 'nothing learned');
+            // The cron job's path is refused the same way, and another account is not held up.
+            $cron = (new FatigueController(self::$db, self::USER))->learnExclusive($conn, $store, time());
+            self::assertSame(['ran' => false, 'lock' => $name, 'holder' => $holderId], $cron);
+            $other = (new FatigueController(self::$db, self::OTHER))->learnExclusive($conn, $store, time());
+            self::assertTrue($other['ran']);
+        } finally {
+            $holder->close();
+        }
+        // Its session gone, the lock is free: the learning runs, and lets the lock go after.
+        $answer = (new FatigueController(self::$db, self::USER))->learn([]);
+        self::assertSame('learned', $answer['learning']['status']);
+        self::assertSame('1', self::one(self::$db, "SELECT IS_FREE_LOCK('$name')"));
+    }
+
     public function testTheStoreKeepsInfinitiesAndRefusesAnotherVersionOrABrokenRow(): void
     {
         $store = self::store();
@@ -159,11 +197,33 @@ final class FatigueLearningIntegrationTest extends TestCase
             self::assertStringContainsString('not JSON', $e->getMessage());
         }
         try {
-            $store->save(self::OTHER, FatigueLearningStore::LEDGER, ['version' => 2, 'basis' => 'default', 'x' => NAN], 1, 2, 3);
+            $store->save(self::OTHER, FatigueLearningStore::LEDGER, ['version' => FatigueLearner::VERSION, 'basis' => 'default', 'x' => NAN], 1, 2, 3);
             self::fail('a NAN was stored');
         } catch (\UnexpectedValueException $e) {
             self::assertStringContainsString('not a number', $e->getMessage());
         }
+    }
+
+    private static function connect(): \mysqli
+    {
+        return mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+    }
+
+    private static function one(\mysqli $db, string $sql): ?string
+    {
+        $res = $db->query($sql);
+        if (!$res instanceof \mysqli_result) {
+            throw new \RuntimeException($db->error . ' in ' . $sql);
+        }
+        $row = $res->fetch_row();
+
+        return $row === null || $row[0] === null ? null : (string) $row[0];
     }
 
     private static function store(): FatigueLearningStore

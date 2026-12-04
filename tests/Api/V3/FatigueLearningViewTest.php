@@ -22,20 +22,22 @@ final class FatigueLearningViewTest extends TestCase
             'history_from' => 20_600,
             'history_to' => 20_780,
             'learned' => [
-                'version' => 2,
+                'version' => 3,
                 'basis' => $held || $priorUsed ? 'account' : 'default',
                 'fall' => ['chance' => $held ? 0.9 : 0.93, 'week' => -0.07, 'held' => $held, 'step' => $held ? 2 : 3,
                     'default_step' => 3],
                 'prior' => ['used' => $priorUsed, 'from' => 'default', 'samples' => 40, 'estimate' => null, 'record' => null],
                 'false_alarm_target' => 0.05,
                 'confidence' => 0.9,
-                'record' => $record(40, 36, 52, 0, 30, 21, $held ? 0.043 : 0.39),
+                'record' => $record(40, 36, 52, 0, 30, 21, $held ? 0.043 : 0.39) + ['graded_days' => 1500, 'unclear_days' => 700],
                 'default_record' => $record(35, 32, 52, 1, 30, 19, null),
                 'warnings' => [
                     'graded' => 24,
                     'model_covered' => 7,
+                    'checked' => 15,
+                    'checked_covered' => $calibrated ? 12 : 15,
                     'calibrated' => $calibrated ? ['axis' => 'exposure', 'bias' => 0.1, 'lo' => -INF, 'hi' => 0.5,
-                        'coverage' => 0.8, 'fitted_on' => 12, 'held_out' => 12, 'held_out_covered' => 10] : null,
+                        'coverage' => 0.8, 'fitted_on' => 24] : null,
                 ],
                 'replay' => ['from' => 20_600, 'to' => 20_780, 'ad_reads' => 900, 'cut' => false, 'days' => 180, 'ads' => 14],
             ],
@@ -61,7 +63,7 @@ final class FatigueLearningViewTest extends TestCase
         self::assertSame('learned', $b['status']);
         self::assertSame('2026-11-30T00:53:20Z', $b['learned_at']);
         self::assertSame(['first_day' => '2026-05-27', 'last_day' => '2026-11-23', 'days_replayed' => 180, 'ads' => 14,
-            'replay_cut' => false], $b['history']);
+            'replay_cut' => false, 'ad_days_graded' => 1500, 'ad_days_unclear' => 700], $b['history']);
         self::assertSame(36 / 40, $b['record']['hit_rate']['rate']);
         self::assertLessThan(0.9, $b['record']['hit_rate']['low']);
         self::assertGreaterThan(0.9, $b['record']['hit_rate']['high']);
@@ -71,7 +73,7 @@ final class FatigueLearningViewTest extends TestCase
         self::assertFalse($b['bar']['is_default']);
         self::assertSame(0.043, $b['bar']['false_alarm_upper']);
         self::assertSame(['graded' => 24, 'model_range_covered' => 7, 'calibrated' => true, 'coverage_target' => 0.8,
-            'held_out' => 12, 'held_out_covered' => 10, 'by' => 'impressions'], $b['warnings']);
+            'checked' => 15, 'checked_covered' => 12, 'by' => 'impressions'], $b['warnings']);
         self::assertNotFalse(json_encode($b), 'the block is JSON: no infinity of the stored range reaches it');
     }
 
@@ -82,11 +84,11 @@ final class FatigueLearningViewTest extends TestCase
             . ' 21 of 30 ads that wore out were flagged within a week.', $held);
         self::assertStringContainsString('at most 4% (90% sure), so the bar for flagging is set from it.', $held);
         self::assertStringContainsString('learned from its own history', $held);
-        self::assertStringContainsString('80% of this account\'s past forecasts came true (10 of 12', $held);
+        self::assertStringContainsString('80% of this account\'s past forecasts came true (12 of 15 did, each against', $held);
 
         $thin = FatigueLearningView::sentence(FatigueLearningView::block(true, $this->stored(false, false, false)));
         self::assertStringContainsString('too few to change when an ad is flagged, so the usual bar is kept', $thin);
         self::assertStringNotContainsString('learned from its own history', $thin);
-        self::assertStringNotContainsString('forecasts came true', $thin);
+        self::assertStringNotContainsString('forecasts came true', $thin, '15 of 15 inside is no 80% range: none shown');
     }
 }

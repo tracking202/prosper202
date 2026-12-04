@@ -8,8 +8,9 @@ namespace Prosper202\Report\Fatigue\Learning;
  * What an account's own history teaches the fatigue report, learned on the
  * day it is first read rather than months later: the model is replayed over
  * the account's past days (FatigueReplay), every read graded by what then
- * happened (FatigueGrader), and from that record the bar for a flag
- * (FatigueThresholds) and the range of a crossing forecast
+ * happened to each ad's own counts (FatigueOutcomes, FatigueGrader), and
+ * from that record the bar for a flag (FatigueThresholds), whether the
+ * learned prior is used, and the range of a crossing forecast
  * (FatigueWarnings) are set for this account.
  *
  * The answer is plain data (JSON-safe once INF is mapped), stored per
@@ -18,7 +19,7 @@ namespace Prosper202\Report\Fatigue\Learning;
 final class FatigueLearner
 {
     /** The answer's shape; a stored answer of another version is learned again. */
-    public const int VERSION = 2;
+    public const int VERSION = 3;
 
     /** Days of history replayed at most. */
     public const int HISTORY_DAYS = 180;
@@ -53,7 +54,8 @@ final class FatigueLearner
         $from = max($history['first'] + self::LEAD_IN, $history['last'] - self::HISTORY_DAYS + 1);
         // Half the reads for the replay as the model reads now, half for the same days read with a learned prior.
         $base = FatigueReplay::run($history, $target, $from, $history['last'], intdiv($maxAdReads, 2), $startPrior);
-        $baseGrade = FatigueGrader::grade($base);
+        $outcomes = FatigueOutcomes::label($history, $base['from'], $base['to']);
+        $baseGrade = FatigueGrader::grade($base, $outcomes['labels']);
         $replay = $base;
         $grade = $baseGrade;
         $estimate = FatigueAccountPrior::estimate($history, $base, $start);
@@ -61,7 +63,7 @@ final class FatigueLearner
         $priorRecord = null;
         if ($estimate['prior'] !== null) {
             $alt = FatigueReplay::run($history, $target, $base['from'], $base['to'], $base['ad_reads'], $estimate['prior']);
-            $altGrade = FatigueGrader::grade($alt, $base);
+            $altGrade = FatigueGrader::grade($alt, $outcomes['labels']);
             $was = FatigueGrader::at($baseGrade, FatigueGrader::DEFAULT_STEP);
             $now = FatigueGrader::at($altGrade, FatigueGrader::DEFAULT_STEP);
             $priorRecord = $now;
@@ -72,7 +74,7 @@ final class FatigueLearner
             }
         }
         $bar = FatigueThresholds::choose($grade);
-        $warn = FatigueWarnings::fit($history, $replay, $target);
+        $warn = FatigueWarnings::fit($history, $replay, $target, $outcomes['extra_variation']);
         $ads = [];
         foreach ($replay['days'] as $reads) {
             foreach ($reads as $name => $_) {
@@ -94,7 +96,9 @@ final class FatigueLearner
             'record' => $bar['record'] + [
                 'false_alarm_upper' => $bar['false_alarm_upper'],
                 'graded_days' => $grade['graded_days'],
+                'unclear_days' => $grade['unclear_days'],
             ],
+            'extra_variation' => $outcomes['extra_variation'],
             'default_record' => FatigueGrader::at($baseGrade, FatigueGrader::DEFAULT_STEP),
             'warnings' => $warn,
             'replay' => [
@@ -105,14 +109,16 @@ final class FatigueLearner
     }
 
     /**
-     * Whether a prior's record may replace the default's: no more false
-     * alarms and no fewer wearing ads caught, at the default bar.
+     * Whether a prior's record may replace the default's, at the default
+     * bar: more falls caught with no more false alarms, or as many caught
+     * with fewer false alarms. A tie keeps the default.
      *
      * @param array{false_alarms: int, caught: int} $was the default prior's record
      * @param array{false_alarms: int, caught: int} $now the learned prior's
      */
     public static function priorHelps(array $was, array $now): bool
     {
-        return $now['false_alarms'] <= $was['false_alarms'] && $now['caught'] >= $was['caught'];
+        return ($now['caught'] > $was['caught'] && $now['false_alarms'] <= $was['false_alarms'])
+            || ($now['caught'] === $was['caught'] && $now['false_alarms'] < $was['false_alarms']);
     }
 }

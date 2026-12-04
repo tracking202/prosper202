@@ -837,8 +837,12 @@ try {
                 return $crud(\Api\V3\Controllers\FatigueController::class)->fatigue($queryParams);
             });
             // Learn the account's fatigue settings from its ledger now (the
-            // hourly cron does so weekly), as campaign data is read.
+            // hourly cron does so weekly). It rewrites what the report reads
+            // with, as POST /spend-ledger and /clicks/cpc rewrite its figures,
+            // so it needs their permission ($updateSection's), and reads
+            // campaign data to learn.
             $r->post('/fatigue/learn', function () use ($crud, $payload, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_update_section');
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud(\Api\V3\Controllers\FatigueController::class)->learn($payload);
             });

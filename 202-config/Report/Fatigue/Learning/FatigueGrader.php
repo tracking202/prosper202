@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace Prosper202\Report\Fatigue\Learning;
 
 /**
- * Grades a replay (FatigueReplay) against what then happened, without any
- * truth but the account's own later days: an ad's read on day d is graded by
- * the model's read of the same ad 14 days later (hindsight), whose 28-day
- * window holds the 14 days before d and the 14 after it. An ad is graded
- * "fell" when that later read is at least 90% sure its own rate fell by
- * 3.5% a week or more (and "fell 10%" at 10% a week); otherwise "did not
- * fall". A day with no later read (the ad stopped, or the span ends within
- * 14 days) is not graded.
+ * Grades a replay (FatigueReplay) against what then happened to each ad
+ * (FatigueOutcomes): a read on day d is graded by the label of the ad's day
+ * d, fell or steady, from its own counts over the 14 days after d against
+ * the 14 up to d. A day labelled unclear (too little data to say either
+ * way) or with no label (the ad stopped, or the span ends within 14 days)
+ * is counted and graded as neither.
  *
  * The bar an own fall must pass is chosen on a path from strict to loose
  * (PATH); each read is recorded by the strictest step its fall passes, so
@@ -20,27 +18,23 @@ namespace Prosper202\Report\Fatigue\Learning;
  * everything a stricter one does). A flag on day d needs that day's read
  * and the day before's, as analyze() does.
  *
- * False alarms are counted on units, each an ad's 28-day block of graded
- * days (counted back from the last graded day), so units are close to
- * independent: a unit is steady when none of its graded days fell and it has
- * at least 7, and it is a false alarm at a step when the ad was flagged at
- * that step on one of them.
+ * False alarms are counted on units, each an ad's 28-day block of replayed
+ * days (counted back from the last labelled day), so units are close to
+ * independent: a unit is steady when none of its days fell and at least 7
+ * are steady, and it is a false alarm at a step when the ad was flagged at
+ * that step on one of its days. A unit with a day that fell is caught at a
+ * step when the ad was flagged at it within 7 days of its first such day.
  */
 final class FatigueGrader
 {
-    /** Days after a read that grade it. */
-    public const int HINDSIGHT = 14;
-
     /** Days in a unit. */
     public const int BLOCK = 28;
 
-    /** Graded days a steady unit needs. */
+    /** Steady days a steady unit needs. */
     public const int UNIT_DAYS = 7;
 
-    /** The hindsight read's bar for "fell". */
-    public const float FELL_CHANCE = 0.9;
-    public const float FELL_WEEK = -0.035;
-    public const float FELL10_WEEK = -0.10;
+    /** Days either side of a unit's first fall a flag catches it in. */
+    public const int CATCH_DAYS = 7;
 
     /** The bar's steps, strict to loose: [chance, week]. DEFAULT_STEP is FatigueModel's own. */
     public const array PATH = [
@@ -56,91 +50,87 @@ final class FatigueGrader
 
     /**
      * @param array{days: array<int, array<string, list<float>>>, from: int, to: int} $replay
-     * @param ?array{days: array<int, array<string, list<float>>>} $hindsight the replay whose later reads grade
-     *   (another made with a different prior is graded against the same hindsight); null: $replay's own
-     * @return array{steady: list<int>, fell10: list<int>, onsets: list<array{0: int, 1: int, 2: bool}>,
-     *   graded_days: int, last_graded: ?int}
+     * @param array<int, array<string, string>> $labels FatigueOutcomes::label()'s, by day and ad
+     * @return array{steady: list<int>, fell: list<int>, onsets: list<array{0: int, 1: int, 2: bool}>,
+     *   graded_days: int, unclear_days: int, last_graded: ?int}
      *   steady: each steady unit's loosest-to-flag step (count(PATH) for never flagged);
-     *   fell10: each unit that fell 10% a week, the strictest step that flagged it within a week of it;
+     *   fell: each unit with a day that fell, the strictest step that flagged it within CATCH_DAYS of it;
      *   onsets: each graded day's [its step, the day before's step, fell]
      */
-    public static function grade(array $replay, ?array $hindsight = null): array
+    public static function grade(array $replay, array $labels): array
     {
         $days = $replay['days'];
-        $later = ($hindsight ?? $replay)['days'];
         $never = count(self::PATH);
-        $lastGraded = $replay['to'] - self::HINDSIGHT;
+        $lastGraded = $replay['to'] - FatigueOutcomes::WINDOW;
         $units = [];
         $onsets = [];
         $graded = 0;
+        $unclear = 0;
         foreach ($days as $d => $reads) {
             if ($d > $lastGraded) {
                 break;
             }
             foreach ($reads as $name => $read) {
-                $then = $later[$d + self::HINDSIGHT][$name] ?? null;
-                if ($then === null) {
+                $label = $labels[$d][$name] ?? null;
+                $before = $days[$d - 1][$name] ?? null;
+                $stepBefore = $before === null ? $never : self::step($before);
+                $flag = max(self::step($read), $stepBefore);
+                $key = $name . "\0" . intdiv($lastGraded - $d, self::BLOCK);
+                $units[$key][] = [$d, $flag, $label];
+                if ($label !== FatigueOutcomes::FELL && $label !== FatigueOutcomes::STEADY) {
+                    $unclear++;
                     continue;
                 }
                 $graded++;
-                $fell = $then[FatigueReplay::P] >= self::FELL_CHANCE && $then[FatigueReplay::W] <= self::FELL_WEEK;
-                $fell10 = $fell && $then[FatigueReplay::W] <= self::FELL10_WEEK;
-                $before = $days[$d - 1][$name] ?? null;
-                $stepToday = self::step($read);
-                $stepBefore = $before === null ? $never : self::step($before);
-                $flag = max($stepToday, $stepBefore);
                 $prevFlag = $before === null ? $never : max($stepBefore, self::step($days[$d - 2][$name] ?? null));
-                $onsets[] = [$flag, $prevFlag, $fell];
-                $key = $name . "\0" . intdiv($lastGraded - $d, self::BLOCK);
-                $units[$key][] = [$d, $flag, $fell, $fell10];
+                $onsets[] = [$flag, $prevFlag, $label === FatigueOutcomes::FELL];
             }
         }
         $steady = [];
-        $fell10 = [];
+        $fell = [];
         foreach ($units as $rows) {
-            $anyFell = false;
-            $firstFell10 = null;
-            foreach ($rows as [$d, , $fell, $f10]) {
-                $anyFell = $anyFell || $fell;
-                if ($f10 && $firstFell10 === null) {
-                    $firstFell10 = $d;
+            $firstFell = null;
+            $steadyDays = 0;
+            $min = $never;
+            foreach ($rows as [$d, $flag, $label]) {
+                if ($label === FatigueOutcomes::FELL) {
+                    $firstFell ??= $d;
+                }
+                $steadyDays += $label === FatigueOutcomes::STEADY ? 1 : 0;
+                $min = min($min, $flag);
+            }
+            if ($firstFell === null) {
+                if ($steadyDays >= self::UNIT_DAYS) {
+                    $steady[] = $min;
+                }
+                continue;
+            }
+            $caughtAt = $never;
+            foreach ($rows as [$d, $flag]) {
+                if (abs($d - $firstFell) <= self::CATCH_DAYS) {
+                    $caughtAt = min($caughtAt, $flag);
                 }
             }
-            if (!$anyFell && count($rows) >= self::UNIT_DAYS) {
-                $min = $never;
-                foreach ($rows as [, $flag]) {
-                    $min = min($min, $flag);
-                }
-                $steady[] = $min;
-            }
-            if ($firstFell10 !== null) {
-                $min = $never;
-                foreach ($rows as [$d, $flag]) {
-                    if (abs($d - $firstFell10) <= 7) {
-                        $min = min($min, $flag);
-                    }
-                }
-                $fell10[] = $min;
-            }
+            $fell[] = $caughtAt;
         }
 
         return [
-            'steady' => $steady, 'fell10' => $fell10, 'onsets' => $onsets, 'graded_days' => $graded,
-            'last_graded' => $graded > 0 ? $lastGraded : null,
+            'steady' => $steady, 'fell' => $fell, 'onsets' => $onsets, 'graded_days' => $graded,
+            'unclear_days' => $unclear, 'last_graded' => $graded > 0 ? $lastGraded : null,
         ];
     }
 
     /**
      * The track record at one step: steady units flagged, units that fell
-     * 10% caught, flags raised and right.
+     * caught, flags raised and right.
      *
-     * @param array{steady: list<int>, fell10: list<int>, onsets: list<array{0: int, 1: int, 2: bool}>} $grade
+     * @param array{steady: list<int>, fell: list<int>, onsets: list<array{0: int, 1: int, 2: bool}>} $grade
      * @return array{steady_units: int, false_alarms: int, fell_units: int, caught: int, flags: int, flags_right: int}
      */
     public static function at(array $grade, int $step): array
     {
         $fa = count(array_filter($grade['steady'], static fn (int $s): bool => $s <= $step));
-        $caught = count(array_filter($grade['fell10'], static fn (int $s): bool => $s <= $step));
+        $caught = count(array_filter($grade['fell'], static fn (int $s): bool => $s <= $step));
         $flags = 0;
         $right = 0;
         foreach ($grade['onsets'] as [$flag, $prev, $fell]) {
@@ -152,7 +142,7 @@ final class FatigueGrader
 
         return [
             'steady_units' => count($grade['steady']), 'false_alarms' => $fa,
-            'fell_units' => count($grade['fell10']), 'caught' => $caught,
+            'fell_units' => count($grade['fell']), 'caught' => $caught,
             'flags' => $flags, 'flags_right' => $right,
         ];
     }

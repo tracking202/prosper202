@@ -61,6 +61,6 @@ final class FatigueThresholdsTest extends TestCase
     /** @param list<int> $steady */
     private static function grade(array $steady): array
     {
-        return ['steady' => $steady, 'fell10' => [], 'onsets' => [], 'graded_days' => 0, 'last_graded' => null];
+        return ['steady' => $steady, 'fell' => [], 'onsets' => [], 'graded_days' => 0, 'unclear_days' => 0, 'last_graded' => null];
     }
 }

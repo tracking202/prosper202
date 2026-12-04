@@ -71,6 +71,10 @@ var reportFatigueCmd = &cobra.Command{
 				if errors.As(err, &apiErr) && apiErr.Status == 404 {
 					return withHint(err, "This server has no POST /reports/fatigue/learn; upgrade it, or run the report without --learn.")
 				}
+				if errors.As(err, &apiErr) && apiErr.Status == 409 {
+					return withHint(fmt.Errorf("learning the fatigue settings: %w", err),
+						"A learning for this account is already running; run p202 report fatigue without --learn to read the last one, or --learn again once it ends.")
+				}
 				return fmt.Errorf("learning the fatigue settings: %w", err)
 			}
 		}
@@ -204,8 +208,8 @@ type fatigueLearning struct {
 	Warnings *struct {
 		Graded         int  `json:"graded"`
 		Calibrated     bool `json:"calibrated"`
-		HeldOut        *int `json:"held_out"`
-		HeldOutCovered *int `json:"held_out_covered"`
+		Checked        int  `json:"checked"`
+		CheckedCovered int  `json:"checked_covered"`
 	} `json:"warnings"`
 }
 
@@ -233,13 +237,13 @@ func fatigueLearningNote(l *fatigueLearning) string {
 	case l.Basis == "account" && l.Bar.Held && l.Bar.FalseAlarmUpper != nil:
 		parts = append(parts, fmt.Sprintf("The bar for a flag is this account's own, with false alarms at most %.0f%% (90%% sure).", 100**l.Bar.FalseAlarmUpper))
 	case l.Basis == "account":
-		parts = append(parts, "Read with this account's own noise and weekly cycle, which flagged no more steady ads and caught no fewer wearing ones.")
+		parts = append(parts, "Read with this account's own noise and weekly cycle, which on its replay caught more falling ads with no more false alarms, or as many with fewer.")
 	default:
 		parts = append(parts, "Too few to change the model's settings yet.")
 	}
-	if l.Warnings.Calibrated && l.Warnings.HeldOut != nil && l.Warnings.HeldOutCovered != nil {
-		parts = append(parts, fmt.Sprintf("Crossing ranges are set from %d past forecasts (%d of the newest %d came true inside).",
-			l.Warnings.Graded, *l.Warnings.HeldOutCovered, *l.Warnings.HeldOut))
+	if l.Warnings.Calibrated {
+		parts = append(parts, fmt.Sprintf("Crossing ranges are set from %d past forecasts (%d of %d came true inside the range their earlier forecasts gave).",
+			l.Warnings.Graded, l.Warnings.CheckedCovered, l.Warnings.Checked))
 	}
 	return strings.Join(parts, " ")
 }

@@ -30,7 +30,7 @@ final class FatigueThresholds
     }
 
     /**
-     * @param array{steady: list<int>, fell10: list<int>, onsets: list<array{0: int, 1: int, 2: bool}>} $grade
+     * @param array{steady: list<int>, fell: list<int>, onsets: list<array{0: int, 1: int, 2: bool}>} $grade
      * @return array{step: int, held: bool, chance: float, week: float, false_alarm_upper: ?float,
      *   record: array<string, int>, default_record: array<string, int>}
      */

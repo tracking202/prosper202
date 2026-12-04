@@ -22,7 +22,8 @@ use Prosper202\Report\Fatigue\Learning\FatigueLearning;
  *    period, those flagged on any day;
  *  - warnings: an ad's first forecast of a crossing to come, its range
  *    against the day its 7-day expected cost per sale truly crosses the
- *    target (covered), and how many days before a true crossing the first
+ *    target (covered), counted apart for the learned ranges and the
+ *    model's own, and how many days before a true crossing the first
  *    forecast came (lead).
  */
 final class FatigueEvaluation
@@ -207,7 +208,11 @@ final class FatigueEvaluation
                 }
                 $m['warnings']++;
                 $at = $trueCross === null ? INF : $trueCross - $d;
-                $m['warnings_covered'] += $at >= $lo && $at <= $hi ? 1 : 0;
+                $in = $at >= $lo && $at <= $hi ? 1 : 0;
+                $m['warnings_covered'] += $in;
+                $mine = isset($r['warn']) ? 'learned' : 'model';
+                $m[$mine . '_warnings']++;
+                $m[$mine . '_covered'] += $in;
                 if (is_finite($at)) {
                     $m['warn_log_err'][] = (int) round(100 * log(max(1, $at) / max(1, $n)));
                 }
@@ -261,6 +266,7 @@ final class FatigueEvaluation
         return [
             'wearing_ads' => 0, 'wearing_caught' => 0, 'flags' => 0, 'flags_right' => 0,
             'steady_ads' => 0, 'steady_flagged' => 0, 'warnings' => 0, 'warnings_covered' => 0,
+            'learned_warnings' => 0, 'learned_covered' => 0, 'model_warnings' => 0, 'model_covered' => 0,
             'crossings' => 0, 'crossings_warned' => 0, 'crossings_warned_5d' => 0,
             'lead_days' => [], 'warn_log_err' => [],
         ];
@@ -297,6 +303,8 @@ final class FatigueEvaluation
             'precision' => $r($m['flags_right'], $m['flags']),
             'false_alarms' => $r($m['steady_flagged'], $m['steady_ads']),
             'warning_coverage' => $r($m['warnings_covered'], $m['warnings']),
+            'learned_coverage' => $r($m['learned_covered'] ?? 0, $m['learned_warnings'] ?? 0),
+            'model_coverage' => $r($m['model_covered'] ?? 0, $m['model_warnings'] ?? 0),
             'crossings_warned_5d' => $r($m['crossings_warned_5d'], $m['crossings']),
             'median_lead' => $lead === [] ? null : (float) $lead[intdiv(count($lead), 2)],
         ];
