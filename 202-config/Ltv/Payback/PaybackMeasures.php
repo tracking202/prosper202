@@ -282,6 +282,11 @@ final class PaybackMeasures
             $age = self::count($row['age'], 'age');
             $byAge[$key][$age] = ($byAge[$key][$age] ?? 0.0) + self::money($row['mrr'], 'mrr');
         }
+        $byAge = array_map(static function (array $list): array {
+            ksort($list);
+
+            return $list;
+        }, $byAge);
 
         return array_map(static fn (array $row): array => [
             'id' => self::idOf($row['id']),
