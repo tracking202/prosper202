@@ -14504,6 +14504,18 @@ paths:
         reports:read scope and the access_to_campaign_data permission; it
         names no customer, so an AI connection reads it without Customer
         LTV's customer records.
+
+
+        Once the account's payback model is fitted (the hourly maintenance
+        refits it once a day; POST /reports/payback/learning fits it now),
+        each row's LTV, LTV:CAC, payback, cost per customer, their ranges,
+        confidence and verdict are the model's forecasts, the measured ones
+        are kept under learning.baseline, and customers_to_settle is null.
+        The model is fitted on the account's own customers only: a churn
+        curve chosen by backtest, repeat purchases, each source's
+        credibility weights, first-week signals and the corrections past
+        forecasts call for. The top-level learning block says what was
+        fitted and why.
       operationId: reportsPayback
       parameters:
       - name: by
@@ -14555,6 +14567,23 @@ paths:
           minimum: 12
           maximum: 240
         description: Months of gross profit lifetime value counts
+      - name: payback_window_months
+        in: query
+        schema:
+          type: integer
+          default: 12
+          minimum: 1
+          maximum: 60
+        description: Months a new customer has to pay back its cost, for learning.cac_ceiling
+      - name: target_ltv_cac
+        in: query
+        schema:
+          type: number
+          default: 3
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 100
+        description: The LTV:CAC a source has to reach, for learning.cac_ceiling
       - $ref: '#/components/parameters/limit'
       - $ref: '#/components/parameters/offset'
       responses:
@@ -14609,6 +14638,8 @@ paths:
                       gross_margin_source: {type: string, enum: [given, saved]}
                       horizon_months: {type: integer}
                       other_spend: {type: number}
+                      payback_window_months: {type: integer}
+                      target_ltv_cac: {type: number}
                       prior_subscription_months:
                         type: integer
                         description: "Months of subscriptions the account's churn counts as in every source's blend"
@@ -14619,6 +14650,8 @@ paths:
                       churn_window_days: {type: integer}
                       revenue_from: {type: integer, description: First second of the revenue months compared}
                       revenue_to: {type: integer, description: Last second of the revenue months compared}
+                  learning:
+                    $ref: '#/components/schemas/LtvPaybackLearning'
                   truncated:
                     $ref: "#/components/schemas/PageTruncated"
                   limit:
@@ -14629,6 +14662,50 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationError'
+
+  /reports/payback/learning:
+    post:
+      tags:
+      - Reports
+      summary: Fit the account's payback model now
+      description: >-
+        Fits the account's payback model from its own customers and stores
+        it, as the hourly maintenance does once a day, and answers what was
+        fitted. The body is empty. A failed fit is a 500 and keeps the model
+        fitted before it. It can take tens of seconds on a large account.
+        Nothing is sent anywhere. Needs the reports:write scope and the
+        access_to_campaign_data permission.
+      operationId: reportsPaybackLearningRefresh
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: The model fitted and stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                    - type: object
+                      properties:
+                        status: {type: string, enum: [fitted]}
+                        currency: {type: string}
+                        fitted_at: {type: integer}
+                        fit_seconds: {type: number}
+                    - $ref: '#/components/schemas/LtvPaybackLearningModel'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: The fit failed; the model fitted before it is kept
 
   /ltv/products:
     get:
@@ -21516,6 +21593,172 @@ components:
           nullable: true
           additionalProperties: {type: string}
         measured: {$ref: '#/components/schemas/LtvPaybackMeasured'}
+        learning: {$ref: '#/components/schemas/LtvPaybackRowLearning'}
+
+    LtvPaybackRowLearning:
+      type: object
+      description: >-
+        What the account's fitted model says of this source. Present on every
+        row once a model is fitted; the figures above are the model's when
+        it could forecast the source.
+      properties:
+        baseline:
+          type: object
+          description: The row's measured figures, as they are without the model
+          additionalProperties: true
+        credibility:
+          type: object
+          description: >-
+            Per part of the model (churn, revenue, annual_share, buyer_share,
+            repeats, buyer_first), how far the source's own figure is
+            believed: weight w, Z = w / (w + k) with k the account's
+            process variance over the variance between sources (Bühlmann-Straub,
+            estimated from the account's data), and the credible figure
+            Z x own + (1 - Z) x account.
+          additionalProperties:
+            type: object
+            properties:
+              measure: {type: string}
+              own: {type: number, nullable: true}
+              credible: {type: number}
+              account: {type: number}
+              weight: {type: number}
+              z: {type: number}
+              k: {type: number, nullable: true}
+              basis: {type: string}
+        early_signals:
+          type: object
+          nullable: true
+          description: What the first weeks of the source's recent subscribers do to its twelve-month survival against the account's
+          properties:
+            subscribers_read: {type: integer, nullable: true}
+            survival_12m_relative: {type: number, nullable: true}
+        cac_ceiling:
+          type: object
+          nullable: true
+          description: >-
+            The most a new customer from the source can cost and still pay
+            back within payback_window_months and reach target_ltv_cac, both
+            read at the cautious (10%) end of the range; the lower of the two.
+          properties:
+            value: {type: number}
+            by_ltv_cac: {type: number}
+            by_payback: {type: number}
+            target_ltv_cac: {type: number}
+            payback_window_months: {type: integer}
+            binding: {type: string, enum: [payback, ltv_cac]}
+            cac: {type: number, nullable: true}
+            headroom: {type: number, nullable: true, description: The ceiling over today's cost per customer, less 1}
+            basis: {type: string}
+        predicted_value:
+          type: object
+          nullable: true
+          description: What a new paying customer from the source is predicted to bring in. Shown only; nothing is sent.
+          properties:
+            horizon_months: {type: integer}
+            revenue: {type: number}
+            revenue_low: {type: number}
+            revenue_high: {type: number}
+            revenue_12m: {type: number}
+            revenue_12m_low: {type: number}
+            revenue_12m_high: {type: number}
+            sent: {type: boolean, enum: [false]}
+            note: {type: string}
+
+    LtvPaybackLearning:
+      description: >-
+        Whether the figures are the fitted model's (status fitted or stale)
+        or the measured ones (none: nothing fitted yet; unusable: the stored
+        model cannot be used, reason says why), and what was fitted.
+      allOf:
+      - type: object
+        required: [status, reason, fitted_at]
+        properties:
+          status: {type: string, enum: [none, unusable, stale, fitted]}
+          reason: {type: string, nullable: true}
+          fitted_at: {type: integer, nullable: true}
+      - $ref: '#/components/schemas/LtvPaybackLearningModel'
+
+    LtvPaybackLearningModel:
+      type: object
+      description: What the account's payback model learned, present when one is fitted
+      properties:
+        data_through: {type: integer, description: The moment the data was read}
+        counts: {type: object, additionalProperties: true}
+        churn_model:
+          type: object
+          nullable: true
+          properties:
+            chosen: {type: string, enum: [constant, sbg]}
+            reason: {type: string}
+            scores:
+              type: object
+              nullable: true
+              description: Mean absolute log error of each candidate over the backtest forecasts
+              additionalProperties: {type: number, nullable: true}
+            sbg:
+              type: object
+              nullable: true
+              properties:
+                alpha: {type: number}
+                beta: {type: number}
+            constant_rate: {type: number}
+        repeat_model:
+          type: object
+          nullable: true
+          properties:
+            chosen: {type: string, enum: [bgnbd, constant]}
+            reason: {type: string, nullable: true}
+            buyers: {type: integer}
+        credibility:
+          type: object
+          description: Per source dimension and part, k and where its variances came from
+          additionalProperties: true
+        early_signals:
+          type: object
+          nullable: true
+          properties:
+            signals: {type: array, items: {type: string}}
+            lambda: {type: number, nullable: true}
+            coefficients: {type: object, nullable: true, additionalProperties: {type: number}}
+            reason: {type: string}
+            cancellations: {type: number}
+        backtest:
+          type: object
+          properties:
+            months_back: {type: integer}
+            forecasts: {type: integer}
+            curve: {type: string}
+            horizons:
+              type: object
+              description: Per horizon in months (3, 6, 12), the forecasts scored and how they did
+              additionalProperties:
+                type: object
+                properties:
+                  forecasts: {type: integer}
+                  median_abs_error: {type: number}
+                  mean_error: {type: number}
+                  coverage_80: {type: number}
+                  coverage_80_calibrated: {type: number}
+            track_record: {type: string}
+        bias_correction:
+          type: object
+          nullable: true
+          properties:
+            factor: {type: number}
+            z: {type: number}
+            points: {type: integer}
+        range_calibration:
+          type: object
+          properties:
+            factor: {type: number}
+            points: {type: integer}
+            coverage_before: {type: number, nullable: true}
+            basis: {type: string, enum: [none, too_few, conformal]}
+        prior:
+          type: object
+          description: Which prior each part was fitted against (default, shared pool or the account)
+          additionalProperties: true
 
     LtvPaybackNamed:
       type: object
@@ -21593,6 +21836,14 @@ components:
         problems:
           type: object
           additionalProperties: {type: string}
+        learning:
+          type: object
+          description: The fitted model's figures for the whole account, beside the measured ones above
+          properties:
+            ltv: {type: number, nullable: true}
+            ltv_low: {type: number}
+            ltv_high: {type: number}
+            predicted_value: {type: object, additionalProperties: true}
 
     LtvChurnInputs:
       type: object
