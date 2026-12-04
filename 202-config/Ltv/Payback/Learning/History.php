@@ -26,6 +26,9 @@ final class History
     public const float MONTH_SECONDS = 365.25 / 12 * 86400;
     public const int WEEK_SECONDS = 7 * 86400;
 
+    /** A trial has paid or ended unpaid by this many days after it began, and only then counts toward conversion. */
+    public const int TRIAL_RESOLVED_DAYS = 45;
+
     /** The source dimensions, the order of the columns in `subSource` and `buyerSource`. */
     public const array DIMENSIONS = ['ppc_network', 'ppc_account', 'campaign'];
 
@@ -92,8 +95,16 @@ final class History
      */
     public array $pendingTrials = [];
 
-    /** Trials that ended without a payment. */
+    /** Trials that ended without a payment and began TRIAL_RESOLVED_DAYS or more ago. */
     public int $trialsUnpaid = 0;
+
+    /**
+     * Every trial that ended without a payment.
+     *
+     * @var list<array{start: int, end: int, annual: bool,
+     *     sources: array{ppc_network: int, ppc_account: int, campaign: int}}>
+     */
+    public array $unpaidTrials = [];
 
     /** Subscriptions billed in another interval (weekly, every three months) and left out. */
     public int $otherIntervals = 0;
@@ -184,18 +195,87 @@ final class History
     }
 
     /**
-     * The share of trials that went on to pay: trials that paid over those
-     * and the trials that ended unpaid, with one of each added so a history
-     * with neither answers a half.
+     * A trial that ended without a payment ($end, its cancellation). It
+     * counts toward conversion once it began TRIAL_RESOLVED_DAYS ago.
+     *
+     * @param array{ppc_network: int, ppc_account: int, campaign: int} $sources
+     */
+    public function addUnpaidTrial(int $start, int $end, bool $annual, array $sources): void
+    {
+        $this->unpaidTrials[] = ['start' => $start, 'end' => max($start, $end), 'annual' => $annual, 'sources' => $sources];
+        if ($start <= $this->now - self::TRIAL_RESOLVED_DAYS * 86400) {
+            $this->trialsUnpaid++;
+        }
+    }
+
+    /**
+     * The share of trials that went on to pay: trials begun
+     * TRIAL_RESOLVED_DAYS or more ago that paid, over those and the ones
+     * that ended unpaid, with one of each added so a history with neither
+     * answers a half. A trial begun since has not had the time to end
+     * either way, so neither outcome of one counts.
      */
     public function trialConversion(): float
     {
         $paid = 0;
-        foreach ($this->subTrial as $trial) {
-            $paid += $trial ? 1 : 0;
+        foreach ($this->trialOutcomes('ppc_network') as $outcomes) {
+            foreach ($outcomes as [$x]) {
+                $paid += $x > 0 ? 1 : 0;
+            }
         }
 
         return ($paid + 1) / ($paid + $this->trialsUnpaid + 2);
+    }
+
+    /**
+     * How long the trials begun TRIAL_RESOLVED_DAYS or more ago ran, in
+     * seconds: to the first payment of those that paid, to the end of
+     * those that did not.
+     *
+     * @return array{paid: list<int>, unpaid: list<int>}
+     */
+    public function trialDurations(): array
+    {
+        $resolved = $this->now - self::TRIAL_RESOLVED_DAYS * 86400;
+        $out = ['paid' => [], 'unpaid' => []];
+        foreach ($this->subTrial as $i => $trial) {
+            if ($trial && $this->subSigned[$i] <= $resolved) {
+                $out['paid'][] = $this->subStart[$i] - $this->subSigned[$i];
+            }
+        }
+        foreach ($this->unpaidTrials as $t) {
+            if ($t['start'] <= $resolved) {
+                $out['unpaid'][] = $t['end'] - $t['start'];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Each source's trials begun TRIAL_RESOLVED_DAYS or more ago in $dim:
+     * [1, 1] for one that paid, [0, 1] for one that ended unpaid. Unpaid
+     * trials counted in trialsUnpaid without a record of their source are
+     * left out.
+     *
+     * @return array<int, list<array{0: float, 1: float}>>
+     */
+    public function trialOutcomes(string $dim): array
+    {
+        $resolved = $this->now - self::TRIAL_RESOLVED_DAYS * 86400;
+        $out = [];
+        foreach ($this->subTrial as $i => $trial) {
+            if ($trial && $this->subSigned[$i] <= $resolved) {
+                $out[$this->subSource[$dim][$i]][] = [1.0, 1.0];
+            }
+        }
+        foreach ($this->unpaidTrials as $t) {
+            if ($t['start'] <= $resolved) {
+                $out[$t['sources'][$dim]][] = [0.0, 1.0];
+            }
+        }
+
+        return $out;
     }
 
     public function addRevenue(bool $annual, int $startBlock, int $tenure, float $amount): void
@@ -307,7 +387,14 @@ final class History
                 $h->pendingTrials[] = $p;
             }
         }
-        $h->trialsUnpaid = $this->trialsUnpaid;
+        foreach ($this->unpaidTrials as $t) {
+            if ($t['end'] < $asOf) {
+                $h->addUnpaidTrial($t['start'], $t['end'], $t['annual'], $t['sources']);
+            } elseif ($t['start'] < $asOf) {
+                // Still in its trial then: what a pending trial is now.
+                $h->pendingTrials[] = ['start' => $t['start'], 'annual' => $t['annual'], 'sources' => $t['sources']];
+            }
+        }
         $h->otherIntervals = $this->otherIntervals;
         $h->otherCurrency = $this->otherCurrency;
         $h->paymentsByBlock = array_filter($this->paymentsByBlock, static fn (int $b): bool => $b < $asOfBlock,

@@ -21628,7 +21628,7 @@ components:
           type: object
           description: >-
             Per part of the model (churn, revenue, annual_share, buyer_share,
-            repeats, buyer_first), how far the source's own figure is
+            repeats, buyer_first, trial_conversion), how far the source's own figure is
             believed: weight w, Z = w / (w + k) with k the account's
             process variance over the variance between sources (Bühlmann-Straub,
             estimated from the account's data), and the credible figure

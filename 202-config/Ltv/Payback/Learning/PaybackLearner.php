@@ -20,10 +20,13 @@ use Prosper202\Ltv\Payback\Learning\Prior\PriorChain;
 final class PaybackLearner
 {
     /** Bumped when the model's shape or meaning changes: a stored fit of another version is refitted. */
-    public const int MODEL_VERSION = 2;
+    public const int MODEL_VERSION = 3;
 
     /** A new subscriber's first week is read from those who began within this many days. */
     public const int WINDOW_DAYS = 90;
+
+    /** Days into a trial its chance of paying is read for; a trial running longer is read at this day. */
+    public const int TRIAL_TIMING_DAYS = 60;
 
     /** Shares of plan and kind are read from new customers of this many months. */
     public const int SHARE_MONTHS = 12;
@@ -117,8 +120,11 @@ final class PaybackLearner
             'subscriptions' => null,
             'buyers' => null,
             'shares' => ['annual' => 0.0, 'buyer' => 0.0],
-            // The share of trials that go on to pay, for the customers a source's spend has on trial now.
+            // The share of trials that go on to pay, for the customers a source's spend has on trial now,
+            // how long trials ran before they paid or ended, and how far into theirs the ones running now are.
             'trial_conversion' => round($h->trialConversion(), 6),
+            'trial_timing' => self::trialTiming($h),
+            'pending_trials' => self::pendingAges($h, null),
             'sources' => [],
         ];
         foreach ($h->subAnnual as $annual) {
@@ -255,6 +261,55 @@ final class PaybackLearner
     }
 
     /**
+     * For each day 0 to TRIAL_TIMING_DAYS into a trial, how many of the
+     * ended trials (History::trialDurations()) that paid, and that did not,
+     * were still running then.
+     *
+     * @return array{paid: array{n: int, longer: list<int>}, unpaid: array{n: int, longer: list<int>}}
+     */
+    public static function trialTiming(History $h): array
+    {
+        $out = [];
+        foreach ($h->trialDurations() as $kind => $durations) {
+            sort($durations);
+            $n = count($durations);
+            $longer = [];
+            $j = 0;
+            for ($day = 0; $day <= self::TRIAL_TIMING_DAYS; $day++) {
+                while ($j < $n && $durations[$j] <= $day * 86400) {
+                    $j++;
+                }
+                $longer[] = $n - $j;
+            }
+            $out[$kind] = ['n' => $n, 'longer' => $longer];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Trials running now by how many days in (TRIAL_TIMING_DAYS at most),
+     * each source's in $dim (by id) or the account's (null $dim).
+     *
+     * @return array<int, int>|array<int, array<int, int>>
+     */
+    private static function pendingAges(History $h, ?string $dim): array
+    {
+        $out = [];
+        foreach ($h->pendingTrials as $p) {
+            $age = min(self::TRIAL_TIMING_DAYS, intdiv(max(0, $h->now - $p['start']), 86400));
+            if ($dim === null) {
+                $out[$age] = ($out[$age] ?? 0) + 1;
+            } else {
+                $id = $p['sources'][$dim];
+                $out[$id][$age] = ($out[$id][$age] ?? 0) + 1;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Monthly trials not yet paid, of one source ($dim, $id) or the
      * account's (null).
      */
@@ -296,6 +351,8 @@ final class PaybackLearner
             'buyer_share' => null,
             'repeats' => null,
             'buyer_first' => null,
+            'trial_conversion' => null,
+            'pending_trials' => self::pendingAges($h, $dim),
             'mixture' => [],
             'mixture_subscribers' => [],
             'season_weights' => [],
@@ -354,6 +411,11 @@ final class PaybackLearner
         }
         if ($kinds !== [] && in_array(true, $kindFlags, true)) {
             $out['buyer_share'] = SourceCredibility::share($kinds, $kindFlags);
+        }
+        $trials = $h->trialOutcomes($dim);
+        if ($trials !== []) {
+            $p = $h->trialConversion();
+            $out['trial_conversion'] = SourceCredibility::estimate($trials, $p * (1 - $p));
         }
         if ($buyerSources !== []) {
             $out['repeats'] = SourceCredibility::repeats($buyerSources, $actual, $exp, $quarters);

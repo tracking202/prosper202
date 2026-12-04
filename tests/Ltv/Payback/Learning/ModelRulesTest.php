@@ -222,6 +222,46 @@ final class ModelRulesTest extends TestCase
         self::assertEqualsWithDelta($expected, array_sum($with) / count($with), 1e-5);
     }
 
+    public function testATrialCountsTowardConversionOnlyOnceItHasHadTheTimeToEndEitherWay(): void
+    {
+        $src = static fn (int $id): array => ['ppc_network' => 1, 'ppc_account' => $id, 'campaign' => 1];
+        $old = self::NOW - (History::TRIAL_RESOLVED_DAYS + 5) * 86400;
+        $recent = self::NOW - 10 * 86400;
+        $h = new History(self::NOW, 'USD');
+        // Source 1: two old trials paid, one old trial ended unpaid; a recent trial paid and one ended unpaid.
+        foreach ([$old, $old, $recent] as $i => $signed) {
+            $h->addSubscription($signed + 14 * 86400, $signed + 14 * 86400, 0, false, 50.0, true, 0, false, $i, 1, $src(1),
+                null, null, $signed);
+        }
+        $h->addUnpaidTrial($old, $old + 10 * 86400, false, $src(1));
+        $h->addUnpaidTrial($recent, $recent + 3 * 86400, false, $src(1));
+        // Source 2: one old trial ended unpaid.
+        $h->addUnpaidTrial($old, $old + 5 * 86400, false, $src(2));
+
+        self::assertSame(2, $h->trialsUnpaid);
+        // Two paid of four ended, one of each added: (2 + 1) / (2 + 2 + 2).
+        self::assertEqualsWithDelta(3 / 6, $h->trialConversion(), 1e-12);
+        self::assertSame([1 => [[1.0, 1.0], [1.0, 1.0], [0.0, 1.0]], 2 => [[0.0, 1.0]]], $h->trialOutcomes('ppc_account'));
+        // The ended ones ran 14 days to their first payment (twice), and 10 and 5 days unpaid.
+        self::assertSame(['paid' => [14 * 86400, 14 * 86400], 'unpaid' => [10 * 86400, 5 * 86400]], $h->trialDurations());
+        $timing = \Prosper202\Ltv\Payback\Learning\PaybackLearner::trialTiming($h);
+        self::assertSame([2, 2], array_slice($timing['paid']['longer'], 12, 2), 'both still running on days 12 and 13');
+        self::assertSame(0, $timing['paid']['longer'][14]);
+        self::assertSame([2, 1, 1, 0], [$timing['unpaid']['longer'][4], $timing['unpaid']['longer'][5],
+            $timing['unpaid']['longer'][9], $timing['unpaid']['longer'][10]]);
+
+        // Before they ended, the recent unpaid trial and the recent paid one were both pending.
+        $then = $h->asOf($recent + 86400);
+        $pending = ['start' => $recent, 'annual' => false, 'sources' => $src(1)];
+        self::assertSame([$pending, $pending], array_values(array_filter(
+            $then->pendingTrials, static fn (array $p): bool => $p['start'] === $recent)));
+        self::assertSame(0, $then->trialsUnpaid, 'the old unpaid trials had ended, but not yet had the time to count');
+        self::assertSame(2, $h->asOf(self::NOW - 86400)->trialsUnpaid);
+        $earlier = $h->asOf($old + 2 * 86400);
+        self::assertSame(0, $earlier->trialsUnpaid);
+        self::assertCount(4, $earlier->pendingTrials, 'the two old paid trials and the two old unpaid ones');
+    }
+
     public function testTheHistoryAsOfADateSeesTheFirstWeekOnlyAsFarAsItHadGone(): void
     {
         $h = new History(self::NOW, 'USD');

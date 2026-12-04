@@ -39,6 +39,18 @@ final class Projection
     public const float RELATIVITY_FLOOR = 0.01;
 
     /**
+     * @param array<string, mixed> $model
+     * @param array{value: float, variance: float} $relative the source's trial conversion against the account's
+     * @return array{value: float, variance: float}
+     */
+    private static function trialConversion(array $model, array $relative): array
+    {
+        $account = (float) $model['trial_conversion'];
+
+        return ['value' => min(1.0, $account * $relative['value']), 'variance' => $account * $account * $relative['variance']];
+    }
+
+    /**
      * What is known of a group: the account's (null $dim) or one source's.
      *
      * @param array<string, mixed> $model
@@ -77,6 +89,11 @@ final class Projection
             'revenue' => $rel($sources['revenue'] ?? null),
             'repeats' => $rel($sources['repeats'] ?? null),
             'buyer_first' => $rel($sources['buyer_first'] ?? null),
+            // The share of its trials that pay: the account's, by the source's own
+            // ended trials as far as they carry, with the spread between sources.
+            'trial_conversion' => self::trialConversion($model, $rel($sources['trial_conversion'] ?? null)),
+            // Its trials running now, by days into them.
+            'pending_trials' => $dim === null ? $model['pending_trials'] : ($sources['pending_trials'][$id ?? 0] ?? []),
             'mixture' => $dim === null ? $window : ($sources['mixture'][$id ?? 0] ?? $window),
             'mixture_account' => $mixture,
             // Whose first weeks the mixture read: a source's own recent

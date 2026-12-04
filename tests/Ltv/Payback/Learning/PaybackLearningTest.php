@@ -256,4 +256,55 @@ final class PaybackLearningTest extends TestCase
         self::assertSame(0.0, PaybackLearning::paybackOf([100.0], 0.5, 0.0));
         self::assertEqualsWithDelta(2.5, PaybackLearning::quantile([1.0, 2.0, 3.0, 4.0], 0.5), 1e-12);
     }
+
+    public function testTrialsCountAtTheirSourcesShareThatPaysAndItsSpreadWidensTheCostNotItsPoint(): void
+    {
+        $model = self::model();
+        $group = \Prosper202\Ltv\Payback\Learning\Projection::group($model, 'ppc_account', 1);
+        $at = static function (float $share, float $variance) use ($model, $group): array {
+            $group['trial_conversion'] = ['value' => $share, 'variance' => $variance];
+
+            return PaybackLearning::figures($model, $group, self::SETTINGS, 120, 1000.0, 10, 10, 1);
+        };
+        // Ten paid and ten on a trial: at 0.4 the spend bought 14 customers, at 0.8 it bought 18.
+        self::assertEqualsWithDelta(1000.0 / 14, $at(0.4, 0.0)['cac'], 1e-9);
+        self::assertEqualsWithDelta(1000.0 / 18, $at(0.8, 0.0)['cac'], 1e-9);
+        $sure = $at(0.4, 0.0);
+        $unsure = $at(0.4, 0.04);
+        self::assertSame($sure['cac'], $unsure['cac']);
+        self::assertGreaterThan($sure['cac_high'] / $sure['cac_low'], $unsure['cac_high'] / $unsure['cac_low']);
+        self::assertGreaterThan($sure['ltv_cac_high'] / $sure['ltv_cac_low'], $unsure['ltv_cac_high'] / $unsure['ltv_cac_low']);
+
+        $draws = PaybackLearning::shareDraws(0.4, 0.01, 4000, new \Prosper202\Ltv\Payback\Learning\Rng(7));
+        $mean = array_sum($draws) / count($draws);
+        $var = array_sum(array_map(static fn (float $x): float => ($x - $mean) ** 2, $draws)) / count($draws);
+        self::assertEqualsWithDelta(0.4, $mean, 0.01);
+        self::assertEqualsWithDelta(0.01, $var, 0.001);
+        self::assertSame([0.4, 0.4], PaybackLearning::shareDraws(0.4, 0.0, 2, new \Prosper202\Ltv\Payback\Learning\Rng(7)));
+    }
+
+    public function testATrialRunningNowPaysAsLikelyAsTrialsThatWereStillRunningThatFarIn(): void
+    {
+        // Ended trials: 6 paid on day 14; 4 ended unpaid, one on each of days 2, 4, 6 and 20.
+        $longer = static fn (array $days): array => array_map(
+            static fn (int $day): int => count(array_filter($days, static fn (int $d): bool => $d > $day)),
+            range(0, 30)
+        );
+        $timing = ['paid' => ['n' => 6, 'longer' => $longer(array_fill(0, 6, 14))],
+            'unpaid' => ['n' => 4, 'longer' => $longer([2, 4, 6, 20])]];
+        $at = static fn (int $day, float $c = 0.6): float => PaybackLearning::pendingShare($timing, [$day => 1], $c);
+        // Day 0: all running. 0.6 x 6.5/7 against 0.4 x 4.5/5.
+        self::assertEqualsWithDelta(0.6 * 6.5 / 7 / (0.6 * 6.5 / 7 + 0.4 * 4.5 / 5), $at(0), 1e-12);
+        // Day 10: all paid ones still running, one unpaid one: more likely to pay than on day 0.
+        self::assertGreaterThan($at(0), $at(10));
+        self::assertEqualsWithDelta(0.6 * 6.5 / 7 / (0.6 * 6.5 / 7 + 0.4 * 1.5 / 5), $at(10), 1e-12);
+        // Day 15: past every paid one's first payment, one unpaid still running: less likely.
+        self::assertLessThan(0.6, $at(15));
+        // Day 25: past every ended trial: the conversion itself.
+        self::assertSame(0.6, $at(25));
+        self::assertSame(0.6, PaybackLearning::pendingShare($timing, [], 0.6), 'none running: the conversion');
+        // Two running, on days 0 and 10: their mean.
+        self::assertEqualsWithDelta(($at(0) + $at(10)) / 2, PaybackLearning::pendingShare($timing, [0 => 1, 10 => 1], 0.6),
+            1e-12);
+    }
 }

@@ -48,7 +48,8 @@ final class BookSimulator
             }
             $t = self::truth($config, $source, max($from, $windowStart), $now);
             $windowDays = ($now - max($from, $windowStart)) / self::DAY;
-            $expected = $source['rate'] * $windowDays * self::DAY / self::MONTH;
+            // Paying customers: a trial that ends unpaid is no customer the spend bought.
+            $expected = $source['rate'] * $windowDays * self::DAY / self::MONTH * $t['pay_share'];
             $cac = $source['cac_x'] * $t['ltv'];
             $spend[$source['id']] = round($expected * $cac, 2);
             $truth[$source['id']] = $t + ['cac' => $cac, 'ltv_cac' => $t['ltv'] / $cac, 'expected_customers' => $expected];
@@ -59,9 +60,10 @@ final class BookSimulator
 
     /**
      * Expected revenue by month of tenure per new paying customer of a
-     * source acquired in [$from, $to), simulated without the book's end.
+     * source acquired in [$from, $to), simulated without the book's end, and
+     * the share of those acquired who pay (a trial may end unpaid).
      *
-     * @return array{revenue: list<float>, ltv: float, payback_curve: list<float>}
+     * @return array{revenue: list<float>, accrual: list<float>, ltv: float, pay_share: float}
      */
     public static function truth(array $config, array $source, int $from, int $to): array
     {
@@ -69,9 +71,14 @@ final class BookSimulator
         $sum = array_fill(0, self::TRUTH_MONTHS, 0.0);
         $accrual = array_fill(0, self::TRUTH_MONTHS, 0.0);
         $end = PHP_INT_MAX;
+        $paid = 0;
         for ($k = 0; $k < self::TRUTH_DRAWS; $k++) {
             $acq = $from + (int) floor($rng->uniform() * max(1, $to - $from));
             $c = self::customer($config, $source, $acq, $rng, $end, $acq + (int) ceil(self::TRUTH_MONTHS * self::MONTH) + 40 * self::DAY);
+            if (!$c['paid']) {
+                continue;
+            }
+            $paid++;
             $base = $c['bills_from'];
             foreach ($c['events'] as $e) {
                 $t = $c['kind'] === 'buyer'
@@ -89,11 +96,11 @@ final class BookSimulator
                 }
             }
         }
-        $revenue = array_map(static fn (float $x): float => $x / self::TRUTH_DRAWS, $sum);
-        $accrual = array_map(static fn (float $x): float => $x / self::TRUTH_DRAWS, $accrual);
+        $revenue = array_map(static fn (float $x): float => $x / max(1, $paid), $sum);
+        $accrual = array_map(static fn (float $x): float => $x / max(1, $paid), $accrual);
         $ltv = $config['margin'] * array_sum($revenue);
 
-        return ['revenue' => $revenue, 'accrual' => $accrual, 'ltv' => $ltv];
+        return ['revenue' => $revenue, 'accrual' => $accrual, 'ltv' => $ltv, 'pay_share' => $paid / self::TRUTH_DRAWS];
     }
 
     /**
@@ -119,6 +126,28 @@ final class BookSimulator
         }
         $trial = $rng->uniform() < $sig['trial_p'];
         $billsFrom = $acq + ($trial ? 14 * self::DAY : 0);
+        $converts = min(0.98, ($sig['trial_conv'] ?? 1.0) * ($source['trial_conv_mult'] ?? 1.0));
+        if ($trial && $converts < 1.0 && $rng->uniform() >= $converts) {
+            // A trial that ends unpaid: canceled within its 14 days, no payment.
+            $ends = $acq + (int) round((1 + 12 * $rng->uniform()) * self::DAY);
+            $annual = $kind === 'annual';
+            $price = $config['price']['median'] * $source['rev_mult'];
+
+            return [
+                'kind' => $kind,
+                'paid' => false,
+                'bills_from' => $billsFrom,
+                'subscription' => [
+                    'interval' => $annual ? 'year' : 'month',
+                    'started_at' => $acq,
+                    'canceled_at' => $ends > $now ? null : $ends,
+                    'status' => $ends > $now ? 'trialing' : 'canceled',
+                    'mrr' => round($price, 2),
+                    'amount' => round($annual ? $price * $config['annual']['price_factor'] : $price, 2),
+                ],
+                'events' => [],
+            ];
+        }
         $refund7 = $rng->uniform() < ($source['refund7_p'] ?? $sig['refund7_p']);
         $orders7 = $rng->uniform() < $sig['orders7_p'];
         $p = $config['churn']['type'] === 'sbg'
@@ -174,6 +203,7 @@ final class BookSimulator
 
         return [
             'kind' => $kind,
+            'paid' => true,
             'bills_from' => $billsFrom,
             'subscription' => [
                 'interval' => $annual ? 'year' : 'month',
@@ -226,6 +256,6 @@ final class BookSimulator
         }
         usort($events, static fn (array $x, array $y): int => $x['at'] <=> $y['at']);
 
-        return ['kind' => 'buyer', 'bills_from' => $acq, 'subscription' => null, 'events' => $events];
+        return ['kind' => 'buyer', 'paid' => true, 'bills_from' => $acq, 'subscription' => null, 'events' => $events];
     }
 }

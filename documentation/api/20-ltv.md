@@ -330,8 +330,19 @@ not counted).
   yet seen at the account's chance of one still coming), and trials not yet
   paid count at the share of trials that pay, so a source in its first
   weeks does not read as one whose customers never refund or never trial.
-  The cost per customer counts a customer still on a trial at the same
-  share: the spend bought them too.
+  The cost per customer counts a customer still on a trial at the share of
+  the source's own trials that pay: the spend bought them too. A trial
+  counts toward that share once it began 45 or more days ago, paid or
+  not, and a source's share is weighted against the account's by
+  credibility (`learning.credibility.trial_conversion`), so a source with
+  no ended trials of its own takes the account's. A trial still running is
+  counted at the chance that one that far in pays: of the account's ended
+  trials still running that many days in, the share that went on to pay,
+  with the source's share in place of the account's (a trial running
+  longer than any that ended counts at the share itself). The range takes
+  the spread of that share between sources (at least a tenth of it), so a
+  source most of whose customers are still on a trial shows a wider cost
+  per customer.
 - **New sources** (each row's `learning.young`): a source first seen 90 or
   more days after the account's first subscriber, within the last year, is
   a launch. Until its own cancellations carry its figures (churn `z` below

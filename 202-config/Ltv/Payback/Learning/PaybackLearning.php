@@ -415,9 +415,12 @@ final class PaybackLearning
                 'payback_high', 'cash_payback_months', 'profit_per_customer', 'confidence', 'verdict',
                 'verdict_reason'], null);
         }
-        // Customers on a trial now count at the share of trials that pay:
-        // the spend bought them too, and a young source's are most of its own.
-        $bought = $customers + $trial * (float) $model['trial_conversion'];
+        // Customers on a trial now count at the share of the source's trials
+        // that pay: the spend bought them too, and a young source's are most
+        // of its own. Each draw takes a share from that share's spread.
+        $conversion = $group['trial_conversion'];
+        $pendingShare = static fn (float $c): float => self::pendingShare($model['trial_timing'], $group['pending_trials'], $c);
+        $bought = $customers + $trial * $pendingShare($conversion['value']);
         $cac = $spend / $bought;
         $out['cac_ceiling']['cac'] = round($cac, 2);
         $out['cac_ceiling']['headroom'] = $ceiling > 0 ? round($ceiling / $cac - 1, 4) : null;
@@ -425,9 +428,11 @@ final class PaybackLearning
         $paybacks = [];
         $costs = [];
         $costRng = new Rng(0xC0570 ^ $seed);
+        $shares = $trial > 0 ? self::shareDraws($conversion['value'], $conversion['variance'], count($drawsAccrual), $costRng)
+            : array_fill(0, count($drawsAccrual), 0.0);
         foreach ($drawsAccrual as $k => $d) {
             // The cost per customer: spend over a Gamma of the customers it bought.
-            $n = $costRng->gamma($bought + 0.5);
+            $n = $costRng->gamma($customers + $trial * ($trial > 0 ? $pendingShare($shares[$k]) : 0.0) + 0.5);
             $c = $spend / max($n, 1e-9);
             $costs[] = $c;
             $ratios[] = $ltvDraws[$k] / $c;
@@ -504,6 +509,63 @@ final class PaybackLearning
         return null;
     }
 
+    /**
+     * The share of trials running now that will pay, when $conversion of
+     * all trials pay: a trial $a days in pays with conversion x S_paid(a)
+     * over that and (1 - conversion) x S_unpaid(a), each S the share of
+     * ended trials of its kind still running $a days in (a half added to
+     * each count). A trial running longer than any ended trial of either
+     * kind, or a source with none running in the model's history, takes
+     * $conversion.
+     *
+     * @param array{paid: array{n: int, longer: list<int>}, unpaid: array{n: int, longer: list<int>}} $timing
+     * @param array<int, int> $ages trials running now by days into them
+     */
+    public static function pendingShare(array $timing, array $ages, float $conversion): float
+    {
+        $total = array_sum($ages);
+        if ($total === 0) {
+            return $conversion;
+        }
+        $last = count($timing['paid']['longer']) - 1;
+        $sum = 0.0;
+        foreach ($ages as $age => $count) {
+            $day = min($last, (int) $age);
+            $paid = $timing['paid']['longer'][$day];
+            $unpaid = $timing['unpaid']['longer'][$day];
+            if ($paid + $unpaid === 0) {
+                $sum += $count * $conversion;
+                continue;
+            }
+            $p = $conversion * ($paid + 0.5) / ($timing['paid']['n'] + 1);
+            $u = (1 - $conversion) * ($unpaid + 0.5) / ($timing['unpaid']['n'] + 1);
+            $sum += $count * ($p + $u > 0 ? $p / ($p + $u) : $conversion);
+        }
+
+        return $sum / $total;
+    }
+
+    /**
+     * $n draws of a share with mean $mean and variance $variance (a Beta),
+     * or $mean each time where it does not vary.
+     *
+     * @return list<float>
+     */
+    public static function shareDraws(float $mean, float $variance, int $n, Rng $rng): array
+    {
+        if (!($variance > 0) || !($mean > 0) || !($mean < 1)) {
+            return array_fill(0, $n, $mean);
+        }
+        // A Beta's variance is below mean (1 - mean); a wider spread is taken as nearly that.
+        $concentration = max(0.5, $mean * (1 - $mean) / $variance - 1);
+        $out = [];
+        for ($k = 0; $k < $n; $k++) {
+            $out[] = $rng->beta($mean * $concentration, (1 - $mean) * $concentration);
+        }
+
+        return $out;
+    }
+
     /** @param list<float> $xs */
     public static function quantile(array $xs, float $p): float
     {
@@ -536,6 +598,7 @@ final class PaybackLearning
             'buyer_share' => 'share of new paying customers who buy without a subscription',
             'repeats' => 'repeat purchases against expected (A/E)',
             'buyer_first' => 'first purchase against the account\'s mean',
+            'trial_conversion' => 'share of trials that paid, of those begun ' . History::TRIAL_RESOLVED_DAYS . ' or more days ago',
         ];
         foreach ($labels as $part => $label) {
             $est = $model['sources'][$dim][$part] ?? null;

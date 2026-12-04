@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Ltv\Payback\Learning;
 
 use Api\V3\Controllers\PaybackController;
+use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ConflictException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
@@ -600,6 +601,43 @@ final class PaybackLearningIntegrationTest extends TestCase
         self::assertNull($rows[1]['verdict']);
         self::assertSame(['cause' => 'partial_costs', 'decision' => PaybackLearning::RATIOS],
             $rows[1]['learning']['problem_decisions']['partial_cost']);
+        self::assertArrayNotHasKey('partial_cost', $rows[2]['problems'] ?? []);
+    }
+
+    public function testARangeTooLongForOneCostSeriesIsReadSourceBySource(): void
+    {
+        $this->seedBook();
+        $this->account();
+        (new PaybackLearningRefresh($this->conn()))->refresh(1, self::$now);
+        // Two accounts with clicks on each of 1,100 days: 2,200 day buckets, more than one series carries, and
+        // the cut series runs oldest first. Account 1's last three days have no cost: only its own series sees them.
+        $days = 1100;
+        $from = self::utc('2026-11-30 00:00') - ($days - 1) * self::DAY;
+        $rows = [];
+        $click = 950000;
+        for ($day = 0; $day < $days; $day++) {
+            foreach ([1, 2] as $acct) {
+                $cost = $acct === 1 && $day >= $days - 3 ? 0.0 : 1.0;
+                $rows[] = sprintf('(1, %d, %d, 0, %d, 10, 0, 0, 0, 0, 0, 0, 0, 0, 6, 6, 0, 0, 0, %s)', ++$click,
+                    $from + $day * self::DAY + 3600, $acct, number_format($cost, 5, '.', ''));
+            }
+        }
+        foreach (array_chunk($rows, 1000) as $chunk) {
+            $this->exec('INSERT INTO 202_dataengine (user_id, click_id, click_time, aff_campaign_id, ppc_account_id,
+                ppc_network_id, landing_page_id, keyword_id, ip_id, click_referer_site_url_id, device_id, click_filtered,
+                click_bot, click_lead, clicks, click_out, leads, payout, income, cost) VALUES ' . implode(', ', $chunk));
+        }
+        $series = (new ReportsController(self::$db, 1))->timeseries(['time_from' => (string) $from,
+            'time_to' => (string) self::utc('2026-11-30 23:59'), 'interval' => 'day', 'group_by' => 'ppc_account']);
+        self::assertTrue($series['truncated'], 'the whole series is cut');
+
+        $answer = (new PaybackController(self::$db, 1))->payback(['by' => 'ppc_account', 'gross_margin_pct' => '80',
+            'time_from' => (string) $from, 'time_to' => (string) self::utc('2026-11-30 23:59')], self::$now);
+        $rows = array_column($answer['data'], null, 'id');
+        self::assertSame('3 of the 1100 days it had clicks in this range have no cost recorded (the first on 2026-11-28,'
+            . ' the last on 2026-11-30), 18 of its 6600 clicks: its cost per customer would read as lower than it is.',
+            $rows[1]['problems']['partial_cost'] ?? null);
+        self::assertNull($rows[1]['ltv_cac']);
         self::assertArrayNotHasKey('partial_cost', $rows[2]['problems'] ?? []);
     }
 }

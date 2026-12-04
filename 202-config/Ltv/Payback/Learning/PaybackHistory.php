@@ -199,8 +199,8 @@ final class PaybackHistory
                     // A trial that has not paid yet, or one that ended unpaid.
                     if ($s['status'] === 'trialing') {
                         $h->addPendingTrial($started, $s['annual'], $s['sources']);
-                    } elseif ($s['status'] === 'canceled' && $started <= $now - self::IMPORTED_AFTER_DAYS * 86400) {
-                        $h->trialsUnpaid++;
+                    } elseif ($s['status'] === 'canceled') {
+                        $h->addUnpaidTrial($started, min($now, $s['canceled'] ?? $now), $s['annual'], $s['sources']);
                     }
                     continue;
                 }

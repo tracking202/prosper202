@@ -27,6 +27,12 @@ use Prosper202\Ltv\Payback\Learning\Rng;
  *
  * The young source of new_source and launches is the one with 'young' set;
  * its since_days is what a young-source run varies.
+ *
+ * A share of trials ends unpaid (signals.trial_conv, times each source's
+ * trial_conv_mult): the newcomer of new_source converts fewer, and each
+ * launch's conversion is drawn from the account's launch distribution too.
+ * These are drawn after everything else, so the other parameters a seed
+ * gives are the ones it gave before trials could end unpaid.
  */
 final class Scenarios
 {
@@ -139,6 +145,12 @@ final class Scenarios
                     (int) round($since * $j(1.0, 0.08)), false);
             }
             $sources[] = $launch(10, 'Newcomer', 2, 45.0, 30, true);
+        }
+        $base['signals']['trial_conv'] = min(0.95, $j(0.6, 0.15));
+        $convCentre = $j(0.85, 0.1);
+        foreach ($sources as $k => $s) {
+            $sources[$k]['trial_conv_mult'] = $kind === 'new_source' && $s['young'] ? 0.75
+                : ($kind === 'launches' && $s['id'] >= 5 ? $j($convCentre, 0.15) : $j(1.0, 0.08));
         }
         $base['sources'] = $sources;
 
