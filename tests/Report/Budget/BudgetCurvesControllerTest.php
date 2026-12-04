@@ -525,7 +525,12 @@ final class BudgetCurvesControllerTest extends TestCase
                 self::assertNotNull($row['break_even_spend'], $at);
                 self::assertSame($row['marginal'] >= $threshold, $row['today'] <= $row['break_even_spend'], $at);
                 self::assertNotNull($row['chance_pays'], $at);
-                self::assertSame(BreakEven::action($row['chance_pays']), $row['action'], $at);
+                $byChance = BreakEven::action($row['chance_pays']);
+                if (BreakEven::cutNeedsOwnDays($byChance, $row['average'], $threshold)) {
+                    self::assertContains($row['action'], [BreakEven::CUT, BreakEven::HOLD], $at);
+                } else {
+                    self::assertSame($byChance, $row['action'], $at);
+                }
                 self::assertEqualsWithDelta(
                     BreakEven::target($row['action'], $row['today'], $row['break_even_spend']),
                     $row['action_to'],
@@ -655,6 +660,26 @@ final class BudgetCurvesControllerTest extends TestCase
         self::assertNotNull($row['break_even_spend']);
         self::assertNotNull($row['action']);
         self::assertNotSame('not_enough', $answer['advice']);
+    }
+
+    /**
+     * Constant returns, $1.20 back per dollar and about one sale a day: its
+     * curve takes its bend mostly from the prior, whose chance alone would
+     * cut it; its own days do not show the falloff, so it holds.
+     */
+    public function testASourceThatPaysOnAverageIsNotCutOnThePriorsBendAlone(): void
+    {
+        $flat = ['name' => 'Flat', 'spend' => 100.0, 'sales' => 1.2, 'bend' => 1.0, 'value' => 100.0];
+        $row = $this->controller((new BudgetDays(5))->make([$flat], 42, self::yesterday() - 41))->curves([])['data'][0];
+        self::assertSame('few_sales', $row['note']);
+        self::assertGreaterThan(1.0, $row['average']);
+        self::assertLessThanOrEqual(BreakEven::CUT_CHANCE, $row['chance_pays']);
+        self::assertSame(BreakEven::HOLD, $row['action']);
+        self::assertEqualsWithDelta($row['today'], $row['action_to'], 1e-9);
+
+        $high = $this->controller((new BudgetDays(5))->make([$flat], 42, self::yesterday() - 41))
+            ->curves(['break_even' => '1.5'])['data'][0];
+        self::assertSame(BreakEven::CUT, $high['action'], 'below a break-even its average misses, it is cut');
     }
 
     public function testNoSpendKeepsTheGoalAsked(): void

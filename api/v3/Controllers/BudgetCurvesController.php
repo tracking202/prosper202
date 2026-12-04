@@ -471,7 +471,15 @@ final class BudgetCurvesController
                 : null;
         } else {
             $chance = $threshold === null ? null : BreakEven::chancePays($c['fit'], $c['cur'], $threshold);
-            $action = $chance === null ? null : BreakEven::action($chance);
+            $action = null;
+            if ($chance !== null && $threshold !== null) {
+                $own = null;
+                if (BreakEven::cutNeedsOwnDays(BreakEven::action($chance), $row['average'], $threshold)) {
+                    $ownFit = BudgetPlanner::ownFit($group['days'], $goal, $c['prior'], true);
+                    $own = $ownFit === null ? null : BreakEven::chancePays($ownFit, $c['cur'], $threshold);
+                }
+                $action = BreakEven::decide($chance, $own, $row['average'], $threshold);
+            }
         }
         $row += [
             'action' => $action,

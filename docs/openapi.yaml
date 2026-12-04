@@ -5728,7 +5728,10 @@ paths:
         exactly that, and `action` is `scale` when the next dollar at today's
         spend very likely pays for itself (in at least 80% of 400 draws of
         the curve, `chance_pays`), `cut` when it very likely does not (at
-        most 20%), `hold` otherwise; `action_to` is the budget a day to go
+        most 20%), `hold` otherwise. A source whose average dollar pays for
+        itself is cut only when its own days, fitted with a wide prior on the
+        bend, also give at most 20%; otherwise it holds, whatever
+        `chance_pays` says. `action_to` is the budget a day to go
         to, never more than half of today away. A source whose spend barely
         moved has no curve to judge it by and no action unless its average
         is below the break-even. `advice` is the one thing to do first:

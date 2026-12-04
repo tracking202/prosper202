@@ -18,7 +18,8 @@ namespace Prosper202\Report\Budget;
  * How sure that is comes from the fit's own error: the chance the next
  * dollar at today's spend brings at least t, over seeded draws of the curve
  * (as BudgetPlanner draws it). Scale when that is at least SCALE_CHANCE, cut
- * when it is at most CUT_CHANCE, hold otherwise.
+ * when it is at most CUT_CHANCE, hold otherwise; decide() holds a cut on a
+ * source whose average dollar pays unless its own days carry the cut too.
  */
 final class BreakEven
 {
@@ -103,6 +104,33 @@ final class BreakEven
             $chance <= self::CUT_CHANCE => self::CUT,
             default => self::HOLD,
         };
+    }
+
+    /**
+     * Whether a cut must also be carried by the source's own days: when its
+     * average dollar pays for itself, only the curve's bend says its next
+     * one does not, and a source with few sales takes that bend mostly from
+     * how sources usually bend (BudgetPlanner's prior).
+     */
+    public static function cutNeedsOwnDays(string $action, ?float $average, float $threshold): bool
+    {
+        return $action === self::CUT && $average !== null && $average >= $threshold;
+    }
+
+    /**
+     * The action, with such a cut held unless the source's days fitted with
+     * a wide prior on the bend (BudgetPlanner::ownFit()) also give at most
+     * CUT_CHANCE ($ownChance; null when they could not be fitted).
+     */
+    public static function decide(float $chance, ?float $ownChance, ?float $average, float $threshold): string
+    {
+        $action = self::action($chance);
+        $ownCuts = $ownChance !== null && $ownChance <= self::CUT_CHANCE;
+        if (self::cutNeedsOwnDays($action, $average, $threshold) && !$ownCuts) {
+            return self::HOLD;
+        }
+
+        return $action;
     }
 
     /**

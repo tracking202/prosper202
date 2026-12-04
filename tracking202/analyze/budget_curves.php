@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 use Api\V3\Controllers\BudgetCurvesController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Report\Budget\BreakEven;
 
 $rootPath = dirname(__DIR__, 2);
 include_once $rootPath . '/202-config/connect.php';
@@ -416,6 +417,13 @@ template_top('Budget Curves');
             && $row['average'] !== null && $row['average'] >= $evenPerDollar
         ) {
             $note = 'Pays for itself overall, but its last dollars do not, so cutting back raises profit.';
+        }
+        if (
+            $note === '' && $row['action'] === 'hold' && $row['chance_pays'] !== null
+            && $row['chance_pays'] <= BreakEven::CUT_CHANCE
+        ) {
+            $note = 'Pays for itself overall. Sources usually earn less on their last dollars, '
+                . 'but its own days do not show that yet, so it is left as it is.';
         }
 
         return [$do, $doTone, $paysTo, $change, $note];

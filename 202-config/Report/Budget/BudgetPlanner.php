@@ -41,6 +41,8 @@ final class BudgetPlanner
     public const int MIN_SPEND_DAYS = 7;
     /** Below this share of what is known about its bend coming from its own days, a curve is "flat". */
     public const float OWN_SHARE_FLAT = 0.35;
+    /** The prior's spread on b when a source's own days are asked to carry a call (ownFit()). */
+    public const float OWN_SD = 1.0;
     /** z for the 10th and 90th percentiles. */
     public const float Z80 = 1.2816;
 
@@ -168,6 +170,44 @@ final class BudgetPlanner
             'a' => $a, 'b' => $b, 'm' => $m, 'cov' => $cov, 'phi' => $phi, 'n' => $n, 'own' => $own, 'sdx' => $sdx,
             'sMin' => self::jsMin(...$spends), 'sMax' => self::jsMax(...$spends),
         ];
+    }
+
+    /**
+     * A source's days refitted with a wide prior on the bend (OWN_SD around
+     * $priorMean), so what its own days say can be told from how sources
+     * usually bend. Weekdays are fitted as plan() fits them.
+     *
+     * @param list<array{d: int, spend: float, conv: float, rev: float}> $days
+     * @param 'rev'|'conv' $goal
+     * @return array<string, mixed>|null fitCurve()'s record, or WeekdayCurve::fit()'s
+     */
+    public static function ownFit(array $days, string $goal, float $priorMean, bool $weekdays): ?array
+    {
+        $pts = self::points($days, $goal);
+
+        return $weekdays && WeekdayCurve::enough($pts)
+            ? WeekdayCurve::fit($pts, $priorMean, self::OWN_SD, $goal !== 'rev')
+            : self::fitCurve($pts, $priorMean, self::OWN_SD, $goal !== 'rev');
+    }
+
+    /**
+     * @param list<array{d: int, spend: float, conv: float, rev: float}> $days
+     * @return list<array{s: float, y: float, w: int}> one per day with spend
+     */
+    private static function points(array $days, string $goal): array
+    {
+        $pts = [];
+        foreach ($days as $r) {
+            if ($r['spend'] > 0) {
+                $pts[] = [
+                    's' => $r['spend'],
+                    'y' => $goal === 'rev' ? $r['rev'] : $r['conv'],
+                    'w' => WeekdayCurve::weekdayOf($r['d']),
+                ];
+            }
+        }
+
+        return $pts;
     }
 
     /** @return array{A: float, b: float} */
@@ -344,12 +384,7 @@ final class BudgetPlanner
                 $camps[] = ['state' => self::STATE_PAUSED, 'why' => 'no_recent_spend'] + $o;
                 continue;
             }
-            $pts = [];
-            foreach ($g['days'] as $r) {
-                if ($r['spend'] > 0) {
-                    $pts[] = ['s' => $r['spend'], 'y' => $outcome($r), 'w' => WeekdayCurve::weekdayOf($r['d'])];
-                }
-            }
+            $pts = self::points($g['days'], $goal);
             if (count($pts) < self::MIN_SPEND_DAYS) {
                 $camps[] = ['state' => self::STATE_HELD, 'why' => 'few_spend_days', 'spend_days' => count($pts)] + $o;
                 continue;
