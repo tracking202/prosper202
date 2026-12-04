@@ -147,7 +147,7 @@
   // The variance is scaled by the Pearson dispersion (phi), so day-to-day swings wider than Poisson widen the error instead of hiding.
   // halfLife: each day weighs half as much as the day halfLife days newer (sandwich variance, the degrees of freedom the weights leave).
   // drift: the account's lag-one correlation of its swings; the variance above Poisson is widened by (1 + drift) / (1 - drift).
-  function fitDecay(rows, halfLife, drift) {
+  function fitDecay(rows, halfLife, drift, prior) {
     halfLife = halfLife || 0; drift = drift || 0;
     const R = rows.filter(r => r.impr > 0), n = R.length;
     if (n < 3) return null;
@@ -176,8 +176,10 @@
       chi += w[k] * (r.clicks - mu) * (r.clicks - mu) / Math.max(mu, 1e-9);
     });
     const det = s0 * s2 - s1 * s1;
-    const nEff = sw * sw / sw2, df = nEff - 2; // the days the weights amount to: n when every weight is 1
-    const disp = df > 0 ? chi / sw * nEff / df : 1;
+    const nEff = sw * sw / sw2; let df = nEff - 2; // the days the weights amount to: n when every weight is 1
+    let disp = df > 0 ? chi / sw * nEff / df : 1;
+    const pw = (prior && prior.phiWeight) || 0; // the account's dispersion, as that many days' worth of weight
+    if (pw > 0) { disp = (Math.max(0, df) * disp + pw * prior.phi) / (Math.max(0, df) + pw); df += pw; }
     const phi = Math.max(1, disp);
     const share = disp > 1 ? 1 - 1 / disp : 0;
     const widen = 1 + share * ((1 + drift) / (1 - drift) - 1);
@@ -195,7 +197,7 @@
       const f = ad.fit, n = ad.win.length;
       let ss = 0, cc = 0, prev = null;
       for (const r of ad.win) {
-        const mu = r.impr * Math.exp(f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
+        const mu = r.impr * Math.exp((r.known || 0) + f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
         ss += e * e; if (prev !== null) cc += e * prev; prev = e;
       }
       cov += cc + 2 / n * ss; excess += Math.max(0, ss - n);
@@ -241,7 +243,7 @@
     ads.forEach((ad, i) => {
       if (!ad.fit) return;
       const f = ad.fit, r = new Map();
-      for (const row of ad.win) { const mu = row.impr * Math.exp(f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
+      for (const row of ad.win) { const mu = row.impr * Math.exp((row.known || 0) + f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
       res.set(i, r);
     });
     if (res.size < 2) return new Map();
@@ -333,7 +335,7 @@
   // line 4, falling-from-a-day 1 and easing 4, each split over its days or rates. The dispersion is read from the
   // best-fitting shape (a level that steps down and stays is among those read, weighing nothing) and widened by drift as
   // fitDecay() widens it. -> { b: posterior mean, se, pDown: its chance of being below 0 }
-  function shapeFit(win, drift, slopeOff, slopeVar) {
+  function shapeFit(win, drift, slopeOff, slopeVar, learned) {
     slopeOff = slopeOff || 0; slopeVar = slopeVar || 0;
     const n = win.length;
     if (n < 5) return null;
@@ -351,10 +353,11 @@
     for (let k = 3; k <= dn - 6; k++) { const h = shapeOne(rows, t => Math.min(t, k)); if (h) models.push({ fam: 'level', ...h }); }
     for (const kd of [0.03, 0.06, 0.1, 0.15, 0.2]) { const h = shapeOne(rows, t => (1 - Math.exp(-kd * t)) / kd); if (h) models.push({ fam: 'decel', cf: Math.exp(-kd * dn), ...h }); } // the slope now: the fitted one eased by the days since the start
     let best = null; for (const m of models) if (m.fam !== 'flat' && (best === null || m.D < best.D)) best = m;
-    const phi = Math.max(1, best.chi / Math.max(1, n - 3)), share = 1 - 1 / phi, phiW = phi * (1 + share * ((1 + drift) / (1 - drift) - 1));
+    const pw = (learned && learned.phiWeight) || 0;
+    const phi = pw > 0 ? Math.max(1, (best.chi + pw * learned.phi) / (Math.max(1, n - 3) + pw)) : Math.max(1, best.chi / Math.max(1, n - 3)), share = 1 - 1 / phi, phiW = phi * (1 + share * ((1 + drift) / (1 - drift) - 1));
     const prior = { flat: 1, lin: 4, hinge: 1, decel: 4 }, count = {};
     for (const m of models) count[m.fam] = (count[m.fam] || 0) + 1;
-    const tau2 = 0.03 ** 2, lw = new Map();
+    const tau2 = ((learned && learned.tau) || 0.03) ** 2, lw = new Map();
     let mx = -Infinity;
     models.forEach((m, i) => {
       if (prior[m.fam] == null) return;
@@ -375,8 +378,25 @@
   }
 
   // An ad falls on its own when it is at least 93% sure to be falling at least 7% a week; it is wearing when today's read and yesterday's both say so.
+  // opts.fall ({ chance: 0.5 to 0.999, week: -0.5 to 0 }) moves the bar, as a learner chooses it for an account.
   const OWN_FALL_CHANCE = 0.93, OWN_FALL_WEEK = -0.07;
-  const fallsOnItsOwn = own => own.pDown >= OWN_FALL_CHANCE && own.week <= OWN_FALL_WEEK;
+  const fallOf = opts => {
+    const f = (opts && opts.fall) || {};
+    return {
+      chance: typeof f.chance === 'number' && f.chance >= 0.5 && f.chance <= 0.999 ? f.chance : OWN_FALL_CHANCE,
+      week: typeof f.week === 'number' && f.week >= -0.5 && f.week <= 0 ? f.week : OWN_FALL_WEEK
+    };
+  };
+  const fallsOnItsOwn = (own, fall) => own.pDown >= fall.chance && own.week <= fall.week;
+  // opts.prior: an account's own prior, as a learner sets it (tau: an own slope's spread a day; phi and phiWeight: the
+  // account's dispersion and the days' worth of weight it carries in each ad's; weekday: seven log offsets by (day + 4) % 7)
+  const priorOf = opts => {
+    const p = (opts && opts.prior) || {};
+    const num = (v, lo, hi, d) => typeof v === 'number' && v >= lo && v <= hi ? v : d;
+    const weekday = [0, 0, 0, 0, 0, 0, 0];
+    if (Array.isArray(p.weekday) && p.weekday.length === 7) p.weekday.forEach((v, i) => { weekday[i] = num(v, -1, 1, 0); });
+    return { tau: num(p.tau, 0.005, 0.2, 0.03), phi: num(p.phi, 1, 50, 1), phiWeight: num(p.phiWeight, 0, 60, 0), weekday };
+  };
 
   // Shared trend across ads: each ad keeps its own level, all share one slope (fixed-effects Poisson, levels profiled out).
   function fitCommon(groups) {
@@ -408,6 +428,7 @@
   function analyze(D, opts) {
     opts = opts || {};
     const lead = isFinite(opts.lead) && opts.lead >= 0 ? Math.min(60, Math.round(opts.lead)) : 5;
+    const fall = fallOf(opts), prior = priorOf(opts);
     const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 };
     D.ads.forEach(a => a.days.forEach(r => { tot.impr += r.impr; tot.clicks += r.clicks; tot.spend += r.spend || 0; tot.conv += r.conv || 0; tot.revenue += r.revenue || 0; }));
     const pooledCvr = D.hasConv && tot.clicks > 0 ? tot.conv / tot.clicks : null;
@@ -424,7 +445,7 @@
       act.forEach(r => { r.t = r.d - t0; r.x = r.d - D.first; });
       const last = act.length ? act[act.length - 1].d : null;
       const win = act.filter(r => r.d > last - WINDOW), r7 = act.filter(r => r.d > last - 7);
-      win.forEach(r => { r.off = off.has(r.d) ? off.get(r.d) : 0; });
+      win.forEach(r => { r.known = prior.weekday[(r.d + 4) % 7]; r.off = (off.has(r.d) ? off.get(r.d) : 0) + r.known; });
       const o = {
         name: ad.name, days: act, win, first: act.length ? t0 : null, last, launched: act.length > 0 && t0 > D.first, ageDays: act.length ? last - t0 + 1 : 0, activeDays: act.length,
         stopped: last != null && last < D.last - 2,
@@ -447,7 +468,7 @@
       // one day holding most of the clicks at five times the rest's rate reads as growth or collapse: not judged
       const peak = win.reduce((p, r) => (p == null || r.clicks > p.clicks ? r : p), null);
       if (peak && peak.clicks > 0.5 * wClicks && !(wClicks - peak.clicks > 0 && wImpr - peak.impr > 0 && peak.clicks / peak.impr < 5 * (wClicks - peak.clicks) / (wImpr - peak.impr))) { o.status = 'thin'; o.why = `One day holds ${Math.round(peak.clicks)} of its ${Math.round(wClicks)} clicks in the last ${WINDOW} days: too uneven to read a trend`; return o; }
-      const f = fitDecay(win, HALF_LIFE, drift);
+      const f = fitDecay(win, HALF_LIFE, drift, prior);
       if (!f) { o.status = 'thin'; o.why = 'No clicks to read'; return o; }
       o.fit = f;
       const tl = win[win.length - 1].t;
@@ -490,7 +511,7 @@
       const account = accountSlope(mature);
       for (const a of mature) {
         const f = a.fit;
-        let own = shapeFit(a.win, drift_, account.b, account.v);
+        let own = shapeFit(a.win, drift_, account.b, account.v, prior);
         if (!own) { const b = f.b - account.b, se = Math.sqrt(f.se * f.se + account.v); own = { b, se, pDown: tCdf(-b / se, f.df) }; } // no shape to average: its trend less the account's
         own.week = Math.exp(7 * own.b) - 1;
         a.own = own;
@@ -504,7 +525,7 @@
     // falling on its own, so one uneven day doesn't flag it.
     const before = judge(through(D, D.last - 1));
     const fellBefore = new Map();
-    for (const a of before.ads) if (a.own) fellBefore.set(a.name, fallsOnItsOwn(a.own));
+    for (const a of before.ads) if (a.own) fellBefore.set(a.name, fallsOnItsOwn(a.own, fall));
     const ads = now.ads, mature = now.mature, accountDrift = now.drift;
     const accountWeek = Math.exp(7 * now.account.b) - 1;
     // wearing when today's read and yesterday's both find it falling on its own, worn when it is also surely (95%) falling and
@@ -516,7 +537,7 @@
       o.pDown = own.pDown;
       o.pUp = 1 - o.pDown;
       o.withAccount = false;
-      const fallsToday = fallsOnItsOwn(own);
+      const fallsToday = fallsOnItsOwn(own, fall);
       o.declining = fallsToday && (fellBefore.get(o.name) || false);
       if (o.declining && o.pDown >= 0.95 && ((o.drop != null && o.drop >= 0.3) || o.crossIn === 0)) o.status = 'worn';
       else if (o.declining) o.status = 'wearing';

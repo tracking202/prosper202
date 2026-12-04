@@ -86,6 +86,20 @@ final class FatigueCases
             ['data' => self::data($wearing, true, true), 'options' => []],
             ['data' => self::data(self::withRevenue($mixed, 55.0), true, true), 'options' => []],
             ['data' => self::data(self::withRevenue($mixed, 55.0), true, true), 'options' => ['target' => 40.0]],
+            // A bar a learner moved: looser, stricter, and out of range (the defaults stand).
+            ['data' => self::data($wearing, true, true), 'options' => ['fall' => ['chance' => 0.8, 'week' => -0.03]]],
+            ['data' => self::data($mixed, true, true), 'options' => ['fall' => ['chance' => 0.99, 'week' => -0.15]]],
+            ['data' => self::data($fading, true, true), 'options' => ['fall' => ['chance' => 1.5, 'week' => 0]]],
+            // An account's own prior: a wider slope spread, its dispersion pooled into each ad's, a weekly cycle.
+            ['data' => self::data($mixed, true, true), 'options' => ['prior' => [
+                'tau' => 0.06, 'phi' => 3.5, 'phiWeight' => 10,
+                'weekday' => [0.1, -0.05, 0.0, 0.08, -0.12, 0.02, -0.03],
+            ]]],
+            ['data' => self::data($wearing, true, true), 'options' => [
+                'prior' => ['tau' => 0.012, 'phi' => 2.0, 'phiWeight' => 30],
+                'fall' => ['chance' => 0.87, 'week' => -0.05],
+            ]],
+            ['data' => self::data($falling, true, true), 'options' => ['prior' => ['tau' => 9, 'weekday' => [1, 2]]]],
         ];
     }
 

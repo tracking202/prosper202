@@ -30,10 +30,18 @@ final class FatigueModelParityTest extends TestCase
             'data' => FatigueCases::forEngine($case['data']),
             'options' => (object) ($case['options'] + ['probes' => FatigueCases::PROBES]),
         ], $cases);
-        $command = escapeshellarg($node) . ' ' . escapeshellarg(__DIR__ . '/fatigue-engine-harness.js') . ' '
-            . escapeshellarg(json_encode($engineCases, JSON_THROW_ON_ERROR)) . ' 2>&1';
-        exec($command, $lines, $status);
-        $out = implode("\n", $lines);
+        // The cases go on stdin: one argument holds at most 128 KiB.
+        $proc = proc_open(
+            [$node, __DIR__ . '/fatigue-engine-harness.js'],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
+            $pipes
+        );
+        self::assertIsResource($proc, 'node started');
+        fwrite($pipes[0], json_encode($engineCases, JSON_THROW_ON_ERROR));
+        fclose($pipes[0]);
+        $out = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        $status = proc_close($proc);
         self::assertSame(0, $status, "the JavaScript engine ran under node: $out");
         $js = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($js);
