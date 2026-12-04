@@ -87,7 +87,7 @@ try {
 $money = static fn (float $amount): string => $e(dollar_format($amount, $currency));
 $unplacedLine = static function (array $unplaced) use ($money): string {
     $clicks = (int) $unplaced['total_clicks'];
-    $sales = (int) $unplaced['total_leads'];
+    $sales = (int) $unplaced['kept_sales'];
 
     return 'Traffic GeoIP could not place (' . number_format($clicks) . ($clicks === 1 ? ' click, ' : ' clicks, ')
         . $money((float) $unplaced['total_cost']) . ' spend, ' . number_format($sales) . ($sales === 1 ? ' sale' : ' sales')
@@ -149,8 +149,8 @@ $filters = [
         'label' => 'Target',
         'type' => 'text',
         'value' => $asked['target'],
-        'placeholder' => "your account's own",
-        'hint' => 'The cost per sale to beat, or for return on spend the income each dollar of cost must earn (2 means twice the cost).',
+        'placeholder' => "your account's own, or break-even",
+        'hint' => 'The cost per sale to beat, or for return on spend the income each dollar of cost must earn (2 means twice the cost). Where income is revenue rather than profit, set one that covers your costs.',
         'error' => $fieldErrors['target'] ?? '',
         'advanced' => true,
     ],
@@ -216,7 +216,7 @@ template_top('Geo Confidence');
     'id' => 'geo',
     'range' => $rangeSpec,
     'filters' => $filters,
-    'note' => 'Judged against your account\'s own cost per sale unless you set a target. A location is called only when it is 80% sure or more to beat or miss it by 5%.',
+    'note' => 'Judged against your account\'s own result, or break-even when your account spends more than it earns, unless you set a target. A location is called only when it is 80% sure or more to beat or miss it by 5%.',
 ]); ?>
 
 <?php if ($fieldErrors === [] && $report === null) { ?>
@@ -231,6 +231,33 @@ template_top('Geo Confidence');
         <?php if ($report['unplaced']['locations'] > 0) { ?><div><?php echo $unplacedLine($report['unplaced']); ?></div><?php } ?>
     </div>
 <?php } else {
+    // What the figures rest on, when it is something to weigh before acting on them.
+    $share = static fn (float $f): string => number_format(round($f * 100)) . '%';
+    $basis = $report['cost_basis'];
+    $cautions = [];
+    if ((float) $basis['flat_cpc_share'] >= 0.05) {
+        $flat = array_map(
+            static fn (array $a): string => ($a['name'] ?? '') !== '' ? (string) $a['name'] . ' at ' . dollar_format((float) $a['cpc'], $currency)
+                : 'account ' . (int) $a['id'] . ' at ' . dollar_format((float) $a['cpc'], $currency),
+            $basis['flat_cpc_accounts']
+        );
+        $cautions[] = $share((float) $basis['flat_cpc_share']) . ' of the cost is one set CPC on every click (' . implode(', ', $flat)
+            . '): a price set in Prosper202, not what was paid. Import the real spend for a truer cost per sale.';
+    }
+    if ($report['judged'] && (float) $basis['on_sales_share'] >= 0.05) {
+        $cautions[] = $share((float) $basis['on_sales_share']) . ' of the cost is recorded only on clicks with a sale, so those locations pay only when they sell.';
+    }
+    if ($report['judged'] && (float) $report['model']['arrived'] < 0.95) {
+        $cautions[] = 'Only ' . $share((float) $report['model']['arrived']) . ' of the cost has had time to bring its sales in. Each location counts only that part, so recent spend is not read as a miss.';
+    }
+    foreach ([$report['placement']['geoip']['warning'], $report['placement']['proxy_warning']] as $warning) {
+        if ($warning !== null) {
+            $cautions[] = (string) $warning;
+        }
+    }
+    foreach ($cautions as $caution) {
+        echo p202_flash('warn', $caution);
+    }
     if (!$report['judged']) {
         echo p202_flash('info', 'Listed but not judged: ' . (string) $report['not_judged_because']);
     } else {
@@ -263,7 +290,7 @@ template_top('Geo Confidence');
             <div class="p202-tile is-muted">
                 <div class="p202-tile__label">Target</div>
                 <div class="p202-tile__value"><?php echo $metric === 'cpa' ? $money((float) $model['target']) : $e(number_format((float) $model['target'], 2) . 'x'); ?></div>
-                <div class="p202-tile__sub"><?php echo $model['target_set'] ? 'as set' : "your account's own"; ?></div>
+                <div class="p202-tile__sub"><?php echo $model['target_set'] ? 'as set' : ($model['target_basis'] === 'break_even' ? 'break-even: your account spends more than it earns' : "your account's own"); ?></div>
             </div>
             <div class="p202-tile<?php echo $classes['scale']['locations'] > 0 ? ' is-good' : ''; ?>">
                 <div class="p202-tile__label">Scale</div>
@@ -369,13 +396,16 @@ template_top('Geo Confidence');
                         <td class="num"><?php echo $row['estimate_low'] === null ? '' : $figure((float) $row['estimate_low']) . ' &ndash; ' . $figure((float) $row['estimate_high']); ?></td>
                         <td class="num"><?php echo $figure($row['seen'] === null ? null : (float) $row['seen']); ?></td>
                         <td class="num"><?php echo $money((float) $row['total_cost']); ?></td>
-                        <td class="num"><?php echo number_format((float) $row['total_leads']); ?></td>
+                        <td class="num"><?php echo number_format((float) $row['kept_sales']);
+                            if ((int) $row['refunded_sales'] > 0) { ?><div class="form-text"><?php echo number_format((int) $row['refunded_sales']); ?> refunded</div><?php }
+                            if (($row['sales_to_come'] ?? null) !== null && (float) $row['sales_to_come'] >= 0.5) { ?><div class="form-text">about <?php echo number_format((float) $row['sales_to_come']); ?> to come</div><?php }
+                        ?></td>
                     </tr>
                 <?php } ?>
             </tbody>
         </table>
     </div>
-    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more to beat or miss the target by 5%, half the smallest bid change, so a Keep can show 80% or more: likely ahead, by less than a bid change is worth. Exclude is 90% sure with enough seen. Test budget, for a location not yet called: about where its pace so far would call it, and the most it can spend with no further sale before it is pulled back, each its total spend in this range. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
+    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more to beat or miss the target by 5%, half the smallest bid change, so a Keep can show 80% or more: likely ahead, by less than a bid change is worth. Exclude is 90% sure with enough seen. A bid change goes as far as the next dollar there still earns the target: a location 50% ahead gets +35%, not +50%, since the clicks a higher bid adds cost more than those it has. Under ROAS the chance also allows for how far one sale's value can stray. Sales are those kept after refunds; cost from the last 30 days counts only the share whose sales have had time to arrive, by how long your sales took over the 90 days before, and "to come" is what that cost will likely still bring. Test budget, for a location not yet called: about where its pace so far would call it, and the most it can spend with no further sale before it is pulled back, each its total spend in this range. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
 
     <?php
     $accountSales = $report['judged'] ? (float) $report['model']['account_sales'] : 0.0;

@@ -33,7 +33,7 @@ var geoExports = []struct{ value, key, title string }{
 var geoTargetPattern = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,6})?$`)
 
 // geoTableFields are the columns a table shows: the judgement, then the figures it rests on.
-var geoTableFields = []string{"location", "class", "bid_adjustment", "chance_beats_target", "estimate", "estimate_low", "estimate_high", "seen", "total_cost", "total_leads", "call_at", "call_toward", "stop_at"}
+var geoTableFields = []string{"location", "class", "bid_adjustment", "chance_beats_target", "estimate", "estimate_low", "estimate_high", "seen", "total_cost", "kept_sales", "sales_to_come", "call_at", "call_toward", "stop_at"}
 
 // geoCompares are the values --compare takes: the window before, judged against this one's target.
 var geoCompares = []string{"previous"}
@@ -53,9 +53,19 @@ var reportGeoCmd = &cobra.Command{
 		"it is pulled back, and call_at, about where its pace so far calls it (call_toward: scale or pull), each its\n" +
 		"total spend in the window. totals.move_to_scale prices the spend on pull and exclude locations at the\n" +
 		"winners' pace: likely_sales (likely_income under roas) with a 10th-90th percentile range.\n" +
+		"A bid change is (performance - 1) / performance, where the next dollar there just earns the target: a\n" +
+		"location 50% ahead gets +35% (a third, rounded to 5 points), one at two thirds of the target -50%.\n" +
 		"Under roas a location with fewer than 10 sales is never scaled (its sale value rests on too few sales):\n" +
-		"it is judged at the higher of its own sale value and the account's, so a pull or exclude still holds.\n\n" +
-		"The target is the account's own over the window unless --target sets one; under roas a location with\n" +
+		"it is judged at the higher of its own sale value and the account's, so a pull or exclude still holds. Its\n" +
+		"chance and range also carry the doubt in its sale value, a sale taken to stray as order values do.\n\n" +
+		"Locations are judged on the sales kept after refunds (kept_sales; refunded_sales beside it). Cost from the\n" +
+		"last 30 days counts only by the share whose sales have had time to arrive (arrived), read from how long\n" +
+		"sales took over the 90 days before, so a location bought yesterday is not pulled back for sales it cannot\n" +
+		"have yet; sales_to_come is what that cost will still bring. The note under the table says when the cost is\n" +
+		"one set CPC rather than what was paid, when cost is recorded only on sales (most of it: not judged), when\n" +
+		"the GeoIP database is old and when a proxy nobody listed is placing visitors at its own address.\n\n" +
+		"The target is the account's own over the window unless --target sets one, or break-even where the\n" +
+		"account spends more than it earns (model.target_basis: account, break_even or set); under roas a location with\n" +
 		"fewer than 10 sales counts in it at the others' average sale value. Traffic GeoIP could not place\n" +
 		"is summed apart (unplaced) and judged nowhere. --compare previous adds each location's class in the window\n" +
 		"before (previous_class, judged against this window's target; null with no traffic then).\n\n" +
@@ -164,9 +174,11 @@ type geoAnswer struct {
 	Judged           bool    `json:"judged"`
 	NotJudgedBecause *string `json:"not_judged_because"`
 	Model            *struct {
-		Metric    string      `json:"metric"`
-		Target    json.Number `json:"target"`
-		TargetSet bool        `json:"target_set"`
+		Metric    string       `json:"metric"`
+		Target    json.Number  `json:"target"`
+		TargetSet bool         `json:"target_set"`
+		Basis     string       `json:"target_basis"`
+		Arrived   *json.Number `json:"arrived"`
 	} `json:"model"`
 	Totals *struct {
 		Classes map[string]struct {
@@ -178,6 +190,7 @@ type geoAnswer struct {
 		MoveToScale              *struct {
 			Spend            json.Number  `json:"spend"`
 			Sales            json.Number  `json:"sales"`
+			SalesToCome      *json.Number `json:"sales_to_come"`
 			Income           *json.Number `json:"income"`
 			LikelySales      json.Number  `json:"likely_sales"`
 			LikelySalesLow   json.Number  `json:"likely_sales_low"`
@@ -199,6 +212,21 @@ type geoAnswer struct {
 		Clicks    int         `json:"total_clicks"`
 		Cost      json.Number `json:"total_cost"`
 	} `json:"unplaced"`
+	CostBasis *struct {
+		FlatCPCShare    json.Number `json:"flat_cpc_share"`
+		OnSalesShare    json.Number `json:"on_sales_share"`
+		FlatCPCAccounts []struct {
+			ID   int         `json:"id"`
+			Name *string     `json:"name"`
+			CPC  json.Number `json:"cpc"`
+		} `json:"flat_cpc_accounts"`
+	} `json:"cost_basis"`
+	Placement *struct {
+		GeoIP *struct {
+			Warning *string `json:"warning"`
+		} `json:"geoip"`
+		ProxyWarning *string `json:"proxy_warning"`
+	} `json:"placement"`
 	Exports map[string]*string `json:"exports"`
 }
 
@@ -236,6 +264,51 @@ func geoCount(n json.Number) string {
 	return strconv.FormatFloat(math.Round(f), 'f', 0, 64)
 }
 
+// geoShare is a share of the cost the server sent, as a whole percent; ok is false when it isn't a number.
+func geoShare(n json.Number) (pct int, ok bool) {
+	f, err := n.Float64()
+	if err != nil {
+		return 0, false
+	}
+	return int(math.Round(f * 100)), true
+}
+
+// geoAccuracyNotes say what the figures rest on, when it is something to weigh: recent cost whose sales are still
+// coming, a cost that is a set CPC or recorded only on sales, an old GeoIP database and an unlisted proxy.
+func geoAccuracyNotes(a geoAnswer) []string {
+	var parts []string
+	if a.Judged && a.Model != nil && a.Model.Arrived != nil {
+		if pct, ok := geoShare(*a.Model.Arrived); ok && pct < 95 {
+			parts = append(parts, fmt.Sprintf("Only %d%% of the cost has had time to bring its sales in; each location counts only that part.", pct))
+		}
+	}
+	if b := a.CostBasis; b != nil {
+		if pct, ok := geoShare(b.FlatCPCShare); ok && pct >= 5 {
+			names := make([]string, 0, len(b.FlatCPCAccounts))
+			for _, acct := range b.FlatCPCAccounts {
+				name := fmt.Sprintf("account %d", acct.ID)
+				if acct.Name != nil && *acct.Name != "" {
+					name = *acct.Name
+				}
+				names = append(names, fmt.Sprintf("%s at %s", name, botClickMoney(acct.CPC, a.Currency)))
+			}
+			parts = append(parts, fmt.Sprintf("%d%% of the cost is one set CPC on every click (%s), a price set in Prosper202 rather than what was paid.", pct, strings.Join(names, ", ")))
+		}
+		if pct, ok := geoShare(b.OnSalesShare); ok && pct >= 5 && a.Judged {
+			parts = append(parts, fmt.Sprintf("%d%% of the cost is recorded only on clicks with a sale, so those locations pay only when they sell.", pct))
+		}
+	}
+	if p := a.Placement; p != nil {
+		if p.GeoIP != nil && p.GeoIP.Warning != nil && *p.GeoIP.Warning != "" {
+			parts = append(parts, *p.GeoIP.Warning)
+		}
+		if p.ProxyWarning != nil && *p.ProxyWarning != "" {
+			parts = append(parts, *p.ProxyWarning)
+		}
+	}
+	return parts
+}
+
 // geoSummaryNote is the line under the table: the target, what to scale, what to pull, and what was not judged.
 func geoSummaryNote(a geoAnswer) string {
 	var parts []string
@@ -253,6 +326,8 @@ func geoSummaryNote(a geoAnswer) string {
 		whose := "the account's own"
 		if a.Model.TargetSet {
 			whose = "as set"
+		} else if a.Model.Basis == "break_even" {
+			whose = "break-even: the account spends more than it earns"
 		}
 		scale := a.Totals.Classes["scale"]
 		parts = append(parts, fmt.Sprintf("Target: %s (%s). Scale %d location(s) (%s spend); pull or exclude %d (%s spend, %s of it not earning).",
@@ -264,8 +339,14 @@ func geoSummaryNote(a geoAnswer) string {
 				parts = append(parts, fmt.Sprintf("The %s on pull and exclude locations earned %s; at the winners' pace it would likely have earned %s (%s to %s).",
 					botClickMoney(m.Spend, a.Currency), botClickMoney(*m.Income, a.Currency), botClickMoney(*m.LikelyIncome, a.Currency), botClickMoney(*m.LikelyIncomeLow, a.Currency), botClickMoney(*m.LikelyIncomeHigh, a.Currency)))
 			} else {
-				parts = append(parts, fmt.Sprintf("The %s on pull and exclude locations bought %s sale(s); at the winners' pace it would likely have bought %s (%s to %s).",
-					botClickMoney(m.Spend, a.Currency), geoCount(m.Sales), geoCount(m.LikelySales), geoCount(m.LikelySalesLow), geoCount(m.LikelySalesHigh)))
+				toCome := ""
+				if m.SalesToCome != nil {
+					if f, err := m.SalesToCome.Float64(); err == nil && math.Round(f) >= 1 {
+						toCome = fmt.Sprintf(" (about %s more still to come)", geoCount(*m.SalesToCome))
+					}
+				}
+				parts = append(parts, fmt.Sprintf("The %s on pull and exclude locations bought %s sale(s)%s; at the winners' pace it would likely have bought %s (%s to %s).",
+					botClickMoney(m.Spend, a.Currency), geoCount(m.Sales), toCome, geoCount(m.LikelySales), geoCount(m.LikelySalesLow), geoCount(m.LikelySalesHigh)))
 			}
 		}
 		if a.Previous != nil && a.Previous.Judged {
@@ -284,6 +365,7 @@ func geoSummaryNote(a geoAnswer) string {
 	if a.Unplaced.Locations > 0 {
 		parts = append(parts, fmt.Sprintf("Traffic GeoIP could not place (%d clicks, %s spend) is not judged.", a.Unplaced.Clicks, botClickMoney(a.Unplaced.Cost, a.Currency)))
 	}
+	parts = append(parts, geoAccuracyNotes(a)...)
 	return strings.Join(parts, " ")
 }
 

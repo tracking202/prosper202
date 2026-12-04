@@ -23,6 +23,8 @@ use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
+use Prosper202\GeoIp\CityDatabase;
+use Prosper202\Http\UnlistedProxySighting;
 use Prosper202\DataEngine\IpAddressSql;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\Report\ClientReport\ClientReport;
@@ -31,6 +33,7 @@ use Prosper202\Report\ClientReport\ClientReportText;
 use Prosper202\Report\Geo\GeoConfidence;
 use Prosper202\Report\Geo\GeoConfidenceException;
 use Prosper202\Report\Geo\GeoExports;
+use Prosper202\Report\Geo\GeoInputs;
 use Prosper202\Report\LateSales\LagCurve;
 use Prosper202\Report\LateSales\LateSalesEstimate;
 use Prosper202\Report\Bots\BotClickModel;
@@ -309,6 +312,11 @@ class ReportsController
 
     /** The recent days late-sales projects, at most. Days × traffic sources over TIMESERIES_MAX_ROWS is refused. */
     public const int LATE_SALES_MAX_DAYS = 60;
+
+    /** The delay curve late sales and geo confidence read when not told: its horizon, history and fallback, in days. */
+    public const int LATE_SALES_HORIZON = 30;
+    public const int LATE_SALES_HISTORY = 90;
+    public const string LATE_SALES_FALLBACK = 'days';
 
     private const array DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     private const array METRIC_FIELDS = [
@@ -1723,11 +1731,11 @@ class ReportsController
     {
         ReportFilter::rejectUnknown($params, self::reportParams('late-sales'));
         $days = QueryInt::param($params, 'days', 14, 1, self::LATE_SALES_MAX_DAYS, 'how many recent days, today included');
-        $horizon = QueryInt::param($params, 'horizon', 30, LagCurve::HOURLY_DAYS + 1, 120, 'the days a click has to convert to count as final');
-        $history = QueryInt::param($params, 'history', 90, 7, 365, 'the days of older clicks the delay curve is measured on');
+        $horizon = QueryInt::param($params, 'horizon', self::LATE_SALES_HORIZON, LagCurve::HOURLY_DAYS + 1, 120, 'the days a click has to convert to count as final');
+        $history = QueryInt::param($params, 'history', self::LATE_SALES_HISTORY, 7, 365, 'the days of older clicks the delay curve is measured on');
         $fallback = $params['fallback_curve'] ?? '';
         if ($fallback === '') {
-            $fallback = 'days';
+            $fallback = self::LATE_SALES_FALLBACK;
         }
         if (!is_string($fallback) || !isset(LagCurve::PRESETS[$fallback])) {
             throw new ValidationException('Invalid fallback_curve', ['fallback_curve' => 'Valid values: '
@@ -2767,7 +2775,7 @@ class ReportsController
      * @param array<string, mixed> $params
      * @return array<string, mixed>
      */
-    public function geo(array $params): array
+    public function geo(array $params, ?int $now = null): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('geo'));
         $level = $params['level'] ?? '';
@@ -2791,16 +2799,20 @@ class ReportsController
             throw new ValidationException('Invalid compare', ['compare' => 'Valid: previous (each location\'s class in the window before)']);
         }
         $filters = array_diff_key($params, array_flip(self::GEO_PARAMS));
+        $now ??= time();
+        $curves = $this->geoCurves($filters, $now);
         $windows = $compare === 'previous' ? PreviousWindow::of($filters, fn (): string => $this->accountTimezone()) : null;
         $currency = $this->accountCurrency();
 
-        [$placed, $unplaced, $judged, $because, $ledger] = $this->geoJudged(
+        [$placed, $unplaced, $judged, $because, $ledger, $basis] = $this->geoJudged(
             $level,
             $windows['current'] ?? $filters,
             $metric,
             $target,
             $maxIncrease,
-            $currency
+            $currency,
+            $curves,
+            $now
         );
 
         $previous = null;
@@ -2813,7 +2825,9 @@ class ReportsController
                 $metric,
                 $target ?? ($judged === null ? null : (float) $judged['model']['target']),
                 $maxIncrease,
-                $currency
+                $currency,
+                $curves,
+                $now
             );
             if ($thenJudged !== null) {
                 foreach ($thenJudged['rows'] as $key => $j) {
@@ -2851,6 +2865,16 @@ class ReportsController
             'model' => $judged === null ? null : ['max_increase' => $maxIncrease] + self::geoRounded($judged['model'], 6),
             'totals' => $judged === null ? null : self::geoRounded($judged['totals'], 2),
             'unplaced' => $unplaced,
+            'cost_basis' => $basis,
+            'late_sales' => [
+                'as_of' => $now,
+                'horizon_days' => self::LATE_SALES_HORIZON,
+                'history_days' => self::LATE_SALES_HISTORY,
+                'curve_basis' => $curves['account'][1],
+                'sales_measured' => $curves['account'][3],
+                'arrived_by' => self::geoArrivedBy($curves['account'][0]),
+            ],
+            'placement' => self::geoPlacement(dirname(__DIR__, 3), $now),
             'exports' => GeoExports::all($judged === null ? [] : array_map(static fn (array $r): array => [
                 'location' => $r['location'],
                 'class' => $r['class'],
@@ -2860,27 +2884,67 @@ class ReportsController
             + $this->money($filters, $currency) + $this->ledgerMeta($ledger);
     }
 
+    /** Said beside every location when a proxy nobody listed sends forwarding headers; names no address. */
+    public const GEO_PROXY_WARNING = 'Some visits arrive through a proxy that P202_TRUSTED_PROXIES does not list,'
+        . ' so those visitors are placed where the proxy is, not where they are. An administrator can see which'
+        . ' address and fix it in Account › Settings.';
+
+    /**
+     * What decides where a visitor was placed: the age of the GeoIP database
+     * clicks are looked up in now (DatabaseStatus::healthFields(), no path)
+     * with its warning, and whether a proxy nobody listed is putting visitors
+     * at its own address (UnlistedProxySighting). The proxy's address is
+     * Settings' to show, to the roles that see every account.
+     *
+     * @return array{geoip: array<string, mixed>, proxy_warning: ?string}
+     */
+    public static function geoPlacement(string $root, int $now, string $database = CityDatabase::PATH): array
+    {
+        $status = CityDatabase::status($database, $now);
+        $proxy = UnlistedProxySighting::warning(UnlistedProxySighting::read($root), null, $now);
+
+        return [
+            'geoip' => $status->healthFields() + ['warning' => $status->warning()],
+            'proxy_warning' => $proxy === null ? null : self::GEO_PROXY_WARNING,
+        ];
+    }
+
     /**
      * One window's locations: the placed ones keyed by their order, the
      * unplaced sums, the judgement (null when the account cannot be judged)
-     * why not, and the spend ledger's part in its cost.
+     * why not, the spend ledger and where the cost came from (geoCostBasis()).
+     * Sales are those kept after refunds, and recent cost counts as the share
+     * whose sales have had time (geoArrived()).
      *
      * @param array<string, mixed> $filters the window and the report filters
-     * @return array{0: array<string, array<string, mixed>>, 1: array<string, int|float>, 2: ?array<string, mixed>, 3: ?string, 4: ?LedgerCost}
+     * @param array{account: array{0: LagCurve}, sources: array<string, array{0: LagCurve}>} $curves the delay curves geoCurves() read
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, int|float>, 2: ?array<string, mixed>, 3: ?string,
+     *   4: ?LedgerCost, 5: array<string, mixed>}
      */
-    private function geoJudged(string $level, array $filters, string $metric, ?float $target, int $maxIncrease, string $currency): array
-    {
+    private function geoJudged(
+        string $level,
+        array $filters,
+        string $metric,
+        ?float $target,
+        int $maxIncrease,
+        string $currency,
+        array $curves,
+        int $now
+    ): array {
         [$where, $binds, $types] = $this->filtered($filters);
         $ledger = $this->ledger($filters);
         $rows = $this->geoRows($level, $where, $binds, $types, $ledger, $currency);
+        $arrived = $this->geoArrived($level, $where, $binds, $types, $ledger, $curves, $now);
+        $basis = $this->geoCostBasis($where, $binds, $types, $ledger);
 
         $placed = [];
         $unverifiedRevenue = false;
-        $unplaced = ['locations' => 0, 'total_clicks' => 0, 'total_cost' => 0.0, 'total_leads' => 0, 'total_income' => 0.0];
+        $unplaced = ['locations' => 0, 'total_clicks' => 0, 'total_cost' => 0.0, 'total_leads' => 0,
+            'refunded_sales' => 0, 'kept_sales' => 0, 'total_income' => 0.0];
         foreach ($rows as $i => $row) {
             if (self::geoUnplaced($row)) {
                 $unplaced['locations']++;
-                foreach (['total_clicks', 'total_cost', 'total_leads', 'total_income'] as $field) {
+                foreach (['total_clicks', 'total_cost', 'total_leads', 'refunded_sales', 'kept_sales', 'total_income'] as $field) {
                     $unplaced[$field] += $row[$field];
                 }
                 continue;
@@ -2893,16 +2957,26 @@ class ReportsController
         $judged = null;
         $because = null;
         try {
+            if ($basis['on_sales_share'] >= self::GEO_ON_SALES_REFUSE) {
+                throw new GeoConfidenceException(null, 'Most of this cost is recorded only on clicks with a sale, as a'
+                    . ' cost-per-sale traffic source\'s tracker records it, so every location\'s cost per sale is the same'
+                    . ' by construction and says nothing about where to bid. Record cost on every click (a CPC on the'
+                    . ' tracker, Update › CPC or the spend ledger), or filter to the sources that do.');
+            }
             if ($metric === 'roas' && $unverifiedRevenue) {
                 $because = "The locations' recorded income could not be verified in $currency. "
                     . 'Income is listed as recorded. Choose CPA for a judgement based on costs and sale counts.';
             } else {
                 $judged = GeoConfidence::judge(
+                    // Judged on the sales kept after refunds, each location's
+                    // cost counting as the share whose sales have had time.
                     array_map(static fn (string $key, array $row): array => [
                         'key' => $key,
                         'cost' => (float) $row['total_cost'],
-                        'sales' => (float) $row['total_leads'],
-                        'income' => (float) $row['total_income'],
+                        'sales' => (float) $row['kept_sales'],
+                        // Unverified income sets no break-even target under CPA.
+                        'income' => $unverifiedRevenue ? 0.0 : (float) $row['total_income'],
+                        'arrived' => self::geoArrivedShare((float) $row['total_cost'], $arrived[self::geoId($row)] ?? null),
                     ], array_keys($placed), array_values($placed)),
                     $metric,
                     $target,
@@ -2924,19 +2998,253 @@ class ReportsController
             $because = $e->reason;
         }
 
-        return [$placed, $unplaced, $judged, $because, $ledger];
+        return [$placed, $unplaced, $judged, $because, $ledger, $basis];
     }
 
-    /** A placed location's identity across windows: its level's id (location rows are the install's). */
+    /**
+     * The delay curves late sales measures, over the clicks that had the
+     * whole horizon to convert (LATE_SALES_HISTORY days of them, ending
+     * LATE_SALES_HORIZON days before $now), with the report filters but
+     * not its window: the account's and each traffic source's.
+     *
+     * @param array<string, mixed> $filters
+     * @return array{account: array{0: LagCurve, 1: string, 2: float, 3: int, 4: int},
+     *   sources: array<string, array{0: LagCurve, 1: string, 2: float, 3: int}>}
+     */
+    private function geoCurves(array $filters, int $now): array
+    {
+        $cohortTo = $now - self::LATE_SALES_HORIZON * 86400;
+        $cohortFrom = $cohortTo - self::LATE_SALES_HISTORY * 86400;
+        $sources = [];
+        $lags = $this->lateSalesLags(
+            array_diff_key($filters, array_flip(ReportFilter::WINDOW)),
+            $cohortFrom,
+            $cohortTo,
+            self::LATE_SALES_HORIZON
+        );
+        foreach ($lags as $row) {
+            $key = $row['id'] === null ? 'none' : (string) $row['id'];
+            $sources[$key] ??= ['lags' => [], 'after_horizon' => 0];
+            if ($row['bucket'] < 0) {
+                $sources[$key]['after_horizon'] += $row['sales'];
+            } else {
+                $sources[$key]['lags'][$row['bucket']] = $row['sales'];
+            }
+        }
+
+        return LateSalesEstimate::curves($sources, self::LATE_SALES_HORIZON, self::LATE_SALES_FALLBACK);
+    }
+
+    /**
+     * Each location's cost younger than the horizon (`recent`) and the part
+     * of it whose sales have had time to arrive (`exposure`), by its level's
+     * click column: Σ cost × the share its traffic source's curve has in by
+     * the click's age. The cost is summed by LagCurve bucket, inside which
+     * the curve is linear, so the cost-weighted mean age gives that sum
+     * exactly. Read unbuffered: locations × sources × buckets can be many
+     * rows, and only two sums a location are kept.
+     *
+     * @param list<string> $where the window's and filters' terms
+     * @param list<int|string> $binds
+     * @param array{account: array{0: LagCurve}, sources: array<string, array{0: LagCurve}>} $curves
+     * @return array<string, array{recent: float, exposure: float}> keyed by geoId()
+     */
+    private function geoArrived(
+        string $level,
+        array $where,
+        array $binds,
+        string $types,
+        ?LedgerCost $ledger,
+        array $curves,
+        int $now
+    ): array {
+        $lv = self::GEO_LEVELS[$level];
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $where[] = 'de.click_time > ?';
+        $binds[] = $now - self::LATE_SALES_HORIZON * 86400;
+        $types .= 'i';
+        $age = 'GREATEST(' . $now . ' - CAST(de.click_time AS SIGNED), 0)';
+        $hourly = LagCurve::HOURLY_DAYS * 86400;
+        $dailyFrom = LagCurve::HOURLY_DAYS * 24 - LagCurve::HOURLY_DAYS;
+
+        // dimensionJoin('ppc_network') as a LEFT JOIN, as lateSalesLags()
+        // keys its curves (AccountScopedJoinTest).
+        $region = 'NULL';
+        $regionJoin = '';
+        if ($level === 'city') {
+            [$regionJoin, $region] = self::geoCityRegion('gcity', 'gcountry');
+            $regionJoin = "LEFT JOIN 202_locations_city gcity ON gcity.city_id = de.city_id
+            LEFT JOIN 202_locations_country gcountry ON gcountry.country_id = gcity.main_country_id
+            $regionJoin";
+        }
+        $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS region_id, ref.ppc_network_id AS source_id,
+                CASE WHEN $age < $hourly THEN FLOOR($age / 3600) ELSE $dailyFrom + FLOOR($age / 86400) END AS bucket,
+                SUM($cost) AS cost, SUM($cost * $age) / NULLIF(SUM($cost), 0) / 86400 AS mean_age_days
+            FROM 202_dataengine de
+            {$ledger?->join}
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            $regionJoin
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY location_id, region_id, source_id, bucket');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Geo late sales query failed');
+
+        $locationId = $regionId = $sourceId = $bucket = $rowCost = $rowAgeDays = null;
+        if (!$stmt->bind_result($locationId, $regionId, $sourceId, $bucket, $rowCost, $rowAgeDays)) {
+            $stmt->close();
+            throw new DatabaseException('Geo late sales query failed');
+        }
+        $out = [];
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Geo late sales query failed');
+                }
+                $c = (float) $rowCost;
+                if (!($c > 0.0)) {
+                    continue;
+                }
+                $curve = $curves['sources'][$sourceId === null ? 'none' : (string) (int) $sourceId][0] ?? $curves['account'][0];
+                $id = self::geoId(['id' => (int) $locationId, 'region_id' => $regionId === null ? null : (int) $regionId]);
+                $out[$id] ??= ['recent' => 0.0, 'exposure' => 0.0];
+                $out[$id]['recent'] += $c;
+                $out[$id]['exposure'] += $c * $curve->at((float) $rowAgeDays);
+            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
+        }
+
+        return $out;
+    }
+
+    /**
+     * The share of a location's cost whose sales have had time to arrive:
+     * its cost older than the horizon counts whole, its recent cost as its
+     * exposure. 1 when it has no cost.
+     *
+     * @param ?array{recent: float, exposure: float} $recent
+     */
+    private static function geoArrivedShare(float $cost, ?array $recent): float
+    {
+        return GeoInputs::arrivedShare($cost, $recent);
+    }
+
+    /**
+     * How much of a click's sales the account's curve has in by each of a
+     * few days after it, as the answer says it.
+     *
+     * @return list<array{days: int, share: float}>
+     */
+    private static function geoArrivedBy(LagCurve $curve): array
+    {
+        return array_map(
+            static fn (int $days): array => ['days' => $days, 'share' => round($curve->at((float) $days), 4)],
+            [1, 3, 7, 14, self::LATE_SALES_HORIZON]
+        );
+    }
+
+    /** Clicks a traffic source account needs, all at one CPC, before its cost reads as one fixed price. */
+    private const int GEO_FLAT_MIN_CLICKS = 10;
+
+    /** A share of the cost at or above which, carried only by clicks with a sale, no location is judged. */
+    private const float GEO_ON_SALES_REFUSE = 0.5;
+
+    /**
+     * Where the window's cost came from, by traffic source account: the
+     * share read from the spend ledger (an ad's hour of spend split evenly
+     * over its clicks), the share from accounts whose every click in the
+     * window carried one CPC (a fixed CPC on the tracker, or Update CPC),
+     * and the share from accounts whose cost sits only on clicks with a
+     * sale (a cost-per-sale source's tracker), where every location's cost
+     * per sale is the same by construction. The first two price each
+     * location by its clicks, not by what the platform charged there.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return array<string, mixed>
+     */
+    private function geoCostBasis(array $where, array $binds, string $types, ?LedgerCost $ledger): array
+    {
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        $fromLedger = $ledger?->fromLedgerSql() ?? '0';
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $own = "de.clicks > 0 AND de.cost > 0 AND NOT $fromLedger";
+        $stmt = $this->prepare("SELECT de.ppc_account_id AS account_id, ref.ppc_account_name AS account_name,
+                SUM($cost) AS cost,
+                SUM(CASE WHEN $fromLedger THEN $cost ELSE 0 END) AS ledger_cost,
+                SUM(CASE WHEN NOT $fromLedger THEN de.cost ELSE 0 END) AS own_cost,
+                SUM(CASE WHEN NOT $fromLedger AND de.leads > 0 THEN de.cost ELSE 0 END) AS own_cost_on_sales,
+                SUM(de.clicks) AS clicks,
+                SUM(CASE WHEN de.leads > 0 THEN de.clicks ELSE 0 END) AS sale_clicks,
+                SUM(CASE WHEN $own THEN de.clicks ELSE 0 END) AS priced_clicks,
+                MIN(CASE WHEN $own THEN ROUND(de.cost / de.clicks, 5) END) AS low_cpc,
+                MAX(CASE WHEN $own THEN ROUND(de.cost / de.clicks, 5) END) AS high_cpc
+            FROM 202_dataengine de
+            {$ledger?->join}
+            LEFT JOIN 202_ppc_accounts ref ON de.ppc_account_id = ref.ppc_account_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY de.ppc_account_id, ref.ppc_account_name');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Geo cost basis query failed');
+
+        $total = $ledgerCost = $flatCost = $onSalesCost = 0.0;
+        $flat = $onSales = [];
+        foreach ($this->fetchAll($stmt, 'Geo cost basis query failed') as $r) {
+            foreach (['cost', 'ledger_cost', 'own_cost', 'own_cost_on_sales', 'clicks', 'sale_clicks', 'priced_clicks'] as $field) {
+                if (!is_numeric($r[$field] ?? null)) {
+                    throw new DatabaseException("Geo cost basis $field is not a number");
+                }
+            }
+            $total += (float) $r['cost'];
+            $ledgerCost += (float) $r['ledger_cost'];
+            $account = [
+                'id' => (int) $r['account_id'] > 0 ? (int) $r['account_id'] : null,
+                'name' => $r['account_name'] === null ? null : ResponseSanitizer::cleanRowFields(['n' => $r['account_name']], ['n'])['n'],
+            ];
+            $ownCost = (float) $r['own_cost'];
+            $clicks = (int) $r['clicks'];
+            if ($ownCost > 0.0 && (float) $r['own_cost_on_sales'] >= 0.99 * $ownCost && (int) $r['sale_clicks'] * 2 <= $clicks) {
+                $onSalesCost += $ownCost;
+                $onSales[] = $account + ['cost' => round($ownCost, 2)];
+            } elseif ((int) $r['priced_clicks'] >= self::GEO_FLAT_MIN_CLICKS && $r['low_cpc'] !== null
+                && (float) $r['low_cpc'] === (float) $r['high_cpc']) {
+                $flatCost += $ownCost;
+                $flat[] = $account + ['cpc' => round((float) $r['low_cpc'], 5), 'cost' => round($ownCost, 2)];
+            }
+        }
+        $share = static fn (float $part): float => GeoInputs::share($part, $total);
+
+        return [
+            'ledger_share' => $share($ledgerCost),
+            'flat_cpc_share' => $share($flatCost),
+            'on_sales_share' => $share($onSalesCost),
+            'flat_cpc_accounts' => $flat,
+            'on_sales_accounts' => $onSales,
+        ];
+    }
+
+    /**
+     * A placed location's identity across windows: its level's id (location
+     * rows are the install's), with its region's for a city.
+     */
     private static function geoId(array $row): string
     {
-        return (string) $row['id'];
+        return $row['region_id'] === null ? (string) $row['id'] : "{$row['id']}:{$row['region_id']}";
     }
 
     /** What GeoConfidence adds to each location, as GET /reports/geo serves it. */
     private const array GEO_JUDGEMENT_FIELDS = [
         'class', 'bid_adjustment', 'chance_beats_target', 'estimate', 'estimate_low', 'estimate_high',
         'seen', 'performance', 'spend_not_earning', 'share_of_spend', 'sale_value', 'stop_at', 'call_at', 'call_toward',
+        'arrived', 'sales_to_come',
     ];
 
     /**
@@ -2953,7 +3261,7 @@ class ReportsController
             $value = $j[$field];
             $out[$field] = match (true) {
                 !is_float($value) => $value,
-                in_array($field, ['spend_not_earning', 'stop_at', 'call_at'], true) => round($value, 2),
+                in_array($field, ['spend_not_earning', 'stop_at', 'call_at', 'sales_to_come'], true) => round($value, 2),
                 default => round($value, 4),
             };
         }
@@ -3016,6 +3324,27 @@ class ReportsController
     }
 
     /**
+     * The join to a city click's region and the region id it is kept under,
+     * for a city at $city whose country is at $country. Only a placed city
+     * (not one geoUnplaced() sets aside) is parted by region, and only by a
+     * known region of its own country: the clicks with none, an unknown
+     * one or one whose row is gone are one row, its region id null.
+     *
+     * @return array{0: string, 1: string} the LEFT JOIN of `rg`, and the region id expression
+     */
+    private static function geoCityRegion(string $city, string $country): array
+    {
+        $unplaced = implode(', ', array_map(static fn (string $n): string => "'$n'", self::GEO_UNPLACED_NAMES));
+
+        return [
+            "LEFT JOIN 202_locations_region rg ON rg.region_id = de.region_id AND rg.main_country_id = $city.main_country_id"
+                . " AND TRIM(rg.region_name) NOT IN ($unplaced) AND TRIM($city.city_name) NOT IN ($unplaced)"
+                . " AND LOWER(COALESCE($country.country_code, '')) NOT IN ('', 'non')",
+            'CASE WHEN rg.region_id IS NOT NULL THEN de.region_id END',
+        ];
+    }
+
+    /**
      * Each location of $level with cost or a sale in the window: its id,
      * name, country, the export name (`location`) and metricsSelect()'s
      * figures, typed, costliest first. Location rows are the install's, not
@@ -3051,6 +3380,16 @@ class ReportsController
             $countryJoin = 'LEFT JOIN 202_locations_country c ON c.country_id = ref.main_country_id';
             $group = "ref.{$lv['id']}, ref.{$lv['name']}, c.country_code, c.country_name";
         }
+        // A city row is kept by name and country, so Springfield, Illinois
+        // and Springfield, Missouri share one: the click's region parts them.
+        $region = "NULL AS city_region_id,\n                NULL AS region_name,";
+        if ($level === 'city') {
+            [$regionJoin, $regionId] = self::geoCityRegion('ref', 'c');
+            $region = "$regionId AS city_region_id,\n                rg.region_name AS region_name,";
+            $countryJoin .= "\n            $regionJoin";
+            // By its alias: MariaDB does not match the expression to its GROUP BY copy.
+            $group .= ', city_region_id, rg.region_name';
+        }
         [$cost, $leads, $income] = array_map(
             $sum ?? static fn (string $column): string => "SUM(de.$column)",
             ['cost', 'leads', 'income']
@@ -3071,12 +3410,22 @@ class ReportsController
         $binds = [$revenueCurrency, ...$binds];
         $types = 's' . $types;
 
+        // A sale whose counted value a counted refund took to nothing: the
+        // click stays a lead (ClickValueCalculator rule 5), but no sale was kept.
+        // Whether a reversal counts is a value over the click's own reversals,
+        // so the rows read are chosen by the tied WHERE alone.
+        $refunded = 'SUM(CASE WHEN de.leads > 0 AND de.income <= 0 AND (SELECT MAX('
+            . LedgerReportSql::countedPredicate('rv') . ') FROM 202_conversion_logs rv'
+            . ' WHERE rv.click_id = de.click_id AND rv.user_id = de.user_id AND rv.reverses_conv_id IS NOT NULL) = 1'
+            . ' THEN de.leads ELSE 0 END)';
         $sql = "SELECT
                 ref.{$lv['id']} AS id,
                 ref.{$lv['name']} AS name,
                 $country
                 $revenueEvidence
-                " . self::metricsSelect($sum) . "
+                $region
+                " . self::metricsSelect($sum) . ",
+                $refunded AS refunded_sales
             FROM 202_dataengine de
             {$ledger?->join}
             LEFT JOIN {$lv['table']} ref ON de.{$lv['id']} = ref.{$lv['id']}
@@ -3084,7 +3433,7 @@ class ReportsController
             WHERE " . implode(' AND ', $where) . "
             GROUP BY $group
             HAVING $cost > 0 OR $leads > 0 OR $income > 0
-            ORDER BY total_cost DESC, id ASC
+            ORDER BY total_cost DESC, id ASC, city_region_id ASC
             LIMIT ?";
         $binds[] = self::GEO_MAX_LOCATIONS + 1;
         $types .= 'i';
@@ -3100,20 +3449,34 @@ class ReportsController
 
         $rows = [];
         foreach ($fetched as $row) {
-            $row = ResponseSanitizer::cleanRowFields($row, ['name', 'country_name']);
+            $row = ResponseSanitizer::cleanRowFields($row, ['name', 'country_name', 'region_name']);
             $name = (string) $row['name'];
             $countryName = $row['country_name'] === null ? '' : trim((string) $row['country_name']);
+            $regionName = $row['region_name'] === null ? '' : trim((string) $row['region_name']);
+            $inRegion = in_array($regionName, self::GEO_UNPLACED_NAMES, true) ? $name : "$name, $regionName";
             $location = $level === 'country' || in_array($countryName, self::GEO_UNPLACED_NAMES, true)
                 ? $name
-                : "$name, $countryName";
+                : "$inRegion, $countryName";
+            $metrics = self::typedMetrics($row);
+            $refundedSales = $row['refunded_sales'];
+            if (!is_int($refundedSales) && !(is_string($refundedSales) && is_numeric($refundedSales))
+                || (float) $refundedSales < 0.0 || floor((float) $refundedSales) !== (float) $refundedSales) {
+                throw new DatabaseException('Geo refunded sales is not a count');
+            }
+            $refundedSales = (int) $refundedSales;
             $rows[] = [
                 'id' => (int) $row['id'],
                 'name' => $name,
                 'country_code' => $row['country_code'] === null ? null : strtoupper((string) $row['country_code']),
                 'country_name' => $level === 'country' ? null : ($row['country_name'] === null ? null : $countryName),
+                'region_id' => $level === 'city' && $row['city_region_id'] !== null ? (int) $row['city_region_id'] : null,
+                'region_name' => $level === 'city' && $row['region_name'] !== null ? $regionName : null,
                 'location' => $location,
                 'unverified_revenue' => (bool) $row['unverified_revenue'],
-            ] + self::typedMetrics($row);
+            ] + $metrics + [
+                'refunded_sales' => $refundedSales,
+                'kept_sales' => $metrics['total_leads'] - $refundedSales,
+            ];
         }
 
         return $rows;

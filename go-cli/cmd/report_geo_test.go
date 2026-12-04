@@ -166,6 +166,66 @@ func TestReportGeoComparesAndPricesTheMove(t *testing.T) {
 	}
 }
 
+// The note says what the figures rest on when it is worth weighing: recent cost, a set CPC, cost recorded only on
+// sales, an old GeoIP database and an unlisted proxy, each in the server's own words where the server words it;
+// kept sales and sales still to come are table columns.
+func TestReportGeoSaysWhatTheFiguresRestOn(t *testing.T) {
+	body := strings.Replace(geoBody, `"total_leads":210,`, `"total_leads":210,"refunded_sales":4,"kept_sales":206,"arrived":0.8125,"sales_to_come":12.37,`, 1)
+	body = strings.Replace(body, `"prior_sales":4.234011}`, `"prior_sales":4.234011,"arrived":0.874}`, 1)
+	body = strings.Replace(body, `"scale_cost":4200,"scale_sales":210}`, `"scale_cost":4200,"scale_sales":210,
+  "move_to_scale":{"spend":2840,"sales":66,"sales_to_come":3.6,"income":null,"income_to_come":null,"likely_sales":141.3,"likely_sales_low":129.8,"likely_sales_high":153.2,"likely_income":null,"likely_income_low":null,"likely_income_high":null}}`, 1)
+	body = strings.Replace(body, `"exports":`, `"cost_basis":{"ledger_share":0,"flat_cpc_share":0.2104,"on_sales_share":0.0712,
+  "flat_cpc_accounts":[{"id":7,"name":"Search","cpc":0.5,"cost":1200},{"id":9,"name":null,"cpc":1.25,"cost":20}],"on_sales_accounts":[{"id":8,"name":"CPA deal","cost":406}]},
+ "late_sales":{"as_of":1,"horizon_days":30,"history_days":90,"curve_basis":"measured","sales_measured":420,"arrived_by":[{"days":1,"share":0.4}]},
+ "placement":{"geoip":{"state":"stale","built_at":1,"built_on":"2018-01-02","age_days":3258,"stale_after_days":30,"warning":"The GeoIP database was built on 2018-01-02."},
+  "proxy_warning":"Some visits arrive through a proxy that P202_TRUSTED_PROXIES does not list."},
+ "exports":`, 1)
+	if !strings.Contains(body, `"placement"`) || !strings.Contains(body, `"kept_sales":206`) || !strings.Contains(body, `"sales_to_come":3.6`) || !strings.Contains(body, `"arrived":0.874`) {
+		t.Fatal("the test body was not built")
+	}
+	geoServer(t, true, geoAnswers(body))
+	stdout, stderr, err := executeCommand("report", "geo", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	for _, want := range []string{"kept_sales", "206", "sales_to_come", "12.37"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("table lacks %q:\n%s", want, stdout)
+		}
+	}
+	for _, want := range []string{
+		"bought 66 sale(s) (about 4 more still to come); at the winners' pace",
+		"Only 87% of the cost has had time to bring its sales in; each location counts only that part.",
+		"21% of the cost is one set CPC on every click (Search at $0.50, account 9 at $1.25), a price set in Prosper202 rather than what was paid.",
+		"7% of the cost is recorded only on clicks with a sale, so those locations pay only when they sell.",
+		"The GeoIP database was built on 2018-01-02.",
+		"Some visits arrive through a proxy that P202_TRUSTED_PROXIES does not list.",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+
+	// All in and every price from the ledger: nothing to add.
+	plain := strings.Replace(body, `"arrived":0.874}`, `"arrived":1}`, 1)
+	plain = strings.Replace(plain, `"flat_cpc_share":0.2104,"on_sales_share":0.0712`, `"flat_cpc_share":0.01,"on_sales_share":0`, 1)
+	plain = strings.Replace(plain, `"warning":"The GeoIP database was built on 2018-01-02."},
+  "proxy_warning":"Some visits arrive through a proxy that P202_TRUSTED_PROXIES does not list."}`, `"warning":null},"proxy_warning":null}`, 1)
+	if plain == body || strings.Contains(plain, "2018-01-02.") || strings.Contains(plain, `"on_sales_share":0.0712`) {
+		t.Fatal("the plain body was not built")
+	}
+	geoServer(t, true, geoAnswers(plain))
+	_, stderr, err = executeCommand("report", "geo", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	for _, not := range []string{"had time", "set CPC", "only on clicks with a sale", "GeoIP database", "proxy"} {
+		if strings.Contains(stderr, not) {
+			t.Errorf("stderr = %q, want no %q", stderr, not)
+		}
+	}
+}
+
 // --export prints one list bare, ready to paste; all prints each under its title; an empty one says so on stderr.
 func TestReportGeoExportPrintsTheLists(t *testing.T) {
 	geoServer(t, true, geoAnswers(geoBody))

@@ -546,14 +546,27 @@ the model, so it can differ from the reported return.
 | --------- | ------- | - |
 | `level` | `country` | `country`, `region` or `city` |
 | `metric` | `cpa` | `cpa` judges cost per sale; `roas` judges income per unit of cost |
-| `target` | the account's | The cost per sale or return to beat, a number above 0 |
+| `target` | the account's, or break-even | The cost per sale or return to beat, a number above 0 |
 | `max_increase` | `50` | The largest bid increase, in percent (10-300) |
 | `compare` | none | `previous` also judges the window before (see below) |
 
 It also takes the window and every report filter.
 
+With no `target`, a location is judged against the account's own cost per
+sale or return, unless the account's income is below its cost: then against
+break-even, where income pays the cost (a cost per sale of the average sale
+value, a return of 1), so no location is scaled while it loses money.
+`model.target_basis` says which (`account`, `break_even` or `set`). Income
+is what was recorded, so where it is revenue rather than profit, set a
+`target` that covers the margin.
+
 Each row is a breakdown row (its sums are `/reports/breakdown`'s for the same
-window and filters, spend-ledger cost included) plus:
+window and filters, spend-ledger cost included) plus a city's `region_id`
+and `region_name` (null at the other levels: a city is stored by name and
+country, so the click's region keeps Springfield, Illinois apart from
+Springfield, Missouri, and its `location` names the region; a city's
+clicks with no known region of its own country are one row with both null)
+and:
 
 - `class`: `scale` (at least 80% sure it beats the target by 5% or more),
   `pull` (at least 80% sure it misses by 5% or more), `exclude` (at least 90%
@@ -572,8 +585,11 @@ by more than ±30%. The prior is worth at least 5 sales (`model.prior_sales`),
 so, judged against the account's own cost per sale, a location with no sale
 is not pulled back until it has spent about 1.7 times that cost, nor
 excluded before 5 times (a lower target set by hand calls it sooner). Under `roas`
-a location's sale value is only its income over its sales, with nothing to
-say how far one sale can stray, so a location with fewer than 10 sales is
+the chance and range also carry the doubt in the location's sale value,
+taking one sale to stray from it as far as order values typically do (as
+likely to be worth half or double), so a return is not read surer than its
+sales show. A location's sale value is only its income over its sales, so
+one with fewer than 10 sales is
 never `scale` (where it would be, it is `early` with its chance, estimate
 and range null, since they rest on that value): it is judged at the higher
 of its own sale value and the
@@ -581,8 +597,12 @@ account's (a `pull` or `exclude` holds even if its sales are worth what they
 seemed), and it counts in the account's default target at the others'
 average sale value, so one large sale moves neither.
 - `bid_adjustment`: 0.25 is +25%, -0.3 is -30%, rounded to 5 points; 0 for
-  `keep`, `early` and `exclude`. An increase is capped at `max_increase`, a
-  cut at 90%.
+  `keep`, `early` and `exclude`. It is (performance - 1) / performance, the
+  change after which the next unit of spend there earns the target, since
+  the clicks a higher bid adds cost more than those it has: a location 50%
+  ahead gets +35% (a third, rounded), one at two thirds of the target -50%.
+  An increase is at least 10% and capped at `max_increase`, a cut at least
+  10% and at most 90%.
 - `chance_beats_target`, `estimate`, `estimate_low` and `estimate_high` (the
   10th and 90th percentiles), `seen` (the location's own figure, null with no
   sale or no cost), `performance` (above 1 beats the target),
@@ -661,8 +681,48 @@ ledger entries in the account currency. If it cannot, the report lists the
 raw amounts as recorded and explains why model fields, classifications, bid
 adjustments and exports are unavailable. CPA still uses costs and sale
 counts, with `model.account_roas` and `model.average_sale_value` set to
-`null` when ledger amounts cannot be verified. The currency summary covers
+`null` when ledger amounts cannot be verified, and the target is then the
+account's own cost per sale, never break-even. The currency summary covers
 the account's report window, while this check uses only the placed clicks.
+
+### What the figures rest on
+
+A location is judged on the sales it kept. A sale click that a counted
+reversal took back to no income is a refund: each row and `unplaced` carry
+`refunded_sales` and `kept_sales` beside `total_leads`, and only
+`kept_sales` counts as a sale. Income is already net of the reversals.
+
+Sales come in after the click, so the last 30 days' cost has not bought all
+it will. The answer reads how long sales take from the 90 days before those
+30 (each traffic source's own delay, leaning on the account's by 20 sales'
+worth, and the account's on a days-long preset), and counts recent cost only
+by the share whose sales have had time: each row's `arrived` (1 when none of
+its cost is recent) and `sales_to_come`, the sales its rate says that cost
+will still bring. A location bought yesterday is therefore not pulled back
+for sales it cannot have yet. `late_sales` says which curve was used
+(`curve_basis`: `measured`, `blended` or `preset`), on how many sales, and
+the share in by day 1, 3, 7, 14 and 30 (`arrived_by`); `model.arrived` is the
+account's share. A window where none of the cost has had time is not judged.
+`totals.move_to_scale` adds `sales_to_come` (and under `roas`
+`income_to_come`), what the pull and exclude spend will still bring where it
+is.
+
+`cost_basis` says how the cost was known, as shares of it: `ledger_share`
+from the spend ledger; `flat_cpc_share` from traffic source accounts whose
+clicks all carry one CPC (at least 10 priced clicks), a set price rather than
+what was paid, listed in `flat_cpc_accounts` with the CPC; and
+`on_sales_share` from accounts whose cost is recorded only on clicks with a
+sale, listed in `on_sales_accounts`. When half the cost or more is recorded
+only on sales, a location pays only when it sells and every cost per sale
+reads alike, so the account is not judged and `not_judged_because` says so.
+
+`placement` gives what decides where a visitor is placed: `geoip`, the
+database clicks are placed with now (`state`, `built_on`, `age_days`,
+`stale_after_days`, as `/system/health` says it, and a `warning` when it is
+stale, missing or unreadable), and `proxy_warning`, set when visits arrive
+through a proxy `P202_TRUSTED_PROXIES` does not list, which places those
+visitors where the proxy is. The proxy's address is shown in Account ›
+Settings, to administrators.
 
 ## Platform claims
 

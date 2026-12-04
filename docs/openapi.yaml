@@ -5415,6 +5415,24 @@ paths:
         sale value.
 
 
+        Locations are judged on the sales kept after refunds (`kept_sales`):
+        a sale click a counted reversal took back to no income is
+        `refunded_sales`, not a sale. Cost from the last 30 days counts only
+        by the share whose sales have had time to arrive (`arrived`), read
+        from the delay between clicks and sales over the 90 days before
+        those 30, per traffic source (`late_sales`), so a location bought
+        yesterday is not judged as if its sales were all in; `sales_to_come`
+        is the sales its rate says that cost will still bring. A window where
+        no cost has had time is `judged: false`. `cost_basis` says how the
+        cost was known: from the spend ledger, from a CPC that is the same
+        on every click (a set price, not what was paid), or only on clicks
+        with a sale; when half the cost or more is the last kind, the
+        account is `judged: false`, since a location then pays only when it
+        sells. `placement` gives the age of the GeoIP database clicks are
+        placed with, and says when a proxy nobody listed puts visitors at its
+        own address.
+
+
         Cost, sales and income are the breakdown's for the same window and
         filters, spend-ledger cost included. A location with neither cost,
         a sale nor income is left out. Traffic GeoIP could not place (no
@@ -5523,7 +5541,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, level, available_levels, judged, not_judged_because, model, totals, unplaced, exports]
+                required: [data, level, available_levels, judged, not_judged_because, model, totals, unplaced, cost_basis, late_sales, placement, exports]
                 properties:
                   data:
                     type: array
@@ -5541,6 +5559,14 @@ paths:
                           type: string
                           nullable: true
                           description: The region's or city's country; null at country level
+                        region_id:
+                          type: integer
+                          nullable: true
+                          description: A city's region, from the click (a city is stored by name and country); null for a city's clicks with no known region of its own country, and at the other levels
+                        region_name:
+                          type: string
+                          nullable: true
+                          description: A city's region name; null where region_id is
                         location:
                           type: string
                           description: The name to paste into an ad platform
@@ -5550,6 +5576,12 @@ paths:
                           type: integer
                         total_leads:
                           type: integer
+                        refunded_sales:
+                          type: integer
+                          description: Sale clicks a counted reversal took back to no income
+                        kept_sales:
+                          type: integer
+                          description: total_leads less refunded_sales; what the location is judged on
                         total_income:
                           type: number
                         total_cost:
@@ -5573,7 +5605,7 @@ paths:
                         bid_adjustment:
                           type: number
                           nullable: true
-                          description: 0.25 = +25%, -0.3 = -30%; 0 for keep, early and exclude
+                          description: "0.25 = +25%, -0.3 = -30%; 0 for keep, early and exclude. Sized as (performance - 1) / performance, where the next unit of spend earns the target, rounded to 5 points, at least 10%, capped at max_increase or a 90% cut"
                         chance_beats_target:
                           type: number
                           nullable: true
@@ -5621,6 +5653,17 @@ paths:
                           type: number
                           nullable: true
                           description: The location's total spend, with no more sales, at which it would be pulled back
+                        arrived:
+                          type: number
+                          nullable: true
+                          description: >-
+                            The share of the location's cost whose sales have
+                            had time to arrive (1 when none of it is recent);
+                            null with no cost
+                        sales_to_come:
+                          type: number
+                          nullable: true
+                          description: Sales the location's rate says its recent cost will still bring
                         previous_class:
                           type: string
                           nullable: true
@@ -5642,7 +5685,9 @@ paths:
                     nullable: true
                     description: >-
                       The metric, the target (and whether it was set or is the
-                      account's), the account's cost per sale and return, the
+                      account's: `target_basis` is `set`, `account`, or
+                      `break_even` where the account's income is below its
+                      cost), the account's cost per sale and return, the
                       prior's strength in sales (at least 5), the bid cap
                       (`max_increase`, in percent as asked), the range's
                       percentiles, the account's sales (`account_sales`) and
@@ -5657,9 +5702,12 @@ paths:
                       aside as early: their count and sales), and
                       `move_to_scale` (null with no scale location): the pull
                       and exclude `spend`, the `sales` and `income` it bought,
-                      and `likely_sales` and `likely_income` (each with `_low`
-                      and `_high`; income only under roas) at the scale
-                      locations' pace
+                      `sales_to_come` and `income_to_come` (what that spend's
+                      recent part will still bring where it is; income only
+                      under roas), and `likely_sales` and `likely_income`
+                      (each with `_low` and `_high`; income only under roas)
+                      at the scale locations' pace. `model.arrived` is the
+                      account's share of cost whose sales have had time
                   unplaced:
                     type: object
                     description: Traffic GeoIP could not place, summed apart and judged nowhere
@@ -5673,8 +5721,123 @@ paths:
                         type: number
                       total_leads:
                         type: integer
+                      refunded_sales:
+                        type: integer
+                      kept_sales:
+                        type: integer
                       total_income:
                         type: number
+                  cost_basis:
+                    type: object
+                    description: >-
+                      How the window's cost was known, each a share of the
+                      cost (0 to 1): `ledger_share` from the spend ledger,
+                      `flat_cpc_share` from traffic source accounts whose
+                      clicks all carry one CPC (at least 10 priced clicks),
+                      which is a set price rather than what was paid, and
+                      `on_sales_share` from accounts whose cost is recorded
+                      only on clicks with a sale. The accounts behind the last
+                      two are listed with their cost (and the one CPC)
+                    properties:
+                      ledger_share:
+                        type: number
+                      flat_cpc_share:
+                        type: number
+                      on_sales_share:
+                        type: number
+                      flat_cpc_accounts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                              nullable: true
+                            cpc:
+                              type: number
+                            cost:
+                              type: number
+                      on_sales_accounts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                              nullable: true
+                            cost:
+                              type: number
+                  late_sales:
+                    type: object
+                    description: >-
+                      The delay curve recent cost is read with: when it was
+                      read (`as_of`), the days counted as recent
+                      (`horizon_days`, 30), the days before them it was
+                      measured over (`history_days`, 90), whether it is
+                      measured, blended with the preset or only the preset
+                      (`curve_basis`), the sales it was measured on, and the
+                      account's share of sales in by day 1, 3, 7, 14 and 30
+                    properties:
+                      as_of:
+                        type: integer
+                      horizon_days:
+                        type: integer
+                      history_days:
+                        type: integer
+                      curve_basis:
+                        type: string
+                        enum: [measured, blended, preset]
+                      sales_measured:
+                        type: integer
+                      arrived_by:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            days:
+                              type: integer
+                            share:
+                              type: number
+                  placement:
+                    type: object
+                    description: What decides where a visitor is placed
+                    properties:
+                      geoip:
+                        type: object
+                        description: >-
+                          The GeoIP database clicks are placed with now, as
+                          GET /system/health says it, with the warning to show
+                          when it is stale, missing or unreadable
+                        properties:
+                          state:
+                            type: string
+                            enum: [current, stale, missing, unreadable]
+                          built_at:
+                            type: integer
+                            nullable: true
+                          built_on:
+                            type: string
+                            nullable: true
+                          age_days:
+                            type: integer
+                            nullable: true
+                          stale_after_days:
+                            type: integer
+                          warning:
+                            type: string
+                            nullable: true
+                      proxy_warning:
+                        type: string
+                        nullable: true
+                        description: >-
+                          Set when visits arrive through a proxy
+                          P202_TRUSTED_PROXIES does not list, which places
+                          those visitors where the proxy is; the proxy's
+                          address is in Account › Settings
                   exports:
                     type: object
                     description: Tab-separated text to paste; each null when it would be empty

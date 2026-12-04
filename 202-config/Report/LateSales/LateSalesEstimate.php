@@ -62,16 +62,8 @@ final class LateSalesEstimate
      */
     public static function build(array $dates, array $sources, int $now, int $horizonDays, string $fallback): array
     {
-        $prior = LagCurve::preset($fallback, $horizonDays);
-        $allLags = [];
-        $afterAll = 0;
-        foreach ($sources as $source) {
-            foreach ($source['lags'] as $bucket => $sales) {
-                $allLags[$bucket] = ($allLags[$bucket] ?? 0) + $sales;
-            }
-            $afterAll += $source['after_horizon'];
-        }
-        $accountMeasured = array_sum($allLags);
+        $curves = self::curves($sources, $horizonDays, $fallback);
+        [$account, $accountBasis, $accountWeight, $accountMeasured, $afterAll] = $curves['account'];
         $accountClicks = array_sum(array_column($sources, 'history_clicks'));
         $accountRunClicks = 0;
         foreach ($sources as $source) {
@@ -82,12 +74,6 @@ final class LateSalesEstimate
         $accountRate = self::isARate($accountMeasured, $accountClicks, $accountRunClicks)
             ? $accountMeasured / $accountClicks
             : null;
-        [$account, $accountBasis, $accountWeight] = self::shrunk(
-            LagCurve::measured($allLags, $horizonDays),
-            $accountMeasured,
-            $prior,
-            'preset'
-        );
 
         $dayTotals = array_fill_keys($dates, null);
         foreach ($dates as $date) {
@@ -95,14 +81,8 @@ final class LateSalesEstimate
         }
         $total = self::emptyFigures();
         $sourceRows = [];
-        foreach ($sources as $source) {
-            $measured = array_sum($source['lags']);
-            [$curve, $basis, $weight] = self::shrunk(
-                LagCurve::measured($source['lags'], $horizonDays),
-                $measured,
-                $account,
-                $accountMeasured > 0 ? 'account' : 'preset'
-            );
+        foreach ($sources as $key => $source) {
+            [$curve, $basis, $weight, $measured] = $curves['sources'][$key];
 
             $days = [];
             foreach ($dates as $date) {
@@ -170,6 +150,49 @@ final class LateSalesEstimate
             'curve' => self::describe($account, $accountBasis, $accountWeight, $accountMeasured, $afterAll)
                 + ['history_clicks' => $accountClicks, 'history_sales_per_click' => $accountRate === null ? null : round($accountRate, 6)],
         ];
+    }
+
+    /**
+     * The delay curves build() projects with, for any report that needs to
+     * know how much of a click's sales are in: the account's (measured on
+     * every source's sales, leaning on the fallback preset by SHRINK sales'
+     * worth) and each source's (leaning on the account's the same way).
+     * Each is [curve, basis, weight, sales measured]; the account's also
+     * carries the sales measured after the horizon.
+     *
+     * @param array<string, array{lags: array<int, int>, after_horizon: int}> $sources
+     * @return array{account: array{0: LagCurve, 1: string, 2: float, 3: int, 4: int},
+     *   sources: array<string, array{0: LagCurve, 1: string, 2: float, 3: int}>}
+     */
+    public static function curves(array $sources, int $horizonDays, string $fallback): array
+    {
+        $allLags = [];
+        $afterAll = 0;
+        foreach ($sources as $source) {
+            foreach ($source['lags'] as $bucket => $sales) {
+                $allLags[$bucket] = ($allLags[$bucket] ?? 0) + $sales;
+            }
+            $afterAll += $source['after_horizon'];
+        }
+        $accountMeasured = array_sum($allLags);
+        [$account, $basis, $weight] = self::shrunk(
+            LagCurve::measured($allLags, $horizonDays),
+            $accountMeasured,
+            LagCurve::preset($fallback, $horizonDays),
+            'preset'
+        );
+        $bySource = [];
+        foreach ($sources as $key => $source) {
+            $measured = array_sum($source['lags']);
+            $bySource[(string) $key] = [...self::shrunk(
+                LagCurve::measured($source['lags'], $horizonDays),
+                $measured,
+                $account,
+                $accountMeasured > 0 ? 'account' : 'preset'
+            ), $measured];
+        }
+
+        return ['account' => [$account, $basis, $weight, $accountMeasured, $afterAll], 'sources' => $bySource];
     }
 
     /**

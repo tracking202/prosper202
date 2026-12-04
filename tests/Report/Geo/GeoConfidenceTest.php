@@ -267,6 +267,44 @@ final class GeoConfidenceTest extends TestCase
     }
 
     /**
+     * An account that spends more than it earns has no average worth
+     * matching: with no target set, the bar is break-even, so a location
+     * beating the account but still losing money is not scaled.
+     */
+    public function testALosingAccountIsJudgedAgainstBreakEven(): void
+    {
+        $losing = self::locations([['A', 20000, 2000, 30000], ['B', 20000, 2000, 10000], ['C', 20000, 2000, 6000]]);
+        $roas = GeoConfidence::judge($losing, 'roas', null, 0.5);
+        self::assertSame('break_even', $roas['model']['target_basis']);
+        self::assertSame(1.0, $roas['model']['target']);
+        self::assertSame('scale', $roas['rows']['A']['class'], 'A returns 1.5');
+        self::assertContains($roas['rows']['B']['class'], ['pull', 'exclude'], 'B beats the account at 0.5 but loses half its spend');
+
+        // Sales worth 8 each: A pays 5 a sale, B pays 10, the account 12.
+        $cpa = GeoConfidence::judge(
+            self::locations([['A', 20000, 4000, 32000], ['B', 20000, 2000, 16000], ['C', 40000, 1000, 8000]]),
+            'cpa',
+            null,
+            0.5
+        );
+        self::assertSame('break_even', $cpa['model']['target_basis']);
+        self::assertEqualsWithDelta(8.0, $cpa['model']['target'], 1e-9, 'a sale is worth what sales bring in');
+        self::assertSame('scale', $cpa['rows']['A']['class']);
+        self::assertContains($cpa['rows']['B']['class'], ['pull', 'exclude'], 'B beats the account but pays more than a sale brings');
+
+        $set = GeoConfidence::judge($losing, 'roas', 0.4, 0.5);
+        self::assertSame('set', $set['model']['target_basis']);
+        self::assertSame(0.4, $set['model']['target']);
+
+        $earning = self::locations([['A', 20000, 2000, 60000], ['B', 20000, 2000, 30000]]);
+        foreach (['roas', 'cpa'] as $metric) {
+            self::assertSame('account', GeoConfidence::judge($earning, $metric, null, 0.5)['model']['target_basis'], $metric);
+        }
+        $noIncome = self::locations([['A', 20000, 2000, 0], ['B', 20000, 1000, 0]]);
+        self::assertSame('account', GeoConfidence::judge($noIncome, 'cpa', null, 0.5)['model']['target_basis'], 'no income, no break-even');
+    }
+
+    /**
      * A winner held back on a sale value too few sales show gives no odds,
      * estimate or range, which would rest on that value.
      *
@@ -371,23 +409,7 @@ final class GeoConfidenceTest extends TestCase
      */
     private static function calls(float $spread, int $count, int $seeds): array
     {
-        $poisson = static function (float $mean): float {
-            if ($mean > 500.0) {
-                $u = max(1e-300, mt_rand() / mt_getrandmax());
-                $v = mt_rand() / mt_getrandmax();
-
-                return max(0.0, round($mean + sqrt($mean) * sqrt(-2.0 * log($u)) * cos(2.0 * M_PI * $v)));
-            }
-            $floor = exp(-$mean);
-            $k = 0;
-            $p = 1.0;
-            do {
-                $k++;
-                $p *= mt_rand() / mt_getrandmax();
-            } while ($p > $floor);
-
-            return (float) ($k - 1);
-        };
+        $poisson = self::poisson(...);
         $out = ['locations' => 0, 'calls' => 0, 'wrong' => 0];
         for ($seed = 0; $seed < $seeds; $seed++) {
             mt_srand(1000 + $seed);
@@ -412,6 +434,104 @@ final class GeoConfidenceTest extends TestCase
         }
 
         return $out;
+    }
+
+    /** A Poisson draw from mt_rand, normal above a mean of 500. */
+    private static function poisson(float $mean): float
+    {
+        if ($mean > 500.0) {
+            $u = max(1e-300, mt_rand() / mt_getrandmax());
+            $v = mt_rand() / mt_getrandmax();
+
+            return max(0.0, round($mean + sqrt($mean) * sqrt(-2.0 * log($u)) * cos(2.0 * M_PI * $v)));
+        }
+        $floor = exp(-$mean);
+        $k = 0;
+        $p = 1.0;
+        do {
+            $k++;
+            $p *= mt_rand() / mt_getrandmax();
+        } while ($p > $floor);
+
+        return (float) ($k - 1);
+    }
+
+    /**
+     * judge() sizes every bid change at breakEvenChange(), rounded to 5%
+     * and held to its limits: a location 50% ahead gets a third more, one
+     * at two thirds of the target is cut by half.
+     */
+    public function testABidChangeStopsWhereTheNextUnitOfSpendBreaksEven(): void
+    {
+        self::assertEqualsWithDelta(1.0 / 3.0, GeoConfidence::breakEvenChange(1.5), 1e-12);
+        self::assertEqualsWithDelta(-0.5, GeoConfidence::breakEvenChange(2.0 / 3.0), 1e-12);
+        self::assertSame(0.0, GeoConfidence::breakEvenChange(1.0));
+        $seen = ['scale' => 0, 'pull' => 0];
+        foreach (self::accounts() as $name => [$locations, $metric]) {
+            try {
+                $judged = GeoConfidence::judge($locations, $metric, null, 0.5);
+            } catch (GeoConfidenceException) {
+                continue;
+            }
+            foreach ($judged['rows'] as $key => $row) {
+                if (!isset($seen[$row['class']])) {
+                    continue;
+                }
+                $seen[$row['class']]++;
+                $change = round(GeoConfidence::breakEvenChange($row['performance']) * 20.0) / 20.0;
+                $want = $row['class'] === 'scale'
+                    ? max(GeoConfidence::MIN_CHANGE, min(0.5, $change))
+                    : min(-GeoConfidence::MIN_CHANGE, max(-GeoConfidence::MAX_CUT, $change));
+                self::assertEqualsWithDelta($want, $row['bid_adjustment'], 1e-9, "$name $key");
+            }
+        }
+        self::assertGreaterThan(50, $seen['scale']);
+        self::assertGreaterThan(50, $seen['pull']);
+    }
+
+    /**
+     * Under roas a location's chance carries the doubt in its sale value:
+     * with each sale worth an exponential draw around its location's
+     * value (as often half or double as order values are), locations read
+     * as 60% to 90% sure to beat the target do so about as often as they
+     * read. Holding the value to a point, they read surer than they were.
+     */
+    public function testAReturnsChanceCarriesTheDoubtInItsSaleValue(): void
+    {
+        $read = $beat = 0.0;
+        $n = 0;
+        for ($seed = 0; $seed < 30; $seed++) {
+            mt_srand(7000 + $seed);
+            $locations = $roas = [];
+            for ($i = 0; $i < 40; $i++) {
+                $cost = 10.0 * exp(mt_rand() / mt_getrandmax() * 7.0);
+                $cpa = 20.0 * exp(0.3 * (mt_rand() / mt_getrandmax() * 2.0 - 1.0));
+                $value = 40.0 * exp(0.3 * (mt_rand() / mt_getrandmax() * 2.0 - 1.0));
+                $sales = self::poisson($cost / $cpa);
+                $income = 0.0;
+                for ($k = 0; $k < $sales; $k++) {
+                    $income -= $value * log(max(1e-12, mt_rand() / mt_getrandmax()));
+                }
+                $roas["L$i"] = $value / $cpa;
+                $locations[] = ['key' => "L$i", 'cost' => $cost, 'sales' => $sales, 'income' => $income];
+            }
+            try {
+                $judged = GeoConfidence::judge($locations, 'roas', null, 0.5);
+            } catch (GeoConfidenceException) {
+                continue;
+            }
+            foreach ($judged['rows'] as $key => $row) {
+                $chance = $row['chance_beats_target'];
+                if ($row['class'] === 'early' || $chance < 0.6 || $chance > 0.9) {
+                    continue;
+                }
+                $n++;
+                $read += $chance;
+                $beat += $roas[$key] > $judged['model']['target'] ? 1.0 : 0.0;
+            }
+        }
+        self::assertGreaterThan(100, $n);
+        self::assertLessThan(0.08, abs($read - $beat) / $n, "read as {$read} sure, beat {$beat} times, of $n");
     }
 
     /**
@@ -490,7 +610,9 @@ final class GeoConfidenceTest extends TestCase
             for ($j = 0, $n = mt_rand(3, 9); $j < $n; $j++) {
                 $cost = (float) mt_rand(50, 20000);
                 $sales = (float) max(0, round($cost / mt_rand(10, 200) * mt_rand(50, 150) / 100));
-                $locations[] = ['key' => "L$j", 'cost' => $cost, 'sales' => $sales, 'income' => $sales * mt_rand(30, 90)];
+                // Every other account earns more than it spends, so both
+                // targets are met: the account's own and break-even.
+                $locations[] = ['key' => "L$j", 'cost' => $cost, 'sales' => $sales, 'income' => $sales * mt_rand(30, 90) * ($i % 2 === 0 ? 1 : 4)];
             }
             yield "account $i" => [$locations, $i % 3 === 0 ? 'roas' : 'cpa'];
         }
@@ -591,6 +713,39 @@ final class GeoConfidenceTest extends TestCase
 
         $none = GeoConfidence::judge(self::locations([['US', 1000, 40, 0], ['UK', 1000, 40, 0]]), 'cpa', null, 0.5);
         self::assertNull($none['totals']['move_to_scale'], 'nothing to move');
+    }
+
+    /**
+     * Sales still to come: a location whose cost is half its sales' age is
+     * judged on half its cost, so a slow location is not pulled back for
+     * sales that have not had time; arrived 1 everywhere is no change at all.
+     */
+    public function testSalesStillToComeAreNotReadAsMisses(): void
+    {
+        $rows = [['US', 4000, 200, 0], ['CA', 2000, 100, 0], ['UK', 2000, 60, 0], ['DE', 2000, 100, 0], ['FR', 2000, 100, 0]];
+        $plain = GeoConfidence::judge(self::locations($rows), 'cpa', null, 0.5);
+        $whole = array_map(static fn (array $l): array => $l + ['arrived' => 1.0], self::locations($rows));
+        self::assertEquals($plain, GeoConfidence::judge($whole, 'cpa', null, 0.5), 'arrived 1 changes nothing');
+        self::assertSame('pull', $plain['rows']['UK']['class'], 'the case: UK seen at 60 sales on 2000 reads as a miss');
+
+        $late = self::locations($rows);
+        $late[2]['arrived'] = 0.6; // UK's clicks are recent: 60% of their sales are in
+        $got = GeoConfidence::judge($late, 'cpa', null, 0.5);
+        $uk = $got['rows']['UK'];
+        self::assertNotSame('pull', $uk['class'], 'UK at its pace so far is on target once its sales to come count');
+        self::assertGreaterThan($plain['rows']['UK']['chance_beats_target'], $uk['chance_beats_target']);
+        self::assertEqualsWithDelta(0.6, $uk['arrived'], 1e-12);
+        $a0 = $got['model']['prior_sales'];
+        $rate = 560.0 / (12000.0 - 800.0);
+        $locRate = (60.0 + $a0) / (1200.0 + $a0 / $rate);
+        self::close($locRate * 800.0, $uk['sales_to_come'], 'sales to come: its rate on the cost whose sales are not in');
+        self::close(11200.0 / 560.0, $got['model']['account_cpa'], 'the account\'s own cost per sale counts what is in');
+        self::close(11200.0 / 12000.0, $got['model']['arrived'], 'the account\'s share in, by cost');
+        self::assertSame(1.0, $got['rows']['US']['arrived']);
+        self::assertSame(0.0, $got['rows']['US']['sales_to_come']);
+
+        $this->expectException(\InvalidArgumentException::class);
+        GeoConfidence::judge([['key' => 'US', 'cost' => 10.0, 'sales' => 1.0, 'income' => 0.0, 'arrived' => 1.5]], 'cpa', null, 0.5);
     }
 
     /** The quantile inverts the gamma CDF the chances come from. */
