@@ -5914,6 +5914,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\BenchmarkTables::benchmarkSends(),
                 \Prosper202\Database\Tables\BenchmarkTables::benchmarkReads(),
                 \Prosper202\Database\Tables\BenchmarkTables::benchmarkSourceKinds(),
+                // What each account's own history taught its fatigue report.
+                \Prosper202\Database\Tables\MiscTables::fatigueLearning(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

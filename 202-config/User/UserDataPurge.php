@@ -214,6 +214,8 @@ final class UserDataPurge
         'DELETE FROM 202_benchmark_tools WHERE user_id = ?',
         'DELETE FROM 202_benchmark_settings WHERE user_id = ?',
         'DELETE FROM 202_benchmark_source_kinds WHERE user_id = ?',
+        // What the account's fatigue history taught its fatigue report.
+        'DELETE FROM 202_fatigue_learning WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose
