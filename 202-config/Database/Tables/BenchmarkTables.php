@@ -23,6 +23,7 @@ final class BenchmarkTables
             self::benchmarkTools(),
             self::benchmarkSends(),
             self::benchmarkReads(),
+            self::benchmarkSourceKinds(),
         ];
     }
 
@@ -136,6 +137,28 @@ final class BenchmarkTables
                 KEY `tool` (`user_id`, `tool`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='Shared benchmarks: the service''s answers to reads, kept a day'"
+        );
+    }
+
+    /**
+     * The kind of traffic (Definitions\SourceType) the account says each of
+     * its traffic sources is, which the tools' sources read to name the
+     * kind of the account's largest share (the source_type group field). It
+     * is picked on the sharing page, never worked out from a source's name;
+     * a source with no row has no kind.
+     */
+    public static function benchmarkSourceKinds(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::BENCHMARK_SOURCE_KINDS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::BENCHMARK_SOURCE_KINDS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `ppc_network_id` mediumint(8) unsigned NOT NULL,
+                `kind` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`, `ppc_network_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='Shared benchmarks: the kind of traffic of each traffic source, as the account picked it'"
         );
     }
 }

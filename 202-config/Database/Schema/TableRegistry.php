@@ -282,6 +282,7 @@ final class TableRegistry
     public const string BENCHMARK_TOOLS = '202_benchmark_tools';
     public const string BENCHMARK_SENDS = '202_benchmark_sends';
     public const string BENCHMARK_READS = '202_benchmark_reads';
+    public const string BENCHMARK_SOURCE_KINDS = '202_benchmark_source_kinds';
 
     // ChatGPT Ads pixel on a landing page
     public const string LANDING_PAGE_OPENAI_PIXEL = '202_landing_page_openai_pixel';

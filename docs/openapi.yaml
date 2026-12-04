@@ -22402,6 +22402,19 @@ components:
               at: {type: integer}
               failures: {type: integer}
               next_attempt_at: {type: integer}
+          shared_benchmark:
+            type: object
+            nullable: true
+            description: >-
+              What the fit did with the shared payback.lifetime benchmark;
+              null when the account's payback sharing is off or the model
+              predates it. shown: read and shown, not blended (the default);
+              used or not_chosen: blended into the churn curve, and whether
+              the backtest chose that curve; not_used: read and not needed;
+              none: not read, the sentence says why.
+            properties:
+              state: {type: string, enum: [shown, used, not_chosen, not_used, none]}
+              sentence: {type: string}
       - $ref: '#/components/schemas/LtvPaybackLearningModel'
 
     LtvPaybackLearningModel:

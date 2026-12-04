@@ -26,6 +26,18 @@ use Prosper202\Database\SchemaInstaller;
 use Prosper202\Database\SchemaReconciler;
 use Prosper202\Database\Tables\BenchmarkTables;
 use Prosper202\User\UserDataPurge;
+use Prosper202\Benchmarks\SourceKinds;
+use Prosper202\Benchmarks\Sources\PaybackLifetimeSource;
+use Prosper202\Ltv\Payback\Learning\PaybackBenchmarkRead;
+use Prosper202\Ltv\Payback\Learning\PaybackHistory;
+use Prosper202\Ltv\Payback\Learning\PaybackLearning;
+use Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh;
+use Prosper202\Ltv\Payback\Learning\PaybackLifetimeFigures;
+use Prosper202\Ltv\Payback\Learning\PaybackLearner;
+use Prosper202\Ltv\Payback\Learning\Prior\PriorChain;
+use Tests\Ltv\Payback\Simulation\BookSimulator;
+use Tests\Ltv\Payback\Simulation\Scenarios;
+use Tests\Ltv\Payback\Simulation\SimulationHarness;
 
 /**
  * Shared benchmarks on a real server against the local stand-in service
@@ -40,7 +52,9 @@ use Prosper202\User\UserDataPurge;
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
- * it installs the schema there and writes users 9801-9802's rows.
+ * it installs the schema there and writes users 9801-9803's rows, and
+ * SimulationHarness::USER's for the real payback source (that user's
+ * book and benchmark rows are replaced).
  *
  * @group integration
  */
@@ -852,5 +866,165 @@ final class SharingIntegrationTest extends TestCase
         $this->assertNull($reader->privacy(self::OWNER, time())['privacy']);
         $kept = self::$db->query('SELECT COUNT(*) AS n FROM 202_benchmark_reads WHERE user_id = ' . self::OWNER)->fetch_assoc();
         $this->assertSame(0, (int) $kept['n']);
+    }
+
+    /**
+     * A real Customer LTV book (a simulated one, loaded as the payback
+     * simulation loads it) for SimulationHarness::USER, with its traffic
+     * sources' kinds picked and payback sharing on, read only through the
+     * real sources (Registry::forDatabase(), as the cron and the page build
+     * it).
+     */
+    private function realPaybackAccount(int $days = 150): Registry
+    {
+        $u = SimulationHarness::USER;
+        foreach (['202_benchmark_reads', '202_benchmark_sends', '202_benchmark_tools', '202_benchmark_settings', '202_benchmark_source_kinds',
+            '202_payback_learning', '202_users_pref'] as $table) {
+            self::$db->query('DELETE FROM ' . $table . ' WHERE user_id = ' . $u);
+        }
+        self::$db->query('DELETE FROM 202_users WHERE user_id = ' . $u);
+        self::$db->query("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
+            install_hash, user_hash, user_active, user_deleted, p202_customer_api_key, user_timezone)
+            VALUES ($u, 'bmreal', 'x', 'bmreal@example.com', '', 1700000000, 'install-real', 'uh', 1, 0, 'key-real', 'UTC')");
+        self::$db->query("INSERT INTO 202_users_pref (user_id, user_account_currency) VALUES ($u, 'USD')");
+        $config = Scenarios::make('falling', 424242, ['months' => $days / (365.25 / 12), 'now' => time() - 3600]);
+        SimulationHarness::load(self::$db, BookSimulator::simulate($config));
+        (new SourceKinds($this->conn()))->save($u, [1 => 'search', 2 => 'social'], time());
+        $registry = Registry::forDatabase(self::$db);
+        $this->assertInstanceOf(PaybackLifetimeSource::class, $registry->source(PaybackLifetime::TOOL), 'The cron and the page read the real source.');
+        (new BenchmarkStore($this->conn(), $registry))->save($u, 'subscription_software', 'north_america', [PaybackLifetime::TOOL => true], time());
+
+        return $registry;
+    }
+
+    public function testTheRealPaybackSourceIsWhatThePreviewShowsAndTheCronSends(): void
+    {
+        $u = SimulationHarness::USER;
+        $registry = $this->realPaybackAccount();
+        $now = time();
+        $next = NextContribution::of(new BenchmarkStore($this->conn(), $registry), $registry, $u, PaybackLifetime::TOOL, $now);
+        $this->assertSame(NextContribution::READY, $next->state, $next->reason);
+
+        $history = (new PaybackHistory($this->conn()))->read($u, 'USD', 'UTC', $now);
+        $figures = PaybackLifetimeFigures::of($history, (new SourceKinds($this->conn()))->of($u))['figures'];
+        $expected = PayloadBuilder::bucket(new PaybackLifetime(), $figures);
+        $sent = self::contribution((string) $next->json);
+        $this->assertSame(['business_type' => 'subscription_software', 'region' => 'north_america'] + $expected['group'], $sent['group']);
+        $this->assertEquals($expected['values'], $sent['values'], 'The preview carries the tool\'s own figures, bucketed.');
+        $this->assertNotNull($sent['values']['churn']['1']);
+
+        $tally = (new ContributionSender($this->conn(), self::$db, $registry, $this->client()))->run($now, $now + 60);
+        $this->assertSame(1, $tally['sent'], json_encode($tally));
+        $posted = $this->posted('contribute');
+        $this->assertCount(1, $posted);
+        $this->assertStringContainsString(substr((string) $next->json, 1, -1), $posted[0]['body']);
+        $this->assertSame('stored', (new BenchmarkStore($this->conn(), $registry))->latestInPeriod($u, PaybackLifetime::TOOL, 1, $this->period)['status']);
+    }
+
+    public function testADeleteClearsTheRealPaybackContribution(): void
+    {
+        $u = SimulationHarness::USER;
+        $registry = $this->realPaybackAccount();
+        $client = $this->client();
+        $this->assertSame(1, (new ContributionSender($this->conn(), self::$db, $registry, $client))->run(time(), time() + 60)['sent']);
+        $result = (new BenchmarkDeletes($this->conn(), self::$db, $registry, $client))->request($u, PaybackLifetime::TOOL, time());
+        $this->assertSame('deleted', $result['state'], $result['error']);
+        $this->assertSame(1, $result['deleted'][PaybackLifetime::TOOL]);
+        $left = self::$db->query('SELECT COUNT(*) AS n FROM 202_benchmark_sends WHERE user_id = ' . $u . " AND tool = 'payback.lifetime' AND status = 'stored'");
+        $this->assertNotFalse($left);
+        $this->assertSame(0, (int) $left->fetch_assoc()['n']);
+        $this->assertFalse((new BenchmarkStore($this->conn(), $registry))->switches($u)[PaybackLifetime::TOOL]);
+    }
+
+    public function testAServedBenchmarkReachesThePaybackFitShownByDefaultAndAsItsPriorWhenBlended(): void
+    {
+        $u = SimulationHarness::USER;
+        $registry = $this->realPaybackAccount();
+        $client = $this->client();
+        $read = new PaybackBenchmarkRead($this->conn(), $client);
+        $refresh = new PaybackLearningRefresh($this->conn(), null, $read);
+
+        // Before it contributes, the service refuses the read (no grace here): the fit says so and blends nothing.
+        $model = $refresh->refresh($u, time())['model'];
+        $this->assertNull($model['prior']['benchmark']);
+        $this->assertSame(ReadResult::CONTRIBUTE_TO_READ, $model['prior']['benchmark_read']['reason']);
+        $this->assertSame('none', PaybackLearning::described($model)['shared_benchmark']['state']);
+
+        $this->assertSame(1, (new ContributionSender($this->conn(), self::$db, $registry, $client))->run(time(), time() + 60)['sent']);
+        $sent = self::contribution($this->posted('contribute')[0]['body']);
+
+        // By default (BLEND_BY_DEFAULT off) the served benchmark is shown beside the fit and not blended.
+        $plain = PaybackLearner::fit((new PaybackHistory($this->conn()))->read($u, 'USD', 'UTC', time() + 1), PriorChain::standard(), time() + 1);
+        $model = $refresh->refresh($u, time() + 1)['model'];
+        $this->assertNull($model['prior']['benchmark']);
+        $shown = $model['prior']['benchmark_read']['shown'];
+        $this->assertSame($this->period, $shown['period']);
+        $this->assertSame('cell', $shown['group_level']);
+        $this->assertArrayHasKey('1', $shown['churn']);
+        $this->assertSame($plain['subscriptions']['curve'], $model['subscriptions']['curve'], 'Not blended: the curve is the account\'s own.');
+        $said = PaybackLearning::described($model)['shared_benchmark'];
+        $this->assertSame('shown', $said['state']);
+        $this->assertStringContainsString($this->period, $said['sentence']);
+        $reads = $this->posted('read');
+        $this->assertSame($sent['group'], json_decode(end($reads)['body'], true)['group'], 'The fit reads the cell it contributed to.');
+
+        // Blended, the same benchmark is the young account's prior.
+        $model = (new PaybackLearningRefresh($this->conn(), null, $read, true))->refresh($u, time() + 2)['model'];
+        $use = $model['prior']['benchmark'];
+        $this->assertNotNull($use, json_encode($model['prior']));
+        $this->assertSame($this->period, $use['period']);
+        $this->assertTrue($use['in_chosen_curve']);
+        $this->assertSame('sbg', $model['subscriptions']['curve']['chosen']);
+        $this->assertStringContainsString('shared benchmark', (string) $model['subscriptions']['curve']['reason']);
+        $this->assertSame('used', PaybackLearning::described($model)['shared_benchmark']['state']);
+        $stored = self::$db->query('SELECT COUNT(*) AS n FROM 202_payback_learning WHERE user_id = ' . $u . " AND status = 'fitted'");
+        $this->assertNotFalse($stored);
+        $this->assertSame(1, (int) $stored->fetch_assoc()['n']);
+    }
+
+    public function testWithPaybackSharingOffTheFitAsksTheServiceNothing(): void
+    {
+        $u = SimulationHarness::USER;
+        $registry = $this->realPaybackAccount();
+        (new BenchmarkStore($this->conn(), $registry))->save($u, 'subscription_software', 'north_america', [PaybackLifetime::TOOL => false], time());
+        $model = (new PaybackLearningRefresh($this->conn(), null, new PaybackBenchmarkRead($this->conn(), $this->client())))->refresh($u, time())['model'];
+        $this->assertNull($model['prior']['benchmark']);
+        $this->assertNull($model['prior']['benchmark_read']);
+        $this->assertNull(PaybackLearning::described($model)['shared_benchmark']);
+        $this->assertSame([], $this->posted('read'));
+    }
+
+    public function testKindsAreSavedOnlyForTheAccountsOwnSourcesAndReadOnlyFromItsOwnRows(): void
+    {
+        $u = SimulationHarness::USER;
+        $this->realPaybackAccount(60);
+        $kinds = new SourceKinds($this->conn());
+        self::$db->query('DELETE FROM 202_ppc_networks WHERE ppc_network_id = 3');
+        self::$db->query('INSERT INTO 202_ppc_networks (ppc_network_id, user_id, ppc_network_name, ppc_network_time) VALUES (3, ' . self::OTHER . ", 'Elsewhere', 1700000000)");
+        try {
+            $this->kindsOfOwnSources($u, $kinds);
+        } finally {
+            self::$db->query('DELETE FROM 202_benchmark_source_kinds WHERE user_id IN (' . $u . ', ' . self::OTHER . ')');
+            self::$db->query('DELETE FROM 202_ppc_networks WHERE ppc_network_id = 3');
+        }
+    }
+
+    private function kindsOfOwnSources(int $u, SourceKinds $kinds): void
+    {
+        try {
+            $kinds->save($u, [1 => 'video', 3 => 'search'], time());
+            $this->fail('Saved a kind for another account\'s source.');
+        } catch (ValueRefused $e) {
+            $this->assertSame('kinds.3', $e->field);
+        }
+        $this->assertSame('search', $kinds->of($u)[1]['kind'], 'A refused save changes nothing.');
+        // Another account's row for this account's source id is not read as this account's kind.
+        self::$db->query('INSERT INTO 202_benchmark_source_kinds (user_id, ppc_network_id, kind, updated_at) VALUES (' . self::OTHER . ", 2, 'native', 1)");
+        $mine = $kinds->of($u);
+        $this->assertSame([1, 2], array_keys($mine));
+        $this->assertSame('social', $mine[2]['kind']);
+        $kinds->save($u, [2 => ''], time());
+        $this->assertNull($kinds->of($u)[2]['kind']);
+        $this->assertSame(['other' => 'native'], ['other' => self::$db->query('SELECT kind FROM 202_benchmark_source_kinds WHERE user_id = ' . self::OTHER . ' AND ppc_network_id = 2')->fetch_assoc()['kind']]);
     }
 }

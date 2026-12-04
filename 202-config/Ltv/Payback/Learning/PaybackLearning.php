@@ -746,6 +746,7 @@ final class PaybackLearning
             ],
             'range_calibration' => $model['calibration'],
             'prior' => $model['prior'],
+            'shared_benchmark' => PaybackBenchmarkPrior::described($model['prior']),
             'input_checks' => $model['input_checks'],
             'caveats' => self::caveats(),
         ];

@@ -49,7 +49,7 @@ final class Backtest
     public const float Z80 = 1.2815515655446004;
 
     /**
-     * @param array{early?: bool, deadline?: FitDeadline} $options
+     * @param array{early?: bool, deadline?: FitDeadline, benchmark?: array<string, mixed>} $options
      * @return array{chosen: string, reason: string, scores: array<string, ?float>, bias: ?array<string, float>,
      *     calibration: array<string, mixed>, summary: array<string, mixed>, points: list<array<string, mixed>>}
      */
@@ -65,6 +65,9 @@ final class Backtest
             }
         }
         $candidates = $hasMonthly ? ['constant', 'sbg'] : ['constant'];
+        // The curves are scored on the account's own history alone: the shared benchmark is no evidence of its fit.
+        $ownOptions = $options;
+        unset($ownOptions['benchmark']);
         for ($b = $nowBlock - self::BACK_MONTHS; $b <= $nowBlock - 1; $b++) {
             $c = $b - 1;
             $horizons = array_values(array_filter(self::HORIZONS, static fn (int $hz): bool => $c + $hz + 1 <= $nowBlock));
@@ -81,7 +84,7 @@ final class Backtest
             $forecasts = [];
             foreach ($candidates as $curve) {
                 ($options['deadline'] ?? null)?->check();
-                $model = PaybackLearner::core($past, $priors, $curve, false, $options);
+                $model = PaybackLearner::core($past, $priors, $curve, false, $ownOptions);
                 $forecasts[$curve] = self::forecast($model, $past, $cohortPast, max($horizons), $c * 7919 + 17);
             }
             foreach ($horizons as $hz) {
@@ -102,7 +105,14 @@ final class Backtest
         }
         $chosen = 'constant';
         $n = count($points);
-        if ($n < self::MIN_POINTS) {
+        $benchmark = $hasMonthly ? PaybackBenchmarkPrior::of($h, $options) : null;
+        if ($n < self::MIN_POINTS && $benchmark !== null) {
+            // Too little of its own to choose on: the curve fitted with the shared benchmark as a prior.
+            $chosen = 'sbg';
+            $reason = ($n === 0 ? 'Not enough history to test a churn curve on' : "Only $n backtest forecasts could be scored, too few to choose a curve on")
+                . sprintf(', so churn is fitted with the shared benchmark as a prior, weighing as %s months of your new subscribers.',
+                    rtrim(rtrim(number_format($benchmark->months, 1, '.', ''), '0'), '.'));
+        } elseif ($n < self::MIN_POINTS) {
             $reason = $n === 0
                 ? 'Not enough history to test a churn curve on, so one constant rate, measured on the last six months of renewals, is used.'
                 : "Only $n backtest forecasts could be scored, too few to choose a curve on, so one constant rate,"

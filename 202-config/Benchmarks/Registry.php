@@ -6,13 +6,16 @@ namespace Prosper202\Benchmarks;
 
 use Prosper202\Benchmarks\Definitions\FatigueWear;
 use Prosper202\Benchmarks\Definitions\PaybackLifetime;
+use Prosper202\Benchmarks\Sources\PaybackLifetimeSource;
+use Prosper202\Database\Connection;
 
 /**
  * The tools that can contribute to the shared benchmarks, each a definition
  * with the source of its figures. A tool plugs in by adding its definition
- * to definitions() and wiring its source (wire(), from the tool's own
- * bootstrap); until it does, its source is NullContributionSource and there
- * is never anything to send for it.
+ * to definitions() and its source to forDatabase(), which every entry point
+ * that sends, previews, deletes or reads builds its registry with; until it
+ * does, its source is NullContributionSource and there is never anything to
+ * send for it. wire() puts a fixture's source in place of a tool's own.
  */
 final class Registry
 {
@@ -43,7 +46,28 @@ final class Registry
         return [new FatigueWear(), new PaybackLifetime()];
     }
 
-    /** The registered definitions with their wired sources. */
+    /**
+     * The registered definitions with the sources that read this install's
+     * database: what the daily send, the sharing page's preview, its deletes
+     * and the tools' benchmark reads use. A tool without a source of its own
+     * yet keeps NullContributionSource; one wired (wire()) is used instead.
+     */
+    public static function forDatabase(\mysqli $db): self
+    {
+        $conn = new Connection($db);
+        $sources = [
+            PaybackLifetime::TOOL => new PaybackLifetimeSource($conn),
+        ];
+        $entries = [];
+        foreach (self::definitions() as $definition) {
+            $tool = $definition->tool();
+            $entries[] = [$definition, self::$wired[$tool] ?? $sources[$tool] ?? new NullContributionSource()];
+        }
+
+        return new self($entries);
+    }
+
+    /** The registered definitions with their wired sources, NullContributionSource for the rest (no database). */
     public static function default(): self
     {
         $entries = [];

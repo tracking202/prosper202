@@ -543,6 +543,9 @@ template_top('Payback');
             if ($learning['churn_model'] !== null) {
                 $sentences[] = ['How long subscribers stay', $learning['churn_model']['reason']];
             }
+            if (($learning['shared_benchmark'] ?? null) !== null) {
+                $sentences[] = ['Shared benchmark', $learning['shared_benchmark']['sentence']];
+            }
             if ($learning['repeat_model'] !== null && $learning['repeat_model']['reason'] !== null) {
                 $sentences[] = ['How often buyers come back', $learning['repeat_model']['reason']];
             }

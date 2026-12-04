@@ -188,6 +188,10 @@ func ltvPaybackNote(data []byte) string {
 				Message       string `json:"message"`
 				NextAttemptAt int64  `json:"next_attempt_at"`
 			} `json:"last_failure"`
+			SharedBenchmark *struct {
+				State    string `json:"state"`
+				Sentence string `json:"sentence"`
+			} `json:"shared_benchmark"`
 		} `json:"learning"`
 	}
 	if json.Unmarshal(data, &resp) != nil {
@@ -254,6 +258,9 @@ func ltvPaybackNote(data []byte) string {
 			if l.Backtest != nil && l.Backtest.TrackRecord != "" {
 				line += " Track record: " + l.Backtest.TrackRecord
 			}
+			if l.SharedBenchmark != nil && l.SharedBenchmark.Sentence != "" {
+				line += " " + l.SharedBenchmark.Sentence
+			}
 			parts = append(parts, line)
 		case "none":
 			parts = append(parts, "Figures are the measured ones: no model is fitted yet (`p202 ltv payback refit` fits one).")
@@ -294,7 +301,9 @@ var ltvPaybackRefitCmd = &cobra.Command{
 	Short: "Refit the payback model now",
 	Long: "Fits the account's payback model now, as the daily maintenance does: the churn curve chosen by\n" +
 		"backtest, the repeat-purchase model, each source's credibility weights, the first-week signals and the\n" +
-		"corrections from past forecasts. It reads and stores on the server only; nothing leaves the install.\n" +
+		"corrections from past forecasts. It reads and stores on the server; the account's history never leaves the\n" +
+		"install. With payback sharing switched on (the web UI's Shared Benchmarks page), the shared benchmark is read\n" +
+		"and its median churn shown beside the fit; it is not blended into the churn curve (learning.shared_benchmark).\n" +
 		"It has the maintenance's 45-second budget, and one fit of an account runs at a time (a second is refused).\n" +
 		"`p202 ltv payback` then shows the fitted figures.",
 	Example: "  p202 ltv payback refit\n  p202 ltv payback refit --json",
