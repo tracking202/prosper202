@@ -292,10 +292,10 @@ var mcpToolSpecs = []mcpToolSpec{
 	{Name: "ppc_account_create", Command: []string{"ppc-account", "create"}, Title: "Create a traffic source account", Kind: mcpCreate},
 	{Name: "ppc_account_update", Command: []string{"ppc-account", "update"}, Title: "Update a traffic source account", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Traffic source account id (from ppc_account_list).", true)}},
 	{Name: "ppc_account_delete", Command: []string{"ppc-account", "delete"}, Title: "Delete a traffic source account", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Traffic source account id (from ppc_account_list); or give ids for several.", false)}, Note: "Trackers that use it are not changed. " + deleteNote},
-	{Name: "aff_network_list", Command: []string{"aff-network", "list"}, Title: "List categories", Kind: mcpRead, HostedOmit: mcpEveryPage},
-	{Name: "aff_network_update", Command: []string{"aff-network", "update"}, Title: "Update a category", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Category id (from aff_network_list).", true)}},
-	{Name: "aff_network_delete", Command: []string{"aff-network", "delete"}, Title: "Delete a category", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Category id (from aff_network_list); or give ids for several.", false)}, Note: setupParentDeleteNote("category", "campaigns", "campaign_delete")},
-	{Name: "aff_network_create", Command: []string{"aff-network", "create"}, Title: "Create a category", Kind: mcpCreate},
+	{Name: "category_list", Command: []string{"aff-network", "list"}, Title: "List categories", Kind: mcpRead, HostedOmit: mcpEveryPage},
+	{Name: "category_update", Command: []string{"aff-network", "update"}, Title: "Update a category", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Category id (from category_list).", true)}},
+	{Name: "category_delete", Command: []string{"aff-network", "delete"}, Title: "Delete a category", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Category id (from category_list); or give ids for several.", false)}, Note: setupParentDeleteNote("category", "campaigns", "campaign_delete")},
+	{Name: "category_create", Command: []string{"aff-network", "create"}, Title: "Create a category", Kind: mcpCreate},
 	{Name: "text_ad_list", Command: []string{"text-ad", "list"}, Title: "List text ads", Kind: mcpRead, HostedOmit: mcpEveryPage},
 	{Name: "text_ad_create", Command: []string{"text-ad", "create"}, Title: "Create a text ad", Kind: mcpCreate, Note: textAdNote},
 	{Name: "text_ad_update", Command: []string{"text-ad", "update"}, Title: "Update a text ad", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Text ad id (from text_ad_list).", true)}},
@@ -410,7 +410,7 @@ func rotatorRulesSchema() mcpProperty {
 }
 
 // mcpInstructions is the server's instructions to the model.
-const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for affiliate and paid-traffic marketing. " +
+const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for paid traffic and marketing campaigns. " +
 	"These tools read and change this user's own Prosper202 install through its API; the user's role there, and this connection's access, decide what is allowed.\n" +
 	"- Find ids with the list tools (campaign_list, tracker_list, ppc_account_list, ...) before a get, update or delete.\n" +
 	"- Report tools take period (today, yesterday, last7, last30, thismonth, ...) or time_from and time_to, and filters such as aff_campaign_id or ppc_account_id.\n" +
@@ -497,6 +497,9 @@ type mcpCatalog struct {
 	// HostedOmits are the arguments, by tool, that the hosted relay leaves
 	// out of the tools it lists (mcpToolSpec.HostedOmit).
 	HostedOmits map[string][]string `json:"hosted_omits"`
+	// Renamed maps an older tool name to the tool a call by it runs
+	// (mcpRenamedTools).
+	Renamed map[string]string `json:"renamed"`
 }
 
 // mcpFlagKinds maps pflag value types to JSON types. A curated command with
@@ -512,7 +515,29 @@ var mcpFlagKinds = map[string]string{
 	"duration":    "string",
 }
 
+// mcpRenamedTools are older tool names and the tools that replaced them. A
+// call by an older name runs the current tool, so a connector set up before
+// the rename keeps working; the tool list names only the current tools, and
+// `p202 mcp tools` lists the pairs as renamed for the hosted relay. A later
+// version removes them.
+var mcpRenamedTools = map[string]string{
+	"aff_network_list":   "category_list",
+	"aff_network_update": "category_update",
+	"aff_network_delete": "category_delete",
+	"aff_network_create": "category_create",
+}
+
+// mcpCurrentToolName is the tool a name calls: the current name of a renamed
+// tool, or the name unchanged.
+func mcpCurrentToolName(name string) string {
+	if current, ok := mcpRenamedTools[name]; ok {
+		return current
+	}
+	return name
+}
+
 func findMCPSpec(name string) (mcpToolSpec, bool) {
+	name = mcpCurrentToolName(name)
 	for _, s := range mcpAllToolSpecs() {
 		if s.Name == name {
 			return s, true
@@ -746,6 +771,7 @@ func buildMCPCatalog(root *cobra.Command, readOnly, staged bool) (mcpCatalog, er
 		StagedExcludes:     []string{},
 		HostedExcludes:     []string{},
 		HostedOmits:        map[string][]string{},
+		Renamed:            mcpRenamedTools,
 	}
 	if staged {
 		cat.Instructions += mcpStagedInstructions

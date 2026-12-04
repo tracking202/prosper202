@@ -1,7 +1,7 @@
 # Offline conversions for Google Ads and Microsoft Advertising
 
 Google Ads and Microsoft Advertising bid on the conversions they see. A
-conversion that happens on an affiliate network's page, or after a phone
+conversion that happens on a partner's or advertiser's page, or after a phone
 call, never reaches their tag, so their bidding learns nothing from it.
 Prosper202 records those conversions against the click that brought them,
 and the click came with the platform's click id (Google's `gclid`, `gbraid`

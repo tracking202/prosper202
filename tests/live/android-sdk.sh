@@ -131,7 +131,7 @@ done
 say "setup: an Android app, a campaign whose store link carries the install token, goals"
 eq "$(api POST /apps '{"store_link":"https://play.google.com/store/apps/details?id=com.p202.sdk.summit","app_name":"Summit"}')" 201 "the app, from its Play link"
 R=$(field "d['data']['registration_id']"); TOKEN=$(field "d['data']['app_token']")
-eq "$(api POST /aff-networks '{"aff_network_name":"android-sdk-pass"}')" 201 "an affiliate network"
+eq "$(api POST /aff-networks '{"aff_network_name":"android-sdk-pass"}')" 201 "a category"
 NET=$(field "d['data']['aff_network_id']")
 STORE='https://play.google.com/store/apps/details?id=com.p202.sdk.summit&referrer=p202%3D[[p202_install_token]]'
 eq "$(api POST /campaigns "{\"aff_campaign_name\":\"android-sdk-pass\",\"aff_campaign_url\":\"$STORE\",\"aff_campaign_payout\":\"2.50\",\"aff_network_id\":$NET,\"payout_mode\":\"accumulate\",\"app_registration_id\":$R}")" 201 \

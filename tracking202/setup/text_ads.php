@@ -49,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		if (empty($aff_campaign_id)) { $error['aff_campaign_id'] = '<div class="error">What campaign is this advertisement for?</div>'; }
 	
 	
-		//check to see if they are the owners of this affiliate network
+		//check to see if they are the owners of this category
 		$mysql['aff_campaign_id'] = $db->real_escape_string((string)($_POST['aff_campaign_id'] ?? ''));
 		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
 		$aff_campaign_sql = "SELECT * FROM `202_aff_campaigns` WHERE `user_id`='".$mysql['user_id']."' AND `aff_campaign_id`='".$mysql['aff_campaign_id']."'";
@@ -292,7 +292,7 @@ if (!empty($_GET['edit_text_ad_id'])) {
 }
 
 if ((($editing === true) || ($add_success !== true)) && !empty($mysql['aff_campaign_id'])) {
-    //now grab the affiliate network id, per that aff campaign id: each only
+    //now grab the category id, per that campaign id: each only
     //when it is this account's (CLAUDE.md #27). The campaign id can be one a
     //text ad saved before 229df10 names, of another account.
     $aff_campaign_sql = "SELECT * FROM `202_aff_campaigns` WHERE `aff_campaign_id`='".$mysql['aff_campaign_id']."' AND `user_id`='".$mysql['user_id']."'";

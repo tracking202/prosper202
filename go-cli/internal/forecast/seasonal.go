@@ -209,7 +209,7 @@ func BuildHourlyWeights(s Series) map[int]float64 {
 }
 
 // BuildMonthDayWeights derives day-of-month multipliers (1–31) from a daily
-// series — affiliate budgets and payouts often reset monthly. Same
+// series — budgets and payouts often reset monthly. Same
 // multiplier-table pattern and shrinkage as the other profiles.
 func BuildMonthDayWeights(s Series) map[int]float64 {
 	return buildSlotWeights(s, func(t time.Time) int { return t.Day() })
