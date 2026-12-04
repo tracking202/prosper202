@@ -161,16 +161,23 @@ final class FatigueController
                 );
             }
             $read = $this->ledgerAds($params, $timezone, $currency, $from, $to);
+            if ($read['data']['has_conv']) {
+                $read['meta'] += $this->settledDays($todayStart, $timezone, $read['data']['last'], false);
+            }
         } else {
             $read = $this->clickAds($params, $timezone, $currency, $by);
-            $read['meta'] += $this->settledDays($todayStart, $timezone, $read['data']['last']);
+            $read['meta'] += $this->settledDays($todayStart, $timezone, $read['data']['last'], true);
         }
 
+        // The ledger's events are its clicks, all in on the day: only the
+        // sales of the newest days are still to come.
+        $settledDay = $read['meta']['settled_day'] ?? null;
         $model = FatigueModel::analyze($read['data'], [
             'target' => $target,
             'lead' => $lead,
             'events' => $by === 'ad' ? 'clicks' : 'sales',
-            'settled' => $read['meta']['settled_day'] ?? null,
+            'settled' => $by === 'ad' ? null : $settledDay,
+            'salesSettled' => $settledDay,
         ]);
         unset($read['meta']['settled_day']);
 
@@ -203,11 +210,11 @@ final class FatigueController
      * its click's day, and arrives later): the day whose end, plus the time
      * nine in ten of the account's sales of the last 90 days took to arrive,
      * is past. The newest days, fitted with sales still to come, slope every
-     * ad down.
+     * ad down; read for cost per sale, they raise it.
      *
      * @return array<string, mixed> settled_day (the model's day number, taken out before answering), sales_settled_through, sales_lag_hours, sales_lag_measured
      */
-    private function settledDays(int $todayStart, string $timezone, int $last): array
+    private function settledDays(int $todayStart, string $timezone, int $last, bool $eventsAreSales): array
     {
         $now = time();
         $stmt = $this->prepare('SELECT COUNT(*) AS n FROM 202_conversion_logs WHERE user_id = ? AND deleted = 0'
@@ -254,7 +261,10 @@ final class FatigueController
             'sales_lag_measured' => $measured,
         ] + ($settled < $last ? [
             'sales_settled_note' => 'Days after ' . gmdate('Y-m-d', $settled * 86400) . ' are left out of each'
-                . ' ad\'s trend and 7-day figures while their sales come in: ' . ($measured
+                . ($eventsAreSales
+                    ? ' ad\'s trend and 7-day figures'
+                    : ' ad\'s sales per click, cost per sale and the target (its clicks are all read)')
+                . ' while their sales come in: ' . ($measured
                     ? 'nine in ten of the account\'s sales arrive within ' . self::hours($lag) . ' of the click.'
                     : 'too few sales measure how long they take, so two days are allowed.'),
         ] : []);
@@ -393,6 +403,7 @@ final class FatigueController
                     'clicks' => self::count($row['clicks'], 'clicks'),
                     'spend' => self::amount($row['spend'], 'spend'),
                     'conv' => 0,
+                    'revenue' => 0.0,
                 ];
             }
             $stmt->close();
@@ -428,7 +439,8 @@ final class FatigueController
                 }, $chunk));
                 $stmt = $this->prepare('SELECT CAST(de.variable_set_id AS UNSIGNED) AS set_no,'
                     . ' de.ppc_network_id AS network_id,'
-                    . " $clickDay AS d, SUM(de.leads) AS sales FROM 202_dataengine de WHERE " . implode(' AND ', $where)
+                    . " $clickDay AS d, SUM(de.leads) AS sales, SUM(de.income) AS revenue"
+                    . ' FROM 202_dataengine de WHERE ' . implode(' AND ', $where)
                     . " AND (CAST(de.variable_set_id AS UNSIGNED), de.ppc_network_id) IN ($pairs)"
                     . ' GROUP BY set_no, network_id, d');
                 $this->bind($stmt, $types, ...$binds);
@@ -440,6 +452,7 @@ final class FatigueController
                     // A sale on a day the ledger has no row for the ad has no rate to sit beside.
                     if ($ref !== null && isset($byAd[$ref][$d])) {
                         $byAd[$ref][$d]['conv'] += self::count($row['sales'], 'sales');
+                        $byAd[$ref][$d]['revenue'] += self::amount($row['revenue'], 'revenue');
                         $sales += self::count($row['sales'], 'sales');
                     }
                 }
@@ -529,7 +542,7 @@ final class FatigueController
         $names = [];
         foreach (array_chunk($top, 500) as $chunk) {
             $stmt = $this->prepare("SELECT ref.{$dim['id']} AS id, ref.{$dim['name']} AS name, $day AS d,"
-                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend"
+                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, SUM(de.income) AS revenue"
                 . " FROM 202_dataengine de {$ledger?->join} $join"
                 . " WHERE $whereClause AND ref.{$dim['id']} IN ("
                 . implode(', ', array_fill(0, count($chunk), '?')) . ')'
@@ -551,6 +564,7 @@ final class FatigueController
                     'clicks' => $sales,
                     'spend' => self::amount($row['spend'], 'cost'),
                     'conv' => $sales,
+                    'revenue' => self::amount($row['revenue'], 'revenue'),
                 ];
             }
             $stmt->close();
@@ -662,7 +676,8 @@ final class FatigueController
      * @param array<string, mixed> $data its input
      * @param array<string, ?int> $ids each ad's dimension id by name
      * @return array{data: list<array<string, mixed>>, summary: array<string, mixed>,
-     *     first_day: ?string, last_day: ?string, target: ?float, target_is_auto: bool, lead_days: int}
+     *     first_day: ?string, last_day: ?string, target: ?float, target_is_auto: bool, target_basis: ?string,
+     *     revenue_per_sale: ?float, lead_days: int}
      */
     public static function present(array $model, array $data, array $ids, string $by): array
     {
@@ -747,6 +762,8 @@ final class FatigueController
             'last_day' => $empty ? null : $date($data['last']),
             'target' => $num($model['target']),
             'target_is_auto' => (bool) $model['targetAuto'],
+            'target_basis' => $model['targetBasis'],
+            'revenue_per_sale' => $num($model['revenuePerSale']),
             'lead_days' => (int) $model['lead'],
         ];
     }

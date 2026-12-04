@@ -108,7 +108,7 @@ $filters = [
         'label' => 'Target cost per sale',
         'type' => 'text',
         'value' => $asked['target'],
-        'placeholder' => 'your average + 20%',
+        'placeholder' => 'what a sale brings in',
         'hint' => 'The cost per sale an ad may reach before it should be replaced, in ' . $currency . '.',
         'error' => $fieldErrors['target'] ?? '',
         'advanced' => true,
@@ -337,7 +337,12 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
                         ? 'has lost another 20% of its ' . $e(strtolower($rateLabel))
                             . ' (with no cost per sale to read, no target is judged)'
                         : 'costs more than ' . $money($report['target']) . ' a sale'
-                            . ($report['target_is_auto'] ? ' (your average cost per sale plus 20%)' : ''); ?>.</p>
+                            . match ($report['target_basis']) {
+                                'break_even' => ' (what a sale brings in: past it an ad loses money)',
+                                'above_average' => ' (your average cost per sale plus 20%:'
+                                    . ' no sale has revenue recorded)',
+                                default => '',
+                            }; ?>.</p>
                 <textarea class="form-control form-control-sm font-monospace"
                     rows="<?php echo min(10, max(2, count($plan))); ?>" readonly
                     aria-label="Refresh plan"><?php echo $e($planText); ?></textarea>
@@ -348,8 +353,10 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
     <p class="form-text mt-3">Each ad's <?php echo $e(strtolower($rateLabel)); ?> is fitted over its last
         <?php echo FatigueModel::WINDOW; ?> days, each day counting half as much as the day a week after it,
         allowing for the day-to-day swings real traffic has, so a noisy ad is judged less surely than a steady
-        one. Sure is the odds that it is really falling. Falling with the rest means the other ads fell beside
-        it on the same days and it is not surely falling faster than they are. An ad needs 5 days, 2,000
+        one. A week is the ad's own change, once the swings and the fall every ad shared are taken out, and Sure
+        the odds that it is really falling on its own. An ad is wearing when that holds two days running, so
+        one uneven day does not flag it. Falling with the rest means its rate falls only as the other ads' do:
+        the season or the audience is the likelier cause. An ad needs 5 days, 2,000
         <?php echo $byClicks ? 'clicks and 30 sales' : 'impressions and 30 clicks'; ?> in those
         <?php echo FatigueModel::WINDOW; ?> days to be judged. Today is left out while its sales come in. Times are in
         <?php echo $e($report['timezone']); ?>.</p>

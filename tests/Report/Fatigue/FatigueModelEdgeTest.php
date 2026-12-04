@@ -110,6 +110,35 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertFalse($m['targetAuto']);
     }
 
+    public function testWithoutATargetOfTheirOwnASaleIsWorthWhatItBringsIn(): void
+    {
+        $steady = [20, 22, 19, 21, 20, 18, 22, 21, 20, 19, 21, 20, 22, 20];
+        $earning = static function (array $ad, float $perSale): array {
+            foreach ($ad['days'] as $j => $day) {
+                $ad['days'][$j]['revenue'] = $day['conv'] * $perSale;
+            }
+
+            return $ad;
+        };
+        // 10 a day of cost over 20 sales: 0.50 a sale; each sale brings in 4.
+        $m = self::analyze([$earning(self::ad('A', $steady), 4.0), $earning(self::ad('B', $steady), 4.0)]);
+        self::assertEqualsWithDelta(4.0, $m['target'], 1e-9);
+        self::assertSame('break_even', $m['targetBasis']);
+        self::assertTrue($m['targetAuto']);
+        // Days whose sales are not all in leave the revenue as they leave the sales.
+        $late = $earning(self::ad('A', $steady), 4.0);
+        $late['days'][13]['revenue'] = 400.0;
+        $settled = self::analyze([$late, $earning(self::ad('B', $steady), 4.0)], ['settled' => 112]);
+        self::assertEqualsWithDelta(4.0, $settled['target'], 1e-9, 'the unsettled day is not read');
+        // Their own target comes first; with no revenue, the average plus 20%.
+        $own = self::analyze([$earning(self::ad('A', $steady), 4.0)], ['target' => 2.5]);
+        self::assertSame([2.5, 'yours'], [$own['target'], $own['targetBasis']]);
+        $plain = self::analyze([self::ad('A', $steady), self::ad('B', $steady)]);
+        self::assertSame('above_average', $plain['targetBasis']);
+        self::assertEqualsWithDelta($plain['avgCpa'] * 1.2, $plain['target'], 1e-9);
+        self::assertNull($plain['revenuePerSale']);
+    }
+
     public function testACrossingTheUnsettledDaysPassedIsAlready(): void
     {
         // Falling 8% a day: settled two days before the end, a crossing two
@@ -186,9 +215,15 @@ final class FatigueModelEdgeTest extends TestCase
             self::ad('A', self::falling(0.03)), self::ad('B', self::falling(0.03, 180)),
             self::ad('C', self::falling(0.03, 220)), self::ad('D', self::falling(0.03, 160)),
         ]);
+        // Every ad's rate falls 19% a week, but none falls on its own: the
+        // account's fall is not any ad's wear, so none is flagged.
+        self::assertTrue($m['allFalling']);
         foreach ($m['ads'] as $ad) {
-            self::assertContains($ad['status'], ['worn', 'wearing'], $ad['name']);
+            self::assertTrue($ad['falling'], $ad['name'] . ' its whole rate falls');
+            self::assertSame('holding', $ad['status'], $ad['name']);
             self::assertTrue($ad['withAccount'], $ad['name'] . ' falls with the rest');
+            self::assertStringStartsWith('Its rate falls with the whole account', (string) $ad['why'], $ad['name']);
+            self::assertNull($ad['startBy'], $ad['name']);
         }
     }
 
@@ -202,6 +237,11 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertSame('worn', $fast['status']);
         self::assertGreaterThanOrEqual(0.9, $fast['pFaster']);
         self::assertFalse($fast['withAccount'], 'surely faster than the rest');
+        foreach ($m['ads'] as $ad) {
+            if ($ad['name'] !== 'Fast') {
+                self::assertSame('holding', $ad['status'], $ad['name'] . ' falls only with the account');
+            }
+        }
     }
 
     public function testOneBigFallingAdIsNotTheWholeAccount(): void
@@ -222,5 +262,65 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertLessThanOrEqual(-0.05, $ad['acctWeek']);
         self::assertLessThan(0.9, $ad['pFaster']);
         self::assertFalse($ad['withAccount'], 'most of the others hold');
+    }
+    public function testOneDaysReadIsNotEnoughToFlagAnAd(): void
+    {
+        // Steady for 17 days, then falling 12% a day beside two steady ads:
+        // the first day the fall reads as the ad's own it waits for a second.
+        $one = [100, 104, 97, 101, 99, 103, 98, 102, 100, 96, 104, 99, 101, 100, 98, 102, 101, 99, 103, 100, 97, 101];
+        $two = [80, 83, 78, 81, 79, 82, 80, 77, 83, 80, 81, 79, 82, 78, 80, 81, 83, 79, 80, 82, 78, 81];
+        $late = [];
+        foreach ($one as $t => $n) {
+            $late[] = (int) round($n * exp(-0.12 * max(0, $t - 16)));
+        }
+        $read = static function (int $days) use ($one, $two, $late): array {
+            $m = self::analyze([
+                self::ad('Late', array_slice($late, 0, $days)),
+                self::ad('One', array_slice($one, 0, $days)),
+                self::ad('Two', array_slice($two, 0, $days)),
+            ]);
+
+            return array_values(array_filter($m['ads'], static fn (array $a): bool => $a['name'] === 'Late'))[0];
+        };
+        $first = $read(21);
+        self::assertSame('holding', $first['status']);
+        self::assertGreaterThanOrEqual(FatigueModel::OWN_FALL_CHANCE, $first['pDown'], 'today it falls on its own');
+        self::assertLessThanOrEqual(FatigueModel::OWN_FALL_WEEK, $first['week']);
+        self::assertStringStartsWith('Falling on its own on today', (string) $first['why']);
+        self::assertNull($first['startBy']);
+        $second = $read(22);
+        self::assertSame('worn', $second['status'], 'a second day running confirms it');
+        self::assertNull($second['why']);
+    }
+    public function testSwingsEveryAdSharesDoNotHideOneAdsOwnFall(): void
+    {
+        // Four ads move together by up to 35% from day to day (a shared
+        // swing, as a holiday or an auction moves them); one also falls 2% a
+        // day. Taking the shared days out leaves its own fall plain.
+        $rng = new FatigueRandom(42);
+        $swing = [];
+        for ($t = 0; $t < 21; $t++) {
+            $swing[] = exp(0.35 * (2 * $rng->next() - 1));
+        }
+        $events = static function (float $base, float $perDay) use ($swing): array {
+            $out = [];
+            foreach ($swing as $t => $s) {
+                $out[] = (int) round($base * $s * exp(-$perDay * $t));
+            }
+
+            return $out;
+        };
+        $m = self::analyze([
+            self::ad('Own', $events(300, 0.02)), self::ad('One', $events(250, 0.0)),
+            self::ad('Two', $events(350, 0.0)), self::ad('Three', $events(200, 0.0)),
+        ]);
+        foreach ($m['ads'] as $ad) {
+            if ($ad['name'] === 'Own') {
+                self::assertSame('worn', $ad['status']);
+                self::assertLessThan(0.0, $ad['weekHi'], 'its whole range falls');
+            } else {
+                self::assertSame('holding', $ad['status'], $ad['name']);
+            }
+        }
     }
 }

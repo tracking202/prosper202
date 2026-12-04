@@ -61,6 +61,15 @@ final class FatigueCases
             self::ad($rng, 'Climbing', 28, 0, 30000, 0.02, 0.012, 0.003, 0.3, 0.04),
         ];
 
+        // A newer ad wearing beside two steady ones: falling on its own on
+        // two days running, but not yet 30% down or over the target.
+        $fresh = new FatigueRandom(20261207);
+        $wearing = [
+            self::ad($fresh, 'Fresh wear', 28, 14, 30000, 0.02, -0.025, 0.003, 0.3, 0.1),
+            self::ad($fresh, 'Steady one', 28, 0, 30000, 0.02, 0.0, 0.003, 0.3, 0.1),
+            self::ad($fresh, 'Steady two', 28, 0, 25000, 0.018, 0.0, 0.003, 0.3, 0.1),
+        ];
+
         return [
             ['data' => self::data($fading, true, true), 'options' => ['target' => 90.0]],
             ['data' => self::data($fading, false, false), 'options' => ['lead' => 4]],
@@ -74,7 +83,27 @@ final class FatigueCases
             ['data' => self::data([$mixed[0]], true, true), 'options' => ['target' => 1000.0, 'lead' => 3]],
             ['data' => self::data(self::uneven(), true, true), 'options' => []],
             ['data' => ['has_spend' => true] + self::data($fading, false, true), 'options' => []],
+            ['data' => self::data($wearing, true, true), 'options' => []],
+            ['data' => self::data(self::withRevenue($mixed, 55.0), true, true), 'options' => []],
+            ['data' => self::data(self::withRevenue($mixed, 55.0), true, true), 'options' => ['target' => 40.0]],
         ];
+    }
+
+    /**
+     * The same ads with each sale bringing in $perSale.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function withRevenue(array $ads, float $perSale): array
+    {
+        foreach ($ads as $i => $ad) {
+            foreach ($ad['days'] as $j => $day) {
+                $ads[$i]['days'][$j]['revenue'] = round(($day['conv'] ?? 0) * $perSale, 2);
+            }
+        }
+
+        return $ads;
     }
 
     /**

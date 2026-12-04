@@ -8,7 +8,7 @@ const out = cases.map(({ data, options }) => {
   const r = engine.analyze(data, options);
   const keys = ['name', 'status', 'first', 'last', 'activeDays', 'impr', 'clicks', 'spend', 'conv', 'spend7', 'impr7', 'clicks7', 'conv7',
     'launchCtr', 'ctr7', 'cpm7', 'cpa7', 'ctrNow', 'ctrFrom', 'week', 'weekLo', 'weekHi', 'pDown', 'pUp', 'drop', 'cvr', 'cpaNow',
-    'declining', 'crossIn', 'crossLo', 'crossHi', 'crossDate', 'rel', 'relWeek', 'pFaster', 'withAccount', 'startBy', 'overNotTired'];
+    'rateWeek', 'ratePDown', 'falling', 'declining', 'crossIn', 'crossLo', 'crossHi', 'crossDate', 'rel', 'relWeek', 'pFaster', 'withAccount', 'startBy', 'overNotTired'];
   return {
     ads: r.ads.map(a => {
       const row = {};
@@ -17,7 +17,7 @@ const out = cases.map(({ data, options }) => {
       return row;
     }),
     summary: {
-      target: r.target, targetAuto: r.targetAuto, avgCpa: r.avgCpa, pooledCvr: r.pooledCvr, lead: r.lead, allFalling: r.allFalling, drift: r.drift,
+      target: r.target, targetAuto: r.targetAuto, targetBasis: r.targetBasis, revenuePerSale: r.revenuePerSale, avgCpa: r.avgCpa, pooledCvr: r.pooledCvr, lead: r.lead, allFalling: r.allFalling, drift: r.drift,
       today: r.today, mature: r.mature, tired: r.tired, worn: r.worn, spendTired7: r.spendTired7, spend7: r.spend7, wearCost7: r.wearCost7,
       common: r.common ? { b: r.common.b, se: r.common.se, df: r.common.df, phi: r.common.phi, ads: r.common.ads, week: r.common.week, pDown: r.common.pDown } : null,
     },

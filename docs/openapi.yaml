@@ -5651,14 +5651,25 @@ paths:
         scatter and how far a good or bad day carries into the next, so a
         noisy ad is judged less surely than a steady one), the odds it is
         falling, the day its cost per sale will pass the target, and the day
-        a new ad should be live to replace it (`lead` days before). Ads are
-        also read against the other judged ads on the same days
-        (`vs_account_per_week`, `chance_faster_than_account`): an ad is
-        `falling_with_account` when the rest fell at least 5% a week beside
-        it, most of the others (60%) fell too, and it is not 90% sure to be
-        falling faster than they are, since then the season or the audience
-        is the likelier cause (`summary.all_falling` when nearly every ad
-        falls). These need at least 3 judged ads.
+        a new ad should be live to replace it (`lead` days before).
+
+
+        Each ad is judged on its own wear: its trend once each day's swing
+        every ad shared and the slope the account's ads share are taken out,
+        averaged over the shapes wear takes (steady, starting partway,
+        slowing). `change_per_week`, its range and `chance_falling` are that
+        own trend; the crossing follows the whole rate. An ad is `wearing`
+        when it is 93% sure to be falling at least 7% a week on its own on
+        today's read and on yesterday's, and `worn` when it is also 95% sure
+        and 30% below its launch rate or over the target. Falling on its own
+        on today's read only, it stays `holding` and says so in `why` until a
+        second day confirms it. An ad whose whole rate falls (90% sure, 5% a
+        week) only as the account's ads do is `holding` with
+        `falling_with_account`, since the season or the audience is the
+        likelier cause (`summary.all_falling` when most judged ads fall and
+        the account does). `vs_account_per_week` and
+        `chance_faster_than_account` compare it with the other judged ads on
+        the same days (at least 3).
 
 
         `by=ad` reads the spend ledger's ads (impressions, platform clicks
@@ -5674,7 +5685,10 @@ paths:
         sale is the cost per click over it (spend ledger costs where the
         ledger reaches). With `by` absent, `ad` is read when the ledger holds
         impressions in the window and no click filter is asked, else
-        `utm_content`; `by_is_default` says so.
+        `utm_content`; `by_is_default` says so. With `by=ad` the clicks are
+        all read, and only the sales per click, cost per sale and default
+        target stop at `sales_settled_through` while the newest days' sales
+        come in.
 
 
         By sales per click, a sale sits on its click's day and arrives
@@ -5687,9 +5701,18 @@ paths:
         crossing and the refresh dates still count from the ad's last day.
         An ad whose days no trend describes is `thin` with its reason: one
         day holding most of its events at five times the rate of the rest,
-        or a rate fitted as climbing more than tenfold. At the floor (5
-        days, about 30 events) as many as 8 steady ads in 100 read as
-        wearing: read `chance_falling` beside the status.
+        or a rate fitted as climbing more than tenfold. On simulated
+        accounts (7,496 ads kept aside until the model was final) about 95
+        in 100 ads clearly wearing on their own were flagged, 94 in 100
+        flagged ads were wearing and 2 in 100 steady ads were flagged; at the
+        floor (5 days, about 30 events) read `chance_falling` beside the
+        status.
+
+
+        Without `target`, the target is what a sale brings in (the account's
+        revenue per sale over the days whose sales are in,
+        `target_basis: break_even`), or with no revenue recorded the average
+        cost per sale plus 20% (`above_average`).
 
 
         The window is `last30` when none is given, and ends with yesterday:
@@ -5828,7 +5851,7 @@ paths:
                         change_per_week:
                           type: number
                           nullable: true
-                          description: The fitted change in the rate per week, as a fraction (-0.1 is 10% lower a week)
+                          description: The ad's own change in the rate per week, beyond the account's, as a fraction (-0.1 is 10% lower a week)
                         change_per_week_low:
                           type: number
                           nullable: true
@@ -5838,7 +5861,7 @@ paths:
                         chance_falling:
                           type: number
                           nullable: true
-                          description: The odds, 0 to 1, that the rate is falling
+                          description: The odds, 0 to 1, that the ad's rate is falling on its own
                         drop_since_launch:
                           type: number
                           nullable: true
@@ -5881,7 +5904,7 @@ paths:
                           description: The odds, 0 to 1, that the ad is falling faster than the other judged ads
                         falling_with_account:
                           type: boolean
-                          description: A tired ad whose fall the rest of the account shares (see the description above)
+                          description: A holding ad whose rate falls only as the account's ads do (see the description above)
                   summary:
                     type: object
                     properties:
@@ -5951,6 +5974,17 @@ paths:
                     nullable: true
                   target_is_auto:
                     type: boolean
+                  target_basis:
+                    type: string
+                    nullable: true
+                    enum: [yours, break_even, above_average]
+                    description: >-
+                      Where the target came from: the one sent, the revenue
+                      per sale, or the average cost per sale plus 20%
+                  revenue_per_sale:
+                    type: number
+                    nullable: true
+                    description: The account's revenue per sale over the days whose sales are in; null with no revenue recorded
                   lead_days:
                     type: integer
                   ads_read:
@@ -5970,16 +6004,16 @@ paths:
                   sales_settled_through:
                     type: string
                     format: date
-                    description: "By sales per click: the last day each ad's trend and 7-day figures read"
+                    description: "The last day whose sales are all in: by sales per click, the last day each ad's trend and 7-day figures read; by ad, the last day its sales per click and cost per sale read"
                   sales_lag_hours:
                     type: number
-                    description: "By sales per click: the hours nine in ten of the account's sales took to arrive"
+                    description: "The hours nine in ten of the account's sales took to arrive"
                   sales_lag_measured:
                     type: boolean
-                    description: "By sales per click: false when fewer than 20 sales measured the lag and two days were allowed"
+                    description: "False when fewer than 20 sales measured the lag and two days were allowed"
                   sales_settled_note:
                     type: string
-                    description: Present when days at the end were left out of the trend while their sales come in
+                    description: Present when days at the end were left out while their sales come in, naming what they were left out of
                   ads_without_sales:
                     type: integer
                     description: >-

@@ -339,13 +339,32 @@ asked.
 Each day counts half as much as the day a week after it, so the trend is the
 ad's recent one and a long run still steadies it. How far real days scatter,
 and how far a good or bad day carries into the next, are measured over the
-account's ads and widen each range to match. An ad is also read against the
-other judged ads on the same days: `vs_account_per_week` is its change beside
-theirs and `chance_faster_than_account` the odds it falls faster. It is
-`falling_with_account` when the rest fell at least 5% a week beside it, most
-of the others (60%) fell too, and it is not 90% sure to be falling faster
-than they are: then the season or the audience is the likelier cause, and a
-new ad may fall the same way. These need at least 3 judged ads.
+account's ads and widen each range to match.
+
+An ad is judged on its own wear: its rate's trend once two things every ad
+shares are taken out. The first is each day's swing all the ads made
+together (a holiday, an auction, a slow weekend). The second is the slope
+the account's ads share, read so that a few ads wearing at once in a steady
+account are not taken for the whole account sliding. The trend is averaged
+over the shapes wear takes (a steady fall, a fall that starts partway, a
+fall that slows). `change_per_week`, its range and `chance_falling` are that
+own trend; `crosses_target` follows the whole rate, which the cost per sale
+follows.
+
+An ad is `wearing` when it is 93% sure to be falling at least 7% a week on
+its own on today's read and on yesterday's (the same model on the days up to
+the day before), so one uneven day does not flag it; `worn` when it is also
+95% sure to be falling and is 30% below its launch rate or over the target.
+An ad falling on its own on today's read only stays `holding` and says so in
+`why` until a second day confirms it. One whose whole rate is falling (90%
+sure, at least 5% a week) while the account's ads are falling too, and not
+on its own, is `holding` with `falling_with_account: true` and says so in
+`why`: the season or the audience is the likelier cause, and a new ad may
+fall the same way. `all_falling` says most judged ads (60%) are falling and
+the account is too. Beside these, `vs_account_per_week` is an ad's change
+beside the other judged ads' on the same days and
+`chance_faster_than_account` the odds it falls faster (at least 3 judged
+ads).
 
 - `by=ad` reads the spend ledger: impressions, the platform's clicks and
   spend per ad and day, in the account's currency (rows in another currency
@@ -355,8 +374,11 @@ new ad may fall the same way. These need at least 3 judged ads.
   says whether any were). An ad no click is tied to has `sales`,
   `cost_per_sale_now` and `crosses_target` null and is left out of the
   average cost per sale and the default target (`ads_without_sales` counts
-  them). It takes the window and `show`, and refuses any
-  other filter by name.
+  them). The clicks are all in on their day and the trend reads every day;
+  the sales of the newest days are still arriving, so each ad's sales per
+  click, cost per sale and the default target stop at
+  `sales_settled_through`, as below. It takes the window and `show`, and
+  refuses any other filter by name.
 - `by=utm_content`, `c1` to `c4` or `text_ad` names an ad by what the click
   carried. The rate is sales per click, and cost comes from the clicks or the
   spend ledger, as the other reports read it. Every report filter applies.
@@ -374,18 +396,25 @@ before the data's last day), `change_per_week` with its range and
 `chance_falling`, `crosses_target` (in how many days, and on which day, its
 cost per sale crosses `target`; `in_days` is `null` beyond 90 days) and
 `new_ad_live_by` (`lead` days before; default 5, at most 60). `target` is a
-cost per sale in the account's currency, default the account's average
-cost per sale plus 20% (`target_is_auto: true`); with no cost read at all
-there is no cost per sale and `target` is `null`.
+cost per sale in the account's currency (`target_basis: yours` when sent).
+Without one it is what a sale brings in, the account's revenue per sale
+over the days whose sales are in (`revenue_per_sale`; past it an ad loses
+money; `target_basis: break_even`), or with no revenue recorded the average
+cost per sale plus 20% (`above_average`); both are `target_is_auto: true`.
+With no cost read at all there is no cost per sale, `target` and
+`target_basis` are `null`.
 `summary.wear_cost_7d` is the last 7 days' spend on tired ads times how far
 their rate fell from launch. For an ad that ran before the range
 (`launched_in_window: false`), "launch" is its first 3 days in the range, so
 `rate_at_launch` and `drop_since_launch` move with the range.
 An ad whose days no trend describes is `thin` with its reason (`why`): one
 day holding most of its events at five times the rest's rate, or a rate
-fitted as climbing more than tenfold. With the fewest days and events judged
-(5 days, about 30 events), as many as 8 steady ads in 100 read as `wearing`;
-read `chance_falling` beside the status.
+fitted as climbing more than tenfold. On simulated accounts (7,496 ads, a
+set kept aside until the model was final) about 95 in 100 ads clearly
+wearing on their own (10% a week or more) were flagged, 94 in 100 flagged ads were wearing, and 2 in 100
+steady ads were flagged. With the fewest days and events judged (5 days,
+about 30 events) the odds are wider: read `chance_falling` beside the
+status.
 
 The window is the 30 days before today unless `period` or `time_from` says
 otherwise, and ends with yesterday: today is left out while its sales come in

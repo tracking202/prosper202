@@ -242,7 +242,10 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertSame(self::DAYS, $falling['active_days']);
         self::assertContains($falling['status'], ['worn', 'wearing']);
         self::assertGreaterThan(0.99, $falling['chance_falling']);
-        self::assertEqualsWithDelta(exp(-0.49) - 1, $falling['change_per_week'], 0.05);
+        // Its own fall, beyond the account's: most of its rate's 39% a week,
+        // with part read as the account's (two ads, one of them falling).
+        self::assertLessThan(-0.25, $falling['change_per_week']);
+        self::assertGreaterThan(exp(-0.49) - 1 - 0.05, $falling['change_per_week']);
         self::assertNotNull($falling['crosses_target']);
         self::assertSame('holding', $rows['static-banner']['status']);
         self::assertSame(6.0, $report['target']);
@@ -528,6 +531,51 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertEqualsWithDelta(25.0, $report['summary']['avg_cost_per_sale'], 1e-9);
         self::assertEqualsWithDelta(30.0, $report['target'], 1e-9);
         self::assertTrue($report['target_is_auto']);
+        self::assertSame('above_average', $report['target_basis'], 'no sale brought in revenue');
+        self::assertNull($report['revenue_per_sale']);
+    }
+
+    public function testTheLedgersNewestSalesStillComingLeaveCostPerSaleNotTheClickTrend(): void
+    {
+        self::seedLedger();
+        // Yesterday's clicks have not converted yet.
+        $yesterday = self::$noon + (self::DAYS - 1) * 86400;
+        self::q('UPDATE 202_dataengine SET leads = 0, click_lead = 0 WHERE user_id = ' . self::USER
+            . ' AND click_time = ' . $yesterday);
+        $report = self::report(self::window());
+        self::assertSame('ad', $report['by']);
+        $settled = self::dayOf($report['sales_settled_through']);
+        self::assertLessThan(self::$firstDay + self::DAYS - 1, $settled);
+        self::assertStringContainsString('its clicks are all read', $report['sales_settled_note']);
+        $flat = self::byName($report)['ad_FLAT'];
+        // Every settled day: 50 of spend over 2 sales.
+        self::assertEqualsWithDelta(25.0, $flat['cost_per_sale_7d'], 1e-9);
+        self::assertEqualsWithDelta(20.0, $report['summary']['avg_cost_per_sale'], 1e-9, '100 a day over 5 sales');
+        // The clicks of every day are read, yesterday's included.
+        self::assertSame(gmdate('Y-m-d', (self::$firstDay + self::DAYS - 1) * 86400), $flat['last_day']);
+        $clicks7 = 0;
+        for ($t = self::DAYS - 7; $t < self::DAYS; $t++) {
+            $clicks7 += 300 + ($t % 2) * 10;
+        }
+        self::assertSame($clicks7, $flat['events_7d']);
+    }
+
+    public function testWithRevenueTheTargetIsWhatASaleBringsIn(): void
+    {
+        self::seedLedger();
+        // Every sale of the ads' clicks brings in 40; the other account's
+        // revenue is not this account's.
+        self::q('UPDATE 202_dataengine SET income = leads * 40 WHERE user_id = ' . self::USER);
+        self::click(self::OTHER, 0, 0, 0, 30, 3, 0.0, 640101);
+        self::q('UPDATE 202_dataengine SET income = 9999 WHERE user_id = ' . self::OTHER);
+        $report = self::report(self::window());
+        self::assertSame('break_even', $report['target_basis']);
+        self::assertEqualsWithDelta(40.0, $report['revenue_per_sale'], 1e-9);
+        self::assertEqualsWithDelta(40.0, $report['target'], 1e-9);
+        self::assertTrue($report['target_is_auto']);
+        $own = self::report(self::window() + ['target' => '35']);
+        self::assertSame('yours', $own['target_basis']);
+        self::assertEqualsWithDelta(35.0, $own['target'], 1e-9);
     }
 
     public function testAnEmptyWindowAnswersNoAds(): void
