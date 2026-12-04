@@ -183,8 +183,8 @@ function RunDailyCronjob()
         // purge. The subscription sweep is the hourly tier's.
         RunLtvMaintenance(\Prosper202\Ltv\LtvMaintenance::DAILY_JOBS, \Prosper202\Ltv\LtvMaintenance::DAILY_SECONDS);
 
-        // Shared benchmarks: each opted-in account's last completed month,
-        // sent once (Prosper202\Benchmarks\ContributionSender).
+        // Shared benchmarks: each opted-in account's contribution for the
+        // open half-year, sent once a period (Prosper202\Benchmarks\ContributionSender).
         SendSharedBenchmarks();
 
         /* -------- NOW DELETE ALL THE OLD CRONJOB ENTRIES STUFF --------- */
