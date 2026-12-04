@@ -1127,12 +1127,12 @@ each came from:
 | ------ | ------- |
 | `override` | given in this request (`order_value=49`, `gross_margin_pct=70`, …) |
 | `saved` | the campaign's economics (`GET`/`PATCH /campaigns/{id}/economics`) |
-| `measured` | the campaign's own figures in the window (leads per click; income per lead, before refunds when a refund rate is applied and after them when none is; the share of that income refunded, a partial refund counted as its part), and from all of its customers, whatever the window (repeat orders, monthly churn over the last 90 days, and under the `subscription` model the average monthly price when enough subscriptions stand behind it) |
+| `measured` | the campaign's own figures in the window (its conversion rate; the order value, before refunds when a refund rate is applied and after them when none is; the share of income refunded, a partial refund counted as its part), and from all of its customers, whatever the window (repeat orders, monthly churn over the last 90 days, and under the `subscription` model the average monthly price when enough subscriptions stand behind it); see [How the measured figures are read](#how-the-measured-figures-are-read) |
 | `payout` | the campaign's payout when no sale amount was recorded in the window. An explicitly recorded zero is measured. |
 | `default` | a stand-in, named in `assumptions` when it is something only you know (gross margin 100%, keep 30% of a customer's profit) |
 
-Measured churn uses paid active subscriptions and paid cancellations from
-active status in the past 90 days. A cancellation can count once service has
+Measured churn uses paid active and past-due subscriptions and paid
+cancellations from active status in the past 90 days. A cancellation can count once service has
 started. For older paid cancellations without a recorded prior status, the
 cancellation counts from its effective date.
 The measured monthly price requires at least 20 active subscriptions with
@@ -1158,24 +1158,67 @@ nowhere (an order value, a conversion rate) is listed in `problems`, and
 
 ```json
 {"data": {"aff_campaign_id": 1, "currency": "USD", "model": "subscription",
-  "inputs": {"order_value": {"value": 49, "source": "saved"}, "monthly_churn_pct": {"value": 6, "source": "saved"}, "conv_rate_pct": {"value": 2, "source": "measured"}, "…": {}},
-  "result": {"lifetime_profit": 342.398728, "target_cpa": 239.679109, "max_cpa": 342.398728, "target_cpc": 4.793582, "max_cpc": 6.847975, "payback_months_target": 6.394086, "…": 0},
+  "inputs": {"order_value": {"value": 49, "source": "saved"}, "monthly_churn_pct": {"value": 6, "source": "saved"}, "conv_rate_pct": {"value": 1.664936, "source": "measured"}, "…": {}},
+  "platforms_source": "saved",
+  "measured": {"clicks": 1000, "leads": 20, "conversion_rate": {"observed_pct": 2, "prior_pct": null, "prior_basis": "none", "posterior_mean_pct": 2.047952, "used_pct": 1.664936, "quantile_pct": 20, "sales_needed_for_verdict": 10}, "…": 0},
+  "result": {"lifetime_profit": 329.791223, "target_cpa": 230.853856, "max_cpa": 329.791223, "target_cpc": 3.84357, "max_cpc": 5.490814, "payback_months_target": 6.255024, "discount_rate_pct": 10, "repeat_half_life_months": null, "…": 0},
   "current": {"cpc": 0.5, "source": "measured", "verdict": "under_target", "…": 0},
-  "platforms": [{"name": "Google Search", "ctr_pct": 6, "converts_pct": 100, "target_cpc": 4.793582, "max_cpc": 6.847975, "target_cpm": 287.614931, "max_cpm": 410.878473}],
-  "traffic_sources": [{"ppc_network_id": 1, "name": "Search ads", "clicks": 600, "leads": 18, "conv_rate_pct": 3, "avg_cpc": 0.7, "target_cpc": 7.190373, "max_cpc": 10.271962, "verdict": "under_target"}],
-  "drivers": [{"input": "conv_rate_pct", "label": "Click conversion rate", "target_cpc_change_if_20pct_better": 0.958716, "target_cpc_change_if_20pct_worse": -0.958716}]}}
+  "platforms": [{"name": "Search ads", "ctr_pct": 4, "converts_pct": 100, "target_cpc": 3.84357, "max_cpc": 5.490814, "target_cpm": 153.742784, "max_cpm": 219.632549}],
+  "traffic_sources": [{"ppc_network_id": 1, "name": "Search ads", "clicks": 600, "leads": 18, "conv_rate_pct": 3, "conv_rate_used_pct": 2.245497, "avg_cpc": 0.7, "target_cpc": 5.183817, "max_cpc": 7.405452, "verdict": "under_target"}],
+  "drivers": [{"input": "order_value", "label": "Price", "target_cpc_change_if_20pct_better": 0.768714, "target_cpc_change_if_20pct_worse": -0.768714}]}}
 ```
 
-`platforms` turns the target into a cost per 1,000 views with each ad
-platform's click-through rate (five defaults, or the campaign's saved list;
-this route takes no list of its own, so save one to change them);
-`traffic_sources` prices each source's own conversion rate at the campaign's
-customer value. Both sets of bids cap the estimated click-to-lead rate at 100%
-before applying the close rate. `drivers` ranks the figures by how far a 20%
-change moves the target CPC. The route takes the reports' window and filters, needs
+`platforms` turns the target into a cost per 1,000 views with the
+click-through rate saved for each ad platform (`platforms_source` is
+`saved`); no rate is assumed, so with none saved it is empty and
+`platforms_source` is `none`. This route takes no list of its own: save one
+to set them. `traffic_sources` prices each source's conversion rate,
+shrunk toward the campaign's and taken at its 20th percentile
+(`conv_rate_used_pct`), at the campaign's customer value. Both sets of bids
+cap the estimated click-to-lead rate at 100% before applying the close rate.
+`drivers` ranks the figures by how far a 20% change moves the target CPC. The route takes the reports' window and filters, needs
 `access_to_campaign_data` and the `reports` read scope, and a campaign that
 is not the account's is a `404`. Servers that serve it list
 `features.report_bids` in `/capabilities` (1.9.81 and later).
+
+### How the measured figures are read
+
+- **Conversion rate.** The window's leads per click, as a Beta-binomial
+  posterior shrunk toward the account's other campaigns over the same
+  window: their pooled rate is the prior's mean once they have 10 sales,
+  and how far their rates spread (read at its upper bound, so a few
+  campaigns that agree by chance do not make the prior too strong) sets
+  how many clicks it is worth. With no such campaigns the prior is
+  Jeffreys' Beta(1/2, 1/2). The bids take the posterior's 20th percentile:
+  the rate it is at least with 80% probability, so one sale in ten clicks
+  does not bid as a 10% rate. In seeded simulations (tests/Bids) the true
+  rate was at or above it 81% of the time. `measured.conversion_rate` gives
+  the observed rate, the prior, the posterior mean and the rate used.
+  Fewer than 10 leads behind it: `current.verdict` is `too_few_sales`, and
+  `assumptions` says the bids are a careful first estimate. Each traffic
+  source's rate is shrunk the same way toward the campaign's, and a source
+  is called under or over its target only from 10 sales.
+- **Order value and refunds.** A click's income is the sum of its sales net
+  of their refunds, every order on the click included. Under the orders model
+  the order value is the first counted sale per lead; under the subscription
+  model, without enough subscriptions to price, it is the average payment,
+  (income + refunded amount) / conversions, so a click's renewals are
+  averaged rather than summed. Either is before refunds when a refund rate is
+  applied, and the refund rate is the refunded share: refunds come off once,
+  and repeat orders come in through `repeat_orders_per_year`, not added to
+  the first order.
+- **Monthly churn.** Cancellations in the last 90 days over the
+  subscriber-months at risk in them, among the paid subscriptions described
+  above (a subscription counts from when it started or the 90 days began, to
+  when it was cancelled or now; a past-due one is still at risk), as a Gamma-Poisson posterior worth 24
+  subscriber-months at the account's other campaigns' churn (5% when they
+  have under 60 subscriber-months), taken at its 80th percentile. No
+  cancellation yet is not 0%. `measured.churn` gives the prior, the
+  posterior mean and the churn used.
+- **The lifetime.** Revenue after the first sale is discounted at 10% a
+  year (`result.discount_rate_pct`), the repeat-order rate halves every 12
+  months (`result.repeat_half_life_months`, null for a subscription), and a
+  refunded customer is counted as buying nothing after.
 
 ### A campaign's economics
 

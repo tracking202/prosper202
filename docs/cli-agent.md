@@ -1082,7 +1082,9 @@ p202 report bids      --aff-campaign-id ID [-p period] [--order-value N] [--mode
                        [--gross-margin-pct N] [--monthly-churn-pct N] [--keep-profit-pct N] ...
                        [--current-cpc N] [filters...] [--json]
                        # target and most CPC/CPA/CPM from lifetime value; inputs.*.source says
-                       # override, saved, measured, payout or default
+                       # override, saved, measured, payout or default. Measured rates are cautious:
+                       # conv rate at its 20th percentile, churn at its 80th; verdict too_few_sales
+                       # under 10 sales; platforms only as saved (none assumed)
 p202 campaign economics get|set <campaign_id> [figure flags] [--platform name,ctr[,converts]] [--clear figures]
 p202 report breakeven  --aff-campaign-id ID [-b dimension] [--max-cpc N]
                        [-l limit] [-o offset] [-p period] [filters...] [--json]

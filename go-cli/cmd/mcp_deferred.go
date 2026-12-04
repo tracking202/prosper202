@@ -210,7 +210,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 
 	// Target bids from a campaign's lifetime value (Analyze › Target Bids), and the economics they read.
 	{Name: "report_bids", Command: []string{"report", "bids"}, Title: "Target bids from lifetime value", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"},
-		Note:  "inputs says where each figure came from (override, saved, measured, payout, default); give a figure to override it for this answer.",
+		Note:  "inputs says where each figure came from (override, saved, measured, payout, default); give a figure to override it for this answer. Measured rates are cautious: a conversion rate at its 20th percentile, churn at its 80th.",
 		Words: []string{"target bid", "target cpc", "how much can i bid", "max cpc from lifetime value", "target cpa", "payback period", "target roas", "bid calculator"}},
 	{Name: "campaign_economics_get", Command: []string{"campaign", "economics", "get"}, Title: "A campaign's unit economics", Kind: mcpRead,
 		Args:  []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)},

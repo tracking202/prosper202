@@ -1500,7 +1500,16 @@ repeats) after margin, payment fees, refunds and a cost per customer, and the
 CPC, cost per customer and CPM per ad platform that keep `--keep-profit-pct`
 of it (30% by default; the "most" figures keep none). Each figure is measured
 from the campaign's clicks, leads and customers in the window, or defaulted,
-and the table's notes and `--json`'s `inputs` say which. The figure flags
+and the table's notes and `--json`'s `inputs` say which. A measured rate is
+read with care: the conversion rate is weighed with the account's other
+campaigns and taken at its 20th percentile, churn (the last 90 days'
+cancellations per subscriber-month, past-due ones still at risk) at its 80th,
+and with fewer than 10 sales no CPC is called under or over its target
+(`too_few_sales`). The order value is the first sale per lead (under the
+subscription model the price, or the average payment), with refunds taken off
+once; later revenue is discounted at 10% a year, repeat orders halve every 12
+months, and a refunded customer buys nothing after. No ad platform's CTR is assumed: the CPM rows
+are for the platforms saved with `--platform`. The figure flags
 override one for this answer only; `campaign economics set` saves them for
 the campaign, and Analyze › Target Bids edits the same record. With no order
 value or no leads to measure, the command fails as a validation error whose
