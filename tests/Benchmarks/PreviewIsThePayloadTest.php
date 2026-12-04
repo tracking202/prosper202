@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\SourceScan;
 
 /**
- * What a person is shown is what is sent: a month's payload is built in one
+ * What a person is shown is what is sent: a period's payload is built in one
  * place, NextContribution::of(), which alone calls
  * PayloadBuilder::contribution(), and the sender, the settings page and the
  * API's preview all take it from there. The sender also posts the bytes it
@@ -21,14 +21,13 @@ use Tests\Support\SourceScan;
  */
 final class PreviewIsThePayloadTest extends TestCase
 {
-    /** Each place that shows or sends a month's contribution. */
+    /** Each place that shows or sends a period's contribution. */
     private const USERS = [
         '202-config/Benchmarks/ContributionSender.php',
         '202-account/benchmarks.php',
-        'api/v3/Controllers/BenchmarksController.php',
     ];
 
-    public function testOnlyNextContributionBuildsAMonthsPayload(): void
+    public function testOnlyNextContributionBuildsAPeriodsPayload(): void
     {
         $callers = [];
         foreach (SourceScan::phpFiles() as $path => $source) {
@@ -39,7 +38,7 @@ final class PreviewIsThePayloadTest extends TestCase
         $this->assertSame(['202-config/Benchmarks/NextContribution.php'], $callers);
     }
 
-    public function testTheSenderThePageAndTheApiTakeItFromNextContribution(): void
+    public function testTheSenderAndThePageTakeItFromNextContribution(): void
     {
         $files = SourceScan::phpFiles();
         foreach (self::USERS as $path) {

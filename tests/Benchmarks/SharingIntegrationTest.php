@@ -481,11 +481,13 @@ final class SharingIntegrationTest extends TestCase
         $owners = array_unique(array_map(static fn (array $r): int => (int) $r['user_id'], $this->store()->sends(self::OTHER)));
         $this->assertSame([self::OTHER], array_values($owners));
         $mine = $this->latest(self::OWNER);
+        $refused = false;
         try {
             $this->store()->recordAttempt(self::OTHER, (int) $mine['send_id'], BenchmarkStore::REFUSED, null, null, 'x', time());
-            $this->fail('An account wrote another account\'s row.');
         } catch (\RuntimeException) {
+            $refused = true;
         }
+        $this->assertTrue($refused, 'An account wrote another account\'s row.');
         $this->assertSame('stored', $this->latest(self::OWNER)['status']);
         $this->store()->clearAfterDelete(self::OTHER, BenchmarkStore::EVERY_TOOL, time());
         $this->assertNotNull($this->latest(self::OWNER));

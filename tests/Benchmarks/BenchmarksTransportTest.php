@@ -47,9 +47,9 @@ final class BenchmarksTransportTest extends TestCase
     {
         $this->assertTrue(ServiceAnswer::answered(200, ['ok' => true])->ok());
         foreach ([409, 422, 403, 404, 413] as $status) {
-            $answer = ServiceAnswer::answered($status, ['ok' => false, 'error' => 'no', 'field' => 'contribution.month']);
+            $answer = ServiceAnswer::answered($status, ['ok' => false, 'error' => 'no', 'field' => 'contribution.period']);
             $this->assertTrue($answer->refused(), (string) $status);
-            $this->assertStringContainsString('contribution.month', $answer->error);
+            $this->assertStringContainsString('contribution.period', $answer->error);
         }
         foreach ([401, 429, 500, 503] as $status) {
             $this->assertTrue(ServiceAnswer::answered($status, ['ok' => false])->retryLater(), (string) $status);

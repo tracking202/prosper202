@@ -12,7 +12,7 @@ namespace Prosper202\Benchmarks;
  */
 final class ValueRefused extends \InvalidArgumentException
 {
-    public function __construct(public readonly string $field, string $why)
+    public function __construct(public readonly string $field, public readonly string $why)
     {
         parent::__construct($field . ': ' . $why);
     }

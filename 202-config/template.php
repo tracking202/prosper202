@@ -330,6 +330,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 		$menu[] = ['id' => 'SettingsPage', 'href' => '202-account/administration.php', 'label' => 'Settings', 'icon' => 'gear', 'active' => $nav2 === 'administration.php'];
 	}
 	$menu[] = ['id' => 'AiSkillsPage', 'href' => '202-account/ai-skills.php', 'label' => 'AI Skills', 'active' => $nav2 === 'ai-skills.php'];
+	$menu[] = ['id' => 'BenchmarksPage', 'href' => '202-account/benchmarks.php', 'label' => 'Shared Benchmarks', 'active' => $nav2 === 'benchmarks.php'];
 	$menu[] = ['id' => 'HelpPage', 'href' => '202-account/help.php', 'label' => 'Help', 'icon' => 'question', 'active' => $nav2 === 'help.php'];
 
 	$html = '<header class="p202c-header"><div class="p202c-header__inner">';

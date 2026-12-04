@@ -66,6 +66,10 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         '202-account/ai-skills.php' => [
             'name="skill_md"' => 'checks pasted text against the skill format; stores nothing',
         ],
+        '202-account/benchmarks.php' => [
+            'name="delete_all"' => 'deletes what the account shared; posts no shown values',
+            'name="delete_tool"' => 'deletes what the account shared from the tool it names',
+        ],
         '202-account/attribution.php' => [
             'value="set_default"' => 'acts on the model it names',
             'value="set_status"' => 'acts on the model it names',

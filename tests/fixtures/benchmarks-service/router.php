@@ -24,6 +24,11 @@ declare(strict_types=1);
  * statistics or the privacy.
  */
 
+if (PHP_SAPI !== 'cli-server') {
+    http_response_code(404);
+    exit;
+}
+
 const TOOLS = [
     'fatigue.wear' => 1,
     'payback.lifetime' => 1,

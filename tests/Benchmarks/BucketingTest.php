@@ -239,7 +239,7 @@ final class BucketingTest extends TestCase
             $this->assertSame('contributor_id', $refused->field);
         }
         $this->expectException(ValueRefused::class);
-        Group::of('affiliates', 'europe');
+        Group::of('wholesale', 'europe');
     }
 
     public function testTheOpenPeriodIsTheUtcHalfYear(): void
