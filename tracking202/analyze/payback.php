@@ -47,7 +47,23 @@ $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
 // session's token, then back to the report as it was asked for (a margin
 // typed for one view is dropped, so the saved one shows).
 $saveError = '';
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+$refitError = '';
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && array_key_exists('refit', $_POST)) {
+    // Fitting the payback model now, as the daily maintenance does.
+    if (!AUTH::csrf_token_matches($_POST['token'] ?? null)) {
+        $refitError = 'The model was not refitted: the page had been open too long. Press Refit now again.';
+    } else {
+        try {
+            (new PaybackController($db, $accountId))->refreshLearning([], []);
+            header('Location: ' . $self . ($_GET === [] ? '' : '?' . http_build_query($_GET)), true, 303);
+            exit;
+        } catch (\Throwable $thrown) {
+            error_log('Analyze payback: the model could not be fitted: ' . $thrown->getMessage());
+            $refitError = 'The model could not be refitted; the figures below are from the last fit that worked.'
+                . ' If it keeps happening, the server log says why.';
+        }
+    }
+} elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $posted = $_POST['margin'] ?? null;
     if (!AUTH::csrf_token_matches($_POST['token'] ?? null)) {
         $saveError = 'Your gross margin was not saved: the page had been open too long. Pick it again.';
@@ -86,7 +102,7 @@ if (isset($errors['range'])) {
 
 // The figures as typed; PaybackController reads each strictly and names the
 // one it refuses.
-$fields = ['by', 'gross_margin_pct', 'other_spend', 'horizon_months'];
+$fields = ['by', 'gross_margin_pct', 'other_spend', 'horizon_months', 'payback_window_months', 'target_ltv_cac'];
 $given = [];
 foreach ($fields as $name) {
     $raw = $_GET[$name] ?? '';
@@ -233,6 +249,9 @@ template_top('Payback');
 <?php if ($saveError !== '') {
     echo p202_flash('bad', $saveError);
 } ?>
+<?php if ($refitError !== '') {
+    echo p202_flash('bad', $refitError);
+} ?>
 
 <?php if ($saved === null && $failure === '') { ?>
     <div class="p202-panel mb-4" id="payback-margin-setup">
@@ -276,8 +295,14 @@ template_top('Payback');
         ['name' => 'horizon_months', 'label' => 'Months to count', 'type' => 'text', 'advanced' => true,
             'value' => $given['horizon_months'], 'error' => $errorOf('horizon_months'), 'placeholder' => '60',
             'hint' => 'How far ahead lifetime value counts gross profit, 12 to 240.'],
+        ['name' => 'payback_window_months', 'label' => 'Pay back within', 'type' => 'text', 'advanced' => true,
+            'value' => $given['payback_window_months'], 'error' => $errorOf('payback_window_months'),
+            'placeholder' => '12', 'hint' => 'Months a customer has to earn back its cost, for the most it can cost.'],
+        ['name' => 'target_ltv_cac', 'label' => 'Target LTV:CAC', 'type' => 'text', 'advanced' => true,
+            'value' => $given['target_ltv_cac'], 'error' => $errorOf('target_ltv_cac'), 'placeholder' => '3',
+            'hint' => 'The lifetime value a customer has to return over its cost, for the most it can cost.'],
     ],
-    'advanced_hint' => 'another margin, other spend, months to count',
+    'advanced_hint' => 'another margin, other spend, months to count, cost targets',
     'note' => 'Spend and new paying customers are counted over this range; what a customer pays, refunds, cancels'
         . ' and upgrades is measured on your subscribers as they stand. The range is shared with your other reports.',
 ]); ?>
@@ -425,7 +450,7 @@ template_top('Payback');
                 <table class="table table-hover p202-table" id="payback-sources">
                     <thead><tr><th>Source</th><th>Verdict</th><th class="num">Spend</th>
                         <th class="num">New paying</th><th class="num">Cost each</th><th class="num">Payback</th>
-                        <th class="num">LTV:CAC</th></tr></thead>
+                        <th class="num">LTV:CAC</th><th class="num">Most each can cost</th></tr></thead>
                     <tbody>
                     <?php foreach ($answer['data'] as $row) {
                         $basis = $row['measured']['basis'];
@@ -454,6 +479,15 @@ template_top('Payback');
                             ?></td>
                             <td class="num"><?php echo $e($judgedRow ? $ratio($row['ltv_cac']) : '–');
                             echo $ratioRange !== '' ? '<div class="form-text">' . $e($ratioRange) . '</div>' : '';
+                            ?></td>
+                            <td class="num"><?php
+                            $ceiling = $row['learning']['cac_ceiling'] ?? null;
+                            echo $e($ceiling === null ? '–' : $money($ceiling['value']));
+                            if ($ceiling !== null) {
+                                echo '<div class="form-text">' . $e($ceiling['binding'] === 'payback'
+                                    ? 'to pay back in ' . $ceiling['payback_window_months'] . ' mo'
+                                    : 'for ' . $ratio($ceiling['target_ltv_cac']) . ' LTV:CAC') . '</div>';
+                            }
                             ?></td></tr>
                     <?php } ?>
                     </tbody>
@@ -468,6 +502,63 @@ template_top('Payback');
                         : 'Group by traffic source or choose a shorter range to see the rest.'; ?>
                 </div>
             <?php } ?>
+        <?php } ?>
+    </div>
+
+    <?php
+    $learning = $answer['learning'];
+    $fittedWhen = $learning['fitted_at'] === null ? null : date('M j, Y g:ia', (int) $learning['fitted_at']);
+    $refitForm = '<form method="post" action="' . $e($action) . '" class="d-inline" id="payback-refit">'
+        . '<input type="hidden" name="token" value="' . $e($token) . '">'
+        . '<button type="submit" class="btn btn-outline-primary btn-sm" name="refit" value="1">Refit now</button></form>';
+    ?>
+    <div class="p202-panel mb-4" id="payback-learning">
+        <div class="p202-panel__head">
+            <h3 class="p202-panel__title">What it learned from your customers</h3>
+            <span class="p202-panel__sub"><?php echo $e(match ($learning['status']) {
+                'fitted' => 'Fitted ' . $fittedWhen . ' from your own data; it refits once a day.',
+                'stale' => (string) $learning['reason'],
+                'none' => 'Not fitted yet: the figures above are the measured ones. It fits once a day, or now.',
+                default => 'The figures above are the measured ones: ' . $learning['reason'],
+            }); ?> <?php echo $refitForm; ?></span>
+        </div>
+        <?php if (isset($learning['churn_model'])) {
+            $sentences = [];
+            if ($learning['churn_model'] !== null) {
+                $sentences[] = ['How long subscribers stay', $learning['churn_model']['reason']];
+            }
+            if ($learning['repeat_model'] !== null && $learning['repeat_model']['reason'] !== null) {
+                $sentences[] = ['How often buyers come back', $learning['repeat_model']['reason']];
+            }
+            $sentences[] = ['Track record', $learning['backtest']['track_record']];
+            if ($learning['bias_correction'] !== null) {
+                $factor = (float) $learning['bias_correction']['factor'];
+                $sentences[] = ['Correction', abs($factor - 1) < 0.005
+                    ? 'Past forecasts were not off in one direction enough to correct.'
+                    : 'Past forecasts ran ' . ($factor > 1 ? 'low' : 'high') . ', so forecasts are '
+                        . ($factor > 1 ? 'raised' : 'lowered') . ' by ' . number_format(abs($factor - 1) * 100, 1)
+                        . '%: the measured miss, counted at ' . round((float) $learning['bias_correction']['z'] * 100)
+                        . '% for how many past forecasts it rests on.'];
+            }
+            $calibration = $learning['range_calibration'];
+            if ($calibration['basis'] === 'conformal') {
+                $sentences[] = ['Ranges', 'Past 80% ranges held the outcome ' . $pct($calibration['coverage_before'])
+                    . ' of the time, ' . ($calibration['factor'] > 1.0
+                        ? 'so ranges are widened ' . number_format((float) $calibration['factor'], 2)
+                            . ' times to hold it 80% of the time.'
+                        : 'so they are used as they are.')];
+            }
+            if ($learning['early_signals'] !== null) {
+                $sentences[] = ['First week', $learning['early_signals']['reason']];
+            }
+            $sentences[] = ['Small sources', 'A source counts its own cancellations in proportion to how many it'
+                . ' has seen against how much sources really differ in your data, and the account\'s for the rest.'];
+            ?>
+            <div class="p202-panel__body" id="payback-learning-notes">
+                <?php foreach ($sentences as [$label, $text]) { ?>
+                    <p class="mb-2"><strong><?php echo $e($label); ?>.</strong> <?php echo $e($text); ?></p>
+                <?php } ?>
+            </div>
         <?php } ?>
     </div>
 
@@ -499,6 +590,14 @@ template_top('Payback');
         . ' complete months, in ' . $currency . ', and a renewal paid a month late is not lost revenue. A customer'
         . ' counts once they have paid. Likely ranges are 80%'
         . ' ranges from how many cancellations and new paying customers each figure rests on.';
+    if (in_array($learning['status'], ['fitted', 'stale'], true)) {
+        $methodLine = 'Each source\'s figures are forecasts from the model fitted on all your customers: how long'
+            . ' subscribers of each age stay, how often buyers come back, what each source does differently (as far'
+            . ' as its own customers show it), the season it signed up in and its new customers\' first weeks.'
+            . ' Ranges are 80% ranges from the model\'s uncertainty, the customers\' own ups and downs and the cost'
+            . ' per customer, widened where past ranges missed. The most each customer can cost uses the cautious'
+            . ' end of the range. The measured figures stay in the API beside them.';
+    }
     ?>
     <div class="form-text mb-3"><?php echo $e($methodLine); ?></div>
 <?php } ?>

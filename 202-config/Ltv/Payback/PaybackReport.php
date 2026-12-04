@@ -684,7 +684,7 @@ final class PaybackReport
      * @param list<array<string, mixed>> $rows
      * @return array<string, mixed>
      */
-    private static function summary(array $rows): array
+    public static function summary(array $rows): array
     {
         $count = array_fill_keys(self::VERDICTS, 0) + ['not_judged' => 0];
         $spend = array_fill_keys(self::VERDICTS, 0.0) + ['not_judged' => 0.0];

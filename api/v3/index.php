@@ -847,6 +847,13 @@ try {
             $auth->requirePermission($db, 'access_to_campaign_data');
             return $crud(\Api\V3\Controllers\PaybackController::class)->payback($queryParams);
         });
+        // Fit the account's payback model from its own data now, as the
+        // hourly maintenance does once a day. It stores a model and changes
+        // no record, so it is a reports write.
+        $router->post('/reports/payback/learning', function () use ($crud, $queryParams, $payload, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PaybackController::class)->refreshLearning($payload, $queryParams);
+        });
 
         // The media buyer skills: instructions for an AI assistant, written
         // for the settings sent and the account's currency. They hold no
@@ -1765,7 +1772,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|payback|bot-clicks|skills[/{id}|/check]|review-plans[/suggest|/{id}[/run|/runs]]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|payback[/learning]|bot-clicks|skills[/{id}|/check]|review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
