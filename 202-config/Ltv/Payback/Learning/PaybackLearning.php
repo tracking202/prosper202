@@ -23,7 +23,7 @@ final class PaybackLearning
 {
     public const int DRAWS = 200;
 
-    /** A fit older than this is shown as stale; the daily refresh replaces it. */
+    /** A fit older than this is shown as stale; the hourly maintenance refits it within a day. */
     public const int STALE_AFTER_SECONDS = 2 * 86400;
 
     public const int DEFAULT_PAYBACK_WINDOW_MONTHS = 12;
@@ -78,7 +78,7 @@ final class PaybackLearning
     {
         if ($stored === null) {
             return ['status' => 'none', 'reason' => 'No model has been fitted for this account yet: the figures are'
-                . ' the measured ones. The daily maintenance fits one, or POST /reports/payback/learning now.',
+                . ' the measured ones. The hourly maintenance fits one within a day, or POST /reports/payback/learning now.',
                 'fitted_at' => null];
         }
         if ($stored['status'] !== 'fitted' || $stored['model'] === null) {
