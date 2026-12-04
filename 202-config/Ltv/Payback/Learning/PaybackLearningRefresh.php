@@ -161,7 +161,7 @@ final class PaybackLearningRefresh
             return sprintf('it took longer than its %d-second budget.', $e->deadline->budget);
         }
         if ($e instanceof QueryException || $e instanceof \mysqli_sql_exception) {
-            return 'a database read failed; the server\'s error log has the details.';
+            return 'a database query failed; the server\'s error log has the details.';
         }
 
         return 'an unexpected error; the server\'s error log has the details.';

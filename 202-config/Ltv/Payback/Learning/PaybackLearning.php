@@ -38,6 +38,9 @@ final class PaybackLearning
     /** No cost to pay back: the model's LTV shows, and no figure that needs a cost. */
     public const string NO_COST = 'no_cost';
 
+    /** A cost that covers only part of the range: the model's LTV shows, and the measured problem stays. */
+    public const string RATIOS = 'ratios';
+
     /**
      * Each cause of a measured problem (PaybackEngine::calc(), worded by
      * PaybackReport::explained()) and what it does to the model's figures.
@@ -53,6 +56,7 @@ final class PaybackLearning
         'everyone_stopped_paying' => self::BLOCKS,
         'no_cost' => self::NO_COST,
         'paid_customers_exceed_all' => self::BLOCKS,
+        'partial_costs' => self::RATIOS,
     ];
 
     /** The report's confidence bands, on the ratio of the range's ends (PaybackReport). */
@@ -170,7 +174,10 @@ final class PaybackLearning
         $baseline = array_intersect_key($row, array_flip(['ltv', 'ltv_cac', 'ltv_cac_low', 'ltv_cac_high',
             'payback_months', 'payback_low', 'payback_high', 'confidence', 'verdict', 'verdict_reason', 'problems']));
         $group = Projection::group($model, $settings['by'], (int) $row['id']);
-        $hasCost = $row['spend'] > 0 && $row['new_customers'] > 0;
+        $credibility = self::credibility($model, $settings['by'], (int) $row['id']);
+        $decisions = self::problemDecisions($row);
+        $ratiosOnly = in_array(self::RATIOS, array_column($decisions, 'decision'), true);
+        $hasCost = $row['spend'] > 0 && $row['new_customers'] > 0 && !$ratiosOnly;
         $f = self::figures(
             $model,
             $group,
@@ -181,18 +188,18 @@ final class PaybackLearning
             (int) $row['new_on_trial'],
             (int) $row['id']
         );
-        $decisions = self::problemDecisions($row);
         $blocked = array_keys(array_filter($decisions, static fn (array $d): bool => $d['decision'] === self::BLOCKS));
         $warnings = self::inputWarnings($model, $row);
         $learning = [
             'baseline' => $baseline,
-            'credibility' => self::credibility($model, $settings['by'], (int) $row['id']),
+            'credibility' => $credibility,
             'early_signals' => self::earlyOf($model, $group),
             'cac_ceiling' => $blocked === [] ? $f['cac_ceiling'] : null,
             'predicted_value' => $blocked === [] ? $f['predicted_value'] : null,
             'problem_decisions' => $decisions === [] ? null : $decisions,
             'blocked_by' => $blocked === [] ? null : $blocked,
             'input_warnings' => $warnings === [] ? null : $warnings,
+            'young' => self::youngOf($group),
         ];
         if ($f['ltv'] === null || $blocked !== []) {
             // A problem with the inputs stops the model's figures as it
@@ -214,6 +221,15 @@ final class PaybackLearning
             $row['payback_mark'] = $f['payback_months'] === null
                 ? 'bad' : ($f['payback_months'] <= 12 ? 'ok' : ($f['payback_months'] <= 24 ? 'warn' : 'bad'));
             $row['ltv_cac_mark'] = $f['ltv_cac'] >= 3 ? 'ok' : ($f['ltv_cac'] >= 1 ? 'warn' : 'bad');
+            $young = $learning['young'];
+            if ($young !== null && $young['young'] && $young['basis'] === 'default') {
+                // On the account's figures alone, a young source is not judged.
+                $row['confidence'] = 'low';
+                if ($row['verdict'] !== 'unsure') {
+                    $row['verdict'] = 'unsure';
+                }
+                $row['verdict_reason'] = 'Not settled: ' . $young['label'];
+            }
             if ($warnings !== []) {
                 // Inputs that look incomplete settle nothing: the figures
                 // show, at low confidence, and the verdict waits for them.
@@ -254,6 +270,7 @@ final class PaybackLearning
                 'revenue_churn' => 'everyone_stopped_paying',
                 'spend' => 'no_cost',
                 'paid_customers' => 'paid_customers_exceed_all',
+                'partial_cost' => 'partial_costs',
                 default => 'unknown',
             };
             $out[(string) $code] = ['cause' => $cause, 'decision' => self::PROBLEM_CAUSES[$cause] ?? self::BLOCKS];
@@ -398,7 +415,10 @@ final class PaybackLearning
                 'payback_high', 'cash_payback_months', 'profit_per_customer', 'confidence', 'verdict',
                 'verdict_reason'], null);
         }
-        $cac = $spend / $customers;
+        // Customers on a trial now count at the share of trials that pay:
+        // the spend bought them too, and a young source's are most of its own.
+        $bought = $customers + $trial * (float) $model['trial_conversion'];
+        $cac = $spend / $bought;
         $out['cac_ceiling']['cac'] = round($cac, 2);
         $out['cac_ceiling']['headroom'] = $ceiling > 0 ? round($ceiling / $cac - 1, 4) : null;
         $ratios = [];
@@ -406,8 +426,8 @@ final class PaybackLearning
         $costs = [];
         $costRng = new Rng(0xC0570 ^ $seed);
         foreach ($drawsAccrual as $k => $d) {
-            // The cost per customer: spend over a Gamma of the customers it bought, trials half counted.
-            $n = $costRng->gamma($customers + 0.5 + $trial / 2);
+            // The cost per customer: spend over a Gamma of the customers it bought.
+            $n = $costRng->gamma($bought + 0.5);
             $c = $spend / max($n, 1e-9);
             $costs[] = $c;
             $ratios[] = $ltvDraws[$k] / $c;
@@ -536,6 +556,40 @@ final class PaybackLearning
         }
 
         return $out;
+    }
+
+    /**
+     * A source launched into the account: what its figures take from the
+     * account's past launches (YoungSources), and while it is young, the
+     * label that says its figures are the account's.
+     *
+     * @param array<string, mixed> $group
+     * @return ?array<string, mixed>
+     */
+    private static function youngOf(array $group): ?array
+    {
+        $y = $group['young'] ?? null;
+        if ($y === null) {
+            return null;
+        }
+        $label = null;
+        if ($y['young']) {
+            $label = $y['basis'] === 'launches'
+                ? sprintf('Based on your account until this source\'s first weeks come in, moved by how your'
+                    . ' %d earlier launches turned out against their first weeks.', $y['launches'])
+                : 'Based on your account until this source\'s first weeks come in.';
+        }
+
+        return [
+            'young' => $y['young'],
+            'label' => $label,
+            'age_days' => $y['age_days'],
+            'basis' => $y['basis'],
+            'launches' => $y['launches'],
+            'shift' => round(exp($y['shift']) - 1, 4),
+            'spread' => round($y['spread'], 4),
+            'weight' => $y['weight'],
+        ];
     }
 
     /**

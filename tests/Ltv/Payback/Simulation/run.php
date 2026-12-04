@@ -34,7 +34,7 @@ if (!function_exists('_mysqli_query')) {
 }
 require_once __DIR__ . '/../../../../202-config/static-endpoint-helpers.php';
 
-$opts = getopt('', ['set:', 'kinds:', 'seeds:', 'young', 'new-source', 'out:', 'no-early', 'spec:']);
+$opts = getopt('', ['set:', 'kinds:', 'seeds:', 'days:', 'young', 'new-source', 'out:', 'no-early', 'spec:']);
 $set = $opts['set'] ?? 'development';
 $specFile = __DIR__ . '/../../../fixtures/payback-learning/' . ($opts['spec'] ?? 'holdout-v3.json');
 $spec = json_decode((string) file_get_contents($specFile), true, 16, JSON_THROW_ON_ERROR);
@@ -66,7 +66,9 @@ if ($youngRun) {
         : ($spec['development_young_seeds'] ?? $spec['development_new_source_seeds'] ?? $spec['development_seeds']));
     foreach ($kinds as $kind) {
         foreach ($newSeeds as $seed) {
-            foreach ($youngSpec['since_days'] as $days) {
+            $since = isset($opts['days']) ? array_map('intval', explode(',', (string) $opts['days']))
+                : $youngSpec['since_days'];
+            foreach ($since as $days) {
                 $config = Scenarios::make($kind, $seed);
                 $young = null;
                 foreach ($config['sources'] as $k => $source) {

@@ -58,6 +58,13 @@ class PaybackController
     /** The window when none is named: recent enough to be today's cost. */
     public const string DEFAULT_PERIOD = 'last90';
 
+    /** The reports' filter that names one source of each kind. */
+    private const array SOURCE_FILTERS = [
+        'ppc_network' => 'ppc_network_id',
+        'ppc_account' => 'ppc_account_id',
+        'campaign' => 'aff_campaign_id',
+    ];
+
     /** Pages of the reports' breakdown read for the spend: 10,000 sources. */
     private const int MAX_SPEND_PAGES = 20;
 
@@ -180,6 +187,13 @@ class PaybackController
             'other_spend' => $otherSpend,
             'currency' => $currency,
         ], $offset, PageRows::fetchLimit($limit));
+        try {
+            $report = PaybackReport::withCostGaps($report, $this->costDays($reports, $by, $window['params'], $report));
+        } catch (HttpException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new DatabaseException('Payback read failed: ' . $e->getMessage(), $e);
+        }
         $report = PaybackLearning::apply($report, $stored, [
             'by' => $by,
             'gross_margin' => $grossMargin / 100,
@@ -317,6 +331,39 @@ class PaybackController
             'bounds' => [$from, $to],
             'answer' => ['period' => $period, 'time_from' => $from, 'time_to' => $to],
         ];
+    }
+
+    /**
+     * Each costed row's days in the window with clicks and no cost
+     * (PaybackReport::costDays()), from the reports' day-by-day series: one
+     * read for every source, or one per row when that series is cut.
+     *
+     * @param array<string, mixed> $window
+     * @param array<string, mixed> $report PaybackReport::build()'s answer
+     * @return array<int, array<string, mixed>>
+     */
+    private function costDays(ReportsController $reports, string $by, array $window, array $report): array
+    {
+        $series = $reports->timeseries($window + ['interval' => 'day', 'group_by' => $by]);
+        if ($series['truncated'] !== true) {
+            return PaybackReport::costDays($series['data']);
+        }
+        $filter = self::SOURCE_FILTERS[$by];
+        $out = [];
+        foreach ($report['rows'] as $row) {
+            // Spend on no source (id 0) is no row's cost, as the whole series' null group is no row's.
+            if (!($row['spend'] > 0) || (int) $row['id'] < 1) {
+                continue;
+            }
+            $one = $reports->timeseries($window + ['interval' => 'day', 'group_by' => $by, $filter => (string) $row['id']]);
+            if ($one['truncated'] === true) {
+                throw new ValidationException('Range too long', ['time_from' => 'More than '
+                    . ReportsController::TIMESERIES_MAX_ROWS . ' days: payback reads each day\'s cost, pick a shorter range']);
+            }
+            $out += PaybackReport::costDays($one['data']);
+        }
+
+        return $out;
     }
 
     /**

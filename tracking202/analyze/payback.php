@@ -466,13 +466,17 @@ template_top('Payback');
                             ? $between($row['payback_low'], $row['payback_high'], $monthsShort) : '';
                         $ratioRange = $judgedRow
                             ? $between($row['ltv_cac_low'], $row['ltv_cac_high'], $ratio, 'any') : '';
+                        $youngLabel = $row['learning']['young']['label'] ?? null;
+                        $youngNote = is_string($youngLabel) && !str_contains((string) $row['verdict_reason'], $youngLabel)
+                            ? '<div class="form-text">' . $e($youngLabel) . '</div>' : '';
                         $trial = (int) $row['new_on_trial'] > 0
                             ? '<div class="form-text">+' . number_format((int) $row['new_on_trial']) . ' on trial</div>'
                             : '';
                         ?>
                         <tr><td><?php echo $e($row['name'] ?? '#' . $row['id']) . $basisNote; ?></td>
                             <td><?php echo $verdictPill($row['verdict'], $row['verdict_reason']); ?>
-                                <div class="form-text"><?php echo $e($row['verdict_reason']); ?></div></td>
+                                <div class="form-text"><?php echo $e($row['verdict_reason']); ?></div>
+                                <?php echo $youngNote; ?></td>
                             <td class="num"><?php echo $e($money($row['spend'])); ?></td>
                             <td class="num"><?php echo number_format((int) $row['new_customers']) . $trial; ?></td>
                             <td class="num"><?php echo $e($judgedRow ? $money($row['cac']) : '–'); ?></td>

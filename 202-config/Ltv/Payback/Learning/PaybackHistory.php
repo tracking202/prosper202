@@ -244,7 +244,7 @@ final class PaybackHistory
             // The season is the month the customer signed up in, a trial's start, not its first bill.
             $season = (int) (new \DateTimeImmutable('@' . $started))->setTimezone($zone)->format('n');
             $h->addSubscription($start, $from, $end, $s['annual'], $firstAmount, $trial, count($orders), $refundAt >= 0,
-                $customer, $season, $s['sources'], $refundAt, array_keys($orders));
+                $customer, $season, $s['sources'], $refundAt, array_keys($orders), $started);
             $c = History::block($start);
             foreach ($mine as $e) {
                 $tenure = max(0, (int) round(($e['at'] - $start) / History::MONTH_SECONDS));

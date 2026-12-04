@@ -39,6 +39,8 @@ final class History
     public array $subFrom = [];
     /** @var list<int> when it was canceled, 0 while it bills */
     public array $subEnd = [];
+    /** @var list<int> when the customer signed up for it: its trial's start, or $subStart without one */
+    public array $subSigned = [];
     /** @var list<bool> billed yearly */
     public array $subAnnual = [];
     /** @var list<float> its first payment, in the account's currency */
@@ -147,7 +149,8 @@ final class History
         int $season,
         array $sources,
         ?int $refundAt = null,
-        ?array $orderDays = null
+        ?array $orderDays = null,
+        ?int $signed = null
     ): void {
         if ($end !== 0 && $end < $start) {
             $end = $start;
@@ -168,6 +171,7 @@ final class History
         $this->subOrderDays[] = array_values($orderDays);
         $this->subCustomer[] = $customer;
         $this->subSeason[] = $season;
+        $this->subSigned[] = min($start, $signed ?? $start);
         foreach (self::DIMENSIONS as $dim) {
             $this->subSource[$dim][] = $sources[$dim];
         }
@@ -248,6 +252,15 @@ final class History
         $h = new self($asOf, $this->currency);
         foreach ($this->subStart as $i => $start) {
             if ($this->subFrom[$i] >= $asOf) {
+                // On a trial then, not yet paid: what a pending trial is now.
+                if ($this->subTrial[$i] && $this->subSigned[$i] < $asOf && $this->subFrom[$i] === $start) {
+                    $h->pendingTrials[] = ['start' => $this->subSigned[$i], 'annual' => $this->subAnnual[$i],
+                        'sources' => [
+                            'ppc_network' => $this->subSource['ppc_network'][$i],
+                            'ppc_account' => $this->subSource['ppc_account'][$i],
+                            'campaign' => $this->subSource['campaign'][$i],
+                        ]];
+                }
                 continue;
             }
             $end = $this->subEnd[$i];
@@ -275,7 +288,8 @@ final class History
                     'campaign' => $this->subSource['campaign'][$i],
                 ],
                 $refundAt,
-                $orderDays
+                $orderDays,
+                $this->subSigned[$i]
             );
         }
         $asOfBlock = self::block($asOf);

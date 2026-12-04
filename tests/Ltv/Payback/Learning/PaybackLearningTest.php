@@ -36,7 +36,7 @@ final class PaybackLearningTest extends TestCase
     /** @return array<string, mixed> */
     private static function stored(array $over = []): array
     {
-        return $over + ['status' => 'fitted', 'message' => null, 'currency' => 'USD', 'model_version' => 1,
+        return $over + ['status' => 'fitted', 'message' => null, 'currency' => 'USD', 'model_version' => PaybackLearner::MODEL_VERSION,
             'fitted_at' => SyntheticHistory::NOW - 3600, 'data_through' => SyntheticHistory::NOW, 'fit_seconds' => 1.0,
             'model' => self::model()];
     }
@@ -137,6 +137,7 @@ final class PaybackLearningTest extends TestCase
             ['revenue_churn', ['revenue_churn' => 1.0], 'everyone_stopped_paying', PaybackLearning::BLOCKS],
             ['spend', [], 'no_cost', PaybackLearning::NO_COST],
             ['paid_customers', [], 'paid_customers_exceed_all', PaybackLearning::BLOCKS],
+            ['partial_cost', [], 'partial_costs', PaybackLearning::RATIOS],
             ['a_code_not_known', [], 'unknown', PaybackLearning::BLOCKS],
         ];
         $causes = [];
@@ -159,6 +160,13 @@ final class PaybackLearningTest extends TestCase
                 self::assertSame([$code], $out['learning']['blocked_by']);
                 self::assertNull($out['learning']['cac_ceiling']);
                 self::assertNull($out['learning']['predicted_value']);
+            } elseif ($decision === PaybackLearning::RATIOS) {
+                self::assertSame([$code => 'Measured problem.'], $out['problems'], "$cause keeps the measured problem");
+                self::assertNull($out['ltv_cac'], "$cause leaves no learned ratio");
+                self::assertNull($out['verdict'], "$cause leaves no verdict");
+                self::assertNotSame(500.0, $out['ltv'], "$cause keeps the learned lifetime value");
+                self::assertNull($out['learning']['blocked_by']);
+                self::assertNotNull($out['learning']['cac_ceiling']);
             } else {
                 self::assertNull($out['problems'], "$cause is about history: the learned figures stand");
                 self::assertNotNull($out['ltv_cac']);

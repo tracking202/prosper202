@@ -8,6 +8,7 @@ use Api\V3\Controllers\PaybackController;
 use Api\V3\Exception\ConflictException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Ltv\Payback\Learning\FitAlreadyRunning;
 use Prosper202\Ltv\Payback\Learning\FitDeadline;
@@ -91,6 +92,7 @@ final class PaybackLearningIntegrationTest extends TestCase
             [
             '202_clicks', '202_click_latest_visits', '202_customers', '202_subscriptions', '202_revenue_events',
             '202_ppc_accounts', '202_ppc_networks', '202_aff_campaigns', '202_payback_learning', '202_users_pref',
+            '202_dataengine',
             ] as $table
         ) {
             $this->exec("TRUNCATE TABLE $table");
@@ -529,5 +531,75 @@ final class PaybackLearningIntegrationTest extends TestCase
         } finally {
             ini_set('error_log', (string) $log);
         }
+    }
+    public function testAFitThatCannotBeSavedIsAFailedFit(): void
+    {
+        $this->seedBook();
+        $this->exec("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
+            install_hash, user_hash, user_timezone) VALUES (1, 'u1', '', '', '', 0, '', '', 'UTC')");
+        $this->exec("INSERT INTO 202_users_pref (user_id, user_account_currency) VALUES (1, 'USD')");
+        $this->exec('DROP TRIGGER IF EXISTS p202_test_refuse_fitted');
+        $this->exec("CREATE TRIGGER p202_test_refuse_fitted BEFORE INSERT ON 202_payback_learning FOR EACH ROW
+            BEGIN IF NEW.status = 'fitted' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'; END IF; END");
+        try {
+            $refresh = new PaybackLearningRefresh($this->conn());
+            $thrown = null;
+            try {
+                $refresh->refresh(1, self::$now);
+            } catch (\Throwable $e) {
+                $thrown = $e;
+            }
+            self::assertInstanceOf(QueryException::class, $thrown, 'a model that was not saved is not a fit');
+            self::assertStringContainsString('refused', $thrown->getMessage());
+            $stored = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
+            self::assertSame(['failed', null, 1, 'a database query failed; the server\'s error log has the details.'],
+                [$stored['status'], $stored['model'], $stored['failures'], $stored['failure']]);
+            self::assertSame(self::$now, $stored['tried_at']);
+
+            $log = ini_set('error_log', '/dev/null');
+            try {
+                self::assertSame(['fitted' => 0, 'failed' => 1], $refresh->due(self::$now + 2 * self::DAY, time() + 30));
+            } finally {
+                ini_set('error_log', (string) $log);
+            }
+            self::assertSame(2, (new PaybackLearningStore($this->conn()))->read(1, 'USD')['failures']);
+        } finally {
+            $this->exec('DROP TRIGGER IF EXISTS p202_test_refuse_fitted');
+        }
+    }
+
+    public function testDaysWithClicksAndNoCostInTheRangeLeaveASourceWithoutLearnedRatios(): void
+    {
+        $this->seedBook();
+        $this->account();
+        (new PaybackLearningRefresh($this->conn()))->refresh(1, self::$now);
+        $from = self::utc('2026-11-01 00:00');
+        // Account 1 has cost on its first day only, and 20 clicks on each of
+        // three more; account 2 has cost on every day it had clicks.
+        $rows = [];
+        $click = 900000;
+        foreach ([[1, 0, 2.5], [1, 3, 0.0], [1, 5, 0.0], [1, 6, 0.0], [2, 0, 1.0], [2, 4, 1.0]] as [$acct, $day, $cpc]) {
+            for ($k = 0; $k < 20; $k++) {
+                $rows[] = sprintf('(1, %d, %d, 0, %d, 10, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, %s)', ++$click,
+                    $from + $day * self::DAY + 3600 + $k, $acct, number_format($cpc, 5, '.', ''));
+            }
+        }
+        $this->exec('INSERT INTO 202_dataengine (user_id, click_id, click_time, aff_campaign_id, ppc_account_id,
+            ppc_network_id, landing_page_id, keyword_id, ip_id, click_referer_site_url_id, device_id, click_filtered,
+            click_bot, click_lead, clicks, click_out, leads, payout, income, cost) VALUES ' . implode(', ', $rows));
+
+        $answer = (new PaybackController(self::$db, 1))->payback(['by' => 'ppc_account', 'gross_margin_pct' => '80',
+            'time_from' => (string) $from, 'time_to' => (string) self::utc('2026-11-10 23:59')], self::$now);
+        $rows = array_column($answer['data'], null, 'id');
+        self::assertEqualsWithDelta(50.0, $rows[1]['spend'], 1e-9);
+        self::assertSame('3 of the 4 days it had clicks in this range have no cost recorded (the first on 2026-11-04,'
+            . ' the last on 2026-11-07), 60 of its 80 clicks: its cost per customer would read as lower than it is.',
+            $rows[1]['problems']['partial_cost']);
+        self::assertNull($rows[1]['cac']);
+        self::assertNull($rows[1]['ltv_cac']);
+        self::assertNull($rows[1]['verdict']);
+        self::assertSame(['cause' => 'partial_costs', 'decision' => PaybackLearning::RATIOS],
+            $rows[1]['learning']['problem_decisions']['partial_cost']);
+        self::assertArrayNotHasKey('partial_cost', $rows[2]['problems'] ?? []);
     }
 }

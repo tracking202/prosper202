@@ -178,6 +178,12 @@ final class SimulationHarness
             'ltv_cac_low' => $row['ltv_cac_low'],
             'ltv_cac_high' => $row['ltv_cac_high'],
             'verdict' => $row['verdict'],
+            'young' => isset($row['learning']['young']) && $row['learning']['young']['young'],
+            // What the account can see of the row, for grouping results by it.
+            'features' => isset($row['learning']['credibility']) ? array_map(
+                static fn (array $c): array => ['credible' => $c['credible'], 'z' => $c['z'], 'k' => $c['k']],
+                $row['learning']['credibility']
+            ) : null,
         ];
     }
 

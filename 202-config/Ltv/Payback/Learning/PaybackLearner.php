@@ -20,7 +20,7 @@ use Prosper202\Ltv\Payback\Learning\Prior\PriorChain;
 final class PaybackLearner
 {
     /** Bumped when the model's shape or meaning changes: a stored fit of another version is refitted. */
-    public const int MODEL_VERSION = 1;
+    public const int MODEL_VERSION = 2;
 
     /** A new subscriber's first week is read from those who began within this many days. */
     public const int WINDOW_DAYS = 90;
@@ -61,6 +61,8 @@ final class PaybackLearner
         $backtest = Backtest::run($h, $priors, $options);
         $deadline?->check();
         $model = self::core($h, $priors, $backtest['chosen'], true, $options);
+        $deadline?->check();
+        $model['young_sources'] = YoungSources::fit($h, $model, $deadline);
         $deadline?->check();
         if ($model['subscriptions'] !== null) {
             $model['subscriptions']['curve']['reason'] = $backtest['reason'];
@@ -115,6 +117,8 @@ final class PaybackLearner
             'subscriptions' => null,
             'buyers' => null,
             'shares' => ['annual' => 0.0, 'buyer' => 0.0],
+            // The share of trials that go on to pay, for the customers a source's spend has on trial now.
+            'trial_conversion' => round($h->trialConversion(), 6),
             'sources' => [],
         ];
         foreach ($h->subAnnual as $annual) {

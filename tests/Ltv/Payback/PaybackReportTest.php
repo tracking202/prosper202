@@ -505,4 +505,48 @@ final class PaybackReportTest extends TestCase
         self::assertSame(array_sum(array_column($new, 'new_paying')), $page['total']['new_customers']);
         self::assertLessThan(48 * 1024 * 1024, $used, 'a page of 51 rows over 40,000 sources');
     }
+    public function testDaysWithClicksAndNoCostLeaveACostedSourceWithoutRatios(): void
+    {
+        $day = static fn (string $d, ?int $id, int $clicks, float $cost): array
+            => ['period' => $d, 'group_id' => $id, 'group_name' => null, 'total_clicks' => $clicks, 'total_cost' => $cost];
+        $days = PaybackReport::costDays([
+            $day('2026-03-02', 1, 40, 120.0),
+            $day('2026-03-01', 1, 30, 0.0),
+            $day('2026-03-03', 1, 4, 0.0),
+            $day('2026-03-04', 1, 20, 0.0),
+            $day('2026-03-01', 2, 50, 0.0),
+            $day('2026-03-02', 2, 10, 0.0),
+            $day('2026-03-01', 3, 25, 75.0),
+            $day('2026-03-01', null, 99, 0.0),
+        ]);
+        self::assertSame(['days' => 4, 'clicks' => 94, 'gap_days' => ['2026-03-01', '2026-03-04'], 'gap_clicks' => 50,
+            'costed_days' => 1], $days[1], 'a day under the click floor is no gap; gaps run oldest first');
+        self::assertSame([], $days[2]['gap_days'], 'no cost on any day is the spend problem, not a gap');
+        self::assertSame([], $days[3]['gap_days']);
+        self::assertArrayNotHasKey(0, $days, 'clicks no source carries are no source\'s');
+
+        $report = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 120.0], ['id' => 3, 'name' => 'Social', 'cost' => 75.0]],
+            [self::newRow(1, 30), self::newRow(3, 30)],
+            [self::subs(1, 40, 2000.0, 40, 10, 6), self::subs(3, 40, 2000.0, 40, 10, 6)],
+            [self::move(1, 10000.0, 300.0, 100.0, 200.0), self::move(3, 10000.0, 300.0, 100.0, 200.0)]
+        );
+        self::assertNotNull($report['rows'][0]['ltv_cac']);
+        $out = PaybackReport::withCostGaps($report, $days);
+        [$gappy, $whole] = $out['rows'];
+        self::assertSame(1, $gappy['id']);
+        foreach (PaybackReport::COST_FIGURES as $key) {
+            self::assertNull($gappy[$key], "$key rests on a cost that misses days");
+        }
+        self::assertSame($report['rows'][0]['ltv'], $gappy['ltv'], 'the lifetime value needs no cost');
+        self::assertSame('2 of the 4 days it had clicks in this range have no cost recorded (the first on 2026-03-01,'
+            . ' the last on 2026-03-04), 50 of its 94 clicks: its cost per customer would read as lower than it is.',
+            $gappy['problems']['partial_cost']);
+        self::assertStringStartsWith('Not judged: ', $gappy['verdict_reason']);
+        self::assertSame($report['rows'][1], $whole);
+        self::assertSame(PaybackReport::summary($out['rows']), $out['summary']);
+
+        $this->expectException(\UnexpectedValueException::class);
+        PaybackReport::costDays([['period' => '2026-03-01', 'group_id' => 1, 'total_clicks' => 3]]);
+    }
 }

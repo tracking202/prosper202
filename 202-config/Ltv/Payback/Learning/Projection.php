@@ -67,11 +67,13 @@ final class Projection
         $season = self::season($model, $seasonWeights);
         $mixture = $subs['mixture_account'] ?? [1.0];
         $window = $subs['mixture_window'] ?? $mixture;
+        $churn = $rel($sources['churn'] ?? null);
+        $own = ($sources['churn'] ?? null) !== null ? $churn['z'] : $rel($sources['repeats'] ?? null)['z'];
 
         return [
             'buyer_share' => $share($sources['buyer_share'] ?? null, (float) ($model['shares']['buyer'] ?? 0.0)),
             'annual_share' => $share($sources['annual_share'] ?? null, (float) ($model['shares']['annual'] ?? 0.0)),
-            'churn' => $rel($sources['churn'] ?? null),
+            'churn' => $churn,
             'revenue' => $rel($sources['revenue'] ?? null),
             'repeats' => $rel($sources['repeats'] ?? null),
             'buyer_first' => $rel($sources['buyer_first'] ?? null),
@@ -81,6 +83,9 @@ final class Projection
             // subscribers, or (0) the account's in their place.
             'mixture_subscribers' => $dim === null ? null : (int) ($sources['mixture_subscribers'][$id ?? 0] ?? 0),
             'season' => $season,
+            // A source launched into the account, by how much of it its own
+            // history does not yet carry (YoungSources).
+            'young' => $dim === null || $id === null ? null : YoungSources::correction($model, $dim, $id, $own),
         ];
     }
 
@@ -249,6 +254,11 @@ final class Projection
             }
         }
 
+        $young = $group['young'] ?? null;
+        if ($young !== null) {
+            $factor = $logNormal($young);
+            $revenue = array_map(static fn (float $v): float => $v * $factor, $revenue);
+        }
         $bias = $model['bias'] ?? null;
         if ($bias !== null) {
             $factor = $logNormal(['value' => $bias['factor'], 'variance' => $bias['variance']]);

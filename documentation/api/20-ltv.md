@@ -272,6 +272,15 @@ stopped it):
 | `no_churn_measured`, `no_active_subscription` | `history`: the model's figures stand |
 | `refunds_took_everything`, `other_currency`, `gross_margin`, `churn_out_of_range`, `everyone_stopped_paying`, `paid_customers_exceed_all`, any other | `blocks`: the measured figures and problems stay |
 | `no_cost` | the lifetime value is the model's; the ratios stay empty |
+| `partial_costs` | `ratios`: the lifetime value is the model's; the ratios, verdict and cost per customer stay empty and the problem stays |
+
+`partial_cost` is read from the day-by-day cost of each source over the
+range: a source with cost on some days and, on others, 5 or more clicks with
+no cost recorded has a cost per customer that would read as lower than it
+is, so every figure resting on it is left empty and the problem names the
+days and clicks. When the day-by-day series of every source is longer than
+the reports' 2000 rows, each costed source on the page is read on its own,
+and a range of more than 2000 days is then refused (`422`, `time_from`).
 
 Inputs that look incomplete do not stop the figures but leave them at
 `low` confidence with an `unsure` verdict (`learning.input_warnings` on a
@@ -321,6 +330,25 @@ not counted).
   yet seen at the account's chance of one still coming), and trials not yet
   paid count at the share of trials that pay, so a source in its first
   weeks does not read as one whose customers never refund or never trial.
+  The cost per customer counts a customer still on a trial at the same
+  share: the spend bought them too.
+- **New sources** (each row's `learning.young`): a source first seen 90 or
+  more days after the account's first subscriber, within the last year, is
+  a launch. Until its own cancellations carry its figures (churn `z` below
+  0.3, `young: true`) they are the account's, moved by its first weeks, and
+  `label` says so. Where the account has 3 or more earlier launches first
+  seen 150 or more days ago with 30 or more subscribers, each (the 20 most
+  recent) is read twice: as it looked 7 and 14 days in (the account's
+  figures moved by the first weeks its subscribers had shown by then) and as
+  it turned out. The mean of
+  the log of turned out over looked (`shift`, as a share), with one launch's
+  worth of no shift added, moves a young source's figures, and their spread
+  (`spread`, a log standard deviation, the mean's own uncertainty included)
+  widens its ranges, both in proportion to the share of its figures its own
+  history does not carry (`weight`, `1 - z`). With fewer launches (`basis:
+  default`) nothing moves it, its ranges widen by a log spread of 0.10, and
+  a young source's verdict is `unsure` at `low` confidence: it is not judged
+  on the account's figures alone.
 - **Track record** (`learning.backtest`): the backtest forecasts scored at 3,
   6 and 12 months against what the customers paid: median error, mean
   error and how often the outcome fell inside the 80% range, in one

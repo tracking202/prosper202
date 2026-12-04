@@ -82,6 +82,98 @@ final class PaybackReport
     private const int MOST_TO_SETTLE = 10000;
 
     /**
+     * A day with at least this many clicks and no cost, of a source that has
+     * cost on other days of the range, is a day whose cost was not recorded.
+     */
+    public const int COST_GAP_MIN_CLICKS = 5;
+
+    /** The figures a cost per customer feeds: what a source's partial cost leaves empty. */
+    public const array COST_FIGURES = ['cac', 'cac_low', 'cac_high', 'payback_months', 'payback_low', 'payback_high',
+        'cash_payback_months', 'simple_payback_months', 'ltv_cac', 'ltv_cac_low', 'ltv_cac_high',
+        'profit_per_customer', 'payback_mark', 'ltv_cac_mark', 'confidence', 'verdict', 'customers_to_settle',
+        'levers'];
+
+    /**
+     * Each source's days in the range by clicks and cost, from the reports'
+     * day-by-day series grouped by source (ReportsController::timeseries()).
+     *
+     * @param list<array<string, mixed>> $days rows with period, group_id, total_clicks and total_cost
+     * @return array<int, array{days: int, clicks: int, gap_days: list<string>, gap_clicks: int, costed_days: int}>
+     */
+    public static function costDays(array $days): array
+    {
+        $out = [];
+        foreach ($days as $day) {
+            foreach (['period', 'group_id', 'total_clicks', 'total_cost'] as $key) {
+                if (!array_key_exists($key, $day)) {
+                    throw new \UnexpectedValueException("A day of the cost series has no $key.");
+                }
+            }
+            if ($day['group_id'] === null) {
+                continue;
+            }
+            $id = (int) $day['group_id'];
+            $clicks = (int) $day['total_clicks'];
+            $cost = (float) $day['total_cost'];
+            $out[$id] ??= ['days' => 0, 'clicks' => 0, 'gap_days' => [], 'gap_clicks' => 0, 'costed_days' => 0];
+            $out[$id]['days'] += $clicks > 0 ? 1 : 0;
+            $out[$id]['clicks'] += $clicks;
+            $out[$id]['costed_days'] += $cost > 0 ? 1 : 0;
+            if ($clicks >= self::COST_GAP_MIN_CLICKS && !($cost > 0)) {
+                $out[$id]['gap_days'][] = (string) $day['period'];
+                $out[$id]['gap_clicks'] += $clicks;
+            }
+        }
+        foreach ($out as $id => $entry) {
+            // A source with no cost on any day has no cost at all: that is the spend problem, not a gap.
+            if ($entry['costed_days'] === 0) {
+                $out[$id]['gap_days'] = [];
+                $out[$id]['gap_clicks'] = 0;
+            }
+            sort($out[$id]['gap_days']);
+        }
+
+        return $out;
+    }
+
+    /**
+     * A source whose cost covers only some of its days in the range (costDays())
+     * keeps its lifetime value, and every figure its cost per customer feeds
+     * is left empty, with the problem partial_cost: its cost would read as
+     * lower than it is.
+     *
+     * @param array<string, mixed> $report build()'s answer
+     * @param array<int, array<string, mixed>> $costDays costDays() for (at least) the report's rows
+     * @return array<string, mixed>
+     */
+    public static function withCostGaps(array $report, array $costDays): array
+    {
+        foreach ($report['rows'] as $k => $row) {
+            $gaps = $costDays[$row['id']]['gap_days'] ?? [];
+            if (!($row['spend'] > 0) || $gaps === []) {
+                continue;
+            }
+            $entry = $costDays[$row['id']];
+            $problem = sprintf(
+                '%d of the %d days it had clicks in this range have no cost recorded (%s), %d of its %d clicks:'
+                . ' its cost per customer would read as lower than it is.',
+                count($gaps),
+                $entry['days'],
+                count($gaps) === 1 ? 'on ' . $gaps[0] : 'the first on ' . $gaps[0] . ', the last on ' . end($gaps),
+                $entry['gap_clicks'],
+                $entry['clicks']
+            );
+            $row = array_replace($row, array_fill_keys(self::COST_FIGURES, null));
+            $row['problems'] = ($row['problems'] ?? []) + ['partial_cost' => $problem];
+            $row['verdict_reason'] = 'Not judged: ' . implode(' ', $row['problems']);
+            $report['rows'][$k] = $row;
+        }
+        $report['summary'] = self::summary($report['rows']);
+
+        return $report;
+    }
+
+    /**
      * @param list<array{id: int, name: string, cost: float}> $spend the reports' cost per source in the window
      * @param float $totalSpend the reports' cost in the window, sources or none
      * @param list<array<string, mixed>> $newCustomers PaybackMeasures::newCustomers()

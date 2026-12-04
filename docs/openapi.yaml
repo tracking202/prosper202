@@ -21604,6 +21604,11 @@ components:
         problems:
           type: object
           nullable: true
+          description: >-
+            What kept figures off the row, by code. partial_cost: on some of
+            the days it had 5 or more clicks in the range no cost was
+            recorded, so its cost per customer and every figure resting on it
+            are null.
           additionalProperties: {type: string}
         measured: {$ref: '#/components/schemas/LtvPaybackMeasured'}
         learning: {$ref: '#/components/schemas/LtvPaybackRowLearning'}
@@ -21686,9 +21691,11 @@ components:
             model's figures: history (too little history to measure; the
             model's figures stand), blocks (the inputs themselves; the
             measured figures and problems stay and cac_ceiling and
-            predicted_value are null) or no_cost (nothing spent; the lifetime
-            value is the model's, the ratios stay empty). A cause not known
-            blocks.
+            predicted_value are null), no_cost (nothing spent; the lifetime
+            value is the model's, the ratios stay empty) or ratios (the cost
+            covers only some of the range's days; the lifetime value is the
+            model's, the ratios, verdict and cost per customer stay empty and
+            the problem stays). A cause not known blocks.
           additionalProperties:
             type: object
             properties:
@@ -21696,8 +21703,8 @@ components:
                 type: string
                 enum: [refunds_took_everything, other_currency, no_active_subscription, gross_margin,
                   no_churn_measured, churn_out_of_range, everyone_stopped_paying, no_cost,
-                  paid_customers_exceed_all, unknown]
-              decision: {type: string, enum: [history, blocks, no_cost]}
+                  paid_customers_exceed_all, partial_costs, unknown]
+              decision: {type: string, enum: [history, blocks, no_cost, ratios]}
         blocked_by:
           type: array
           nullable: true
@@ -21715,6 +21722,35 @@ components:
             properties:
               code: {type: string, enum: [data_gap, refunds_missing, other_currency]}
               message: {type: string}
+        young:
+          type: object
+          nullable: true
+          description: >-
+            A source launched into the account (first seen 90 or more days
+            after its first subscriber) within the last year; null for any
+            other. Its figures are moved and widened by how the account's
+            earlier launches turned out against their first weeks, in
+            proportion to weight.
+          properties:
+            young:
+              type: boolean
+              description: >-
+                Its own cancellations do not yet carry its figures (churn
+                credibility below 0.3): they are the account's, moved by its
+                first weeks. On the account's figures alone (basis default)
+                the verdict is unsure.
+            label: {type: string, nullable: true, description: What the figures are based on, while young}
+            age_days: {type: integer}
+            basis:
+              type: string
+              enum: [launches, default]
+              description: >-
+                launches when 3 or more earlier launches could be read;
+                default otherwise (no shift, a log spread of 0.10)
+            launches: {type: integer, description: Earlier launches read}
+            shift: {type: number, description: What the launches moved a source's value by, as a share}
+            spread: {type: number, description: How far a launch landed from its first weeks' read, a log standard deviation}
+            weight: {type: number, description: The share of its figures its own history does not carry (1 - z)}
 
     LtvPaybackLearning:
       description: >-
