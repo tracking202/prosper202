@@ -2,7 +2,7 @@
 
 ## What is Prosper202?
 
-Prosper202 is analytics tracking software that enables users to track profit and loss, conversion metrics, do split testing, and much more. We can track almost any traffic source and pretty much any affiliate offer/network/advertiser. We are not an affiliate network software nor are we a media server. Prosper202 was specifically designed to help people track their marketing campaigns and how well it's doing. Whether you are an affiliate, a small business owner, an agency, a product owner, etc.. we can help. Unsure if Prosper202 is right for you, feel free to contact us and ask.
+Prosper202 is analytics tracking software that enables users to track profit and loss, conversion metrics, do split testing, and much more. We can track almost any traffic source and pretty much any offer, network or advertiser. We are not network software nor are we a media server. Prosper202 was specifically designed to help people track their marketing campaigns and how well it's doing. Whether you are a small business owner, an agency, a media buyer or a product owner, we can help. Unsure if Prosper202 is right for you, feel free to contact us and ask.
 
  ## What is the difference between Tracking202 and Prosper202?
 
@@ -144,7 +144,7 @@ We do not.
 
  ## I am new to all of this, will you train me?
 
-If you are one of our paid support subscribers, we will help you learn how to use our software. If you want us to train you on how to do affiliate marketing, we have a separate course coming out soon you can pay for that will address that. Please contact us for any updates.
+If you are one of our paid support subscribers, we will help you learn how to use our software. If you want us to train you on how to do online marketing, we have a separate course coming out soon you can pay for that will address that. Please contact us for any updates.
 
  ## Can I reset test clicks or block my IP from testing?
 
