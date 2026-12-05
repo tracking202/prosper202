@@ -247,6 +247,53 @@ final class LearningIntegrationTest extends TestCase
         self::assertSame('held_default', self::one('SELECT status FROM 202_learned_settings WHERE user_id = ' . self::OWNER)['status']);
     }
 
+    public function testTwoFirstWritesOfOneRowThatDeadlockAreRetried(): void
+    {
+        if (!function_exists('pcntl_fork')) {
+            self::markTestSkipped('pcntl is needed to hold a second session open');
+        }
+        $open = static function (): \mysqli {
+            $d = new \mysqli(getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'), (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+            $d->query('SET SESSION innodb_lock_wait_timeout = 20');
+
+            return $d;
+        };
+        $owner = self::OWNER;
+        $network = self::NETWORK;
+        // The child locks the absent row's gap, then inserts it after the hold has
+        // taken the same gap: a deadlock. Its earlier writes make the hold the victim.
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            mysqli_report(MYSQLI_REPORT_STRICT | MYSQLI_REPORT_ERROR);
+            try {
+                $c = $open();
+                (new Connection($c))->transaction(static function () use ($c, $owner, $network): void {
+                    for ($i = 0; $i < 5; $i++) {
+                        $c->query("INSERT INTO 202_learned_setting_history (user_id, setting_key, subject_kind, subject_id, changed_at, learner_version, status)"
+                            . " VALUES ({$owner}, 'test.weight', 'account', 0, 1, 1, 'default')");
+                    }
+                    $c->query("SELECT status FROM 202_learned_settings WHERE user_id = {$owner} AND setting_key = 'test.threshold'"
+                        . " AND subject_kind = 'ppc_network' AND subject_id = {$network} FOR UPDATE");
+                    usleep(1_500_000);
+                    $c->query("INSERT INTO 202_learned_settings (user_id, setting_key, subject_kind, subject_id, learner_version, status, default_json, failures)"
+                        . " VALUES ({$owner}, 'test.threshold', 'ppc_network', {$network}, 1, 'default', '{\\\"threshold\\\":10}', 0)");
+                });
+            } catch (\Throwable) {
+                posix_kill(getmypid(), SIGKILL);
+            }
+            posix_kill(getmypid(), SIGKILL);
+        }
+        usleep(500_000);
+        $held = (new LearnedSettingStore(new Connection($open())))
+            ->hold(self::OWNER, 'test.threshold', new Subject('ppc_network', self::NETWORK), 1, ['threshold' => 10.0], time());
+        pcntl_waitpid($pid, $status);
+
+        self::assertTrue($held);
+        self::assertSame('held_default', self::one('SELECT status FROM 202_learned_settings WHERE user_id = ' . self::OWNER
+            . " AND subject_kind = 'ppc_network' AND subject_id = " . self::NETWORK)['status']);
+    }
+
     public function testAFailingLearnerBacksOffAndKeepsTheLastValueForFourteenDays(): void
     {
         $setting = new FakeLearnedSetting();

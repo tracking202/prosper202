@@ -18,6 +18,8 @@ final class LearnedSettingStore implements LearnedRowWriter
 {
     public const int HISTORY_KEEP = 20;
 
+    private const int DEADLOCK_TRIES = 3;
+
     private const string COLUMNS = 'user_id, setting_key, subject_kind, subject_id, learner_version, status, value_json,'
         . ' default_json, evidence_json, verdict_json, failure_reason, checked_at, fitted_at, failures, next_check_at';
 
@@ -67,7 +69,7 @@ final class LearnedSettingStore implements LearnedRowWriter
      */
     public function recordOutcome(int $userId, string $key, Subject $subject, int $now, callable $build): bool
     {
-        return $this->conn->transaction(function () use ($userId, $key, $subject, $now, $build): bool {
+        return $this->inTransaction(function () use ($userId, $key, $subject, $now, $build): bool {
             [$raw, $prev] = $this->locked($userId, $key, $subject);
             if ($raw !== null && $raw['status'] === LearnedStatus::HELD_DEFAULT) {
                 return false;
@@ -95,7 +97,7 @@ final class LearnedSettingStore implements LearnedRowWriter
      */
     public function hold(int $userId, string $key, Subject $subject, int $version, array $default, int $now): bool
     {
-        return $this->conn->transaction(function () use ($userId, $key, $subject, $version, $default, $now): bool {
+        return $this->inTransaction(function () use ($userId, $key, $subject, $version, $default, $now): bool {
             [$raw, $prev] = $this->locked($userId, $key, $subject);
             if ($raw !== null && $raw['status'] === LearnedStatus::HELD_DEFAULT) {
                 return false;
@@ -130,7 +132,7 @@ final class LearnedSettingStore implements LearnedRowWriter
      */
     public function release(int $userId, string $key, Subject $subject, int $version, array $default, int $now): bool
     {
-        return $this->conn->transaction(function () use ($userId, $key, $subject, $version, $default, $now): bool {
+        return $this->inTransaction(function () use ($userId, $key, $subject, $version, $default, $now): bool {
             [$raw, $prev] = $this->locked($userId, $key, $subject);
             if ($raw === null || $raw['status'] !== LearnedStatus::HELD_DEFAULT) {
                 return false;
@@ -179,6 +181,28 @@ final class LearnedSettingStore implements LearnedRowWriter
         }
 
         return $out;
+    }
+
+    /**
+     * $fn in a transaction of its own, run again after a deadlock: two first
+     * writes of one absent row (a hold and a run) take the same gap lock and
+     * one is rolled back whole (#34). A lock wait timeout is not retried.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function inTransaction(callable $fn): mixed
+    {
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $this->conn->transaction($fn);
+            } catch (\Throwable $e) {
+                if ($attempt >= self::DEADLOCK_TRIES || !Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                    throw $e;
+                }
+            }
+        }
     }
 
     /**
