@@ -834,6 +834,12 @@ try {
             // (TestPlansController): a calculator, reading no account data
             // but the account's zone for today's date.
             $r->get('/test-plan',  fn() => $crud(\Api\V3\Controllers\TestPlansController::class)->calculator($queryParams));
+            // Budget moves are drawn from spend and revenue, so there is no
+            // masked version: the answer is the money (RolePermissionTest).
+            $r->get('/budget-curves', function () use ($auth, $db, $crud, $queryParams) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\BudgetCurvesController::class)->curves($queryParams);
+            });
             // Each flagged address with its clicks and what they cost, the
             // review request and the exclusion lists: the visitors' addresses
             // and the money would still say what masked figures hide, so it
@@ -1794,7 +1800,8 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|bot-clicks|skills[/{id}|/check]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
+                    . 'bot-clicks|budget-curves|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
