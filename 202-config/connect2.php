@@ -431,6 +431,8 @@ function p202ClickOwner(int $clickId): ?array
  * (RequestSignals::consentGiven()).
  * One decision for both: a visitor held back from the cookie was still
  * matched by address.
+ * The signed click context (t202ctx) asks it too, with no campaign
+ * setting: rtr.php's URL token and the tracking202ctx cookie.
  *
  * @param array<string, mixed> $get
  */
@@ -491,6 +493,25 @@ function p202ClickCookieJs(array $cookies): string
     }
 
     return $js;
+}
+
+/**
+ * The tracking202ctx cookie (ClickContext) for the click the landing page
+ * script just recorded: set only for a visitor the privacy setting tracks who
+ * has not refused (p202_consent, Global Privacy Control), for an account that
+ * mints a token. Otherwise one an earlier pageview set is expired, so the Maxx
+ * loader never sends another click's context with this visit.
+ *
+ * @param array<string, mixed> $get
+ * @param array{acc?: int, cmp?: int, lp?: int, kw?: string, c1?: string, c2?: string, c3?: string, c4?: string, cc?: string} $click
+ */
+function p202ClickContextCookieJs(\mysqli $db, array $get, int $userId, string $clickId, array $click): string
+{
+    $set = p202MayRecogniseVisitor($get, true)
+        ? p202ClickCookieJs(\Prosper202\Lpo\ClickContext::cookieFor($db, $userId, $clickId, $click))
+        : '';
+
+    return $set !== '' ? $set : 'createCookie("' . \Prosper202\Lpo\ClickContext::COOKIE . '","",-1);' . "\n";
 }
 
 /**

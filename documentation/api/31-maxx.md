@@ -47,7 +47,7 @@ A key with no customer API key saved is a `409` with `details.reason`
 | `POST` | `/maxx/experiments/{key}/archive` | Archive (reads the current version when none is sent) |
 | `GET` | `/maxx/experiments/{key}/changes` | Who changed what: `since_id`, `limit` (1–500) |
 | `GET` | `/maxx/experiments/{key}/stats` | Visitors and conversions by variant: `days` (1–180, default 30) |
-| `GET` | `/maxx/experiments/{key}/sources` | Visitors, conversions and payout micros by variant for each Prosper202 traffic source account: `days` (1–180, default 30). A visit counts under the account its signed rotator click names, `~none` when it came with none (straight to the page) and `~other` past 24 accounts in a day; `skipped` lists days written under another set of sections |
+| `GET` | `/maxx/experiments/{key}/sources` | Visitors, conversions and payout micros by variant for each Prosper202 traffic source account: `days` (1–180, default 30). A visit counts under the account its signed Prosper202 click names (a rotator link, or the landing page script's click for a visit straight to the page), `~none` when it came with none and `~other` past 24 accounts in a day; `skipped` lists days written under another set of sections |
 | `GET` | `/maxx/experiments/{key}/insights` | Segments worth splitting the test by, each with the `warm_from` to send with them |
 | `GET` | `/maxx/experiments/{key}/live` | Today's live counters, by variant |
 | `POST` | `/maxx/experiments/{key}/edit-link` | A short-lived link to the visual editor, for a person to open |

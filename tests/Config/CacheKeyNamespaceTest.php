@@ -37,6 +37,7 @@ final class CacheKeyNamespaceTest extends TestCase
         '202-account/api-integrations.php' => self::BY_SYSTEM_HASH,
         '202-config/Click/FacebookPixelAssistantScript.php' => self::BY_CACHE_NAMESPACE,
         '202-config/Click/UnsavedClickRedirects.php' => 'a log line\'s rate limit, by the script\'s path: no install\'s data',
+        '202-config/Lpo/ClickContext.php' => self::BY_SYSTEM_HASH,
         '202-config/Database/InstallIdCache.php' => 'the namespace\'s install id itself, by machine, directory and database',
         '202-config/Report/FilterChoicesCache.php' => self::BY_SYSTEM_HASH,
         '202-config/Repository/LookupRepositoryFactory.php' => self::BY_CACHE_NAMESPACE,
@@ -49,7 +50,6 @@ final class CacheKeyNamespaceTest extends TestCase
         'tracking202/redirect/dl.php' => self::BY_SYSTEM_HASH,
         'tracking202/redirect/lp.php' => self::BY_SYSTEM_HASH,
         'tracking202/redirect/off.php' => self::BY_SYSTEM_HASH,
-        'tracking202/redirect/rtr.php' => self::BY_SYSTEM_HASH,
     ];
 
     private const SETUP_URL = 'the redirect fallback\'s URL (a Setup value no upgrade changes), kept warm across'
@@ -62,8 +62,8 @@ final class CacheKeyNamespaceTest extends TestCase
         'tracking202/redirect/off.php' => [4, self::SETUP_URL],
         '202-account/account.php' => [6, 'the account\'s settings for the redirects, Setup values no upgrade changes'],
         '202-config/functions-shared.php' => [1, 'p202CachedRead(): rows of the SQL that keys it, for minutes'],
-        'tracking202/redirect/rtr.php' => [1, 'the Landing Page Optimizer settings read, for three minutes'],
-        '202-account/api-integrations.php' => [1, 'removes rtr.php\'s settings entry, so it names the same key'],
+        '202-config/Lpo/ClickContext.php' => [1, 'the Landing Page Optimizer settings read, for three minutes;'
+            . ' lpo_ctx_pref_cache_bust() removes the entry by the same key'],
         '202-config/Repository/LookupRepositoryFactory.php' => [1, 'cacheNamespace() itself'],
         '202-config/Report/FilterChoicesCache.php' => [1, 'report filter choices are cached for five minutes'],
     ];

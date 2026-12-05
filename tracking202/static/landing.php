@@ -490,6 +490,7 @@ if (p202Refused || p202ConsentPreset === false) {
     p202Store('del', P202_CONSENT_AT_KEY);
     p202Store('del', P202_LPID_KEY);
     p202SubidOrigForget();
+    p202ClickContextForget();
 }
 
 window.p202 = (window.p202 && typeof window.p202 === 'object') ? window.p202 : {};
@@ -508,6 +509,7 @@ window.p202.consent = function(given) {
         p202PurLinkRevoked = true;
         p202PurLinkPending = null;
         p202SubidOrigForget();
+        p202ClickContextForget();
         p202ConfigurePurLinks(null);
     } else if (given === true && !p202Gpc && before !== 'granted') {
         p202Store('set', P202_CONSENT_KEY, '1');
@@ -943,6 +945,11 @@ function p202SubidOrigForget() {
         var name = all[i].replace(/^ +/, '').split('=')[0];
         if (name.indexOf('_t202SubidOrig') === 0) { eraseCookie(name); }
     }
+}
+// The click's signed context (tracking202ctx, set by record.php's answer for
+// the Landing Page Optimizer): a refusal leaves none for the loader to send.
+function p202ClickContextForget() {
+    eraseCookie('tracking202ctx');
 }
 function p202ConfigurePurLinks(pageview) {
     if (!p202PurLinkEnabled || !window.p202PurLink) { return; }
