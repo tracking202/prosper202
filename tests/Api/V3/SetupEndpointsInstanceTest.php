@@ -212,7 +212,7 @@ final class SetupEndpointsInstanceTest extends TestCase
 
         [$status, $body] = self::call(self::$key, 'GET', '/landing-pages/' . self::$ids['advanced'] . '/code');
         $this->assertSame(422, $status);
-        $this->assertSame('Please select an affiliate campaign or rotator', $body['message'], 'the page\'s own sentence');
+        $this->assertSame('Please select a campaign or rotator', $body['message'], 'the page\'s own sentence');
     }
 
     public function testThePostbackUrlRecordsTheConversion(): void

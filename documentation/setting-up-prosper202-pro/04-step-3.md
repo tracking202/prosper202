@@ -14,7 +14,7 @@ PLEASE NOTE: There is also a new transaction ID system that allows users to trac
 
 The first is through our DNI partner network setup. Currently, at the time of writing this document, we support two different Direct Network Integration partners: G4Offers and AdCommunal. **[Click here a current list of DNI support networks](../partnering-with-us/02-dni-networks.md)**. Below is an example of how to setup this campaign through DNI with AdCommunal but G4Offers should be similar.
 
-Please note you should apply and already be an approved affiliate for these networks before you can do the following.
+Please note you should already have an approved account with these networks before you can do the following.
 
 **Step 1: Get Your Network API Key**
 
@@ -52,7 +52,7 @@ The second method is the manual campaign setup and how Prosper202 historically w
 
 In this step, you want to enter all the campaigns you plan to promote. Begin by selecting a category from the dropdown (these are from the list of categories you added in the previous step, Step 2). Assuming you do what we normally do, it'd be a list of networks you're working with. Enter what kind of offer you are promoting in the second box. Again, you can name this whatever you want as it is for your reference. 
 
-In the example below, I chose AdCommunal (the network I added in the last step) for the Category. For Campaign Name, I will enter a name for the affiliate offer I intend to promote from AdCommunal. As an example, I can see AdCommunal offer Amazon App downloads available for promotion in the US. I actually see one for the iOS App Store (iPhones, iPads, and iPod Touches) and one for Android through the Google Play Store. 
+In the example below, I chose AdCommunal (the network I added in the last step) for the Category. For Campaign Name, I will enter a name for the offer I intend to promote from AdCommunal. As an example, I can see AdCommunal offer Amazon App downloads available for promotion in the US. I actually see one for the iOS App Store (iPhones, iPads, and iPod Touches) and one for Android through the Google Play Store. 
 
 **Amazon iOS US Offer**
 ![Screen Shot 2015-12-07 at 1.44.43 PM.png](../images/step-3-6.png)
@@ -75,22 +75,22 @@ If you just downloaded the latest version of Prosper202, this step no longer exi
 
 **Campaign URL**
 
-This is the step that has most people making mistakes or confused. This is where you grab your affiliate URL from your network and enter it here. However, there is at least one required step. You must also enter the *SubID parameter* and *SubID token* along with your affiliate URL. 
+This is the step that has most people making mistakes or confused. This is where you grab your offer URL from your network and enter it here. However, there is at least one required step. You must also enter the *SubID parameter* and *SubID token* along with your offer URL. 
 
 **[Click here to review our section on SubIDs](../tutorials-and-guides/13-subids.md)**.
 
-Every network has a unique SubID parameter. You can't just enter any SubID parameter you want. If you're unsure what the SubID parameter your network requires, please ask your affiliate manager for clarification. There are simply too many networks for us to list them all. 
+Every network has a unique SubID parameter. You can't just enter any SubID parameter you want. If you're unsure what the SubID parameter your network requires, please ask your account manager at the network. There are simply too many networks for us to list them all. 
 
-*Affiliate URL*
+*Offer URL*
 
-For this step, my affiliate URL for the offer above is as shown:
+For this step, my offer URL for the offer above is as shown:
 **http://avi.go2cloud.org/aff_c?offer_id=2834&aff_id=1234** 
 
 *SubID Parameter*
 
-Because AdCommunal runs on the HasOffers affiliate network platform, like all other HasOffers SubID parameters, theirs is **aff_sub=**
+Because AdCommunal runs on the HasOffers network platform, like all other HasOffers SubID parameters, theirs is **aff_sub=**
 
-To append the required SubID parameter, I simply just have to add an "&" and the SubID parameter itself to the end of my affiliate URL as follows:
+To append the required SubID parameter, I simply just have to add an "&" and the SubID parameter itself to the end of my offer URL as follows:
 
 **http://avi.go2cloud.org/aff_c?offer_id=2834&aff_id=1234&aff_sub=** 
 
@@ -105,7 +105,7 @@ My final link that goes into Step 3 should look like this:
 
 In other words, the formula is something like:
 
-affiliate URL + & (ampersand symbol) + SubID parameter (unique to each network) + [[subid]]
+offer URL + & (ampersand symbol) + SubID parameter (unique to each network) + [[subid]]
 
 *Other Optional Tokens*
 

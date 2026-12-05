@@ -37,9 +37,9 @@ $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 $error = [];
 
 //check variables
-	if(empty($_POST['aff_network_id'])) { $error['aff_network_id'] = 'You have not selected an affiliate network.'; }
-	if(empty($_POST['aff_campaign_id'])) { $error['aff_campaign_id'] = 'You have not selected an affiliate campaign.'; }
-	if(empty($_POST['method_of_promotion'])) { $error['method_of_promotion'] = 'You have to select your method of promoting this affiliate link.'; }
+	if(empty($_POST['aff_network_id'])) { $error['aff_network_id'] = 'You have not selected a category.'; }
+	if(empty($_POST['aff_campaign_id'])) { $error['aff_campaign_id'] = 'You have not selected a campaign.'; }
+	if(empty($_POST['method_of_promotion'])) { $error['method_of_promotion'] = 'You have to select your method of promoting this campaign.'; }
 
 	if ($error) {
 		foreach ($error as $sentence) {
@@ -111,9 +111,9 @@ $error = [];
 	$outbound_php = \Prosper202\Setup\LandingPageCode::simpleOutboundPhp($codeBase, $publicId, (string) $landing_page_row['landing_page_url'], time());
 
 	echo '<details class="p202-disclosure mb-3" data-p202-remember="setup-lp-code-php">'
-		. '<summary>Option 2: outbound PHP redirect <span class="p202-disclosure__hint">cloaks your affiliate link; needs PHP on your server</span></summary>'
+		. '<summary>Option 2: outbound PHP redirect <span class="p202-disclosure__hint">hides your offer link; needs PHP on your server</span></summary>'
 		. '<div class="p202-disclosure__body">'
-		. '<p>Save this as a page on your site (for example <code>yourdomain.com/redirect.php</code>) and link to that page instead of the offer: the visitor is redirected on to your affiliate link, which never appears on your landing page.</p>'
+		. '<p>Save this as a page on your site (for example <code>yourdomain.com/redirect.php</code>) and link to that page instead of the offer: the visitor is redirected on to your offer link, which never appears on your landing page.</p>'
 		. p202_setup_code_box($outbound_php, ['long' => true])
 		. '</div></details>';
 

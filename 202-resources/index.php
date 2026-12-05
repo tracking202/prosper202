@@ -32,7 +32,7 @@ template_top('Prosper202 ClickServer Hot Deals');  ?>
     <div class="p202-page-header__icon"><i class="bi bi-star"></i></div>
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">Hot deals &amp; discounts</h1>
-        <p class="p202-page-header__desc">Tools and services for affiliate marketers, with the discounts Prosper202 users get. Updated often.</p>
+        <p class="p202-page-header__desc">Tools and services for marketers, with the discounts Prosper202 users get. Updated often.</p>
     </div>
 </div>
 

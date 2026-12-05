@@ -770,6 +770,7 @@ var readOnlyPost = map[string]bool{
 	"agent-guard/check": true,
 	// a SKILL.md's format
 	"reports/skills/check": true,
+	"text-ads/check-copy":  true, // ad copy against the platforms' limits
 }
 
 // A landing page's code check fetches the page's saved URL and keeps what
