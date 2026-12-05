@@ -100,6 +100,27 @@ switch ($shape) {
             $o .= 'c,,' . implode(' ', $words) . ",Phrase\n";
         }
         break;
+    case 'phrase-long':
+        // The same with 40 words of a, b and c in each keyword and
+        // each negative: more phrase words than the automaton holds.
+        $forty = static function (int $seed): string {
+            mt_srand($seed);
+            $words = [];
+            for ($j = 0; $j < 40; $j++) {
+                $words[] = ['a', 'b', 'c'][mt_rand(0, 2)];
+            }
+
+            return implode(' ', $words);
+        };
+        $o = "Campaign,Ad group,Keyword,Match type,Status,Clicks,Cost,Conversions\n";
+        for ($i = 0; $i < intdiv($n, 2); $i++) {
+            $o .= 'c,g,' . $forty($i) . " w$i,Broad match,Enabled,1,1,0\n";
+        }
+        $o .= "\nCampaign,Ad group,Negative keyword,Match type\n";
+        for ($i = 0; $i < $n - intdiv($n, 2); $i++) {
+            $o .= 'c,,' . $forty(5_000_000 + $i) . ",Phrase\n";
+        }
+        break;
     case 'phrase-run':
         // One keyword of one word over and over, as long as the byte cap
         // allows, and a phrase negative of that word as many times as the

@@ -22,7 +22,8 @@ use Prosper202\AccountHealth\ExportReader;
  * campaign of its own, and negatives that are tried and do not block:
  * an exact negative of each keyword's text in other ad groups, a phrase
  * negative of every keyword's words out of order, and distinct phrase
- * negatives made only of words every keyword holds. And one cell of quotes as
+ * negatives made only of words every keyword holds (of 8 or 9 words, and of
+ * 40, more than the phrase automaton holds). And one cell of quotes as
  * long as the byte cap allows, which once took minutes to split.
  */
 final class ExportScaleTest extends TestCase
@@ -52,7 +53,7 @@ final class ExportScaleTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function shapes(): iterable
     {
-        foreach (['keyword-per-campaign', 'ads', 'groups', 'terms', 'sculpt', 'phrasemiss', 'phrase-distinct'] as $shape) {
+        foreach (['keyword-per-campaign', 'ads', 'groups', 'terms', 'sculpt', 'phrasemiss', 'phrase-distinct', 'phrase-long'] as $shape) {
             yield $shape => [$shape];
         }
     }

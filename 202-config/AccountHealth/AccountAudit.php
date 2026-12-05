@@ -268,8 +268,11 @@ final class AccountAudit
             : ($a >= 100 ? Numbers::text(Numbers::round($x)) : Numbers::fixed($x, 2)));
     }
 
-    /** The most words of phrase negatives negativeConflicts() puts in its automaton; the rest are tried one by one. */
+    /** The most words of phrase negatives negativeConflicts() puts in its automaton (about 25 MB); the rest are found by hash. */
     public const int PHRASE_NODES = 200_000;
+
+    /** A prime under 2^31, so a hash times the base stays inside an int. */
+    private const int HASH_MOD = 2_147_483_647;
 
     /**
      * Each live keyword a negative in its campaign (or in none) blocks, with
@@ -278,9 +281,11 @@ final class AccountAudit
      * An exact negative is found by its text. Phrase negatives are found by
      * one pass over the keyword's words through an automaton of their words
      * (Aho-Corasick), one per campaign and ad group, up to $phraseNodes of
-     * their words; past that, and for broad negatives, a keyword is tried
-     * only against the negatives of its campaign filed under one of its own
-     * words: each under the word the fewest live keywords share. A negative
+     * their words; past that, by a hash of their words, compared with a hash
+     * of each run of the keyword's words of each of their lengths (a base
+     * chosen per call, and every hit compared word by word). A keyword is
+     * tried against broad negatives only where they are filed under one of
+     * its own words: each under the word the fewest live keywords share. A negative
      * with a word no live keyword has, or more words than any, blocks none.
      * An ad-group negative is filed under its ad group too, and of negatives
      * that act alike (one campaign, ad group, match and text; for broad ones,
@@ -318,9 +323,12 @@ final class AccountAudit
         // [campaign][text] and [campaign][ad group][text]: the first exact negative.
         $exact = [];
         $exactInGroup = [];
-        // [campaign][word] and [campaign][ad group][word]: negatives tried one by one.
+        // [campaign][word] and [campaign][ad group][word]: broad negatives, tried one by one.
         $filed = [];
         $filedInGroup = [];
+        // [campaign][ad group or none][words][hash]: the phrase negatives past the automaton.
+        $byHash = [];
+        $base = random_int(2, self::HASH_MOD - 2);
         // [campaign][ad group or none][match][text, or a broad one's words in order]: the negatives kept.
         $kept = [];
         // The phrase negatives for the automaton: [campaign, ad group or none, word ids, index].
@@ -368,8 +376,14 @@ final class AccountAudit
                 if (count($words) <= $budget) {
                     $budget -= count($words);
                     $phrases[] = [$n->campaign, $scope, array_map(static fn (string $w): int => $id[$w], $words), $i];
-                    continue;
+                } else {
+                    $h = 0;
+                    foreach ($words as $w) {
+                        $h = ($h * $base + $id[$w]) % self::HASH_MOD;
+                    }
+                    $byHash[$n->campaign][$scope][count($words)][$h][] = $i;
                 }
+                continue;
             }
             if ($inGroup) {
                 $filedInGroup[$n->campaign][$n->adgroup][$best][] = $i;
@@ -378,6 +392,7 @@ final class AccountAudit
             }
         }
         unset($kept);
+        $powers = [];
 
         // The automaton: a root per campaign and ad group or none; $next[node * $ids + word]
         // is the node a word leads to, $fail the longest proper suffix of a node's words
@@ -461,7 +476,43 @@ final class AccountAudit
                     }
                 }
             }
-            // The negatives filed under the keyword's words, before the first found.
+            // Each run of the keyword's words as long as a phrase negative past the
+            // automaton, by its hash: a hit is a negative only if its words are there.
+            foreach ($campaigns as $c) {
+                foreach ($scopes as $scope) {
+                    if (!isset($byHash[$c][$scope])) {
+                        continue;
+                    }
+                    $kw ??= explode(' ', $k->text);
+                    $len = count($kw);
+                    foreach ($byHash[$c][$scope] as $size => $hashes) {
+                        if ($size > $len) {
+                            continue;
+                        }
+                        $pow = $powers[$size] ??= self::power($base, $size);
+                        $h = 0;
+                        for ($j = 0; $j < $len; $j++) {
+                            $h = ($h * $base + $id[$kw[$j]]) % self::HASH_MOD;
+                            if ($j >= $size) {
+                                $h = ($h - $id[$kw[$j - $size]] * $pow % self::HASH_MOD + self::HASH_MOD) % self::HASH_MOD;
+                            }
+                            if ($j < $size - 1 || !isset($hashes[$h])) {
+                                continue;
+                            }
+                            foreach ($hashes[$h] as $i) {
+                                if ($i >= $sure) {
+                                    break;
+                                }
+                                if (self::wordsAt($kw, $j - $size + 1, $d->negatives[$i]->text)) {
+                                    $sure = $i;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // The broad negatives filed under the keyword's words, before the first found.
             $tries = [];
             $own = [];
             foreach ($kw ?? explode(' ', $k->text) as $w) {
@@ -498,6 +549,35 @@ final class AccountAudit
         }
 
         return $hit;
+    }
+
+    /** $base to the power $exp, modulo HASH_MOD. */
+    private static function power(int $base, int $exp): int
+    {
+        $out = 1;
+        for (; $exp > 0; $exp >>= 1, $base = $base * $base % self::HASH_MOD) {
+            if (($exp & 1) === 1) {
+                $out = $out * $base % self::HASH_MOD;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Are the words of $text the keyword's words from $start on?
+     *
+     * @param list<string> $kw
+     */
+    private static function wordsAt(array $kw, int $start, string $text): bool
+    {
+        foreach (explode(' ', $text) as $o => $w) {
+            if (($kw[$start + $o] ?? null) !== $w) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Does negative $n stop keyword text $k from serving? (Close variants aside.) */
