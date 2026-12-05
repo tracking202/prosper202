@@ -282,7 +282,7 @@ submit "$OUT/clr0.html" aff_network_id "tracking202/update/clear-subids.php" "$O
 flash "$OUT/clr-notoken.html" "$REFUSED" "a reset without the session token is refused in words"
 eq "$(rows $C1)" "1" "and clears nothing"
 submit "$OUT/clr0.html" aff_network_id "tracking202/update/clear-subids.php" "$OUT/clr-none.html" "aff_network_id="
-feedback "$OUT/clr-none.html" 'You have to at least select an affiliate network to clear out.' "no category is refused under the field"
+feedback "$OUT/clr-none.html" 'You have to at least select a category to clear out.' "no category is refused under the field"
 submit "$OUT/clr0.html" aff_network_id "tracking202/update/clear-subids.php" "$OUT/clr-mismatch.html" "aff_network_id=$NET" "aff_campaign_id=$CB"
 feedback "$OUT/clr-mismatch.html" 'That campaign is not in the category you chose.' "a campaign from another category is refused (without the script the list is not narrowed)"
 submit "$OUT/clr0.html" aff_network_id "tracking202/update/clear-subids.php" "$OUT/clr-foreign.html" "aff_network_id=$NET" "aff_campaign_id=$CF"
