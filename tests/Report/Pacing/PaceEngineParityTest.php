@@ -76,6 +76,26 @@ final class PaceEngineParityTest extends TestCase
             }
             $cases[] = ['rows' => $rows, 'hasRev' => $hasRev, 'opts' => $opts, 'today' => $yesterday + 1];
         }
+        // Spend winding down to nearly nothing, so the level's fit lands just
+        // above 0 with an ordinary error. The first is the series that once
+        // forecast INF and NAN.
+        for ($n = 0; $n < 12; $n++) {
+            $today = PaceEngine::dayOf('2026-12-10') + $n * 3;
+            $step = $n === 0 ? 10.0 : mt_rand(5, 40);
+            $off = $n === 0 ? -0.675 : -mt_rand(0, 1000) / 1000 * $step;
+            $noise = $n === 0 ? 4.0 : mt_rand(0, 100) / 100 * $step;
+            $rows = [];
+            for ($i = 63; $i >= 1; $i--) {
+                $spend = $i > 21 ? 300.0 : max(0.0, $step * ($i - 1) + $off + (($i % 3) - 1) * $noise);
+                $rows[] = ['date' => $today - $i, 'spend' => round($spend, 2), 'conv' => 5, 'rev' => null];
+            }
+            $cases[] = [
+                'rows' => $rows,
+                'hasRev' => false,
+                'opts' => ['platform' => $platforms[$n % 4], 'budget' => 9000.0, 'target' => 40.0],
+                'today' => $today,
+            ];
+        }
 
         return $cases;
     }

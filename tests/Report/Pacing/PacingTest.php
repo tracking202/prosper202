@@ -285,6 +285,94 @@ final class PacingTest extends TestCase
         self::assertSame('on_budget', Pacing::verdict(51.0, 50.0), 'at least $1');
     }
 
+    /**
+     * 42 days at $300, then spend winding down to nearly nothing: the
+     * level's fit lands just above 0 with an ordinary error.
+     *
+     * @return list<array{date: string, cost: float, conversions: float, revenue: float}>
+     */
+    private static function windDown(
+        string $today,
+        float $step,
+        float $off,
+        float $noise,
+        float $conv = 5.0,
+        float $base = 300.0,
+        int $over = 21
+    ): array {
+        $t = PaceEngine::dayOf($today);
+        $out = [];
+        for ($i = 63; $i >= 1; $i--) {
+            $cost = $i > $over ? $base : max(0.0, $step * ($i - 1) + $off + (($i % 3) - 1) * $noise);
+            $out[] = [
+                'date' => PaceEngine::dateOf($t - $i),
+                'cost' => round($cost, 2),
+                'conversions' => $conv,
+                'revenue' => 0.0,
+            ];
+        }
+
+        return $out;
+    }
+
+    /** @return list<string> where the answer holds INF or NAN */
+    private static function nonFinite(mixed $v, string $at = ''): array
+    {
+        if (is_float($v)) {
+            return is_finite($v) ? [] : [$at];
+        }
+        $out = [];
+        if (is_array($v)) {
+            foreach ($v as $k => $x) {
+                $out = array_merge($out, self::nonFinite($x, "$at.$k"));
+            }
+        }
+
+        return $out;
+    }
+
+    public function testSpendWindingDownToNearlyNothingForecastsFiniteFigures(): void
+    {
+        $a = Pacing::answer(
+            self::windDown('2026-12-10', 10.0, -0.675, 4.0),
+            '2026-12-10',
+            ['budget' => 9000.0, 'target_cpa' => 40.0]
+        );
+        self::assertSame([], self::nonFinite($a));
+        json_encode($a, JSON_THROW_ON_ERROR);
+        $spend = $a['forecast']['spend'];
+        // 22 days left at no more than the $300 a day it once spent.
+        self::assertLessThan($a['so_far']['spend'] + 22 * 300.0, $spend['high']);
+        self::assertLessThan(0.05, $a['forecast']['chance_over_budget']);
+    }
+
+    public function testNoWindDownShapeForecastsAnInfiniteFigure(): void
+    {
+        mt_srand(607);
+        $wild = [];
+        for ($n = 0; $n < 300; $n++) {
+            $today = ['2026-12-10', '2026-11-15', '2026-02-20', '2026-12-02', '2026-10-30'][$n % 5];
+            $base = mt_rand(20, 2000);
+            $over = mt_rand(5, 21);
+            $step = $base / $over * mt_rand(50, 150) / 100;
+            $off = mt_rand(-1000, 1000) / 1000 * $step;
+            $noise = mt_rand(0, 100) / 100 * $step;
+            $a = Pacing::answer(
+                self::windDown($today, $step, $off, $noise, (float) mt_rand(0, 8), (float) $base, $over),
+                $today,
+                ['budget' => (float) mt_rand(100, 90000), 'target_cpa' => (float) mt_rand(1, 300)]
+                    + ($n % 3 === 0 ? ['daily_budget' => (float) mt_rand(10, 3000), 'platform' => 'google'] : [])
+            );
+            self::assertSame([], self::nonFinite($a), "shape $n");
+            json_encode($a, JSON_THROW_ON_ERROR);
+            $spend = $a['forecast']['spend'];
+            if ($spend['mid'] > 0 && $spend['high'] > 100 * $spend['mid']) {
+                $wild[] = $n;
+            }
+        }
+        self::assertSame([], $wild, 'an 8-in-10 high over 100 times the likely spend');
+    }
+
     public function testAnUnknownPlatformIsRefused(): void
     {
         $this->expectException(\InvalidArgumentException::class);

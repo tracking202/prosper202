@@ -1,10 +1,11 @@
 // Runs the JavaScript reference engine on the cases in the file argv[2] (JSON: [{rows, hasRev, opts}], a row
 // {date, spend, conv, rev} with date in days since 1970-01-01) and prints its forecast,
-// null where it has Infinity or NaN.
+// null where it has Infinity (an uncapped limit). NaN is never an answer, so it fails the run.
 'use strict';
 const fs = require('fs');
 const engine = require('./pace-engine-reference.js');
 const clean = v => {
+  if (Number.isNaN(v)) throw new Error('the reference answered NaN');
   if (typeof v === 'number') return isFinite(v) ? v : null;
   if (Array.isArray(v) || ArrayBuffer.isView(v)) return Array.from(v, clean);
   if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v)) if (v[k] !== undefined) o[k] = clean(v[k]); return o; }

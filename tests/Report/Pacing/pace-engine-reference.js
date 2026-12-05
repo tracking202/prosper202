@@ -164,6 +164,7 @@
     } else { level = ys.reduce((a, b) => a + b, 0) / ys.length; seL = level * 0.3; }
     sigma = Math.min(1, Math.max(0.04, sigma));
     seL = Math.max(seL || 0, level * sigma / Math.sqrt(Math.max(1, use.length)));
+    seL = Math.min(seL, level); // the level's error is held to the level: exp(gauss * seL / level) overflows otherwise
     const last7 = filled.slice(-7), pace7 = last7.reduce((s, r) => s + r.spend, 0) / last7.length;
     const PHI = 0.92, damp = h => PHI * (1 - Math.pow(PHI, h)) / (1 - PHI);
 

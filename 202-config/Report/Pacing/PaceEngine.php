@@ -169,6 +169,10 @@ final class PaceEngine
         }
         $sigma = min(1.0, max(0.04, $sigma));
         $seL = max(is_nan($seL) ? 0.0 : $seL, $level * $sigma / sqrt(max(1, count($use))));
+        // The level is simulated as level * exp(N(0, seL / level)), so its
+        // error is held to the level: an intercept just above 0 with an
+        // ordinary error would otherwise overflow to INF and NAN.
+        $seL = min($seL, $level);
         $last7 = array_slice($filled, -7);
         $pace7 = self::sum(array_column($last7, 'spend')) / count($last7);
 
