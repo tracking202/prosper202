@@ -150,8 +150,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // 34,712, and to 34,900 when Ad Fatigue's command (its summary cut to 54
 // bytes) met the catalog at 34,820, and to 35,200 for `p202 ltv payback`,
 // `p202 ltv payback refit` and the Shared Benchmarks page, which brought it
-// to 35,132.
-const briefCatalogBudget = 35200
+// to 35,132, and to 35,400 for `p202 report budget` beside them.
+const briefCatalogBudget = 35400
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
