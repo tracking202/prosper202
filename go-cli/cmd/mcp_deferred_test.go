@@ -59,8 +59,10 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// about 410; report_summary's compare and report_timeseries' group_by
 	// about 360; autopilot_suggest (every traffic source account's moves for
 	// a user's own Claude to review, read-only, seed and step left out)
-	// about 1,450.
-	const budget = 102720
+	// about 1,450; report_budget_curves (scale, hold or cut each source,
+	// listed up front since budget is a common ask) about 2,340, which met
+	// the list at 105,061.
+	const budget = 105100
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
@@ -86,9 +88,10 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// 40,000 for the eight review_plan tools (6,759), which met the list at
 	// 35,811, to 45,900 for report_bot_clicks, which brought it to 45,856, and
 	// to 47,300 for text_ad_check_copy, which met it at 45,856.
-	// Raised to 49,600 for report_late_sales, which met it at 49,562, and to 51,800
-	// for report_channel_mix, which met it at 51,743.
-	const budget = 51800
+	// Raised to 49,600 for report_late_sales, which met it at 49,562, and to
+	// 52,500 for report_budget_curves, which brought it to 52,158 (it moved
+	// to the always-loaded catalogue later).
+	const budget = 52500
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -405,21 +408,18 @@ var mcpAnswerKeyRef = regexp.MustCompile(`\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*
 // mcpDeferredAnswerSources: the controller each deferred tool's answer comes
 // from as it is (the destination commands render the API's answer).
 var mcpDeferredAnswerSources = map[string]string{
-	"destination":   "DestinationsController.php",
-	"ad-connection": "AdConnectionsController.php",
-	"ad-campaign":   "AdCampaignsController.php",
-	"spend":         "SpendLedgerController.php",
-	"ppc-account":   "PpcAccountPixelsController.php",
-	"maxx":          "MaxxController.php",
-	"text-ad":       "TextAdsController.php",
-	"report":        "ReportsController.php",
-	"skill":         "SkillsController.php",
-	"review-plan":   "ReviewPlansController.php",
-}
-
-// mcpDeferredAnswerSourceOf names a tool's own controller where its group's is another's.
-var mcpDeferredAnswerSourceOf = map[string]string{
-	"report_channel_mix": "ChannelMixController.php",
+	"destination":        "DestinationsController.php",
+	"ad-connection":      "AdConnectionsController.php",
+	"ad-campaign":        "AdCampaignsController.php",
+	"spend":              "SpendLedgerController.php",
+	"ppc-account":        "PpcAccountPixelsController.php",
+	"maxx":               "MaxxController.php",
+	"report budget":      "BudgetCurvesController.php",
+	"report channel-mix": "ChannelMixController.php",
+	"text-ad":            "TextAdsController.php",
+	"report":             "ReportsController.php",
+	"skill":              "SkillsController.php",
+	"review-plan":        "ReviewPlansController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -428,7 +428,7 @@ var mcpDeferredAnswerSourceOf = map[string]string{
 func TestMCPDeferredNotesNameKeysTheAnswerCarries(t *testing.T) {
 	named := 0
 	for _, s := range mcpDeferredToolSpecs {
-		file, ok := mcpDeferredAnswerSourceOf[s.Name]
+		file, ok := mcpDeferredAnswerSources[strings.Join(s.Command, " ")]
 		if !ok {
 			file, ok = mcpDeferredAnswerSources[s.Command[0]]
 		}
