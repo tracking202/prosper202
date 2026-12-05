@@ -1769,12 +1769,13 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame('truncated', $store->get(1, $cut)['settings']['ip_address']);
         self::assertSame('none', $store->get(1, $none)['settings']['ip_address']);
         self::assertArrayNotHasKey('ip_address', $store->get(1, $full)['settings'], 'whole is the default and is not stored');
-        foreach (['half', 'Truncated', 1, ['none']] as $bad) {
+        // A null is refused, not read as the default (full) or as off.
+        foreach ([['ip_address', 'half'], ['ip_address', 'Truncated'], ['ip_address', 1], ['ip_address', ['none']], ['ip_address', null], ['send_user_data', null], ['send_user_data', 'false']] as [$key, $bad]) {
             try {
-                $create('100000000009', ['ip_address' => $bad]);
-                self::fail('refused: ip_address ' . json_encode($bad));
+                $create('100000000009', [$key => $bad]);
+                self::fail("refused: $key " . json_encode($bad));
             } catch (\Prosper202\Destinations\DestinationInputException $e) {
-                self::assertSame('settings.ip_address', $e->field);
+                self::assertSame("settings.$key", $e->field);
             }
         }
         $queue = static fn (bool $eu = false): DestinationQueue => new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => $eu);

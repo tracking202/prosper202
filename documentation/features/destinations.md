@@ -141,7 +141,9 @@ once.
   Google learns of an address comes from its own tag in the visitor's
   browser, not from Prosper202.
 - **A visitor who refused consent is sent to no ad platform.** When a
-  visitor refuses (`p202_consent` with any value but `1`), none of their
+  visitor refuses (`p202_consent` with any value but `1`, or a browser
+  that sends Global Privacy Control, `Sec-GPC: 1`, with a click or with a
+  conversion pixel it loads), none of their
   conversions goes to GA4, Google Ads, ChatGPT Ads, Meta, TikTok or
   LinkedIn, as a destination or in
   an [offline conversion file](offline-conversions.md) (the download, the

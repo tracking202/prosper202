@@ -101,8 +101,8 @@ click's request that carries one is not linked. `p202.track()` ([web events](../
 the visitor's click by the landing-page id alone, so it sends nothing either.
 
 Global Privacy Control (the `Sec-GPC: 1` header, `navigator.globalPrivacyControl`)
-is read as `p202_consent=0` on every click, landing page and link into the
-tracker, whatever the privacy setting: a refusal, which a yes does not
+is read as `p202_consent=0` on every click, landing page, link into the
+tracker and conversion pixel a browser loads, whatever the privacy setting: a refusal, which a yes does not
 override.
 
 A visitor given no `p202vid`, held back by the privacy setting or by any

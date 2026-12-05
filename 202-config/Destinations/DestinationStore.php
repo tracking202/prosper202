@@ -320,7 +320,8 @@ final class DestinationStore
         if (isset($own['ppc_account_id'])) {
             $this->ownTrafficSource($userId, (int) $own['ppc_account_id']);
         }
-        $sendUserData = $settings['send_user_data'] ?? false;
+        // Absent takes the default; a null is refused, never read as one (CLAUDE.md #4).
+        $sendUserData = array_key_exists('send_user_data', $settings) ? $settings['send_user_data'] : false;
         if (!is_bool($sendUserData)) {
             throw new DestinationInputException('settings.send_user_data', 'send_user_data must be true or false.');
         }
@@ -337,7 +338,7 @@ final class DestinationStore
             }
         }
 
-        $ip = $settings['ip_address'] ?? VisitorIp::FULL;
+        $ip = array_key_exists('ip_address', $settings) ? $settings['ip_address'] : VisitorIp::FULL;
         if (!is_string($ip) || !in_array($ip, VisitorIp::VALUES, true)) {
             throw new DestinationInputException('settings.ip_address', 'ip_address must be one of: ' . implode(', ', VisitorIp::VALUES) . '.');
         }
