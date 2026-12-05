@@ -467,15 +467,15 @@ func newCampaignCheckURLsCmd() *cobra.Command {
 		Use:   "check-urls",
 		Short: "Find offer URLs whose host is dead, without sending clicks",
 		Long: "Checks campaign offer URL slots (aff_campaign_url, _2 to _5) and reports which\n" +
-			"point at a host that no longer works. Opening an affiliate link registers a\n" +
+			"point at a host that no longer works. Opening an offer link can register a\n" +
 			"click, so by default no HTTP request is sent: each unique host is resolved\n" +
 			"(DNS), connected to (TCP) and, for https, put through a TLS handshake with\n" +
 			"normal certificate verification, then the connection is closed.\n\n" +
 			"status per URL: ok, invalid_url, dns_failed, connect_failed, timeout,\n" +
 			"tls_failed (and http_failed with --http); detail says why.\n\n" +
 			"--http also sends one HEAD request per unique URL (GET only if HEAD answers\n" +
-			"405), follows no redirect, and reports http_status and location. Affiliate\n" +
-			"networks may count these as clicks, so it asks first (--force skips).\n" +
+			"405), follows no redirect, and reports http_status and location. The offer's\n" +
+			"network may count these as clicks, so it asks first (--force skips).\n" +
 			"Tokens such as [[subid]] are sent as \"" + urlTokenStandIn + "\".\n\n" +
 			"Like `p202 rotator check`, it exits 5 (partial_failure) when any URL's\n" +
 			"status is not ok; every row is still printed on stdout.",
@@ -543,7 +543,7 @@ func newCampaignCheckURLsCmd() *cobra.Command {
 			}
 			if withHTTP {
 				hosts, urls := countURLTargets(checks)
-				fmt.Fprintf(os.Stderr, "Warning: --http sends a request to up to %d offer URL(s) on %d host(s). Affiliate networks may record each one as a click on your account.\n", urls, hosts)
+				fmt.Fprintf(os.Stderr, "Warning: --http sends a request to up to %d offer URL(s) on %d host(s). The offers' networks may record each one as a click on your account.\n", urls, hosts)
 				if !force {
 					ok, err := confirmAction(cmd, "Send up to %d HTTP request(s)?", urls)
 					if err != nil {
@@ -582,9 +582,9 @@ func newCampaignCheckURLsCmd() *cobra.Command {
 	cmd.Flags().String("url-contains", "", "Only offer URLs containing this text (case-insensitive)")
 	cmd.Flags().String("slot", "all", "URL slots to check: 1-5, comma-separated, or all")
 	cmd.Flags().String("ids", "", "Only these campaign IDs (comma-separated)")
-	cmd.Flags().String("aff-network-id", "", "Only campaigns in this affiliate network (ids from p202 aff-network list)")
+	cmd.Flags().String("aff-network-id", "", "Only campaigns in this category (ids from p202 aff-network list)")
 	cmd.Flags().Duration("timeout", 5*time.Second, "Time allowed per host for DNS, connect and TLS together (and per --http request)")
-	cmd.Flags().Bool("http", false, "Also send a HEAD request per URL and report its status; affiliate networks may count it as a click")
+	cmd.Flags().Bool("http", false, "Also send a HEAD request per URL and report its status; the offer's network may count it as a click")
 	cmd.Flags().BoolP("force", "f", false, "Skip the --http confirmation prompt")
 	return cmd
 }
