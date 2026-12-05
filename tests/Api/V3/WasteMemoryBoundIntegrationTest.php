@@ -141,8 +141,8 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
         $clickId = 7400000;
         foreach (array_chunk($rows, 1000) as $chunk) {
             $ids = [];
-            foreach (['202_tracking_c1' => 'c1', '202_keywords' => 'keyword', '202_utm_term' => 'utm_term'] as $table => $column) {
-                $i = array_search($column, ['c1', 'keyword', 'utm_term'], true);
+            foreach (['202_tracking_c1', '202_keywords', '202_utm_term'] as $i => $table) {
+                $column = ['c1', 'keyword', 'utm_term'][$i];
                 $values = array_map(
                     static fn (array $r): string => "('" . self::$db->real_escape_string($r[$i]) . "')",
                     $chunk
@@ -158,7 +158,8 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
                     . "{$ids['utm_term'][$k]}, 1, $leads, 0, $cost, 0)";
             }
             self::q('INSERT INTO 202_dataengine'
-                . ' (user_id, click_id, click_time, c1_id, keyword_id, utm_term_id, clicks, leads, income, cost, click_filtered)'
+                . ' (user_id, click_id, click_time, c1_id, keyword_id, utm_term_id,'
+                . ' clicks, leads, income, cost, click_filtered)'
                 . ' VALUES ' . implode(', ', $values));
         }
     }
@@ -177,7 +178,7 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
             self::assertSame([], $cut['word_drains'], $breakdown);
             self::assertSame(
                 self::EXACT,
-                array_column($cut['fixes']['google']['lists'], 'text', 'title')['Negative keywords, exact match'] ?? null,
+                self::exactList($cut),
                 "$breakdown: the twin past the cut spares the first loser, and only it"
             );
         }
@@ -196,13 +197,21 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
                 );
                 self::assertSame(
                     self::EXACT,
-                    array_column($whole['fixes']['google']['lists'], 'text', 'title')['Negative keywords, exact match'] ?? null,
+                    self::exactList($whole),
                     $breakdown
                 );
             }
         } finally {
             self::q('UPDATE 202_dataengine SET click_filtered = 0 WHERE user_id = ' . self::USER);
         }
+    }
+
+    /** @param array<string, mixed> $answer */
+    private static function exactList(array $answer): ?string
+    {
+        $lists = array_column($answer['fixes']['google']['lists'], 'text', 'title');
+
+        return $lists['Negative keywords, exact match'] ?? null;
     }
 
     /**
@@ -221,7 +230,8 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
             . ' function _mysqli_query($dbOrSql, $sql = null) { return $sql === null ? null : $dbOrSql->query($sql); }'
             . ' mysqli_report(MYSQLI_REPORT_STRICT);'
             . ' $e = ' . var_export($env, true) . ';'
-            . ' $db = mysqli_connect($e["HOST"], $e["USER"] ?: "root", $e["PASS"], $e["NAME"] ?: "prosper202", (int) ($e["PORT"] ?: 3306));'
+            . ' $db = mysqli_connect($e["HOST"], $e["USER"] ?: "root", $e["PASS"],'
+            . ' $e["NAME"] ?: "prosper202", (int) ($e["PORT"] ?: 3306));'
             . ' $db->query("SET SESSION sql_mode=\'\'");'
             . ' $a = (new \Api\V3\Controllers\ReportsController($db, ' . self::USER . '))->waste('
             . '["period" => "last7", "target_cpa" => "20", "breakdown" => ' . var_export($breakdown, true) . ']);'

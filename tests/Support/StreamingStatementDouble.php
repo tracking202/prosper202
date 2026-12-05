@@ -18,6 +18,7 @@ abstract class StreamingStatementDouble extends \mysqli_stmt
 
     private ?\mysqli_result $streamed = null;
 
+    // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps -- mysqli's own name
     public function bind_result(mixed &...$vars): bool
     {
         $this->bound = [];
@@ -50,6 +51,7 @@ abstract class StreamingStatementDouble extends \mysqli_stmt
         return true;
     }
 
+    // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps -- mysqli's own name
     public function free_result(): void
     {
         $this->streamed = null;
