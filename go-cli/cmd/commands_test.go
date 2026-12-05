@@ -148,8 +148,9 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // to 34,600 for `p202 text-ad check-copy` (131 bytes), which met it at 34,451.
 // Raised to 34,750 for `p202 report late-sales` (130 bytes), which met it at
 // 34,712, and to 35,000 for `p202 report budget` (113 bytes), which met it at
-// 34,712 too.
-const briefCatalogBudget = 35000
+// 34,712 too. Raised to 35,250 for the split-test and test plan commands, which
+// brought it to 35,209 with `p202 report budget`.
+const briefCatalogBudget = 35250
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

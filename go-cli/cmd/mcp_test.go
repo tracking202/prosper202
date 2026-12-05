@@ -288,13 +288,15 @@ var mcpReadToolRequired = map[string]map[string]string{
 	"forecast":          {"metric": "clicks"},
 	"click_filter_test": {"ip": "203.0.113.7"},
 	// Maxx's keys go into the request path, so "1" is refused before any request.
-	"maxx_site_seen":           {"site_key": "p202_abcdefgh1234"},
-	"maxx_experiment_get":      {"key": "exp_abcdefgh1234"},
-	"maxx_experiment_changes":  {"key": "exp_abcdefgh1234"},
-	"maxx_experiment_stats":    {"key": "exp_abcdefgh1234"},
-	"maxx_experiment_sources":  {"key": "exp_abcdefgh1234"},
-	"maxx_experiment_insights": {"key": "exp_abcdefgh1234"},
-	"maxx_experiment_live":     {"key": "exp_abcdefgh1234"},
+	"maxx_site_seen":            {"site_key": "p202_abcdefgh1234"},
+	"maxx_experiment_get":       {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_changes":   {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_stats":     {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_sources":   {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_insights":  {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_live":      {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_test_plan": {"key": "exp_abcdefgh1234"},
+	"report_test_plan":          {"baseline": "3.2", "visitors_per_day": "4000"},
 	// It needs one source of copy; pasted copy is the one with no ids.
 	"text_ad_check_copy": {"copy": "H1: Spring sale on boots"},
 }
