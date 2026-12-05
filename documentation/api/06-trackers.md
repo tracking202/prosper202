@@ -13,6 +13,7 @@ Manage tracking links that tie campaigns, landing pages, PPC accounts, and rotat
 | `DELETE` | `/trackers/{id}` | Delete a tracker |
 | `POST` | `/trackers/bulk-upsert` | Bulk create/update |
 | `GET` | `/trackers/{id}/url` | Get the tracking URL for a tracker |
+| `POST` | `/trackers/check-links` | Check links before they go into an ad platform |
 
 ## Fields
 
@@ -133,6 +134,91 @@ A value may not contain `&`, `#`, `?`, whitespace or control characters (it
 would end the parameter or the URL), and is at most 255 bytes. Any other
 parameter is refused with `422` naming it — a misspelled token is not silently
 left out of the link.
+
+## Check links
+
+`POST /trackers/check-links` is **Setup → Check Links**: it checks up to 300
+links, templates or final URL suffixes the way an ad platform will be handed
+them, and holds any that carry `t202id` to your trackers. It reads only and
+stores nothing, so a key with `trackers:read` may call it.
+
+```bash
+curl -X POST https://your-domain.com/api/v3/trackers/check-links \
+  -H "Authorization: Bearer YOUR_API_KEY" -H "Content-Type: application/json" \
+  -d '{"platform": "google", "links": ["https://track.example.com/tracking202/redirect/dl.php?t202id=8837291&gclid=Cj0KCQiA"]}'
+```
+
+`platform` is `google`, `microsoft`, `meta`, `tiktok` or `linkedin`; left
+out, each link's platform is told from its macros, its `utm_source` or its
+template form. Each link comes back with a `status` (`break`, `warn` or
+`ok`), its `issues` (each with a `severity`, a `code`, `text`, the `fix`
+made for it and a `count` of how many times the problem is in the link),
+`fixed` (the link with every fix made, or `null` when
+nothing changed or the link would still break), and
+`tracker` when its `t202id` is one of yours:
+
+```json
+{
+  "data": {
+    "platform": "google",
+    "counts": {"break": 1, "warn": 0, "ok": 0},
+    "total": 1,
+    "links": [{
+      "link": "https://track.example.com/tracking202/redirect/dl.php?t202id=8837291&gclid=Cj0KCQiA",
+      "kind": "url",
+      "status": "break",
+      "issues": [
+        {"severity": "break", "code": "clickid", "text": "Has a fixed gclid (Cj0KCQiA), copied from one click. …", "fix": "Removed gclid. Google Ads adds a fresh one per click.", "count": 1}
+      ],
+      "fixed": "https://track.example.com/tracking202/redirect/dl.php?t202id=8837291",
+      "tracker": {"tracker_id": 42, "tracker_id_public": 8837291, "campaign": "Summer offer", "traffic_source": "Google Ads", "traffic_source_account": "Main"}
+    }]
+  }
+}
+```
+
+What it checks, by `code`:
+
+- **The link itself**: `invisible` (characters from copying), `trail`
+  (punctuation after it), `leadq`, `scheme`, `http`, `short` (a link
+  shortener), `space`, `chars`, `amp` (an empty `&&` or a stray `&`),
+  `htmlamp` (`&amp;` copied from a page's code), `secondq` (a second `?`),
+  `hashfirst` (parameters after `#`), `inner` (a link inside a parameter,
+  unencoded), `noval`, `pct`, `plus`, `dup`, `dupsame`, `long`, `bare`,
+  `notlink`, `encoding`, `toolong`, and `more` (the issues past the first 20, counted).
+- **Macros and click ids**: `clickid` (a click id fixed to one value),
+  `macroforeign` (another platform's macro), `macrocase`, `macrounknown`,
+  `lpurl` (a tracking template without the platform's landing page macro).
+- **Analytics**: `utmcase` (`UTM_Source` is not read), `valcase`, `split`
+  (one utm value spelled two ways across the links), `channel` and
+  `unassigned` (utm values Google Analytics files in another channel, or in
+  none), `nosource`, `nomedium`, `nocampaign`, `noutm`.
+- **Against your trackers**: `notrackerid` (a link to the redirect with no
+  `t202id`), `trackerid` (not a whole number), `trackercase` (`T202ID`),
+  `notracker` (none of your trackers), `trackercampaign` (its campaign is
+  deleted), `trackerredirector` (its redirector is gone), `trackerlanding`
+  (its landing page is gone or deleted: a break for an advanced landing
+  page, and for a simple one through `pt.php`; a warning otherwise),
+  `trackerpath` (the link sends its tracker through a script that cannot run
+  it: only `dl.php`, `pt.php` and `rtr.php` read `t202id`; `rtr.php` runs
+  only a redirector's tracker, a redirector's runs only through `rtr.php`,
+  and an advanced landing page's only through its page or `pt.php`),
+  `trackervar` (a variable the traffic source passes is missing),
+  `nokeyword` (no `t202kw`), `trackerdomain` (another host than your
+  tracking domain).
+
+The answer stays small whatever is pasted. A problem repeated in a link (one
+parameter or macro many times) is one issue with its `count`. A link lists
+at most 20 issues, worst first; past that the last is a `more` issue whose
+`count` is how many are not listed. `params` lists the first 50 parameters
+(and `t202id`, `t202kw` and the utm source, medium and campaign wherever
+they are) with `params_total`, and `macros` the first 50 macros with
+`macros_total`. A `split` issue names three other spellings and counts the
+rest, and a value quoted in an issue is cut at 100 characters.
+
+New codes may be added; read `severity` for what to do. The same check runs
+in `p202 tracker check-links` and the Tracking202 connector's
+`tracker_check_links` tool.
 
 ## Example: Create Tracker
 
