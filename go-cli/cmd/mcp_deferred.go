@@ -208,6 +208,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Client Report: a window written up in sentences, from totals only.
+	{Name: "report_client", Command: []string{"report", "client"}, Title: "Client report for a date range", Kind: mcpRead,
+		Omit:  append([]string{"html"}, rareFilters...),
+		Note:  "A window written up for a client against the one before: give period or time_from and time_to. text is the report to paste; data its parts.",
+		Words: []string{"client report", "report for a client", "monthly report", "performance summary to send", "write up the month", "what happened and why"}},
 	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
 		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",

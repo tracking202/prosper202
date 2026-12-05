@@ -1,0 +1,205 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Api\V3;
+
+use Api\V3\Controllers\ReportsController;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+use Tests\Report\ScratchReportDatabase;
+
+/**
+ * GET /reports/client against a real server: the window and the one before
+ * it in the account's zone, each campaign's totals named by its own account,
+ * the days of the window with a quiet day as zeros, and the window refusals
+ * said as this report's own.
+ *
+ * Skips unless a scratch database is configured (P202_TEST_DB_*); writes
+ * users 8730 and 8731.
+ *
+ * @group integration
+ */
+final class ClientReportIntegrationTest extends TestCase
+{
+    use ScratchReportDatabase;
+
+    private const USER = 8730;
+    private const OTHER = 8731;
+    private const FIRST_CLICK = 87300001;
+    private const ZONE = 'America/New_York';
+    /** 2026-12-02 12:00 in New York: last month is November. */
+    private const NOW = 1796230800;
+
+    /** @var array<string, int> */
+    private static array $ids = [];
+
+    public static function setUpBeforeClass(): void
+    {
+        if (!self::connectScratch()) {
+            return;
+        }
+        self::cleanUp();
+        self::user(self::USER, self::ZONE);
+        self::user(self::OTHER);
+        $campaign = static fn (int $user, string $name): int => self::insert('INSERT INTO 202_aff_campaigns SET'
+            . " user_id = $user, aff_network_id = 0, aff_campaign_name = " . self::str($name) . ','
+            . " aff_campaign_url = 'https://x.example', aff_campaign_payout = 1, aff_campaign_foreign_payout = 0,"
+            . ' aff_campaign_time = 0');
+        self::$ids = ['search' => $campaign(self::USER, 'Search'), 'social' => $campaign(self::USER, 'Social'),
+            'theirs' => $campaign(self::OTHER, 'Theirs')];
+        $zone = new \DateTimeZone(self::ZONE);
+        $n = 0;
+        $click = static function (int $user, string $at, int $campaign, string $cost, int $lead) use ($zone, &$n): void {
+            $time = (new \DateTimeImmutable($at, $zone))->getTimestamp();
+            self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = " . (self::FIRST_CLICK + $n++)
+                . ", click_time = $time, aff_campaign_id = $campaign, ppc_account_id = 0, ppc_network_id = 0,"
+                . ' landing_page_id = 0, keyword_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0,'
+                . " click_filtered = 0, click_bot = 0, click_lead = $lead, clicks = 1, click_out = 1, leads = $lead,"
+                . " payout = 0, income = 0, cost = $cost");
+        };
+        // October: 10 clicks on Search, 2 leads. November: 10 on Search with 6
+        // leads, 4 on Social with none; one at 23:30 on Nov 30 in New York,
+        // which is December 1 in UTC. The other account's click is in November.
+        for ($d = 1; $d <= 10; ++$d) {
+            $click(self::USER, sprintf('2026-10-%02d 12:00', $d), self::$ids['search'], '2.00000', $d <= 2 ? 1 : 0);
+            $click(self::USER, sprintf('2026-11-%02d 12:00', $d), self::$ids['search'], '2.00000', $d <= 6 ? 1 : 0);
+        }
+        for ($d = 11; $d <= 13; ++$d) {
+            $click(self::USER, sprintf('2026-11-%02d 12:00', $d), self::$ids['social'], '5.00000', 0);
+        }
+        $click(self::USER, '2026-11-30 23:30', self::$ids['social'], '5.00000', 0);
+        $click(self::OTHER, '2026-11-15 12:00', self::$ids['theirs'], '99.00000', 1);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+            self::$db = null;
+        }
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach ([self::USER, self::OTHER] as $u) {
+            foreach (['202_conversion_logs', '202_dataengine', '202_aff_campaigns', '202_users'] as $table) {
+                self::q("DELETE FROM $table WHERE user_id = $u");
+            }
+        }
+    }
+
+    protected function setUp(): void
+    {
+        self::requireScratch();
+    }
+
+    private function report(array $params): array
+    {
+        return (new ReportsController(self::$db, self::USER))->clientReport($params, self::NOW);
+    }
+
+    public function testLastMonthIsNovemberInTheAccountsZoneAgainstOctober(): void
+    {
+        $answer = $this->report(['period' => 'lastmonth', 'client' => 'Acme', 'conversion_word' => 'lead', 'html' => '1']);
+        $r = $answer['data'];
+
+        self::assertSame('November 2026', $r['period_label']);
+        self::assertSame('October 2026', $r['previous_label']);
+        self::assertSame(self::ZONE, $answer['timezone']);
+        $f = array_column($r['figures'], null, 'metric');
+        self::assertSame([40.0, 6.0, 14.0], [$f['cost']['value'], $f['conv']['value'], $f['clicks']['value']],
+            'the 23:30 click on Nov 30 is November\'s; the other account\'s is no one\'s here');
+        self::assertSame([20.0, 2.0], [$f['cost']['previous'], $f['conv']['previous']]);
+        self::assertSame('Acme', $answer['client']);
+        self::assertNull($answer['prepared_by']);
+        self::assertStringStartsWith("Acme: Ad performance report, November 2026\n", $answer['text']);
+        self::assertStringContainsString('<title>Acme: Ad performance report, November 2026</title>', $answer['html']);
+        self::assertSame(['Search', 'Social'], array_column($r['campaigns'], 'name'), 'Search spent $20, Social $20: the tie goes by spend before, then name');
+        self::assertFalse($answer['campaigns_truncated']);
+    }
+
+    public function testDatesNameTheSameWindowAndTheOneBeforeIsAsLong(): void
+    {
+        $answer = $this->report(['time_from' => '2026-11-01', 'time_to' => '2026-11-30']);
+
+        self::assertSame('November 2026', $answer['data']['period_label']);
+        self::assertSame('Oct 2 to 31, 2026', $answer['data']['previous_label'], 'thirty days before');
+        self::assertArrayNotHasKey('html', $answer, 'html only when asked for');
+        self::assertSame(30 * 86400 - 1, $answer['window']['time_to'] - $answer['window']['time_from'] - 3600,
+            'November in New York is 30 days and an hour, the hour the clocks went back');
+    }
+
+    public function testAWindowThatEndsAfterNowIsComparedWithAsManyDaysBefore(): void
+    {
+        // Nov 5 at 12:00: November so far is Nov 1 to 5, against Oct 2 to Oct 6 at 12:00.
+        $now = (new \DateTimeImmutable('2026-11-05 12:00', new \DateTimeZone(self::ZONE)))->getTimestamp();
+        $answer = (new ReportsController(self::$db, self::USER))->clientReport(['time_from' => '2026-11-01', 'time_to' => '2026-11-30'], $now);
+        $r = $answer['data'];
+
+        self::assertSame('November 2026 (so far)', $r['period_label']);
+        self::assertSame('Oct 2 to 6, 2026', $r['previous_label']);
+        $f = array_column($r['figures'], null, 'metric');
+        self::assertSame([10.0, 1.0], [$f['cost']['previous'], $f['conv']['previous']], 'five days against five, not against thirty');
+
+        $named = $this->report(['period' => 'thismonth']);
+        self::assertStringEndsWith('(so far)', $named['data']['period_label'], 'a named period that ends now is so far too');
+    }
+
+    public function testAWindowWithoutTwoEndsIsRefusedAsThisReportsOwnNeed(): void
+    {
+        foreach ([[], ['period' => 'alltime'], ['time_from' => '2026-11-01']] as $params) {
+            try {
+                $this->report($params);
+                self::fail('accepted ' . json_encode($params));
+            } catch (ValidationException $refused) {
+                self::assertArrayNotHasKey('compare', $refused->getFieldErrors(), json_encode($params));
+            }
+        }
+    }
+
+    public function testAReportFilteredToOneCampaignNamesNoOtherCampaignsRevenue(): void
+    {
+        $zone = new \DateTimeZone(self::ZONE);
+        $sale = static function (int $click, int $campaign, string $at, string $amount, string $currency) use ($zone): void {
+            $time = (new \DateTimeImmutable($at, $zone))->getTimestamp();
+            self::q('INSERT INTO 202_conversion_logs SET user_id = ' . self::USER . ", click_id = $click, campaign_id = $campaign,"
+                . " click_payout = $amount, click_time = $time, conv_time = $time, time_difference = '', pixel_type = 0,"
+                . " user_agent = '', source = 'postback', dedupe_key = 'tx:$click', currency = '$currency', currency_basis = 1");
+        };
+        // Search's Nov 1 click sold in GBP, Social's Nov 11 click in EUR; the account counts in USD.
+        $sale(self::FIRST_CLICK + 1, self::$ids['search'], '2026-11-01 12:30', '55.00000', 'GBP');
+        $sale(self::FIRST_CLICK + 20, self::$ids['social'], '2026-11-11 12:30', '777.00000', 'EUR');
+        try {
+            $note = static fn (array $answer): string => implode(' ', array_filter(
+                $answer['data']['worth_knowing'],
+                static fn (string $s): bool => str_contains($s, 'Not all revenue')
+            ));
+            $search = $this->report(['period' => 'lastmonth', 'aff_campaign_id' => (string) self::$ids['search']]);
+            self::assertSame([['currency' => 'GBP', 'conversions' => 1, 'amount' => 55.0]], $search['other_currencies']);
+            self::assertStringContainsString('GBP 55.00 (1 conversion)', $note($search));
+            self::assertStringNotContainsString('EUR', $search['text'], 'Social\'s sale is not Search\'s client\'s to read');
+
+            $social = $this->report(['period' => 'lastmonth', 'aff_campaign_id' => (string) self::$ids['social']]);
+            self::assertSame([['currency' => 'EUR', 'conversions' => 1, 'amount' => 777.0]], $social['other_currencies']);
+            self::assertStringNotContainsString('GBP', $social['text']);
+
+            $both = $this->report(['period' => 'lastmonth']);
+            self::assertSame(['EUR', 'GBP'], array_column($both['other_currencies'], 'currency'), 'unfiltered, the account\'s as before');
+            self::assertSame([], $this->report(['period' => 'lastmonth', 'aff_campaign_id' => '999999'])['other_currencies']);
+        } finally {
+            self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
+        }
+    }
+
+    public function testAnUnknownParameterIsRefusedByName(): void
+    {
+        try {
+            $this->report(['period' => 'lastmonth', 'clinet' => 'Acme']);
+            self::fail('accepted a misspelt parameter');
+        } catch (ValidationException $refused) {
+            self::assertArrayHasKey('clinet', $refused->getFieldErrors());
+        }
+    }
+}
