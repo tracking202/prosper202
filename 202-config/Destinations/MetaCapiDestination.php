@@ -36,6 +36,8 @@ final class MetaCapiDestination extends ConversionsApiDestination
     public const EVENT_NAMES = ['Purchase', 'Lead', 'CompleteRegistration', 'StartTrial', 'Subscribe'];
     /** The share of recent sales a pixel in the visitor's browser must have reported for website to be chosen. */
     public const WEBSITE_SHARE = 0.95;
+    /** Meta's user_data field for the visitor's IP address. */
+    private const IP_FIELD = 'client_ip_address';
 
     public function platform(): string
     {
@@ -176,7 +178,7 @@ final class MetaCapiDestination extends ConversionsApiDestination
             $user['external_id'] = [$external];
         }
         if ($facts->ipAddress !== null && $facts->ipAddress !== '') {
-            $user['client_ip_address'] = $facts->ipAddress;
+            $user[self::IP_FIELD] = $facts->ipAddress;
         }
         $agent = $test && $web ? self::TEST_USER_AGENT : $facts->userAgent;
         if ($agent !== null && $agent !== '') {
@@ -191,7 +193,7 @@ final class MetaCapiDestination extends ConversionsApiDestination
             // A made-up customer, so the test event has the one field Meta asks for.
             $user['external_id'] = [hash('sha256', 'p202-test-customer')];
         }
-        if (!$test && self::onlyTheNetwork($facts, $user, 'client_ip_address', 'client_user_agent')) {
+        if (!$test && self::onlyTheNetwork($facts, $user, self::IP_FIELD, 'client_user_agent')) {
             throw new DestinationInputException('user', 'not sent: Meta needs at least one customer field, and this conversion has only the visitor\'s network (the destination sends the IP address network only), which names no visitor; set ip_address to full, or record the customer\'s email with the conversion');
         }
         if ($web && !isset($user['client_user_agent'])) {

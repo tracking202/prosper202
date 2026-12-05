@@ -707,7 +707,7 @@ final class DestinationQueue
     private function sentUnderEventId(int $destinationId, int $userId, int $clickId, int $convId, string $eventId): ?int
     {
         $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id FROM 202_conversion_logs cl
-            JOIN `" . TableRegistry::DESTINATION_DELIVERIES . "` q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
                 AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
             WHERE cl.click_id = ? AND cl.user_id = ? AND cl.conv_id <> ?
             ORDER BY cl.conv_id");
@@ -732,7 +732,7 @@ final class DestinationQueue
     private function replacedAndSent(int $destinationId, int $userId, int $clickId, int $convId): ?int
     {
         $stmt = $this->conn->prepareWrite("SELECT cl.conv_id FROM 202_conversion_logs cl
-            JOIN `" . TableRegistry::DESTINATION_DELIVERIES . "` q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
                 AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
             WHERE cl.click_id = ? AND cl.user_id = ? AND cl.superseded_by = ? AND cl.superseded_reason IN ('replace', 'batch')
             ORDER BY cl.conv_id LIMIT 1");
