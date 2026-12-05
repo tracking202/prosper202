@@ -1388,11 +1388,12 @@ p202 analytics --group-by campaign --days 14 --sort roi --limit 10
 #### Before/after a date (`--split-at`)
 
 ```bash
-# Which countries moved after 2026-09-04? (default window: --days 90)
-p202 analytics --group-by country --split-at 2026-09-04
+# Which countries changed over the last 30 days? (default window: --days 90)
+SPLIT_AT="$(($(date -u +%s) - 30 * 86400))"
+p202 analytics --group-by country --split-at "$SPLIT_AT"
 
 # Rank by the change in clicks per day, since the two sides differ in length
-p202 analytics --group-by campaign --split-at 2026-09-04 --days 120 --sort clicks_per_day --limit 20 --json
+p202 analytics --group-by campaign --split-at "$SPLIT_AT" --days 120 --sort clicks_per_day --limit 20 --json
 ```
 
 `--split-at` takes a date `YYYY-MM-DD` (read as 00:00 UTC) or unix seconds. It splits the window into

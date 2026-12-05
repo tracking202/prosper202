@@ -173,7 +173,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 report summary` | Performance summary. `--compare previous` answers the window before as well, under `previous` with its bounds (today against yesterday so far, this month against last month to the same day, last30 against the 30 days before it, dates as the same number of days before); a table shows the two windows as rows. Not with `--profiles`/`--all-profiles`/`--group` |
 | `p202 report groups` | The Group Overview: traffic grouped by up to four dimensions (`--by ppc_network,campaign,keyword`), nested, every group with its totals; the clicks a level has no value for are its `[no …]` row, so a group is the sum of its rows. `--json` is the tree; the table, CSV and `--ndjson` are one row per group, marked by level, then a Total row |
 | `p202 report breakdown` | Performance by dimension, including the Analyze pages' `ip`, `referer` (domain), `referer_url`, `device_type`, `c1`-`c4`, `utm_*`, `rotator`, `rotator_rule` and `publisher` (the publisher a publisher link credited the click to); rows tied on `--sort` come in id order, so `--offset` paging neither skips nor repeats a row. Every report command takes the Analyze pages' filters: `--text-ad-id`, `--region-id`, `--isp-id`, `--browser-id`, `--platform-id`, `--device-type`, `--method-of-promotion`, `--show all\|real\|filtered\|filtered_bot\|leads`, `--keyword` (contains), `--ip` (exact), `--referer` (contains), and the periods `last14`, `thismonth`, `lastmonth`, `thisyear`, `lastyear`, `alltime` beside `today`, `yesterday`, `last7`, `last30`, `last90` (calendar periods start at the account's midnight). An unknown filter, value or `--sort` is a validation error naming it. One answer is one page (`--limit`, default 50, at most 500): `--json` carries the server's `truncated`, `limit` and `offset`, each `--ndjson` line `truncated: true`, and a table a stderr note naming the next `--offset` when rows remain; `analytics` answers the same way |
-| `p202 report breakeven` | Break-even CPC per row of one breakdown page (`--limit`, `--offset`, most clicks first), ranked by margin within the page; `truncated` and the note as `report breakdown` |
+| `p202 report breakeven` | Break-even CPC per row of one breakdown page (`--limit`, `--offset`, most clicks first), ranked by margin within the page; `truncated` and the note as `report breakdown`. Each row's `verdict`: PROFITABLE (margin 0 or more), OVER-BID (the average CPC is over break-even), NO-CONVERT (cost and no conversions), NO-COST (conversions on clicks with no recorded cost, which say nothing about the margin) or NO-DATA (neither) |
 | `p202 report bids` | A campaign's target bids from what a customer is worth over their lifetime (`--aff-campaign-id`, required): target and most CPC and cost per customer, payback months, the CPC and CPM per ad platform, each traffic source's CPC against its target, and which figures move the target most (`GET /reports/bids`; Analyze › Target Bids). Every figure is measured from the campaign or defaulted, and each says which; `--model`, `--order-value`, `--gross-margin-pct`, `--monthly-churn-pct`, `--repeat-orders-per-year`, `--horizon-months`, `--payment-fees-pct`, `--refund-rate-pct`, `--fixed-cost-per-customer`, `--conv-rate-pct`, `--close-rate-pct` and `--keep-profit-pct` override one for this answer, and `--current-cpc` the CPC compared. Not enough to work it out (no order value, no leads) is a validation error naming the flags to give |
 | `p202 campaign economics get\|set <campaign_id>` | The figures `report bids` reads for a campaign, saved (`GET`/`PATCH /campaigns/{id}/economics`, Setup's): `set` takes the same flags as `report bids`, `--platform name,ctr_pct[,converts_pct]` (repeat; replaces the list) and `--clear order-value,gross-margin-pct` (or `platforms`, `all`) to go back to measured or default |
 | `p202 report losers` / `report winners` | Breakdown rows to cut (`CUT`: spend with no conversion, or a CPC above break-even) or to scale (`SCALE`: profitable and converting), checked against the attribution report: every row is classified, read 500 a request up to the 5000 with the most clicks. `total_clicks`, `total_leads`, `total_cost`, `total_net` and `avg_cpc` are the breakdown's, as `report breakdown` shows them (only the table rounds); `--payout` adds `payout` and `payout_net` (sales × payout − `total_cost`, what the rows are classified and sorted on) and leaves `total_net` the breakdown's. `--json` always has `truncated`, `true` when the answer covers only those 5000 (a table's note says so) |
@@ -355,7 +355,7 @@ the other; rows rank by the absolute change in clicks (`--sort clicks_per_day` f
 Both windows' bounds and lengths go to stderr and to `meta` under `--json`.
 
 ```bash
-p202 analytics --group-by country --split-at 2026-09-04 --sort clicks_per_day --limit 10
+p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --sort clicks_per_day --limit 10
 ```
 
 ## Forecasting
@@ -420,10 +420,24 @@ sales, cost, revenue, bot share), with `where` it is made:
 - **raise, cut, keep, pause, restart**: a weekly budget. `from` is last
   week's spend, since Prosper202 does not see the ad platform's budgets. The
   budgets share `--weekly-budget` (by default, last week's spend on the sources
-  it plans; a skipped source keeps its own) in
-  `--step` amounts (25 by default, at most 100, the minimum budget), and add
-  up to `weekly_planned`, never more than the pool. A source the model would
-  move less than one step from a live week of $100 or more is kept there.
+  it plans; a skipped source keeps its own; at least 100, the minimum budget)
+  and move in `--step` amounts (25 by default, at most 100) from where each
+  source starts, and add up to `weekly_planned`, never more than the pool. A
+  source the model would move less than one step from a live week of $100 or
+  more is kept there. A source that is profitable with high probability is
+  never paused or cut to feed another: it keeps last week's budget (a cut that
+  pays for itself on its own, as its price per click falls, is still
+  suggested), unless `--weekly-budget` is under what those sources spent last
+  week. With no `--weekly-budget`, or one no larger than last week's spend,
+  every raise is paid for by another source, so a kept source's reason says
+  when a larger weekly budget would let the plan raise it.
+  A cut or pause that loses money on its own says why in its reason: it fits
+  a `--weekly-budget` under last week's spend, or it pays for a raise, and
+  then `paired_with` lists the sources raised; a cut is paired with a raise
+  only when the two together gain with at least an 80% chance. Its
+  `chance_of_gain` and `expected_weekly_gain` stay its own, as on every move,
+  and `pair_chance_of_gain` and `pair_expected_weekly_gain` are the cut with
+  its share of those raises; make the two together.
 - **block, bid_up**: a segment of one of the `--dims` (country, device_type,
   browser, hour and weekday by default; at most 6). Prosper202 does not see
   the platform's targeting or bids, so these assume nothing is excluded or bid
@@ -443,7 +457,9 @@ sales, cost, revenue, bot share), with `where` it is made:
 
 The guardrails: at most 2x a source's weekly budget (a source that spent under
 $50 can still be raised to $100, the least a source runs on), a paused source
-restarts at $300 a week at most, no budget under $100, and at most 2 exclusions
+restarts at $300 a week at most, no new budget under $100 (a source that ran
+under $100 and is profitable with high probability may be kept where it was
+when the budget has no room to raise it to $100), and at most 2 exclusions
 and 2 bid-ups per source a week. A source the plan pauses gets no segment or
 page move. `skipped` lists the accounts with no recorded cost or no sale value
 to plan with, each with why, and `not_modelled` the spend the plan leaves out,
