@@ -34,7 +34,7 @@ var economicsHelp = map[string]string{
 	"horizon_months":          "Months of a customer's revenue to count (1 to 60)",
 	"gross_margin_pct":        "% of revenue left after the cost of goods or service (100 when there is none)",
 	"payment_fees_pct":        "% of revenue paid in card or payment fees",
-	"refund_rate_pct":         "% of sales refunded",
+	"refund_rate_pct":         "% of sales value refunded",
 	"fixed_cost_per_customer": "One-off cost of each new customer: onboarding, a free gift, a sales call",
 	"conv_rate_pct":           "% of clicks that become a lead or sale",
 	"close_rate_pct":          "% of those leads that become paying customers (100 when the conversion is the sale)",
@@ -182,10 +182,10 @@ var reportBidsCmd = &cobra.Command{
 		"Margin, payment fees, refunds, a fixed cost per customer and the close rate come off it, and the target keeps\n" +
 		"--keep-profit-pct of each customer's profit; max_cpc keeps none.\n\n" +
 		"Each input comes from the first of: a flag here, the campaign's saved economics (`p202 campaign economics`),\n" +
-		"the campaign's own figures (conversion rate, income per lead and refunds in the window; repeat orders and churn\n" +
-		"from all its customers once 20 are tracked), its payout for the order value, and a default. inputs says\n" +
-		"which, and assumptions names each default that stands in for something only you know. A figure's flag holds\n" +
-		"for this report only; `campaign economics set` saves it.\n\n" +
+		"the campaign's own figures (conversion rate, income per lead and the share of it refunded in the window, the\n" +
+		"refunds taken off once; repeat orders and churn from all its customers once 20 are tracked), its payout for the\n" +
+		"order value, and a default. inputs says which, and assumptions names each default that stands in for\n" +
+		"something only you know. A figure's flag holds for this report only; `campaign economics set` saves it.\n\n" +
 		"current compares the campaign's own average CPC (or --current-cpc) with the target; traffic_sources does the\n" +
 		"same for each traffic source at its own conversion rate; drivers ranks the inputs by how far a 20% change moves\n" +
 		"the target. Requires --aff-campaign-id (the INTERNAL id from `campaign list`) and a role that sees the\n" +

@@ -17,7 +17,7 @@ namespace Prosper202\Bids;
  *  - price: a subscription's monthly price, or an order's value
  *  - churn: monthly churn (subscription); repeat: extra orders a year (orders)
  *  - horizon: months of revenue counted (1 is the first sale only)
- *  - margin, fees, refunds: gross margin, payment fees, share of first sales refunded
+ *  - margin, fees, refunds: gross margin, payment fees, share of first-sale value refunded
  *  - fixed: cost of each new customer (fulfilment, onboarding, commission)
  *  - cr: click to lead or sale; close: lead to customer (1 when one step)
  *  - keep: share of a customer's profit kept rather than spent on ads

@@ -48,7 +48,7 @@ final class CampaignEconomics
         'repeat_orders_per_year' => [0.0, true, 365.0, true, 'the extra orders a customer places a year'],
         'gross_margin_pct' => [0.0, false, 100.0, true, 'the gross margin, in percent'],
         'payment_fees_pct' => [0.0, true, 100.0, false, 'the payment fees, in percent of a sale'],
-        'refund_rate_pct' => [0.0, true, 100.0, true, 'the share of first sales refunded, in percent'],
+        'refund_rate_pct' => [0.0, true, 100.0, true, 'the share of first-sale value refunded, in percent'],
         'fixed_cost_per_customer' => [0.0, true, self::MONEY_MAX, true, 'what each new customer costs besides the ads'],
         'conv_rate_pct' => [0.0, false, 100.0, true, 'the share of clicks that become a lead or a sale, in percent'],
         'close_rate_pct' => [0.0, false, 100.0, true, 'the share of leads that become customers, in percent'],

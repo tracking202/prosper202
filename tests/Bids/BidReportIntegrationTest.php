@@ -11,6 +11,8 @@ use Api\V3\Support\BidReport;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Bids\BidEngine;
 use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
+use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 
@@ -34,6 +36,7 @@ final class BidReportIntegrationTest extends TestCase
     private const CLICK_BASE = 64010000;
 
     private static ?\mysqli $db = null;
+    private static int $sold = 7000;
     private static int $traffic = 0;
     private static int $quiet = 0;
     private static int $customersCampaign = 0;
@@ -95,7 +98,7 @@ final class BidReportIntegrationTest extends TestCase
         foreach ([self::USER, self::OTHER] as $u) {
             $tables = [
                 '202_dataengine', '202_aff_campaigns', '202_campaign_economics', '202_clicks', '202_customers',
-                '202_subscriptions', '202_ppc_networks',
+                '202_subscriptions', '202_ppc_networks', '202_clicks_spy', '202_conversion_logs',
             ];
             foreach ($tables as $table) {
                 self::$db->query("DELETE FROM $table WHERE user_id = $u");
@@ -501,6 +504,169 @@ final class BidReportIntegrationTest extends TestCase
             ['The campaign has income but no leads in this window to divide it by: give an order value.'],
             $d['problems']
         );
+    }
+
+    /**
+     * A campaign whose sales go through the ledger and the rollup as a
+     * conversion's do: one click per sale, each sale's refunds (amounts
+     * taken back) recorded as reversals of it, the click recomputed and
+     * rolled up, and $idle more clicks that did not convert.
+     *
+     * @param list<list<string>> $sales each sale's amount, then its refunds
+     */
+    private static function soldCampaign(string $name, array $sales, int $idle): int
+    {
+        $u = self::USER;
+        $campaign = self::campaign($u, $name, 30);
+        $conn = new Connection(self::$db);
+        $ledger = new MysqlConversionLedger($conn);
+        $at = time() - 3600;
+        foreach ($sales as $sale) {
+            $click = self::CLICK_BASE + ++self::$sold;
+            $columns = "click_id = $click, user_id = $u, aff_campaign_id = $campaign, landing_page_id = 0,"
+                . " ppc_account_id = 0, click_cpc = 0.10000, click_payout = 0, click_lead = 0, click_time = $at";
+            self::q("INSERT INTO 202_clicks SET $columns");
+            self::q("INSERT INTO 202_clicks_spy SET $columns");
+            $log = static fn (string $amount, string $more): int => self::q(
+                "INSERT INTO 202_conversion_logs SET click_id = $click, user_id = $u, campaign_id = $campaign,"
+                . " click_payout = $amount, click_time = $at, conv_time = " . ($at + 60) . ", time_difference = '',"
+                . " pixel_type = 0, user_agent = '', source = 'postback', dedupe_key = 'bids:" . $click . ':'
+                . uniqid() . "', payable = 1, deleted = 0" . $more
+            );
+            $sold = $log(array_shift($sale), '');
+            foreach ($sale as $refund) {
+                $log('-' . $refund, ", reverses_conv_id = $sold");
+            }
+            $ledger->clickTransaction(
+                $click,
+                $u,
+                static fn () => $ledger->recompute($click, $campaign, $u)
+            );
+            ClickRollupSql::rollUpClick($conn, $click);
+        }
+        self::row($u, $campaign, 0, $idle, 0, '0.00000', '0.00000');
+
+        return $campaign;
+    }
+
+    /**
+     * 25 sales of 100 on 1,000 clicks: four refunded in full, one by half,
+     * and one by half in two refunds (7 refunds of 25 sales, 500 of 2,500
+     * taken back). A click's value is its sales net of their refunds, so
+     * income is 2,000 and a customer is worth 80: the order value is 100
+     * before refunds, and 20% of it is refunded, taken off once. Taking it
+     * off the net 80 again (64) bid 20% low; a refund rate counted in
+     * refunds per sale (28%) would make it 72.
+     */
+    public function testRefundsComeOffTheCustomersValueOnce(): void
+    {
+        $sales = array_fill(0, 25, ['100.00000']);
+        for ($n = 0; $n < 4; $n++) {
+            $sales[$n][] = '100.00000';
+        }
+        $sales[4][] = '50.00000';
+        $sales[5] = ['100.00000', '20.00000', '30.00000'];
+        $campaign = self::soldCampaign('bids refunds', $sales, 975);
+
+        $rolled = self::$db->query('SELECT SUM(income), SUM(leads), SUM(clicks) FROM 202_dataengine'
+            . " WHERE user_id = " . self::USER . " AND aff_campaign_id = $campaign")->fetch_row();
+        self::assertEqualsWithDelta(2000.0, (float) $rolled[0], 1e-6, 'the rollup writes income net of refunds');
+        self::assertSame(['25', '1000'], [$rolled[1], $rolled[2]], 'a refunded sale is still a lead');
+
+        $d = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame([], $d['problems']);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertSame(['value' => 20.0, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
+        self::assertSame(['value' => 2.5, 'source' => 'measured'], $d['inputs']['conv_rate_pct']);
+        self::assertEqualsWithDelta(80.0, $d['result']['max_cpa'], 1e-6, 'what a customer brought in: 2,000 / 25');
+        self::assertEqualsWithDelta(56.0, $d['result']['target_cpa'], 1e-6);
+        self::assertEqualsWithDelta(2.0, $d['result']['max_cpc'], 1e-6, '80 × 2.5%');
+        self::assertEqualsWithDelta(1.4, $d['result']['target_cpc'], 1e-6);
+        self::assertSame(80.0, $d['measured']['income_per_lead']);
+        self::assertSame(100.0, $d['measured']['income_per_lead_before_refunds']);
+        self::assertSame(7, $d['measured']['refunds']);
+        self::assertSame(500.0, $d['measured']['refund_amount']);
+        self::assertSame(20.0, $d['measured']['refund_rate_pct']);
+
+        $rate = $this->bids(['aff_campaign_id' => (string) $campaign, 'refund_rate_pct' => '10']);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $rate['inputs']['order_value']);
+        self::assertEqualsWithDelta(90.0, $rate['result']['max_cpa'], 1e-6, 'a rate given comes off the 100 once');
+        $none = $this->bids(['aff_campaign_id' => (string) $campaign, 'refund_rate_pct' => '0']);
+        self::assertEqualsWithDelta(100.0, $none['result']['max_cpa'], 1e-6, 'a rate of 0 given is applied too');
+
+        $this->store()->save(
+            self::USER,
+            $campaign,
+            array_replace(CampaignEconomics::none(), ['refund_rate_pct' => 25.0])
+        );
+        $saved = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $saved['inputs']['order_value']);
+        self::assertEqualsWithDelta(75.0, $saved['result']['max_cpa'], 1e-6, 'a saved rate comes off the 100 once');
+
+        $priced = $this->bids(['aff_campaign_id' => (string) $campaign, 'order_value' => '120']);
+        self::assertEqualsWithDelta(
+            90.0,
+            $priced['result']['max_cpa'],
+            1e-6,
+            'an order value given is a price: the saved 25% comes off it'
+        );
+    }
+
+    /**
+     * Ten sales of 100 on 400 clicks, two refunded: too few to measure a
+     * refund rate, so none is applied, and the order value is the income
+     * per lead after refunds, 80, not the 100 before them.
+     */
+    public function testBelowTheSampleTheOrderValueIsAfterRefunds(): void
+    {
+        $sales = array_fill(0, 10, ['100.00000']);
+        $sales[0][] = '100.00000';
+        $sales[1][] = '100.00000';
+        $campaign = self::soldCampaign('bids few refunds', $sales, 390);
+
+        $d = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame(['value' => 0.0, 'source' => 'default'], $d['inputs']['refund_rate_pct']);
+        self::assertSame(['value' => 80.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertEqualsWithDelta(80.0, $d['result']['max_cpa'], 1e-6);
+        self::assertEqualsWithDelta(2.0, $d['result']['max_cpc'], 1e-6, '80 × 2.5%');
+
+        $rate = $this->bids(['aff_campaign_id' => (string) $campaign, 'refund_rate_pct' => '25']);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $rate['inputs']['order_value']);
+        self::assertEqualsWithDelta(75.0, $rate['result']['max_cpa'], 1e-6);
+    }
+
+    /** The review's case: 25 sales of 100, five refunded in full, worth 2,000 / 25 = 80 a customer. */
+    public function testFiveOfTwentyFiveRefundedInFullLeaveEighty(): void
+    {
+        $sales = array_fill(0, 25, ['100.00000']);
+        for ($n = 0; $n < 5; $n++) {
+            $sales[$n][] = '100.00000';
+        }
+        $d = $this->bids(['aff_campaign_id' => (string) self::soldCampaign('bids five refunded', $sales, 975)]);
+
+        self::assertSame(['value' => 20.0, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
+        self::assertEqualsWithDelta(80.0, $d['result']['max_cpa'], 1e-6, 'was 64: the 20% came off the net 80');
+    }
+
+    /**
+     * Every sale refunded: the customers brought in nothing, so nothing is
+     * bid. It is not priced at the campaign's payout (30), which stands in
+     * only where there were no sales at all.
+     */
+    public function testEverySaleRefundedIsNotPricedAtThePayout(): void
+    {
+        $few = self::soldCampaign('bids few all refunded', array_fill(0, 10, ['100.00000', '100.00000']), 390);
+        $d = $this->bids(['aff_campaign_id' => (string) $few]);
+        self::assertSame(['value' => 0.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertNull($d['result']);
+        self::assertSame(['Enter a price or order value above zero.'], $d['problems']);
+
+        $many = self::soldCampaign('bids many all refunded', array_fill(0, 20, ['100.00000', '100.00000']), 780);
+        $d = $this->bids(['aff_campaign_id' => (string) $many]);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
+        self::assertSame(0.0, $d['result']['max_cpa']);
+        self::assertSame(0.0, $d['result']['max_cpc']);
     }
 
     public function testAnotherAccountsCampaignIsNotFound(): void

@@ -5146,7 +5146,7 @@ paths:
         - name: refund_rate_pct
           in: query
           description: >-
-            For this answer only: first sales refunded, in percent
+            For this answer only: the share of first-sale value refunded, in percent
           schema:
             type: number
         - name: fixed_cost_per_customer

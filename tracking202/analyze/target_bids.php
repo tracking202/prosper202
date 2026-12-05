@@ -204,7 +204,7 @@ $labels = [
     'repeat_orders_per_year' => ['Repeat orders a year', 'Orders a customer places after the first, each year.'],
     'horizon_months' => ['Months to count', 'How far ahead a customer\'s revenue counts, 1 to 60.'],
     'payment_fees_pct' => ['Payment fees %', 'The processor\'s cut of each sale.'],
-    'refund_rate_pct' => ['Refund rate %', 'First sales refunded.'],
+    'refund_rate_pct' => ['Refund rate %', 'Share of first-sale value refunded.'],
     'fixed_cost_per_customer' => [
         'Cost per customer', 'What each new customer costs besides the ads: onboarding, a sample, a call.',
     ],
