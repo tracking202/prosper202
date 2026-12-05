@@ -112,6 +112,9 @@ final class History
     /** Subscriptions in another currency, left out. */
     public int $otherCurrency = 0;
 
+    /** The share of the account's customers read (PaybackHistory::MAX_CUSTOMERS): 1.0 is every one. */
+    public float $sampled = 1.0;
+
     /** @var array<int, int> block => payments (events of a positive amount) in the currency, every customer's */
     public array $paymentsByBlock = [];
 
@@ -397,6 +400,7 @@ final class History
         }
         $h->otherIntervals = $this->otherIntervals;
         $h->otherCurrency = $this->otherCurrency;
+        $h->sampled = $this->sampled;
         $h->paymentsByBlock = array_filter($this->paymentsByBlock, static fn (int $b): bool => $b < $asOfBlock,
             ARRAY_FILTER_USE_KEY);
         $h->refundsByBlock = array_filter($this->refundsByBlock, static fn (int $b): bool => $b < $asOfBlock,

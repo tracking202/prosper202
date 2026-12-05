@@ -434,9 +434,11 @@ status.
 The window is the 30 days before today unless `period` or `time_from` says
 otherwise, and ends with yesterday: today is left out while its sales come in
 (`today_left_out: true` when the window reached today), and a window that
-starts today is a `422` naming `period` or `time_from`. At most 500 ads are
-read, the most exposed first (`truncated`). Servers that serve it list
-`features.report_fatigue` in `/capabilities` (1.9.81 and later).
+starts today is a `422` naming `period` or `time_from`. At most 500 ads, and
+at most 20,000 ad-days (an ad on a day), are read, the most exposed first
+(`truncated`; `ads_read` says how many, fewer over a long window). Servers
+that serve it list `features.report_fatigue` in `/capabilities` (1.9.81 and
+later).
 
 ### What the account's own history teaches it
 

@@ -68,7 +68,7 @@ final class FatigueLearningViewTest extends TestCase
         self::assertSame('learned', $b['status']);
         self::assertSame('2026-11-30T00:53:20Z', $b['learned_at']);
         self::assertSame(['first_day' => '2026-05-27', 'last_day' => '2026-11-23', 'days_replayed' => 180, 'ads' => 14,
-            'replay_cut' => false, 'ad_days_graded' => 1500, 'ad_days_unclear' => 700], $b['history']);
+            'replay_cut' => false, 'ads_truncated' => false, 'ad_days_graded' => 1500, 'ad_days_unclear' => 700], $b['history']);
         self::assertSame(36 / 40, $b['record']['hit_rate']['rate']);
         self::assertLessThan(0.9, $b['record']['hit_rate']['low']);
         self::assertGreaterThan(0.9, $b['record']['hit_rate']['high']);

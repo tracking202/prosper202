@@ -226,7 +226,7 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
             . ' more than to any one ad: a new ad may fall the same way.');
     } ?>
     <?php if ($report['truncated']) {
-        echo p202_flash('info', 'Only the ' . number_format((int) $report['ads_max'])
+        echo p202_flash('info', 'Only the ' . number_format((int) $report['ads_read'])
             . ' ads with the most traffic are judged.');
     } ?>
 

@@ -18,6 +18,13 @@ use Prosper202\Database\Connection;
  * it refused stays refused. A tool with a delete still queued sends nothing
  * until the delete is confirmed (deletes are answered first:
  * BenchmarkDeletes).
+ *
+ * A run takes minutes and the owner may switch a tool off or delete what it
+ * shared while it does: the switch and the queued deletes are read again
+ * under the account's lock before a row is queued and before each post, and
+ * the post is made holding that lock, so a switch-off or a delete either
+ * lands first and nothing is posted, or waits for the post and its delete
+ * reaches the service after it (BenchmarkDeletes takes the same lock).
  */
 final class ContributionSender
 {
@@ -60,7 +67,10 @@ final class ContributionSender
             if (!isset($on[$userId . "\0" . $tool]) || $this->deletePending($store, $userId, $tool)) {
                 continue;
             }
-            $tally[$this->post($store, $userId, $tool, (int) $row['send_id'], (string) $row['payload'], $now)]++;
+            $outcome = $this->postIfStillSending($store, $userId, $tool, (int) $row['send_id'], (string) $row['payload'], $now);
+            if ($outcome !== null) {
+                $tally[$outcome]++;
+            }
         }
 
         foreach ($on as $pair) {
@@ -81,6 +91,9 @@ final class ContributionSender
             // written the period's log since NextContribution read it.
             $sendId = $this->conn->transaction(function () use ($store, $userId, $tool, $next, $payload, $now): ?int {
                 $store->settingsForUpdate($userId);
+                if (!$this->stillSends($store, $userId, $tool)) {
+                    return null;
+                }
                 $latest = $store->latestInPeriod($userId, $tool, $payload->version, $payload->period);
                 $latestId = $latest === null ? null : (int) $latest['send_id'];
 
@@ -90,10 +103,38 @@ final class ContributionSender
                 $tally['nothing']++;
                 continue;
             }
-            $tally[$this->post($store, $userId, $tool, $sendId, $payload->json, $now)]++;
+            $tally[$this->postIfStillSending($store, $userId, $tool, $sendId, $payload->json, $now) ?? 'nothing']++;
         }
 
         return $tally;
+    }
+
+    /**
+     * Post a queued row holding the account's lock, if the tool is still
+     * switched on, no delete of it is queued and the row is still queued;
+     * null, and nothing posted, otherwise. The owner's save and delete wait
+     * for the post (at most the client's timeout, under the server's lock
+     * wait), which is what keeps a delete from reaching the service before
+     * a contribution it should have removed.
+     *
+     * @return 'sent'|'queued'|'refused'|null
+     */
+    private function postIfStillSending(BenchmarkStore $store, int $userId, string $tool, int $sendId, string $payloadJson, int $now): ?string
+    {
+        return $this->conn->transaction(function () use ($store, $userId, $tool, $sendId, $payloadJson, $now): ?string {
+            $store->settingsForUpdate($userId);
+            if (!$this->stillSends($store, $userId, $tool) || !$store->isQueued($userId, $sendId)) {
+                return null;
+            }
+
+            return $this->post($store, $userId, $tool, $sendId, $payloadJson, $now);
+        });
+    }
+
+    /** Read under the account's lock (settingsForUpdate()): the tool is switched on and no delete of it is queued. */
+    private function stillSends(BenchmarkStore $store, int $userId, string $tool): bool
+    {
+        return ($store->switches($userId)[$tool] ?? false) && !$this->deletePending($store, $userId, $tool);
     }
 
     private function deletePending(BenchmarkStore $store, int $userId, string $tool): bool

@@ -16,7 +16,8 @@ use Prosper202\Report\AccountZone;
  * (due()), which refits each account whose model is a day old. Every fit
  * has the same time budget (BUDGET_SECONDS), one fit per account runs at a
  * time (a lock per database and account), and an account whose fits fail
- * waits longer after each (PaybackLearningStore::backoffSeconds()). The
+ * waits longer after each (PaybackLearningStore::backoffSeconds()); a fit
+ * is counted from its start, so one that ends the process counts too. The
  * history is read, fitted and stored here; nothing of it leaves the install.
  * An account that switched payback sharing on also has the shared benchmark
  * read (PaybackBenchmarkRead): shown beside its model, or, with $blend
@@ -67,7 +68,7 @@ final class PaybackLearningRefresh
         $failure = null;
         try {
             $deadline ??= FitDeadline::after(self::BUDGET_SECONDS);
-            $store->markRunning($userId, $currency, $by, $now);
+            $before = $store->markRunning($userId, $currency, $by, $now);
             $started = microtime(true);
             try {
                 $history = (new PaybackHistory($this->conn))->read($userId, $currency, $zone, $now);
@@ -91,11 +92,15 @@ final class PaybackLearningRefresh
                 }
                 $model = PaybackLearner::fit($history, $this->priors ?? PriorChain::standard(), $now, $options);
                 $model['prior']['benchmark_read'] = $shared['read'];
+                // The share of the account's customers the fit read (PaybackHistory::MAX_CUSTOMERS).
+                $model['counts']['sampled_share'] = round($history->sampled, 4);
                 $seconds = microtime(true) - $started;
                 $store->saveFitted($userId, $currency, $model, $now, $seconds);
             } catch (FitTimedOut $e) {
                 if ($e->deadline->whole) {
                     self::record($store, $userId, $currency, $e, $now);
+                } else {
+                    self::uncount($store, $userId, $currency, $before, $e);
                 }
                 throw $e;
             } catch (\Throwable $e) {
@@ -172,10 +177,28 @@ final class PaybackLearningRefresh
     private static function record(PaybackLearningStore $store, int $userId, string $currency, \Throwable $e, int $now): void
     {
         try {
-            $store->saveFailed($userId, $currency, self::reason($e), $now);
+            // markRunning() counted the attempt; this gives it its reason.
+            $store->saveFailed($userId, $currency, self::reason($e), $now, true);
         } catch (\Throwable $saveError) {
             error_log("Payback learning: account $userId: the failed fit could not be recorded: "
                 . $saveError->getMessage());
+        }
+    }
+
+    /**
+     * Takes back markRunning()'s count of a fit the maintenance cut short;
+     * a failure to is logged (the account then waits one backoff) and the
+     * fit's own error is what the caller gets.
+     *
+     * @param array{failures: int, failure: ?string, tried_at: int} $before
+     */
+    private static function uncount(PaybackLearningStore $store, int $userId, string $currency, array $before, \Throwable $e): void
+    {
+        try {
+            $store->uncount($userId, $currency, $before);
+        } catch (\Throwable $saveError) {
+            error_log("Payback learning: account $userId: the fit cut short could not be uncounted: "
+                . $saveError->getMessage() . ' (the fit: ' . $e->getMessage() . ')');
         }
     }
 

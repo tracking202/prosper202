@@ -5736,10 +5736,12 @@ paths:
 
         The window is `last30` when none is given, and ends with yesterday:
         today is left out while its sales come in (`today_left_out`), and a
-        window that starts today is a 422. At most 500 ads are read,
-        those with the most impressions (or clicks); `truncated` says there
-        were more. Every figure that cannot be computed (no fit, no sales,
-        a crossing beyond 90 days) is null. Needs access_to_campaign_data.
+        window that starts today is a 422. At most 500 ads, and at most
+        20,000 ad-days (an ad on a day), are read, those with the most
+        impressions (or clicks) first; `truncated` says there were more, and
+        `ads_read` how many were read (a long window reads fewer ads).
+        Every figure that cannot be computed (no fit, no sales, a crossing
+        beyond 90 days) is null. Needs access_to_campaign_data.
         Servers that serve it say `features.report_fatigue` in /capabilities
         (1.9.81 and later).
 
@@ -6114,7 +6116,8 @@ paths:
         it), grades each read by what then happened, and stores what the
         account's record supports (see GET /reports/fatigue, `learning`). The
         hourly cron does this once a week; this does it now, which can take
-        up to about 90 seconds on a large account. The body is empty or `{}`.
+        a few minutes on a large account (PHP's time limit is raised to 300
+        seconds for it). The body is empty or `{}`.
         Needs access_to_update_section (as POST /spend-ledger) and
         access_to_campaign_data. One learning per account runs at a time,
         here or in the cron; a second is answered 409.
@@ -6154,6 +6157,15 @@ paths:
                 $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "503":
+          description: >-
+            The server's PHP time limit is below the 300 seconds a learning
+            may take and cannot be raised; nothing was learned. The hourly
+            cron still learns the account once a week.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /reports/skills:
     get:
@@ -18777,6 +18789,9 @@ components:
             replay_cut:
               type: boolean
               description: True when the replay's cost bound kept only the newest days
+            ads_truncated:
+              type: boolean
+              description: True when the ledger held more ads than a learning reads, so it learned from the most exposed (at most 20,000 ad-days)
             ad_days_graded: {type: integer, description: Ad-days graded fell or steady}
             ad_days_unclear: {type: integer, description: Ad-days with too little data to say, or none to read, graded as neither}
         record:

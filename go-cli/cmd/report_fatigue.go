@@ -174,7 +174,7 @@ func fatigueNote(worn, wearing int, wearCost *float64, currency string, truncate
 		parts = append(parts, fmt.Sprintf("Lost to wear in the last 7 days: %.2f %s.", *wearCost, currency))
 	}
 	if truncated {
-		parts = append(parts, "Only the 500 ads with the most exposures were read.")
+		parts = append(parts, "Only the ads with the most exposures were read.")
 	}
 	if salesNote != "" {
 		parts = append(parts, salesNote)

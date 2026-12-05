@@ -457,6 +457,125 @@ final class SharingIntegrationTest extends TestCase
         $this->assertSame(1, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'payback.lifetime'")->fetchColumn());
     }
 
+    /** Another session's connection, as the owner's page request has one: it commits on its own. */
+    private static function otherSession(): \mysqli
+    {
+        $db = mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $db->query("SET SESSION sql_mode=''");
+
+        return $db;
+    }
+
+    /** A registry whose fatigue figures run $during, once, while the sender reads them. */
+    private function registryReading(\Closure $during): Registry
+    {
+        $figures = $this->fatigue;
+        $source = new class ($figures, $during) implements \Prosper202\Benchmarks\ContributionSource {
+            public function __construct(private FixtureContributionSource $figures, private ?\Closure $during)
+            {
+            }
+
+            public function windowStats(int $userId, int $asOf): ?array
+            {
+                $during = $this->during;
+                $this->during = null;
+                $during?->__invoke();
+
+                return $this->figures->windowStats($userId, $asOf);
+            }
+        };
+
+        return new Registry([[new FatigueWear(), $source], [new PaybackLifetime(), $this->payback]]);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function whatTheOwnerDoesDuringTheRun(): array
+    {
+        return ['switches the tool off' => ['off'], 'deletes everything' => ['delete']];
+    }
+
+    /** @dataProvider whatTheOwnerDoesDuringTheRun */
+    public function testASwitchOffOrADeleteDuringTheRunSendsNothing(string $act): void
+    {
+        $this->optIn(self::OWNER);
+        $live = $this->client();
+        $other = self::otherSession();
+        $deleted = null;
+        $registry = $this->registryReading(function () use ($other, $act, $live, &$deleted): void {
+            $registry = $this->registry();
+            if ($act === 'off') {
+                (new BenchmarkStore(new Connection($other), $registry))->save(self::OWNER, 'ecommerce', 'europe', [FatigueWear::TOOL => false], time());
+            } else {
+                $deleted = (new BenchmarkDeletes(new Connection($other), $other, $registry, $live))->request(self::OWNER, BenchmarkStore::EVERY_TOOL, time());
+            }
+        });
+        $tally = (new ContributionSender($this->conn(), self::$db, $registry, $live))->run(time(), time() + 60);
+        $other->close();
+
+        $this->assertSame([], $this->posted('contribute'), 'A contribution was posted after the owner ' . ($act === 'off' ? 'switched the tool off.' : 'deleted it.'));
+        $this->assertSame(0, $tally['sent']);
+        $this->assertSame([], array_values(array_filter($this->store()->sends(self::OWNER), static fn (array $r): bool => $r['kind'] === 'contribute')),
+            'Nothing is queued to be sent later.');
+        if ($act === 'delete') {
+            $this->assertSame('deleted', $deleted['state'] ?? null);
+            $this->assertSame(0, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE install = 'install-9801'")->fetchColumn(),
+                'The service holds nothing of the account after the delete it confirmed.');
+        }
+    }
+
+    public function testADeleteAskedWhileAContributionIsPostedWaitsForItAndThenRemovesIt(): void
+    {
+        $this->optIn(self::OWNER);
+        $url = ($this->service ??= StandInService::start(self::STANDIN_ENV))->url();
+        $other = self::otherSession();
+        $other->query('SET SESSION innodb_lock_wait_timeout = 1');
+        $waited = null;
+        $client = function () use ($url, $other, &$waited): BenchmarksClient {
+            // The owner's delete, asked as the contribution goes out.
+            try {
+                (new BenchmarkDeletes(new Connection($other), $other, $this->registry(), static fn (): BenchmarksClient => new BenchmarksClient($url, 5)))
+                    ->request(self::OWNER, FatigueWear::TOOL, time());
+                $waited = false;
+            } catch (\Throwable $e) {
+                $waited = str_contains($e->getMessage(), 'Lock wait timeout');
+            }
+
+            return new BenchmarksClient($url, 5);
+        };
+        $this->assertSame(1, $this->sender($client)->run(time(), time() + 60)['sent']);
+        $this->assertTrue($waited, 'The delete waited for the post instead of going first.');
+        $this->assertTrue($this->store()->switches(self::OWNER)[FatigueWear::TOOL], 'The delete that waited changed nothing.');
+
+        $result = (new BenchmarkDeletes(new Connection($other), $other, $this->registry(), $this->client()))->request(self::OWNER, FatigueWear::TOOL, time());
+        $other->close();
+        $this->assertSame('deleted', $result['state'], $result['error']);
+        $this->assertSame(['fatigue.wear' => 1, 'payback.lifetime' => 0], $result['deleted'], 'The contribution posted first is the one deleted.');
+        $this->assertSame(0, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'fatigue.wear'")->fetchColumn());
+    }
+
+    public function testADeleteDropsTheToolsContributionsStillWaitingToBePosted(): void
+    {
+        $this->optIn(self::OWNER, [FatigueWear::TOOL => true, PaybackLifetime::TOOL => true]);
+        $this->assertSame(2, $this->sender($this->client($this->deadUrl()))->run(time(), time() + 60)['queued']);
+
+        $result = (new BenchmarkDeletes($this->conn(), self::$db, $this->registry(), $this->client($this->deadUrl())))
+            ->request(self::OWNER, FatigueWear::TOOL, time());
+        $this->assertSame('pending', $result['state']);
+        $kinds = array_map(static fn (array $r): string => $r['kind'] . ':' . $r['tool'] . ':' . $r['status'], $this->store()->sends(self::OWNER));
+        $this->assertSame(['delete:fatigue.wear:queued', 'contribute:payback.lifetime:queued'], $kinds,
+            'The deleted tool\'s waiting contribution is gone; the other tool\'s stays.');
+
+        $live = $this->client();
+        $this->sender($live)->run(time(), time() + 60);
+        $this->assertSame([PaybackLifetime::TOOL], array_map(static fn (array $r): string => self::contribution($r['body'])['tool'], $this->posted('contribute')));
+    }
+
     public function testDeleteAllClearsEveryToolButKeepsTheReceiptAndTheClosedPeriodsRecord(): void
     {
         $this->optIn(self::OWNER, [FatigueWear::TOOL => true, PaybackLifetime::TOOL => true]);

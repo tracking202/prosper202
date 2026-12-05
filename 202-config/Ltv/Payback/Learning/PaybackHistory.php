@@ -34,11 +34,25 @@ use Prosper202\Database\Connection;
  * Two statements: the subscriptions, then every revenue event in the
  * account's currency in customer order, streamed (Connection::eachRow) so
  * only one customer's events are held at once.
+ *
+ * A book of more than MAX_CUSTOMERS subscriptions and buyers is read as a
+ * sample of whole customers, the same ones on every read (by a hash of the
+ * customer id), so what a fit holds stays inside PHP's default 128 MB and
+ * its time budget; History::$sampled says what share was read. The input
+ * checks' payments and refunds by month are every customer's.
  */
 final class PaybackHistory
 {
     public const int IMPORTED_AFTER_DAYS = 45;
     public const int TRIAL_DAYS = 2;
+
+    /** Subscriptions and buyers read at most; more, and a sample of whole customers is read. */
+    public const int MAX_CUSTOMERS = 25000;
+
+    /** The buckets a customer is hashed into for the sample: those below the share read are in it. */
+    private const int BUCKETS = 10000;
+
+    private const string BUCKET = 'MOD(CRC32(x.customer_id), ' . self::BUCKETS . ')';
 
     private const string SOURCES = 'COALESCE(pn.ppc_network_id, 0) AS pn, COALESCE(pa.ppc_account_id, 0) AS pa,
         COALESCE(ac.aff_campaign_id, 0) AS ac';
@@ -50,7 +64,7 @@ final class PaybackHistory
         LEFT JOIN 202_ppc_networks pn ON pn.ppc_network_id = pa.ppc_network_id AND pn.user_id = pa.user_id
         LEFT JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = ck.aff_campaign_id AND ac.user_id = ck.user_id';
 
-    public function __construct(private readonly Connection $conn)
+    public function __construct(private readonly Connection $conn, private readonly int $maxCustomers = self::MAX_CUSTOMERS)
     {
     }
 
@@ -73,6 +87,8 @@ final class PaybackHistory
         );
         $this->conn->bind($records, 'i', [$userId]);
         $recordsPayments = $this->conn->fetchOne($records) !== null;
+        $inSample = $this->sampleBuckets($userId, $currency, $now);
+        $h->sampled = $inSample / self::BUCKETS;
 
         // Subscriptions by customer.
         $subs = [];
@@ -80,9 +96,9 @@ final class PaybackHistory
             'SELECT x.subscription_id, x.customer_id, x.billing_interval, x.billing_interval_count, x.status,
                     x.started_at, x.canceled_at, x.current_period_end, x.mrr, x.amount, x.currency, ' . self::SOURCES . '
              FROM 202_subscriptions x ' . self::SOURCE_JOIN . '
-             WHERE x.user_id = ? AND x.started_at <= ? AND ' . self::latestClick()
+             WHERE x.user_id = ? AND x.started_at <= ? AND ' . self::BUCKET . ' < ? AND ' . self::latestClick()
         );
-        $this->conn->bind($stmt, 'ii', [$userId, $now]);
+        $this->conn->bind($stmt, 'iii', [$userId, $now, $inSample]);
         $this->conn->eachRow($stmt, function (array $row) use (&$subs, $h, $currency): void {
             if ((string) $row['currency'] !== $currency) {
                 $h->otherCurrency++;
@@ -108,7 +124,8 @@ final class PaybackHistory
         });
 
         $stmt = $this->conn->prepareRead(
-            'SELECT x.customer_id, x.subscription_id, x.event_type, x.amount, x.occurred_at, ' . self::SOURCES . '
+            'SELECT x.customer_id, x.subscription_id, x.event_type, x.amount, x.occurred_at, ' . self::BUCKET . ' AS bucket, '
+                . self::SOURCES . '
              FROM 202_revenue_events x ' . self::SOURCE_JOIN . '
              WHERE x.user_id = ? AND x.currency = ? AND x.occurred_at <= ? AND ' . self::latestClick() . '
              ORDER BY x.customer_id, x.occurred_at, x.event_id'
@@ -125,11 +142,12 @@ final class PaybackHistory
             unset($subs[$current]);
             $events = [];
         };
-        $this->conn->eachRow($stmt, function (array $row) use (&$current, &$events, &$sourcesOf, $flush, $h): void {
+        $this->conn->eachRow($stmt, function (array $row) use (&$current, &$events, &$sourcesOf, $flush, $h, $inSample): void {
             $customer = self::int($row['customer_id'], 'customer_id');
+            $sampled = self::int($row['bucket'], 'bucket') < $inSample;
             if ($customer !== $current) {
                 $flush();
-                $current = $customer;
+                $current = $sampled ? $customer : null;
                 $sourcesOf = self::sources($row);
             }
             $event = [
@@ -138,8 +156,10 @@ final class PaybackHistory
                 'amount' => self::money($row['amount'], 'amount'),
                 'at' => self::int($row['occurred_at'], 'occurred_at'),
             ];
-            $events[] = $event;
-            // What the input checks (InputChecks) read: payments and refunds by month.
+            if ($sampled) {
+                $events[] = $event;
+            }
+            // What the input checks (InputChecks) read: payments and refunds by month, every customer's.
             $block = History::block($event['at']);
             if ($event['amount'] > 0) {
                 $h->paymentsByBlock[$block] = ($h->paymentsByBlock[$block] ?? 0) + 1;
@@ -154,6 +174,27 @@ final class PaybackHistory
         }
 
         return $h;
+    }
+
+    /**
+     * The buckets below which a customer is read: every one, unless the
+     * account's subscriptions and buyers are more than $maxCustomers.
+     */
+    private function sampleBuckets(int $userId, string $currency, int $now): int
+    {
+        $stmt = $this->conn->prepareRead(
+            'SELECT (SELECT COUNT(*) FROM 202_subscriptions WHERE user_id = ? AND started_at <= ?)
+                  + (SELECT COUNT(DISTINCT customer_id) FROM 202_revenue_events
+                      WHERE user_id = ? AND currency = ? AND subscription_id IS NULL AND amount > 0 AND occurred_at <= ?) AS n'
+        );
+        $this->conn->bind($stmt, 'iiisi', [$userId, $now, $userId, $currency, $now]);
+        $row = $this->conn->fetchOne($stmt);
+        if ($row === null) {
+            throw new \UnexpectedValueException('Counting the account\'s subscriptions and buyers answered no row');
+        }
+        $n = self::int($row['n'], 'the count of subscriptions and buyers');
+
+        return $n <= $this->maxCustomers ? self::BUCKETS : max(1, intdiv($this->maxCustomers * self::BUCKETS, $n));
     }
 
     /**

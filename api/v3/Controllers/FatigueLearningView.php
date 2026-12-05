@@ -62,6 +62,7 @@ final class FatigueLearningView
                 'days_replayed' => (int) $l['replay']['days'],
                 'ads' => (int) $l['replay']['ads'],
                 'replay_cut' => (bool) $l['replay']['cut'],
+                'ads_truncated' => (bool) ($l['replay']['ads_truncated'] ?? false),
                 'ad_days_graded' => (int) $rec['graded_days'],
                 'ad_days_unclear' => (int) $rec['unclear_days'],
             ],

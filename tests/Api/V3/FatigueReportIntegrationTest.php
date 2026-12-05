@@ -727,6 +727,27 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertEqualsWithDelta(0.0, $ads['static-banner']['hour_mix_change'], 1e-9);
     }
 
+    /**
+     * What the model holds grows with ad-days, so past AD_DAYS_MAX a window
+     * reads the most exposed ads that fit and says it read fewer: on the
+     * ledger and on a click dimension alike.
+     */
+    public function testAWindowOfMoreAdDaysThanTheBoundReadsTheMostExposedAdsAndSaysSo(): void
+    {
+        self::seedLedger();
+        self::seedTrackedAds();
+        // Two ads over the window on each: the ledger's, and the tracked ones the click dimension reads.
+        foreach (['ad' => self::window(), 'utm_content' => self::window() + ['by' => 'utm_content']] as $by => $params) {
+            $whole = (new FatigueController(self::$db, self::USER, 2 * self::DAYS))->fatigue($params);
+            self::assertSame([2, false], [$whole['ads_read'], $whole['truncated']], "$by: both ads fit");
+            $cut = (new FatigueController(self::$db, self::USER, 2 * self::DAYS - 1))->fatigue($params);
+            self::assertSame([1, true, 1], [$cut['ads_read'], $cut['truncated'], count($cut['data'])],
+                "$by: one ad-day short, one ad is read and the answer says there were more");
+        }
+        self::assertSame(FatigueController::AD_DAYS_MAX,
+            (new \ReflectionParameter([FatigueController::class, '__construct'], 'adDaysMax'))->getDefaultValue());
+    }
+
     public function testAnEmptyWindowAnswersNoAds(): void
     {
         $report = self::report(['period' => 'yesterday', 'by' => 'utm_content']);

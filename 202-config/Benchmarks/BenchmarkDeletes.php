@@ -8,8 +8,9 @@ use Prosper202\Database\Connection;
 
 /**
  * Deleting what an account contributed, for one tool or every tool. A
- * request switches the tool (or every tool) off, so nothing more is sent,
- * and is written to the sent log as queued before it is posted to /delete.
+ * request switches the tool (or every tool) off and drops its contributions
+ * still waiting to be posted, so nothing more is sent, and is written to the
+ * sent log as queued before it is posted to /delete.
  * The service's receipt marks it deleted and clears the account's
  * contributions of that tool from the log (the receipt stays). When the
  * service cannot be reached the request stays queued, shown as pending,
@@ -58,6 +59,7 @@ final class BenchmarkDeletes
         $sendId = $this->conn->transaction(function () use ($store, $userId, $tool, $contributorId, $installHash, $payload, $now): int {
             $store->settingsForUpdate($userId);
             $store->switchOff($userId, $tool, $now);
+            $store->dropQueuedContributions($userId, $tool);
 
             return $store->queueDelete($userId, $tool, $contributorId, $installHash, $payload, $now);
         });

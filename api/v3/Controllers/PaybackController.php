@@ -6,7 +6,7 @@ namespace Api\V3\Controllers;
 
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
-use Api\V3\Exception\HttpException;
+use Api\V3\HttpException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PageRows;

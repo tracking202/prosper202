@@ -100,6 +100,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             } catch (ValueRefused $refused) {
                 $field = str_starts_with($refused->field, 'tools.') ? 'tools' : $refused->field;
                 $errors[$field] = ucfirst($refused->why);
+            } catch (\Throwable $failed) {
+                // A save waits for a contribution being posted (ContributionSender holds the account's lock).
+                error_log('Shared benchmarks: the settings of account ' . $userId . ' could not be saved: ' . $failed->getMessage());
+                p202_account_flash('bad', 'Your settings were not saved just now, so nothing changed. Try again in a minute.');
+                p202_account_redirect($self . '#settings');
             }
         }
     } elseif ($action === 'delete') {

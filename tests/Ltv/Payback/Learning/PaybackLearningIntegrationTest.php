@@ -280,6 +280,31 @@ final class PaybackLearningIntegrationTest extends TestCase
             $h->buyerSource['campaign'][0]]);
     }
 
+    public function testABookPastTheCapIsReadAsTheSameSampleOfWholeCustomers(): void
+    {
+        $this->seedBook();
+        $full = (new PaybackHistory($this->conn()))->read(1, 'USD', 'America/New_York', self::$now);
+        self::assertSame(1.0, $full->sampled);
+        // Subscriptions and buyers of this book are 10 (8 subscriptions, 2 customers buying without one): a cap of 5 reads half the buckets.
+        $sample = (new PaybackHistory($this->conn(), 5))->read(1, 'USD', 'America/New_York', self::$now);
+        $again = (new PaybackHistory($this->conn(), 5))->read(1, 'USD', 'America/New_York', self::$now);
+        self::assertSame(0.5, $sample->sampled);
+        self::assertSame([$sample->subCustomer, $sample->buyerCustomer], [$again->subCustomer, $again->buyerCustomer],
+            'the same customers on every read');
+        $read = array_merge($sample->subCustomer, $sample->buyerCustomer);
+        self::assertLessThan(count($full->subCustomer) + count($full->buyerCustomer), count($read));
+        // A customer read is read whole: every subscription of theirs the full read has, as it has them.
+        foreach ($full->subCustomer as $i => $customer) {
+            $j = array_search($customer, $sample->subCustomer, true);
+            if ($j !== false) {
+                self::assertSame([$full->subStart[$i], $full->subFirst[$i], $full->subEnd[$i]],
+                    [$sample->subStart[$j], $sample->subFirst[$j], $sample->subEnd[$j]]);
+            }
+        }
+        self::assertSame($full->paymentsByBlock, $sample->paymentsByBlock, 'the input checks read every customer');
+        self::assertSame($full->refundsByBlock, $sample->refundsByBlock);
+    }
+
     public function testAnAccountThatRecordsNoPaymentsBillsEachSubscriptionFromItsStart(): void
     {
         $t0 = self::$t0;
@@ -384,6 +409,31 @@ final class PaybackLearningIntegrationTest extends TestCase
         self::assertNull(PaybackLearning::lastFailure($store->read(1, 'USD')));
     }
 
+    public function testAFitThatEndsTheProcessIsCountedAndWaitsItsBackoff(): void
+    {
+        $this->events([[1, 1, null, 'payment', 10, 100]]);
+        $this->exec("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email,
+            user_time_register, install_hash, user_hash) VALUES (1, 'u1', '', '', '', 0, '', '')");
+        $store = new PaybackLearningStore($this->conn());
+        $at = 1_000_000;
+        self::assertSame([1], $store->due($at, $at, 10));
+        // The fit starts and the process dies (out of memory): nothing runs after its mark.
+        $store->markRunning(1, 'USD', PaybackLearningStore::BY_MAINTENANCE, $at);
+        $read = $store->read(1, 'USD');
+        self::assertSame([1, $at, PaybackLearningStore::UNFINISHED], [$read['failures'], $read['tried_at'], $read['failure']]);
+        self::assertSame([], $store->due($at, $at + 3600 - PaybackLearningStore::BACKOFF_SLACK_SECONDS - 1, 10),
+            'it does not come first again the next hour');
+        self::assertSame([1], $store->due($at, $at + 3600 - PaybackLearningStore::BACKOFF_SLACK_SECONDS, 10));
+        self::assertStringContainsString('did not finish', PaybackLearning::lastFailure($read)['message']);
+        // A fit that fails is counted once, with its reason; one that works clears the count.
+        $store->markRunning(1, 'USD', PaybackLearningStore::BY_MAINTENANCE, $at + 3600);
+        $store->saveFailed(1, 'USD', 'No luck.', $at + 3600, true);
+        self::assertSame([2, 'No luck.'], [$store->read(1, 'USD')['failures'], $store->read(1, 'USD')['failure']]);
+        $store->markRunning(1, 'USD', PaybackLearningStore::BY_MAINTENANCE, $at + 3 * 3600);
+        $store->saveFitted(1, 'USD', ['now' => $at], $at + 3 * 3600, 1.0);
+        self::assertSame(0, $store->read(1, 'USD')['failures']);
+    }
+
     public function testOneFitPerAccountRunsAtATimeAndASecondIsRefusedNamingTheFirst(): void
     {
         $this->seedBook();
@@ -414,8 +464,8 @@ final class PaybackLearningIntegrationTest extends TestCase
             // The maintenance leaves the account to the fit already running.
             self::assertSame(['fitted' => 0, 'failed' => 0], $refresh->due(self::$now, time() + 30));
             $read = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
-            self::assertSame([PaybackLearningStore::PENDING, 0], [$read['status'], $read['failures']],
-                'a refused fit records nothing');
+            self::assertSame([PaybackLearningStore::PENDING, 1], [$read['status'], $read['failures']],
+                'the running fit is counted from its start; a refused one records nothing more');
             self::assertSame('none', PaybackLearning::status($read, ['currency' => 'USD', 'now' => self::$now])['status']);
             // Once the first ends, the next one runs.
             $other->query("SELECT RELEASE_LOCK('$name')");
@@ -453,7 +503,9 @@ final class PaybackLearningIntegrationTest extends TestCase
             self::fail('A fit past its deadline stops');
         } catch (FitTimedOut) {
         }
-        self::assertSame(1, (new PaybackLearningStore($this->conn()))->read(1, 'USD')['failures']);
+        $after = (new PaybackLearningStore($this->conn()))->read(1, 'USD');
+        self::assertSame([1, $read['tried_at'], $read['failure']], [$after['failures'], $after['tried_at'], $after['failure']],
+            'its start\'s count is taken back, and it is still the least recently tried');
 
         // A request's own fit has the whole budget: this book fits well within it.
         $fit = $refresh->refresh(1, self::$now + 20);

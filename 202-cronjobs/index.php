@@ -288,19 +288,11 @@ function RunHourlyCronJob()
         // asked again until it confirms them.
         RetrySharedBenchmarkDeletes();
 
-        // Ad fatigue: each account's fatigue settings learned again from its
-        // ledger once a week (FatigueLearningStore::REFRESH_DAYS).
-        RunFatigueLearning();
-
         // LTV subscriptions that stopped renewing (trials and pauses too):
         // past_due once their period and grace are over, canceled 30 days
         // later, which MRR, churn and the customers' rollups read. Last,
         // under its own budget.
         RunLtvMaintenance([\Prosper202\Ltv\LtvMaintenance::SWEEP], \Prosper202\Ltv\LtvMaintenance::HOURLY_SECONDS);
-
-        // The payback models fitted from each account's own customers,
-        // refitted once a day each, under their own budget.
-        RunPaybackLearning();
 
         cronQuery($db, $insert_sql, 'the hourly tier\'s record of this hour\'s run');
 
@@ -326,6 +318,17 @@ function RunHourlyCronJob()
         // once a day, a failed one again next hour. After the hour is
         // recorded, as the download above is, since it asks another host.
         RefreshExchangeRates();
+
+        // The learning jobs, after the hour is recorded and last: each holds
+        // an account's history in memory, and one that ended the process
+        // would otherwise have the next minute's run take the whole tier
+        // again, that account first, and stop every job after it.
+        // Ad fatigue: each account's settings learned again from its ledger
+        // once a week (FatigueLearningStore::REFRESH_DAYS).
+        RunFatigueLearning();
+        // The payback models fitted from each account's own customers,
+        // refitted once a day each, under their own budget.
+        RunPaybackLearning();
 
         echo 'Done<br>';
         ob_flush();

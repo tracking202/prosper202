@@ -307,6 +307,30 @@ final class BenchmarkStore
         return $this->conn->executeInsert($stmt);
     }
 
+    /** Whether the account's sent log row is still queued. Call it under settingsForUpdate(). */
+    public function isQueued(int $userId, int $sendId): bool
+    {
+        $stmt = $this->conn->prepareRead('SELECT status FROM 202_benchmark_sends WHERE send_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'ii', [$sendId, $userId]);
+        $row = $this->conn->fetchOne($stmt);
+
+        return $row !== null && (string) $row['status'] === self::QUEUED;
+    }
+
+    /**
+     * A delete was asked for: the account's contributions of $tool ('*' for
+     * every tool) that wait to be posted are dropped, never sent, whatever
+     * the service answers the delete. Call it under settingsForUpdate().
+     */
+    public function dropQueuedContributions(int $userId, string $tool): void
+    {
+        $toolWhere = $tool === self::EVERY_TOOL ? '' : ' AND tool = ?';
+        $stmt = $this->conn->prepareWrite('DELETE FROM 202_benchmark_sends WHERE user_id = ? AND kind = ? AND status = ?' . $toolWhere);
+        $this->conn->bind($stmt, $tool === self::EVERY_TOOL ? 'iss' : 'isss',
+            $tool === self::EVERY_TOOL ? [$userId, self::KIND_CONTRIBUTE, self::QUEUED] : [$userId, self::KIND_CONTRIBUTE, self::QUEUED, $tool]);
+        $this->conn->executeUpdate($stmt);
+    }
+
     /** The install hash of the account's row, deleted or not; a missing row throws. */
     public function installHashOf(int $userId): string
     {

@@ -30,6 +30,10 @@ final class PaybackLearningStore
     /** The maintenance runs hourly but not to the second: a wait this close to over counts as over. */
     public const int BACKOFF_SLACK_SECONDS = 300;
 
+    /** The reason a fit is counted with from its start (markRunning()) until it ends and says otherwise. */
+    public const string UNFINISHED = 'it did not finish. If no fit is running now, the server stopped it, most often for'
+        . ' lack of memory or time; the server\'s error log says why.';
+
     public function __construct(private readonly Connection $conn)
     {
     }
@@ -95,19 +99,55 @@ final class PaybackLearningStore
     /**
      * Names the fit about to run, for the answer to a second one: a row is
      * made for an account with none yet ('pending', which reads as no model).
-     * Called while holding the account's fit lock.
+     * The attempt is counted as failed (UNFINISHED) from here: a fit that
+     * ends the process, out of memory or time, records nothing after this,
+     * and it must not come first again every hour; saveFitted() clears the
+     * count, saveFailed() keeps it with the fit's reason, uncount() puts the
+     * record back. Called while holding the account's fit lock.
+     *
+     * @return array{failures: int, failure: ?string, tried_at: int} the attempt record before, for uncount()
      */
-    public function markRunning(int $userId, string $currency, string $by, int $since): void
+    public function markRunning(int $userId, string $currency, string $by, int $since): array
     {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT failures, failure, tried_at FROM 202_payback_learning WHERE user_id = ? AND currency = ?'
+        );
+        $this->conn->bind($stmt, 'is', [$userId, $currency]);
+        $row = $this->conn->fetchOne($stmt);
+        $before = [
+            'failures' => $row === null ? 0 : (int) $row['failures'],
+            'failure' => $row === null || $row['failure'] === null ? null : (string) $row['failure'],
+            'tried_at' => $row === null ? 0 : (int) $row['tried_at'],
+        ];
         $stmt = $this->conn->prepareWrite(
             "INSERT INTO 202_payback_learning
                  (user_id, currency, model_version, status, message, fitted_at, data_through, tried_at, fit_seconds,
-                  model, running_by, running_since)
-             VALUES (?, ?, ?, ?, NULL, 0, 0, 0, 0, NULL, ?, ?)
-             ON DUPLICATE KEY UPDATE running_by = VALUES(running_by), running_since = VALUES(running_since)"
+                  model, running_by, running_since, failures, failure)
+             VALUES (?, ?, ?, ?, NULL, 0, 0, ?, 0, NULL, ?, ?, 1, ?)
+             ON DUPLICATE KEY UPDATE running_by = VALUES(running_by), running_since = VALUES(running_since),
+                 tried_at = VALUES(tried_at), failures = LEAST(failures + 1, 1000), failure = VALUES(failure)"
         );
-        $this->conn->bind($stmt, 'isissi', [$userId, $currency, PaybackLearner::MODEL_VERSION, self::PENDING, $by,
-            $since]);
+        $this->conn->bind($stmt, 'isisisis', [$userId, $currency, PaybackLearner::MODEL_VERSION, self::PENDING, $since,
+            $by, $since, self::UNFINISHED]);
+        $this->conn->executeUpdate($stmt);
+
+        return $before;
+    }
+
+    /**
+     * A fit that ended without counting (the maintenance's own budget cut it
+     * short): the attempt record markRunning() replaced is put back, so the
+     * account is still the least recently tried.
+     *
+     * @param array{failures: int, failure: ?string, tried_at: int} $before markRunning()'s answer
+     */
+    public function uncount(int $userId, string $currency, array $before): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            "UPDATE 202_payback_learning SET failures = ?, failure = ?, tried_at = ?, running_by = '', running_since = 0
+              WHERE user_id = ? AND currency = ?"
+        );
+        $this->conn->bind($stmt, 'isiis', [$before['failures'], $before['failure'], $before['tried_at'], $userId, $currency]);
         $this->conn->executeUpdate($stmt);
     }
 
@@ -165,9 +205,10 @@ final class PaybackLearningStore
     /**
      * A failed fit: counted, with its reason (shown to the account, so the
      * caller passes words meant for it, not the error's own), beside a kept
-     * model, which stays. Without one the row reads as failed.
+     * model, which stays. Without one the row reads as failed. A fit
+     * markRunning() already counted ($counted) is not counted again.
      */
-    public function saveFailed(int $userId, string $currency, string $reason, int $at): void
+    public function saveFailed(int $userId, string $currency, string $reason, int $at, bool $counted = false): void
     {
         $reason = mb_substr($reason, 0, 200);
         $stmt = $this->conn->prepareWrite(
@@ -181,12 +222,12 @@ final class PaybackLearningStore
                  data_through = IF(status = 'fitted', data_through, VALUES(data_through)),
                  status = IF(status = 'fitted', status, VALUES(status)),
                  tried_at = VALUES(tried_at),
-                 failures = LEAST(failures + 1, 1000),
+                 failures = IF(?, GREATEST(failures, 1), LEAST(failures + 1, 1000)),
                  failure = VALUES(failure),
                  running_by = '',
                  running_since = 0"
         );
-        $this->conn->bind($stmt, 'isissiiis', [
+        $this->conn->bind($stmt, 'isissiiisi', [
             $userId,
             $currency,
             PaybackLearner::MODEL_VERSION,
@@ -196,6 +237,7 @@ final class PaybackLearningStore
             $at,
             $at,
             $reason,
+            $counted ? 1 : 0,
         ]);
         $this->conn->executeUpdate($stmt);
     }

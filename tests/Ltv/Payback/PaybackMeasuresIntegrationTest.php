@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Ltv\Payback;
 
+use Api\V3\Controllers\PaybackController;
+use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
@@ -429,5 +431,42 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             'none' => ['name' => null, 'starting' => 200.0, 'lost' => 60.0, 'contraction' => 0.0,
                 'expansion' => 20.0],
         ], self::byId($move['rows']));
+    }
+
+    public function testARangeTooLongForTheDailyCostIsRefusedNamingTheFieldNotAnswered500(): void
+    {
+        // One source with a cost on each of 2,100 days: its own daily series is cut short.
+        $this->exec('DELETE FROM 202_dataengine WHERE user_id = 1');
+        $this->exec('DELETE FROM 202_users WHERE user_id = 1');
+        $this->exec('DELETE FROM 202_users_pref WHERE user_id = 1');
+        $this->exec("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
+                install_hash, user_hash, user_timezone) VALUES (1, 'u1', '', '', '', 0, '', '', 'UTC')");
+        $this->exec("INSERT INTO 202_users_pref (user_id, user_account_currency) VALUES (1, 'USD')");
+        $now = self::utc('2026-12-01 00:00');
+        $days = 2100;
+        $from = $now - $days * self::DAY;
+        $rows = [];
+        for ($d = 0; $d < $days; $d++) {
+            $rows[] = sprintf('(1, %d, %d, 0, 1, 10, 0, 0, 0, 0, 0, 0, 0, 0, 6, 6, 0, 0, 0, 1.0)', 100 + $d, $from + $d * self::DAY + 3600);
+        }
+        try {
+            foreach (array_chunk($rows, 1000) as $chunk) {
+                $this->exec('INSERT INTO 202_dataengine (user_id, click_id, click_time, aff_campaign_id, ppc_account_id, ppc_network_id,
+                        landing_page_id, keyword_id, ip_id, click_referer_site_url_id, device_id, click_filtered, click_bot, click_lead,
+                        clicks, click_out, leads, payout, income, cost) VALUES ' . implode(',', $chunk));
+            }
+            try {
+                (new PaybackController(self::$db, 1))->payback(['by' => 'ppc_account', 'gross_margin_pct' => '80',
+                    'time_from' => (string) $from, 'time_to' => (string) ($now - 1)], $now);
+                self::fail('A range too long for its daily cost was answered.');
+            } catch (ValidationException $e) {
+                self::assertSame('Range too long', $e->getMessage());
+                self::assertSame(422, $e->getCode());
+                self::assertArrayHasKey('time_from', $e->getFieldErrors());
+            }
+        } finally {
+            $this->exec('DELETE FROM 202_dataengine WHERE user_id = 1');
+            $this->exec('DELETE FROM 202_users_pref WHERE user_id = 1');
+        }
     }
 }

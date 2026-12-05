@@ -16,7 +16,7 @@
 declare(strict_types=1);
 
 use Api\V3\Controllers\PaybackController;
-use Api\V3\Exception\HttpException;
+use Api\V3\HttpException;
 use Api\V3\Exception\ValidationException;
 use Prosper202\Database\Connection;
 use Prosper202\Ltv\Payback\PaybackMargin;
