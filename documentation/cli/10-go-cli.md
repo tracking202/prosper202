@@ -353,7 +353,7 @@ the other; rows rank by the absolute change in clicks (`--sort clicks_per_day` f
 Both windows' bounds and lengths go to stderr and to `meta` under `--json`.
 
 ```bash
-p202 analytics --group-by country --split-at 2026-09-04 --sort clicks_per_day --limit 10
+p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --sort clicks_per_day --limit 10
 ```
 
 ## Forecasting
