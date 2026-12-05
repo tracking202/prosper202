@@ -208,6 +208,12 @@ case "$ask" in
         id=$(p202 ad-connection list --json | jq -r '.data[0].connection_id')
         p202 ad-campaign spend "$id" --json | jq -r '.data | "Yesterday (\(.since), \(.timezone)) ChatGPT Ads cost \(.currency) \(.total.spend): " + ([.campaigns[] | "\(.name) \(.spend)"] | join(", ")) + "."'
         ;;
+    # Account health (account-health.json): the export pasted in the ask is
+    # checked as it stands; the fix list is the reply. Reads only.
+    *"Google Ads keyword report"*)
+        export=$(printf '%s\n' "$ask" | sed -n '/^Keyword report$/,$p')
+        p202 report account-health --export "$export" --json | jq -r '.data.fix_list'
+        ;;
     # Ad copy (setup-text-ads.json): the copy pasted in the ask is checked
     # for Google as it stands; each line's status, issues and suggested
     # rewrite are the reply. Reads only.

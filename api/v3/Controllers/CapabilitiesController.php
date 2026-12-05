@@ -210,6 +210,12 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // POST /reports/account-health: a Google Ads export
+                    // checked against the account health rules, its waste
+                    // judged on a traffic source's tracked sales when one is
+                    // named. Stores nothing (reports:read), behind
+                    // access_to_campaign_data. Not stageable.
+                    'account_health' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).
