@@ -49,11 +49,8 @@ var conversionListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		// Accept --aff-campaign-id (the name every other command uses); fall back
-		// to the legacy --campaign-id spelling.
+		// --campaign-id, the older spelling, is an alias of --aff-campaign-id.
 		if v, _ := cmd.Flags().GetString("aff_campaign_id"); v != "" {
-			params["campaign_id"] = v
-		} else if v, _ := cmd.Flags().GetString("campaign_id"); v != "" {
 			params["campaign_id"] = v
 		}
 		for _, f := range []string{"time_from", "time_to"} {
@@ -391,8 +388,6 @@ func init() {
 	conversionListCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 	conversionListCmd.Flags().Bool("all", false, "Fetch all rows across pages")
 	conversionListCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
-	conversionListCmd.Flags().String("campaign_id", "", "Legacy alias for --aff-campaign-id")
-	_ = conversionListCmd.Flags().MarkHidden("campaign_id")
 	conversionListCmd.Flags().String("time_from", "", timeFromHelp)
 	conversionListCmd.Flags().String("time_to", "", timeToHelp)
 	conversionListCmd.Flags().String("click_id", "", "Only this click's conversions (see also `p202 click conversions <id>`)")

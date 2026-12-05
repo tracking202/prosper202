@@ -55,8 +55,8 @@ func TestCommandsThatComputeRefuseAMaskedAnswer(t *testing.T) {
 		{"campaign", "optimize", "3"},
 		{"report", "losers", "--breakdown", "ppc_account"},
 		{"forecast", "--metric", "clicks"},
-		// A split inside the default 90 days: a fixed date fell out of it.
-		{"analytics", "--group-by", "country", "--split-at", time.Now().AddDate(0, 0, -30).Format("2006-01-02")},
+		// A split inside the default 90-day window, so the refusal is the mask's.
+		{"analytics", "--group-by", "country", "--split-at", time.Now().UTC().AddDate(0, 0, -30).Format("2006-01-02")},
 	} {
 		stdout, _, err := executeCommand(append(args, "--json")...)
 		if err == nil {
