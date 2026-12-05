@@ -5645,6 +5645,528 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/fatigue:
+    get:
+      tags: [Reports]
+      summary: Ad fatigue and when to refresh
+      description: >-
+        Which ads are wearing out: each ad's rate fitted over its last 28
+        days, each day counting half as much as the day a week after it (a
+        quasi-Poisson decay whose range widens by how far the account's days
+        scatter and how far a good or bad day carries into the next, so a
+        noisy ad is judged less surely than a steady one), the odds it is
+        falling, the day its cost per sale will pass the target, and the day
+        a new ad should be live to replace it (`lead` days before).
+
+
+        Each ad is judged on its own wear: its trend once each day's swing
+        every ad shared and the slope the account's ads share are taken out,
+        averaged over the shapes wear takes (steady, starting partway,
+        slowing). `change_per_week`, its range and `chance_falling` are that
+        own trend; the crossing follows the whole rate. An ad is `wearing`
+        when it is 93% sure to be falling at least 7% a week on its own on
+        today's read and on yesterday's, and `worn` when it is also 95% sure
+        and 30% below its launch rate or over the target. Falling on its own
+        on today's read only, it stays `holding` and says so in `why` until a
+        second day confirms it. An ad whose whole rate falls (90% sure, 5% a
+        week) only as the account's ads do is `holding` with
+        `falling_with_account`, since the season or the audience is the
+        likelier cause (`summary.all_falling` when most judged ads fall and
+        the account does). `vs_account_per_week` and
+        `chance_faster_than_account` compare it with the other judged ads on
+        the same days (at least 3).
+
+
+        The hours an ad shows at are read too. The account's rate by hour of
+        the day (its own time zone, drawn toward its average where an hour has
+        little traffic) gives each ad's day the rate its hours predict, and
+        each day is read against the hours the ad shows at now: an ad moved
+        to hours that click or sell less is not read as wearing, and
+        `rate_now` is its rate at the hours it shows now. `hour_mix_change`
+        is how much its hours now predict against its first 7 days read;
+        a holding ad whose hours do 10% worse or more says so in `why`.
+        `by=ad` reads the hours of ad days the ledger holds by the hour (a
+        day sent as one row has none, and that ad is read by its days); the
+        click dimensions read each click's hour, with sales per click by
+        hour from the days whose sales are in.
+
+
+        `by=ad` reads the spend ledger's ads (impressions, platform clicks
+        and spend per hour, in the account's currency): the rate is clicks
+        per impression, and an ad's sales are those of the clicks whose
+        traffic source variable `ad_id` names it. The ledger cannot be
+        narrowed by a campaign or any other click filter, so with `by=ad`
+        only the window and `show` (which narrows the sales) are taken and
+        any other filter is a 422 naming it. `by=utm_content`, `c1`-`c4` or
+        `text_ad` reads the value the click carried, joined as the
+        breakdown joins it, and takes every report filter: with no
+        impressions, the rate is sales per Prosper202 click and the cost per
+        sale is the cost per click over it (spend ledger costs where the
+        ledger reaches). With `by` absent, `ad` is read when the ledger holds
+        impressions in the window and no click filter is asked, else
+        `utm_content`; `by_is_default` says so. With `by=ad` the clicks are
+        all read, and only the sales per click, cost per sale and default
+        target stop at `sales_settled_through` while the newest days' sales
+        come in.
+
+
+        By sales per click, a sale sits on its click's day and arrives
+        later, so the newest days are short of sales still to come: each
+        ad's trend, 7-day figures and sale rate are read up to
+        `sales_settled_through`, the last day whose end plus the time nine
+        in ten of the account's sales of the last 90 days took to arrive
+        (`sales_lag_hours`; two days when fewer than 20 sales measure it,
+        `sales_lag_measured: false`; a week at the most) has passed. The
+        crossing and the refresh dates still count from the ad's last day.
+        An ad whose days no trend describes is `thin` with its reason: one
+        day holding most of its events at five times the rate of the rest,
+        or a rate fitted as climbing more than tenfold. On simulated
+        accounts (7,496 ads kept aside until the model was final) about 95
+        in 100 ads clearly wearing on their own were flagged, 94 in 100
+        flagged ads were wearing and 2 in 100 steady ads were flagged; at the
+        floor (5 days, about 30 events) read `chance_falling` beside the
+        status.
+
+
+        Without `target`, the target is what a sale brings in (the account's
+        revenue per sale over the days whose sales are in,
+        `target_basis: break_even`), or with no revenue recorded the average
+        cost per sale plus 20% (`above_average`).
+
+
+        The window is `last30` when none is given, and ends with yesterday:
+        today is left out while its sales come in (`today_left_out`), and a
+        window that starts today is a 422. At most 500 ads, and at most
+        20,000 ad-days (an ad on a day), are read, those with the most
+        impressions (or clicks) first; `truncated` says there were more, and
+        `ads_read` how many were read (a long window reads fewer ads).
+        Every figure that cannot be computed (no fit, no sales, a crossing
+        beyond 90 days) is null. Needs access_to_campaign_data.
+        Servers that serve it say `features.report_fatigue` in /capabilities
+        (1.9.81 and later).
+
+
+        With `by=ad`, the report reads with what the account's own ledger
+        taught it (`learning`): the model replayed on each of up to 180 past
+        days, each read graded by what the ad's own clicks then did: its
+        rate over the 14 days after against the 14 before, beside the
+        account's other ads, tested exactly (fell, steady, or too little to
+        say, which is graded as neither). From that record the bar a fall
+        must pass is set to the loosest of eight bars, tested strict to loose
+        and stopping at the first that fails, at which the account's steady
+        ads, in 28-day units, show a false-alarm rate of at most 5% with 90%
+        confidence (an exact binomial bound: 45 clean units at the least);
+        when none holds, the model's own bar stands. Its prior (its ads'
+        dispersion, the spread of their trends and its weekday cycle) is
+        used only where, on the same days, it catches more wearing units
+        with no more false alarms, or as many with fewer; and its crossing
+        forecasts are graded by when they came true, giving each ad a
+        calibrated range (`crosses_target.learned`) only where the
+        account's past forecasts, each checked against the range those
+        before it gave, came true inside it within 5 points of 80%. Until
+        then the model reads as described above (`learning.basis:
+        default`). The hourly cron learns each account with impressions in
+        the last 30 days once a week; POST /reports/fatigue/learn learns now.
+      operationId: reportFatigue
+      parameters:
+        - name: by
+          in: query
+          description: What an ad is. Absent, `ad` when the spend ledger has impressions in the window, else `utm_content`.
+          schema:
+            type: string
+            enum: [ad, utm_content, c1, c2, c3, c4, text_ad]
+        - name: target
+          in: query
+          description: >-
+            The cost per sale an ad may reach, in the account's currency (a
+            positive decimal). Absent, the average cost per sale of the
+            account's ads plus 20%.
+          schema:
+            type: string
+            pattern: '^[0-9]{1,12}(\.[0-9]{1,6})?$'
+        - name: lead
+          in: query
+          description: Days it takes to get a new ad live; the refresh date is this many days before the crossing.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 60
+            default: 5
+        - $ref: "#/components/parameters/period"
+        - $ref: "#/components/parameters/windowFrom"
+        - $ref: "#/components/parameters/windowTo"
+        - $ref: "#/components/parameters/filterCampaign"
+        - $ref: "#/components/parameters/filterAffNetwork"
+        - $ref: "#/components/parameters/filterPpcAccount"
+        - $ref: "#/components/parameters/filterPpcNetwork"
+        - $ref: "#/components/parameters/filterLandingPage"
+        - $ref: "#/components/parameters/filterCountry"
+        - $ref: "#/components/parameters/filterTextAd"
+        - $ref: "#/components/parameters/filterRegion"
+        - $ref: "#/components/parameters/filterIsp"
+        - $ref: "#/components/parameters/filterBrowser"
+        - $ref: "#/components/parameters/filterPlatform"
+        - $ref: "#/components/parameters/filterDeviceType"
+        - $ref: "#/components/parameters/filterMethodOfPromotion"
+        - $ref: "#/components/parameters/filterShow"
+        - $ref: "#/components/parameters/filterKeyword"
+        - $ref: "#/components/parameters/filterIp"
+        - $ref: "#/components/parameters/filterReferer"
+        - $ref: "#/components/parameters/filterPublisherId"
+        - $ref: "#/components/parameters/filterClickId"
+      responses:
+        "200":
+          description: Each ad's fatigue, worst first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, summary, by, by_is_default, measure, currency, timezone, truncated, today_left_out, learning]
+                properties:
+                  data:
+                    type: array
+                    description: >-
+                      Worn first, then wearing, holding, rising, thin (fewer than 5
+                      days, 30 events or 2,000 exposures in the last 28 days, too
+                      few to judge) and off (stopped more than 2 days before the
+                      window's last day).
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          description: The ad's id on the platform (`by=ad`) or the value the clicks carried
+                        id:
+                          type: integer
+                          nullable: true
+                          description: The dimension's id; null for `by=ad`
+                        status:
+                          type: string
+                          enum: [worn, wearing, holding, rising, thin, off]
+                        why:
+                          type: string
+                        first_day:
+                          type: string
+                          format: date
+                        last_day:
+                          type: string
+                          format: date
+                        active_days:
+                          type: integer
+                        exposures:
+                          type: integer
+                          description: Impressions (`by=ad`) or clicks
+                        events:
+                          type: integer
+                          description: Platform clicks (`by=ad`) or sales
+                        spend:
+                          type: number
+                          nullable: true
+                        sales:
+                          type: integer
+                          nullable: true
+                          description: Null when no sale can be tied to this ad (`by=ad`, no click carries it in its ad_id variable)
+                        exposures_7d:
+                          type: integer
+                        events_7d:
+                          type: integer
+                        spend_7d:
+                          type: number
+                          nullable: true
+                        sales_7d:
+                          type: integer
+                          nullable: true
+                        rate_at_launch:
+                          type: number
+                          nullable: true
+                          description: Events per exposure over the ad's first 3 days in the range
+                        launched_in_window:
+                          type: boolean
+                          description: >-
+                            False when the ad ran before the range: its rate_at_launch and
+                            drop_since_launch are then from its first days in the range, and move with it
+                        rate_7d:
+                          type: number
+                          nullable: true
+                        rate_now:
+                          type: number
+                          nullable: true
+                          description: The fitted rate today
+                        change_per_week:
+                          type: number
+                          nullable: true
+                          description: The ad's own change in the rate per week, beyond the account's, as a fraction (-0.1 is 10% lower a week)
+                        change_per_week_low:
+                          type: number
+                          nullable: true
+                        change_per_week_high:
+                          type: number
+                          nullable: true
+                        chance_falling:
+                          type: number
+                          nullable: true
+                          description: The odds, 0 to 1, that the ad's rate is falling on its own
+                        drop_since_launch:
+                          type: number
+                          nullable: true
+                        cost_per_sale_7d:
+                          type: number
+                          nullable: true
+                        cost_per_sale_now:
+                          type: number
+                          nullable: true
+                        crosses_target:
+                          type: object
+                          nullable: true
+                          description: Null when the ad is not falling or no cost per sale can be read
+                          properties:
+                            in_days:
+                              type: integer
+                              nullable: true
+                              description: 0 when already over; null when beyond 90 days
+                            earliest_in_days:
+                              type: integer
+                              nullable: true
+                            latest_in_days:
+                              type: integer
+                              nullable: true
+                            date:
+                              type: string
+                              format: date
+                              nullable: true
+                            learned:
+                              type: object
+                              nullable: true
+                              description: >-
+                                The range the account's own past forecasts call
+                                for (`learning.warnings.calibrated`), beside the
+                                model's; null until they do
+                              properties:
+                                in_days:
+                                  type: integer
+                                earliest_in_days:
+                                  type: integer
+                                latest_in_days:
+                                  type: integer
+                                  nullable: true
+                                  description: Null when no later end is known (a forecast of the account's came true later than any range, or never)
+                        new_ad_live_by:
+                          type: string
+                          format: date
+                          nullable: true
+                        vs_account_per_week:
+                          type: number
+                          nullable: true
+                          description: The ad's change per week beside the other judged ads on the same days; null with fewer than 3 judged ads
+                        chance_faster_than_account:
+                          type: number
+                          nullable: true
+                          description: The odds, 0 to 1, that the ad is falling faster than the other judged ads
+                        falling_with_account:
+                          type: boolean
+                          description: A holding ad whose rate falls only as the account's ads do (see the description above)
+                        hour_mix_change:
+                          type: number
+                          nullable: true
+                          description: >-
+                            The rate its hours of the day now predict against its first 7 days read,
+                            as a change (-0.2 is hours that do 20% worse); null when its days were read without their hours
+                  summary:
+                    type: object
+                    properties:
+                      ads:
+                        type: integer
+                      judged:
+                        type: integer
+                      tired:
+                        type: integer
+                      worn:
+                        type: integer
+                      statuses:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                      all_falling:
+                        type: boolean
+                      account_change_per_week:
+                        type: number
+                        nullable: true
+                      account_chance_falling:
+                        type: number
+                        nullable: true
+                      avg_cost_per_sale:
+                        type: number
+                        nullable: true
+                      spend_7d:
+                        type: number
+                        nullable: true
+                      spend_tired_7d:
+                        type: number
+                        nullable: true
+                      wear_cost_7d:
+                        type: number
+                        nullable: true
+                        description: >-
+                          The part of the worn and wearing ads' last 7 days of
+                          spend lost to their lower rate: each ad's spend times
+                          one less its 7-day rate over its launch rate
+                  by:
+                    type: string
+                  by_is_default:
+                    type: boolean
+                  measure:
+                    type: object
+                    properties:
+                      exposures:
+                        type: string
+                      events:
+                        type: string
+                      rate:
+                        type: string
+                  timezone:
+                    type: string
+                  currency:
+                    type: string
+                  first_day:
+                    type: string
+                    format: date
+                    nullable: true
+                  last_day:
+                    type: string
+                    format: date
+                    nullable: true
+                  target:
+                    type: number
+                    nullable: true
+                  target_is_auto:
+                    type: boolean
+                  target_basis:
+                    type: string
+                    nullable: true
+                    enum: [yours, break_even, above_average]
+                    description: >-
+                      Where the target came from: the one sent, the revenue
+                      per sale, or the average cost per sale plus 20%
+                  revenue_per_sale:
+                    type: number
+                    nullable: true
+                    description: The account's revenue per sale over the days whose sales are in; null with no revenue recorded
+                  lead_days:
+                    type: integer
+                  ads_read:
+                    type: integer
+                  ads_max:
+                    type: integer
+                  truncated:
+                    type: boolean
+                  today_left_out:
+                    type: boolean
+                    description: True when the window reached today and was cut at yesterday's end
+                  learning:
+                    $ref: "#/components/schemas/FatigueLearning"
+                  sales_tied:
+                    type: boolean
+                    description: "`by=ad` only: whether any click carries one of the ads in its ad_id variable"
+                  sales_note:
+                    type: string
+                  sales_settled_through:
+                    type: string
+                    format: date
+                    description: "The last day whose sales are all in: by sales per click, the last day each ad's trend and 7-day figures read; by ad, the last day its sales per click and cost per sale read"
+                  sales_lag_hours:
+                    type: number
+                    description: "The hours nine in ten of the account's sales took to arrive"
+                  sales_lag_measured:
+                    type: boolean
+                    description: "False when fewer than 20 sales measured the lag and two days were allowed"
+                  sales_settled_note:
+                    type: string
+                    description: Present when days at the end were left out while their sales come in, naming what they were left out of
+                  ads_without_sales:
+                    type: integer
+                    description: >-
+                      `by=ad`, when some ads are tied and some not: how many no click carries in its
+                      ad_id variable (their sales, cost per sale and crossing are null)
+                  ads_without_sales_note:
+                    type: string
+                  platforms:
+                    type: array
+                    items:
+                      type: string
+                  other_currency_rows:
+                    type: integer
+                  other_currency_note:
+                    type: string
+                  spend_ledger:
+                    type: object
+                    description: Click dimensions, when the spend ledger costs the clicks
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /reports/fatigue/learn:
+    post:
+      tags: [Reports]
+      summary: Learn the ad fatigue report's settings from the account's ledger now
+      description: >-
+        Replays the fatigue model over the spend ledger's ads of up to the
+        210 days before today (180 days replayed, each reading the 30 before
+        it), grades each read by what then happened, and stores what the
+        account's record supports (see GET /reports/fatigue, `learning`). The
+        hourly cron does this once a week; this does it now, which can take
+        a few minutes on a large account (PHP's time limit is raised to 300
+        seconds for it). The body is empty or `{}`.
+        Needs access_to_update_section (as POST /spend-ledger) and
+        access_to_campaign_data. One learning per account runs at a time,
+        here or in the cron; a second is answered 409.
+      operationId: learnReportFatigue
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: What was learned
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [learning]
+                properties:
+                  learning:
+                    $ref: "#/components/schemas/FatigueLearning"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: >-
+            A learning for this account is already running; nothing was
+            learned. `details` names it: `job` (`fatigue_learning`), `lock`
+            (the named lock it holds) and `holder_connection_id` (the
+            database connection holding it, null when it ended before it
+            could be read).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          description: >-
+            The server's PHP time limit is below the 300 seconds a learning
+            may take and cannot be raised; nothing was learned. The hourly
+            cron still learns the account once a week.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /reports/skills:
     get:
       tags: [Reports]
@@ -14883,6 +15405,255 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationError'
 
+  /reports/payback:
+    get:
+      tags:
+      - Reports
+      summary: Payback months and LTV:CAC per traffic source
+      description: >-
+        How many months each traffic source takes to pay back what a new
+        paying customer cost, its lifetime value against that cost, each with
+        its likely range (80%), a confidence and a verdict. The cost is the
+        reports' (the same total_cost as GET /reports/breakdown) over the
+        window, divided by the new customers first seen in the window whose
+        first click came through the source and who have paid; customers on
+        a trial are counted apart (new_on_trial) and widen the range. Revenue
+        per account (billing MRR over paying customers, less refunds),
+        customer churn (cancellations in the last 90 days over the months
+        subscriptions were billing in them, from each one's first payment;
+        a trial cancelled before paying is no churn), revenue churn and
+        expansion (month on month over the last six complete months,
+        monthly-billed subscriptions only) and the share billed yearly are
+        the source's own customers' as they stand, in the account's
+        currency, blended with the account's while the source has little
+        history (measured.basis is source, blended or account). Expansion is
+        cut back where it would retain more than 120% of a year's revenue.
+        Lifetime value is gross profit summed over horizon_months; payback
+        is the month the running gross profit reaches the cost, fractional,
+        or null when it never does within 600 months. The verdict is scale,
+        keep, unsure (customers_to_settle says how many more paying customers
+        would settle it) or cut. Prosper202 does not know a business's gross
+        margin: gross_margin_pct gives it, and left out the margin saved on
+        Analyze › Payback is used; with none saved it is a 422. Needs the
+        reports:read scope and the access_to_campaign_data permission; it
+        names no customer, so an AI connection reads it without Customer
+        LTV's customer records.
+
+
+        Once the account's payback model is fitted (the hourly maintenance
+        refits it once a day; POST /reports/payback/learning fits it now),
+        each row's LTV, LTV:CAC, payback, cost per customer, their ranges,
+        confidence and verdict are the model's forecasts, the measured ones
+        are kept under learning.baseline, and customers_to_settle is null.
+        The model is fitted on the account's own customers only: a churn
+        curve chosen by backtest, repeat purchases, each source's
+        credibility weights, first-week signals and the corrections past
+        forecasts call for. The top-level learning block says what was
+        fitted and why.
+      operationId: reportsPayback
+      parameters:
+      - name: by
+        in: query
+        schema:
+          type: string
+          default: ppc_network
+          enum:
+          - ppc_network
+          - ppc_account
+          - campaign
+        description: The source dimension; any other value is a 422
+      - name: gross_margin_pct
+        in: query
+        schema:
+          type: number
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 100
+          example: 80
+        description: >-
+          Your gross margin as a percent of revenue, above 0 and at most 100.
+          Left out, the margin saved on Analyze › Payback; a 422 when none is saved.
+      - name: period
+        in: query
+        description: >-
+          The window spend and new customers are counted over, as the
+          reports' periods; last90 when neither it nor time_from/time_to is
+          sent. Sent with time_from or time_to it is a 422.
+        schema:
+          type: string
+          enum: [today, yesterday, last7, last14, last30, last90, thismonth, lastmonth, thisyear, lastyear, alltime]
+      - $ref: '#/components/parameters/windowFrom'
+      - $ref: '#/components/parameters/windowTo'
+      - name: other_spend
+        in: query
+        schema:
+          type: number
+          default: 0
+          minimum: 0
+        description: >-
+          Spend in the window that no click carries (salaries, tools). It
+          goes into the account's blended figure only.
+      - name: horizon_months
+        in: query
+        schema:
+          type: integer
+          default: 60
+          minimum: 12
+          maximum: 240
+        description: Months of gross profit lifetime value counts
+      - name: payback_window_months
+        in: query
+        schema:
+          type: integer
+          default: 12
+          minimum: 1
+          maximum: 60
+        description: Months a new customer has to pay back its cost, for learning.cac_ceiling
+      - name: target_ltv_cac
+        in: query
+        schema:
+          type: number
+          default: 3
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 100
+        description: The LTV:CAC a source has to reach, for learning.cac_ceiling
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: One row per source with spend or new customers in the window, most spend first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LtvPaybackRow'
+                  total:
+                    $ref: '#/components/schemas/LtvPaybackTotal'
+                  summary:
+                    type: object
+                    description: The page's rows counted by verdict, with the spend each holds
+                    properties:
+                      sources: {type: integer}
+                      verdicts:
+                        type: object
+                        properties:
+                          scale: {type: integer}
+                          keep: {type: integer}
+                          unsure: {type: integer}
+                          cut: {type: integer}
+                          not_judged: {type: integer}
+                      spend_by_verdict:
+                        type: object
+                        additionalProperties: {type: number}
+                      spend: {type: number}
+                      spend_cut_share: {type: number, nullable: true, description: Share of the spend on sources whose verdict is cut}
+                      best: {$ref: '#/components/schemas/LtvPaybackNamed'}
+                      worst: {$ref: '#/components/schemas/LtvPaybackNamed'}
+                  by:
+                    type: string
+                  currency:
+                    type: string
+                    description: The account's currency; revenue in any other currency is left out
+                  window:
+                    type: object
+                    properties:
+                      period: {type: string, nullable: true}
+                      time_from: {type: integer, nullable: true}
+                      time_to: {type: integer, nullable: true}
+                  settings:
+                    type: object
+                    properties:
+                      gross_margin_pct: {type: number}
+                      gross_margin_source: {type: string, enum: [given, saved]}
+                      horizon_months: {type: integer}
+                      other_spend: {type: number}
+                      payback_window_months: {type: integer}
+                      target_ltv_cac: {type: number}
+                      prior_subscription_months:
+                        type: integer
+                        description: "Months of subscriptions the account's churn counts as in every source's blend"
+                      likely_range: {type: number, description: "The probability the likely ranges hold, 0.8"}
+                  measured_over:
+                    type: object
+                    properties:
+                      churn_window_days: {type: integer}
+                      revenue_from: {type: integer, description: First second of the revenue months compared}
+                      revenue_to: {type: integer, description: Last second of the revenue months compared}
+                  learning:
+                    $ref: '#/components/schemas/LtvPaybackLearning'
+                  truncated:
+                    $ref: "#/components/schemas/PageTruncated"
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /reports/payback/learning:
+    post:
+      tags:
+      - Reports
+      summary: Fit the account's payback model now
+      description: >-
+        Fits the account's payback model from its own customers and stores
+        it, as the hourly maintenance does once a day, and answers what was
+        fitted. The body is empty. A failed fit is a 500 and keeps the model
+        fitted before it; its reason is the report's learning.last_failure.
+        A fit has the maintenance's time budget (45 seconds) and is a 500
+        past it. One fit of an account runs at a time: while one runs (this
+        endpoint's or the maintenance's) the answer is a 409 naming it.
+        Nothing is sent anywhere. Needs the reports:write scope and the
+        access_to_campaign_data permission.
+      operationId: reportsPaybackLearningRefresh
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: The model fitted and stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                    - type: object
+                      properties:
+                        status: {type: string, enum: [fitted]}
+                        currency: {type: string}
+                        fitted_at: {type: integer}
+                        fit_seconds: {type: number}
+                    - $ref: '#/components/schemas/LtvPaybackLearningModel'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: >-
+            A fit of this account is still running; nothing was fitted. details
+            names it: running_by (maintenance or request, null when not kept)
+            and running_since (Unix seconds, null when not kept). Send the refit
+            again once it ends.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The fit failed or ran out of its time budget; the model fitted before it is kept
+
   /ltv/products:
     get:
       tags:
@@ -18389,6 +19160,122 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    FatigueLearning:
+      type: object
+      description: >-
+        What the account's own history taught the fatigue report. Rates come
+        with a 90% range (exact binomial, `low` to `high`) and are null with
+        nothing counted. Each ad's day is graded by what its own clicks per
+        impression then did: fell when its rate over the next 14 days, with the
+        short swings every ad shared taken out, was below 93% of its rate over
+        the 14 days to it (97.5% sure, exact binomial on its counts scaled by
+        their dispersion), steady when it was above (95% sure), unclear
+        (neither) otherwise or with too few other ads to read the shared swings
+        from. A unit is an ad's
+        28-day block of days: steady when none fell and 7 or more were steady,
+        wearing when one fell.
+      required: [applies, status, basis]
+      properties:
+        applies:
+          type: boolean
+          description: False for a click dimension (`by` other than `ad`), which is not learned
+        status:
+          type: string
+          enum: [learned, not_learned, not_applicable]
+        basis:
+          type: string
+          enum: [default, account]
+          description: "`account` when the learned bar or prior is in use; `default` when the model flags as it does unlearned"
+        learned_at:
+          type: string
+          format: date-time
+          nullable: true
+        history:
+          type: object
+          nullable: true
+          properties:
+            first_day: {type: string, format: date}
+            last_day: {type: string, format: date}
+            days_replayed: {type: integer}
+            ads: {type: integer}
+            replay_cut:
+              type: boolean
+              description: True when the replay's cost bound kept only the newest days
+            ads_truncated:
+              type: boolean
+              description: True when the ledger held more ads than a learning reads, so it learned from the most exposed (at most 20,000 ad-days)
+            ad_days_graded: {type: integer, description: Ad-days graded fell or steady}
+            ad_days_unclear: {type: integer, description: Ad-days with too little data to say, or none to read, graded as neither}
+        record:
+          allOf:
+            - $ref: "#/components/schemas/FatigueTrackRecord"
+          nullable: true
+          description: The replay's record with the bar and prior in use
+        default_record:
+          allOf:
+            - $ref: "#/components/schemas/FatigueTrackRecord"
+          nullable: true
+          description: The replay's record with the model unlearned, on the same days
+        bar:
+          type: object
+          nullable: true
+          properties:
+            chance_falling: {type: number, description: The chance an ad's own rate is falling that a flag needs}
+            change_per_week: {type: number, description: The own change per week a flag needs (-0.07 is 7% lower a week)}
+            is_default: {type: boolean}
+            held: {type: boolean, description: True when the false-alarm bound held at this bar}
+            false_alarm_target: {type: number}
+            confidence: {type: number}
+            false_alarm_upper:
+              type: number
+              nullable: true
+              description: The bound on the false-alarm rate at this bar, at that confidence; null with no steady unit
+        prior:
+          type: object
+          nullable: true
+          properties:
+            used: {type: boolean}
+            samples: {type: integer, description: The fitted reads it was estimated from (one per ad every 14 days)}
+            starts_from: {type: string, description: The prior it was shrunk toward when the account is the install's only one learned}
+            accounts_pooled:
+              type: integer
+              description: >-
+                Accounts on this install whose estimates were pooled, this one included (credibility-weighted:
+                each parameter drawn toward the install's mean as far as the account's own estimate is uncertain)
+        warnings:
+          type: object
+          nullable: true
+          properties:
+            graded: {type: integer, description: Past crossing forecasts whose outcome is known}
+            model_range_covered: {type: integer, description: Of those, how many came true inside the model's own range}
+            calibrated: {type: boolean, description: "True when the account's own range is shown: at least 30 checked, within 5 points of coverage_target"}
+            coverage_target: {type: number}
+            checked: {type: integer, description: "Forecasts after the first 9, each tested against the range the forecasts before it gave"}
+            checked_covered: {type: integer, description: Of those, how many came true inside it}
+            by:
+              type: string
+              nullable: true
+              enum: [days, impressions]
+              description: Whether forecasts are counted in days or scaled by the ad's impressions now against its window's
+    FatigueTrackRecord:
+      type: object
+      properties:
+        flags: {type: integer, description: Flags raised on graded days}
+        flags_right: {type: integer, description: Of those, on a day graded fell}
+        hit_rate: {$ref: "#/components/schemas/FatigueRate"}
+        steady_units: {type: integer}
+        false_alarms: {type: integer, description: Steady units flagged on any day}
+        false_alarm_rate: {$ref: "#/components/schemas/FatigueRate"}
+        wearing_units: {type: integer}
+        caught: {type: integer, description: Wearing units flagged within a week of their first day graded fell}
+        catch_rate: {$ref: "#/components/schemas/FatigueRate"}
+    FatigueRate:
+      type: object
+      nullable: true
+      properties:
+        rate: {type: number}
+        low: {type: number}
+        high: {type: number}
     # ── Review plans ───────────────────────────────────────────────────
 
     ReviewPlanBody:
@@ -19182,6 +20069,13 @@ components:
             Present unless `key_source` is `api_key`: the approval page's access
             to choose when connecting the AI app again (never less than the key
             holds now), or null when no connection's key can hold the scope
+        connect_customer_records:
+          type: boolean
+          description: >-
+            Present beside connect_access: true when the approval page's
+            Advanced customer records choice must be ticked too, because the
+            scope is ltv:read (which a connection holds only when the person
+            approving ticks it) or because the connection holds it now
         remedy:
           type: string
           description: What grants the scope, as the message ends with it
@@ -21662,6 +22556,503 @@ components:
         canceled_total: {type: integer}
         monthly_churn_rate: {type: number, example: 0.01}
         churn_inputs: {$ref: '#/components/schemas/LtvChurnInputs'}
+
+    LtvPaybackMeasured:
+      type: object
+      properties:
+        paying_customers: {type: integer}
+        arpa: {type: number, nullable: true, description: "Billing MRR per paying customer today, in the account's currency"}
+        arpa_start:
+          type: number
+          nullable: true
+          description: >-
+            What today's paying customers paid when they began, per customer: each subscription's MRR
+            taken back by survivor_growth for every month it has billed. The model grows revenue from
+            here, so expansion already in today's figure is not counted twice.
+        survivor_growth:
+          type: number
+          nullable: true
+          description: >-
+            How a staying customer's revenue moves a month (expansion less contraction over the revenue
+            of those who stayed), as a fraction; held within 5% either way when taking arpa back to arpa_start
+        refund_rate: {type: number, nullable: true, description: "Refunded over billed subscription revenue, last six complete months"}
+        arpa_kept: {type: number, nullable: true, description: "arpa_start less refunds: what the model is given"}
+        logo_churn: {type: number, nullable: true, description: Customers lost a month, as a fraction}
+        revenue_churn: {type: number, nullable: true, description: Revenue lost or contracted a month, as a fraction}
+        expansion:
+          type: number
+          nullable: true
+          description: >-
+            Revenue added by existing customers a month, as a fraction, as the model uses it: the measured
+            figure, cut back where it would retain more than 120% of a year's revenue
+        expansion_measured: {type: number, nullable: true, description: "Expansion as measured, before any cut"}
+        expansion_capped: {type: boolean, description: "True when expansion was cut back from expansion_measured"}
+        annual_share: {type: number, nullable: true, description: Active subscriptions billed yearly, as a fraction}
+        canceled_in_window: {type: integer, description: "Paying subscriptions in the account's currency canceled in the last 90 days"}
+        exposure_months: {type: number, description: "Months subscriptions were billing in the last 90 days, each from its first payment"}
+        churn_events: {type: number, nullable: true, description: "The cancellations churn rests on, the account's share included: what the churn range is from"}
+        own_share: {type: number, nullable: true, description: "The source's own history's weight in its blended rates, 0 to 1"}
+        other_currency_active:
+          type: integer
+          description: >-
+            Active subscriptions billed in another currency than the account's: left out of every figure, as
+            their revenue cannot be added to it
+        basis: {type: string, enum: [source, blended, account]}
+        basis_reason:
+          type: string
+          nullable: true
+          description: >-
+            Why the rates are not the source's own alone, or (for the account) that it has little history to
+            measure them from
+
+    LtvPaybackLever:
+      type: object
+      properties:
+        lever: {type: string, enum: [cut_acquisition_cost, raise_arpa, cut_churn, raise_margin, raise_expansion, more_annual]}
+        label: {type: string}
+        payback_months: {type: number, nullable: true}
+        cash_payback_months: {type: number, nullable: true}
+        ltv_cac: {type: number, nullable: true}
+
+    LtvPaybackRow:
+      type: object
+      description: One source. The figures are null and `problems` says why when the source cannot be judged (no new customers, no paying customers to measure).
+      properties:
+        id: {type: integer}
+        name: {type: string, nullable: true}
+        spend: {type: number}
+        new_customers: {type: integer, description: New customers in the window who have paid}
+        new_on_trial: {type: integer, description: New customers in the window on a trial who have not paid yet}
+        new_identified: {type: integer, description: Every new customer identified in the window, sign-ups included}
+        cac: {type: number, nullable: true}
+        cac_low: {type: number, nullable: true}
+        cac_high: {type: number, nullable: true}
+        payback_months: {type: number, nullable: true, description: Months of gross profit to cover the cost; null when never within 600 months}
+        payback_low: {type: number, nullable: true}
+        payback_high: {type: number, nullable: true, description: null when the range reaches past 600 months}
+        ltv_cac_low: {type: number, nullable: true}
+        ltv_cac_high: {type: number, nullable: true}
+        confidence: {type: string, nullable: true, enum: [high, medium, low]}
+        verdict: {type: string, nullable: true, enum: [scale, keep, unsure, cut]}
+        verdict_reason: {type: string}
+        customers_to_settle:
+          type: integer
+          nullable: true
+          description: For an unsure verdict, how many more new paying customers at this cost would settle it
+        cash_payback_months: {type: number, nullable: true, description: As payback_months with annual prepay counted when it is paid}
+        simple_payback_months: {type: number, nullable: true, description: Cost over one month's gross profit, with no churn}
+        ltv: {type: number, nullable: true}
+        ltv_cac: {type: number, nullable: true}
+        profit_per_customer: {type: number, nullable: true}
+        payback_mark: {type: string, nullable: true, enum: [ok, warn, bad], description: "ok at 12 months or less, warn to 24"}
+        ltv_cac_mark: {type: string, nullable: true, enum: [ok, warn, bad], description: "ok at 3 or more, warn from 1"}
+        net_revenue_retention_12m: {type: number, nullable: true}
+        levers:
+          type: array
+          nullable: true
+          items: {$ref: '#/components/schemas/LtvPaybackLever'}
+        problems:
+          type: object
+          nullable: true
+          description: >-
+            What kept figures off the row, by code. partial_cost: on some of
+            the days it had 5 or more clicks in the range no cost was
+            recorded, so its cost per customer and every figure resting on it
+            are null.
+          additionalProperties: {type: string}
+        measured: {$ref: '#/components/schemas/LtvPaybackMeasured'}
+        learning: {$ref: '#/components/schemas/LtvPaybackRowLearning'}
+
+    LtvPaybackRowLearning:
+      type: object
+      description: >-
+        What the account's fitted model says of this source. Present on every
+        row once a model is fitted; the figures above are the model's when
+        it could forecast the source.
+      properties:
+        baseline:
+          type: object
+          description: The row's measured figures, as they are without the model
+          additionalProperties: true
+        credibility:
+          type: object
+          description: >-
+            Per part of the model (churn, revenue, annual_share, buyer_share,
+            repeats, buyer_first, trial_conversion), how far the source's own figure is
+            believed: weight w, Z = w / (w + k) with k the account's
+            process variance over the variance between sources (Bühlmann-Straub,
+            estimated from the account's data), and the credible figure
+            Z x own + (1 - Z) x account.
+          additionalProperties:
+            type: object
+            properties:
+              measure: {type: string}
+              own: {type: number, nullable: true}
+              credible: {type: number}
+              account: {type: number}
+              weight: {type: number}
+              z: {type: number}
+              k: {type: number, nullable: true}
+              basis: {type: string}
+        early_signals:
+          type: object
+          nullable: true
+          description: What the first weeks of the source's recent subscribers do to its twelve-month survival against the account's
+          properties:
+            subscribers_read: {type: integer, nullable: true}
+            survival_12m_relative: {type: number, nullable: true}
+        cac_ceiling:
+          type: object
+          nullable: true
+          description: >-
+            The most a new customer from the source can cost and still pay
+            back within payback_window_months and reach target_ltv_cac, both
+            read at the cautious (10%) end of the range; the lower of the two.
+          properties:
+            value: {type: number}
+            by_ltv_cac: {type: number}
+            by_payback: {type: number}
+            target_ltv_cac: {type: number}
+            payback_window_months: {type: integer}
+            binding: {type: string, enum: [payback, ltv_cac]}
+            cac: {type: number, nullable: true}
+            headroom: {type: number, nullable: true, description: The ceiling over today's cost per customer, less 1}
+            basis: {type: string}
+        predicted_value:
+          type: object
+          nullable: true
+          description: What a new paying customer from the source is predicted to bring in. Shown only; nothing is sent.
+          properties:
+            horizon_months: {type: integer}
+            revenue: {type: number}
+            revenue_low: {type: number}
+            revenue_high: {type: number}
+            revenue_12m: {type: number}
+            revenue_12m_low: {type: number}
+            revenue_12m_high: {type: number}
+            sent: {type: boolean, enum: [false]}
+            note: {type: string}
+        problem_decisions:
+          type: object
+          nullable: true
+          description: >-
+            Each of the row's measured problems (by its code in problems or
+            learning.baseline.problems), why it arose and what it does to the
+            model's figures: history (too little history to measure; the
+            model's figures stand), blocks (the inputs themselves; the
+            measured figures and problems stay and cac_ceiling and
+            predicted_value are null), no_cost (nothing spent; the lifetime
+            value is the model's, the ratios stay empty) or ratios (the cost
+            covers only some of the range's days; the lifetime value is the
+            model's, the ratios, verdict and cost per customer stay empty and
+            the problem stays). A cause not known blocks.
+          additionalProperties:
+            type: object
+            properties:
+              cause:
+                type: string
+                enum: [refunds_took_everything, other_currency, no_active_subscription, gross_margin,
+                  no_churn_measured, churn_out_of_range, everyone_stopped_paying, no_cost,
+                  paid_customers_exceed_all, partial_costs, unknown]
+              decision: {type: string, enum: [history, blocks, no_cost, ratios]}
+        blocked_by:
+          type: array
+          nullable: true
+          description: The problem codes that kept the model's figures off this row
+          items: {type: string}
+        input_warnings:
+          type: array
+          nullable: true
+          description: >-
+            Inputs that look incomplete (data_gap, refunds_missing,
+            other_currency). The model's figures still show, at low confidence,
+            and the verdict is unsure until they are resolved.
+          items:
+            type: object
+            properties:
+              code: {type: string, enum: [data_gap, refunds_missing, other_currency]}
+              message: {type: string}
+        young:
+          type: object
+          nullable: true
+          description: >-
+            A source launched into the account (first seen 90 or more days
+            after its first subscriber) within the last year; null for any
+            other. Its figures are moved and widened by how the account's
+            earlier launches turned out against their first weeks, in
+            proportion to weight.
+          properties:
+            young:
+              type: boolean
+              description: >-
+                Its own cancellations do not yet carry its figures (churn
+                credibility below 0.3): they are the account's, moved by its
+                first weeks. On the account's figures alone (basis default)
+                the verdict is unsure.
+            label: {type: string, nullable: true, description: What the figures are based on, while young}
+            age_days: {type: integer}
+            basis:
+              type: string
+              enum: [launches, default]
+              description: >-
+                launches when 3 or more earlier launches could be read;
+                default otherwise (no shift, a log spread of 0.10)
+            launches: {type: integer, description: Earlier launches read}
+            shift: {type: number, description: What the launches moved a source's value by, as a share}
+            spread: {type: number, description: How far a launch landed from its first weeks' read, a log standard deviation}
+            weight: {type: number, description: The share of its figures its own history does not carry (1 - z)}
+
+    LtvPaybackLearning:
+      description: >-
+        Whether the figures are the fitted model's (status fitted or stale)
+        or the measured ones (none: nothing fitted yet; unusable: the stored
+        model cannot be used, reason says why), and what was fitted.
+      allOf:
+      - type: object
+        required: [status, reason, fitted_at, last_failure]
+        properties:
+          status: {type: string, enum: [none, unusable, stale, fitted]}
+          reason: {type: string, nullable: true}
+          fitted_at: {type: integer, nullable: true}
+          last_failure:
+            type: object
+            nullable: true
+            description: >-
+              The fits that failed since the last one that worked: the last
+              one's reason, when it was tried, how many failed in a row, and
+              when the maintenance tries again (an hour after the first
+              failure, twice as long after each one more, at most a day).
+              Null once a fit works.
+            properties:
+              message: {type: string, description: "\"Last fit failed: \" and the reason"}
+              reason: {type: string}
+              at: {type: integer}
+              failures: {type: integer}
+              next_attempt_at: {type: integer}
+          shared_benchmark:
+            type: object
+            nullable: true
+            description: >-
+              What the fit did with the shared payback.lifetime benchmark;
+              null when the account's payback sharing is off or the model
+              predates it. shown: read and shown, not blended (the default);
+              used or not_chosen: blended into the churn curve, and whether
+              the backtest chose that curve; not_used: read and not needed;
+              none: not read, the sentence says why.
+            properties:
+              state: {type: string, enum: [shown, used, not_chosen, not_used, none]}
+              sentence: {type: string}
+      - $ref: '#/components/schemas/LtvPaybackLearningModel'
+
+    LtvPaybackLearningModel:
+      type: object
+      description: What the account's payback model learned, present when one is fitted
+      properties:
+        data_through: {type: integer, description: The moment the data was read}
+        counts:
+          type: object
+          additionalProperties: true
+          properties:
+            sampled_share:
+              type: number
+              description: >-
+                The share of the account's customers the fit read, 0 to 1. A
+                book of more than 25,000 subscriptions and buyers is fitted on
+                a sample of whole customers, the same ones on every fit, so its
+                forecasts, ranges and cost ceilings can differ from a fit on
+                every customer. Absent on a model fitted before it was
+                recorded, which read every customer.
+        churn_model:
+          type: object
+          nullable: true
+          properties:
+            chosen: {type: string, enum: [constant, sbg]}
+            reason: {type: string}
+            scores:
+              type: object
+              nullable: true
+              description: Mean absolute log error of each candidate over the backtest forecasts
+              additionalProperties: {type: number, nullable: true}
+            sbg:
+              type: object
+              nullable: true
+              properties:
+                alpha: {type: number}
+                beta: {type: number}
+            constant_rate: {type: number}
+        repeat_model:
+          type: object
+          nullable: true
+          properties:
+            chosen: {type: string, enum: [bgnbd, constant]}
+            reason: {type: string, nullable: true}
+            buyers: {type: integer}
+        credibility:
+          type: object
+          description: Per source dimension and part, k and where its variances came from
+          additionalProperties: true
+        early_signals:
+          type: object
+          nullable: true
+          properties:
+            signals: {type: array, items: {type: string}}
+            lambda: {type: number, nullable: true}
+            coefficients: {type: object, nullable: true, additionalProperties: {type: number}}
+            reason: {type: string}
+            cancellations: {type: number}
+        backtest:
+          type: object
+          properties:
+            months_back: {type: integer}
+            forecasts: {type: integer}
+            curve: {type: string}
+            horizons:
+              type: object
+              description: Per horizon in months (3, 6, 12), the forecasts scored and how they did
+              additionalProperties:
+                type: object
+                properties:
+                  forecasts: {type: integer}
+                  median_abs_error: {type: number}
+                  mean_error: {type: number}
+                  coverage_80: {type: number}
+                  coverage_80_calibrated: {type: number}
+            track_record: {type: string}
+        bias_correction:
+          type: object
+          nullable: true
+          properties:
+            factor: {type: number}
+            z: {type: number}
+            points: {type: integer}
+        range_calibration:
+          type: object
+          properties:
+            factor: {type: number}
+            points: {type: integer}
+            coverage_before: {type: number, nullable: true}
+            basis: {type: string, enum: [none, too_few, conformal]}
+        prior:
+          type: object
+          description: Which prior each part was fitted against (default, shared pool or the account)
+          additionalProperties: true
+        input_checks:
+          type: object
+          nullable: true
+          description: >-
+            Signs in the account's history that its revenue events are
+            incomplete, each null when not seen: data_gap (a month with next to
+            no payments between full ones; months lists their first days) and
+            refunds_missing (no refund or chargeback against many payments over
+            a year or more).
+          properties:
+            data_gap:
+              type: object
+              nullable: true
+              properties:
+                message: {type: string}
+                months: {type: array, items: {type: string}}
+            refunds_missing:
+              type: object
+              nullable: true
+              properties:
+                message: {type: string}
+                payments: {type: integer}
+                months: {type: integer}
+        caveats:
+          type: array
+          description: What the model takes as it is and does not model (plan_mix, refunds)
+          items:
+            type: object
+            properties:
+              code: {type: string, enum: [plan_mix, refunds]}
+              label: {type: string}
+              text: {type: string}
+
+    LtvPaybackNamed:
+      type: object
+      nullable: true
+      properties:
+        id: {type: integer}
+        name: {type: string, nullable: true}
+        ltv_cac: {type: number}
+        verdict: {type: string}
+
+    LtvPaybackJudged:
+      type: object
+      nullable: true
+      properties:
+        cac: {type: number}
+        simple_payback_months: {type: number}
+        payback_months: {type: number, nullable: true}
+        cash_payback_months: {type: number, nullable: true}
+        ltv_cac: {type: number}
+        profit_per_customer: {type: number}
+        payback_mark: {type: string, enum: [ok, warn, bad]}
+        ltv_cac_mark: {type: string, enum: [ok, warn, bad]}
+        cac_low: {type: number, nullable: true}
+        cac_high: {type: number, nullable: true}
+        payback_low: {type: number, nullable: true}
+        payback_high: {type: number, nullable: true}
+        ltv_cac_low: {type: number, nullable: true}
+        ltv_cac_high: {type: number, nullable: true}
+        confidence: {type: string, nullable: true, enum: [high, medium, low]}
+        verdict: {type: string, nullable: true, enum: [scale, keep, unsure, cut]}
+        verdict_reason: {type: string}
+        customers_to_settle: {type: integer, nullable: true}
+
+    LtvPaybackTotal:
+      type: object
+      description: >-
+        The whole account. `paid` is the reports' cost over the customers
+        whose source spent; `blended` adds other_spend over every new
+        customer, tracked or not. When the account cannot be judged the
+        model fields are absent and `problems` says why.
+      properties:
+        spend: {type: number}
+        other_spend: {type: number}
+        unattributed_spend: {type: number, description: "Cost the reports hold that no source row of this dimension carries"}
+        new_customers: {type: integer, description: New paying customers}
+        new_on_trial: {type: integer}
+        new_identified: {type: integer}
+        paid_customers: {type: integer}
+        untracked_new_customers: {type: integer, description: New paying customers with no source}
+        measured: {$ref: '#/components/schemas/LtvPaybackMeasured'}
+        paid: {$ref: '#/components/schemas/LtvPaybackJudged'}
+        blended: {$ref: '#/components/schemas/LtvPaybackJudged'}
+        main: {type: string, nullable: true, enum: [paid, blended]}
+        ltv: {type: number}
+        ltv_formula: {type: number, nullable: true, description: "ARPA x margin / net churn, for comparison; null when expansion outgrows churn"}
+        lifetime_months: {type: number, nullable: true}
+        gross_profit_per_month: {type: number}
+        gross_revenue_churn: {type: number}
+        revenue_retained_per_month: {type: number}
+        net_revenue_retention_12m: {type: number}
+        levers:
+          type: array
+          items: {$ref: '#/components/schemas/LtvPaybackLever'}
+        curve:
+          type: array
+          items:
+            type: object
+            properties:
+              month: {type: integer}
+              gross_profit: {type: number}
+              cash: {type: number}
+        notes:
+          type: array
+          items: {type: string, enum: [net_negative_churn, revenue_churn_from_logo_churn]}
+        problems:
+          type: object
+          additionalProperties: {type: string}
+        learning:
+          type: object
+          description: The fitted model's figures for the whole account, beside the measured ones above
+          properties:
+            ltv: {type: number, nullable: true}
+            ltv_low: {type: number}
+            ltv_high: {type: number}
+            predicted_value: {type: object, additionalProperties: true}
 
     LtvChurnInputs:
       type: object

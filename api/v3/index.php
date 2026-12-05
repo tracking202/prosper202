@@ -816,7 +816,8 @@ try {
             $payoutFigures,
             $lateSalesFigures,
             $auth,
-            $db
+            $db,
+            $payload
         ) {
             $cls = \Api\V3\Controllers\ReportsController::class;
             $r->get('/summary',    fn() => $campaignFigures($crud($cls)->summary($queryParams), $summaryFigures));
@@ -829,6 +830,22 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // Which ads are wearing out and when to have the next one live:
+            // spend and cost per sale throughout, so campaign data.
+            $r->get('/fatigue', function () use ($crud, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\FatigueController::class)->fatigue($queryParams);
+            });
+            // Learn the account's fatigue settings from its ledger now (the
+            // hourly cron does so weekly). It rewrites what the report reads
+            // with, as POST /spend-ledger and /clicks/cpc rewrite its figures,
+            // so it needs their permission ($updateSection's), and reads
+            // campaign data to learn.
+            $r->post('/fatigue/learn', function () use ($crud, $payload, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_update_section');
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\FatigueController::class)->learn($payload);
+            });
             // Budget moves are drawn from spend and revenue, so there is no
             // masked version: the answer is the money (RolePermissionTest).
             $r->get('/budget-curves', function () use ($auth, $db, $crud, $queryParams) {
@@ -843,6 +860,22 @@ try {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->botClicks($queryParams);
             });
+        });
+        // Payback months and LTV:CAC per traffic source: the reports' cost
+        // beside per-source revenue, churn and expansion, and no customer's
+        // details, so it is the reports' (an AI connection reads it without
+        // Customer LTV's customer records). Money that a role without
+        // access_to_campaign_data would see masked is refused, not masked.
+        $router->get('/reports/payback', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PaybackController::class)->payback($queryParams);
+        });
+        // Fit the account's payback model from its own data now, as the
+        // hourly maintenance does once a day. It stores a model and changes
+        // no record, so it is a reports write.
+        $router->post('/reports/payback/learning', function () use ($crud, $queryParams, $payload, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PaybackController::class)->refreshLearning($payload, $queryParams);
         });
 
         // The media buyer skills: instructions for an AI assistant, written
@@ -1762,8 +1795,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|'
-                    . 'bot-clicks|budget-curves|skills[/{id}|/check]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|fatigue[/learn]|payback[/learning]|bot-clicks|budget-curves|skills[/{id}|/check]|review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',

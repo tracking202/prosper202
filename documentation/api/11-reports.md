@@ -13,7 +13,9 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/fatigue` | Which ads are wearing out, how sure that is, and when to have a new one live (see [Ad fatigue](#ad-fatigue)) |
 | `GET` | `/reports/late-sales` | The recent days' sales still to come, by traffic source, and cost per sale and ROI as expected once they arrive (see [Sales still to come](#sales-still-to-come)) |
+| `GET` | `/reports/payback` | Payback months and LTV:CAC per traffic source, from the reports' spend and Customer LTV's customers (see [Payback and LTV:CAC](20-ltv.md#payback-and-ltvcac-get-reportspayback)) |
 | `GET` | `/reports/bot-clicks` | Every click scored for bot likelihood, with what the likely ones cost, the addresses and placements to exclude, and a review request for the ad platform (see [Bot clicks](#bot-clicks)) |
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
@@ -327,6 +329,279 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
+
+## Ad fatigue
+
+`GET /reports/fatigue` is Analyze › Ad Fatigue: each ad's rate over its last
+28 days, against its launch and against every other ad, on the install's own
+data. Nothing is changed on any platform, and no model outside the install is
+asked.
+
+Each day counts half as much as the day a week after it, so the trend is the
+ad's recent one and a long run still steadies it. How far real days scatter,
+and how far a good or bad day carries into the next, are measured over the
+account's ads and widen each range to match.
+
+An ad is judged on its own wear: its rate's trend once two things every ad
+shares are taken out. The first is each day's swing all the ads made
+together (a holiday, an auction, a slow weekend). The second is the slope
+the account's ads share, read so that a few ads wearing at once in a steady
+account are not taken for the whole account sliding. The trend is averaged
+over the shapes wear takes (a steady fall, a fall that starts partway, a
+fall that slows). `change_per_week`, its range and `chance_falling` are that
+own trend; `crosses_target` follows the whole rate, which the cost per sale
+follows.
+
+An ad is `wearing` when it is 93% sure to be falling at least 7% a week on
+its own on today's read and on yesterday's (the same model on the days up to
+the day before), so one uneven day does not flag it; `worn` when it is also
+95% sure to be falling and is 30% below its launch rate or over the target.
+An ad falling on its own on today's read only stays `holding` and says so in
+`why` until a second day confirms it. One whose whole rate is falling (90%
+sure, at least 5% a week) while the account's ads are falling too, and not
+on its own, is `holding` with `falling_with_account: true` and says so in
+`why`: the season or the audience is the likelier cause, and a new ad may
+fall the same way. `all_falling` says most judged ads (60%) are falling and
+the account is too. Beside these, `vs_account_per_week` is an ad's change
+beside the other judged ads' on the same days and
+`chance_faster_than_account` the odds it falls faster (at least 3 judged
+ads).
+
+The hours of the day an ad shows at are read too, so a move to hours that
+click or sell less is not read as wear. The account's rate by hour (in its
+own time zone, drawn toward its average where an hour has little traffic)
+gives each of an ad's days the rate its hours predict, and the trend reads
+each day against the hours it shows at now; `rate_now` is its rate at those
+hours. `hour_mix_change` is how much better or worse its hours now do than
+in its first 7 days read (-0.3: hours that do 30% worse), and a holding ad
+whose hours do 10% worse or more says so in `why`. It is null when the ad's
+days were read without their hours: `by=ad` reads the hours of the ad days
+the ledger holds by the hour, and an ad with a day sent as one row is read
+by its days alone. The click dimensions read each click's hour, with sales
+per click by hour taken from the days whose sales are all in. A change of
+placement or audience within the same hours is not taken out.
+
+- `by=ad` reads the spend ledger: impressions, the platform's clicks and
+  spend per ad and day, in the account's currency (rows in another currency
+  are counted in `other_currency_rows`, not read). The rate is clicks per
+  impression. Sales are those of clicks tied to the ad by their ad set and
+  traffic source (send `ad_id={ad_id}` on the tracking link; `sales_tied`
+  says whether any were). An ad no click is tied to has `sales`,
+  `cost_per_sale_now` and `crosses_target` null and is left out of the
+  average cost per sale and the default target (`ads_without_sales` counts
+  them). The clicks are all in on their day and the trend reads every day;
+  the sales of the newest days are still arriving, so each ad's sales per
+  click, cost per sale and the default target stop at
+  `sales_settled_through`, as below. It takes the window and `show`, and
+  refuses any other filter by name.
+- `by=utm_content`, `c1` to `c4` or `text_ad` names an ad by what the click
+  carried. The rate is sales per click, and cost comes from the clicks or the
+  spend ledger, as the other reports read it. Every report filter applies.
+  A sale sits on its click's day and arrives later, so each ad's trend,
+  7-day figures and sale rate stop at `sales_settled_through`: the last day
+  whose end plus the time nine in ten of the account's sales took to arrive
+  (`sales_lag_hours`, two days when fewer than 20 sales measure it, a week at
+  most) has passed. `sales_settled_note` says when days were left out.
+- Without `by`: `ad` when the ledger has impressions in the window and no
+  click filter is given, else `utm_content` (`by_is_default`).
+
+Each row has a `status` (`worn`, `wearing`, `holding`, `rising`, `thin`
+when there is too little to judge, `off` when it stopped more than two days
+before the data's last day), `change_per_week` with its range and
+`chance_falling`, `crosses_target` (in how many days, and on which day, its
+cost per sale crosses `target`; `in_days` is `null` beyond 90 days) and
+`new_ad_live_by` (`lead` days before; default 5, at most 60). `target` is a
+cost per sale in the account's currency (`target_basis: yours` when sent).
+Without one it is what a sale brings in, the account's revenue per sale
+over the days whose sales are in (`revenue_per_sale`; past it an ad loses
+money; `target_basis: break_even`), or with no revenue recorded the average
+cost per sale plus 20% (`above_average`); both are `target_is_auto: true`.
+With no cost read at all there is no cost per sale, `target` and
+`target_basis` are `null`.
+`summary.wear_cost_7d` is the last 7 days' spend on tired ads times how far
+their rate fell from launch. For an ad that ran before the range
+(`launched_in_window: false`), "launch" is its first 3 days in the range, so
+`rate_at_launch` and `drop_since_launch` move with the range.
+An ad whose days no trend describes is `thin` with its reason (`why`): one
+day holding most of its events at five times the rest's rate, or a rate
+fitted as climbing more than tenfold. On simulated accounts (7,496 ads, a
+set kept aside until the model was final) about 95 in 100 ads clearly
+wearing on their own (10% a week or more) were flagged, 94 in 100 flagged ads were wearing, and 2 in 100
+steady ads were flagged. With the fewest days and events judged (5 days,
+about 30 events) the odds are wider: read `chance_falling` beside the
+status.
+
+The window is the 30 days before today unless `period` or `time_from` says
+otherwise, and ends with yesterday: today is left out while its sales come in
+(`today_left_out: true` when the window reached today), and a window that
+starts today is a `422` naming `period` or `time_from`. At most 500 ads, and
+at most 20,000 ad-days (an ad on a day), are read, the most exposed first
+(`truncated`; `ads_read` says how many, fewer over a long window). Servers
+that serve it list `features.report_fatigue` in `/capabilities` (1.9.81 and
+later).
+
+### What the account's own history teaches it
+
+For `by=ad` the report reads with what the account's spend ledger taught
+it, in `learning`. Once a week the hourly cron replays the model over each
+of up to 180 past days of every account with impressions in the last 30
+days, reading each day as the report read it then; `POST
+/reports/fatigue/learn` (and `p202 report fatigue --learn`) does it now.
+It needs `access_to_update_section` as well as `access_to_campaign_data`,
+since it changes what the report reads with, and one learning per account
+runs at a time: while one runs (from the API or the cron), a second is
+answered `409` with `details.job` `fatigue_learning`, the lock it holds
+and the database connection holding it.
+
+Each day's read of an ad is graded by what the ad's own clicks then did:
+its clicks per impression over the 14 days after the day against the 14
+up to it, with the short swings every ad shared taken out (each other
+ad's daily rate against its own centred 15-day level, the ad itself left
+out), tested exactly (binomial, with the counts scaled down by how much
+more the account's days vary than counting explains). The ad **fell**
+when the ratio is below 0.93 with 97.5% confidence, was **steady** when it
+is above 0.93 with 95% confidence, and otherwise there was too little to
+say: such a day, and a day with too few other ads to read the shared
+swings from, is counted (`history.ad_days_unclear`) and graded as
+neither. Wear every ad shares is still wear: it is not taken out, since
+only swings shorter than the level's 15 days are. An ad the ledger knows
+by the hour on every day it showed is read as the report reads it: each
+day's impressions are weighted by the rate its hours predict, in the
+labels, the noise they are scaled by and the weekday cycle, so a move to
+hours that click less is not wear, and the replay reads each day with its
+hours. The account's rate by hour is read once, over the whole learned
+period, not over the 30 days before each replayed day. The same labels
+grade the bar, the prior and the ranges.
+
+Against the simulation's own truth (ten kinds of account, below), the
+share of labels that were wrong:
+
+| Kind | Labelled against the account's other ads (earlier): fell / steady | Against ads launched in the last 7 days: fell / steady | These labels: fell / steady |
+|---|---|---|---|
+| all | 4.6% / 9.4% | 16.6% / 13.0% | 0.9% / 0.6% |
+| baseline | 2.8% / 5.6% | 10.8% / 12.2% | 0.2% / 0.9% |
+| fast wear | 1.4% / 4.5% | 5.9% / 15.0% | 0.0% / 0.6% |
+| slow wear | 16.4% / 9.6% | 40.5% / 16.0% | 3.2% / 1.0% |
+| wear by exposure | 7.2% / 18.4% | 10.1% / 14.7% | 0.0% / 0.4% |
+| weekday cycle | 4.3% / 11.0% | 23.1% / 12.7% | 0.0% / 0.6% |
+| holidays | 2.4% / 10.0% | 11.4% / 14.7% | 0.5% / 0.3% |
+| few ads | 6.6% / 13.7% | 10.7% / 10.6% | 0.4% / 0.4% |
+| account-wide slides | 4.8% / 13.2% | 12.3% / 13.0% | 4.2% / 1.0% |
+| noisy days | 5.1% / 11.1% | 24.8% / 17.2% | 1.0% / 1.1% |
+| mostly steady | 12.8% / 1.0% | 46.4% / 3.9% | 0.1% / 0.3% |
+
+Ads launched in the last 7 days are no control in these accounts, since
+an ad wears from its first day. The price of these labels is that about
+three in five ad-days are unclear, against two in five before.
+
+- **The bar.** Eight bars, from strictest to loosest, are tested in turn
+  on the account's steady ads in 28-day units, stopping at the first that
+  fails: a bar holds when its false alarms are at most 5% with 90%
+  confidence (an exact binomial bound, so 45 clean units at the least).
+  The loosest that holds is used only when, paired unit by unit with the
+  model's own bar on the same days, none of wearing ads flagged within a
+  week, steady ads flagged and flags that were wearing is worse by more
+  than one paired standard error and at least one is better by more than
+  two; otherwise the model's own bar (93% sure, 7% a week) stands.
+  `learning.bar` says which, with the bound.
+- **The prior.** The account's dispersion, the spread of its ads' trends
+  and its weekday cycle are estimated from the replay and pooled with the
+  latest learning of every other active, undeleted account on the
+  install (up to 200; another account's stored learning that cannot be
+  read is left out and logged with its account and field):
+  each is drawn toward the install's value by its own error beside the
+  spread between accounts (credibility weighting, the spread estimated
+  by DerSimonian and Laird), or, with no other account, toward the
+  model's own by how much history there is. It is used only when the
+  same paired test accepts it (`learning.prior.used`,
+  `accounts_pooled`).
+- **Crossing ranges.** The replay's forecasts of when an ad's cost per
+  sale crosses the target are graded by when it did (its clicks per
+  impression over the 14 days around a day reaching the rate at which the
+  cost per sale meets the target). With at least 30 of its own forecasts
+  checked against the range the forecasts before them gave, and within 5
+  points of 80% inside, the account's own split conformal range is shown
+  (`learning.warnings.calibrated`, `crosses_target.learned`). Where more
+  than a fifth of past forecasts never came true, only the earlier end is
+  set and the later is open. Otherwise no learned range is shown: every
+  past forecast is still graded and kept in the account's record
+  (`learning.warnings.graded`, `model_range_covered`), and the model's own
+  range is read as before. The install's accounts' forecasts are also
+  checked together (each account's against the range the others gave)
+  and the check is kept with the learning, but it gives no range: on the
+  sealed holdout below, a range from it held 75% of crossings where 80%
+  was claimed.
+
+`learning.record` is the replay's track record with what was learned and
+`learning.default_record` the model's own on the same days, each rate with
+its 90% range. `learning.status` is `not_learned` until the first learning
+and `not_applicable` for a click dimension, which is read as before.
+
+Measured on simulated accounts of ten kinds (a baseline, fast and slow
+wear, wear driven by exposure, a weekday cycle, holidays, few ads,
+account-wide slides of a few weeks, noisy days, mostly steady ads): 320
+accounts, 32 of each, dealt into installs of 8, from seeds written down
+and hashed before anything ran on them, with the learner and the model
+frozen and hashed before it ran; each graded against the simulation's own
+truth over the 56 days after the history it learned from. The intervals
+are 95%, from 2000 bootstrap resamples of accounts within each kind, the
+differences paired account by account. The simulated accounts carry no
+hours, so reading an ad by its hours is held by the tests, not by this
+measurement.
+
+| History learned from | Wearing ads flagged within 7 days (of 1116) | Flags that were wearing (of 1584) | Steady ads flagged (of 2161) |
+|---|---|---|---|
+| none (the model's own) | 57.4% [54.3, 60.5] | 90.2% [88.6, 91.8] | 2.8% [2.2, 3.4] |
+| 30 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 60 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 120 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 180 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+
+The three count differently from the model's figures above. Here a
+wearing ad is one whose own rate first falls 10% a week or more inside the
+56 days, after 7 days of running and with 7 more to run, and it counts as
+caught only when flagged within the 7 days that follow; read over the 56
+days, 79.3% [76.9, 81.5] of the 1374 ads whose own rate fell 10% a week
+or more were flagged on some day. A flag is right when the ad's own rate
+was falling 3.5% a week or more on its first day (91.5% at any fall). A
+steady ad counts once if any of its daily reads over the 56 days flagged
+it; on its last read alone, 0.2% of 2486 were. The kinds also differ:
+noisy days, slow wear and few ads are read here, and the fall is graded on
+the simulation's truth.
+
+Learning was to stay on only if it was no worse than the model's own on
+all three at 120 and 180 days and not worse at 30 and 60. It passed, and
+stays on, but plainly because it changes nothing the three read: on the
+sealed holdout no account's bar moved and no pooled prior passed its
+test, so every flag and every warning is the model's own. What learning
+does today is grade the model's past flags and crossing warnings on each
+account's own days and keep that record (`learning.record`,
+`learning.warnings`), and show an account's own range only where its own
+30 checked forecasts held 80% within 5 points (one account in 320, at 180
+days).
+
+The install's pooled range is not shown. It was measured on the same
+holdout, at the accounts its check on the install's past forecasts would
+have shown it to:
+
+| History learned from | Accounts it would be shown to | Its check on the install's past forecasts | Crossings inside it, at read | The model's own 80% range, at read |
+|---|---|---|---|---|
+| 30 days | 0 | 98 of 119 (82.4%) | none | 33.2% of 735 |
+| 60 days | 24 | 653 of 794 (82.2%) | 27 of 39 (69.2%) | 32.8% of 680 |
+| 120 days | 280 | 1742 of 2144 (81.3%) | 312 of 415 (75.2%) | 34.8% of 89 |
+| 180 days | 311 | 2932 of 3625 (80.9%) | 349 of 463 (75.4%) | 30.8% of 13 |
+
+Called an 80% range, it held 75.4% of crossings at read at 180 days
+(71.3 to 79.1 as a binomial interval, wider still since crossings of one
+account move together), and its check on past forecasts (80.9%) did not
+foresee that. By kind, at 180 days it held from 68% (fast wear, 54 of
+80) to 90% (slow wear, 18 of 20): baseline 69%, wear by exposure 77%, few
+ads 69% (11 of 16), holidays 75%, noisy days 89%, account-wide slides
+77%, mostly steady ads 71% (12 of 17), weekday cycle 87%. It was open at
+its later end in 38 of the 39 installs where it held. The check is still
+made and kept with each learning, for the record; no page, API field or
+CLI line presents it as a range. Learning an account takes about 5
+seconds (at most 20) on 180 days, four learning at once on four cores.
 
 ## Sales still to come
 

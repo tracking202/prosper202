@@ -71,7 +71,8 @@ final class ScopeRefusal
     {
         $scope = $e->requiredScope;
         $access = AiConnect::accessToApprove($scope, $e->keyScopes);
-        $remedy = self::remedy($scope, $keySource, $access);
+        $customerRecords = $access !== null && AiConnect::customerRecordsToApprove($scope, $e->keyScopes);
+        $remedy = self::remedy($scope, $keySource, $access, $customerRecords);
         $fields = [
             'code' => self::CODE,
             'required_scope' => $scope,
@@ -83,19 +84,24 @@ final class ScopeRefusal
             // The approval page's choice that covers the scope; null when no
             // connection can hold it.
             $fields['connect_access'] = $access;
+            // Whether the approval page's customer records must be ticked too.
+            $fields['connect_customer_records'] = $customerRecords;
         }
         return [rtrim($e->getMessage()) . ' ' . $remedy, $fields];
     }
 
     /** What grants $scope to a key of $keySource. */
-    public static function remedy(string $scope, string $keySource, ?string $access): string
+    public static function remedy(string $scope, string $keySource, ?string $access, bool $customerRecords): string
     {
         $connection = $access === null
             ? "No AI connection's key can hold '$scope', so connecting again would not add it: do this on the "
                 . 'install\'s pages, or with an API key that has the scope.'
             : 'A connection keeps the access it was approved with, and that did not include \'' . $scope
                 . '\'. Connect the AI app again and choose "' . AiConnect::ACCESS_LABELS[$access]
-                . '" on the approval page.';
+                . '" on the approval page'
+                . ($customerRecords
+                    ? ', and under Advanced tick "' . AiConnect::CUSTOMER_RECORDS_LABEL . '".'
+                    : '.');
         $key = "A key's scope cannot be changed: make a key whose scope includes '$scope' (POST "
             . '/users/{id}/api-keys with a key that holds it, or a full-access key from My Account › Personal '
             . 'Settings › API keys) and use it instead.';

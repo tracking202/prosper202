@@ -142,6 +142,8 @@ final class AccountScopedJoinTest extends TestCase
     private const ROLLUP_TABLE = 'the rollup table the caller names (202_dataengine, or 202_dataengine_new in the'
         . ' upgrade), tied in the same ON (`de.user_id = 2c.user_id`): the scan cannot read a table name to check it'
         . ' against';
+    private const PAYBACK_MONTH = 'the month expression, LocalTime::datetimeSql() over `re.occurred_at`: a'
+        . ' column of the CTE\'s own row, whose WHERE is `re.user_id = ?` with its subscription join tied, not a table';
     private const ENGAGEMENT_LATEST = 'the subquery\'s WHERE is `cu2.user_id = ?`, the account; its runtime part is'
         . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in 202_click_latest_visits, which'
         . ' has no account';
@@ -284,6 +286,12 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company IS NOT NULL AND'
                 . ' cu2.company <> \'\' AND cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}'
                 => self::ENGAGEMENT_LATEST,
+        ],
+        '202-config/Ltv/Payback/PaybackMeasures.php' => [
+            'subquery table built at runtime | $local | ( YEAR_MONTH FROM {$local} ) AS ym , SUM ( re.amount )'
+                => self::PAYBACK_MONTH,
+            'condition built at runtime | 202_clicks | ck.click_id = c.first_click_id AND ck.user_id = c.user_id'
+                . ' AND {LatestVisit::isLatest(\'ck\')} {$dim[\'join\']}' => self::RUNTIME_CHECKED,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
@@ -594,7 +602,15 @@ final class AccountScopedJoinTest extends TestCase
             $name = \Prosper202\Attribution\AttributionReports::nameSql($dimension, 7);
             $checked += $this->assertTied("SELECT $name FROM (SELECT 1 AS k, 1 AS named) g", "AttributionReports::nameSql('$dimension')");
         }
-        self::assertGreaterThanOrEqual(20, $checked, 'the account dimensions of all three builders were read');
+        $paybackClass = \Prosper202\Ltv\Payback\PaybackMeasures::class;
+        $payback = new \ReflectionMethod($paybackClass, 'source');
+        $measures = (new \ReflectionClass($paybackClass))->newInstanceWithoutConstructor();
+        foreach ($paybackClass::SOURCES as $dimension) {
+            [$joins] = $payback->invoke($measures, $dimension);
+            $sql = "SELECT 1 FROM 202_customers c $joins WHERE c.user_id = ?";
+            $checked += $this->assertTied($sql, "PaybackMeasures::source('$dimension')");
+        }
+        self::assertGreaterThanOrEqual(23, $checked, 'the account dimensions of all four builders were read');
 
         // The Overview's lists drawn from the clicks: every lookup they join
         // must be install-wide; only the grouped click subquery reads an account table.

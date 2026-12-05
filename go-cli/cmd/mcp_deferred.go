@@ -104,6 +104,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note: "Per day or hour and ad: impressions, clicks, spend, your clicks that carried the ad, and spend no click carried (unallocated); reaches says how far it goes. No rows: the ad account's hourly pull may be off.",
 		Words: []string{"ad spend", "what did chatgpt ads cost", "openai ads spend", "spend per ad", "cost per ad", "ad platform billed",
 			"unallocated spend", "spend ledger"}},
+	// Payback and LTV:CAC per source: GET /reports/payback, a reports read naming no customer, so hosted keys reach it.
+	{Name: "ltv_payback", Command: []string{"ltv", "payback"}, Title: "Payback months and LTV:CAC per traffic source", Kind: mcpRead,
+		Note: "Leave gross_margin_pct out to use the margin saved in the app; if the answer says none is saved, ask the business for it rather than guess. verdict: scale, keep, unsure (customers_to_settle says how many more would settle it) or cut; payback_low/high and ltv_cac_low/high are the likely range.",
+		Words: []string{"payback period", "cac payback", "ltv to cac", "ltv:cac", "ltv cac ratio", "customer acquisition cost payback",
+			"saas payback", "unit economics", "months to recover acquisition cost"}},
 	{Name: "ad_spend_sync_status", Command: []string{"spend", "sync", "list"}, Title: "ChatGPT Ads spend sync status", Kind: mcpRead, NotHosted: true,
 		Words: []string{"spend sync", "is my spend sync working", "spend sync status", "last spend pull", "spend sync error", "chatgpt ads sync", "openai ads sync"}},
 
@@ -208,6 +213,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Ad Fatigue: which ads are wearing out, how sure, and when to have a new one live.
+	// --learn writes the account's learned settings, so the read tool leaves it out.
+	{Name: "report_fatigue", Command: []string{"report", "fatigue"}, Title: "Ads wearing out and when to replace them", Kind: mcpRead, Omit: append([]string{"learn"}, rareFilters...),
+		Note:  "Each ad's status (worn, wearing, holding, rising, thin, off), how sure it is falling, and the day to have a new ad live. Nothing is changed on any platform.",
+		Words: []string{"ad fatigue", "creative fatigue", "ads wearing out", "creative refresh", "refresh dates", "when to replace an ad", "ad worn out", "ctr dropping", "new creative"}},
 	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
 		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",
