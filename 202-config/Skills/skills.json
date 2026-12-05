@@ -33,11 +33,11 @@
     {
       "id": "weekly-performance-review",
       "title": "Weekly performance review",
-      "summary": "Last week against the week before and the four-week average, with why it moved and three actions.",
-      "description": "Writes the weekly paid ads review from ad platform exports or Prosper202 data. Compares last week with the week before and with the four-week average, explains what moved and why (click prices, click-through rate, conversion rate), checks pacing, flags odd days and conversions still to arrive, and ends with three actions. Use for a weekly review, weekly report, Monday check-in, or how the ads did last week.",
+      "summary": "Observed weekly results, delayed-sales estimates and conditional monthly budget pacing, with three actions.",
+      "description": "Writes a weekly paid ads review from platform exports or Prosper202 data. Compares last week with prior periods, explains changes and anomalies, distinguishes observed conversions from projected late sales, uses model-based monthly pacing when available and an arithmetic fallback otherwise, and recommends three actions. Use for weekly reports, weekly performance reviews, Monday check-ins and ad performance updates.",
       "asks": [
         "Write my weekly review from this export. The monthly budget is 40,000.",
-        "Weekly review from Prosper202: last week against the week before, by traffic source, with a forecast for this week."
+        "Weekly review from Prosper202 by traffic source. Show observed sales, expected late sales and pacing against a monthly budget of 40000 if supported."
       ],
       "calls": [
         {"tool": "report_summary", "args": {"show": "real"}, "set": {"time_from": "the first day of last week", "time_to": "its last day"},
@@ -52,9 +52,11 @@
         {"tool": "forecast", "args": {"metric": "total_cost", "history": "last90", "horizon": 7, "seasonal": true},
          "then": {"metric": ["total_leads", "total_income"]},
          "why": "This week's projection, with its range."},
+        {"tool": "report_late_sales", "args": {"days": 14, "horizon": 30, "history": 90, "show": "real"},
+         "why": "Preferred recent conversion-delay estimate when late sales are relevant and the deferred tool is available. Match the completed week within data.days, keep observed and expected counts separate, and check estimate_known and curve.basis. Use per-day 10th-90th percentile ranges without summing them into an invented weekly range. Increase horizon for longer conversion cycles."},
         {"tool": "attribution_breakdown", "args": {"period": "last14", "group_by": "day", "cohort": "click"},
          "then": {"cohort": ["conversion"]},
-         "why": "How many sales from last week's clicks are still to arrive."}
+         "why": "Fallback when Late Sales is unavailable, or supplementary timing evidence. Compare click-date and conversion-date attribution, but do not use the difference as a numerical estimate of sales still to come."}
       ]
     },
     {

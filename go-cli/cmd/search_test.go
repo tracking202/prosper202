@@ -200,9 +200,6 @@ func TestSearchNormalisesPluralsAndSynonyms(t *testing.T) {
 	if got := searchQueryTerms([]string{"Clicks", "per", "the", "CAMPAIGNS", "entries"}); !reflect.DeepEqual(got, []string{"click", "campaign", "entry"}) {
 		t.Errorf("terms = %v", got)
 	}
-	if got, want := searchQueryTerms([]string{"addresses", "address", "class"}), []string{"address", "class"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("terms = %v, want %v: a plural in -sses is its singular", got, want)
-	}
 	if !containsString(searchSynonyms["referrer"], "referer") || !containsString(searchSynonyms["undo"], "revert") || !containsString(searchSynonyms["link"], "url") {
 		t.Error("synonym groups are not symmetric")
 	}
@@ -389,6 +386,19 @@ func TestSearchNamesAGroupOnlyWordForWord(t *testing.T) {
 	for _, q := range [][]string{{"landing"}, {"setup", "landing", "page", "code"}, {"setup", "lp", "code"}} {
 		if namesAGroupExactly(d, set(q...)) {
 			t.Errorf("%v names no group word for word", q)
+		}
+	}
+}
+
+// "addresses" and "address" are one word: the -s rule alone left the query's
+// "addresse", which matched no task or page saying "ip address".
+func TestStemWordFoldsPlurals(t *testing.T) {
+	for in, want := range map[string]string{
+		"addresses": "address", "address": "address", "ips": "ip", "entries": "entry",
+		"links": "link", "processes": "process", "sms": "sm", "pass": "pass",
+	} {
+		if got := stemWord(in); got != want {
+			t.Errorf("stemWord(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
