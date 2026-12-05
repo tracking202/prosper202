@@ -5164,7 +5164,13 @@ paths:
         hour's estimate, and the schedule marks it `not_judged` and leaves it
         out of every paste. `schedule` gives those blocks and `paste` the
         text for Google Ads, Microsoft Advertising, and the hours to run on
-        Meta and TikTok. Nothing is changed on any platform. A window the model
+        Meta and TikTok. Nothing is changed on any platform. A schedule is
+        the whole week and an hour it leaves out does not run, so when the
+        window (to its end or now, and from its start, or from its first
+        click with exposure when the same clicks had none in the 7 days
+        before it) does not reach every hour of the week, `schedule` and
+        `paste` are null and `not_scheduled_reason` names the hours it
+        missed. A window the model
         cannot judge (no cost for a cost metric, no conversions, no revenue
         for a value metric) answers every cell's figures with the verdict
         fields null, `fitted: false` and `not_fitted_reason`. Needs
@@ -5234,7 +5240,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, metric, metric_set, exposure, same_every_day, max_increase, fitted, not_fitted_reason, target, target_set, average, summary, prior_strength, schedule, paste, timezone]
+                required: [data, metric, metric_set, exposure, same_every_day, max_increase, fitted, not_fitted_reason, not_scheduled_reason, target, target_set, average, summary, prior_strength, schedule, paste, timezone]
                 properties:
                   data:
                     type: array
@@ -5320,7 +5326,10 @@ paths:
                         bid_adjust:
                           type: integer
                           nullable: true
-                          description: The bid adjustment in percent, the hour's block's; null when the hour is off or not judged
+                          description: >-
+                            The bid adjustment in percent, the hour's block's; null when the hour is off, or not
+                            judged and left out of the schedule (an hour not judged that a day runs with the blocks
+                            either side, to keep to six, has theirs)
                         "off":
                           type: boolean
                           nullable: true
@@ -5343,6 +5352,12 @@ paths:
                   not_fitted_reason:
                     type: string
                     nullable: true
+                  not_scheduled_reason:
+                    type: string
+                    nullable: true
+                    description: >-
+                      Why a fitted answer has no schedule and no paste: the window does not reach every hour
+                      of the week, and names the hours it missed. Null otherwise
                   target:
                     type: number
                     nullable: true

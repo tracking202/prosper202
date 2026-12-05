@@ -140,6 +140,7 @@ final class HourByDayIntegrationTest extends TestCase
         self::assertTrue($answer['data'][3]['off']);
         self::assertSame(50, $answer['data'][19]['bid_adjust'], 'Monday 7pm, three sales for $10, raised to the cap');
         self::assertStringContainsString("Monday\t6:00 AM\t", $answer['paste']['google_ads']);
+        self::assertNull($answer['not_scheduled_reason'], 'the week, reached from its first click');
 
         $roas = $reports->hourByDay(['time_from' => '2026-06-01', 'time_to' => '2026-06-07', 'metric' => 'roas', 'target' => '2', 'same_every_day' => '1']);
         self::assertCount(24, $roas['data']);
@@ -148,6 +149,61 @@ final class HourByDayIntegrationTest extends TestCase
         self::assertEqualsWithDelta(2.0, $roas['target'], 1e-9);
         self::assertTrue($roas['target_set']);
         self::assertSame(['Every day'], array_unique(array_column($roas['schedule'], 'day_name')));
+    }
+
+    public function testAWindowThatMissesPartOfTheWeekGivesNoSchedule(): void
+    {
+        // Around the clock from Monday 1 June 2026 to Tuesday 15:00, New
+        // York: the window says nothing of Tuesday evening to Sunday.
+        $monday = (new \DateTimeImmutable('2026-06-01 00:00', new \DateTimeZone('America/New_York')))->getTimestamp();
+        for ($i = 0; $i < 24 + 15; $i++) {
+            $h = $i % 24;
+            self::click(self::ACCOUNT, $monday + $i * 3600 + 1800, 20.0, $h >= 18 && $h <= 21 ? 3 : $i % 2, 60.0);
+        }
+        // Free clicks the week before reach every hour, and are no spend.
+        for ($i = 0; $i < 7 * 24; $i++) {
+            self::click(self::ACCOUNT, $monday - 7 * 86400 + $i * 3600 + 600, 0.0);
+        }
+        $reports = new ReportsController(self::$db, self::ACCOUNT);
+        $answer = $reports->hourByDay(['time_from' => '2026-05-25', 'time_to' => (string) ($monday + 39 * 3600 - 1)]);
+        self::assertTrue($answer['fitted']);
+        self::assertSame('cpa', $answer['metric']);
+        self::assertNull($answer['paste']);
+        self::assertNull($answer['schedule']);
+        self::assertStringContainsString(
+            'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, so from then the window does not reach 129 of its 168 hours (Tuesday 3:00 PM to 12:00 AM; Wednesday, Thursday, Friday, Saturday and Sunday all day)',
+            (string) $answer['not_scheduled_reason']
+        );
+
+        // On clicks, the free week reaches every hour.
+        $clicks = $reports->hourByDay(['time_from' => '2026-05-25', 'time_to' => (string) ($monday + 39 * 3600 - 1), 'metric' => 'epc']);
+        self::assertNull($clicks['not_scheduled_reason']);
+        self::assertNotNull($clicks['paste']);
+    }
+
+    public function testAWeekOfACampaignThatRanBeforeItIsWhole(): void
+    {
+        // 7am to 11pm only, from Monday 25 May 2026; judged on the week of
+        // 1 June, whose first click is Monday 7am. It ran the week before,
+        // so the week is reached from the window's midnight and the nights
+        // are left out of the schedule.
+        $start = (new \DateTimeImmutable('2026-05-25 00:00', new \DateTimeZone('America/New_York')))->getTimestamp();
+        for ($d = 0; $d < 14; $d++) {
+            for ($h = 7; $h < 23; $h++) {
+                self::click(self::ACCOUNT, $start + ($d * 24 + $h) * 3600 + 900, 10.0, $h >= 18 && $h <= 21 ? 3 : 1, 30.0);
+            }
+        }
+        $reports = new ReportsController(self::$db, self::ACCOUNT);
+        $answer = $reports->hourByDay(['time_from' => '2026-06-01', 'time_to' => '2026-06-07']);
+        self::assertNull($answer['not_scheduled_reason']);
+        self::assertSame(56, $answer['summary']['hours_not_judged']);
+        self::assertStringContainsString("Monday: 7:00 AM to 11:00 PM\n", $answer['paste']['meta_tiktok']);
+
+        // Its first week alone: it began Monday 7am, and Monday's first
+        // seven hours were never seen.
+        $first = $reports->hourByDay(['time_from' => '2026-05-25', 'time_to' => '2026-05-31']);
+        self::assertNull($first['paste']);
+        self::assertStringContainsString('Mon 25 May 2026 7:15 AM, had none in the 7 days before it, so from then the window does not reach 7 of its 168 hours (Monday 12:00 AM to 7:00 AM)', (string) $first['not_scheduled_reason']);
     }
 
     public function testTheOffsetIsTheOneInForceAtEachClick(): void

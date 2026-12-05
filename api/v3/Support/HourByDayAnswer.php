@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\ValidationException;
+use Prosper202\Report\Daypart\HourByDayCoverage;
 use Prosper202\Report\Daypart\HourByDayMetric;
 use Prosper202\Report\Daypart\HourByDayModel;
 use Prosper202\Report\Daypart\HourByDaySchedule;
@@ -62,9 +63,15 @@ final class HourByDayAnswer
      *   report's metric columns by day (0 Monday, or 0 alone for every day)
      *   and hour
      * @param array{metric: ?HourByDayMetric, target: ?float, cap: float, same_every_day: bool} $options
+     * @param array{start: array<string, ?int>, began: array<string, bool>, to: int, timezone: string} $reach
+     *   for each exposure field (total_cost, total_click_throughs,
+     *   total_clicks), where the window's reach of the week starts (null
+     *   where no click has it) and whether that is the first click with it
+     *   rather than the window's start; `to` the window's end, now at the
+     *   latest
      * @return array<string, mixed>
      */
-    public static function answer(array $cells, array $options): array
+    public static function answer(array $cells, array $options, array $reach): array
     {
         $metric = $options['metric'];
         $metricSet = $metric !== null;
@@ -99,9 +106,36 @@ final class HourByDayAnswer
             }
         }
 
+        // A schedule is the whole week; one written from part of it would
+        // switch off every hour the window never reached.
+        $notScheduled = null;
+        if ($fitted) {
+            $start = $reach['start'][$field] ?? null;
+            if ($start === null) {
+                throw new \UnexpectedValueException("Hour-by-day: the window has $field but no first click with it");
+            }
+            $missing = HourByDayCoverage::missing($start, $reach['to'], $reach['timezone'], $every);
+            if ($missing !== []) {
+                $exposure = str_replace('_', ' ', $metric->exposureName());
+                $unreached = sprintf('%d of its %d hours (%s)', count($missing), $every ? 24 : 168, HourByDayCoverage::describe($missing, $every));
+                $notScheduled = ($reach['began'][$field] ?? false)
+                    ? sprintf(
+                        'No schedule to paste: a schedule covers every hour of the week, and the first %s in this window, %s, had none in the 7 days before it, so from then the window does not reach %s and the schedule would switch them off; a schedule needs a week of %s',
+                        $exposure,
+                        (new \DateTimeImmutable('@' . $start))->setTimezone(new \DateTimeZone($reach['timezone']))->format('D j M Y g:i A'),
+                        $unreached,
+                        $exposure
+                    )
+                    : sprintf(
+                        'No schedule to paste: a schedule covers every hour of the week, and this window does not reach %s, so the schedule would switch them off; pick a longer window (a week reaches every hour, two weeks across a spring-forward change)',
+                        $unreached
+                    );
+            }
+        }
+
         $schedule = null;
         $paste = null;
-        if ($fitted) {
+        if ($fitted && $notScheduled === null) {
             $schedule = [];
             foreach ($fit['schedule'] as $d => $blocks) {
                 $schedule[] = [
@@ -132,6 +166,7 @@ final class HourByDayAnswer
             'max_increase' => (int) round($options['cap'] * 100),
             'fitted' => $fitted,
             'not_fitted_reason' => $fitted ? null : $fit['reason'],
+            'not_scheduled_reason' => $notScheduled,
             'target' => $fitted ? self::figure($fit['target']) : $options['target'],
             'target_set' => $options['target'] !== null,
             'average' => $fitted ? self::figure($fit['average']) : null,

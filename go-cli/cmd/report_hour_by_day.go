@@ -42,7 +42,12 @@ var reportHourByDayCmd = &cobra.Command{
 		"block's adjustment.\n\n" +
 		"An hour with no exposure (no cost for cpa and roas, no click-throughs for conv_rate) is not judged: verdict\n" +
 		"no_traffic, or not_judged when it had clicks, no bid, and its sales count toward no other hour. The schedule\n" +
-		"leaves it out of every paste, so pasting never turns on an hour nothing was spent in.\n\n" +
+		"leaves it out of every paste, so pasting never turns on an hour nothing was spent in (unless a day needs it\n" +
+		"run with the blocks either side to keep to six; it then shows their adjustment).\n\n" +
+		"A pasted schedule is the whole week, and an hour it leaves out does not run, so a window that does not reach\n" +
+		"every hour of the week gives no schedule: not_scheduled_reason names the hours it missed, and --paste fails.\n" +
+		"A campaign that began inside the window (no exposure in the 7 days before it) is counted from its first click.\n" +
+		"A week of window reaches every hour, two weeks across a spring-forward change.\n\n" +
 		"--metric picks what is judged: cpa (cost per conversion; the default when there is cost), roas, conv_rate\n" +
 		"(conversions per click-through, in percent; the default without cost) or epc. The target is the account's\n" +
 		"average unless --target is given, in the metric's unit, so --target needs --metric. --same-every-day reads the\n" +
@@ -100,6 +105,10 @@ var reportHourByDayCmd = &cobra.Command{
 			return err
 		}
 		if paste != "" {
+			if answer.NotScheduledReason != nil {
+				return validationError("%s", strings.TrimRight(*answer.NotScheduledReason, ".")).
+					WithHint("Widen the window to a week or more (--period last30); run without --paste to see the report.")
+			}
 			return printHourByDayPaste(cmd.OutOrStdout(), answer, paste)
 		}
 		if wideOutput || strings.TrimSpace(fieldsFlag) != "" || csvOutput {
@@ -176,17 +185,19 @@ type hourByDayAnswer struct {
 		TotalCost  json.Number  `json:"total_cost"`
 		TotalLeads json.Number  `json:"total_leads"`
 	} `json:"data"`
-	Metric          string       `json:"metric"`
-	Currency        string       `json:"currency"`
-	Exposure        string       `json:"exposure"`
-	SameEveryDay    bool         `json:"same_every_day"`
-	MaxIncrease     int          `json:"max_increase"`
-	Fitted          bool         `json:"fitted"`
-	NotFittedReason *string      `json:"not_fitted_reason"`
-	Target          *json.Number `json:"target"`
-	TargetSet       bool         `json:"target_set"`
-	Average         *json.Number `json:"average"`
-	Summary         *struct {
+	Metric          string  `json:"metric"`
+	Currency        string  `json:"currency"`
+	Exposure        string  `json:"exposure"`
+	SameEveryDay    bool    `json:"same_every_day"`
+	MaxIncrease     int     `json:"max_increase"`
+	Fitted          bool    `json:"fitted"`
+	NotFittedReason *string `json:"not_fitted_reason"`
+	// NotScheduledReason says why a fitted answer has no schedule or paste.
+	NotScheduledReason *string      `json:"not_scheduled_reason"`
+	Target             *json.Number `json:"target"`
+	TargetSet          bool         `json:"target_set"`
+	Average            *json.Number `json:"average"`
+	Summary            *struct {
 		LosingHours    int          `json:"losing_hours"`
 		LosingExposure json.Number  `json:"losing_exposure"`
 		Lost           *json.Number `json:"lost"`
@@ -303,6 +314,12 @@ func hourByDayNote(a hourByDayAnswer) string {
 		note += fmt.Sprintf(" (%s spent in them)", a.moneyOf(s.ExposureOff))
 	}
 	note += fmt.Sprintf("; %d beating it; %d thin.", s.WinningHours, s.ThinHours)
+	if a.NotScheduledReason != nil {
+		if s.HoursNotJudged > 0 {
+			note += fmt.Sprintf(" %d hour(s) with no %s are not judged.", s.HoursNotJudged, strings.ReplaceAll(a.Exposure, "_", "-"))
+		}
+		return note + " " + strings.TrimRight(*a.NotScheduledReason, ".") + "."
+	}
 	if s.HoursNotJudged > 0 {
 		note += fmt.Sprintf(" %d hour(s) with no %s are not judged and are left out of the schedule.", s.HoursNotJudged,
 			strings.ReplaceAll(a.Exposure, "_", "-"))

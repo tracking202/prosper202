@@ -263,7 +263,7 @@ above and these:
      "raw": null, "estimate": 58.9, "estimate_low": 39.1, "estimate_high": 91.4,
      "chance_worse": 96, "chance_better": 1, "verdict": "losing", "lost": 33.7, "bid_adjust": null, "off": true}
   ],
-  "metric": "cpa", "target": 22.4, "target_set": false, "average": 22.4, "fitted": true,
+  "metric": "cpa", "target": 22.4, "target_set": false, "average": 22.4, "fitted": true, "not_scheduled_reason": null,
   "summary": {"losing_hours": 31, "losing_exposure": 912.5, "lost": 402.1, "winning_hours": 18, "thin_hours": 40, "hours_off": 24, "hours_not_judged": 8, "exposure_off": 610.2},
   "schedule": [{"day_of_week": 0, "day_name": "Monday", "blocks": [{"from_hour": 0, "to_hour": 6, "off": true, "not_judged": false, "bid_adjust": null}, "..."]}],
   "paste": {"google_ads": "Day\tFrom\tTo\tBid adjustment\n...", "microsoft_ads": "...", "meta_tiktok": "..."},
@@ -281,8 +281,9 @@ at 80 or more, `winning` at 20 or less and `unsure` between.
 An hour with no exposure in the window (no cost for `cpa` and `roas`, no
 click-throughs for `conv_rate`, no clicks for `epc`) is not judged: its
 `verdict` is `no_traffic` when it had no clicks and `not_judged` when it
-had clicks (free traffic, say), `chance_worse`, `chance_better` and
-`bid_adjust` are null, and its conversions do not count toward any other
+had clicks (free traffic, say), `chance_worse` and `chance_better` are
+null, `bid_adjust` is null unless the hour is run with the blocks either side
+(below), and its conversions do not count toward any other
 hour's estimate, since a sale that cost nothing would make its hour and day
 look cheap. The schedule marks such hours `not_judged` and leaves them out of
 every paste, so pasting it never turns on an hour nothing was spent in;
@@ -302,7 +303,21 @@ sales were worth at the target, for `cpa` and `roas` only.
 `paste` holds the schedule as text: Google Ads' ad schedule rows (hours
 left out do not run), Microsoft Advertising's bulk rows, and the hours to
 run for Meta and TikTok, which take no bid adjustments. Nothing is changed
-on any platform. A window that cannot be judged (no cost for `cpa` or
+on any platform.
+
+A schedule is the whole week, and an hour it leaves out does not run. An
+hour with no exposure inside the window is evidence the campaign does not
+run then; an hour the window never reached is none (Monday and Tuesday say
+nothing about Wednesday). The window is counted from its start to
+its end or now; but when its first click with exposure comes after its start
+and the same clicks had none in the 7 days before it (a campaign that began
+inside the window), from that click instead. When that does not reach every
+hour of the week (every hour of the day with `same_every_day`), the hours are
+still judged but `schedule` and `paste` are null and `not_scheduled_reason`
+names the hours it missed and why. An hour counts as reached when a real
+instant of it is in the window, so the hour a spring-forward change skips
+needs another week's: a week of window reaches every hour, two across a
+spring-forward change. A window that cannot be judged (no cost for `cpa` or
 `roas`, no conversions, no revenue for `roas` or `epc`) answers every hour's
 figures with the judging fields null, `fitted: false` and a
 `not_fitted_reason`. The route needs `access_to_campaign_data`; servers that

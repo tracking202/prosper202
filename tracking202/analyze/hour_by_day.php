@@ -234,6 +234,7 @@ template_top('Hour by Day');
     $s = $report['summary'];
     $onCost = $report['exposure'] === 'cost';
     $exposureWord = str_replace('_', '-', (string) $report['exposure']);
+    $scheduled = $report['paste'] !== null;
     $rows = [];
     foreach ($report['data'] as $cell) {
         $rows[(string) $cell['day_name']][(int) $cell['hour_of_day']] = $cell;
@@ -274,7 +275,7 @@ template_top('Hour by Day');
             <div class="p202-tile is-muted">
                 <div class="p202-tile__label">Hours not judged</div>
                 <div class="p202-tile__value"><?php echo number_format((int) $s['hours_not_judged']); ?></div>
-                <div class="p202-tile__sub">no <?php echo $e($exposureWord); ?> in this window, so left out of the schedule</div>
+                <div class="p202-tile__sub">no <?php echo $e($exposureWord); ?> in this window<?php echo $scheduled ? ', so left out of the schedule' : ''; ?></div>
             </div>
         <?php } ?>
     </div>
@@ -298,11 +299,17 @@ template_top('Hour by Day');
                         <?php foreach ($hours as $h => $cell) {
                             $tip = $cell['chance_worse'] === null
                                 ? sprintf(
-                                    '%s %s: %s, no %s in this window, so not judged and left out of the schedule',
+                                    '%s %s: %s, no %s in this window, so not judged%s',
                                     $day,
                                     $hourLabel($h),
                                     $verdictLabels[$cell['verdict']],
-                                    $exposureWord
+                                    $exposureWord,
+                                    match (true) {
+                                        // run with the blocks either side, so the day keeps to six
+                                        $scheduled && $cell['bid_adjust'] !== null => ', but run ' . ($cell['bid_adjust'] === 0 ? 'unchanged' : sprintf('at %+d%%', $cell['bid_adjust'])) . ' with the hours either side so the day keeps to six blocks',
+                                        $scheduled => ' and left out of the schedule',
+                                        default => '',
+                                    }
                                 )
                                 : sprintf(
                                     '%s %s: %s (likely %s to %s), %d%% chance of missing the target, %s',
@@ -321,7 +328,7 @@ template_top('Hour by Day');
             </tbody>
         </table>
     </div>
-    <p class="form-text">Each figure is the bid adjustment for that hour, in percent; blank is no change, and a dash is an hour with no <?php echo $e($exposureWord); ?> in this window: it is not judged, its sales do not count toward any other hour, and the schedule leaves it out. Hover an hour for its <?php echo $e(strtolower($metrics[$metric])); ?>, the likely range, and the odds it misses the target; screen readers read them with each hour. An hour's own bid goes up only where it is 8 in 10 likely to beat your average, by at most <?php echo (int) $report['max_increase']; ?>%; each day then has at most six blocks, the most Google Ads takes, and an hour takes its block's adjustment, so a less certain hour can share a neighbour's raise.</p>
+    <p class="form-text">Each figure is the bid adjustment for that hour, in percent; blank is no change, and a dash is an hour with no <?php echo $e($exposureWord); ?> in this window: it is not judged, its sales do not count toward any other hour, and the schedule leaves it out, unless a day needs it run with the hours either side to keep to six blocks, when it shows their adjustment in grey. Hover an hour for its <?php echo $e(strtolower($metrics[$metric])); ?>, the likely range, and the odds it misses the target; screen readers read them with each hour. An hour's own bid goes up only where it is 8 in 10 likely to beat your average, by at most <?php echo (int) $report['max_increase']; ?>%; each day then has at most six blocks, the most Google Ads takes, and an hour takes its block's adjustment, so a less certain hour can share a neighbour's raise.</p>
 
     <?php
     $losing = array_values(array_filter($report['data'], static fn (array $c): bool => $c['verdict'] === 'losing'));
@@ -367,6 +374,9 @@ template_top('Hour by Day');
     <?php } ?>
 
     <h2 class="h5 mt-4">Paste into your ad platforms</h2>
+    <?php if (!$scheduled) {
+        echo p202_flash('warn', (string) $report['not_scheduled_reason'] . '.');
+    } else { ?>
     <div class="row g-3">
         <?php foreach ([
             'google_ads' => ['Google Ads', 'Campaign › Ad schedule, or paste into Google Ads Editor\'s ad schedule columns. Hours left out of the schedule do not run.'],
@@ -389,6 +399,7 @@ template_top('Hour by Day');
         <?php } ?>
     </div>
     <p class="form-text">Nothing is changed on any platform. Set the schedule in the same time zone as this report (<?php echo $e((string) $report['timezone']); ?>).</p>
+    <?php } ?>
 <?php } ?>
 
 <?php template_bottom();

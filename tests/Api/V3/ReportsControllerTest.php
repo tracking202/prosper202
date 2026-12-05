@@ -974,14 +974,251 @@ final class ReportsControllerTest extends TestCase
      * @param list<array{0: int, 1: int, 2: int, 3: int, 4: float, 5: float}> $cells day, hour, clicks, leads, cost, income
      * @return list<array<string, int|float>>
      */
-    private static function hourByDayRows(array $cells): array
+    private static function hourByDayRows(array $cells, ?int $firstCost = null, ?int $firstClick = null): array
     {
+        // Spent in for longer than any window these tests ask about, unless a test says when it began.
+        $firstClick ??= $firstCost ?? time() - 40 * 86400;
+        $firstCost ??= $firstClick;
+
         return array_map(static fn (array $c): array => [
             'day_of_week' => $c[0], 'hour_of_day' => $c[1],
             'total_clicks' => $c[2], 'total_click_throughs' => $c[2], 'total_leads' => $c[3],
             'total_income' => $c[5], 'total_cost' => $c[4], 'total_net' => $c[5] - $c[4],
             'epc' => 0, 'avg_cpc' => 0, 'conv_rate' => 0, 'roi' => 0, 'cpa' => 0,
+            'first_cost_at' => $c[4] > 0 ? (string) $firstCost : null,
+            'first_click_through_at' => $c[2] > 0 ? (string) $firstClick : null,
+            'first_click_at' => $c[2] > 0 ? (string) $firstClick : null,
         ], $cells);
+    }
+
+    /**
+     * A campaign running around the clock, 40 clicks an hour at $20 with a
+     * sale every other hour (more in the evening), from Monday 1 June 2026
+     * 00:00 New York time to Tuesday 15:00.
+     *
+     * @return array{0: list<array{0: int, 1: int, 2: int, 3: int, 4: float, 5: float}>, 1: int, 2: int}
+     *   the cells, Monday's midnight, and Tuesday 15:00
+     */
+    private static function mondayAndTuesdayAfternoon(): array
+    {
+        $monday = (new \DateTimeImmutable('2026-06-01 00:00', new \DateTimeZone('America/New_York')))->getTimestamp();
+        $cells = [];
+        for ($i = 0; $i < 24 + 15; $i++) {
+            $h = $i % 24;
+            $cells[] = [intdiv($i, 24), $h, 40, $h >= 18 && $h <= 21 ? 3 : $i % 2, 20.0, 60.0];
+        }
+
+        return [$cells, $monday, $monday + (24 + 15) * 3600];
+    }
+
+    /**
+     * A window that reaches only part of the week gives no schedule: the
+     * hours it never reached would be left out of it, and an hour left out
+     * of a pasted schedule does not run. Monday and Tuesday to 15:00 of a
+     * campaign that runs all week would have switched off Tuesday evening
+     * and Wednesday to Sunday.
+     */
+    public function testHourByDayWritesNoScheduleFromPartOfTheWeek(): void
+    {
+        [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
+        $missed = 'Tuesday 3:00 PM to 12:00 AM; Wednesday, Thursday, Friday, Saturday and Sunday all day';
+        $windows = [
+            'a window that ends Tuesday 15:00' => [['time_from' => '2026-06-01', 'time_to' => (string) ($tuesday3pm - 1)], $tuesday3pm + 30 * 86400],
+            // today, with the rest of the day still to come
+            'a window that runs to now' => [['time_from' => '2026-06-01'], $tuesday3pm - 1],
+            'a window to the end of a day not over yet' => [['time_from' => '2026-06-01', 'time_to' => '2026-06-02'], $tuesday3pm - 1],
+            'no window, the clicks starting Monday' => [[], $tuesday3pm - 1],
+        ];
+        foreach ($windows as $name => [$params, $now]) {
+            $db = $this->createMysqliMock([
+                'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800),
+                // running the week before too: the window is what is short
+                'as cost_before' => self::spentBefore(true),
+            ]);
+            $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay($params, $now);
+            self::assertTrue($result['fitted'], $name);
+            self::assertNull($result['schedule'], "$name: no schedule");
+            self::assertNull($result['paste'], "$name: nothing to paste");
+            self::assertStringContainsString("does not reach 129 of its 168 hours ($missed)", (string) $result['not_scheduled_reason'], $name);
+            self::assertStringContainsString(
+                $params === [] ? 'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it' : 'pick a longer window',
+                (string) $result['not_scheduled_reason'],
+                $name
+            );
+            $judged = array_filter($result['data'], static fn (array $c): bool => in_array($c['verdict'], ['losing', 'winning', 'unsure'], true));
+            self::assertCount(39, $judged, "$name: the hours it reached are still judged");
+            self::assertNotNull($result['data'][19]['chance_worse'], "$name: Monday 7pm is judged");
+        }
+    }
+
+    /**
+     * A campaign that began inside the window reaches the week from its
+     * first spend, not from the window's start: free clicks before it say
+     * nothing about the hours it would run.
+     */
+    public function testHourByDayCountsTheWeekFromTheFirstSpend(): void
+    {
+        [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, $monday - 60 * 86400),
+            'as cost_before' => self::spentBefore(false),
+        ]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2026-05-04', 'time_to' => '2026-06-02'], $tuesday3pm + 30 * 86400);
+        self::assertSame('cpa', $result['metric']);
+        self::assertNull($result['paste'], 'four weeks of window, two days of spend');
+        self::assertStringContainsString(
+            'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, so from then the window does not reach 120 of its 168 hours (Wednesday, Thursday, Friday, Saturday and Sunday all day)',
+            (string) $result['not_scheduled_reason']
+        );
+        self::assertStringEndsWith('a schedule needs a week of cost', (string) $result['not_scheduled_reason']);
+
+        // On clicks, the clicks reach the whole window.
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, $monday - 60 * 86400),
+            'as cost_before' => self::spentBefore(false),
+        ]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2026-05-04', 'time_to' => '2026-06-02', 'metric' => 'conv_rate'], $tuesday3pm + 30 * 86400);
+        self::assertNull($result['not_scheduled_reason']);
+        self::assertNotNull($result['paste']);
+    }
+
+    /**
+     * Paid 7am to 11pm and free traffic around the clock, over four weeks:
+     * every hour of the week was reached, so the 56 hours with clicks but
+     * no cost are not judged and left out of every paste, as before.
+     */
+    public function testHourByDayLeavesOutFreeHoursOfAWholeWeek(): void
+    {
+        $cells = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $paid = $h >= 7 && $h < 23;
+                $cells[] = [$d, $h, $paid ? 200 : 30, $paid ? ($h >= 18 && $h <= 21 ? 10 : 5) : 2, $paid ? 120.0 : 0.0, 150.0];
+            }
+        }
+        $start = (new \DateTimeImmutable('2026-05-04 07:00', new \DateTimeZone('America/New_York')))->getTimestamp();
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $start, $start - 7 * 3600),
+            // begun inside the window, which still reaches the week from then
+            'as cost_before' => self::spentBefore(false, false),
+        ]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2026-05-04', 'time_to' => '2026-05-31'], $start + 60 * 86400);
+        self::assertNull($result['not_scheduled_reason'], 'begun at 7am on the first day, and the later Mondays reach its midnight to 7am');
+        self::assertSame(56, $result['summary']['hours_not_judged']);
+        self::assertSame(0, $result['summary']['hours_off']);
+        foreach ($result['data'] as $cell) {
+            if ($cell['total_cost'] == 0) {
+                self::assertSame(['not_judged', null], [$cell['verdict'], $cell['bid_adjust']], $cell['day_name'] . ' ' . $cell['hour_of_day']);
+            }
+        }
+        self::assertSame(str_repeat("7:00 AM to 11:00 PM\n", 7), preg_replace('/^\w+: /m', '', $result['paste']['meta_tiktok'] . "\n"));
+    }
+
+    /** @return list<array<string, int|null>> the look-back's row */
+    private static function spentBefore(bool $cost, bool $clicks = true): array
+    {
+        return [[
+            'cost_before' => $clicks ? (int) $cost : null,
+            'click_through_before' => $clicks ? 1 : null,
+            'click_before' => $clicks ? 1 : null,
+        ]];
+    }
+
+    /**
+     * A campaign that runs 7am to 11pm (paid only: no clicks at night),
+     * judged over windows whose first spend comes after their start. When
+     * it spent in the week before the window, the window's own start is
+     * where the week is reached from, so the nights are left out of the
+     * schedule; when it did not, it began inside the window, and the hours
+     * before it began are hours nothing was seen in.
+     */
+    public function testHourByDayReachesTheWeekFromTheWindowWhenItRanBefore(): void
+    {
+        $zone = new \DateTimeZone('America/New_York');
+        $day = static fn (string $local): int => (new \DateTimeImmutable($local, $zone))->getTimestamp();
+        $parted = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 7; $h < 23; $h++) {
+                $parted[] = [$d, $h, 200, $h >= 18 && $h <= 21 ? 10 : 5, 100.0, 150.0];
+            }
+        }
+        $around = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $around[] = [$d, $h, $h < 3 ? 4 : 200, $h < 3 ? 0 : 5, $h < 3 ? 2.0 : 100.0, 150.0];
+            }
+        }
+        $cases = [
+            'an exact week, from 7am' => [$parted, $day('2026-06-01 07:00'), ['time_from' => '2026-06-01', 'time_to' => '2026-06-07'], $day('2026-06-20 12:00')],
+            // last7 asked at 5am: midnight 7 days ago to now
+            'the last 7 days at 5am, from 7am' => [$parted, $day('2026-06-03 07:00'), ['time_from' => '2026-06-03'], $day('2026-06-10 05:00')],
+            'a quiet first hour, from 1:20am' => [$around, $day('2026-06-01 01:20'), ['time_from' => '2026-06-01', 'time_to' => '2026-06-07'], $day('2026-06-20 12:00')],
+        ];
+        foreach ($cases as $name => [$cells, $firstCost, $params, $now]) {
+            $db = $this->createMysqliMock([
+                'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $firstCost),
+                'as cost_before' => self::spentBefore(true),
+            ]);
+            $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay($params, $now);
+            self::assertNull($result['not_scheduled_reason'], $name);
+            self::assertNotNull($result['paste'], $name);
+            if ($cells === $parted) {
+                self::assertSame(56, $result['summary']['hours_not_judged'], "$name: the nights");
+                self::assertSame(str_repeat("7:00 AM to 11:00 PM\n", 7), preg_replace('/^\w+: /m', '', $result['paste']['meta_tiktok'] . "\n"), $name);
+            }
+
+            // Nothing in the week before: it began inside the window.
+            $db = $this->createMysqliMock([
+                'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $firstCost),
+                'as cost_before' => self::spentBefore(false, false),
+            ]);
+            $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay($params, $now);
+            self::assertNull($result['paste'], "$name, begun inside the window");
+            self::assertStringContainsString('had none in the 7 days before it', (string) $result['not_scheduled_reason'], $name);
+        }
+    }
+
+    public function testHourByDayRefusesAnUnreadableFirstClick(): void
+    {
+        $rows = self::hourByDayRows(self::weekWithDeadNights());
+        foreach ([
+            'missing' => static function (array $row): array {
+                unset($row['first_cost_at']);
+
+                return $row;
+            },
+            'not a time' => static fn (array $row): array => ['first_cost_at' => 'soon'] + $row,
+        ] as $name => $spoil) {
+            $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => array_map($spoil, $rows)]);
+            try {
+                (new ReportsController($db, 1, self::noLedger()))->hourByDay([]);
+                self::fail("$name: read as a time");
+            } catch (DatabaseException $e) {
+                self::assertStringContainsString('first_cost_at', (string) $e->getPrevious()?->getMessage(), $name);
+            }
+        }
+
+        // The look-back, when it is asked, must answer.
+        $late = self::hourByDayRows(self::weekWithDeadNights(), 2000000000);
+        foreach ([
+            'no row' => [],
+            'a column missing' => [['cost_before' => 1, 'click_before' => 1]],
+            'not a flag' => [['cost_before' => 'yes', 'click_through_before' => 1, 'click_before' => 1]],
+        ] as $name => $answer) {
+            $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => $late, 'as cost_before' => $answer]);
+            try {
+                (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2033-05-01'], 2000000000 + 30 * 86400);
+                self::fail("$name: read as an answer");
+            } catch (DatabaseException $e) {
+                self::assertStringContainsString('look-back', (string) $e->getPrevious()?->getMessage(), $name);
+            }
+        }
     }
 
     /** @return list<array{0: int, 1: int, 2: int, 3: int, 4: float, 5: float}> */

@@ -286,3 +286,35 @@ func TestReportHourByDayMarksHoursNotJudged(t *testing.T) {
 		t.Errorf("a EUR account's note shows $:\n%s", stderr)
 	}
 }
+
+// A window that does not reach the whole week has no schedule: --paste fails
+// with the server's reason and stdout empty, and the note says why instead of
+// offering --paste.
+func TestReportHourByDayPasteFailsWithoutTheWholeWeek(t *testing.T) {
+	reason := "No schedule to paste: a schedule covers every hour of the week, and this window does not reach 129 of its 168 hours (Tuesday 3:00 PM to 12:00 AM; Wednesday, Thursday, Friday, Saturday and Sunday all day), so the schedule would switch them off; pick a longer window (a week reaches every hour, two weeks across a spring-forward change)"
+	body := strings.Replace(hourByDayBody(), `"not_fitted_reason":null,`, `"not_fitted_reason":null,"not_scheduled_reason":"`+reason+`",`, 1)
+	body = strings.Replace(body, `"schedule":[],`, `"schedule":null,`, 1)
+	body = body[:strings.Index(body, `"paste":{`)] + `"paste":null,` + body[strings.Index(body, `"timezone"`):]
+	if !strings.Contains(body, `"not_scheduled_reason":"No schedule`) || !strings.Contains(body, `"paste":null`) {
+		t.Fatal("the planted body did not change")
+	}
+	hourByDayServer(t, true, hourByDayAnswers(200, body))
+	stdout, _, err := executeCommand("report", "hour-by-day", "--paste", "meta")
+	if err == nil || stdout != "" {
+		t.Fatalf("--paste without the whole week: err %v, stdout %q", err, stdout)
+	}
+	if code := exitCodeForError(err); code != ExitValidation {
+		t.Errorf("exit code %d, want %d", code, ExitValidation)
+	}
+	if !strings.Contains(err.Error(), "does not reach 129 of its 168 hours") || !strings.Contains(hintFor(err), "--period") {
+		t.Errorf("error %q, hint %q", err, hintFor(err))
+	}
+
+	stdout, stderr, err := executeCommand("report", "hour-by-day", "--table")
+	if err != nil || stdout == "" {
+		t.Fatalf("the grid without a schedule: err %v (stderr %q)", err, stderr)
+	}
+	if !strings.Contains(stderr, "does not reach 129 of its 168 hours") || strings.Contains(stderr, "add --paste") {
+		t.Errorf("the note should say why there is no schedule, not offer --paste:\n%s", stderr)
+	}
+}
