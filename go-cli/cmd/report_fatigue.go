@@ -34,7 +34,8 @@ var reportFatigueCmd = &cobra.Command{
 	Short: "Which ads are wearing out and when to replace each one",
 	Long: "Analyze › Ad Fatigue: each ad's rate (clicks per impression from the spend ledger, or\n" +
 		"sales per click when an ad is named by utm_content, c1-c4 or a text ad) over its last 28\n" +
-		"days, the latest counting most, against its launch and against every other ad. Each ad gets a status (worn, wearing,\n" +
+		"days, the latest counting most, against its launch and against every other ad. Each ad gets a status (worn, also\n" +
+		"for a rate that stepped down to half or less and stayed there; over_target: past the target, not falling; wearing,\n" +
 		"holding, rising, thin: too little data, off: stopped), its own change per week beyond the\n" +
 		"account's with how sure that is (wearing takes two days running), the day its cost per sale\n" +
 		"crosses the target, and the day to have a new ad live\n" +
@@ -77,7 +78,8 @@ var reportFatigueCmd = &cobra.Command{
 			Summary struct {
 				Worn     int `json:"worn"`
 				Statuses struct {
-					Wearing int `json:"wearing"`
+					Wearing    int `json:"wearing"`
+					OverTarget int `json:"over_target"`
 				} `json:"statuses"`
 				WearCost7d *float64 `json:"wear_cost_7d"`
 			} `json:"summary"`
@@ -99,7 +101,7 @@ var reportFatigueCmd = &cobra.Command{
 			opts.Fields = reportFatigueColumns
 		}
 		output.RenderWith(rows, opts)
-		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote)))
+		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.Statuses.OverTarget, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote)))
 		return nil
 	},
 }
@@ -144,8 +146,8 @@ func fatigueParams(cmd *cobra.Command) (map[string]string, error) {
 
 // fatigueNote is the line under the table: what is worn, what the wear cost,
 // and what the table cannot show.
-func fatigueNote(worn, wearing int, wearCost *float64, currency string, truncated bool, salesNote string) string {
-	parts := []string{fmt.Sprintf("%d worn out, %d wearing.", worn, wearing)}
+func fatigueNote(worn, wearing, overTarget int, wearCost *float64, currency string, truncated bool, salesNote string) string {
+	parts := []string{fmt.Sprintf("%d worn out, %d wearing, %d over target.", worn, wearing, overTarget)}
 	if wearCost != nil && *wearCost > 0 {
 		parts = append(parts, fmt.Sprintf("Lost to wear in the last 7 days: %.2f %s.", *wearCost, currency))
 	}

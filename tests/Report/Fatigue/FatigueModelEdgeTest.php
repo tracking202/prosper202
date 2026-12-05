@@ -318,6 +318,11 @@ final class FatigueModelEdgeTest extends TestCase
             if ($ad['name'] === 'Own') {
                 self::assertSame('worn', $ad['status']);
                 self::assertLessThan(0.0, $ad['weekHi'], 'its whole range falls');
+            } elseif ($ad['name'] === 'Three') {
+                // Two thirds of the others' sales for the same spend: past the
+                // default target (the average cost per sale plus 20%), not wearing.
+                self::assertSame('over_target', $ad['status']);
+                self::assertStringStartsWith('Past the target, though', (string) $ad['why']);
             } else {
                 self::assertSame('holding', $ad['status'], $ad['name']);
             }
@@ -364,7 +369,10 @@ final class FatigueModelEdgeTest extends TestCase
             unset($noHours['days'][$j]['mix']);
         }
         self::assertContains(self::analyze([$noHours])['ads'][0]['status'], ['wearing', 'worn'], 'its days alone fall');
-        $a = self::analyze([$moved])['ads'][0];
+        // Its cost per sale is 43% above what it was, past the default
+        // target: that is over the target, not wear.
+        self::assertSame('over_target', self::analyze([$moved])['ads'][0]['status']);
+        $a = self::analyze([$moved], ['target' => 1000.0])['ads'][0];
         self::assertSame('holding', $a['status']);
         self::assertEqualsWithDelta(0.0, $a['week'], 0.01);
         self::assertEqualsWithDelta(-0.3, $a['mixChange'], 1e-9);
@@ -381,5 +389,91 @@ final class FatigueModelEdgeTest extends TestCase
             unset($hidden['days'][$j]['mix']);
         }
         self::assertSame('holding', self::analyze([$hidden])['ads'][0]['status'], 'its days alone hide it');
+    }
+
+    public function testARateThatStepsDownAndStaysDownIsWornHoweverFarItFell(): void
+    {
+        // A step leaves the rate after it flat, so the decay never reads as
+        // falling: 60 sales a day to 1 read as holding while 60 to 30 read as
+        // worn. Each step is worn, dated, and in the refresh plan.
+        $data = FatigueCases::data(FatigueCases::stepped(), true, true);
+        foreach ([[], ['target' => 1000.0]] as $opts) {
+            $m = FatigueModel::analyze($data, $opts + ['events' => 'sales']);
+            $by = array_column($m['ads'], null, 'name');
+            $steps = ['Collapsed mid-window' => 15, 'Collapsed 6 days ago' => 24, 'Collapsed 3 days ago' => 27];
+            foreach ($steps as $name => $at) {
+                $a = $by[$name];
+                self::assertSame('worn', $a['status'], $name);
+                self::assertSame(FatigueCases::FIRST + $at, $a['stepDay'], "$name: the first day of the lower level");
+                self::assertGreaterThan(0.9, $a['stepDrop'], $name);
+                self::assertStringStartsWith('Stepped down ', (string) $a['why'], $name);
+                $day = gmdate('Y-m-d', (FatigueCases::FIRST + $at) * 86400);
+                self::assertStringContainsString($day, (string) $a['why']);
+                self::assertSame($m['today'] + 1, $a['startBy'], "$name: a new ad live tomorrow");
+            }
+            self::assertSame('worn', $by['Halved']['status'], 'a milder step is worn too');
+            self::assertSame($m['today'] + 1, $by['Halved']['startBy']);
+            self::assertSame('holding', $by['Steady one']['status']);
+            self::assertNull($by['Steady one']['stepDay']);
+            self::assertSame('holding', $by['Steady two']['status']);
+        }
+        $m = FatigueModel::analyze($data, ['events' => 'sales']);
+        $by = array_column($m['ads'], null, 'name');
+        self::assertStringEndsWith('; past the target', (string) $by['Collapsed mid-window']['why']);
+    }
+
+    public function testAnAdPastTheTargetThatIsNotFallingIsOverTarget(): void
+    {
+        // 10 sales a day for 500 a day, each sale bringing in 40: steady, and
+        // losing money on every sale.
+        $data = FatigueCases::data(FatigueCases::stepped(), true, true);
+        $m = FatigueModel::analyze($data, ['events' => 'sales']);
+        $by = array_column($m['ads'], null, 'name');
+        $over = $by['Over the target, flat'];
+        self::assertSame(0, $over['crossIn']);
+        self::assertSame('over_target', $over['status']);
+        self::assertNull($over['stepDay']);
+        self::assertStringStartsWith('Past the target, though', (string) $over['why']);
+        self::assertSame($m['today'] + 1, $over['startBy']);
+        self::assertArrayNotHasKey('overNotTired', $over);
+        // Ranked after the worn ads and before the rest.
+        $names = array_column($m['ads'], 'name');
+        self::assertSame(4, array_search('Over the target, flat', $names, true));
+
+        $r = \Api\V3\Controllers\FatigueController::present($m, $data, [], 'utm_content');
+        $rows = array_column($r['data'], null, 'name');
+        self::assertSame('over_target', $rows['Over the target, flat']['status']);
+        self::assertNotNull($rows['Over the target, flat']['new_ad_live_by']);
+        self::assertNotNull($rows['Collapsed 3 days ago']['new_ad_live_by']);
+        self::assertSame(1, $r['summary']['statuses']['over_target']);
+        self::assertSame(4, $r['summary']['worn']);
+
+        // Under a target it does not reach, it holds.
+        $m = FatigueModel::analyze($data, ['events' => 'sales', 'target' => 1000.0]);
+        $by = array_column($m['ads'], null, 'name');
+        self::assertSame('holding', $by['Over the target, flat']['status']);
+        self::assertNull($by['Over the target, flat']['startBy']);
+    }
+
+    public function testAStepNeedsThreeDaysAfterItAndAFallToHalf(): void
+    {
+        $steady = array_fill(0, 30, 40);
+        $two = $steady;
+        $two[28] = $two[29] = 1;
+        $third = $steady;
+        for ($t = 20; $t < 30; $t++) {
+            $third[$t] = 28;
+        }
+        // Up from 20 a day at launch to 60, and back to 22: a step from its
+        // high, not from its launch.
+        $back = array_merge([20, 20, 20], array_fill(0, 17, 60), array_fill(0, 10, 22));
+        $m = self::analyze([
+            self::ad('Two low days', $two), self::ad('Down a third', $third), self::ad('Steady', $steady),
+            self::ad('Back near launch', $back),
+        ]);
+        foreach ($m['ads'] as $a) {
+            self::assertNull($a['stepDay'], $a['name']);
+        }
+        self::assertNull(FatigueModel::stepDown([], null));
     }
 }

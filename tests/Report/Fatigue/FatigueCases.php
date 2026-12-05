@@ -128,6 +128,10 @@ final class FatigueCases
                 'data' => self::data(self::hours(new FatigueRandom(20261209), $mixed, 2, 12, 1.25), true, true),
                 'options' => [],
             ],
+            // Rates that step down and stay down, and an ad past the target that is not falling.
+            ['data' => self::data(self::stepped(), true, true), 'options' => []],
+            ['data' => self::data(self::stepped(), true, true), 'options' => ['target' => 1000.0]],
+            ['data' => self::data(self::stepped(), false, false), 'options' => []],
             // One day without its hours: that ad is read by its days alone.
             [
                 'data' => self::data(
@@ -228,6 +232,42 @@ final class FatigueCases
         }
 
         return $ads;
+    }
+
+    /**
+     * Ads over 30 days whose sales step from 60 a day to a lower level and
+     * stay there (15, 6 and 3 days from the end, to 1, 1, 3 and 30 a day),
+     * one steady ad that costs more per sale than a sale brings in, and two
+     * steady ads, each sale bringing in 40.
+     *
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function stepped(): array
+    {
+        $rng = new FatigueRandom(20261204);
+        $ads = [
+            'Collapsed mid-window' => [15, 60, 1, 500.0],
+            'Collapsed 6 days ago' => [24, 60, 1, 500.0],
+            'Collapsed 3 days ago' => [27, 60, 3, 500.0],
+            'Halved' => [20, 60, 30, 500.0],
+            'Over the target, flat' => [30, 10, 10, 500.0],
+            'Steady one' => [30, 30, 30, 500.0],
+            'Steady two' => [30, 36, 36, 600.0],
+        ];
+        $out = [];
+        foreach ($ads as $name => [$at, $before, $after, $spend]) {
+            $days = [];
+            for ($t = 0; $t < 30; $t++) {
+                $n = (int) round(($t < $at ? $before : $after) * (0.85 + 0.3 * $rng->next()));
+                $days[] = [
+                    'd' => self::FIRST + $t, 'impr' => 1000, 'clicks' => $n, 'spend' => $spend, 'conv' => $n,
+                    'revenue' => 40.0 * $n,
+                ];
+            }
+            $out[] = ['name' => $name, 'days' => $days];
+        }
+
+        return $out;
     }
 
     /**

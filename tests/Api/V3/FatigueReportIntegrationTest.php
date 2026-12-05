@@ -475,7 +475,11 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertEqualsWithDelta(50.0 * self::DAYS, $rows['ad_FALL']['spend'], 1e-6);
         self::assertNull($rows['ad_FALL']['id']);
         self::assertContains($rows['ad_FALL']['status'], ['worn', 'wearing']);
-        self::assertSame('holding', $rows['ad_FLAT']['status']);
+        // Flat, so not wearing; past the default target (the average cost per sale plus 20%) it is over_target.
+        self::assertSame(
+            ($rows['ad_FLAT']['crosses_target']['in_days'] ?? null) === 0 ? 'over_target' : 'holding',
+            $rows['ad_FLAT']['status']
+        );
 
         // A click dimension is still there to ask for.
         self::assertSame('utm_content', self::report(self::window() + ['by' => 'utm_content'])['by']);
@@ -629,7 +633,10 @@ final class FatigueReportIntegrationTest extends TestCase
         }
         $report = self::report(self::window() + ['by' => 'utm_content']);
         $ads = self::byName($report);
-        self::assertSame('holding', $ads['spring-video']['status']);
+        // Its hours sell less, so it costs more per sale: past the target it is over_target, never wear.
+        self::assertSame(0, $ads['spring-video']['crosses_target']['in_days']);
+        self::assertSame('over_target', $ads['spring-video']['status']);
+        self::assertStringStartsWith('Past the target, though', (string) $ads['spring-video']['why']);
         self::assertLessThan(-0.2, $ads['spring-video']['hour_mix_change']);
         self::assertStringContainsString('hours that sell', (string) $ads['spring-video']['why']);
         self::assertEqualsWithDelta(0.0, $ads['static-banner']['hour_mix_change'], 1e-9);

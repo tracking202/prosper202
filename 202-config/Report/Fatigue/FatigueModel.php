@@ -66,7 +66,15 @@ final class FatigueModel
     public const float OWN_FALL_WEEK = -0.07;
 
     /** The status order the queue sorts by. */
-    public const array RANK = ['worn' => 0, 'wearing' => 1, 'holding' => 2, 'rising' => 3, 'thin' => 4, 'off' => 5];
+    public const array RANK = [
+        'worn' => 0, 'over_target' => 1, 'wearing' => 2, 'holding' => 3, 'rising' => 4, 'thin' => 5, 'off' => 6,
+    ];
+
+    /** A step down counts when its rate after is surely (95%) at most half its rate before... */
+    public const float STEP_FACTOR = 0.5;
+
+    /** ...and has held for at least this many days read, to the newest. */
+    public const int STEP_DAYS = 3;
 
     private function __construct()
     {
@@ -208,10 +216,10 @@ final class FatigueModel
         $today = $data['last'];
         foreach ($ads as $i => $a) {
             $ads[$i]['startBy'] = null;
-            if (($a['status'] !== 'worn' && $a['status'] !== 'wearing') || ($a['withAccount'] ?? false)) {
+            if (!in_array($a['status'], ['worn', 'over_target', 'wearing'], true) || ($a['withAccount'] ?? false)) {
                 continue;
             }
-            if ($a['status'] === 'worn' || $a['crossIn'] === 0) {
+            if ($a['status'] !== 'wearing' || $a['crossIn'] === 0) {
                 $by = $today + 1;
             } elseif ($a['crossDate'] !== null) {
                 $by = max($today + 1, $a['crossDate'] - $lead);
@@ -393,8 +401,11 @@ final class FatigueModel
     /**
      * A fitted ad's status from its own wear: wearing when today's read and
      * yesterday's both find it falling on its own, worn when it is also
-     * surely (95%) falling and down 30% from launch or over the target.
-     * One falling only with the account is holding, and says so.
+     * surely (95%) falling and down 30% from launch or over the target, or
+     * when its rate stepped down to half or less and stayed there (a step
+     * leaves the slope after it flat, so it is never "falling"). One past
+     * the target that is neither is over_target; one falling only with the
+     * account is holding, and says so.
      *
      * @param array<string, mixed> $o readAd()'s answer, judged (own)
      * @return array<string, mixed>
@@ -411,22 +422,31 @@ final class FatigueModel
         $fallsToday = self::fallsOnItsOwn($own);
         $o['declining'] = $fallsToday && $fellYesterday;
         $worn = ($o['drop'] !== null && $o['drop'] >= 0.3) || $o['crossIn'] === 0;
+        $past = $o['crossIn'] === 0 ? '; past the target' : '';
+        // Its whole rate falls as the account's ads do, and not on its own: the season or the audience.
+        $withAccount = !$fallsToday && $o['falling'] && $accountWeek <= -0.05;
         if ($o['declining'] && $o['pDown'] >= 0.95 && $worn) {
             $o['status'] = 'worn';
+        } elseif ($o['stepDay'] !== null) {
+            $o['status'] = 'worn';
+            $o['why'] = 'Stepped down ' . self::jsRound(100 * $o['stepDrop']) . '% on '
+                . gmdate('Y-m-d', $o['stepDay'] * 86400) . ' and has stayed down' . $past;
         } elseif ($o['declining']) {
             $o['status'] = 'wearing';
+        } elseif ($o['crossIn'] === 0 && ($fallsToday || !$withAccount)) {
+            $o['status'] = 'over_target';
+            $o['why'] = $fallsToday
+                ? 'Past the target, and falling on its own on today\'s read; a second day in a row confirms it'
+                : 'Past the target, though its rate is not falling on its own: it costs too much, not wearing out';
         } elseif ($o['pUp'] >= 0.9 && $o['week'] >= 0.05) {
             $o['status'] = 'rising';
         } else {
             $o['status'] = 'holding';
-            if ($o['crossIn'] === 0) {
-                $o['overNotTired'] = true;
-            }
             if ($fallsToday) {
                 $o['why'] = 'Falling on its own on today\'s read; a second day in a row confirms it';
-            } elseif ($o['falling'] && $accountWeek <= -0.05) {
+            } elseif ($withAccount) {
                 $o['withAccount'] = true;
-                $o['why'] = 'Its rate falls with the whole account, not on its own';
+                $o['why'] = 'Its rate falls with the whole account, not on its own' . $past;
             }
         }
 
@@ -519,6 +539,7 @@ final class FatigueModel
             'status' => 'thin', 'why' => null, 'hasConv' => $hasConv,
             'mixChange' => $mixNow !== null && $mixThen !== null ? $mixNow / $mixThen - 1 : null,
             'crossIn' => null, 'crossLo' => null, 'crossHi' => null, 'crossDate' => null,
+            'stepDrop' => null, 'stepDay' => null,
         ];
         $early = array_slice($act, 0, 3);
         $eI = self::sum($early, 'impr');
@@ -579,6 +600,10 @@ final class FatigueModel
         $o['ratePDown'] = self::tCdf(fdiv(-$f['b'], $f['se']), $f['df']);
         $o['falling'] = $o['ratePDown'] >= 0.9 && $o['rateWeek'] <= -0.05;
         $o['drop'] = $o['launchCtr'] ? 1 - $o['ctrNow'] / $o['launchCtr'] : null;
+        $step = self::stepDown($win, $o['launchCtr']);
+        if ($step !== null) {
+            ['drop' => $o['stepDrop'], 'day' => $o['stepDay']] = $step;
+        }
         // The sale rate per event, pulled toward the account's with five
         // sales' worth of weight.
         $o['cvr'] = $pooledCvr
@@ -605,6 +630,79 @@ final class FatigueModel
         $o['status'] = 'holding';
 
         return $o;
+    }
+
+    /**
+     * The window's rate split where two flat levels fit it best (each at
+     * least STEP_DAYS days, the days' shared offsets taken out), when the
+     * later level is surely (95%, its spread above Poisson read from the
+     * split) at most STEP_FACTOR of the earlier one and of the launch rate:
+     * how far it stepped down, and the first day of the lower level. A
+     * decay fitted through a step reads the flat level after it as no
+     * trend, and the drop from launch through the fitted curve as smaller
+     * than it is, so the worse the drop, the less it was flagged.
+     *
+     * @param list<array<string, int|float>> $win
+     * @return ?array{drop: float, day: int}
+     */
+    public static function stepDown(array $win, ?float $launchCtr): ?array
+    {
+        $n = count($win);
+        if ($n < 2 * self::STEP_DAYS) {
+            return null;
+        }
+        $e = $x = [];
+        $pe = $px = $pi = [0.0];
+        foreach ($win as $k => $r) {
+            $e[$k] = (float) $r['clicks'];
+            $x[$k] = $r['impr'] * exp($r['off'] ?? 0.0);
+            $pe[$k + 1] = $pe[$k] + $e[$k];
+            $px[$k + 1] = $px[$k] + $x[$k];
+            $pi[$k + 1] = $pi[$k] + $r['impr'];
+        }
+        $ll = static fn (float $ev, float $ex): float => $ev > 0 ? $ev * log($ev / $ex) : 0.0;
+        $best = null;
+        $bestLl = -INF;
+        for ($k = self::STEP_DAYS; $k <= $n - self::STEP_DAYS; $k++) {
+            $eb = $pe[$k];
+            $xb = $px[$k];
+            $ea = $pe[$n] - $eb;
+            $xa = $px[$n] - $xb;
+            if (!($xb > 0 && $xa > 0)) {
+                continue;
+            }
+            $l = $ll($eb, $xb) + $ll($ea, $xa);
+            if ($l > $bestLl) {
+                $bestLl = $l;
+                $best = $k;
+            }
+        }
+        if ($best === null || !($pe[$best] > 0)) {
+            return null;
+        }
+        $eb = $pe[$best];
+        $xb = $px[$best];
+        $ea = $pe[$n] - $eb;
+        $xa = $px[$n] - $xb;
+        $chi = 0.0;
+        foreach ($e as $k => $ev) {
+            $mu = $x[$k] * ($k < $best ? $eb / $xb : $ea / $xa);
+            if ($mu > 0) {
+                $chi += ($ev - $mu) ** 2 / $mu;
+            }
+        }
+        $phi = max(1.0, $chi / ($n - 2));
+        $ratio = (($ea + 0.5) / $xa) / (($eb + 0.5) / $xb);
+        $se = sqrt($phi * (1 / ($ea + 0.5) + 1 / ($eb + 0.5)));
+        if (!(log($ratio) + 1.6449 * $se <= log(self::STEP_FACTOR))) {
+            return null;
+        }
+        $after = $ea / ($pi[$n] - $pi[$best]);
+        if ($launchCtr !== null && !($after <= self::STEP_FACTOR * $launchCtr)) {
+            return null;
+        }
+
+        return ['drop' => 1 - ($ea / $xa) / ($eb / $xb), 'day' => (int) $win[$best]['d']];
     }
 
     /**

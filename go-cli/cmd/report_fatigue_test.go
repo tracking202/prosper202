@@ -54,7 +54,7 @@ func TestReportFatigueSendsItsFlagsAndNotesTheWear(t *testing.T) {
 	if !strings.Contains(stdout, "spring-video") || !strings.Contains(stdout, "worn") {
 		t.Errorf("the table lists each ad and its status, got %s", stdout)
 	}
-	for _, want := range []string{"1 worn out, 0 wearing.", "187.25 USD", "No click carries these ads", "Days after 2026-11-29 are left out", "Today is left out"} {
+	for _, want := range []string{"1 worn out, 0 wearing, 0 over target.", "187.25 USD", "No click carries these ads", "Days after 2026-11-29 are left out", "Today is left out"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("the note under the table should say %q, got %q", want, stderr)
 		}

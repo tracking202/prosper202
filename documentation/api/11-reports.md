@@ -358,6 +358,15 @@ the day before the ad's newest one, so an ad with no traffic on the last day
 is not confirmed by the same days read twice), so one uneven day does not
 flag it; `worn` when it is also
 95% sure to be falling and is 30% below its launch rate or over the target.
+An ad whose rate stepped down and stayed down is `worn` too, and `why` gives
+the step's size and first day: the window split into two flat levels (each
+at least 3 days) where they fit best, the later one 95% sure to be at most
+half the earlier one and at most half the launch rate. The rate after a step
+is flat, so the trend alone reads no fall and would leave it `holding`. An
+ad past the target (`crosses_target.in_days` 0) that is neither worn nor
+wearing is `over_target` and says so in `why`: it costs too much rather than
+wearing out. Worn, `over_target` and wearing ads get `new_ad_live_by`, worn
+and `over_target` ones the day after the data's last day.
 An ad falling on its own on today's read only stays `holding` and says so in
 `why` until a second day confirms it. One whose whole rate is falling (90%
 sure, at least 5% a week) while the account's ads are falling too, and not
@@ -407,7 +416,7 @@ placement or audience within the same hours is not taken out.
 - Without `by`: `ad` when the ledger has impressions in the window and no
   click filter is given, else `utm_content` (`by_is_default`).
 
-Each row has a `status` (`worn`, `wearing`, `holding`, `rising`, `thin`
+Each row has a `status` (`worn`, `over_target`, `wearing`, `holding`, `rising`, `thin`
 when there is too little to judge, `off` when it stopped more than two days
 before the data's last day), `change_per_week` with its range and
 `chance_falling`, `crosses_target` (in how many days, and on which day, its

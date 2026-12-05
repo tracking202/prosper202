@@ -470,6 +470,34 @@
     const revenuePerSale = D.hasConv && sold.conv > 0 && sold.revenue > 0 ? sold.revenue / sold.conv : null;
     const targetBasis = !(D.hasConv && D.hasSpend) ? null : userTarget ? 'yours' : revenuePerSale != null ? 'break_even' : avgCpa != null ? 'above_average' : null;
     const target = targetBasis === 'yours' ? opts.target : targetBasis === 'break_even' ? revenuePerSale : targetBasis === 'above_average' ? avgCpa * 1.2 : null;
+    // the window split where two flat levels fit it best (each at least 3 days, the days' shared offsets taken out), when the
+    // later level is surely (95%) at most half the earlier one and the launch rate: a decay fitted through a step reads the
+    // flat level after it as no trend, so the worse the drop, the less it would be flagged
+    const stepDown = (win, launchCtr) => {
+      const n = win.length, S = 3;
+      if (n < 2 * S) return null;
+      const e = win.map(r => r.clicks), x = win.map(r => r.impr * Math.exp(r.off || 0));
+      const pe = [0], px = [0], pi = [0];
+      win.forEach((r, k) => { pe.push(pe[k] + e[k]); px.push(px[k] + x[k]); pi.push(pi[k] + r.impr); });
+      const ll = (ev, ex) => ev > 0 ? ev * Math.log(ev / ex) : 0;
+      let best = null, bestLl = -Infinity;
+      for (let k = S; k <= n - S; k++) {
+        const eb = pe[k], xb = px[k], ea = pe[n] - eb, xa = px[n] - xb;
+        if (!(xb > 0 && xa > 0)) continue;
+        const l = ll(eb, xb) + ll(ea, xa);
+        if (l > bestLl) { bestLl = l; best = k; }
+      }
+      if (best == null || !(pe[best] > 0)) return null;
+      const eb = pe[best], xb = px[best], ea = pe[n] - eb, xa = px[n] - xb;
+      let chi = 0;
+      e.forEach((ev, k) => { const mu = x[k] * (k < best ? eb / xb : ea / xa); if (mu > 0) chi += (ev - mu) ** 2 / mu; });
+      const phi = Math.max(1, chi / (n - 2));
+      const ratio = ((ea + 0.5) / xa) / ((eb + 0.5) / xb), se = Math.sqrt(phi * (1 / (ea + 0.5) + 1 / (eb + 0.5)));
+      if (!(Math.log(ratio) + 1.6449 * se <= Math.log(0.5))) return null;
+      const after = ea / (pi[n] - pi[best]);
+      if (launchCtr != null && !(after <= 0.5 * launchCtr)) return null;
+      return { drop: 1 - (ea / xa) / (eb / xb), day: win[best].d };
+    };
     const readAd = (D, ad, drift, off, settledSales) => {
       const act = ad.days.filter(r => r.impr > 0).map(r => ({ ...r }));
       const t0 = act.length ? act[0].d : 0;
@@ -519,6 +547,8 @@
       o.ratePDown = tCdf(-f.b / f.se, f.df);
       o.falling = o.ratePDown >= 0.9 && o.rateWeek <= -0.05;
       o.drop = o.launchCtr ? 1 - o.ctrNow / o.launchCtr : null;
+      const step = stepDown(win, o.launchCtr);
+      o.stepDrop = step ? step.drop : null; o.stepDay = step ? step.day : null;
       // conversion rate per click, pulled toward the account's rate with 5 conversions' worth of weight
       o.cvr = pooledCvr ? (sum(sale, 'conv') + 5) / (sum(sale, 'clicks') + 5 / pooledCvr) : null;
       o.cpaNow = o.cpm7 != null && o.cvr ? o.cpm7 / (1000 * o.ctrNow * o.cvr) : null;
@@ -588,7 +618,9 @@
     const ads = now.ads, mature = now.mature, accountDrift = now.drift;
     const accountWeek = Math.exp(7 * now.account.b) - 1;
     // wearing when today's read and yesterday's both find it falling on its own, worn when it is also surely (95%) falling and
-    // down 30% from launch or over the target; one falling only with the account is holding, and says so
+    // down 30% from launch or over the target, or when its rate stepped down to half or less and stayed there (the slope after a
+    // step is flat, so it is never 'falling'); one past the target that is neither is over_target; one falling only with the
+    // account is holding, and says so
     for (const o of mature) {
       const own = o.own;
       o.week = own.week; // its own change in CTR per week, beyond the account's
@@ -598,13 +630,17 @@
       o.withAccount = false;
       const fallsToday = fallsOnItsOwn(own);
       o.declining = fallsToday && (fellBefore.get(o.name) || false);
+      const past = o.crossIn === 0 ? '; past the target' : '';
+      const withAccount = !fallsToday && o.falling && accountWeek <= -0.05; // falls as the account's ads do, not on its own
       if (o.declining && o.pDown >= 0.95 && ((o.drop != null && o.drop >= 0.3) || o.crossIn === 0)) o.status = 'worn';
+      else if (o.stepDay != null) { o.status = 'worn'; o.why = `Stepped down ${Math.round(100 * o.stepDrop)}% on ${new Date(o.stepDay * DAY).toISOString().slice(0, 10)} and has stayed down${past}`; }
       else if (o.declining) o.status = 'wearing';
+      else if (o.crossIn === 0 && (fallsToday || !withAccount)) { o.status = 'over_target'; o.why = fallsToday ? 'Past the target, and falling on its own on today’s read; a second day in a row confirms it' : 'Past the target, though its click rate is not falling on its own: it costs too much, not wearing out'; }
       else if (o.pUp >= 0.9 && o.week >= 0.05) o.status = 'rising';
       else {
-        o.status = 'holding'; if (o.crossIn === 0) o.overNotTired = true;
+        o.status = 'holding';
         if (fallsToday) o.why = 'Falling on its own on today’s read; a second day in a row confirms it';
-        else if (o.falling && accountWeek <= -0.05) { o.withAccount = true; o.why = 'Its click rate falls with the whole account, not on its own'; }
+        else if (withAccount) { o.withAccount = true; o.why = `Its click rate falls with the whole account, not on its own${past}`; }
       }
     }
 
@@ -623,18 +659,18 @@
     const today = D.last;
     for (const a of ads) {
       a.startBy = null;
-      if ((a.status !== 'worn' && a.status !== 'wearing') || a.withAccount) continue;
+      if (!['worn', 'over_target', 'wearing'].includes(a.status) || a.withAccount) continue;
       let by;
-      if (a.status === 'worn' || a.crossIn === 0) by = today + 1;
+      if (a.status !== 'wearing' || a.crossIn === 0) by = today + 1;
       else if (a.crossDate != null) by = Math.max(today + 1, a.crossDate - lead);
       else { // no target to cross: have the new one ready before CTR falls another 20%
         const dt = a.fit.b < 0 ? Math.log(0.8) / a.fit.b : 60; by = Math.max(today + 1, Math.round(a.last + Math.min(60, dt) - lead));
       }
       a.startBy = by;
     }
-    const RANK = { worn: 0, wearing: 1, holding: 2, rising: 3, thin: 4, off: 5 };
+    const RANK = { worn: 0, over_target: 1, wearing: 2, holding: 3, rising: 4, thin: 5, off: 6 };
     ads.sort((x, y) => RANK[x.status] - RANK[y.status] || (x.withAccount ? 1 : 0) - (y.withAccount ? 1 : 0) || (x.startBy || 1e9) - (y.startBy || 1e9) || (y.spend7 || y.impr7) - (x.spend7 || x.impr7));
-    const queue = ads.filter(a => a.status === 'worn' || a.status === 'wearing');
+    const queue = ads.filter(a => a.startBy != null);
     const out = {
       ads, queue, target, targetAuto: !userTarget && target != null, targetBasis, revenuePerSale, avgCpa, pooledCvr, tot, lead, common, allFalling, drift: accountDrift, today,
       mature: mature.length, tired: tired.length, worn: tired.filter(a => a.status === 'worn').length,

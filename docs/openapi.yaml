@@ -5668,7 +5668,17 @@ paths:
         when it is 93% sure to be falling at least 7% a week on its own on
         today's read and on yesterday's (the days up to the day before its
         newest one), and `worn` when it is also 95% sure
-        and 30% below its launch rate or over the target. Falling on its own
+        and 30% below its launch rate or over the target. An ad whose rate
+        stepped down and stayed down is `worn` too, with the step's size and
+        first day in `why`: the best split of its window into two flat levels,
+        each at least 3 days, when the later one is 95% sure to be at most
+        half the earlier one and at most half the launch rate (the flat level
+        after a step reads as no fall, so the trend alone would leave it
+        `holding`). An ad past the target (`crosses_target.in_days` 0) that is
+        neither worn nor wearing is `over_target`, and says so in `why`; it
+        costs too much rather than wearing out. Worn, `over_target` and
+        wearing ads get `new_ad_live_by` (worn and `over_target` the day after
+        the window's last day). Falling on its own
         on today's read only, it stays `holding` and says so in `why` until a
         second day confirms it. An ad whose whole rate falls (90% sure, 5% a
         week) only as the account's ads do is `holding` with
@@ -5803,7 +5813,7 @@ paths:
                   data:
                     type: array
                     description: >-
-                      Worn first, then wearing, holding, rising, thin (fewer than 5
+                      Worn first, then over_target, wearing, holding, rising, thin (fewer than 5
                       days, 30 events or 2,000 exposures in the last 28 days, too
                       few to judge) and off (stopped more than 2 days before the
                       window's last day).
@@ -5819,7 +5829,7 @@ paths:
                           description: The dimension's id; null for `by=ad`
                         status:
                           type: string
-                          enum: [worn, wearing, holding, rising, thin, off]
+                          enum: [worn, over_target, wearing, holding, rising, thin, off]
                         why:
                           type: string
                         first_day:
