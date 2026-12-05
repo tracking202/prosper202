@@ -152,7 +152,9 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	// over; TestMCPCallCarriesProfileAndStaged holds that.
 	rootCmd.SetArgs(argv)
 	api.ForgetLastAnswer()
-	err = rootCmd.Execute()
+	if err = flagAliasConflict(rootCmd, argv); err == nil {
+		err = rootCmd.Execute()
+	}
 	if api.AnswerTooManyValues(err) {
 		// Whatever the command wrapped it in, it is this refusal, with how
 		// to ask for less and what the tool takes.

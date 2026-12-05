@@ -38,9 +38,9 @@ require_once dirname(__DIR__) . '/setup/_includes/setup_ui.php';
 	// never ran and a link to no campaign was stored; it runs now.
 	if ((string) ($_POST['tracker_type'] ?? '') === '0') {
 
-		if(empty($_POST['aff_network_id'])) { $error['aff_network_id'] = 'You have not selected an affiliate network.'; }
-		if(empty($_POST['aff_campaign_id'])) { $error['aff_campaign_id'] = 'You have not selected an affiliate campaign.'; }
-		if(empty($_POST['method_of_promotion'])) { $error['method_of_promotion'] = 'You have to select your method of promoting this affiliate link.'; }
+		if(empty($_POST['aff_network_id'])) { $error['aff_network_id'] = 'You have not selected a category.'; }
+		if(empty($_POST['aff_campaign_id'])) { $error['aff_campaign_id'] = 'You have not selected a campaign.'; }
+		if(empty($_POST['method_of_promotion'])) { $error['method_of_promotion'] = 'You have to select your method of promoting this campaign.'; }
 
 		if (!empty($error)) {
 			foreach ($error as $sentence) {

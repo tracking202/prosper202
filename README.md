@@ -371,7 +371,7 @@ the step-by-step guide is
 
 ## API v3
 
-REST API under `/api/v3/` with bearer token authentication. Covers campaigns, affiliate and PPC networks, PPC accounts, trackers, landing pages, text ads, clicks, conversions (with each click's conversions explained row by row), reports, rotators, goals, web events, multi-touch attribution (models, reports, journeys and exports), app measurement (the iOS and Android app registry, SKAdNetwork and AdAttributionKit postbacks, SKAN encodings, Android installs and Play Integrity), customer LTV, forecast events, and users, plus server-side sync, capability discovery, and system operations.
+REST API under `/api/v3/` with bearer token authentication. Covers campaigns, categories, PPC networks, PPC accounts, trackers, landing pages, text ads, clicks, conversions (with each click's conversions explained row by row), reports, rotators, goals, web events, multi-touch attribution (models, reports, journeys and exports), app measurement (the iOS and Android app registry, SKAdNetwork and AdAttributionKit postbacks, SKAN encodings, Android installs and Play Integrity), customer LTV, forecast events, and users, plus server-side sync, capability discovery, and system operations.
 
 Writes are built to be safe to automate: API keys can be scoped to read-only, one area, or propose-only; any write can be staged with `?staged=1` as a proposal someone approves later (`/api/v3/staged-changes`, or `p202 change`); deletes preview their cascade with `?dry_run=1`; and most creates honor an `Idempotency-Key`, so a retry does not make a duplicate. The full surface is described in [`docs/openapi.yaml`](docs/openapi.yaml) and the [API guides](documentation/api/).
 
