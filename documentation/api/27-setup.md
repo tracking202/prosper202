@@ -53,7 +53,7 @@ works on an http or an https landing page.
 | `loader_deferred_pixel` | The same script with the deferred pixel on (`p202_defpixel=1`); see [PurLinks](../features/purlinks.md) |
 | `purlink` | The [PurLink](../features/purlinks.md): the campaign URL, a link straight to the offer. `null` when the campaign URL is not an absolute http(s) URL |
 | `outbound_link` | Option 1: the link to the offer (`go.php?lpip=`) |
-| `outbound_php` | Option 2: a PHP redirect page to save on your site and link to (cloaks the affiliate link) |
+| `outbound_php` | Option 2: a PHP redirect page to save on your site and link to (hides the offer link) |
 | `outbound_javascript` | Option 3: a JavaScript redirect page (lets other tags fire first) |
 
 Its campaign must be live, as the page only lists those (`422` on
@@ -74,7 +74,7 @@ curl -H "Authorization: Bearer $KEY" \
 ```
 
 Refused, as the page refuses: an advanced page with no offer (`422`, "Please
-select an affiliate campaign or rotator"); an offer that is not yours or was
+select a campaign or rotator"); an offer that is not yours or was
 removed (`422` on `offers[N]`, "Offer N: that campaign is not yours, or it was
 removed."). Beyond the page: a malformed offer (`campaign:1e3`, `lp:2`,
 spaces) is refused by position, never skipped. A landing page or campaign

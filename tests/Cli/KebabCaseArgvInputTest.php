@@ -81,4 +81,49 @@ final class KebabCaseArgvInputTest extends TestCase
 
         self::assertSame('7', $input->getOption('time-from'));
     }
+
+    public function testCategoryIdAndCampaignIdNameTheAffOptions(): void
+    {
+        $definition = new InputDefinition([
+            new InputOption('aff-network-id', null, InputOption::VALUE_REQUIRED),
+            new InputOption('aff-campaign-id', null, InputOption::VALUE_REQUIRED),
+        ]);
+        $input = new KebabCaseArgvInput(['p202', '--category_id=3', '--campaign-id', '9'], $definition);
+
+        self::assertSame('3', $input->getOption('aff-network-id'));
+        self::assertSame('9', $input->getOption('aff-campaign-id'));
+    }
+
+    public function testAnOptionOfTheAliasOwnNameKeepsItsMeaning(): void
+    {
+        $definition = new InputDefinition([
+            new InputOption('campaign-id', null, InputOption::VALUE_REQUIRED),
+            new InputOption('aff-campaign-id', null, InputOption::VALUE_REQUIRED),
+        ]);
+        $input = new KebabCaseArgvInput(['p202', '--campaign-id=4', '--aff-campaign-id=5'], $definition);
+
+        self::assertSame('4', $input->getOption('campaign-id'));
+        self::assertSame('5', $input->getOption('aff-campaign-id'));
+    }
+
+    public function testAnAliasIsUnknownWhereTheCommandLacksTheOption(): void
+    {
+        $this->expectException(\Symfony\Component\Console\Exception\RuntimeException::class);
+        $this->expectExceptionMessage('"--category-id" option does not exist');
+        new KebabCaseArgvInput(['p202', '--category-id=3'], self::definition());
+    }
+
+    public function testBothNamesOfOneOptionAreRefused(): void
+    {
+        $definition = new InputDefinition([new InputOption('aff-network-id', null, InputOption::VALUE_REQUIRED)]);
+        try {
+            new KebabCaseArgvInput(['p202', '--category-id=3', '--aff_network_id=3'], $definition);
+            self::fail('both names were accepted');
+        } catch (\Symfony\Component\Console\Exception\InvalidOptionException $e) {
+            self::assertSame(
+                '--category-id and --aff-network-id name the same option: give it once.',
+                $e->getMessage()
+            );
+        }
+    }
 }
