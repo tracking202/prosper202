@@ -12,10 +12,16 @@ declare(strict_types=1);
  * without, TrackingLinkLint::checkAll() alone.
  */
 
-require dirname(__DIR__, 3) . '/vendor/autoload.php';
-
 use Api\V3\Controllers\TrackersController;
 use Prosper202\Links\TrackingLinkLint;
+
+// A checkout served as the web root serves tests/ too (TestScriptsAreNotServedTest).
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
 $shape = $argv[1] ?? '';
 $userId = isset($argv[2]) ? (int) $argv[2] : null;
