@@ -403,8 +403,10 @@ final class FatigueModel
      * yesterday's both find it falling on its own, worn when it is also
      * surely (95%) falling and down 30% from launch or over the target, or
      * when its rate stepped down to half or less and stayed there (a step
-     * leaves the slope after it flat, so it is never "falling"). One past
-     * the target that is neither is over_target; one falling only with the
+     * leaves the slope after it flat, so it is never "falling"), or when
+     * its last 7 days are surely half its first 3 or less. One surely past
+     * the target that is neither is over_target (one past it, not surely,
+     * holds and says so); one falling only with the
      * account is holding, and says so.
      *
      * @param array<string, mixed> $o readAd()'s answer, judged (own)
@@ -431,9 +433,13 @@ final class FatigueModel
             $o['status'] = 'worn';
             $o['why'] = 'Stepped down ' . self::jsRound(100 * $o['stepDrop']) . '% on '
                 . gmdate('Y-m-d', $o['stepDay'] * 86400) . ' and has stayed down' . $past;
+        } elseif ($o['launchFell'] !== null) {
+            $o['status'] = 'worn';
+            $o['why'] = 'Its last 7 days are ' . self::jsRound(100 * $o['launchFell'])
+                . '% below its first 3 days' . $past;
         } elseif ($o['declining']) {
             $o['status'] = 'wearing';
-        } elseif ($o['crossIn'] === 0 && ($fallsToday || !$withAccount)) {
+        } elseif ($o['overSure'] && ($fallsToday || !$withAccount)) {
             $o['status'] = 'over_target';
             $o['why'] = $fallsToday
                 ? 'Past the target, and falling on its own on today\'s read; a second day in a row confirms it'
@@ -447,6 +453,9 @@ final class FatigueModel
             } elseif ($withAccount) {
                 $o['withAccount'] = true;
                 $o['why'] = 'Its rate falls with the whole account, not on its own' . $past;
+            } elseif ($o['crossIn'] === 0) {
+                $o['why'] = 'Its cost per sale now is past the target, but not surely: its last 7 days\' sales'
+                    . ' could bring it under';
             }
         }
 
@@ -539,7 +548,7 @@ final class FatigueModel
             'status' => 'thin', 'why' => null, 'hasConv' => $hasConv,
             'mixChange' => $mixNow !== null && $mixThen !== null ? $mixNow / $mixThen - 1 : null,
             'crossIn' => null, 'crossLo' => null, 'crossHi' => null, 'crossDate' => null,
-            'stepDrop' => null, 'stepDay' => null,
+            'stepDrop' => null, 'stepDay' => null, 'launchFell' => null, 'overSure' => false,
         ];
         $early = array_slice($act, 0, 3);
         $eI = self::sum($early, 'impr');
@@ -603,6 +612,8 @@ final class FatigueModel
         $step = self::stepDown($win, $o['launchCtr']);
         if ($step !== null) {
             ['drop' => $o['stepDrop'], 'day' => $o['stepDay']] = $step;
+        } else {
+            $o['launchFell'] = self::launchFall($early, array_slice($win, -7), $f['phi']);
         }
         // The sale rate per event, pulled toward the account's with five
         // sales' worth of weight.
@@ -613,6 +624,11 @@ final class FatigueModel
         if ($o['cpaNow'] !== null && $target) {
             if ($o['cpaNow'] >= $target) {
                 $o['crossIn'] = 0;
+                // Surely over: even its last 7 days' sales at their high end
+                // (95%, spread as its fit read it) would cost more than the
+                // target. One sale more or less at a few a day crosses it.
+                $high = ($convS7 + 0.5) * exp(1.6449 * sqrt($f['phi'] / ($convS7 + 0.5)));
+                $o['overSure'] = $spendS7 > $target * $high;
             } elseif ($o['falling']) {
                 $gap = log(fdiv($target, $o['cpaNow']));
                 $at = static fn (float $b): float => $b < 0 ? $gap / -$b : INF;
@@ -703,6 +719,36 @@ final class FatigueModel
         }
 
         return ['drop' => 1 - ($ea / $xa) / ($eb / $xb), 'day' => (int) $win[$best]['d']];
+    }
+
+    /**
+     * How far the last 7 days read fell from the first 3 days the ad ran,
+     * when it is surely (95%, its spread above Poisson as its fit read it)
+     * to half or less: a fall from a launch before the window, or one no
+     * single step inside it describes. Null when the two overlap.
+     *
+     * @param list<array<string, int|float>> $early
+     * @param list<array<string, int|float>> $recent
+     */
+    public static function launchFall(array $early, array $recent, float $phi): ?float
+    {
+        if ($early === [] || $recent === [] || $recent[0]['d'] <= $early[count($early) - 1]['d']) {
+            return null;
+        }
+        $el = self::sum($early, 'clicks');
+        $nl = self::sum($early, 'impr');
+        $er = self::sum($recent, 'clicks');
+        $nr = self::sum($recent, 'impr');
+        if (!($el > 0 && $nl > 0 && $nr > 0)) {
+            return null;
+        }
+        $ratio = (($er + 0.5) / $nr) / (($el + 0.5) / $nl);
+        $se = sqrt(max(1.0, $phi) * (1 / ($er + 0.5) + 1 / ($el + 0.5)));
+        if (!(log($ratio) + 1.6449 * $se <= log(self::STEP_FACTOR))) {
+            return null;
+        }
+
+        return 1 - ($er / $nr) / ($el / $nl);
     }
 
     /**

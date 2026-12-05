@@ -5674,11 +5674,21 @@ paths:
         each at least 3 days, when the later one is 95% sure to be at most
         half the earlier one and at most half the launch rate (the flat level
         after a step reads as no fall, so the trend alone would leave it
-        `holding`). An ad past the target (`crosses_target.in_days` 0) that is
-        neither worn nor wearing is `over_target`, and says so in `why`; it
-        costs too much rather than wearing out. Worn, `over_target` and
-        wearing ads get `new_ad_live_by` (worn and `over_target` the day after
-        the window's last day). Falling on its own
+        `holding`). The days after the step are the days read, so for a
+        click dimension a step needs 3 days whose sales are in
+        (`sales_settled_through`). One whose last 7 days read are 95% sure to
+        be at most half its first 3 days (a fall before the window, or one no
+        single step describes) is `worn` too, and `why` says how far. An ad
+        surely past the target (`crosses_target.in_days` 0, and even the high
+        end of its last 7 days' sales, 95%, would cost more than the target)
+        that is neither worn nor wearing is `over_target`, and says so in
+        `why`; it costs too much rather than wearing out. Past the target but
+        not surely, it stays `holding` and `why` says so. One past the target whose rate falls only as
+        the account's does stays `holding` with `falling_with_account` and
+        "past the target" in `why`, out of the plan, since a new ad may fall
+        the same way. Worn, `over_target` and wearing ads get
+        `new_ad_live_by` (worn and `over_target` the day after the window's
+        last day). Falling on its own
         on today's read only, it stays `holding` and says so in `why` until a
         second day confirms it. An ad whose whole rate falls (90% sure, 5% a
         week) only as the account's ads do is `holding` with

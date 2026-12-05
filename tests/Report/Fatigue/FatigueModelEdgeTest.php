@@ -320,9 +320,12 @@ final class FatigueModelEdgeTest extends TestCase
                 self::assertLessThan(0.0, $ad['weekHi'], 'its whole range falls');
             } elseif ($ad['name'] === 'Three') {
                 // Two thirds of the others' sales for the same spend: past the
-                // default target (the average cost per sale plus 20%), not wearing.
-                self::assertSame('over_target', $ad['status']);
-                self::assertStringStartsWith('Past the target, though', (string) $ad['why']);
+                // default target (the average cost per sale plus 20%) on its
+                // cost now, though its last 7 days' sales could bring it under.
+                self::assertSame(0, $ad['crossIn']);
+                self::assertFalse($ad['overSure']);
+                self::assertSame('holding', $ad['status']);
+                self::assertStringStartsWith('Its cost per sale now is past the target, but not surely', (string) $ad['why']);
             } else {
                 self::assertSame('holding', $ad['status'], $ad['name']);
             }
@@ -475,5 +478,21 @@ final class FatigueModelEdgeTest extends TestCase
             self::assertNull($a['stepDay'], $a['name']);
         }
         self::assertNull(FatigueModel::stepDown([], null));
+    }
+
+    public function testAFallFromLaunchBeforeTheWindowIsWornAndAFallFromAHighIsNot(): void
+    {
+        $data = FatigueCases::data(FatigueCases::longer(), true, true);
+        $by = array_column(FatigueModel::analyze($data, ['events' => 'sales', 'target' => 1000.0])['ads'], null, 'name');
+        $fell = $by['Fell before the window'];
+        self::assertNull($fell['stepDay'], 'no step inside its last 28 days');
+        self::assertSame('worn', $fell['status']);
+        self::assertGreaterThan(0.9, $fell['launchFell']);
+        self::assertStringStartsWith('Its last 7 days are ', (string) $fell['why']);
+        self::assertNotNull($fell['startBy']);
+        $back = $by['Back near launch'];
+        self::assertNull($back['stepDay'], 'down from its high, not to half its launch');
+        self::assertNull($back['launchFell']);
+        self::assertSame('holding', $by['Steady one']['status']);
     }
 }

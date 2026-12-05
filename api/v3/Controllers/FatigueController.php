@@ -245,7 +245,8 @@ final class FatigueController
             $row = $this->resultOf($stmt, 'Measuring the account\'s sale lag failed')->fetch_assoc();
             $stmt->close();
             if ($row === null) {
-                // Sales deleted since the count: the row asked for is past the end, so the longest lag left is the nearest.
+                // Sales deleted since the count: the row asked for is past
+                // the end, so the longest lag left is the nearest.
                 $stmt = $this->prepare('SELECT MAX(conv_time - click_time) AS lag_seconds FROM 202_conversion_logs'
                     . ' WHERE user_id = ? AND deleted = 0 AND reverses_conv_id IS NULL'
                     . ' AND conv_time >= ? AND conv_time < ? AND conv_time >= click_time');
@@ -831,7 +832,7 @@ final class FatigueController
             $moved = $a['mixChange'] ?? null;
             // An ad holding while its hours moved to ones that do worse: say so, or its lower 7-day rate reads as wear.
             $holds = in_array($a['status'], ['holding', 'rising', 'over_target'], true);
-            if ($holds && is_float($moved) && $moved <= -0.1 && ($why === null || $a['status'] === 'over_target')) {
+            if ($holds && is_float($moved) && $moved <= -0.1) {
                 $hours = 'it now shows at hours that ' . ($by === 'ad' ? 'click' : 'sell') . ' '
                     . (int) round(-100 * $moved) . '% less than in the first week read; hour for hour it holds';
                 $why = $why === null ? ucfirst($hours) : $why . '; ' . $hours;

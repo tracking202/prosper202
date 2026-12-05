@@ -498,6 +498,16 @@
       if (launchCtr != null && !(after <= 0.5 * launchCtr)) return null;
       return { drop: 1 - (ea / xa) / (eb / xb), day: win[best].d };
     };
+    // how far the last 7 days fell from the first 3 days the ad ran, when surely (95%) to half or less: a fall from a launch
+    // before the window, or one no single step inside it describes
+    const launchFall = (early, recent, phi) => {
+      if (!early.length || !recent.length || recent[0].d <= early[early.length - 1].d) return null;
+      const el = sum(early, 'clicks'), nl = sum(early, 'impr'), er = sum(recent, 'clicks'), nr = sum(recent, 'impr');
+      if (!(el > 0 && nl > 0 && nr > 0)) return null;
+      const ratio = ((er + 0.5) / nr) / ((el + 0.5) / nl), se = Math.sqrt(Math.max(1, phi) * (1 / (er + 0.5) + 1 / (el + 0.5)));
+      if (!(Math.log(ratio) + 1.6449 * se <= Math.log(0.5))) return null;
+      return 1 - (er / nr) / (el / nl);
+    };
     const readAd = (D, ad, drift, off, settledSales) => {
       const act = ad.days.filter(r => r.impr > 0).map(r => ({ ...r }));
       const t0 = act.length ? act[0].d : 0;
@@ -516,7 +526,7 @@
         stopped: last != null && last < D.last - 2,
         impr: sum(act, 'impr'), clicks: sum(act, 'clicks'), spend: sum(act, 'spend'), conv: sum(act, 'conv'),
         spend7: sum(r7, 'spend'), impr7: sum(r7, 'impr'), clicks7: sum(r7, 'clicks'), conv7: sum(r7, 'conv'),
-        mixChange: mixNow != null && mixThen != null ? mixNow / mixThen - 1 : null
+        mixChange: mixNow != null && mixThen != null ? mixNow / mixThen - 1 : null, overSure: false
       };
       const early = act.slice(0, 3), eI = sum(early, 'impr');
       o.launchCtr = eI > 0 ? sum(early, 'clicks') / eI : null;
@@ -549,12 +559,18 @@
       o.drop = o.launchCtr ? 1 - o.ctrNow / o.launchCtr : null;
       const step = stepDown(win, o.launchCtr);
       o.stepDrop = step ? step.drop : null; o.stepDay = step ? step.day : null;
+      o.launchFell = step ? null : launchFall(early, win.slice(-7), f.phi);
       // conversion rate per click, pulled toward the account's rate with 5 conversions' worth of weight
       o.cvr = pooledCvr ? (sum(sale, 'conv') + 5) / (sum(sale, 'clicks') + 5 / pooledCvr) : null;
       o.cpaNow = o.cpm7 != null && o.cvr ? o.cpm7 / (1000 * o.ctrNow * o.cvr) : null;
-      o.crossIn = null; o.crossLo = null; o.crossHi = null;
+      o.crossIn = null; o.crossLo = null; o.crossHi = null; o.overSure = false;
       if (o.cpaNow != null && target) {
-        if (o.cpaNow >= target) o.crossIn = 0;
+        if (o.cpaNow >= target) {
+          o.crossIn = 0;
+          // surely over: even its last 7 days' sales at their high end (95%) would cost more than the target
+          const sc = sum(s7, 'conv'), high = (sc + 0.5) * Math.exp(1.6449 * Math.sqrt(f.phi / (sc + 0.5)));
+          o.overSure = sum(s7, 'spend') > target * high;
+        }
         else if (o.falling) {
           const gap = Math.log(target / o.cpaNow), at = b => b < 0 ? gap / -b : Infinity, cap = x => x > 90 ? Infinity : Math.max(1, Math.ceil(x));
           o.crossIn = cap(at(f.b)); o.crossLo = cap(at(f.b - 1.2816 * f.se)); o.crossHi = cap(at(f.b + 1.2816 * f.se));
@@ -634,13 +650,15 @@
       const withAccount = !fallsToday && o.falling && accountWeek <= -0.05; // falls as the account's ads do, not on its own
       if (o.declining && o.pDown >= 0.95 && ((o.drop != null && o.drop >= 0.3) || o.crossIn === 0)) o.status = 'worn';
       else if (o.stepDay != null) { o.status = 'worn'; o.why = `Stepped down ${Math.round(100 * o.stepDrop)}% on ${new Date(o.stepDay * DAY).toISOString().slice(0, 10)} and has stayed down${past}`; }
+      else if (o.launchFell != null) { o.status = 'worn'; o.why = `Its last 7 days are ${Math.round(100 * o.launchFell)}% below its first 3 days${past}`; }
       else if (o.declining) o.status = 'wearing';
-      else if (o.crossIn === 0 && (fallsToday || !withAccount)) { o.status = 'over_target'; o.why = fallsToday ? 'Past the target, and falling on its own on today’s read; a second day in a row confirms it' : 'Past the target, though its click rate is not falling on its own: it costs too much, not wearing out'; }
+      else if (o.overSure && (fallsToday || !withAccount)) { o.status = 'over_target'; o.why = fallsToday ? 'Past the target, and falling on its own on today’s read; a second day in a row confirms it' : 'Past the target, though its click rate is not falling on its own: it costs too much, not wearing out'; }
       else if (o.pUp >= 0.9 && o.week >= 0.05) o.status = 'rising';
       else {
         o.status = 'holding';
         if (fallsToday) o.why = 'Falling on its own on today’s read; a second day in a row confirms it';
         else if (withAccount) { o.withAccount = true; o.why = `Its click rate falls with the whole account, not on its own${past}`; }
+        else if (o.crossIn === 0) o.why = 'Its cost per sale now is past the target, but not surely: its last 7 days’ sales could bring it under';
       }
     }
 

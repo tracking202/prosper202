@@ -241,11 +241,6 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
             <div class="p202-tile__label">Wearing</div>
             <div class="p202-tile__value"><?php echo number_format((int) $s['tired'] - (int) $s['worn']); ?></div>
         </div>
-        <div class="p202-tile<?php echo $s['statuses']['over_target'] > 0 ? ' is-bad' : ''; ?>">
-            <div class="p202-tile__label">Over target</div>
-            <div class="p202-tile__value"><?php echo number_format((int) $s['statuses']['over_target']); ?></div>
-            <div class="p202-tile__sub">past the target, not falling</div>
-        </div>
         <div class="p202-tile">
             <div class="p202-tile__label">Spent on them, 7 days</div>
             <div class="p202-tile__value"><?php echo $money($s['spend_tired_7d']); ?></div>
@@ -255,6 +250,11 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
             <div class="p202-tile__label">Lost to wear, 7 days</div>
             <div class="p202-tile__value"><?php echo $money($s['wear_cost_7d']); ?></div>
             <div class="p202-tile__sub">against each ad's launch rate</div>
+        </div>
+        <div class="p202-tile<?php echo $s['statuses']['over_target'] > 0 ? ' is-bad' : ''; ?>">
+            <div class="p202-tile__label">Over target</div>
+            <div class="p202-tile__value"><?php echo number_format((int) $s['statuses']['over_target']); ?></div>
+            <div class="p202-tile__sub">surely past the target, not falling</div>
         </div>
         <div class="p202-tile is-muted">
             <div class="p202-tile__label">All ads, a week</div>
@@ -364,8 +364,8 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
         are taken out, and Sure
         the odds that it is really falling on its own. An ad is wearing when that holds two days running, so
         one uneven day does not flag it. One whose rate stepped down to half or less and has stayed there for
-        3 days is worn out, and one past the target that is not falling is over target: each is in the refresh
-        plan. Falling with the rest means its rate falls only as the other ads' do:
+        3 days read, or whose last 7 days are half its first 3 or less, is worn out, and one surely past the
+        target that is not falling is over target: each is in the refresh plan. Falling with the rest means its rate falls only as the other ads' do:
         the season or the audience is the likelier cause. An ad needs 5 days, 2,000
         <?php echo $byClicks ? 'clicks and 30 sales' : 'impressions and 30 clicks'; ?> in those
         <?php echo FatigueModel::WINDOW; ?> days to be judged. Today is left out while its sales come in. Times are in

@@ -132,6 +132,8 @@ final class FatigueCases
             ['data' => self::data(self::stepped(), true, true), 'options' => []],
             ['data' => self::data(self::stepped(), true, true), 'options' => ['target' => 1000.0]],
             ['data' => self::data(self::stepped(), false, false), 'options' => []],
+            ['data' => self::data(self::longer(), true, true), 'options' => []],
+            ['data' => self::data(self::longer(), true, true), 'options' => ['target' => 1000.0]],
             // One day without its hours: that ad is read by its days alone.
             [
                 'data' => self::data(
@@ -261,6 +263,39 @@ final class FatigueCases
                 $n = (int) round(($t < $at ? $before : $after) * (0.85 + 0.3 * $rng->next()));
                 $days[] = [
                     'd' => self::FIRST + $t, 'impr' => 1000, 'clicks' => $n, 'spend' => $spend, 'conv' => $n,
+                    'revenue' => 40.0 * $n,
+                ];
+            }
+            $out[] = ['name' => $name, 'days' => $days];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Ads over 40 days: one that fell from 60 sales a day to 2 on day 8,
+     * before its last 28 days; one up from 20 a day at launch to 60 and
+     * back to 22 from day 30 (a step from its high, not from its launch);
+     * two steady ones.
+     *
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function longer(): array
+    {
+        $rng = new FatigueRandom(20261205);
+        $levels = [
+            'Fell before the window' => static fn (int $t): int => $t < 8 ? 60 : 2,
+            'Back near launch' => static fn (int $t): int => $t < 3 ? 20 : ($t < 30 ? 60 : 22),
+            'Steady one' => static fn (int $t): int => 30,
+            'Steady two' => static fn (int $t): int => 34,
+        ];
+        $out = [];
+        foreach ($levels as $name => $level) {
+            $days = [];
+            for ($t = 0; $t < 40; $t++) {
+                $n = (int) round($level($t) * (0.85 + 0.3 * $rng->next()));
+                $days[] = [
+                    'd' => self::FIRST + $t, 'impr' => 1000, 'clicks' => $n, 'spend' => 300.0, 'conv' => $n,
                     'revenue' => 40.0 * $n,
                 ];
             }
