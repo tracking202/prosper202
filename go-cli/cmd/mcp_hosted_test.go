@@ -29,10 +29,10 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"landing_page_update":          {"landing_page_nickname": "M"},
 	"ppc_network_update":           {"ppc_network_name": "O"},
 	"ppc_account_update":           {"ppc_account_default": "1"},
-	"aff_network_update":           {"aff_network_name": "D"},
+	"category_update":              {"aff_network_name": "D"},
 	"ppc_network_create":           {"ppc_network_name": "N"},
 	"ppc_account_create":           {"ppc_account_name": "A", "ppc_network_id": "1"},
-	"aff_network_create":           {"aff_network_name": "C"},
+	"category_create":              {"aff_network_name": "C"},
 	"ad_campaign_pause":            {"id": "cmpn_1"},
 	"maxx_site_create":             {"name": "example.com"},
 	"maxx_site_rotate_ingest":      {"site_key": "p202_abcdefgh1234"},
@@ -46,6 +46,8 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"maxx_experiment_pause":        {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_archive":      {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_delete":       {"key": "exp_abcdefgh1234"},
+	"review_plan_create":           {"name": "Weekly", "target_mode": "cpa", "target": "40", "check": []interface{}{"wasted_spend:weekly"}},
+	"review_plan_update":           {"plan": map[string]interface{}{"name": "Weekly", "target_mode": "cpa", "target": 35, "checks": []interface{}{map[string]interface{}{"check": "pacing", "cadence": "weekly"}}}},
 	"maxx_experiment_edit_link":    {"key": "exp_abcdefgh1234"},
 
 	"ad_campaign_activate":     {"id": "cmpn_1"},
@@ -175,7 +177,7 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 					continue
 				}
 				if s.NotHosted {
-					outside = outside || !readAreas[area]
+					outside = outside || (method == "GET" && !readAreas[area]) || (method != "GET" && !writeAreas[area])
 					continue
 				}
 				if method == "GET" {
@@ -406,7 +408,7 @@ func withHostedRun(t *testing.T, hosted bool) {
 }
 
 // mcpHostedOmitAll are the tools whose all reads every page.
-var mcpHostedOmitAll = []string{"campaign_list", "tracker_list", "landing_page_list", "ppc_network_list", "ppc_account_list", "aff_network_list", "text_ad_list", "rotator_list", "click_list", "conversion_list"}
+var mcpHostedOmitAll = []string{"campaign_list", "tracker_list", "landing_page_list", "ppc_network_list", "ppc_account_list", "category_list", "text_ad_list", "rotator_list", "click_list", "conversion_list"}
 
 // HostedOmit holds all exactly where all reads every page: each tool that
 // takes all, run natively with all: true against an install with more than
@@ -691,6 +693,8 @@ var mcpNotHostedInput = map[string]string{
 	"click_filter_update":   `{"repeat_visits":"1"}`,
 	"click_filter_test":     `{"ip":"203.0.113.7"}`,
 	"click_filter_list_add": `{"action":"count","address":"203.0.113.7"}`,
+	"review_plan_create":    `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
+	"review_plan_update":    `{"id":"4","target":"35"}`,
 }
 
 // mcpHitPrefix counts the requests to a path under prefix, past the version
