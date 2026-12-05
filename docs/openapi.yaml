@@ -21340,7 +21340,18 @@ components:
         numbers always gives one answer), a two-proportion z-test against
         the control with Holm's correction, a chi-square sample ratio
         mismatch check, and visitors needed at 80% power. Rates, chances and
-        lifts are fractions (0.05 is 5%).
+        lifts are fractions (0.05 is 5%). For a role without campaign data
+        the counts are null, as are z, the p-values, chi_square,
+        detectable_lift_now and standard_error, and the rest is rounded:
+        rates to 0.0001, chances and lifts to 0.01, losses and revenue per
+        visitor to two significant figures, days to one. Until the
+        versions have 30 conversions each between them, that role gets
+        nothing read from the counts: conversion_rate, chance_best,
+        expected_loss, the lifts, the chances against the control,
+        sample_ratio.p_value and furthest_off, observed_lift and the days
+        left are null, revenue_per_visitor is absent, verdict.best and
+        verdict.held are null, and the verdict is running (or srm) with a
+        summary that says only that it is too early.
       properties:
         test:
           type: object
@@ -21385,52 +21396,64 @@ components:
                   control: {type: boolean}
                   visitors: {type: integer, nullable: true}
                   conversions: {type: integer, nullable: true}
-                  conversion_rate: {type: number}
-                  chance_best: {type: number, description: The chance this version really converts best}
+                  conversion_rate: {type: number, nullable: true}
+                  chance_best: {type: number, nullable: true, description: The chance this version really converts best}
                   expected_loss:
                     type: number
                     nullable: true
                     description: >-
                       What picking it costs if it is not the best, as a share
-                      of the control's rate; null while no version has
+                      of the control's rate (of all versions' rate while the
+                      control has no conversions); null while no version has
                       converted
                   expected_visitors: {type: number, nullable: true}
                   split_share: {type: number}
                   lift: {type: number, nullable: true, description: "Relative to the control; null when the control has no conversions"}
-                  lift_low: {type: number}
-                  lift_high: {type: number}
-                  lift_median: {type: number}
-                  chance_beats_control: {type: number}
-                  chance_within_mde: {type: number}
-                  z: {type: number}
-                  p_value: {type: number}
-                  p_value_holm: {type: number}
+                  lift_low: {type: number, nullable: true}
+                  lift_high: {type: number, nullable: true}
+                  lift_median: {type: number, nullable: true}
+                  chance_beats_control: {type: number, nullable: true}
+                  chance_within_mde: {type: number, nullable: true}
+                  z: {type: number, nullable: true}
+                  p_value: {type: number, nullable: true}
+                  p_value_holm: {type: number, nullable: true}
             sample_ratio:
               type: object
               properties:
-                chi_square: {type: number}
-                p_value: {type: number}
+                chi_square: {type: number, nullable: true}
+                p_value: {type: number, nullable: true}
                 mismatch: {type: boolean, description: "p below 0.001 with more than 200 visitors: the traffic did not split as the weights say"}
                 weights: {type: string, enum: [test, equal]}
-                furthest_off: {type: string}
+                furthest_off: {type: string, nullable: true}
             plan:
               type: object
               properties:
-                observed_lift: {type: number}
+                observed_lift: {type: number, nullable: true}
                 visitors_needed_per_version: {type: integer, nullable: true}
                 more_visitors: {type: integer, nullable: true}
                 more_days: {type: integer, nullable: true}
                 visitors_needed_per_version_for_mde: {type: integer, nullable: true}
                 more_visitors_for_mde: {type: integer, nullable: true}
                 more_days_for_mde: {type: integer, nullable: true}
-                detectable_lift_now: {type: number}
+                detectable_lift_now: {type: number, nullable: true}
+                more_visitors_to_call:
+                  type: integer
+                  nullable: true
+                  description: >-
+                    The visitors, at the test's split, until the difference
+                    the call rests on is confirmed at 90% power with the
+                    visitors each version really has (the plan above assumes
+                    equal versions and 80%); 0 once it is, null when the
+                    versions convert the same (no wait arrives)
+                more_days_to_call: {type: integer, nullable: true, description: The same in days at the current traffic}
+                observed_lift_to_call: {type: number, nullable: true, description: The difference that wait is sized for; null when the control has no conversions}
                 days_run: {type: number, nullable: true}
                 visitors_per_day: {type: number, nullable: true}
             verdict:
               type: object
               properties:
                 kind: {type: string, enum: [srm, winner, control, flat, beats_control, running]}
-                best: {type: string}
+                best: {type: string, nullable: true, description: Null only for a role without campaign data while the test is short of the floor}
                 held:
                   type: string
                   nullable: true
@@ -21441,14 +21464,21 @@ components:
                 held_by:
                   type: array
                   description: >-
-                    What holds the call: a version with under 30 conversions,
-                    a run of under 7 days, or fewer visitors than the plan
-                    needs to confirm the difference shown
+                    What holds the call: fewer conversions between the
+                    versions than 30 for each (few_conversions; a role
+                    without campaign data reads sample_size instead), a run of under 7
+                    days (short_run: a window shorter than a week is always
+                    one), or fewer visitors than more_visitors_to_call says
+                    (sample_size). A flat verdict is not held
                   items: {type: string, enum: [short_run, few_conversions, sample_size]}
                 summary: {type: string, description: One plain sentence that says what the numbers say and what to do}
             revenue_per_visitor:
               type: object
-              description: Present when some version earned; each version's revenue per visitor compared the same way
+              description: >-
+                Present when some version earned (and, for a role without
+                campaign data, once the versions have 30 conversions each
+                between them); each version's revenue per visitor compared
+                the same way
               properties:
                 best: {type: string}
                 chance_best: {type: number}
@@ -21460,7 +21490,7 @@ components:
                       name: {type: string}
                       revenue: {type: number, nullable: true}
                       revenue_per_visitor: {type: number}
-                      standard_error: {type: number}
+                      standard_error: {type: number, nullable: true}
                       chance_best: {type: number}
                       expected_loss_per_visitor: {type: number}
                       chance_beats_control: {type: number}
