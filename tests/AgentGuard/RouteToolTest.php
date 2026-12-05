@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\AgentGuard;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\AgentGuard\Policy;
+use Prosper202\AgentGuard\RouteTool;
+
+/**
+ * The tool a write is named by does not hang on how its method is spelled:
+ * Apache hands PHP the method as the client sent it.
+ */
+final class RouteToolTest extends TestCase
+{
+    public function testAMethodInAnyCaseNamesTheSameTool(): void
+    {
+        $policy = Policy::starting('USD');
+        foreach (['DELETE', 'delete', 'Delete'] as $method) {
+            self::assertSame(Policy::DELETE_TOOL, RouteTool::of($method, '/ppc-networks/3', 'ppc-networks', $policy)['tool'], $method);
+        }
+        foreach (['POST', 'post'] as $method) {
+            $named = RouteTool::of($method, '/ad-connections/1/campaigns/cmp_1/activate', 'ad-connections', $policy);
+            self::assertSame(['ad_campaign_activate', 'cmp_1'], [$named['tool'], $named['args']['object_id'] ?? null], $method);
+        }
+        self::assertSame(Policy::SETUP_TOOL, RouteTool::of('put', '/ppc-networks/3', 'ppc-networks', $policy)['tool']);
+    }
+
+    public function testAnIdOfAnyLengthNamesTheAdObject(): void
+    {
+        $named = RouteTool::of('POST', '/ad-connections/12345678901/campaigns/c/activate', 'ad-connections', Policy::starting('USD'));
+        self::assertSame(['ad_campaign_activate', 12345678901], [$named['tool'], $named['args']['connection_id']]);
+    }
+
+    public function testAWriteThatRemovesIsCheckedAsADeleteHoweverItIsSent(): void
+    {
+        $policy = Policy::starting('USD');
+        $removing = [
+            ['POST', '/conversions/subids/delete'], ['POST', '/conversions/subids/reset'], ['POST', '/conversions/uploads/4/undo'],
+            ['POST', '/ltv/customers/9/merge'], ['POST', '/ltv/companies/9/merge'], ['POST', '/maxx/sites/p202_abc/revoke'],
+            ['POST', '/maxx/experiments/exp_abc/archive'], ['POST', '/system/retention/delete-before'], ['PUT', '/system/retention'],
+            ['PUT', '/rotators/3/rules'], ['patch', '/rotators/3/rules'],
+        ];
+        foreach ($removing as [$method, $path]) {
+            self::assertSame(Policy::DELETE_TOOL, RouteTool::of($method, $path, 'x', $policy)['tool'], $method . ' ' . $path);
+        }
+        self::assertSame(Policy::SETUP_TOOL, RouteTool::of('POST', '/sync/jobs', 'sync', $policy, ['prune' => false])['tool']);
+        self::assertSame(Policy::SETUP_TOOL, RouteTool::of('POST', '/sync/jobs', 'sync', $policy, [])['tool']);
+        foreach ([true, 'true', 1, '1', 'yes'] as $prune) {
+            self::assertSame(Policy::DELETE_TOOL, RouteTool::of('POST', '/sync/jobs', 'sync', $policy, ['prune' => $prune])['tool'], var_export($prune, true));
+            self::assertSame(Policy::DELETE_TOOL, RouteTool::of('POST', '/sync/re-sync', 'sync', $policy, ['prune' => $prune])['tool']);
+        }
+        self::assertSame(Policy::SETUP_TOOL, RouteTool::of('POST', '/rotators/3/rules', 'rotators', $policy)['tool'], 'adding a rule removes nothing');
+    }
+
+    /**
+     * Every route the API registers with a name that removes, sent as
+     * anything but DELETE, is in RouteTool::REMOVING or listed here with why.
+     */
+    public function testEveryRemovingRouteIsListed(): void
+    {
+        $notRemoving = [
+            'post /reset' => 'resets the AI agent limits\' kill switch, which held keys cannot reach',
+            'post /{id}/rules' => 'adds one rotator rule',
+            'put /{id}/rules/{ruleId}' => 'changes one rotator rule',
+        ];
+        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/api/v3/index.php');
+        preg_match_all("#->(post|put|patch)\\('([^']*(?:delete|undo|revoke|archive|merge|reset|purge|prune|retention|rules|remove|clear|wipe)[^']*)'#", $src, $m, PREG_SET_ORDER);
+        self::assertGreaterThan(10, count($m));
+        $patterns = array_merge(...array_values(RouteTool::REMOVING));
+        foreach ($m as [, $method, $path]) {
+            if (isset($notRemoving[$method . ' ' . $path])) {
+                continue;
+            }
+            $concrete = (string) preg_replace('/\{[^}]+\}/', 'x1', $path);
+            $found = false;
+            // A route is registered inside its group, so its path is the end of the full one.
+            foreach (RouteTool::REMOVING[strtoupper($method)] ?? [] as $pattern) {
+                $literal = str_replace('[^/]+', 'x1', substr($pattern, 2, -3));
+                if (str_ends_with($literal, $concrete) && preg_match($pattern, $literal) === 1) {
+                    $found = true;
+                }
+            }
+            self::assertTrue($found, strtoupper($method) . ' ' . $path . ' removes by its name: list it in RouteTool::REMOVING, or here with why it does not');
+        }
+        self::assertNotEmpty($patterns);
+    }
+}

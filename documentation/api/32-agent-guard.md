@@ -1,0 +1,171 @@
+# AI agent limits
+
+Spend caps, step limits, approval rules, a kill switch, a spend-spike check
+and a log of every decision, held to the writes an AI agent makes with a key.
+The page is Account › AI agent limits; the CLI is `p202 agent-guard`; the
+connector's tools are `agent_guard_show` and `agent_guard_check` (listed by
+`get_more_tools`).
+
+| Method | Path | Auth | Description |
+| ------ | ---- | ---- | ----------- |
+| `GET` | `/agent-guard` | Bearer | The limits, the policy and how the account stands against them |
+| `PUT` | `/agent-guard` | Bearer | Save the limits whole |
+| `POST` | `/agent-guard/kill` | Bearer | Turn the kill switch on |
+| `POST` | `/agent-guard/reset` | Bearer | Reset the kill switch |
+| `GET` | `/agent-guard/log` | Bearer | The decisions, newest first (`limit` 1-500, `before`) |
+| `POST` | `/agent-guard/check` | Bearer | Ask the limits before a change made outside Prosper202 |
+
+## Who is held
+
+A request signed in through the app is a person and is never held. A key is
+held while the limits are on (`enabled`) and cover it: `applies_to:
+ai_connections` holds the keys made by connecting an AI assistant (the
+default), `api_keys` holds every key. A key whose kind cannot be read counts
+as an AI connection's.
+
+Reading the limits needs a key that may read (`agent-guard:read`, which an AI
+connection's read scopes include). Saving them and the kill switch need the
+role permission `access_to_personal_settings`, as making a key does, and a key
+the limits hold is refused (403 `forbidden`) whatever its scope: a person
+changes them, signed in or with a key they do not hold. `POST
+/agent-guard/check` is a read, so a held agent may ask.
+
+## What a held key's write meets
+
+Every write a held key sends through the v3 API is one of the policy's tools:
+`ad_campaign_pause`, `ad_group_pause`, `ad_pause`, `ad_campaign_activate`,
+`ad_group_activate`, `ad_activate`, `ad_tracking_template`,
+`ad_event_settings`, `delete`, or `setup_change` for any other change. A tool
+for one area (`campaigns.write`, `rotators.delete`) takes the general one's
+place when the policy lists it.
+
+A write that removes something without being sent as `DELETE` is checked as a
+`delete`: deleting or resetting subids, undoing an upload, merging LTV
+customers or companies, revoking a Maxx site, archiving an experiment,
+scheduling a deletion (`POST /system/retention/delete-before`), changing
+automatic deletion (`PUT /system/retention`), replacing a redirector's rules
+(`PUT /rotators/{id}/rules`, whatever the new set keeps), and a sync job or
+re-sync that prunes. A method's case does not matter: `delete` is `DELETE`.
+Only the v3 API is held; the v1, v2 and legacy APIs, which an AI
+connection's key cannot use, are not.
+
+- **Dry run** (`mode: dry_run`, where an account starts): every write is
+  refused with `guard_dry_run` and logged with what the limits would decide.
+- **Enforce**: a write the limits allow runs. One they would ask about is
+  refused with `guard_ask`; sent again with `staged=1` it waits in Staged
+  changes for a person to apply. One they refuse is `guard_denied`, staged or
+  not.
+- A staged change a held key applies is checked again as a direct write; one a
+  person applies is that person's approval.
+- A decision that rests on something the account cannot read (spend or
+  conversions in another currency, a campaign's budget the platform did not
+  answer, a campaign being turned on that is in neither budget list, a create
+  tool with no `value_arg` under a cap, a campaign id longer than the log's 128
+  characters while a cooldown is set) asks instead of allowing. Conversions
+  in another currency are not counted toward the cost per conversion. An ad
+  group or ad being turned on spends within its campaign's budget, so it adds
+  nothing to the caps.
+- Limits whose stored policy does not read refuse every key's writes, held or
+  not, since who they hold is not known. A person signed in starts over on
+  Account › AI agent limits, which saves the starting limits in a dry run
+  holding every API key and keeps the kill switch as it is; the kill switch
+  can be turned on there too. Before the 1.9.81 upgrade has run there are no
+  limits to read; after it, a missing table refuses as well.
+- A held key's writes to one account are checked and run one at a time: the
+  decision, its log entry and the write happen before the next is checked. A
+  write that waits more than 15 seconds for another is refused with 409
+  `conflict`, not checked and not run; send it again.
+
+Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
+(each a `code` and a `text`) and `log_id`.
+
+## The policy
+
+```json
+{
+  "enabled": true,
+  "applies_to": "ai_connections",
+  "policy": {
+    "mode": "enforce",
+    "currency": "USD",
+    "default_action": "ask",
+    "caps": { "daily_spend": 500, "monthly_spend": 12000, "campaign_daily_budget": 150 },
+    "steps": { "max_budget_change_pct": 20, "max_bid_change_pct": 15, "max_changes_per_24h": 12, "cooldown_hours": 24 },
+    "approval": { "budget_increase_over": 100, "new_spend": true },
+    "kill_switch": { "target_cpa": 40, "cpa_multiple": 2, "hours": 6, "min_spend": 50, "roas_floor": 0 },
+    "anomaly": { "spend_multiple": 3, "baseline_hours": 24 },
+    "tools": {
+      "ad_campaign_pause": { "kind": "pause", "action": "check", "campaign_arg": "object_id" },
+      "ad_campaign_activate": { "kind": "enable", "action": "check", "campaign_arg": "object_id" },
+      "delete": { "kind": "delete", "action": "ask" },
+      "google_ads.set_budget": { "kind": "budget", "action": "check", "campaign_arg": "campaign_id", "value_arg": "amount_micros", "scale": 1000000 }
+    }
+  }
+}
+```
+
+- `caps`: today's spend against the daily budgets, the month's spend as the
+  budgets would end it, and one campaign's daily budget, in `currency`. 0
+  turns a cap off.
+- `steps`: how far one change may move a budget or bid (a larger step asks a
+  person first), how many changes a day (at most 5000), and the hours between
+  two changes to one campaign (a raise sooner asks a person first).
+- `approval`: a budget raise over `budget_increase_over`, and with `new_spend`
+  turning anything on, asks a person first.
+- `kill_switch`: over the last `hours`, once `min_spend` is spent, a cost per
+  conversion over `target_cpa` × `cpa_multiple`, or a return on spend under
+  `roas_floor`, turns the kill switch on (in enforce mode). While it is on, a
+  held key may only pause, until a person resets it. A rule whose figures are
+  not known is not applied: with conversions in another currency (or none
+  recorded) in those hours the cost per conversion is not known, and with
+  sales in another currency the return on spend is not; neither trips the
+  switch, and a write that rests on the rule asks instead.
+- `anomaly`: when the last hour's spend is over `spend_multiple` times the
+  median hour of the `baseline_hours` before it, a change that adds spend asks
+  a person first.
+- `tools`: `action` is `allow`, `check` (held to the caps and steps), `ask` or
+  `deny`; deny wins over ask. A tool the policy does not list gets
+  `default_action`.
+
+`PUT` saves the three fields whole; unknown keys are refused, never dropped.
+A limit the policy leaves out is saved at its starting value (the values a
+`GET` answers before the first save), never as 0, which turns a limit off.
+`GET` on an account that never saved them answers `saved: false` with the
+policy it would start from.
+
+## Checking a change made elsewhere
+
+Prosper202 makes no call to an ad platform's budget or bid tools. An agent
+that is about to call one asks first:
+
+```http
+POST /api/v3/agent-guard/check
+{"tool": "google_ads.set_budget", "args": {"campaign_id": "123", "amount_micros": 65000000}, "budgets": {"123": 50}, "will_run": true}
+```
+
+```json
+{"data": {"decision": "ask", "may_run": false, "logged_as_run": false, "mode": "enforce",
+  "reasons": [{"code": "step_too_big", "text": "Raises the budget by 30%; the most per step is 20% (up to 60)."}],
+  "campaign": "123", "from": 50, "to": 65, "change_pct": 30, "log_id": 812, "enabled": true}}
+```
+
+Pass the amounts read from the platform (`budgets`, `bids`, `paused_budgets`,
+by campaign id) so the caps and steps are checked against them. Under a daily,
+monthly or per-campaign cap, `budgets` lists every running campaign's daily
+budget and `paused_budgets` the paused ones', since the caps add them all up;
+a call that raises or turns on spend without them asks, since what they add up
+to is not known. A logged check keeps the tool's arguments with any whose name
+says it holds a credential (a token, secret, password or key) replaced by
+`[redacted]`. `may_run` is true when the limits are off or allow the call in
+enforce mode. With `will_run`, an allowed call is logged as run and counts
+toward the change limit and the cooldown; such checks to one account are made
+one at a time, so two cannot both be let through on the same count (409
+`conflict` after 15 seconds' wait).
+
+## The log
+
+`GET /agent-guard/log` lists each write a held key sent and each check, with
+the decision, its reasons, whether it ran, the arguments and the policy
+version, keeping only the fields the policy's `audit` lists (all of them when
+it is empty). Entries are kept 90 days. `meta.before` names the id to pass as
+`before` for the next page.

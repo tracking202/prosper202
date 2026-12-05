@@ -208,6 +208,21 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Account › AI agent limits: the caps, step limits and kill switch an agent's writes are held to, and the check
+	// an agent asks before a change it makes on an ad platform itself. Changing the limits is a person's, so no tool does.
+	{Name: "agent_guard_show", Command: []string{"agent-guard", "show"}, Title: "AI agent limits and spend against them", Kind: mcpRead,
+		Note:  "Whether the limits are on, in their dry run or enforcing, the caps and step limits, the kill switch, and spend today and this month against the caps. A person changes them on Account › AI agent limits.",
+		Words: []string{"ai agent limits", "spend caps", "agent spend limit", "kill switch", "budget guardrails", "how much may the agent spend", "agent guard"}},
+	{Name: "agent_guard_check", Command: []string{"agent-guard", "check"}, Title: "Check a change against the AI agent limits", Kind: mcpRead,
+		Required: []string{"tool"},
+		JSON: map[string]mcpProperty{
+			"args":           {Type: "object", Description: "The tool's arguments, as it would be called."},
+			"budgets":        {Type: "object", Description: "Current daily budget by campaign id, in the limits' currency: the campaign the change touches, and under a daily, monthly or per-campaign cap every running campaign."},
+			"bids":           {Type: "object", Description: "Current bid of each campaign the change touches, by campaign id."},
+			"paused-budgets": {Type: "object", Description: "Daily budget of each paused campaign, by id: under a cap, every paused campaign, for turning one on."},
+		},
+		Note:  "Ask before changing a budget, bid or status on an ad platform yourself: go ahead only when may_run is true; on ask, show the user the reasons and wait for their yes. Every check is logged; will_run true logs an allowed change as made.",
+		Words: []string{"check spend limit", "may i raise the budget", "before changing a budget", "agent guardrail check", "approval rule", "spend cap check", "ai agent limits"}},
 	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
 		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",

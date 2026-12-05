@@ -283,6 +283,15 @@ var searchTasks = []searchTask{
 			"what did chatgpt ads cost", "chatgpt ads spend per ad", "openai ads spend by day"}},
 
 	// Account menu
+	{Run: "p202 agent-guard show", Pages: []string{"AI agent limits"},
+		Phrases: []string{"ai agent limits", "agent spend cap", "spend caps for agents", "kill switch", "budget guardrails",
+			"limit what the agent may spend", "agent decision log"}},
+	{Run: "p202 agent-guard set --daily-cap 500",
+		Phrases: []string{"daily spend cap", "cap agent spend", "monthly spend cap", "largest budget raise", "agent changes that need approval"}},
+	{Run: "p202 agent-guard kill",
+		Phrases: []string{"stop the agent", "turn the kill switch on", "freeze agent changes"}},
+	{Run: "p202 agent-guard check",
+		Phrases: []string{"may the agent raise the budget", "check a budget change against the limits"}},
 	{Run: "p202 user prefs update", Pages: []string{"Personal Settings"},
 		Phrases: []string{"my preferences", "report defaults", "privacy setting", "same ip fallback"}},
 	{Run: "p202 click-filter get",
@@ -301,7 +310,7 @@ var searchTasks = []searchTask{
 		Phrases: []string{"record held sales", "held notifications", "sales in another currency", "currency mismatch"}},
 	// The CLI's own setting: the docs call it the install's base URL, and
 	// its summary the URL the API is reached at.
-	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url"}},
+	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url", "api base url"}},
 	{Run: "p202 skill install", Pages: []string{"AI Skills"},
 		Phrases: []string{"media buyer skills", "install skills for claude", "claude code skills", "ad account audit skill",
 			"weekly performance review", "search terms cleanup", "creative fatigue check"}},

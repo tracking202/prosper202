@@ -210,6 +210,12 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // The account's AI agent limits: GET and PUT /agent-guard,
+                    // POST /agent-guard/kill and /reset, GET /agent-guard/log,
+                    // and POST /agent-guard/check. A write a key they hold
+                    // sends is refused with 403 guard_ask, guard_denied or
+                    // guard_dry_run when they do not allow it. Not stageable.
+                    'agent_guard' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).
