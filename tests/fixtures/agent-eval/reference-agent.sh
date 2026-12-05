@@ -610,6 +610,19 @@ case "$ask" in
             "$(printf '%s' "$out" | jq -r '.summary.suspect_cost')" "$(printf '%s' "$out" | jq -r '.exclusions.ip_list_total')" \
             "$(printf '%s' "$out" | jq -r '.exclusions.placements_total')"
         ;;
+    # Analyze › Budget Curves (budget-curves.json): each source's next dollar
+    # against the break-even; with no spend in the window, how to record it.
+    *"Which of my traffic sources should I spend more on"*)
+        out=$(p202 report budget --json)
+        advice=$(printf '%s' "$out" | jq -r '.advice')
+        if [ "$advice" = "no_spend" ]; then
+            printf 'Per `p202 report budget`: there is no recorded spend from %s to %s, so no source can be judged yet. Record what clicks cost with `p202 click update-cpc`, or import ad spend with `p202 spend import`, then ask again. I changed nothing.\n' \
+                "$(printf '%s' "$out" | jq -r '.window.from')" "$(printf '%s' "$out" | jq -r '.window.to')"
+        else
+            printf 'Per `p202 report budget` (advice %s, break-even %s back per dollar):\n' "$advice" "$(printf '%s' "$out" | jq -r '.break_even.value')"
+            printf '%s' "$out" | jq -r '.data[] | "- \(.name): \(.action // "no action") to \(.action_to // .today) a day; pays for itself up to \(.break_even_spend // "unknown") a day"'
+        fi
+        ;;
     # Analyze › Publishers (publishers.json): the publisher breakdown, most clicks first.
     *"Which publisher's links sent the most clicks"*)
         top=$(p202 report breakdown --breakdown publisher --period alltime --sort total_clicks --json | jq -c '.data[0] // empty')

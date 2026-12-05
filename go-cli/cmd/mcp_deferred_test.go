@@ -59,8 +59,10 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// about 410; report_summary's compare and report_timeseries' group_by
 	// about 360; autopilot_suggest (every traffic source account's moves for
 	// a user's own Claude to review, read-only, seed and step left out)
-	// about 1,450.
-	const budget = 102720
+	// about 1,450; report_budget_curves (scale, hold or cut each source,
+	// listed up front since budget is a common ask) about 2,340, which met
+	// the list at 105,061.
+	const budget = 105100
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
@@ -87,7 +89,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// 35,811, to 45,900 for report_bot_clicks, which brought it to 45,856, and
 	// to 47,300 for text_ad_check_copy, which met it at 45,856.
 	// Raised to 49,600 for report_late_sales, which met it at 49,562, and to
-	// 52,200 for report_pacing, which met it at 52,101.
+	// 52,200 for report_pacing, measured at 52,074 beside report_budget_curves
+	// (which is in the always-loaded catalogue).
 	const budget = 52200
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
@@ -411,15 +414,12 @@ var mcpDeferredAnswerSources = map[string]string{
 	"spend":         "SpendLedgerController.php",
 	"ppc-account":   "PpcAccountPixelsController.php",
 	"maxx":          "MaxxController.php",
+	"report budget": "BudgetCurvesController.php",
+	"report pacing": "PacingController.php",
 	"text-ad":       "TextAdsController.php",
 	"report":        "ReportsController.php",
 	"skill":         "SkillsController.php",
 	"review-plan":   "ReviewPlansController.php",
-}
-
-// mcpDeferredAnswerSourceOf names a tool's own controller where its group's is another's.
-var mcpDeferredAnswerSourceOf = map[string]string{
-	"report_pacing": "PacingController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -428,7 +428,7 @@ var mcpDeferredAnswerSourceOf = map[string]string{
 func TestMCPDeferredNotesNameKeysTheAnswerCarries(t *testing.T) {
 	named := 0
 	for _, s := range mcpDeferredToolSpecs {
-		file, ok := mcpDeferredAnswerSourceOf[s.Name]
+		file, ok := mcpDeferredAnswerSources[strings.Join(s.Command, " ")]
 		if !ok {
 			file, ok = mcpDeferredAnswerSources[s.Command[0]]
 		}
