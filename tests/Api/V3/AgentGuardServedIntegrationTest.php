@@ -29,6 +29,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
     private static string $base = '';
     private static string $log = '';
     private static string $state = '';
+    private static string $prepend = '';
     /** @var array<string, string> */
     private static array $keys = [];
 
@@ -51,10 +52,18 @@ final class AgentGuardServedIntegrationTest extends TestCase
         $port = (int) substr($name, strrpos($name, ':') + 1);
         fclose($probe);
         self::$log = (string) tempnam(sys_get_temp_dir(), 'p202srv');
+        // `php -S` answers 501 to a method in lower case, which Apache hands
+        // PHP as sent; the header stands in for that spelling.
+        self::$prepend = (string) tempnam(sys_get_temp_dir(), 'p202method');
+        file_put_contents(self::$prepend, '<?php if (isset($_SERVER[\'HTTP_X_P202_TEST_METHOD\'])) { $_SERVER[\'REQUEST_METHOD\'] = $_SERVER[\'HTTP_X_P202_TEST_METHOD\']; }');
         $env = getenv();
         $env['P202_SERVER_STATE_DIR'] = self::$state;
         self::$server = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log, '-S', "127.0.0.1:$port", '-t', $root],
+            // opcache on, as a served install runs: file_update_protection=0,
+            // or a file changed in the last 2 seconds is left unoptimized.
+            [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
+                '-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', '-d', 'opcache.file_update_protection=0',
+                '-d', 'auto_prepend_file=' . self::$prepend, '-S', "127.0.0.1:$port", '-t', $root],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,
@@ -77,8 +86,10 @@ final class AgentGuardServedIntegrationTest extends TestCase
             proc_terminate(self::$server);
             proc_close(self::$server);
         }
-        if (self::$log !== '') {
-            @unlink(self::$log);
+        foreach ([self::$log, self::$prepend] as $file) {
+            if ($file !== '') {
+                @unlink($file);
+            }
         }
         if (self::$state !== '') {
             exec('rm -rf ' . escapeshellarg(self::$state));
@@ -87,6 +98,15 @@ final class AgentGuardServedIntegrationTest extends TestCase
             self::cleanUp();
             self::$db->close();
             self::$db = null;
+        }
+    }
+
+    protected function setUp(): void
+    {
+        self::requireScratch();
+        // Each test reads the log from empty.
+        foreach (['202_agent_guard', '202_agent_guard_log'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
     }
 
@@ -119,9 +139,13 @@ final class AgentGuardServedIntegrationTest extends TestCase
     private static function request(string $method, string $path, string $key, ?array $body = null): array
     {
         $ch = curl_init(self::$base . '/api/v3' . $path);
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CUSTOMREQUEST => $method,
+        $headers = ['Content-Type: application/json', 'Authorization: Bearer ' . $key];
+        if ($method !== strtoupper($method)) {
+            $headers[] = 'X-P202-Test-Method: ' . $method;
+        }
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CUSTOMREQUEST => strtoupper($method),
             CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*',
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $key]]);
+            CURLOPT_HTTPHEADER => $headers]);
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, (string) json_encode($body));
         }
@@ -199,5 +223,45 @@ final class AgentGuardServedIntegrationTest extends TestCase
         [$status, , $raw] = self::request('DELETE', '/ppc-networks/' . (int) $body['data']['ppc_network_id'], self::$keys['plain']);
         self::assertContains($status, [200, 204], $raw);
         self::assertCount(6, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did was logged');
+    }
+
+    public function testAMethodSpelledInLowerCaseIsHeldAsTheSameMethod(): void
+    {
+        self::requireScratch();
+        $this->save('enforce');
+        [$status, $body, $raw] = self::request('POST', '/ppc-networks', self::$keys['plain'], ['ppc_network_name' => 'Lower-case source']);
+        self::assertSame(201, $status, $raw . $this->serverLog());
+        $id = (int) $body['data']['ppc_network_id'];
+        $before = self::sources();
+
+        [$status, $body, $raw] = self::request('delete', '/ppc-networks/' . $id, self::$keys['ai']);
+        self::assertSame([403, 'guard_ask'], [$status, $body['code'] ?? null], 'a delete in lower case asks as DELETE does: ' . $raw . $this->serverLog());
+        self::assertSame($before, self::sources());
+
+        [$status, $body, $raw] = self::request('delete', '/ppc-networks/' . $id . '?staged=1', self::$keys['ai']);
+        self::assertSame(202, $status, 'staged=1 on a delete in lower case is a proposal: ' . $raw . $this->serverLog());
+        self::assertNotSame('', (string) ($body['data']['change_id'] ?? ''), $raw);
+        self::assertSame($before, self::sources());
+
+        [$status, , $raw] = self::request('DELETE', '/ppc-networks/' . $id, self::$keys['plain']);
+        self::assertContains($status, [200, 204], $raw);
+    }
+
+    public function testACheckWithoutTheCurrentBudgetAsksWithOpcacheOn(): void
+    {
+        self::requireScratch();
+        $policy = Policy::starting('USD');
+        $policy['mode'] = 'enforce';
+        $policy['tools']['g.set_budget'] = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        [$status, , $raw] = self::request('PUT', '/agent-guard', self::$keys['plain'], ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
+        self::assertSame(200, $status, $raw . $this->serverLog());
+
+        foreach ([[], ['budgets' => ['c2' => 5]]] as $given) {
+            [$status, $body, $raw] = self::request('POST', '/agent-guard/check', self::$keys['ai'], ['tool' => 'g.set_budget', 'args' => ['campaign_id' => 'c1', 'amount' => 100000]] + $given);
+            self::assertSame(200, $status, $raw . $this->serverLog());
+            self::assertSame(['ask', false, ['unknown_current']], [$body['data']['decision'], $body['data']['may_run'], array_column($body['data']['reasons'], 'code')], $raw);
+        }
+        [$status, $body, $raw] = self::request('POST', '/agent-guard/check', self::$keys['ai'], ['tool' => 'g.set_budget', 'args' => ['campaign_id' => 'c1', 'amount' => 100000], 'budgets' => ['c1' => 50]]);
+        self::assertSame(['ask', ['step_too_big']], [$body['data']['decision'] ?? null, array_column($body['data']['reasons'] ?? [], 'code')], $raw);
     }
 }

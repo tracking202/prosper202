@@ -10939,7 +10939,8 @@ paths:
         required. Unknown keys are refused, never dropped. Needs the
         `access_to_personal_settings` permission, as making a key does, and
         a key the limits hold is refused (403) whatever its scope. A policy
-        without `currency` takes the account's.
+        without `currency` takes the account's, and a limit it leaves out is
+        saved at its starting value, never as 0 (off).
       operationId: updateAgentGuard
       requestBody:
         required: true

@@ -43,12 +43,13 @@ final class PolicyTest extends TestCase
         self::assertArrayHasKey('policy.limits', Policy::errors(['limits' => []] + $p));
     }
 
-    public function testAPolicyWithoutAGroupIsStoredWithItsOffValues(): void
+    public function testAPolicyWithoutAGroupIsStoredWithItsStartingValues(): void
     {
-        $n = Policy::normalized(['mode' => 'enforce', 'tools' => []], 'GBP');
+        $n = Policy::normalized(['mode' => 'enforce', 'tools' => [], 'steps' => ['cooldown_hours' => 0]], 'GBP');
         self::assertSame(['version' => 1, 'mode' => 'enforce', 'currency' => 'GBP', 'default_action' => 'ask'], array_slice($n, 0, 4));
         self::assertSame(['budget_increase_over' => 0, 'new_spend' => true], $n['approval']);
-        self::assertSame(['spend_multiple' => 0, 'baseline_hours' => 0], $n['anomaly']);
+        self::assertSame(['spend_multiple' => 3, 'baseline_hours' => 24], $n['anomaly'], 'a limit left out is the starting one, never 0 (off)');
+        self::assertSame(['max_budget_change_pct' => 20, 'max_bid_change_pct' => 15, 'max_changes_per_24h' => 12, 'cooldown_hours' => 0], $n['steps'], 'one given as 0 stays off');
         self::assertSame([], Policy::errors($n));
     }
 

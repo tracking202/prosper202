@@ -168,7 +168,8 @@ final class GuardEngine
             $from = is_array($cur) && array_key_exists($key, $cur) ? self::num($cur[$key]) : NAN;
             if (!$okTo) {
                 $deny[] = ['code' => 'bad_value', 'text' => 'Can’t read the new value from ' . ($valueArg ?? 'the arguments') . '.'];
-            } elseif (!($from >= 0)) {
+            } elseif (is_nan($from) || $from < 0) {
+                // Not `!($from >= 0)`: with opcache on, that answered false for NAN (PHP 8.3 and 8.5).
                 $ask[] = ['code' => 'unknown_current', 'text' => 'The current ' . $kind . ' for ' . ($key !== '' ? $key : 'this item') . ' isn’t known, so the size of the change can’t be checked.'];
             } elseif ($to > $from) {
                 $up = true;
@@ -176,7 +177,7 @@ final class GuardEngine
                 $maxRaw = $kind === 'budget' ? ($S['max_budget_change_pct'] ?? null) : ($S['max_bid_change_pct'] ?? null);
                 if (self::gt0($maxRaw) && $pct > self::num($maxRaw) + 1e-9) {
                     $max = self::num($maxRaw);
-                    $deny[] = ['code' => 'step_too_big', 'text' => 'Raises the ' . $kind . ' by ' . (is_finite($pct) ? self::js(self::r1($pct)) . '%' : 'more than 100%')
+                    $ask[] = ['code' => 'step_too_big', 'text' => 'Raises the ' . $kind . ' by ' . (is_finite($pct) ? self::js(self::r1($pct)) . '%' : 'more than 100%')
                         . '; the most per step is ' . self::js($maxRaw) . '% (up to ' . self::js(self::r1($from * (1 + $max / 100))) . ').'];
                 }
             }

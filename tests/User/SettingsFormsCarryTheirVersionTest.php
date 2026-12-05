@@ -57,7 +57,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="egress_action" value="forget"' => 'removes the saved proxy; posts no values',
         ],
         '202-account/agent-limits.php' => [
-            'value="kill"' => 'turns the kill switch on or off; rewrites no shown value',
+            'id="agent-limits-kill"' => 'turns the kill switch on or off; rewrites no shown value',
+            'id="agent-limits-repair-kill"' => 'turns the kill switch on while the stored limits do not read; rewrites no shown value',
+            'value="start_over"' => 'shown only while the stored limits do not read, so no version of them is shown to carry; replaces them with the starting limits in a dry run',
         ],
         '202-account/api-integrations.php' => [
             'name="postback_auth_action" value="rotate"' => 'names the credential it rotates',

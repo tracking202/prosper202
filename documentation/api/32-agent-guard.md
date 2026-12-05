@@ -39,6 +39,16 @@ Every write a held key sends through the v3 API is one of the policy's tools:
 for one area (`campaigns.write`, `rotators.delete`) takes the general one's
 place when the policy lists it.
 
+A write that removes something without being sent as `DELETE` is checked as a
+`delete`: deleting or resetting subids, undoing an upload, merging LTV
+customers or companies, revoking a Maxx site, archiving an experiment,
+scheduling a deletion (`POST /system/retention/delete-before`), changing
+automatic deletion (`PUT /system/retention`), replacing a redirector's rules
+(`PUT /rotators/{id}/rules`, whatever the new set keeps), and a sync job or
+re-sync that prunes. A method's case does not matter: `delete` is `DELETE`.
+Only the v3 API is held; the v1, v2 and legacy APIs, which an AI
+connection's key cannot use, are not.
+
 - **Dry run** (`mode: dry_run`, where an account starts): every write is
   refused with `guard_dry_run` and logged with what the limits would decide.
 - **Enforce**: a write the limits allow runs. One they would ask about is
@@ -50,10 +60,17 @@ place when the policy lists it.
 - A decision that rests on something the account cannot read (spend or
   conversions in another currency, a campaign's budget the platform did not
   answer, a campaign being turned on that is in neither budget list, a create
-  tool with no `value_arg` under a cap) asks instead of allowing. Conversions
+  tool with no `value_arg` under a cap, a campaign id longer than the log's 128
+  characters while a cooldown is set) asks instead of allowing. Conversions
   in another currency are not counted toward the cost per conversion. An ad
   group or ad being turned on spends within its campaign's budget, so it adds
   nothing to the caps.
+- Limits whose stored policy does not read refuse every key's writes, held or
+  not, since who they hold is not known. A person signed in starts over on
+  Account › AI agent limits, which saves the starting limits in a dry run
+  holding every API key and keeps the kill switch as it is; the kill switch
+  can be turned on there too. Before the 1.9.81 upgrade has run there are no
+  limits to read; after it, a missing table refuses as well.
 - A held key's writes to one account are checked and run one at a time: the
   decision, its log entry and the write happen before the next is checked. A
   write that waits more than 15 seconds for another is refused with 409
@@ -90,8 +107,9 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 - `caps`: today's spend against the daily budgets, the month's spend as the
   budgets would end it, and one campaign's daily budget, in `currency`. 0
   turns a cap off.
-- `steps`: how far one change may move a budget or bid, how many changes a day
-  (at most 5000), and the hours between two changes to one campaign.
+- `steps`: how far one change may move a budget or bid (a larger step asks a
+  person first), how many changes a day (at most 5000), and the hours between
+  two changes to one campaign (a raise sooner asks a person first).
 - `approval`: a budget raise over `budget_increase_over`, and with `new_spend`
   turning anything on, asks a person first.
 - `kill_switch`: over the last `hours`, once `min_spend` is spent, a cost per
@@ -110,6 +128,8 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
   `default_action`.
 
 `PUT` saves the three fields whole; unknown keys are refused, never dropped.
+A limit the policy leaves out is saved at its starting value (the values a
+`GET` answers before the first save), never as 0, which turns a limit off.
 `GET` on an account that never saved them answers `saved: false` with the
 policy it would start from.
 
@@ -124,7 +144,7 @@ POST /api/v3/agent-guard/check
 ```
 
 ```json
-{"data": {"decision": "deny", "may_run": false, "logged_as_run": false, "mode": "enforce",
+{"data": {"decision": "ask", "may_run": false, "logged_as_run": false, "mode": "enforce",
   "reasons": [{"code": "step_too_big", "text": "Raises the budget by 30%; the most per step is 20% (up to 60)."}],
   "campaign": "123", "from": 50, "to": 65, "change_pct": 30, "log_id": 812, "enabled": true}}
 ```

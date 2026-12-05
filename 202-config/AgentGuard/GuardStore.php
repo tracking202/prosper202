@@ -19,7 +19,11 @@ final class GuardStore
     /** The kinds whose executed writes count as changes to what spends. */
     public const COUNTED_KINDS = ['budget', 'bid', 'pause', 'enable', 'create'];
     public const KEEP_DAYS = 90;
+    /** The width of the log's campaign column, in characters. */
+    public const CAMPAIGN_WIDTH = 128;
     private const PRUNE_BATCH = 200;
+    /** The version whose upgrade makes the guard's tables. */
+    public const FIRST_VERSION = '1.9.81';
 
     public function __construct(private readonly Connection $conn)
     {
@@ -36,8 +40,9 @@ final class GuardStore
             $this->conn->bind($stmt, 'i', [$userId]);
             $row = $this->conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            // Before 1.9.81's upgrade the table is not there, and no guard can have been set.
-            if (self::tableMissing($e)) {
+            // Before 1.9.81's upgrade the table is not there, and no guard can
+            // have been set. After it, a missing table is not "no limits".
+            if (self::tableMissing($e) && $this->storedVersionBefore(self::FIRST_VERSION)) {
                 return null;
             }
             throw $e;
@@ -47,11 +52,11 @@ final class GuardStore
         }
         $policy = json_decode((string) $row['policy'], true);
         if (!is_array($policy) || Policy::errors($policy) !== []) {
-            throw new \RuntimeException('The spend guard\'s stored policy for account ' . $userId . ' does not read as a policy; save it again on Account › AI agent limits.');
+            throw new UnreadableGuardException('The spend guard\'s stored policy for account ' . $userId . ' does not read as a policy; start over from the starting limits on Account › AI agent limits, signed in.');
         }
         $appliesTo = (string) $row['applies_to'];
         if (!in_array($appliesTo, self::APPLIES_TO, true)) {
-            throw new \RuntimeException('The spend guard for account ' . $userId . ' holds an unknown set of keys (' . $appliesTo . '); save it again.');
+            throw new UnreadableGuardException('The spend guard for account ' . $userId . ' holds an unknown set of keys (' . $appliesTo . '); start over from the starting limits on Account › AI agent limits, signed in.');
         }
 
         return [
@@ -93,7 +98,12 @@ final class GuardStore
         $this->conn->bind($stmt, 'iisisi', [$killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by, $userId]);
         $this->conn->executeUpdate($stmt);
 
-        return $this->load($userId) !== null;
+        // Whether the row is there, not whether its policy reads: the switch
+        // is written either way, and is what holds while the policy does not.
+        $stmt = $this->conn->prepareWrite('SELECT 1 AS present FROM ' . TableRegistry::AGENT_GUARD . ' WHERE user_id = ? LIMIT 1');
+        $this->conn->bind($stmt, 'i', [$userId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**
@@ -135,7 +145,7 @@ final class GuardStore
             mb_substr($path, 0, 255),
             mb_substr((string) $res['tool'], 0, 64),
             (string) $res['kind'],
-            $campaign === null ? null : mb_substr((string) $campaign, 0, 128),
+            $campaign === null ? null : mb_substr((string) $campaign, 0, self::CAMPAIGN_WIDTH),
             $kept('from') ? self::finiteOrNull($res['from'] ?? null) : null,
             $kept('to') ? self::finiteOrNull($res['to'] ?? null) : null,
             $kept('change_pct') ? self::finiteOrNull($res['change_pct'] ?? null) : null,
@@ -259,6 +269,23 @@ final class GuardStore
         $stmt = $this->conn->prepareWrite('DELETE FROM ' . TableRegistry::AGENT_GUARD_LOG . ' WHERE user_id = ? AND created_ms < ? ORDER BY created_ms LIMIT ' . self::PRUNE_BATCH);
         $this->conn->bind($stmt, 'ii', [$userId, $nowMs - self::KEEP_DAYS * 86400000]);
         $this->conn->executeUpdate($stmt);
+    }
+
+    /**
+     * Whether 202_version names a version before $version. False when it
+     * cannot be read or is not a version: the caller then refuses.
+     */
+    private function storedVersionBefore(string $version): bool
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT version FROM 202_version LIMIT 1');
+            $row = $this->conn->fetchOne($stmt);
+        } catch (\Throwable) {
+            return false;
+        }
+        $stored = is_array($row) ? (string) ($row['version'] ?? '') : '';
+
+        return preg_match('/\A\d+(\.\d+)*[a-z]?\z/', $stored) === 1 && version_compare($stored, $version, '<');
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the guard's own table. */

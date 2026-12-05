@@ -97,9 +97,10 @@ final class AgentGuardGate
      * let through (a log id answered) keeps the account's lock: the caller
      * calls release() once the write has run or failed.
      *
+     * @param array<string, mixed> $body the request's body, which decides whether some writes remove (RouteTool::removes())
      * @throws GuardRefusedException when the write may not run
      */
-    public function check(int $accountId, string $method, string $path, string $area, string $source, bool $stageable): ?int
+    public function check(int $accountId, string $method, string $path, string $area, string $source, bool $stageable, array $body = []): ?int
     {
         if (!$this->holds($accountId)) {
             return null;
@@ -124,7 +125,7 @@ final class AgentGuardGate
                 return null;
             }
             $guard = $this->guard($accountId);
-            $call = RouteTool::of($method, $path, $area, $guard['policy']);
+            $call = RouteTool::of($method, $path, $area, $guard['policy'], $body);
 
             return $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable);
         } catch (\Throwable $e) {
@@ -304,6 +305,13 @@ final class AgentGuardGate
         if ($caps && $kind === 'create' && !(is_string($rule['value_arg'] ?? null) && $rule['value_arg'] !== '')) {
             $read['unknown']['campaign_budget'] = 'The policy names no argument of ' . $call['tool']
                 . ' that holds the new daily budget (value_arg), so what it adds to the caps is not known.';
+        }
+        // The log keeps a campaign id to CAMPAIGN_WIDTH characters, so a longer
+        // one never meets its earlier changes: its cooldown is not known.
+        $campaign = $res['campaign'] ?? null;
+        if (is_string($campaign) && mb_strlen($campaign) > GuardStore::CAMPAIGN_WIDTH && $policy['steps']['cooldown_hours'] > 0) {
+            $read['unknown']['campaign_id'] = 'The campaign id is over ' . GuardStore::CAMPAIGN_WIDTH
+                . ' characters, longer than the log keeps, so when it last changed is not known.';
         }
         $unknown = GuardState::relevantUnknowns($policy, $kind, $read['unknown']);
         if ($res['decision'] === 'allow' && ($rule['action'] ?? null) === 'check' && $unknown !== []) {

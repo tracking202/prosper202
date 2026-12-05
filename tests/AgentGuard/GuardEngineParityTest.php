@@ -274,6 +274,50 @@ final class GuardEngineParityTest extends TestCase
         }
     }
 
+    /**
+     * A served install runs with opcache's optimizer on, and often its JIT,
+     * while the CLI runs without either, so one file can decide differently
+     * there (an unknown current budget was once read as known). The port is
+     * run again in a process with opcache on, without and with the JIT, and
+     * held to the reference engine.
+     */
+    public function testThePortDecidesAsTheReferenceEngineWithOpcacheOn(): void
+    {
+        if (!extension_loaded('Zend OPcache')) {
+            if (getenv('CI') !== false && getenv('CI') !== '') {
+                self::fail('opcache is not loaded, so the guard cannot be run as a served install runs it.');
+            }
+            self::markTestSkipped('opcache is not loaded.');
+        }
+        $cases = array_merge(self::written(), self::seeded(400));
+        $want = self::reference($cases);
+        foreach (['optimizer' => ['opcache.jit=disable'], 'jit' => ['opcache.jit=tracing', 'opcache.jit_buffer_size=32M']] as $run => $ini) {
+            // file_update_protection=0: opcache leaves a file changed in the
+            // last 2 seconds uncached and unoptimized, which hid the defect.
+            $command = [PHP_BINARY, '-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', '-d', 'opcache.file_update_protection=0'];
+            foreach ($ini as $setting) {
+                array_push($command, '-d', $setting);
+            }
+            array_push($command, __DIR__ . '/guard-port-harness.php', (string) self::NOW);
+            $proc = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            self::assertIsResource($proc);
+            fwrite($pipes[0], json_encode($cases, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+            fclose($pipes[0]);
+            $out = stream_get_contents($pipes[1]);
+            $err = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($proc), 'the port under opcache (' . $run . ') failed: ' . $err);
+            $got = json_decode((string) $out, true, 512, JSON_THROW_ON_ERROR);
+            self::assertTrue($got['opcache'], 'the child process (' . $run . ') ran without opcache');
+            self::assertSame($run === 'jit', $got['jit'], 'the child process (' . $run . ') ran with the JIT ' . ($got['jit'] ? 'on' : 'off'));
+            self::assertCount(count($cases), $got['cases']);
+            foreach ($cases as $i => $case) {
+                self::same($want[$i], $got['cases'][$i], 'opcache ' . $run . ' case ' . $i . ' (' . $case['call']['tool'] . ')');
+            }
+        }
+    }
+
     public function testThePolicyChecksAnswerAsTheReferenceEngine(): void
     {
         $policies = [

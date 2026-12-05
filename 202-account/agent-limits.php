@@ -9,6 +9,7 @@ use Api\V3\Controllers\AgentGuardController;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AgentGuardGate;
+use Prosper202\AgentGuard\UnreadableGuardException;
 
 /*
  * Account › AI agent limits: the caps, step limits, approvals and kill switch
@@ -41,8 +42,8 @@ $numberFields = [
     'daily_spend' => ['caps', 'daily_spend', 'Daily spend cap', 'The most the account may spend in a UTC day. 0 turns it off.', 'money'],
     'monthly_spend' => ['caps', 'monthly_spend', 'Monthly spend cap', 'The most the account may spend in a UTC month, projected from today\'s budgets. 0 turns it off.', 'money'],
     'campaign_daily_budget' => ['caps', 'campaign_daily_budget', 'Largest campaign budget', 'The largest daily budget one campaign may have. 0 turns it off.', 'money'],
-    'max_budget_change_pct' => ['steps', 'max_budget_change_pct', 'Largest budget raise', 'In percent, in one change.', '%'],
-    'max_bid_change_pct' => ['steps', 'max_bid_change_pct', 'Largest bid raise', 'In percent, in one change.', '%'],
+    'max_budget_change_pct' => ['steps', 'max_budget_change_pct', 'Largest budget raise', 'In percent, in one change; a larger one waits for you.', '%'],
+    'max_bid_change_pct' => ['steps', 'max_bid_change_pct', 'Largest bid raise', 'In percent, in one change; a larger one waits for you.', '%'],
     'max_changes_per_24h' => ['steps', 'max_changes_per_24h', 'Changes in 24 hours', 'The most changes to what spends.', ''],
     'cooldown_hours' => ['steps', 'cooldown_hours', 'Hours between raises', 'Before the same campaign may be raised again.', 'hours'],
     'budget_increase_over' => ['approval', 'budget_increase_over', 'Ask a person for raises over', 'A raise larger than this a day waits for a person. 0 turns it off.', 'money'],
@@ -67,10 +68,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $action = isset($_POST['action']) && is_string($_POST['action']) ? $_POST['action'] : '';
     try {
         if ($action === 'kill' || $action === 'reset') {
-            $controller->kill([], $action === 'kill');
+            try {
+                $controller->kill([], $action === 'kill');
+            } catch (UnreadableGuardException) {
+                // The switch is written before the limits are read back.
+            }
             p202_account_flash('ok', $action === 'kill'
                 ? 'The kill switch is on: keys the limits hold may only pause until you reset it.'
                 : 'The kill switch is reset.');
+            p202_account_redirect($self);
+        }
+        if ($action === 'start_over') {
+            $controller->startOver();
+            p202_account_flash('ok', 'The limits are back at their starting values, in a dry run that holds every API key. Check them and save.');
             p202_account_redirect($self);
         }
         if ($action !== 'save') {
@@ -118,9 +128,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 $view = null;
 $entries = [];
 $readError = '';
+$unreadable = false;
 try {
     $view = $controller->get()['data'];
     $entries = $controller->log(['limit' => '50'])['data'];
+} catch (UnreadableGuardException $failed) {
+    error_log('202-account: AI agent limits do not read: ' . $failed->getMessage());
+    $unreadable = true;
+    $readError = 'The saved AI agent limits do not read, so every write an API key sends is refused until they are saved again. Start over from the starting limits, then set them as you want them.';
 } catch (\Throwable $failed) {
     error_log('202-account: AI agent limits could not be read: ' . $failed->getMessage());
     $readError = 'The AI agent limits could not be read just now. Nothing is shown rather than limits that may not be the ones in force.';
@@ -157,6 +172,26 @@ template_top('AI agent limits');
 
 <?php if ($view === null) { ?>
     <?php echo p202_flash('bad', $readError); ?>
+    <?php if ($unreadable) { ?>
+<div class="p202-panel">
+    <div class="p202-panel__head"><h2 class="p202-panel__title">Start over</h2></div>
+    <div class="p202-panel__body">
+        <p class="text-secondary">Saves the starting limits in a dry run that holds every API key: each write a key sends is refused and logged with what the limits would decide. The kill switch stays as it is.</p>
+        <div class="p202-form-actions">
+            <form method="post" action="<?php echo $e(get_absolute_url() . $self); ?>">
+                <?php echo p202_account_token_field(); ?>
+                <input type="hidden" name="action" value="start_over">
+                <button type="submit" class="btn btn-primary">Start over from the starting limits</button>
+            </form>
+            <form method="post" id="agent-limits-repair-kill" action="<?php echo $e(get_absolute_url() . $self); ?>">
+                <?php echo p202_account_token_field(); ?>
+                <input type="hidden" name="action" value="kill">
+                <button type="submit" class="btn btn-danger">Turn the kill switch on</button>
+            </form>
+        </div>
+    </div>
+</div>
+    <?php } ?>
 <?php } else {
     $currency = (string) $view['policy']['currency'];
     $money = static fn (float $amount): string => $e(dollar_format($amount, $currency));
@@ -278,7 +313,7 @@ template_top('AI agent limits');
             <div class="p202-panel__head"><h2 class="p202-panel__title">Kill switch</h2></div>
             <div class="p202-panel__body">
                 <p class="text-secondary">While it is on, keys the limits hold may only pause. It turns on by itself when the figures trip it, in enforce mode, and stays on until you reset it.</p>
-                <form method="post" action="<?php echo $e(get_absolute_url() . $self); ?>">
+                <form method="post" id="agent-limits-kill" action="<?php echo $e(get_absolute_url() . $self); ?>">
                     <?php echo p202_account_token_field(); ?>
                     <?php if ($view['killed']) { ?>
                     <input type="hidden" name="action" value="reset">

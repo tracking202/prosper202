@@ -15,6 +15,7 @@ use Api\V3\Support\AgentGuardGate;
 use PHPUnit\Framework\TestCase;
 use Prosper202\AgentGuard\GuardState;
 use Prosper202\AgentGuard\Policy;
+use Prosper202\AgentGuard\UnreadableGuardException;
 
 /**
  * The AI agent limits against a real server: the controller's answers and
@@ -176,10 +177,12 @@ final class AgentGuardIntegrationTest extends TestCase
 
         $policy = self::settings()['policy'];
         unset($policy['caps'], $policy['currency']);
+        $policy['steps'] = ['max_budget_change_pct' => 50];
         $saved = self::api()->put(['enabled' => true, 'applies_to' => 'api_keys', 'policy' => $policy])['data'];
         self::assertTrue($saved['saved']);
         self::assertSame('USD', $saved['policy']['currency'], 'a policy without a currency takes the account\'s');
         self::assertSame(['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 0], $saved['policy']['caps'], 'every group is stored');
+        self::assertSame(['max_budget_change_pct' => 50, 'max_bid_change_pct' => 15, 'max_changes_per_24h' => 12, 'cooldown_hours' => 24], $saved['policy']['steps'], 'a limit left out is the starting one, not 0 (off)');
         self::assertSame('signed in as user ' . self::USER, $saved['updated_by']);
 
         $back = self::api()->get()['data'];
@@ -213,6 +216,64 @@ final class AgentGuardIntegrationTest extends TestCase
         $off = self::api()->kill([], false)['data'];
         self::assertFalse($off['killed']);
         self::assertNull($off['killed_by']);
+    }
+
+    public function testLimitsThatDoNotReadRefuseEveryKeyAndAPersonStartsOver(): void
+    {
+        self::api()->put(self::settings(['mode' => 'enforce']));
+        self::q("UPDATE 202_agent_guard SET policy = '{\"mode\": 7}' WHERE user_id = " . self::USER);
+        foreach ([self::AI_KEY, self::PLAIN_KEY] as $key) {
+            try {
+                self::gate($key)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true);
+                self::fail('a key wrote under limits that do not read');
+            } catch (UnreadableGuardException $e) {
+                self::assertStringContainsString('start over', $e->getMessage());
+            }
+        }
+
+        try {
+            self::api()->kill([], true);
+            self::fail('the limits read');
+        } catch (UnreadableGuardException) {
+        }
+        self::assertSame('1', (string) self::$db->query('SELECT killed FROM 202_agent_guard WHERE user_id = ' . self::USER)->fetch_row()[0], 'the kill switch is written though the policy does not read');
+
+        $fresh = self::api()->startOver()['data'];
+        self::assertSame(['api_keys', 'dry_run', true, true], [$fresh['applies_to'], $fresh['policy']['mode'], $fresh['enabled'], $fresh['killed']], 'every key held, in a dry run, the kill switch kept');
+        self::assertSame(Policy::starting('USD'), $fresh['policy']);
+        self::assertSame(ErrorCode::GUARD_DRY_RUN, self::guardRefusal(fn () => self::gate(self::PLAIN_KEY)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true))->errorCode(), 'a plain key is held now');
+    }
+
+    public function testAMissingTableIsNoLimitsOnlyBeforeTheUpgradeThatMakesIt(): void
+    {
+        self::api()->put(self::settings(['mode' => 'enforce']));
+        $versions = array_column(self::$db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC), 'version');
+        $store = static function (?string $version): void {
+            self::q('DELETE FROM 202_version');
+            if ($version !== null) {
+                self::q('INSERT INTO 202_version (version) VALUES (' . self::str($version) . ')');
+            }
+        };
+        self::q('RENAME TABLE 202_agent_guard TO 202_agent_guard_away');
+        try {
+            $store('1.9.80');
+            self::assertFalse(self::gate(self::AI_KEY)->holds(self::USER), 'before 1.9.81 no limits can have been saved');
+            foreach (['1.9.81', '1.9.82', 'not a version', null] as $stored) {
+                $store($stored);
+                try {
+                    self::gate(self::AI_KEY)->holds(self::USER);
+                    self::fail('a missing table read as no limits at ' . ($stored ?? 'no version'));
+                } catch (\Throwable $e) {
+                    self::assertStringContainsString('202_agent_guard', $e->getMessage(), $stored ?? 'no version');
+                }
+            }
+        } finally {
+            self::q('RENAME TABLE 202_agent_guard_away TO 202_agent_guard');
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $version) {
+                self::q('INSERT INTO 202_version (version) VALUES (' . self::str((string) $version) . ')');
+            }
+        }
     }
 
     public function testWhoIsHeld(): void
@@ -346,7 +407,7 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertSame(['allow', true, true], [$allowed['decision'], $allowed['may_run'], $allowed['logged_as_run']]);
         self::assertEqualsWithDelta(10.0, $allowed['change_pct'], 1e-9);
         $tooBig = self::api()->check(['args' => ['campaign_id' => '124', 'amount_micros' => 65000000], 'budgets' => ['124' => 50]] + $call)['data'];
-        self::assertSame(['deny', false, false], [$tooBig['decision'], $tooBig['may_run'], $tooBig['logged_as_run']]);
+        self::assertSame(['ask', false, false], [$tooBig['decision'], $tooBig['may_run'], $tooBig['logged_as_run']], 'a step over the limit waits for a person');
         self::assertSame('step_too_big', $tooBig['reasons'][0]['code']);
         $cooldown = self::api()->check($call)['data'];
         self::assertSame('cooldown', $cooldown['reasons'][0]['code'], 'the run that was logged counts');
@@ -604,6 +665,13 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertSame('cooldown', self::api()->check($call)['data']['reasons'][0]['code']);
         self::assertSame('allow', self::api()->check(['args' => ['campaign_id' => 'a', 'amount' => 11], 'budgets' => ['a' => 10]] + $call)['data']['decision'], 'campaign ids differ by case');
         self::assertGreaterThan(Policy::MAX_CHANGES_PER_24H, self::api()->get()['data']['status']['changes_24h'], 'more than any limit is read');
+
+        $long = str_repeat('c', 129);
+        $first = self::api()->check(['args' => ['campaign_id' => $long, 'amount' => 11], 'budgets' => [$long => 10]] + $call)['data'];
+        self::assertSame(['ask', ['state_unknown']], [$first['decision'], array_column($first['reasons'], 'code')], 'a campaign id longer than the log keeps');
+        self::assertStringContainsString('over 128 characters', $first['reasons'][0]['text']);
+        $edge = str_repeat('d', 128);
+        self::assertSame('allow', self::api()->check(['args' => ['campaign_id' => $edge, 'amount' => 11], 'budgets' => [$edge => 10]] + $call)['data']['decision']);
     }
 
     private function expectHttp(callable $call): HttpException

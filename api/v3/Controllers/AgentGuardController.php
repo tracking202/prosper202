@@ -102,6 +102,20 @@ final class AgentGuardController
         return $this->get();
     }
 
+    /**
+     * Saves the starting limits over whatever is stored, read or not: in a
+     * dry run, holding every API key, so nothing a key sends runs until a
+     * person looks again. For the page, when the stored limits do not read.
+     */
+    public function startOver(): array
+    {
+        $currency = $this->accountCurrency();
+        $policy = Policy::starting($currency !== RowCurrency::UNKNOWN ? $currency : 'USD');
+        $this->store->save($this->userId, true, 'api_keys', $policy, $this->by, intdiv(($this->clock)(), 1000));
+
+        return $this->get();
+    }
+
     /** @param array<string, mixed> $payload */
     public function kill(array $payload, bool $on): array
     {

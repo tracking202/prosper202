@@ -193,7 +193,8 @@ final class Policy
 
     /**
      * The policy as stored and answered: every group present, so a reader
-     * never has to know a default.
+     * never has to know a default. A limit the policy leaves out takes its
+     * value in starting().
      *
      * @param array<string, mixed> $p a policy errors() accepts
      * @return array<string, mixed>
@@ -211,7 +212,8 @@ final class Policy
             $given = $p[$group] ?? [];
             $out[$group] = [];
             foreach (self::GROUP_KEYS[$group] as $k) {
-                $out[$group][$k] = array_key_exists($k, $given) ? $given[$k] : ($k === 'new_spend' ? true : 0);
+                // A limit left out is the starting one, never 0: 0 turns a limit off.
+                $out[$group][$k] = array_key_exists($k, $given) ? $given[$k] : $start[$group][$k];
             }
         }
         $out['audit'] = $p['audit'] ?? $start['audit'];

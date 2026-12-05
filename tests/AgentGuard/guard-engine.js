@@ -1,7 +1,9 @@
 /* The reference spend guard: one policy and one decision function, which
-   Prosper202\AgentGuard\GuardEngine ports. Copied unchanged from the guard
-   engine this feature was built from, so GuardEngineParityTest holds the
-   port to it. Pure, no DOM. */
+   Prosper202\AgentGuard\GuardEngine ports. Copied from the guard engine this
+   feature was built from, so GuardEngineParityTest holds the port to it, with
+   one change: a step over max_budget_change_pct or max_bid_change_pct asks a
+   person rather than refusing, as the owner decided for changes above the
+   limit. Pure, no DOM. */
 'use strict';
 
 const KINDS = ['read', 'budget', 'bid', 'pause', 'enable', 'create', 'delete', 'other'];
@@ -65,7 +67,7 @@ function evaluate(policy, call, state) {
       up = true;
       pct = from > 0 ? (to - from) / from * 100 : Infinity;
       const max = kind === 'budget' ? S.max_budget_change_pct : S.max_bid_change_pct;
-      if (max > 0 && pct > max + 1e-9) deny.push({ code: 'step_too_big', text: 'Raises the ' + kind + ' by ' + (isFinite(pct) ? r1(pct) + '%' : 'more than 100%') + '; the most per step is ' + max + '% (up to ' + r1(from * (1 + max / 100)) + ').' });
+      if (max > 0 && pct > max + 1e-9) ask.push({ code: 'step_too_big', text: 'Raises the ' + kind + ' by ' + (isFinite(pct) ? r1(pct) + '%' : 'more than 100%') + '; the most per step is ' + max + '% (up to ' + r1(from * (1 + max / 100)) + ').' });
     }
     if (kind === 'budget' && up) {
       if (C.campaign_daily_budget > 0 && to > C.campaign_daily_budget) deny.push({ code: 'campaign_cap', text: 'A daily budget of ' + r1(to) + ' is over the ' + C.campaign_daily_budget + ' cap per campaign.' });

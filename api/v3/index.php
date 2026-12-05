@@ -54,13 +54,16 @@ if ($allowedOrigin !== '') {
     header('Access-Control-Allow-Headers: Authorization, Content-Type, X-P202-API-Version, Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token');
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+// Upper-cased once, here: Apache hands PHP a method as the client spelled it,
+// and every test of $method below (the guard's, dry_run's, staged's) is
+// written in upper case, as the router matches it.
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if ($method === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
 
 // ─── Parse request ───────────────────────────────────────────────────
-$method  = $_SERVER['REQUEST_METHOD'];
 $path = parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/';
 if (str_starts_with($path, '/api/v3')) {
     $path = substr($path, strlen('/api/v3'));
@@ -2120,7 +2123,7 @@ try {
                     // A key the proposer's AI agent limits hold is held here
                     // too: applying is not a way round them.
                     $guardArea = scopeAreaForPath($p);
-                    $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true);
+                    $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body);
                     try {
                         return ($target['handler'])($target['pathParams']);
                     } catch (\Throwable $e) {
@@ -2333,7 +2336,7 @@ try {
         }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
-            $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true);
+            $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
     } else {
@@ -2361,7 +2364,7 @@ try {
             // they allow it; a preview is not a write and is not held.
             $guardLog = null;
             if (!$dryRun && $scopeArea !== null && $scopeAction === 'write') {
-                $guardLog = $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null);
+                $guardLog = $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null, $payload);
             }
             try {
                 // A previewing write's handler reads dry_run itself.
