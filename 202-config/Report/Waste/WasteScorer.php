@@ -248,30 +248,26 @@ final class WasteScorer
      * containing them. Only cut rows (waste, and no click of them converted)
      * make one, and a word or pair found in any other row is left out: one
      * that is not waste, one bid down because it converted, one never judged
-     * (no spend and no conversions), or one of $vetoes (rows whose clicks
-     * converted outside the ones judged). The negative would block that row
-     * too. A truncated breakdown has none, since the rows past the cut were
+     * (no spend and no conversions), or one in $vetoGrams (gramsOf() of rows
+     * whose clicks converted outside the ones judged). The negative would
+     * block that row too. A truncated breakdown has none, since the rows past the cut were
      * never read. A pair is left out when a single word in it already
      * covers as many rows. The biggest overspend first, fifteen at most.
      * Their overspend overlaps the rows' own, so it is never added to them.
      *
      * @param list<array<string, mixed>> $rows breakdown rows of search terms or keywords
-     * @param bool $truncated whether rows past these exist (the breakdown was cut), or $vetoes could not all be read
-     * @param list<array<string, mixed>> $vetoes rows no phrase negative may block, by name
+     * @param bool $truncated whether rows past these exist (the breakdown was cut), or the vetoes could not all be read
+     * @param array<string, true> $vetoGrams words and pairs no phrase negative may block (gramsOf())
      * @return list<array{phrase: string, rows: int, total_cost: float, total_leads: float, total_income: float,
      *   overspend: float, sure: int, examples: list<string>}>
      */
-    public function wordDrains(array $rows, bool $truncated = false, array $vetoes = []): array
+    public function wordDrains(array $rows, bool $truncated = false, array $vetoGrams = []): array
     {
         if ($truncated) {
             return [];
         }
         $grams = [];
-        $kept = [];
-        foreach ($vetoes as $row) {
-            $name = $row['name'] ?? null;
-            $kept += is_string($name) ? self::gramsOf($name) : [];
-        }
+        $kept = $vetoGrams;
         foreach ($rows as $row) {
             $cut = false;
             if (self::judged($row)) {
@@ -357,7 +353,7 @@ final class WasteScorer
      *
      * @return array<string, true>
      */
-    private static function gramsOf(string $name): array
+    public static function gramsOf(string $name): array
     {
         $clean = preg_replace("/[^\\p{L}\\p{N}\\s'-]/u", ' ', mb_strtolower($name, 'UTF-8'));
         if ($clean === null) {

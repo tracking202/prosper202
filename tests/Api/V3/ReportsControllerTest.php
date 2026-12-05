@@ -358,6 +358,7 @@ final class ReportsControllerTest extends TestCase
         ];
 
         return $this->createMysqliMock([
+            'converted_name' => [],
             '202_conversion_logs' => $otherCurrencies,
             'user_account_currency' => [],
             'GROUP BY' => $rows,
@@ -429,6 +430,7 @@ final class ReportsControllerTest extends TestCase
     {
         return $this->createMysqliMock([
             'veto_name' => $window,
+            'converted_name' => [],
             '202_conversion_logs' => [],
             'user_account_currency' => [],
             'GROUP BY' => $rows,

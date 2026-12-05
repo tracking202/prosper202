@@ -277,7 +277,7 @@ final class WasteScorerTest extends TestCase
         // So is a row whose sale was among the clicks the report leaves out, read or not.
         $elsewhere = array_merge($rows, [self::row('free socks', 600.0, 0.0) + ['converted_elsewhere' => 1]]);
         self::assertNotContains('free', array_column(self::cpa()->wordDrains($elsewhere), 'phrase'));
-        $vetoed = self::cpa()->wordDrains($rows, false, [['name' => 'Free delivery']]);
+        $vetoed = self::cpa()->wordDrains($rows, false, WasteScorer::gramsOf('Free delivery'));
         self::assertNotContains('free', array_column($vetoed, 'phrase'), 'a converting row only the left-out clicks hold');
         self::assertContains('cheap', array_column($vetoed, 'phrase'));
     }

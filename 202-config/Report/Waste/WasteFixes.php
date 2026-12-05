@@ -75,19 +75,23 @@ final class WasteFixes
      * not cut (a row that is not waste, one bid down, or one never judged):
      * "[free shoes]" and "free shoes" are separate rows, and one negative.
      * A breakdown cut at its costliest rows has rows nobody judged: the
-     * caller passes those whose exactKeyOf() is in exactKeys() as
-     * $unjudged, or $unchecked when it could not read them all, and then
-     * no exact negative is listed. $cutsUnchecked says the clicks the report
-     * leaves out could not all be read for conversions, so any cut row may
-     * have converted: no cut is listed at all.
+     * caller passes the exactKeyOf() of those that are in exactKeys() as
+     * $keptKeys, or $unchecked when it could not read them all, and then
+     * no exact negative is listed; $keptKeys also holds those of the rows
+     * that converted among the clicks the report leaves out. Keys, not
+     * rows: up to 100,000 rows' names at their column's width do not fit in
+     * a request's memory. $cutsUnchecked says the clicks the report leaves
+     * out could not all be read for conversions, so any cut row may have
+     * converted: no cut is listed at all.
      *
      * @param list<array<string, mixed>> $scored WasteScorer::score()'s rows
      * @param list<array<string, mixed>> $drains WasteScorer::wordDrains()'s phrases
      * @param list<string>|null $only
-     * @param list<array<string, mixed>> $unjudged the breakdown's rows score() left out (no spend, no
-     *     conversions, or past the cut)
+     * @param list<array<string, mixed>> $unjudged the breakdown's rows score() left out (no spend and no
+     *     conversions)
      * @param bool $unchecked rows past the cut were not all read
      * @param bool $cutsUnchecked the left-out clicks were not all read for conversions
+     * @param array<string, true> $keptKeys exactKeyOf()s of rows not read that no exact negative may match
      * @return array<string, array{name: string, lists: list<array<string, mixed>>, note: ?string}>
      */
     public static function forPlatforms(
@@ -97,7 +101,8 @@ final class WasteFixes
         ?array $only = null,
         array $unjudged = [],
         bool $unchecked = false,
-        bool $cutsUnchecked = false
+        bool $cutsUnchecked = false,
+        array $keptKeys = []
     ): array {
         $waste = array_values(array_filter(
             $scored,
@@ -108,14 +113,18 @@ final class WasteFixes
         if ($cutsUnchecked) {
             $drains = [];
         }
+        // Only an exact negative reads these.
         $kept = [];
-        foreach ($scored as $r) {
-            if ($r['verdict'] !== WasteScorer::VERDICT_WASTE || $r['action'] !== WasteScorer::ACTION_CUT) {
+        if (self::kindOf($dimension) === 'search') {
+            $kept = $keptKeys;
+            foreach ($scored as $r) {
+                if ($r['verdict'] !== WasteScorer::VERDICT_WASTE || $r['action'] !== WasteScorer::ACTION_CUT) {
+                    $kept[self::exactKey($r)] = true;
+                }
+            }
+            foreach ($unjudged as $r) {
                 $kept[self::exactKey($r)] = true;
             }
-        }
-        foreach ($unjudged as $r) {
-            $kept[self::exactKey($r)] = true;
         }
         $out = [];
         foreach ($only ?? self::PLATFORMS as $platform) {

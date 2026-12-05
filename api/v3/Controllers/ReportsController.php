@@ -733,9 +733,9 @@ class ReportsController
         $truncated = false;
         $scored = [];
         $drains = [];
-        $pastTheCut = [];
         $unchecked = false;
-        $convertedVetoes = [];
+        $keptKeys = [];
+        $keptGrams = [];
         $cutsUnchecked = false;
         // No spend in the window: nothing can be wasted, and there is no
         // model to settle, so the answer lists nothing.
@@ -779,7 +779,7 @@ class ReportsController
             // Every click is judged under show=all, so none converted elsewhere.
             $elsewhere = [];
             if ($show !== 'all') {
-                [$elsewhere, $convertedVetoes, $cutsUnchecked] = $this->wasteConverted($breakdownType, $params, $rows);
+                [$elsewhere, $keptKeys, $keptGrams, $cutsUnchecked] = $this->wasteConverted($breakdownType, $params, $rows, $truncated);
             }
             foreach ($rows as $i => $row) {
                 $all = $elsewhere[(string) $row['id']] ?? 0;
@@ -789,11 +789,12 @@ class ReportsController
             $scorer = new WasteScorer($model);
             $scored = $scorer->score($rows);
             $drains = WasteFixes::kindOf($breakdownType) === 'search'
-                ? $scorer->wordDrains($rows, $truncated || $cutsUnchecked, $convertedVetoes)
+                ? $scorer->wordDrains($rows, $truncated || $cutsUnchecked, $keptGrams)
                 : [];
             if ($truncated && WasteFixes::kindOf($breakdownType) === 'search') {
                 $keys = WasteFixes::exactKeys($scored);
                 [$pastTheCut, $unchecked] = $this->wasteVetoes($breakdownType, $where, $binds, $types, $rows, $keys);
+                $keptKeys += $pastTheCut;
             }
         }
         $listed = $verdicts === null
@@ -817,9 +818,10 @@ class ReportsController
                 $scored,
                 $drains,
                 $platforms,
-                [...WasteScorer::unjudged($rows), ...$pastTheCut, ...$convertedVetoes],
+                WasteScorer::unjudged($rows),
                 $unchecked,
-                $cutsUnchecked
+                $cutsUnchecked,
+                $keptKeys
             ),
             'listed' => max(0, min($limit, count($listed) - $offset)),
             'matching' => count($listed),
@@ -834,17 +836,38 @@ class ReportsController
      * The breakdown's conversions over every click the filters take, `show`
      * aside: a row the judged clicks show with no sale may have one among
      * the clicks `show` leaves out (a repeat visit that bought), and a cut
-     * would block it. Answers each row's conversions by id, the rows the
-     * breakdown did not read that converted (named, as a veto for the exact
-     * and phrase negatives), and true when more than WASTE_VETO_MAX_ROWS
-     * rows converted, which are not read: then no row is cut.
+     * would block it. Answers the conversions of each row read, by id; of a
+     * search breakdown's rows not read that converted, what a negative
+     * reads of them: their exact keys and, unless $truncated (no phrase
+     * negatives then), their words and pairs, each only where a row read
+     * has it too, since only a row read is cut; and true when more than
+     * WASTE_VETO_MAX_ROWS rows converted, which are not read: then no row
+     * is cut. Read unbuffered, keeping no name: at that bound, with names
+     * at their column's width, the rows held whole ran past the memory of a
+     * request (WasteMemoryBoundIntegrationTest).
      *
      * @param array<string, mixed> $params
      * @param list<array<string, mixed>> $read the rows the breakdown read
-     * @return array{0: array<string, int>, 1: list<array{name: string}>, 2: bool}
+     * @return array{0: array<string, int>, 1: array<string, true>, 2: array<string, true>, 3: bool}
      */
-    private function wasteConverted(string $breakdownType, array $params, array $read): array
+    private function wasteConverted(string $breakdownType, array $params, array $read, bool $truncated): array
     {
+        $readIds = [];
+        $wantKeys = [];
+        $wantGrams = [];
+        $search = WasteFixes::kindOf($breakdownType) === 'search';
+        foreach ($read as $r) {
+            $readIds[(string) $r['id']] = true;
+            $name = $r['name'] ?? null;
+            // As WasteFixes::exactKey() and WasteScorer::wordDrains() read a row's name.
+            if ($search && is_scalar($name)) {
+                $wantKeys[WasteFixes::exactKeyOf((string) $name)] = true;
+            }
+            if ($search && !$truncated && is_string($name)) {
+                $wantGrams += WasteScorer::gramsOf($name);
+            }
+        }
+
         [$where, $binds, $types] = $this->filtered(['show' => 'all'] + $params);
         $bd = self::BREAKDOWNS[$breakdownType];
         $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
@@ -859,32 +882,48 @@ class ReportsController
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types . 'i', ...[...$binds, self::WASTE_VETO_MAX_ROWS + 1]);
         $this->execute($stmt, 'Waste conversion check failed');
-        $result = $this->resultOf($stmt, 'Waste conversion check failed');
-
-        $readIds = [];
-        foreach ($read as $r) {
-            $readIds[(string) $r['id']] = true;
+        $id = $name = $count = null;
+        if (!$stmt->bind_result($id, $name, $count)) {
+            $stmt->close();
+            throw new DatabaseException('Waste conversion check failed');
         }
+
         $sanitize = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
         $converted = [];
-        $vetoes = [];
+        $keys = [];
+        $grams = [];
         $seen = 0;
-        while ($row = $result->fetch_assoc()) {
-            if (++$seen > self::WASTE_VETO_MAX_ROWS) {
-                $stmt->close();
-
-                return [[], [], true];
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Waste conversion check failed');
+                }
+                if (++$seen > self::WASTE_VETO_MAX_ROWS) {
+                    return [[], [], [], true];
+                }
+                $key = (string) $id;
+                if (isset($readIds[$key])) {
+                    $converted[$key] = ($converted[$key] ?? 0) + (int) $count;
+                    continue;
+                }
+                if (!$search || !is_string($name)) {
+                    continue;
+                }
+                $clean = $sanitize ? (string) ResponseSanitizer::cleanVisitorString($name) : $name;
+                $exact = WasteFixes::exactKeyOf($clean);
+                if (isset($wantKeys[$exact])) {
+                    $keys[$exact] = true;
+                }
+                if ($wantGrams !== []) {
+                    $grams += array_intersect_key(WasteScorer::gramsOf($clean), $wantGrams);
+                }
             }
-            $id = (string) $row['id'];
-            $converted[$id] = ($converted[$id] ?? 0) + (int) $row['converted'];
-            if (!isset($readIds[$id]) && is_string($row['converted_name'])) {
-                $name = $row['converted_name'];
-                $vetoes[] = ['name' => $sanitize ? (string) ResponseSanitizer::cleanVisitorString($name) : $name];
-            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
         }
-        $stmt->close();
 
-        return [$converted, $vetoes, false];
+        return [$converted, $keys, $grams, false];
     }
 
     /**
@@ -894,15 +933,16 @@ class ReportsController
      * by cost. Read by id and name over the same window, filters and
      * account as the breakdown, and folded as the breakdown's names are
      * (ResponseSanitizer, then WasteFixes::exactKeyOf()), since the folding
-     * has no SQL spelling. The second element is true when the window holds
-     * more than WASTE_VETO_MAX_ROWS rows, which are not read: no exact
-     * negative is then listed.
+     * has no SQL spelling; answered as the exact keys they share, read
+     * unbuffered (wasteConverted()). The second element is true when the
+     * window holds more than WASTE_VETO_MAX_ROWS rows, which are not read:
+     * no exact negative is then listed.
      *
      * @param list<string> $where
      * @param list<int|string> $binds
      * @param list<array<string, mixed>> $read the rows the breakdown read
      * @param array<string, true> $keys WasteFixes::exactKeys() of the rows judged
-     * @return array{0: list<array{name: string}>, 1: bool}
+     * @return array{0: array<string, true>, 1: bool}
      */
     private function wasteVetoes(
         string $breakdownType,
@@ -927,7 +967,11 @@ class ReportsController
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types . 'i', ...[...$binds, self::WASTE_VETO_MAX_ROWS + 1]);
         $this->execute($stmt, 'Waste exact negative check failed');
-        $result = $this->resultOf($stmt, 'Waste exact negative check failed');
+        $id = $name = null;
+        if (!$stmt->bind_result($id, $name)) {
+            $stmt->close();
+            throw new DatabaseException('Waste exact negative check failed');
+        }
 
         $readIds = [];
         foreach ($read as $r) {
@@ -936,21 +980,26 @@ class ReportsController
         $sanitize = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
         $vetoes = [];
         $seen = 0;
-        while ($row = $result->fetch_assoc()) {
-            if (++$seen > self::WASTE_VETO_MAX_ROWS) {
-                $stmt->close();
-
-                return [[], true];
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Waste exact negative check failed');
+                }
+                if (++$seen > self::WASTE_VETO_MAX_ROWS) {
+                    return [[], true];
+                }
+                if (isset($readIds[(string) $id]) || !is_string($name)) {
+                    continue;
+                }
+                $exact = WasteFixes::exactKeyOf($sanitize ? (string) ResponseSanitizer::cleanVisitorString($name) : $name);
+                if (isset($keys[$exact])) {
+                    $vetoes[$exact] = true;
+                }
             }
-            if (isset($readIds[(string) $row['id']]) || !is_string($row['veto_name'])) {
-                continue;
-            }
-            $name = $sanitize ? (string) ResponseSanitizer::cleanVisitorString($row['veto_name']) : $row['veto_name'];
-            if (isset($keys[WasteFixes::exactKeyOf($name)])) {
-                $vetoes[] = ['name' => $name];
-            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
         }
-        $stmt->close();
 
         return [$vetoes, false];
     }
