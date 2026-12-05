@@ -291,6 +291,7 @@ final class GuardEngineParityTest extends TestCase
         }
         $cases = array_merge(self::written(), self::seeded(400));
         $want = self::reference($cases);
+        $jitRefused = false;
         foreach (['optimizer' => ['opcache.jit=disable'], 'jit' => ['opcache.jit=tracing', 'opcache.jit_buffer_size=32M']] as $run => $ini) {
             // file_update_protection=0: opcache leaves a file changed in the
             // last 2 seconds uncached and unoptimized, which hid the defect.
@@ -310,11 +311,20 @@ final class GuardEngineParityTest extends TestCase
             self::assertSame(0, proc_close($proc), 'the port under opcache (' . $run . ') failed: ' . $err);
             $got = json_decode((string) $out, true, 512, JSON_THROW_ON_ERROR);
             self::assertTrue($got['opcache'], 'the child process (' . $run . ') ran without opcache');
-            self::assertSame($run === 'jit', $got['jit'], 'the child process (' . $run . ') ran with the JIT ' . ($got['jit'] ? 'on' : 'off'));
+            if ($run === 'optimizer') {
+                self::assertFalse($got['jit'], 'the child process (optimizer) ran with the JIT on');
+            } elseif (!$got['jit']) {
+                // A build or an extension (a coverage driver) can refuse the
+                // JIT; the run is still the optimizer's, so it is compared.
+                $jitRefused = true;
+            }
             self::assertCount(count($cases), $got['cases']);
             foreach ($cases as $i => $case) {
                 self::same($want[$i], $got['cases'][$i], 'opcache ' . $run . ' case ' . $i . ' (' . $case['call']['tool'] . ')');
             }
+        }
+        if ($jitRefused) {
+            self::markTestIncomplete('this PHP refused the JIT, so the port was compared under the optimizer only.');
         }
     }
 
