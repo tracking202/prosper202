@@ -364,8 +364,9 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         self::assertSame((new \DateTimeImmutable('2026-12-01 00:00', $zone))->getTimestamp() - 1, $move['to']);
         self::assertSame([
             // May->Jun 50, Jun->Jul 50 (+10), Jul->Aug 60 (-20), Aug->Sep 40
-            // (nothing in September, but back in October: not lost), Oct->Nov 50.
-            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 0.0, 'contraction' => 20.0,
+            // (nothing in September, but back in October: not lost, and
+            // September counts at August's 40), Oct->Nov 50.
+            '10' => ['name' => 'Search', 'starting' => 290.0, 'lost' => 0.0, 'contraction' => 20.0,
                 'expansion' => 10.0],
             'none' => ['name' => null, 'starting' => 40.0, 'lost' => 0.0, 'contraction' => 0.0, 'expansion' => 0.0],
         ], self::byId($move['rows']));
@@ -380,7 +381,10 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             (9, 1, NULL, 'c9', $t, $t, NULL, $t, $t),
             (10, 1, NULL, 'c10', $t, $t, NULL, $t, $t),
             (11, 1, NULL, 'c11', $t, $t, NULL, $t, $t),
-            (12, 1, NULL, 'c12', $t, $t, NULL, $t, $t)");
+            (12, 1, NULL, 'c12', $t, $t, NULL, $t, $t),
+            (13, 1, NULL, 'c13', $t, $t, NULL, $t, $t),
+            (14, 1, NULL, 'c14', $t, $t, NULL, $t, $t),
+            (15, 1, NULL, 'c15', $t, $t, NULL, $t, $t)");
         $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
                 billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
                 current_period_end, canceled_at, created_at, updated_at) VALUES
@@ -388,14 +392,22 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             (9, 1, 9, 's9', 'USD', 'month', 1, 'canceled', 20, $t, $t, $t, $t, $t, $t),
             (10, 1, 10, 's10', 'USD', 'month', 1, 'active', 30, $t, $t, $t, NULL, $t, $t),
             (11, 1, 11, 's11', 'USD', 'month', 1, 'canceled', 10, $t, $t, $t, $t, $t, $t),
-            (12, 1, 12, 's12', 'USD', 'month', 1, 'past_due', 10, $t, $t, $t, NULL, $t, $t)");
+            (12, 1, 12, 's12', 'USD', 'month', 1, 'past_due', 10, $t, $t, $t, NULL, $t, $t),
+            (13, 1, 13, 's13', 'USD', 'month', 1, 'active', 10, $t, $t, $t, NULL, $t, $t),
+            (14, 1, 14, 's14', 'USD', 'month', 1, 'active', 10, $t, $t, $t, NULL, $t, $t),
+            (15, 1, 15, 's15', 'USD', 'month', 1, 'active', 30, $t, $t, $t, NULL, $t, $t)");
         // 8: a $1 first month, then the $49 plan. 9: paid once and left.
         // 10: first paid in April, before the months compared, so its May
         // is not its first month and May -> June is expansion. 11: July's
         // renewal paid late in August beside August's own, then September's,
         // then nothing: only September is lost, and August -> September is
         // no contraction. 12: October, then November's paid late in
-        // December before now: not lost.
+        // December before now: not lost. 13: July's and August's renewals
+        // both paid late, so September holds two: one month's price, no
+        // contraction after it. 14: $10 every month and $4 of September's
+        // refunded: no contraction (refunds are taken off apart). 15: $10,
+        // then a $7 prorated charge on August 1 and the $30 plan: August is
+        // $30, so July -> August is $20 of expansion and nothing contracts.
         $events = [
             [20, 8, 8, 1, '2026-09-15 12:00'],
             [21, 8, 8, 49, '2026-10-15 12:00'],
@@ -410,11 +422,35 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             [30, 11, 11, 10, '2026-09-28 12:00'],
             [31, 12, 12, 10, '2026-10-29 12:00'],
             [32, 12, 12, 10, '2026-12-04 12:00'],
+            [33, 13, 13, 10, '2026-06-28 12:00'],
+            [34, 13, 13, 10, '2026-08-03 12:00'],
+            [35, 13, 13, 10, '2026-09-02 12:00'],
+            [36, 13, 13, 10, '2026-09-28 12:00'],
+            [37, 13, 13, 10, '2026-10-28 12:00'],
+            [38, 13, 13, 10, '2026-11-28 12:00'],
+            [39, 14, 14, 10, '2026-05-15 12:00'],
+            [40, 14, 14, 10, '2026-06-15 12:00'],
+            [41, 14, 14, 10, '2026-07-15 12:00'],
+            [42, 14, 14, 10, '2026-08-15 12:00'],
+            [43, 14, 14, 10, '2026-09-15 12:00'],
+            [44, 14, 14, -4, '2026-09-20 12:00', 'refund'],
+            [45, 14, 14, 10, '2026-10-15 12:00'],
+            [46, 14, 14, 10, '2026-11-15 12:00'],
+            [47, 15, 15, 10, '2026-05-15 12:00'],
+            [48, 15, 15, 10, '2026-06-15 12:00'],
+            [49, 15, 15, 10, '2026-07-15 12:00'],
+            [50, 15, 15, 7, '2026-08-01 12:00'],
+            [51, 15, 15, 30, '2026-08-15 12:00'],
+            [52, 15, 15, 30, '2026-09-15 12:00'],
+            [53, 15, 15, 30, '2026-10-15 12:00'],
+            [54, 15, 15, 30, '2026-11-15 12:00'],
         ];
         $rows = [];
-        foreach ($events as [$id, $customer, $sub, $amount, $when]) {
+        foreach ($events as $event) {
+            [$id, $customer, $sub, $amount, $when] = $event;
+            $type = $event[5] ?? 'renewal';
             $at = self::utc($when);
-            $rows[] = "($id, 1, $customer, 'renewal', $amount, 'USD', $at, 'subscription', $sub, $at)";
+            $rows[] = "($id, 1, $customer, '$type', $amount, 'USD', $at, 'subscription', $sub, $at)";
         }
         $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
                 occurred_at, source, subscription_id, created_at) VALUES ' . implode(', ', $rows));
@@ -422,13 +458,16 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         $measures = new PaybackMeasures(new Connection(self::$db));
         $move = $measures->revenueMovement(1, 'ppc_network', 'USD', 'Asia/Kolkata', self::utc('2026-12-15 12:00'));
         self::assertSame([
-            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 0.0, 'contraction' => 20.0,
+            '10' => ['name' => 'Search', 'starting' => 290.0, 'lost' => 0.0, 'contraction' => 20.0,
                 'expansion' => 10.0],
             // 40 (customer 3) + 1 and 49 (8) + 20 (9) + 10 and 30 (10) + 10,
-            // 20 and 10 (11) + 10 (12); lost: 9's 20, 10's June 30 and 11's
-            // September 10; expansion: 10's May -> June only.
-            'none' => ['name' => null, 'starting' => 200.0, 'lost' => 60.0, 'contraction' => 0.0,
-                'expansion' => 20.0],
+            // 10 and 10 (11) + 10 (12) + 40 (13) + 60 (14) + 120 (15), and
+            // 11's and 13's empty Julys at June's 10 each (12's empty November
+            // is the last month, which starts no pair);
+            // lost: 9's 20, 10's June 30 and 11's September 10; expansion:
+            // 10's May -> June and 15's July -> August.
+            'none' => ['name' => null, 'starting' => 430.0, 'lost' => 60.0, 'contraction' => 0.0,
+                'expansion' => 40.0],
         ], self::byId($move['rows']));
     }
 

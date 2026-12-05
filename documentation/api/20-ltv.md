@@ -175,11 +175,15 @@ and `p202 ltv payback` answer the same.
   account's currency over the paying customers today. Customers who have
   stayed for years have already expanded, and the model grows a new
   customer's revenue by expansion from the first month, so it starts from
-  `arpa_start`: each subscription's MRR taken back by `survivor_growth` (how
-  a staying customer's revenue grows a month, at most 5%) for every month it
-  has billed, never below its MRR today over 1.2 (a year of the best
-  retention the model is given). Revenue that shrinks takes nothing back,
-  since revenue churn already charges it. Refunds come off that (`measured.refund_rate`,
+  `arpa_start`: each subscription's MRR taken back by `survivor_growth_used`
+  for every month it has billed, up to the model's horizon. That rate is how
+  a staying customer's revenue grows a month (expansion less contraction, at
+  most 5%), times `growth_weight`: customer-months of history over that plus
+  150, so a handful of customers' upgrades count for little and hundreds'
+  for nearly all. The part not believed comes off expansion too, so the
+  start and the growth from it move together and an error in the rate
+  largely cancels. Revenue that shrinks takes nothing back, since revenue
+  churn already charges it. Refunds come off that (`measured.refund_rate`,
   refunded over billed subscription revenue over the last six complete
   months; `arpa_kept` is what the model is given).
 - **Customer churn**: cancellations in the last 90 days over the months
@@ -189,16 +193,22 @@ and `p202 ltv payback` answer the same.
   that records no subscription payments has nothing to tell trials apart by,
   so its subscriptions bill from their start.
 - **Revenue churn and expansion**: each customer's monthly-billed revenue month
-  on month over the last six complete months in the account's timezone. A
+  on month over the last six complete months in the account's timezone, a
+  month's revenue being each subscription's largest payment in it (two
+  renewals in one month are one month's price, and a prorated upgrade charge
+  beside the new price reads as the new price). Refunds are left out here,
+  since they come off revenue per account already. A
   customer's first paid month is often an introductory price, a prorated part
   or a setup fee, so its step to the next month is neither expansion nor
   contraction (leaving after it is still churn). A renewal paid late, such as
   a retry after a failed charge, can land in the next month, so a customer is
   counted as lost only after paying nothing in two months running (this month
-  so far counts as the second), and the month after such a gap is neither
-  contraction nor expansion. Expansion is cut back where
-  it would retain more than 120% of a year's revenue
-  (`expansion_measured`, `expansion_capped`).
+  so far counts as the second), the month with nothing counts at the month
+  before's revenue (they could have left in it), and the month after such a
+  gap is neither contraction nor expansion. Expansion is cut back where
+  it would retain more than 120% of a year's revenue (`expansion_capped`)
+  and by the growth `growth_weight` does not believe (`expansion_weighed`);
+  `expansion_measured` is the figure before.
 - **Small sources**: a source's own rates are blended with the account's,
   weighted by how much history it has: the account's churn counts as 60
   months of subscriptions in every source, so a source with little history

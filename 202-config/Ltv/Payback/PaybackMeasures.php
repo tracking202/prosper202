@@ -326,7 +326,19 @@ final class PaybackMeasures
      * and nothing in the month after it either (this month so far, for the
      * last pair), and the month after the gap, which follows a month with
      * nothing, moves neither contraction nor expansion. A customer who
-     * stopped for a month and came back is not counted as lost.
+     * stopped for a month and came back is not counted as lost, and the
+     * month with nothing counts in `starting` at the month before's revenue:
+     * they were a customer who could have left in it, and leaving it out
+     * would make every late renewal raise revenue churn.
+     *
+     * A month's revenue is each subscription's largest payment in it, summed
+     * over the customer's subscriptions: monthly recurring revenue, not cash.
+     * Two renewals of one subscription in a month (two late in a row, or a
+     * customer's last month holding a late one) are one month's price, so
+     * neither reads as contraction or as twice the revenue lost, and a
+     * prorated upgrade charge beside the new price reads as the new price.
+     * Refunds are left out: the report takes them off revenue per account
+     * (refunds()), and counting them here too would charge them twice.
      *
      * @return array{rows: list<array{id: ?int, name: ?string, starting: float, lost: float,
      *     contraction: float, expansion: float}>, from: int, to: int}
@@ -338,13 +350,20 @@ final class PaybackMeasures
         $lastMonth = $thisMonth->modify('-1 month');
         $local = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
         $stmt = $this->conn->prepareRead(
-            "WITH everything AS (
-                 SELECT re.customer_id, EXTRACT(YEAR_MONTH FROM $local) AS ym, SUM(re.amount) AS rev
+            "WITH by_subscription AS (
+                 SELECT re.customer_id, re.subscription_id, EXTRACT(YEAR_MONTH FROM $local) AS ym,
+                        MAX(re.amount) AS rev
                  FROM 202_revenue_events re
                  INNER JOIN 202_subscriptions s ON s.subscription_id = re.subscription_id AND s.user_id = re.user_id
                  WHERE re.user_id = ? AND re.occurred_at >= ? AND re.occurred_at <= ? AND re.currency = ?
+                   AND re.amount > 0 AND re.event_type IN ('purchase', 'renewal', 'one_time')
                    AND s.billing_interval = 'month' AND s.billing_interval_count = 1
-                 GROUP BY re.customer_id, ym
+                 GROUP BY re.customer_id, re.subscription_id, ym
+             ),
+             everything AS (
+                 SELECT customer_id, ym, SUM(rev) AS rev
+                 FROM by_subscription
+                 GROUP BY customer_id, ym
              ),
              paid AS (
                  SELECT customer_id, ym, rev,
@@ -359,12 +378,14 @@ final class PaybackMeasures
                  SELECT customer_id, rev, COALESCE(before_ym = PERIOD_ADD(ym, -1), 0) AS settled,
                         CASE WHEN next_ym = PERIOD_ADD(ym, 1) THEN next_rev END AS next_rev,
                         COALESCE(next_ym = PERIOD_ADD(ym, 2), 0) OR COALESCE(after_ym = PERIOD_ADD(ym, 2), 0)
-                            AS paid_after
+                            AS paid_after,
+                        CASE WHEN next_ym = PERIOD_ADD(ym, 2) AND PERIOD_ADD(ym, 1) < ? THEN rev ELSE 0 END
+                            AS carried
                  FROM paid
                  WHERE ym >= ? AND ym < ?
              )
              SELECT $id AS id, $name AS name,
-                    COALESCE(SUM(p.rev), 0) AS opening_revenue,
+                    COALESCE(SUM(p.rev + p.carried), 0) AS opening_revenue,
                     COALESCE(SUM(CASE WHEN p.next_rev IS NULL AND NOT p.paid_after THEN p.rev ELSE 0 END), 0) AS lost,
                     COALESCE(SUM(CASE WHEN p.settled AND p.next_rev < p.rev THEN p.rev - p.next_rev ELSE 0 END), 0)
                         AS contraction,
@@ -375,11 +396,12 @@ final class PaybackMeasures
              $sourceJoin
              GROUP BY $id, $name"
         );
-        $this->conn->bind($stmt, 'iiisiii', [
+        $this->conn->bind($stmt, 'iiisiiii', [
             $userId,
             $first->modify('-1 month')->getTimestamp(),
             $now,
             $currency,
+            (int) $lastMonth->format('Ym'),
             (int) $first->format('Ym'),
             (int) $lastMonth->format('Ym'),
             $userId,

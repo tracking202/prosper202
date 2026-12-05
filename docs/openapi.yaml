@@ -21427,16 +21427,30 @@ components:
           nullable: true
           description: >-
             What today's paying customers paid when they began, per customer: each subscription's MRR
-            taken back by survivor_growth (at most 5%) for every month it has billed, never below its
-            MRR today over 1.2 (a year of the best retention the model is given). The model grows revenue
-            from here, so expansion already in today's figure is not counted twice. Growth below 0 takes
-            nothing back: revenue churn already charges the contraction.
+            taken back by survivor_growth_used for every month it has billed, at most horizon_months. The
+            model grows a new customer's revenue by the same rate, so expansion already in today's figure
+            is not counted twice and an error in the rate largely cancels. Growth below 0 takes nothing
+            back: revenue churn already charges the contraction.
         survivor_growth:
           type: number
           nullable: true
           description: >-
             How a staying customer's revenue moves a month (expansion less contraction over the revenue
-            of those who stayed), as a fraction, as measured; only growth is taken back to arpa_start
+            of those who stayed), as a fraction, as measured
+        survivor_growth_used:
+          type: number
+          nullable: true
+          description: >-
+            The growth arpa_start is taken back by: expansion as the model uses it before weighing, less
+            contraction, at most 5% a month, times growth_weight; 0 when revenue shrinks or no ages are known
+        growth_weight:
+          type: number
+          nullable: true
+          description: >-
+            How far growth is believed, from 0 to 1: customer-months of revenue history over that plus
+            150, so a few customers' growth counts for little and hundreds' for nearly all. The part not
+            believed comes off both arpa_start's take-back and expansion. A source is weighed as its account.
+        contraction: {type: number, nullable: true, description: "Revenue staying customers downgraded by a month, as a fraction"}
         refund_rate: {type: number, nullable: true, description: "Refunded over billed subscription revenue, last six complete months"}
         arpa_kept: {type: number, nullable: true, description: "arpa_start less refunds: what the model is given"}
         logo_churn: {type: number, nullable: true, description: Customers lost a month, as a fraction}
@@ -21446,9 +21460,11 @@ components:
           nullable: true
           description: >-
             Revenue added by existing customers a month, as a fraction, as the model uses it: the measured
-            figure, cut back where it would retain more than 120% of a year's revenue
+            figure, cut back where it would retain more than 120% of a year's revenue, less the growth
+            growth_weight does not believe
         expansion_measured: {type: number, nullable: true, description: "Expansion as measured, before any cut"}
-        expansion_capped: {type: boolean, description: "True when expansion was cut back from expansion_measured"}
+        expansion_capped: {type: boolean, description: "True when expansion was held to 120% of a year's revenue retention"}
+        expansion_weighed: {type: boolean, description: "True when part of expansion was not believed for want of history (growth_weight)"}
         annual_share: {type: number, nullable: true, description: Active subscriptions billed yearly, as a fraction}
         canceled_in_window: {type: integer, description: "Paying subscriptions in the account's currency canceled in the last 90 days"}
         exposure_months: {type: number, description: "Months subscriptions were billing in the last 90 days, each from its first payment"}
