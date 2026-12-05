@@ -22,6 +22,7 @@ require $argv[1];
 
 use Api\V3\Controllers\AccountHealthController;
 use Api\V3\Controllers\ReportsController;
+use Prosper202\AccountHealth\AccountAudit;
 use Prosper202\AccountHealth\ExportReader;
 use Prosper202\AccountHealth\HealthCheck;
 use Prosper202\AccountHealth\TrackedSales;
@@ -81,6 +82,32 @@ switch ($shape) {
         for ($i = 0; $i < $n - intdiv($n, 2); $i++) {
             $o .= "c,,beta alpha,Phrase\n";
         }
+        break;
+    case 'phrase-distinct':
+        // Every keyword holds alpha, beta and gamma; each negative is a
+        // different phrase of 8 or 9 of those words, so none blocks.
+        $o = "Campaign,Ad group,Keyword,Match type,Status,Clicks,Cost,Conversions\n";
+        for ($i = 0; $i < intdiv($n, 2); $i++) {
+            $o .= "c,g,alpha beta gamma w$i,Broad match,Enabled,1,1,0\n";
+        }
+        $o .= "\nCampaign,Ad group,Negative keyword,Match type\n";
+        for ($i = 0; $i < $n - intdiv($n, 2); $i++) {
+            [$x, $digits] = $i < 3 ** 8 ? [$i, 8] : [$i - 3 ** 8, 9];
+            $words = [];
+            for ($j = 0; $j < $digits; $j++, $x = intdiv($x, 3)) {
+                $words[] = ['alpha', 'beta', 'gamma'][$x % 3];
+            }
+            $o .= 'c,,' . implode(' ', $words) . ",Phrase\n";
+        }
+        break;
+    case 'phrase-run':
+        // One keyword of one word over and over, as long as the byte cap
+        // allows, and a phrase negative of that word as many times as the
+        // phrase automaton holds, then a word that never follows it.
+        $negative = str_repeat('a ', AccountAudit::PHRASE_NODES - 1) . 'b';
+        $o = "Campaign,Ad group,Keyword,Match type,Status,Clicks,Cost,Conversions\nc,g,b,Broad match,Enabled,1,1,0\nc,g,";
+        $tail = ",Broad match,Enabled,1,1,0\n\nCampaign,Ad group,Negative keyword,Match type\nc,,$negative,Phrase\n";
+        $o .= rtrim(str_repeat('a ', intdiv(AccountHealthController::MAX_EXPORT_BYTES - strlen($o) - strlen($tail) - 100, 2))) . $tail;
         break;
     case 'quote-cell':
         // One row whose keyword is a word and then quotes, up to the byte cap.

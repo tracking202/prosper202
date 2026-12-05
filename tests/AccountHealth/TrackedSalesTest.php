@@ -233,6 +233,12 @@ final class TrackedSalesTest extends TestCase
 
         self::assertSame('fix', $checks[TrackedSales::GAP_CHECK]['status']);
         self::assertStringStartsWith('22 sales tracked against Google\'s 272 conversions on the 3 campaigns matched.', (string) $checks[TrackedSales::GAP_CHECK]['evidence']);
+        // Gamma has no sales tracked and 62 of Google's: with the tracked
+        // count this far short, it is to review, not to pause.
+        self::assertSame('review', $checks['camp-zero']['status']);
+        self::assertSame(['Gamma: $3,000 (review first: 0 tracked; Google counted 62)'], $checks['camp-zero']['items']);
+        self::assertSame('spend_affected', $checks['camp-zero']['money_kind']);
+        self::assertStringContainsString('Prosper202 tracked under half of the conversions Google counted on the rows matched.', (string) $checks['camp-zero']['fix']);
         self::assertContains(TrackedSales::GAP_CHECK, $answer['issues']);
         self::assertSame(56, $answer['total']);
     }
@@ -268,6 +274,98 @@ final class TrackedSalesTest extends TestCase
 
         // Late sales: the same counts on dates that end this week.
         self::assertStringContainsString('may still arrive', (string) TrackedSales::gapCheck($m, true, 'Google Ads')['ev']);
+    }
+
+    /**
+     * "lagging": $400 on 300 of Google's clicks (Prosper202 saw 290), Google
+     * 4 conversions, none tracked. "dud": $300, none on either count. While
+     * Prosper202's count is in doubt (the dates end this week, or it tracked
+     * under half of Google's) the waste check says to review lagging, not to
+     * pause it, and names both counts; dud is still to pause.
+     *
+     * @return array{AccountExport, array<string, mixed>}
+     */
+    private static function lagging(int $winnerTracked, bool $withDud = true): array
+    {
+        $export = "Keyword report\n\"November 1, 2026 - November 30, 2026\"\n"
+            . "Campaign,Ad group,Keyword,Match type,Status,Impr.,Clicks,Cost,Conversions\n"
+            . "Shop,Main,lagging,Exact match,Enabled,1000,300,400.00,4\n"
+            . "Shop,Main,winner,Exact match,Enabled,1000,300,100.00,20\n"
+            . ($withDud ? "Shop,Main,dud,Exact match,Enabled,1000,100,300.00,0\n" : '');
+        $tracked = [
+            ['name' => 'lagging', 'clicks' => 290, 'conversions' => 0, 'revenue' => 0.0],
+            ['name' => 'winner', 'clicks' => 290, 'conversions' => $winnerTracked, 'revenue' => 0.0],
+            ['name' => 'dud', 'clicks' => 100, 'conversions' => 0, 'revenue' => 0.0],
+        ];
+        $d = ExportReader::read($export);
+
+        return [$d, TrackedSales::apply($d, $tracked, [], self::same(...))];
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private static function laggingChecks(int $winnerTracked, bool $late, bool $withDud = true): array
+    {
+        [$d, $m] = self::lagging($winnerTracked, $withDud);
+
+        return self::checks(HealthCheck::answer($d, 'USD', 'account', $m, TrackedSales::gapCheck($m, $late, 'Google Ads'), $late));
+    }
+
+    public function testAKeywordGoogleCreditsIsToPauseWhenTheTrackedCountIsSure(): void
+    {
+        // The dates ended long ago and Prosper202 tracked 20 of Google's 24.
+        $checks = self::laggingChecks(20, false);
+        self::assertSame('pass', $checks[TrackedSales::GAP_CHECK]['status']);
+        $kw = $checks['kw-waste'];
+        self::assertSame('fix', $kw['status']);
+        self::assertSame(['lagging (exact): $400, Shop > Main', 'dud (exact): $300, Shop > Main'], $kw['items']);
+        self::assertSame("Shop\tMain\tlagging\texact\nShop\tMain\tdud\texact", $kw['copy']);
+        self::assertSame(700.0, $kw['money']);
+        self::assertSame('no_conversions', $kw['money_kind']);
+        self::assertStringStartsWith('Pause them', (string) $kw['fix']);
+        self::assertStringNotContainsString('review first', (string) $kw['fix']);
+    }
+
+    public function testAKeywordGoogleCreditsIsToReviewWhileSalesMayStillArrive(): void
+    {
+        $checks = self::laggingChecks(20, true);
+        self::assertSame('review', $checks[TrackedSales::GAP_CHECK]['status'], 'the gap passes; only the dates are recent');
+        $kw = $checks['kw-waste'];
+        self::assertSame('fix', $kw['status'], 'dud, with no conversions on either count, is still to pause');
+        self::assertSame([
+            'dud (exact): $300, Shop > Main',
+            'lagging (exact): $400, Shop > Main (review first: 0 tracked; Google counted 4)',
+        ], $kw['items']);
+        self::assertSame("Shop\tMain\tdud\texact", $kw['copy'], 'only what is to pause goes to the paste list');
+        self::assertSame(300.0, $kw['money']);
+        self::assertStringContainsString('Google counted conversions on 1 more keyword with none tracked; it is to review first.', (string) $kw['evidence']);
+        self::assertStringContainsString('the dates end within the last 7 days, so sales from those days may still arrive.', (string) $kw['fix']);
+        self::assertStringNotContainsString('under half', (string) $kw['fix']);
+
+        $only = self::laggingChecks(20, true, false)['kw-waste'];
+        self::assertSame('review', $only['status']);
+        self::assertSame(['lagging (exact): $400, Shop > Main (review first: 0 tracked; Google counted 4)'], $only['items']);
+        self::assertNull($only['copy']);
+        self::assertSame(400.0, $only['money']);
+        self::assertSame('spend_affected', $only['money_kind']);
+        self::assertStringStartsWith('Don’t pause it yet: Google counted conversions on it that Prosper202 has not tracked, and the dates end within the last 7 days', (string) $only['fix']);
+    }
+
+    public function testAKeywordGoogleCreditsIsToReviewWhenTheTrackedSalesFallFarShort(): void
+    {
+        // The dates ended long ago; Prosper202 tracked 9 of Google's 24.
+        $checks = self::laggingChecks(9, false);
+        self::assertSame('fix', $checks[TrackedSales::GAP_CHECK]['status']);
+        $kw = $checks['kw-waste'];
+        self::assertSame('fix', $kw['status']);
+        self::assertSame([
+            'dud (exact): $300, Shop > Main',
+            'lagging (exact): $400, Shop > Main (review first: 0 tracked; Google counted 4)',
+        ], $kw['items']);
+        self::assertSame("Shop\tMain\tdud\texact", $kw['copy']);
+        self::assertStringContainsString('Prosper202 tracked under half of the conversions Google counted on the rows matched.', (string) $kw['fix']);
+        self::assertStringNotContainsString('may still arrive', (string) $kw['fix']);
+
+        self::assertSame('review', self::laggingChecks(9, false, false)['kw-waste']['status']);
     }
 
     public function testDatesEndingThisWeekAskForAReviewBeforeAnythingIsPaused(): void

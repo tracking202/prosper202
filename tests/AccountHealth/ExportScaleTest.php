@@ -20,8 +20,9 @@ use Prosper202\AccountHealth\ExportReader;
  * campaign of its own and no campaign report (its spend summed from the
  * keyword), a responsive ad with every headline, an ad group with a
  * campaign of its own, and negatives that are tried and do not block:
- * an exact negative of each keyword's text in other ad groups, and a phrase
- * negative of every keyword's words out of order. And one cell of quotes as
+ * an exact negative of each keyword's text in other ad groups, a phrase
+ * negative of every keyword's words out of order, and distinct phrase
+ * negatives made only of words every keyword holds. And one cell of quotes as
  * long as the byte cap allows, which once took minutes to split.
  */
 final class ExportScaleTest extends TestCase
@@ -51,7 +52,7 @@ final class ExportScaleTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function shapes(): iterable
     {
-        foreach (['keyword-per-campaign', 'ads', 'groups', 'terms', 'sculpt', 'phrasemiss'] as $shape) {
+        foreach (['keyword-per-campaign', 'ads', 'groups', 'terms', 'sculpt', 'phrasemiss', 'phrase-distinct'] as $shape) {
             yield $shape => [$shape];
         }
     }
@@ -75,6 +76,22 @@ final class ExportScaleTest extends TestCase
         self::assertSame(1, $answer['rows']);
         self::assertGreaterThan(4_000_000, $answer['longest']);
         self::assertLessThan(self::SECONDS, $answer['seconds'], "the cell of quotes took {$answer['seconds']} s");
+    }
+
+    /**
+     * A keyword of one word repeated to the byte cap, and a phrase negative
+     * of that word as many times as the phrase automaton holds, ending in a
+     * word that never follows: trying the negative at every word of the
+     * keyword once took minutes.
+     */
+    public function testALongRunOfOneWordIsChecked(): void
+    {
+        $answer = self::probe('phrase-run', 3);
+
+        self::assertArrayNotHasKey('refused', $answer, (string) ($answer['refused'] ?? ''));
+        self::assertSame(3, $answer['rows']);
+        self::assertGreaterThan(3_000_000, $answer['longest']);
+        self::assertLessThan(self::SECONDS, $answer['seconds'], "the run took {$answer['seconds']} s");
     }
 
     public function testOneRowOverTheCapIsRefusedNamingTheCap(): void

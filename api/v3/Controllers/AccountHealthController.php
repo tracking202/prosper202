@@ -111,7 +111,7 @@ final class AccountHealthController
             [$currency, $from] = [$reports->accountCurrency(), 'account'];
         }
 
-        return ['data' => HealthCheck::answer($d, $currency, $from, $tracked, $gap)];
+        return ['data' => HealthCheck::answer($d, $currency, $from, $tracked, $gap, ($tracked['window']['sales_may_still_arrive'] ?? false) === true)];
     }
 
     /**

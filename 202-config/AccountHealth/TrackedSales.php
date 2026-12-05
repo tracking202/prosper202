@@ -309,6 +309,28 @@ final class TrackedSales
         return $base + ['s' => 'pass', 'ev' => $said];
     }
 
+    /**
+     * Why Prosper202's count on the rows matched may be short of their
+     * sales, each as a clause: the dates end too recently for every sale to
+     * have arrived, or gapCheck() failed. The waste checks then ask for a
+     * review, not a pause, of a matched row Google counted conversions on.
+     *
+     * @param array<string, mixed>|null $gap gapCheck()'s result
+     * @return list<string>
+     */
+    public static function doubts(?array $gap, bool $salesMayStillArrive): array
+    {
+        $doubts = [];
+        if ($salesMayStillArrive) {
+            $doubts[] = 'the dates end within the last ' . self::LATE_DAYS . ' days, so sales from those days may still arrive';
+        }
+        if (($gap['s'] ?? null) === 'fail') {
+            $doubts[] = 'Prosper202 tracked under half of the conversions Google counted on the rows matched';
+        }
+
+        return $doubts;
+    }
+
     /** Did Prosper202 see enough of the clicks Google counted for its sales to stand for the row's? */
     private static function sawTheClicks(int $tracked, mixed $google): bool
     {

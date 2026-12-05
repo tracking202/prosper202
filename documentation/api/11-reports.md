@@ -362,7 +362,11 @@ other checks keep Google's count, since Smart Bidding, conversion values and
 conversion actions are Google's own, and one more check, `tracked-gap`,
 fails when Prosper202 tracked under half of Google's conversions on the rows
 matched and says when the dates end within the last 7 days (in the account's
-time zone), when sales may still arrive. Search terms keep Google's count. The sales are read over the dates in the export's report titles, or
+time zone), when sales may still arrive. While either holds, a matched
+keyword or campaign with no sales tracked that Google counted conversions on
+is listed for review, not to pause, with both counts named (`0 tracked;
+Google counted 4`), and is left out of the paste list and of the money spent
+with no conversions. Search terms keep Google's count. The sales are read over the dates in the export's report titles, or
 `time_from` and `time_to` (or `period`); `ppc_account_id` narrows them to one
 of the source's accounts. `data.tracked` says what was matched, and each
 scored check's `judged_on` (`google`, `prosper202` or `mixed`) whose count it

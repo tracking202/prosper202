@@ -6,6 +6,7 @@ namespace Tests\AccountHealth;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\AccountHealth\AccountAudit;
+use Prosper202\AccountHealth\AccountExport;
 use Prosper202\AccountHealth\ExportReader;
 
 /**
@@ -14,38 +15,45 @@ use Prosper202\AccountHealth\ExportReader;
  * against every keyword finds, the same negative first, in the same order:
  * with negatives repeated, in other ad groups, at campaign level naming an
  * ad group, written as [exact] or "phrase", and with names that read as
- * numbers.
+ * numbers; with words repeated, phrase negatives as long as a keyword or
+ * longer, and with the phrase automaton holding all of them, none, or only
+ * the first few words' worth (the rest tried one by one).
  */
 final class NegativeConflictsTest extends TestCase
 {
-    /** @return iterable<string, array{int}> */
+    /** @return iterable<string, array{int, string, int}> */
     public static function seeds(): iterable
     {
-        foreach ([1, 2, 3, 5, 8, 13, 21, 34] as $seed) {
-            yield "seed $seed" => [$seed];
+        foreach (['narrow', 'wide', 'sparse'] as $vocabulary) {
+            foreach ([AccountAudit::PHRASE_NODES, 0, 3] as $nodes) {
+                foreach ([1, 2, 3, 5, 8, 13] as $seed) {
+                    yield "$vocabulary, $nodes phrase words, seed $seed" => [$seed, $vocabulary, $nodes];
+                }
+            }
         }
     }
 
     /** @dataProvider seeds */
-    public function testFindsWhatReadingEveryPairFinds(int $seed): void
+    public function testFindsWhatReadingEveryPairFinds(int $seed, string $vocabulary, int $nodes): void
     {
         mt_srand($seed);
-        $words = ['roof', 'Roof', 'repair', 'leak', 'free', 'cheap', 'near', 'me', '12', '012', 'gutter'];
+        $wide = $vocabulary !== 'narrow';
+        $words = $wide ? ['a', 'b', 'c', 'A', '12', '012', 'a a', 'b a', 'x'] : ['roof', 'Roof', 'repair', 'leak', 'free', 'cheap', 'near', 'me', '12', '012', 'gutter'];
         $camps = ['A', 'a', 'B', '', '12', '012'];
         $groups = ['G1', 'g1', 'G2', '12', '012', ''];
         $pick = static fn (int $n): string => implode(' ', array_map(static fn (): string => $words[mt_rand(0, count($words) - 1)], range(1, $n)));
         $kw = "Campaign,Ad group,Keyword,Match type,Status\n";
         for ($i = 0; $i < 300; $i++) {
-            $kw .= $camps[mt_rand(0, 5)] . ',' . $groups[mt_rand(0, 5)] . ',' . $pick(mt_rand(1, 4)) . ',' . ['Exact match', 'Phrase match', 'Broad match'][mt_rand(0, 2)] . ',' . (mt_rand(0, 5) === 0 ? 'Paused' : 'Enabled') . "\n";
+            $kw .= $camps[mt_rand(0, 5)] . ',' . $groups[mt_rand(0, 5)] . ',' . $pick(mt_rand(1, $wide ? 6 : 4)) . ',' . ['Exact match', 'Phrase match', 'Broad match'][mt_rand(0, 2)] . ',' . (mt_rand(0, 5) === 0 ? 'Paused' : 'Enabled') . "\n";
         }
         $negs = [];
-        for ($i = 0; $i < 160; $i++) {
+        for ($i = 0, $count = $vocabulary === 'sparse' ? 40 : 160; $i < $count; $i++) {
             if ($negs !== [] && mt_rand(0, 3) === 0) {
                 $negs[] = $negs[mt_rand(0, count($negs) - 1)];
                 continue;
             }
-            $t = $pick(mt_rand(1, 3));
-            $m = ['Exact', 'Phrase', 'Broad', 'Campaign negative phrase', 'Campaign negative exact', ''][mt_rand(0, 5)];
+            $t = $pick(mt_rand(1, $wide ? 7 : 3));
+            $m = ['Exact', 'Phrase', 'Broad', 'Campaign negative phrase', 'Campaign negative exact', '', 'Campaign negative broad'][mt_rand(0, 6)];
             if ($m === '') {
                 $t = ['[' . $t . ']', '"' . $t . '"', $t][mt_rand(0, 2)];
             }
@@ -54,6 +62,45 @@ final class NegativeConflictsTest extends TestCase
         $neg = "Campaign,Ad group,Negative keyword,Match type\n" . implode("\n", $negs) . "\n";
         $d = ExportReader::read($kw . "\n" . $neg);
 
+        $expected = self::everyPair($d);
+        self::assertNotEmpty($expected, 'the generated export has conflicts to find');
+        self::assertSame(self::indexes($d, $expected), self::indexes($d, AccountAudit::negativeConflicts($d, $nodes)));
+    }
+
+    /**
+     * A phrase negative as long as the longest keyword, ending where it
+     * ends, and one starting where it starts after a run of the same word.
+     */
+    public function testAPhraseAsLongAsTheLongestKeywordBlocksIt(): void
+    {
+        $d = ExportReader::read("Campaign,Ad group,Keyword,Match type,Status\nc,g,a b c d,Broad match,Enabled\nc,g,a a a b,Broad match,Enabled\nc,g,b,Broad match,Enabled\n"
+            . "\nCampaign,Ad group,Negative keyword,Match type\nc,,a b c d,Phrase\nc,,a a b,Phrase\n");
+        $expected = self::everyPair($d);
+
+        self::assertCount(2, $expected);
+        foreach ([AccountAudit::PHRASE_NODES, 0] as $nodes) {
+            self::assertSame(self::indexes($d, $expected), self::indexes($d, AccountAudit::negativeConflicts($d, $nodes)));
+        }
+    }
+
+    /**
+     * Each conflict as its keyword's and its negative's place in the export,
+     * so a difference reads as numbers.
+     *
+     * @param list<array{\stdClass, \stdClass}> $hits
+     * @return list<array{int, int}>
+     */
+    private static function indexes(AccountExport $d, array $hits): array
+    {
+        $keywords = array_flip(array_map('spl_object_id', $d->keywords));
+        $negatives = array_flip(array_map('spl_object_id', $d->negatives));
+
+        return array_map(static fn (array $h): array => [$keywords[spl_object_id($h[0])], $negatives[spl_object_id($h[1])]], $hits);
+    }
+
+    /** @return list<array{\stdClass, \stdClass}> */
+    private static function everyPair(AccountExport $d): array
+    {
         $expected = [];
         foreach ($d->keywords as $k) {
             if (!$k->live) {
@@ -73,7 +120,6 @@ final class NegativeConflictsTest extends TestCase
             }
         }
 
-        self::assertNotEmpty($expected, 'the generated export has conflicts to find');
-        self::assertSame($expected, AccountAudit::negativeConflicts($d));
+        return $expected;
     }
 }

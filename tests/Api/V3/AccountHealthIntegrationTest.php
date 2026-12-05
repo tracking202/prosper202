@@ -214,6 +214,40 @@ final class AccountHealthIntegrationTest extends TestCase
         self::assertStringStartsWith('1 sale tracked against Google\'s 7 conversions on the 2 keywords matched.', (string) $byId['tracked-gap']['evidence']);
     }
 
+    /**
+     * The controller hands "the dates end this week" to the waste checks:
+     * [roof leak] spent $400 with Google's 4 conversions and none of the 9
+     * clicks Prosper202 saw sold. Read on 20 December it is to pause; on 3
+     * December, when sales of the window's last days may still arrive, it is
+     * to review, with both counts named.
+     */
+    public function testAKeywordGoogleCreditsIsToReviewWhileSalesMayStillArrive(): void
+    {
+        $export = "Keyword report\n\"November 1, 2026 - November 30, 2026\"\n"
+            . "Campaign,Ad group,Keyword,Match type,Status,Impr.,Clicks,Cost,Conversions\n"
+            . "Roof,Leak,[roof leak],Exact match,Enabled,100,10,400.00,4\n"
+            . "Roof,Repair,roof repair,Exact match,Enabled,100,10,50.00,9\n"
+            . "Gutters,Clean,gutter cleaning,Broad match,Enabled,100,10,20.00,3\n";
+        $kwWaste = static function (string $now) use ($export): array {
+            $answer = (new AccountHealthController(self::$db, self::USER, null, self::utc($now)))
+                ->check(['export' => $export, 'ppc_network_id' => self::$ids['google']])['data'];
+            $byId = array_column($answer['checks'], null, 'id');
+            self::assertNotSame('fix', $byId['tracked-gap']['status'], 'the gap itself passes: 10 of Google\'s 16');
+
+            return $byId['kw-waste'];
+        };
+
+        $settled = $kwWaste('2026-12-20 00:00:00');
+        self::assertSame('fix', $settled['status']);
+        self::assertSame(['[roof leak] (exact): $400, Roof > Leak'], $settled['items']);
+
+        $late = $kwWaste('2026-12-03 00:00:00');
+        self::assertSame('review', $late['status']);
+        self::assertSame(['[roof leak] (exact): $400, Roof > Leak (review first: 0 tracked; Google counted 4)'], $late['items']);
+        self::assertNull($late['copy']);
+        self::assertStringContainsString('may still arrive', (string) $late['fix']);
+    }
+
     private static function utc(string $time): int
     {
         return (new \DateTimeImmutable($time, new \DateTimeZone('UTC')))->getTimestamp();

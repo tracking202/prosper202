@@ -110,8 +110,14 @@ final class AccountAudit
         return implode(TsvCell::SEPARATOR, array_map(static fn (string $c): string => (string) preg_replace('/[\t\r\n]+/', ' ', $c), $cells));
     }
 
-    /** @param string $symbol what money is written with: "$", "€", "EUR " */
-    public function __construct(private readonly string $symbol = '$')
+    /**
+     * @param string $symbol what money is written with: "$", "€", "EUR "
+     * @param list<string> $doubts why a row judged on Prosper202's sales
+     *     may have sales it has not tracked yet (TrackedSales::doubts()): a
+     *     row with none tracked that Google counted conversions on is then
+     *     one to review, not to pause
+     */
+    public function __construct(private readonly string $symbol = '$', private readonly array $doubts = [])
     {
     }
 
@@ -262,41 +268,64 @@ final class AccountAudit
             : ($a >= 100 ? Numbers::text(Numbers::round($x)) : Numbers::fixed($x, 2)));
     }
 
+    /** The most words of phrase negatives negativeConflicts() puts in its automaton; the rest are tried one by one. */
+    public const int PHRASE_NODES = 200_000;
+
     /**
      * Each live keyword a negative in its campaign (or in none) blocks, with
      * the first such negative in the export's order.
      *
-     * Every word of a negative that blocks is a word of the keyword, at any
-     * match type, so a keyword is tried only against the negatives of its
-     * campaign filed under one of its own words: each negative under the
-     * word the fewest live keywords share. An ad-group negative is filed
-     * under its ad group too, an exact one is found by its text, and of
-     * negatives that act alike (one campaign, ad group, match and text) the
-     * first is kept, the only one that can be found first.
+     * An exact negative is found by its text. Phrase negatives are found by
+     * one pass over the keyword's words through an automaton of their words
+     * (Aho-Corasick), one per campaign and ad group, up to $phraseNodes of
+     * their words; past that, and for broad negatives, a keyword is tried
+     * only against the negatives of its campaign filed under one of its own
+     * words: each under the word the fewest live keywords share. A negative
+     * with a word no live keyword has, or more words than any, blocks none.
+     * An ad-group negative is filed under its ad group too, and of negatives
+     * that act alike (one campaign, ad group, match and text; for broad ones,
+     * the same set of words) the first is kept, the only one that can be
+     * found first.
      *
      * @return list<array{\stdClass, \stdClass}>
      */
-    public static function negativeConflicts(AccountExport $d): array
+    public static function negativeConflicts(AccountExport $d, int $phraseNodes = self::PHRASE_NODES): array
     {
         $wordsOf = static fn (string $t): array => array_values(array_unique(explode(' ', $t)));
         $live = [];
         $seen = [];
+        $longest = 0;
         foreach ($d->keywords as $k) {
             if ($k->live) {
                 $live[] = $k;
-                foreach ($wordsOf($k->text) as $w) {
-                    $seen[$w] = ($seen[$w] ?? 0) + 1;
+                $longest = max($longest, substr_count($k->text, ' ') + 1);
+                $own = [];
+                foreach (explode(' ', $k->text) as $w) {
+                    if (!isset($own[$w])) {
+                        $own[$w] = true;
+                        $seen[$w] = ($seen[$w] ?? 0) + 1;
+                    }
                 }
             }
         }
+        unset($own);
+        // Word ids for the automaton: every word a live keyword has.
+        $id = [];
+        foreach (array_keys($seen) as $n => $w) {
+            $id[$w] = $n + 1;
+        }
+        $ids = count($id) + 1;
         // [campaign][text] and [campaign][ad group][text]: the first exact negative.
         $exact = [];
         $exactInGroup = [];
-        // [campaign][word] and [campaign][ad group][word]: phrase and broad negatives.
+        // [campaign][word] and [campaign][ad group][word]: negatives tried one by one.
         $filed = [];
         $filedInGroup = [];
-        // [campaign][ad group or none][match][text]: the phrase and broad negatives kept.
+        // [campaign][ad group or none][match][text, or a broad one's words in order]: the negatives kept.
         $kept = [];
+        // The phrase negatives for the automaton: [campaign, ad group or none, word ids, index].
+        $phrases = [];
+        $budget = $phraseNodes;
         foreach ($d->negatives as $i => $n) {
             if ($n->text === '') {
                 continue;
@@ -311,62 +340,160 @@ final class AccountAudit
                 continue;
             }
             $scope = $inGroup ? 'g' . $n->adgroup : '';
-            if (isset($kept[$n->campaign][$scope][$n->match][$n->text])) {
+            $isPhrase = $n->match === 'phrase';
+            $set = $wordsOf($n->text);
+            if (!$isPhrase) {
+                sort($set, SORT_STRING);
+            }
+            $key = $isPhrase ? $n->text : implode(' ', $set);
+            $match = $isPhrase ? 'phrase' : 'broad';
+            if (isset($kept[$n->campaign][$scope][$match][$key])) {
                 continue;
             }
-            $kept[$n->campaign][$scope][$n->match][$n->text] = true;
+            $kept[$n->campaign][$scope][$match][$key] = true;
             $best = null;
-            foreach ($wordsOf($n->text) as $w) {
+            foreach ($set as $w) {
                 if ($best === null || ($seen[$w] ?? 0) < ($seen[$best] ?? 0)) {
                     $best = $w;
                 }
             }
-            if (isset($seen[$best])) {
-                if ($inGroup) {
-                    $filedInGroup[$n->campaign][$n->adgroup][$best][] = $i;
-                } else {
-                    $filed[$n->campaign][$best][] = $i;
+            if (!isset($seen[$best])) {
+                continue;
+            }
+            if ($isPhrase) {
+                $words = explode(' ', $n->text);
+                if (count($words) > $longest) {
+                    continue;
+                }
+                if (count($words) <= $budget) {
+                    $budget -= count($words);
+                    $phrases[] = [$n->campaign, $scope, array_map(static fn (string $w): int => $id[$w], $words), $i];
+                    continue;
+                }
+            }
+            if ($inGroup) {
+                $filedInGroup[$n->campaign][$n->adgroup][$best][] = $i;
+            } else {
+                $filed[$n->campaign][$best][] = $i;
+            }
+        }
+        unset($kept);
+
+        // The automaton: a root per campaign and ad group or none; $next[node * $ids + word]
+        // is the node a word leads to, $fail the longest proper suffix of a node's words
+        // that is also a node, and $first the first negative ending at a node or at any
+        // node its fail links lead to. Built a level at a time, so a node's fail target is
+        // in place before it.
+        $root = [];
+        $next = [];
+        $fail = [];
+        $first = [];
+        $at = [];
+        foreach ($phrases as $p => [$c, $scope]) {
+            if (!isset($root[$c][$scope])) {
+                $root[$c][$scope] = count($fail);
+                $fail[] = $root[$c][$scope];
+                $first[] = PHP_INT_MAX;
+            }
+            $at[$p] = $root[$c][$scope];
+        }
+        for ($depth = 0; $phrases !== []; $depth++) {
+            foreach ($phrases as $p => [$c, $scope, $words, $i]) {
+                $r = $root[$c][$scope];
+                $u = $at[$p];
+                $w = $words[$depth];
+                $v = $next[$u * $ids + $w] ?? null;
+                if ($v === null) {
+                    $v = count($fail);
+                    $f = $r;
+                    if ($u !== $r) {
+                        $f = $fail[$u];
+                        while (!isset($next[$f * $ids + $w]) && $f !== $r) {
+                            $f = $fail[$f];
+                        }
+                        $f = $next[$f * $ids + $w] ?? $r;
+                    }
+                    $next[$u * $ids + $w] = $v;
+                    $fail[] = $f;
+                    $first[] = $first[$f];
+                }
+                $at[$p] = $v;
+                if ($depth === count($words) - 1) {
+                    $first[$v] = min($first[$v], $i);
+                    unset($phrases[$p], $at[$p]);
                 }
             }
         }
+
         $hit = [];
         foreach ($live as $k) {
             $campaigns = $k->campaign !== '' ? ['', $k->campaign] : [''];
             $group = $k->adgroup !== '' ? $k->adgroup : null;
-            $tries = [];
+            $scopes = $group !== null ? ['', 'g' . $group] : [''];
+            // The first exact or phrase negative that blocks: each found is one.
+            $sure = PHP_INT_MAX;
             foreach ($campaigns as $c) {
                 if (isset($exact[$c][$k->text])) {
-                    $tries[] = $exact[$c][$k->text];
+                    $sure = min($sure, $exact[$c][$k->text]);
                 }
                 if ($group !== null && isset($exactInGroup[$c][$group][$k->text])) {
-                    $tries[] = $exactInGroup[$c][$group][$k->text];
+                    $sure = min($sure, $exactInGroup[$c][$group][$k->text]);
                 }
             }
-            foreach ($wordsOf($k->text) as $w) {
-                foreach ($campaigns as $c) {
-                    foreach ($filed[$c][$w] ?? [] as $i) {
-                        $tries[] = $i;
+            $kw = null;
+            foreach ($campaigns as $c) {
+                foreach ($scopes as $scope) {
+                    if (!isset($root[$c][$scope])) {
+                        continue;
                     }
-                    if ($group !== null) {
-                        foreach ($filedInGroup[$c][$group][$w] ?? [] as $i) {
-                            $tries[] = $i;
+                    $kw ??= explode(' ', $k->text);
+                    $r = $root[$c][$scope];
+                    $state = $r;
+                    foreach ($kw as $word) {
+                        $w = $id[$word];
+                        while (!isset($next[$state * $ids + $w]) && $state !== $r) {
+                            $state = $fail[$state];
+                        }
+                        $state = $next[$state * $ids + $w] ?? $r;
+                        if ($first[$state] < $sure) {
+                            $sure = $first[$state];
                         }
                     }
                 }
             }
-            if ($tries === []) {
-                continue;
-            }
-            sort($tries);
-            foreach ($tries as $i) {
-                $n = $d->negatives[$i];
-                if ($n->level === 'adgroup' && $n->adgroup !== '' && $n->adgroup !== $k->adgroup) {
+            // The negatives filed under the keyword's words, before the first found.
+            $tries = [];
+            $own = [];
+            foreach ($kw ?? explode(' ', $k->text) as $w) {
+                if (isset($own[$w])) {
                     continue;
                 }
-                if (self::negativeBlocks($n, $k->text)) {
-                    $hit[] = [$k, $n];
+                $own[$w] = true;
+                foreach ($campaigns as $c) {
+                    foreach ($filed[$c][$w] ?? [] as $i) {
+                        if ($i < $sure) {
+                            $tries[] = $i;
+                        }
+                    }
+                    if ($group !== null) {
+                        foreach ($filedInGroup[$c][$group][$w] ?? [] as $i) {
+                            if ($i < $sure) {
+                                $tries[] = $i;
+                            }
+                        }
+                    }
+                }
+            }
+            sort($tries);
+            $found = $sure;
+            foreach ($tries as $i) {
+                if (self::negativeBlocks($d->negatives[$i], $k->text)) {
+                    $found = $i;
                     break;
                 }
+            }
+            if ($found !== PHP_INT_MAX) {
+                $hit[] = [$k, $d->negatives[$found]];
             }
         }
 
@@ -530,6 +657,39 @@ final class AccountAudit
         return is_finite($cost) ? ', ' . $this->fmt($cost) : '';
     }
 
+    /**
+     * The rows a waste check found with no conversions, split into those to
+     * act on and those to review first: judged on Prosper202's sales, none
+     * tracked, while Google counted some and Prosper202's count is in doubt.
+     *
+     * @param list<\stdClass> $bad
+     * @return array{list<\stdClass>, list<\stdClass>}
+     */
+    private function sureOrReview(array $bad): array
+    {
+        if ($this->doubts === []) {
+            return [$bad, []];
+        }
+        $review = static fn (\stdClass $r): bool => is_float($r->googleConv) && is_finite($r->googleConv) && $r->googleConv > 0;
+
+        return [self::filter($bad, static fn (\stdClass $r): bool => !$review($r)), self::filter($bad, $review)];
+    }
+
+    /** Both counts of a row to review first. */
+    private static function bothCounts(\stdClass $r): string
+    {
+        $tracked = is_float($r->conv) && is_finite($r->conv) ? $r->conv : 0.0;
+
+        return ' (review first: ' . Numbers::text(Numbers::round($tracked * 100) / 100) . ' tracked; Google counted '
+            . Numbers::text(Numbers::round($r->googleConv * 100) / 100) . ')';
+    }
+
+    /** Why the rows to review are not to be paused yet, as one sentence. */
+    private function reviewWhy(int $n): string
+    {
+        return 'Google counted conversions on ' . ($n === 1 ? 'it' : 'them') . ' that Prosper202 has not tracked, and ' . implode(', and ', $this->doubts) . '.';
+    }
+
     /* ---------------- the checks ---------------- */
 
     /** @return array<string, mixed> */
@@ -566,12 +726,25 @@ final class AccountAudit
                 if ($bad === []) {
                     return self::s('pass', ['ev' => 'Every campaign that spent more than two average conversions’ worth has at least one conversion.']);
                 }
+                [$sure, $review] = $this->sureOrReview($bad);
+                $reviewItems = array_map(fn ($c): string => "{$c->name}: " . $this->money($c->cost) . self::bothCounts($c), $review);
+                if ($sure === []) {
+                    return self::s('warn', [
+                        'ev' => self::pl(count($review), 'campaign has', 'campaigns have') . ' spent at least twice your average cost per conversion (' . $this->money($d->cpa) . ') with no sales Prosper202 tracked, but Google counted conversions on ' . (count($review) === 1 ? 'it' : 'them') . '.',
+                        'items' => $reviewItems,
+                        'money' => self::sumFinite($review, 'cost'),
+                        'kind' => 'stake',
+                        'fix' => 'Don’t pause or cut ' . (count($review) === 1 ? 'it' : 'them') . ' yet: ' . $this->reviewWhy(count($review)) . ' Find which count is right first (see “Prosper202 tracks the sales Google counts”), then cut the budget of any that still has no sales.',
+                    ]);
+                }
 
                 return self::s('fail', [
-                    'ev' => self::pl(count($bad), 'campaign has', 'campaigns have') . ' spent at least twice your average cost per conversion (' . $this->money($d->cpa) . ') with none.',
-                    'items' => array_map(fn ($c): string => "{$c->name}: " . $this->money($c->cost) . ', 0 conversions', $bad),
-                    'money' => self::sumFinite($bad, 'cost'),
-                    'fix' => 'Check the campaign’s conversion tracking first (a broken tag looks the same). If it’s tracking, pause it or cut its budget and move the money to campaigns that convert.',
+                    'ev' => self::pl(count($sure), 'campaign has', 'campaigns have') . ' spent at least twice your average cost per conversion (' . $this->money($d->cpa) . ') with none.'
+                        . ($review === [] ? '' : ' Google counted conversions on ' . self::pl(count($review), 'more campaign', 'more campaigns') . ' with none tracked; ' . (count($review) === 1 ? 'it is' : 'they are') . ' to review first.'),
+                    'items' => [...array_map(fn ($c): string => "{$c->name}: " . $this->money($c->cost) . ', 0 conversions', $sure), ...$reviewItems],
+                    'money' => self::sumFinite($sure, 'cost'),
+                    'fix' => 'Check the campaign’s conversion tracking first (a broken tag looks the same). If it’s tracking, pause it or cut its budget and move the money to campaigns that convert.'
+                        . ($review === [] ? '' : ' Leave the ones marked “review first” as they are for now: ' . $this->reviewWhy(count($review))),
                 ]);
 
             case 'value':
@@ -891,13 +1064,27 @@ final class AccountAudit
                 if ($bad === []) {
                     return self::s('pass', ['ev' => 'No live keyword has spent twice your average cost per conversion (' . $this->money($d->cpa) . ') without one.']);
                 }
+                [$sure, $review] = $this->sureOrReview($bad);
+                $item = fn ($k): string => "{$k->raw} (" . ($k->match !== '' ? $k->match : 'match?') . '): ' . $this->money($k->cost) . ', ' . self::where($k);
+                $reviewItems = array_map(fn ($k): string => $item($k) . self::bothCounts($k), self::top($review, 12));
+                if ($sure === []) {
+                    return self::s('warn', [
+                        'ev' => self::pl(count($review), 'keyword has', 'keywords have') . ' spent at least ' . $this->money(2 * $d->cpa) . ' each (twice your average cost per conversion) with no sales Prosper202 tracked, but Google counted conversions on ' . (count($review) === 1 ? 'it' : 'them') . '.',
+                        'items' => $reviewItems,
+                        'money' => self::sumFinite($review, 'cost'),
+                        'kind' => 'stake',
+                        'fix' => 'Don’t pause ' . (count($review) === 1 ? 'it' : 'them') . ' yet: ' . $this->reviewWhy(count($review)) . ' Find which count is right first (see “Prosper202 tracks the sales Google counts”), then pause or lower the bids of any that still has no sales.',
+                    ]);
+                }
 
                 return self::s('fail', [
-                    'ev' => self::pl(count($bad), 'keyword has', 'keywords have') . ' spent at least ' . $this->money(2 * $d->cpa) . ' each (twice your average cost per conversion) with none.',
-                    'items' => array_map(fn ($k): string => "{$k->raw} (" . ($k->match !== '' ? $k->match : 'match?') . '): ' . $this->money($k->cost) . ', ' . self::where($k), self::top($bad, 12)),
-                    'copy' => implode("\n", array_map(static fn ($k): string => self::pasteRow([$k->campaign, $k->adgroup, $k->raw, $k->match]), $bad)),
-                    'money' => self::sumFinite($bad, 'cost'),
-                    'fix' => 'Pause them, or lower their bids by half and give them two more weeks. Check the search terms each one matched first; the keyword may be fine and the matching too loose.',
+                    'ev' => self::pl(count($sure), 'keyword has', 'keywords have') . ' spent at least ' . $this->money(2 * $d->cpa) . ' each (twice your average cost per conversion) with none.'
+                        . ($review === [] ? '' : ' Google counted conversions on ' . self::pl(count($review), 'more keyword', 'more keywords') . ' with none tracked; ' . (count($review) === 1 ? 'it is' : 'they are') . ' to review first.'),
+                    'items' => [...array_map($item, self::top($sure, 12)), ...$reviewItems],
+                    'copy' => implode("\n", array_map(static fn ($k): string => self::pasteRow([$k->campaign, $k->adgroup, $k->raw, $k->match]), $sure)),
+                    'money' => self::sumFinite($sure, 'cost'),
+                    'fix' => 'Pause them, or lower their bids by half and give them two more weeks. Check the search terms each one matched first; the keyword may be fine and the matching too loose.'
+                        . ($review === [] ? '' : ' Leave the ones marked “review first” as they are for now: ' . $this->reviewWhy(count($review))),
                 ]);
 
             case 'qs-low':

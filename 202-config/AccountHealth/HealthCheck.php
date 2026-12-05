@@ -50,11 +50,12 @@ final class HealthCheck
      * @param array<string, mixed>|null $tracked what TrackedSales matched, with the
      *     source and window it read; null when the export's own counts were used
      * @param array<string, mixed>|null $gap TrackedSales::gapCheck()'s result, scored with the checks
+     * @param bool $salesMayStillArrive the dates end within TrackedSales::LATE_DAYS of now
      * @return array<string, mixed>
      */
-    public static function answer(AccountExport $d, string $currency, string $currencyFrom, ?array $tracked, ?array $gap = null): array
+    public static function answer(AccountExport $d, string $currency, string $currencyFrom, ?array $tracked, ?array $gap = null, bool $salesMayStillArrive = false): array
     {
-        $audit = new AccountAudit(self::symbol($currency));
+        $audit = new AccountAudit(self::symbol($currency), $tracked === null ? [] : TrackedSales::doubts($gap, $salesMayStillArrive));
         if ($tracked === null) {
             $a = $audit->audit($d);
         } else {
