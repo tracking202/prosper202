@@ -305,7 +305,7 @@ final class AccountAudit
                 $live[] = $k;
                 $longest = max($longest, substr_count($k->text, ' ') + 1);
                 $own = [];
-                foreach (explode(' ', $k->text) as $w) {
+                foreach (self::words($k->text) as $w) {
                     if (!isset($own[$w])) {
                         $own[$w] = true;
                         $seen[$w] = ($seen[$w] ?? 0) + 1;
@@ -455,17 +455,19 @@ final class AccountAudit
                     $sure = min($sure, $exactInGroup[$c][$group][$k->text]);
                 }
             }
-            $kw = null;
+            // The keyword's word ids, four bytes each: a keyword of millions of words
+            // is a string of them, not an array.
+            $seq = null;
             foreach ($campaigns as $c) {
                 foreach ($scopes as $scope) {
                     if (!isset($root[$c][$scope])) {
                         continue;
                     }
-                    $kw ??= explode(' ', $k->text);
+                    $seq ??= self::wordIds($k->text, $id);
                     $r = $root[$c][$scope];
                     $state = $r;
-                    foreach ($kw as $word) {
-                        $w = $id[$word];
+                    for ($j = 0, $len = intdiv(strlen($seq), 4); $j < $len; $j++) {
+                        $w = unpack('V', $seq, 4 * $j)[1];
                         while (!isset($next[$state * $ids + $w]) && $state !== $r) {
                             $state = $fail[$state];
                         }
@@ -483,8 +485,8 @@ final class AccountAudit
                     if (!isset($byHash[$c][$scope])) {
                         continue;
                     }
-                    $kw ??= explode(' ', $k->text);
-                    $len = count($kw);
+                    $seq ??= self::wordIds($k->text, $id);
+                    $len = intdiv(strlen($seq), 4);
                     foreach ($byHash[$c][$scope] as $size => $hashes) {
                         if ($size > $len) {
                             continue;
@@ -492,9 +494,9 @@ final class AccountAudit
                         $pow = $powers[$size] ??= self::power($base, $size);
                         $h = 0;
                         for ($j = 0; $j < $len; $j++) {
-                            $h = ($h * $base + $id[$kw[$j]]) % self::HASH_MOD;
+                            $h = ($h * $base + unpack('V', $seq, 4 * $j)[1]) % self::HASH_MOD;
                             if ($j >= $size) {
-                                $h = ($h - $id[$kw[$j - $size]] * $pow % self::HASH_MOD + self::HASH_MOD) % self::HASH_MOD;
+                                $h = ($h - unpack('V', $seq, 4 * ($j - $size))[1] * $pow % self::HASH_MOD + self::HASH_MOD) % self::HASH_MOD;
                             }
                             if ($j < $size - 1 || !isset($hashes[$h])) {
                                 continue;
@@ -503,7 +505,8 @@ final class AccountAudit
                                 if ($i >= $sure) {
                                     break;
                                 }
-                                if (self::wordsAt($kw, $j - $size + 1, $d->negatives[$i]->text)) {
+                                $neg = self::wordIds($d->negatives[$i]->text, $id);
+                                if (substr_compare($seq, $neg, 4 * ($j - $size + 1), strlen($neg)) === 0) {
                                     $sure = $i;
                                     break;
                                 }
@@ -515,7 +518,7 @@ final class AccountAudit
             // The broad negatives filed under the keyword's words, before the first found.
             $tries = [];
             $own = [];
-            foreach ($kw ?? explode(' ', $k->text) as $w) {
+            foreach (self::words($k->text) as $w) {
                 if (isset($own[$w])) {
                     continue;
                 }
@@ -565,19 +568,34 @@ final class AccountAudit
     }
 
     /**
-     * Are the words of $text the keyword's words from $start on?
+     * The words of $text as explode(' ', $text) gives them, one at a time.
      *
-     * @param list<string> $kw
+     * @return \Generator<int, string>
      */
-    private static function wordsAt(array $kw, int $start, string $text): bool
+    private static function words(string $text): \Generator
     {
-        foreach (explode(' ', $text) as $o => $w) {
-            if (($kw[$start + $o] ?? null) !== $w) {
-                return false;
-            }
+        $at = 0;
+        while (($sp = strpos($text, ' ', $at)) !== false) {
+            yield substr($text, $at, $sp - $at);
+            $at = $sp + 1;
+        }
+        yield substr($text, $at);
+    }
+
+    /**
+     * The ids of $text's words, four bytes each, 0 for a word with none, which
+     * no keyword's word has.
+     *
+     * @param array<string, int> $id
+     */
+    private static function wordIds(string $text, array $id): string
+    {
+        $out = '';
+        foreach (self::words($text) as $w) {
+            $out .= pack('V', $id[$w] ?? 0);
         }
 
-        return true;
+        return $out;
     }
 
     /** Does negative $n stop keyword text $k from serving? (Close variants aside.) */
