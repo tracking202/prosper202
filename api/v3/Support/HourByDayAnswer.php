@@ -63,12 +63,12 @@ final class HourByDayAnswer
      *   report's metric columns by day (0 Monday, or 0 alone for every day)
      *   and hour
      * @param array{metric: ?HourByDayMetric, target: ?float, cap: float, same_every_day: bool} $options
-     * @param array{start: array<string, ?int>, began: array<string, bool>, to: int, timezone: string} $reach
+     * @param array{start: array<string, ?int>, began: array<string, bool>, end: array<string, int>, stopped: array<string, bool>, timezone: string} $reach
      *   for each exposure field (total_cost, total_click_throughs,
-     *   total_clicks), where the window's reach of the week starts (null
-     *   where no click has it) and whether that is the first click with it
-     *   rather than the window's start; `to` the window's end, now at the
-     *   latest
+     *   total_clicks): where the window's reach of the week starts (null
+     *   where no click has it) and ends, and whether those are the first and
+     *   last clicks with it (the campaign began, or stopped, inside the
+     *   window) rather than the window's own bounds
      * @return array<string, mixed>
      */
     public static function answer(array $cells, array $options, array $reach): array
@@ -114,17 +114,23 @@ final class HourByDayAnswer
             if ($start === null) {
                 throw new \UnexpectedValueException("Hour-by-day: the window has $field but no first click with it");
             }
-            $missing = HourByDayCoverage::missing($start, $reach['to'], $reach['timezone'], $every);
+            $missing = HourByDayCoverage::missing($start, $reach['end'][$field], $reach['timezone'], $every);
             if ($missing !== []) {
                 $exposure = str_replace('_', ' ', $metric->exposureName());
+                $local = static fn (int $t): string => (new \DateTimeImmutable('@' . $t))->setTimezone(new \DateTimeZone($reach['timezone']))->format('D j M Y g:i A');
                 $unreached = sprintf('%d of its %d hours (%s)', count($missing), $every ? 24 : 168, HourByDayCoverage::describe($missing, $every));
-                $notScheduled = ($reach['began'][$field] ?? false)
+                $causes = [];
+                if ($reach['began'][$field] ?? false) {
+                    $causes[] = sprintf('the first %s in this window, %s, had none in the 7 days before it', $exposure, $local($start));
+                }
+                if ($reach['stopped'][$field] ?? false) {
+                    $causes[] = sprintf('the campaign stopped inside the window: its last %s, %s, had none after it', $exposure, $local($reach['end'][$field]));
+                }
+                $notScheduled = $causes !== []
                     ? sprintf(
-                        'No schedule to paste: a schedule covers every hour of the week, and the first %s in this window, %s, had none in the 7 days before it, so from then the window does not reach %s and the schedule would switch them off; a schedule needs a week of %s',
-                        $exposure,
-                        (new \DateTimeImmutable('@' . $start))->setTimezone(new \DateTimeZone($reach['timezone']))->format('D j M Y g:i A'),
-                        $unreached,
-                        $exposure
+                        'No schedule to paste: a schedule covers every hour of the week, and %s, so the window does not reach %s while it ran, and the schedule would switch them off; a schedule needs a week in which it ran throughout',
+                        implode(', and ', $causes),
+                        $unreached
                     )
                     : sprintf(
                         'No schedule to paste: a schedule covers every hour of the week, and this window does not reach %s, so the schedule would switch them off; pick a longer window (a week reaches every hour, two weeks across a spring-forward change)',

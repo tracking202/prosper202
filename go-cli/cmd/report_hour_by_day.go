@@ -46,7 +46,8 @@ var reportHourByDayCmd = &cobra.Command{
 		"run with the blocks either side to keep to six; it then shows their adjustment).\n\n" +
 		"A pasted schedule is the whole week, and an hour it leaves out does not run, so a window that does not reach\n" +
 		"every hour of the week gives no schedule: not_scheduled_reason names the hours it missed, and --paste fails.\n" +
-		"A campaign that began inside the window (no exposure in the 7 days before it) is counted from its first click.\n" +
+		"A campaign that began inside the window (no exposure in the 7 days before it) is counted from its first click,\n" +
+		"and one that stopped inside it (none after its last click, where it ran a week earlier) to its last.\n" +
 		"A week of window reaches every hour, two weeks across a spring-forward change.\n\n" +
 		"--metric picks what is judged: cpa (cost per conversion; the default when there is cost), roas, conv_rate\n" +
 		"(conversions per click-through, in percent; the default without cost) or epc. The target is the account's\n" +

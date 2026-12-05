@@ -171,7 +171,7 @@ final class HourByDayIntegrationTest extends TestCase
         self::assertNull($answer['paste']);
         self::assertNull($answer['schedule']);
         self::assertStringContainsString(
-            'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, so from then the window does not reach 129 of its 168 hours (Tuesday 3:00 PM to 12:00 AM; Wednesday, Thursday, Friday, Saturday and Sunday all day)',
+            'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, so the window does not reach 129 of its 168 hours (Tuesday 3:00 PM to 12:00 AM; Wednesday, Thursday, Friday, Saturday and Sunday all day)',
             (string) $answer['not_scheduled_reason']
         );
 
@@ -203,7 +203,36 @@ final class HourByDayIntegrationTest extends TestCase
         // seven hours were never seen.
         $first = $reports->hourByDay(['time_from' => '2026-05-25', 'time_to' => '2026-05-31']);
         self::assertNull($first['paste']);
-        self::assertStringContainsString('Mon 25 May 2026 7:15 AM, had none in the 7 days before it, so from then the window does not reach 7 of its 168 hours (Monday 12:00 AM to 7:00 AM)', (string) $first['not_scheduled_reason']);
+        self::assertStringContainsString('Mon 25 May 2026 7:15 AM, had none in the 7 days before it, so the window does not reach 7 of its 168 hours (Monday 12:00 AM to 7:00 AM)', (string) $first['not_scheduled_reason']);
+    }
+
+    public function testACampaignThatStoppedInsideTheWindowGivesNoSchedule(): void
+    {
+        // Around the clock from 11 May 2026, stopped at Friday 5 June 00:00.
+        $zone = new \DateTimeZone('America/New_York');
+        $start = (new \DateTimeImmutable('2026-05-11 00:00', $zone))->getTimestamp();
+        $stop = (new \DateTimeImmutable('2026-06-05 00:00', $zone))->getTimestamp();
+        for ($t = $start + 1800; $t < $stop; $t += 3600) {
+            $h = (int) (new \DateTimeImmutable('@' . $t))->setTimezone($zone)->format('G');
+            self::click(self::ACCOUNT, $t, 20.0, $h >= 18 && $h <= 21 ? 3 : ($t / 3600) % 2, 60.0);
+        }
+        $reports = new ReportsController(self::$db, self::ACCOUNT);
+        $answer = $reports->hourByDay(['time_from' => '2026-06-01', 'time_to' => '2026-06-07']);
+        self::assertTrue($answer['fitted']);
+        self::assertNull($answer['paste']);
+        self::assertStringContainsString(
+            'the campaign stopped inside the window: its last cost, Thu 4 Jun 2026 11:30 PM, had none after it, so the window does not reach 72 of its 168 hours (Friday, Saturday and Sunday all day)',
+            (string) $answer['not_scheduled_reason']
+        );
+
+        // Running again the week after: a pause, not a stop.
+        $resume = (new \DateTimeImmutable('2026-06-08 00:00', $zone))->getTimestamp();
+        for ($t = $resume + 1800; $t < $resume + 2 * 86400; $t += 3600) {
+            self::click(self::ACCOUNT, $t, 20.0, 1, 60.0);
+        }
+        $paused = $reports->hourByDay(['time_from' => '2026-06-01', 'time_to' => '2026-06-07']);
+        self::assertNull($paused['not_scheduled_reason']);
+        self::assertNotNull($paused['paste']);
     }
 
     public function testTheOffsetIsTheOneInForceAtEachClick(): void

@@ -5166,9 +5166,11 @@ paths:
         text for Google Ads, Microsoft Advertising, and the hours to run on
         Meta and TikTok. Nothing is changed on any platform. A schedule is
         the whole week and an hour it leaves out does not run, so when the
-        window (to its end or now, and from its start, or from its first
-        click with exposure when the same clicks had none in the 7 days
-        before it) does not reach every hour of the week, `schedule` and
+        window (from its start, or from its first click with exposure when
+        the same clicks had none in the 7 days before it; to its end or now,
+        or to its last such click when the campaign stopped inside it, with
+        none after the window and some in those hours a week earlier) does
+        not reach every hour of the week, `schedule` and
         `paste` are null and `not_scheduled_reason` names the hours it
         missed. A window the model
         cannot judge (no cost for a cost metric, no conversions, no revenue

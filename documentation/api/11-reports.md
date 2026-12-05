@@ -311,7 +311,10 @@ run then; an hour the window never reached is none (Monday and Tuesday say
 nothing about Wednesday). The window is counted from its start to
 its end or now; but when its first click with exposure comes after its start
 and the same clicks had none in the 7 days before it (a campaign that began
-inside the window), from that click instead. When that does not reach every
+inside the window), from that click instead; and when the clicks with
+exposure end before the window does, with none after the window and some in
+the same hours a week earlier (a campaign that stopped inside it, rather than
+one whose nights are off), only to its last such click. When that does not reach every
 hour of the week (every hour of the day with `same_every_day`), the hours are
 still judged but `schedule` and `paste` are null and `not_scheduled_reason`
 names the hours it missed and why. An hour counts as reached when a real

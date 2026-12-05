@@ -26,6 +26,7 @@ use Prosper202\InboundLog\InboundLog;
 use Prosper202\Report\LateSales\LagCurve;
 use Prosper202\Report\LateSales\LateSalesEstimate;
 use Prosper202\Report\Bots\BotClickModel;
+use Prosper202\Report\Daypart\HourByDayCoverage;
 use Prosper202\Report\LocalTime;
 use Prosper202\Spend\LedgerCost;
 use Prosper202\Rotator\RuleOrder;
@@ -1640,8 +1641,9 @@ class ReportsController
         $local = LocalTime::datetimeSql('de.click_time', $timezone);
         // WEEKDAY() is 0 for Monday; one row of hours when the days go together.
         $day = $options['same_every_day'] ? '0' : "WEEKDAY($local)";
-        // The first click with each exposure: which hours of the week the
-        // window reached is counted from the first one spent in.
+        // The first and last click with each exposure: which hours of the
+        // week the window reached is counted between them where the
+        // campaign began or stopped inside it.
         $cost = $ledger?->costSql() ?? 'de.cost';
         $sql = "SELECT
                 $day as day_of_week,
@@ -1649,7 +1651,10 @@ class ReportsController
                 " . self::metricsSelect($sum) . ",
                 MIN(CASE WHEN $cost > 0 THEN de.click_time END) as first_cost_at,
                 MIN(CASE WHEN de.click_out > 0 THEN de.click_time END) as first_click_through_at,
-                MIN(CASE WHEN de.clicks > 0 THEN de.click_time END) as first_click_at
+                MIN(CASE WHEN de.clicks > 0 THEN de.click_time END) as first_click_at,
+                MAX(CASE WHEN $cost > 0 THEN de.click_time END) as last_cost_at,
+                MAX(CASE WHEN de.click_out > 0 THEN de.click_time END) as last_click_through_at,
+                MAX(CASE WHEN de.clicks > 0 THEN de.click_time END) as last_click_at
             FROM 202_dataengine de
             {$ledger?->join}
             WHERE " . implode(' AND ', $where) . "
@@ -1668,7 +1673,9 @@ class ReportsController
             }
         }
         $first = ['total_cost' => null, 'total_click_throughs' => null, 'total_clicks' => null];
+        $last = $first;
         $firstColumns = ['total_cost' => 'first_cost_at', 'total_click_throughs' => 'first_click_through_at', 'total_clicks' => 'first_click_at'];
+        $lastColumns = ['total_cost' => 'last_cost_at', 'total_click_throughs' => 'last_click_through_at', 'total_clicks' => 'last_click_at'];
         foreach ($read as $row) {
             $d = (int) ($row['day_of_week'] ?? -1);
             $h = (int) ($row['hour_of_day'] ?? -1);
@@ -1676,39 +1683,72 @@ class ReportsController
                 throw new DatabaseException("Hour-by-day query answered day {$d}, hour {$h}");
             }
             $cells[$d][$h] = self::typedMetrics($row);
-            foreach ($firstColumns as $field => $column) {
-                if (!array_key_exists($column, $row)) {
-                    throw new DatabaseException("Hour-by-day query answered no $column");
+            foreach ([[$firstColumns, true], [$lastColumns, false]] as [$columns, $isFirst]) {
+                foreach ($columns as $field => $column) {
+                    if (!array_key_exists($column, $row)) {
+                        throw new DatabaseException("Hour-by-day query answered no $column");
+                    }
+                    $at = $row[$column];
+                    if ($at === null) {
+                        continue;
+                    }
+                    if (!is_int($at) && !(is_string($at) && preg_match('/^[0-9]{1,10}$/D', $at) === 1)) {
+                        throw new DatabaseException("Hour-by-day query answered $column " . var_export($at, true));
+                    }
+                    if ($isFirst) {
+                        $first[$field] = min($first[$field] ?? (int) $at, (int) $at);
+                    } else {
+                        $last[$field] = max($last[$field] ?? (int) $at, (int) $at);
+                    }
                 }
-                $at = $row[$column];
-                if ($at === null) {
-                    continue;
-                }
-                if (!is_int($at) && !(is_string($at) && preg_match('/^[0-9]{1,10}$/D', $at) === 1)) {
-                    throw new DatabaseException("Hour-by-day query answered $column " . var_export($at, true));
-                }
-                $first[$field] = min($first[$field] ?? (int) $at, (int) $at);
             }
         }
         $now ??= time();
         [$from, $to] = ReportFilter::bounds($params, static fn (): string => $timezone);
+        $asked = [];
+        $exposureIn = function (string $purpose, int $since, int $until) use (&$asked, $params, $timezone): array {
+            return $asked["$purpose $since $until"] ??= $this->hourByDayExposureIn($params, $purpose, $since, $until, $timezone);
+        };
         // The week is reached from the window's start when the same clicks
         // had that exposure in the week before it (a campaign that runs
         // from 7am every day, a quiet first hour), and from the first click
         // with it when they had none: a campaign that started inside the
         // window says nothing of the hours before it began.
-        $before = ['total_cost' => false, 'total_click_throughs' => false, 'total_clicks' => false];
-        $late = array_filter($first, static fn (?int $at): bool => $at !== null && $from !== null && $at > $from);
-        if ($late !== []) {
-            $before = $this->hourByDayExposureBefore($params, (int) $from, $timezone);
-        }
         $start = [];
         $began = [];
         foreach ($first as $field => $at) {
-            $began[$field] = $at !== null && ($from === null || ($at > $from && !$before[$field]));
+            $began[$field] = $at !== null && ($from === null
+                || ($at > $from && !$exposureIn('before', max(0, $from - 7 * 86400), $from - 1)[$field]));
             $start[$field] = $at === null ? null : ($began[$field] ? $at : $from);
         }
-        $reach = ['start' => $start, 'began' => $began, 'to' => min($to ?? $now, $now), 'timezone' => $timezone];
+        // And it is reached to the window's end, unless the campaign stopped
+        // inside it: no exposure after its last click, neither after the
+        // window nor in the same hours a week earlier, when it was running.
+        // Silence in hours it ran a week before is a stop; silence where it
+        // was silent then too is its schedule (7am to 11pm, every day).
+        // The second now is in has not been reached yet, nor its hour.
+        $windowEnd = min($to ?? $now - 1, $now - 1);
+        $end = [];
+        $stopped = [];
+        foreach ($last as $field => $at) {
+            $end[$field] = $windowEnd;
+            $stopped[$field] = false;
+            if ($at === null || $start[$field] === null || $at >= $windowEnd
+                || HourByDayCoverage::missing($start[$field], $at, $timezone, $options['same_every_day'])
+                    === HourByDayCoverage::missing($start[$field], $windowEnd, $timezone, $options['same_every_day'])) {
+                continue;
+            }
+            if ($to !== null && $to < $now && $exposureIn('after', $to + 1, min($to + 7 * 86400, $now))[$field]) {
+                continue;
+            }
+            $ranThen = $exposureIn('existed', $at - 14 * 86400, $at - 7 * 86400)[$field];
+            if ($ranThen && !$exposureIn('week_earlier', $at - 7 * 86400 + 1, $windowEnd - 7 * 86400)[$field]) {
+                continue;
+            }
+            $end[$field] = $at;
+            $stopped[$field] = true;
+        }
+        $reach = ['start' => $start, 'began' => $began, 'end' => $end, 'stopped' => $stopped, 'timezone' => $timezone];
 
         return HourByDayAnswer::answer($cells, $options, $reach)
             + ['timezone' => $timezone]
@@ -1717,14 +1757,21 @@ class ReportsController
 
     /**
      * Whether the report's clicks (its filters, not its window) had cost,
-     * click-throughs and clicks in the 7 days before $from.
+     * click-throughs and clicks from $since to $until, inclusive.
      *
      * @param array<string, mixed> $params the report's filters and window
+     * @param string $purpose names the answer's columns (cost_<purpose>, ...)
      * @return array{total_cost: bool, total_click_throughs: bool, total_clicks: bool}
      */
-    private function hourByDayExposureBefore(array $params, int $from, string $timezone): array
+    private function hourByDayExposureIn(array $params, string $purpose, int $since, int $until, string $timezone): array
     {
-        $earlier = ['time_from' => (string) max(0, $from - 7 * 86400), 'time_to' => (string) ($from - 1)]
+        if (preg_match('/^[a-z_]+$/D', $purpose) !== 1) {
+            throw new \InvalidArgumentException("Hour-by-day: no look-around named $purpose");
+        }
+        if ($until < $since) {
+            return ['total_cost' => false, 'total_click_throughs' => false, 'total_clicks' => false];
+        }
+        $earlier = ['time_from' => (string) max(0, $since), 'time_to' => (string) max(0, $until)]
             + array_diff_key($params, array_flip(ReportFilter::WINDOW));
         [$where, $binds, $types] = $this->filtered($earlier, $timezone);
         $ledger = $this->ledger($earlier, $timezone);
@@ -1734,27 +1781,27 @@ class ReportsController
         }
         $cost = $ledger?->costSql() ?? 'de.cost';
         $stmt = $this->prepare("SELECT
-                MAX(CASE WHEN $cost > 0 THEN 1 ELSE 0 END) as cost_before,
-                MAX(CASE WHEN de.click_out > 0 THEN 1 ELSE 0 END) as click_through_before,
-                MAX(CASE WHEN de.clicks > 0 THEN 1 ELSE 0 END) as click_before
+                MAX(CASE WHEN $cost > 0 THEN 1 ELSE 0 END) as cost_$purpose,
+                MAX(CASE WHEN de.click_out > 0 THEN 1 ELSE 0 END) as click_through_$purpose,
+                MAX(CASE WHEN de.clicks > 0 THEN 1 ELSE 0 END) as click_$purpose
             FROM 202_dataengine de
             {$ledger?->join}
             WHERE " . implode(' AND ', $where));
         $this->bind($stmt, $types, ...$binds);
-        $this->execute($stmt, 'Hour-by-day look-back failed');
-        $rows = $this->fetchAll($stmt, 'Hour-by-day look-back failed');
+        $this->execute($stmt, "Hour-by-day look-around ($purpose) failed");
+        $rows = $this->fetchAll($stmt, "Hour-by-day look-around ($purpose) failed");
         if (count($rows) !== 1) {
-            throw new DatabaseException('Hour-by-day look-back answered ' . count($rows) . ' rows');
+            throw new DatabaseException("Hour-by-day look-around ($purpose) answered " . count($rows) . ' rows');
         }
         $out = [];
-        foreach (['total_cost' => 'cost_before', 'total_click_throughs' => 'click_through_before', 'total_clicks' => 'click_before'] as $field => $column) {
+        foreach (['total_cost' => "cost_$purpose", 'total_click_throughs' => "click_through_$purpose", 'total_clicks' => "click_$purpose"] as $field => $column) {
             if (!array_key_exists($column, $rows[0])) {
-                throw new DatabaseException("Hour-by-day look-back answered no $column");
+                throw new DatabaseException("Hour-by-day look-around answered no $column");
             }
             $v = $rows[0][$column];
-            // NULL: no clicks at all in the week before.
+            // NULL: no clicks at all in the stretch.
             if ($v !== null && !in_array((string) $v, ['0', '1'], true)) {
-                throw new DatabaseException("Hour-by-day look-back answered $column " . var_export($v, true));
+                throw new DatabaseException("Hour-by-day look-around answered $column " . var_export($v, true));
             }
             $out[$field] = (string) $v === '1';
         }
