@@ -836,6 +836,12 @@ try {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->clientReport($queryParams);
             });
+            // Budget moves are drawn from spend and revenue, so there is no
+            // masked version: the answer is the money (RolePermissionTest).
+            $r->get('/budget-curves', function () use ($auth, $db, $crud, $queryParams) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\BudgetCurvesController::class)->curves($queryParams);
+            });
             // Each flagged address with its clicks and what they cost, the
             // review request and the exclusion lists: the visitors' addresses
             // and the money would still say what masked figures hide, so it
@@ -1763,7 +1769,8 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|client|bot-clicks|skills[/{id}|/check]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|'
+                    . 'client|bot-clicks|budget-curves|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
