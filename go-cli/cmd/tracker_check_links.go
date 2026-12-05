@@ -30,6 +30,8 @@ type checkedTrackingLink struct {
 		Code     string  `json:"code"`
 		Text     string  `json:"text"`
 		Fix      *string `json:"fix"`
+		// Count is how many times the problem is in the link; the text says so too.
+		Count int `json:"count"`
 	} `json:"issues"`
 	Fixed    *string `json:"fixed"`
 	Platform *string `json:"platform"`

@@ -25,6 +25,24 @@ final class TrackingLinkLint
     /** The longest link read, in bytes: browsers and ad platforms cut far shorter ones. */
     public const MAX_LINK_BYTES = 8192;
 
+    /** The most issues one link lists. The rest are counted in one `more` issue. */
+    public const MAX_ISSUES = 20;
+
+    /** The most parameters a link's `params` lists; `params_total` counts them all. */
+    public const MAX_PARAMS = 50;
+
+    /** The most macros a link's `macros` lists and checks; `macros_total` counts them all. */
+    public const MAX_MACROS = 50;
+
+    /** The most other spellings a `split` issue names; the rest are counted. */
+    public const MAX_SPELLINGS = 3;
+
+    /** The longest key or value quoted in an issue's text, in characters. */
+    private const QUOTE_CHARS = 100;
+
+    /** Listed in `params` whatever their place, since TrackerLinkCheck and the split check read them. */
+    private const PARAMS_ALWAYS_LISTED = ['t202id', 't202kw', 'utm_source', 'utm_medium', 'utm_campaign'];
+
     /** Set while a fixed link is checked again, so that check stops at one level. */
     private static bool $rechecking = false;
 
@@ -193,6 +211,9 @@ final class TrackingLinkLint
      * Check several links together: each one, then across them for the same
      * utm value spelled two ways, which Google Analytics counts as two.
      *
+     * A link whose `params` were cut carries `_keys`, every parameter name
+     * it has, for TrackerLinkCheck::apply(), which takes it off.
+     *
      * @param list<string> $links at most MAX_LINKS
      * @return array{links: list<array<string, mixed>>, counts: array{break: int, warn: int, ok: int}, total: int}
      */
@@ -201,51 +222,56 @@ final class TrackingLinkLint
         if (count($links) > self::MAX_LINKS) {
             throw new \InvalidArgumentException('At most ' . self::MAX_LINKS . ' links are checked at once.');
         }
-        $results = array_map(static fn (string $link): array => self::check($link, $platform), array_values($links));
+        $results = array_map(
+            static fn (string $link): array => self::inspect($link, $platform),
+            array_values($links)
+        );
 
         foreach (['utm_source', 'utm_medium', 'utm_campaign'] as $key) {
             /** @var array<string, array<string, list<int>>> $byLower */
             $byLower = [];
             foreach ($results as $i => $result) {
-                foreach ($result['params'] as $param) {
-                    if ($param['key'] !== $key) {
-                        continue;
-                    }
-                    $value = $param['value'];
-                    if ($value !== '' && !self::isMacro($value)) {
-                        $byLower[mb_strtolower($value)][$value][] = $i;
-                    }
-                    break;
+                $utm = $result['_utm'][$key] ?? null;
+                if ($utm === null) {
+                    continue;
+                }
+                $value = $utm['value'];
+                if ($value !== '' && !self::isMacro($value)) {
+                    $byLower[mb_strtolower($value)][$value][] = $i;
                 }
             }
             foreach ($byLower as $spellings) {
                 if (count($spellings) < 2) {
                     continue;
                 }
+                // Read once per group: the first spellings are all a split
+                // names, so its text is bounded however many links there are.
+                $first = array_map('strval', array_slice(array_keys($spellings), 0, self::MAX_SPELLINGS + 1));
                 foreach ($spellings as $value => $indexes) {
                     $value = (string) $value;
-                    $others = array_values(
-                        array_filter(
-                            array_map('strval', array_keys($spellings)),
-                            static fn (string $s): bool => $s !== $value
-                        )
+                    $others = array_slice(
+                        array_values(array_filter($first, static fn (string $s): bool => $s !== $value)),
+                        0,
+                        self::MAX_SPELLINGS
+                    );
+                    $rest = count($spellings) - 1 - count($others);
+                    $text = sprintf(
+                        '%s is “%s” here and “%s”%s in other links. Google Analytics counts them as different %ss.',
+                        $key,
+                        self::quote($value),
+                        implode('”, “', array_map(self::quote(...), $others)),
+                        $rest > 0 ? sprintf(' and %d other spelling%s', $rest, $rest === 1 ? '' : 's') : '',
+                        substr($key, 4)
                     );
                     foreach ($indexes as $i) {
-                        if ($key !== 'utm_campaign' && self::hasCode($results[$i], 'valcase')) {
+                        // A link already told to lowercase its source or medium is not told twice.
+                        $valcase = ($results[$i]['_utm']['utm_source']['valcase'] ?? false)
+                            || ($results[$i]['_utm']['utm_medium']['valcase'] ?? false);
+                        if ($key !== 'utm_campaign' && $valcase) {
                             continue;
                         }
                         $results[$i]['issues'][] = [
-                            'severity' => 'warn',
-                            'code' => 'split',
-                            'text' => sprintf(
-                                '%s is “%s” here and “%s” in other links. Google Analytics counts them as different '
-                                . '%ss.',
-                                $key,
-                                $value,
-                                implode('”, “', $others),
-                                substr($key, 4)
-                            ),
-                            'fix' => null,
+                            'severity' => 'warn', 'code' => 'split', 'text' => $text, 'fix' => null, 'count' => 1,
                         ];
                         if ($results[$i]['status'] === 'ok') {
                             $results[$i]['status'] = 'warn';
@@ -256,7 +282,11 @@ final class TrackingLinkLint
         }
 
         $counts = ['break' => 0, 'warn' => 0, 'ok' => 0];
-        foreach ($results as $result) {
+        foreach ($results as $i => $result) {
+            unset($results[$i]['_utm']);
+            if ($result['_keys'] === null) {
+                unset($results[$i]['_keys']);
+            }
             $counts[$result['status']]++;
         }
 
@@ -267,13 +297,24 @@ final class TrackingLinkLint
      * Check one link.
      *
      * @param ?string $platform a PLATFORMS key, or null to tell it from the link
-     * @return array{
-     *   link: string, kind: string, host: string, platform: ?string, platform_from: ?string,
-     *   status: string, issues: list<array{severity: string, code: string, text: string, fix: ?string}>,
-     *   fixed: ?string, params: list<array{key: string, value: string}>, macros: list<string>, channel: ?string
-     * }
+     * @return array<string, mixed>
      */
     public static function check(string $raw, ?string $platform = null): array
+    {
+        $result = self::inspect($raw, $platform);
+        unset($result['_utm'], $result['_keys']);
+
+        return $result;
+    }
+
+    /**
+     * check()'s answer, with what the cross-link checks read: `_utm`, each
+     * utm value and whether it had a `valcase` issue, and `_keys`, every
+     * parameter name when `params` was cut (else null).
+     *
+     * @return array<string, mixed>
+     */
+    private static function inspect(string $raw, ?string $platform): array
     {
         if ($platform !== null && !isset(self::PLATFORMS[$platform])) {
             throw new \InvalidArgumentException('Unknown platform: ' . $platform);
@@ -293,13 +334,29 @@ final class TrackingLinkLint
             );
         }
         $issues = [];
+        /** @var array<string, int> $issueAt */
+        $issueAt = [];
+        // One issue per code and subject (a parameter, a macro): a repeat
+        // counts on the first.
         $add = static function (
             string $severity,
             string $code,
             string $text,
-            ?string $fix = null
-        ) use (&$issues): void {
-            $issues[] = ['severity' => $severity, 'code' => $code, 'text' => $text, 'fix' => $fix];
+            ?string $fix = null,
+            ?string $subject = null,
+            int $times = 1
+        ) use (
+            &$issues,
+            &$issueAt
+        ): void {
+            $id = $code . "\0" . ($subject ?? '');
+            if (isset($issueAt[$id])) {
+                $issues[$issueAt[$id]]['count'] += $times;
+
+                return;
+            }
+            $issueAt[$id] = count($issues);
+            $issues[] = ['severity' => $severity, 'code' => $code, 'text' => $text, 'fix' => $fix, 'count' => $times];
         };
 
         $s = self::trim(str_replace(["\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}"], '', $raw));
@@ -321,7 +378,7 @@ final class TrackingLinkLint
                     sprintf(
                         'Ends with “%s”, probably copied with the sentence around it. It becomes part of the last '
                         . 'value.',
-                        $trail[0]
+                        self::quote($trail[0])
                     ),
                     'Trimmed it off.'
                 );
@@ -393,7 +450,7 @@ final class TrackingLinkLint
                         sprintf(
                             '%s is a link shortener, so this can’t see the link behind it. Check that the final page '
                             . 'still gets the parameters and the click ID.',
-                            $host
+                            self::quote($host)
                         )
                     );
                     break;
@@ -498,8 +555,8 @@ final class TrackingLinkLint
                 $add('break', 'inner', sprintf(
                     'The link inside “%s=” isn’t encoded, so its own parameters (%s) get read by the redirect, not '
                     . 'passed to your page.',
-                    $k,
-                    implode(', ', $innerKeys)
+                    self::quote($k),
+                    implode(', ', array_map(self::quote(...), $innerKeys))
                 ), 'Encoded the inner link.');
                 $query = implode('&', $head);
             }
@@ -533,6 +590,8 @@ final class TrackingLinkLint
         /** @var array<string, array{k: string, v: string, noeq?: bool}> $seen */
         $seen = [];
         $keep = [];
+        /** @var array<string, array{n: int, values: list<string>, differs: bool, more: bool}> $dups */
+        $dups = [];
         foreach ($pairs as $p) {
             $lower = strtolower($p['k']);
             if (preg_match('/^utm_/i', $p['k']) === 1 && $p['k'] !== $lower) {
@@ -542,14 +601,15 @@ final class TrackingLinkLint
                     sprintf(
                         '“%s” is in capitals. Google Analytics only reads lowercase utm_ names, so this one is '
                         . 'ignored.',
-                        $p['k']
+                        self::quote($p['k'])
                     ),
-                    'Renamed to ' . $lower . '.'
+                    'Renamed to ' . self::quote($lower) . '.',
+                    $p['k']
                 );
                 $p['k'] = $lower;
             }
             if (($p['noeq'] ?? false) && str_starts_with($lower, 'utm_')) {
-                $add('warn', 'noval', sprintf('“%s” has no value.', $p['k']));
+                $add('warn', 'noval', sprintf('“%s” has no value.', self::quote($p['k'])), null, $lower);
             }
             if (preg_match('/%(?![0-9a-fA-F]{2})/', $p['v']) === 1) {
                 $add(
@@ -558,9 +618,10 @@ final class TrackingLinkLint
                     sprintf(
                         'The value of “%s” has a “%%” that isn’t encoded. Servers can reject the link or mangle the '
                         . 'value.',
-                        $p['k']
+                        self::quote($p['k'])
                     ),
-                    'Encoded it as %25.'
+                    'Encoded it as %25.',
+                    $lower
                 );
                 $p['v'] = (string) preg_replace('/%(?![0-9a-fA-F]{2})/', '%25', $p['v']);
             }
@@ -568,8 +629,9 @@ final class TrackingLinkLint
                 $add(
                     'warn',
                     'chars',
-                    sprintf('The value of “%s” has characters links can’t carry as they are.', $p['k']),
-                    'Encoded them.'
+                    sprintf('The value of “%s” has characters links can’t carry as they are.', self::quote($p['k'])),
+                    'Encoded them.',
+                    $lower
                 );
                 $p['v'] = strtr($p['v'], ['<' => '%3C', '>' => '%3E', '"' => '%22', '`' => '%60']);
             }
@@ -582,49 +644,93 @@ final class TrackingLinkLint
                     $lower,
                     $shown,
                     $owner
-                ), sprintf('Removed %s. %s adds a fresh one per click.', $lower, $owner));
+                ), sprintf('Removed %s. %s adds a fresh one per click.', $lower, $owner), $lower);
                 continue;
             }
             if (isset($seen[$lower])) {
-                $first = $seen[$lower];
-                if ($first['v'] === $p['v']) {
-                    $add('info', 'dupsame', sprintf('“%s” appears twice with the same value.', $lower), 'Kept one.');
-                } else {
-                    $add('break', 'dup', sprintf(
-                        '“%s” appears twice (“%s” and “%s”). Tools disagree on which one counts, so reports won’t '
-                        . 'match.',
-                        $lower,
-                        self::decode($first['v']),
-                        self::decode($p['v'])
-                    ), sprintf('Kept the first, “%s”.', self::decode($first['v'])));
+                $dups[$lower] ??= [
+                    'n' => 1, 'values' => [self::decode($seen[$lower]['v'])], 'differs' => false, 'more' => false,
+                ];
+                $dups[$lower]['n']++;
+                if ($p['v'] !== $seen[$lower]['v']) {
+                    $dups[$lower]['differs'] = true;
+                    $value = self::decode($p['v']);
+                    if (!in_array($value, $dups[$lower]['values'], true)) {
+                        if (count($dups[$lower]['values']) < self::MAX_SPELLINGS) {
+                            $dups[$lower]['values'][] = $value;
+                        } else {
+                            $dups[$lower]['more'] = true;
+                        }
+                    }
                 }
                 continue;
             }
             $seen[$lower] = $p;
             $keep[] = $p;
         }
-
-        /** @var list<array{t: string, key: string, info: array{platforms: list<string>, wrong: array<string, string>, role: ?string}}> $macros */
-        $macros = [];
-        foreach ($keep as $p) {
-            preg_match_all(self::TOKEN, $p['v'], $found);
-            foreach ($found[0] as $token) {
-                $macros[] = ['t' => $token, 'key' => $p['k'], 'info' => self::whatMacro($token)];
+        foreach ($dups as $lower => $dup) {
+            $lower = (string) $lower;
+            $times = $dup['n'] === 2 ? 'twice' : $dup['n'] . ' times';
+            $shown = array_map(self::quote(...), $dup['values']);
+            if (!$dup['differs']) {
+                $add(
+                    'info',
+                    'dupsame',
+                    sprintf('“%s” appears %s with the same value.', self::quote($lower), $times),
+                    'Kept one.',
+                    $lower,
+                    $dup['n'] - 1
+                );
+            } else {
+                $add('break', 'dup', sprintf(
+                    '“%s” appears %s (“%s”%s). Tools disagree on which one counts, so reports won’t match.',
+                    self::quote($lower),
+                    $times,
+                    implode(count($shown) === 2 ? '” and “' : '”, “', $shown),
+                    $dup['more'] ? ' and more' : ''
+                ), sprintf('Kept the first, “%s”.', $shown[0]), $lower, $dup['n'] - 1);
             }
         }
-        preg_match_all(self::TOKEN, $path, $found);
-        foreach ($found[0] as $token) {
-            $macros[] = ['t' => $token, 'key' => '(path)', 'info' => self::whatMacro($token)];
+
+        // The macros the link holds. The first MAX_MACROS distinct ones are
+        // checked, each with how often it appears, and the first MAX_MACROS
+        // listed; the rest are counted.
+        /** @var list<string> $macros */
+        $macros = [];
+        $macrosTotal = 0;
+        /** @var array<string, array{n: int, query: bool, info: array{platforms: list<string>, wrong: array<string, string>, role: ?string}}> $tokens */
+        $tokens = [];
+        $collect = static function (string $value, bool $query) use (&$macros, &$macrosTotal, &$tokens): void {
+            if (preg_match_all(self::TOKEN, $value, $found) === 0) {
+                return;
+            }
+            foreach ($found[0] as $token) {
+                $macrosTotal++;
+                if (count($macros) < self::MAX_MACROS) {
+                    $macros[] = $token;
+                }
+                if (isset($tokens[$token])) {
+                    $tokens[$token]['n']++;
+                    $tokens[$token]['query'] = $tokens[$token]['query'] || $query;
+                } elseif (count($tokens) < self::MAX_MACROS) {
+                    $tokens[$token] = ['n' => 1, 'query' => $query, 'info' => self::whatMacro($token)];
+                }
+            }
+        };
+        foreach ($keep as $p) {
+            $collect($p['v'], true);
         }
+        $collect($path, false);
+        $macrosChecked = $macrosTotal === array_sum(array_column($tokens, 'n'));
 
         // The platform: the one asked for, else the macros', else utm_source's.
         $count = [];
-        foreach ($macros as $macro) {
+        foreach ($tokens as $macro) {
             foreach ($macro['info']['platforms'] as $p) {
-                $count[$p] = ($count[$p] ?? 0) + (count($macro['info']['platforms']) === 1 ? 2 : 1);
+                $count[$p] = ($count[$p] ?? 0) + (count($macro['info']['platforms']) === 1 ? 2 : 1) * $macro['n'];
             }
             foreach (array_keys($macro['info']['wrong']) as $p) {
-                $count[$p] = ($count[$p] ?? 0) + 2;
+                $count[$p] = ($count[$p] ?? 0) + 2 * $macro['n'];
             }
         }
         $src = $seen['utm_source'] ?? null;
@@ -656,7 +762,8 @@ final class TrackingLinkLint
 
         /** @var array<string, string> $fixMacro */
         $fixMacro = [];
-        foreach ($macros as $macro) {
+        foreach ($tokens as $token => $macro) {
+            $token = (string) $token;
             $info = $macro['info'];
             if ($info['platforms'] === [] && $info['wrong'] !== []) {
                 $want = ($chosen !== null ? ($info['wrong'][$chosen] ?? null) : null) ?? (string) reset($info['wrong']);
@@ -665,12 +772,14 @@ final class TrackingLinkLint
                     'macrocase',
                     sprintf(
                         '%s has the wrong capitals. The platform only fills %s, so this one shows up as plain text.',
-                        $macro['t'],
+                        self::quote($token),
                         $want
                     ),
-                    'Changed to ' . $want . '.'
+                    'Changed to ' . $want . '.',
+                    $token,
+                    $macro['n']
                 );
-                $fixMacro[$macro['t']] = $want;
+                $fixMacro[$token] = $want;
                 continue;
             }
             if ($info['platforms'] === []) {
@@ -679,8 +788,11 @@ final class TrackingLinkLint
                     'macrounknown',
                     sprintf(
                         '%s isn’t a macro any major ad platform fills, so it may arrive as plain text.',
-                        $macro['t']
-                    )
+                        self::quote($token)
+                    ),
+                    null,
+                    $token,
+                    $macro['n']
                 );
                 continue;
             }
@@ -690,18 +802,25 @@ final class TrackingLinkLint
                     ' and ',
                     array_map(static fn (string $p): string => self::PLATFORMS[$p]['short'], $info['platforms'])
                 );
-                $add('break', 'macroforeign', sprintf(
-                    '%s is a %s macro%s. %s won’t fill it, so it arrives as plain text.',
-                    $macro['t'],
-                    $owners,
-                    $platform !== null ? '' : ', but the rest of this link is ' . $P['short'],
-                    $P['name']
-                ), $alt !== null ? 'Changed to ' . $alt . '.' : 'No equivalent here; remove or replace it.');
+                $add(
+                    'break',
+                    'macroforeign',
+                    sprintf(
+                        '%s is a %s macro%s. %s won’t fill it, so it arrives as plain text.',
+                        self::quote($token),
+                        $owners,
+                        $platform !== null ? '' : ', but the rest of this link is ' . $P['short'],
+                        $P['name']
+                    ),
+                    $alt !== null ? 'Changed to ' . $alt . '.' : 'No equivalent here; remove or replace it.',
+                    $token,
+                    $macro['n']
+                );
                 if ($alt !== null) {
-                    $fixMacro[$macro['t']] = $alt;
+                    $fixMacro[$token] = $alt;
                 }
             }
-            if ($info['role'] === 'lpurl' && $kind !== 'template' && $macro['key'] !== '(path)') {
+            if ($info['role'] === 'lpurl' && $kind !== 'template' && $macro['query']) {
                 $add('warn', 'lpurl', '{lpurl} only works at the start of a Google or Microsoft tracking template.');
             }
         }
@@ -741,9 +860,16 @@ final class TrackingLinkLint
                 $chosen === 'linkedin' ? null : 'Added a standard set.'
             );
         }
-        foreach (['utm_source', 'utm_medium'] as $key) {
+        /** @var array<string, array{value: string, valcase: bool}> $utm */
+        $utm = [];
+        foreach (['utm_source', 'utm_medium', 'utm_campaign'] as $key) {
             $p = $seen[$key] ?? null;
-            if ($p !== null && !self::isMacro($p['v']) && $p['v'] !== mb_strtolower($p['v'])) {
+            if ($p === null) {
+                continue;
+            }
+            $valcase = $key !== 'utm_campaign' && !self::isMacro($p['v']) && $p['v'] !== mb_strtolower($p['v']);
+            $utm[$key] = ['value' => self::decode($p['v']), 'valcase' => $valcase];
+            if ($valcase) {
                 $add(
                     'warn',
                     'valcase',
@@ -751,9 +877,10 @@ final class TrackingLinkLint
                         '%s is “%s”. Google Analytics is case-sensitive, so this splits from the lowercase version in '
                         . 'reports.',
                         $key,
-                        self::decode($p['v'])
+                        self::quote(self::decode($p['v']))
                     ),
-                    'Lowercased it.'
+                    'Lowercased it.',
+                    $key
                 );
             }
         }
@@ -762,7 +889,12 @@ final class TrackingLinkLint
                 $add(
                     'info',
                     'plus',
-                    sprintf('“%s” uses “+” for spaces. Most tools read it as a space, some keep the “+”.', $p['k'])
+                    sprintf(
+                        '“%s” uses “+” for spaces. Most tools read it as a space, some keep the “+”.',
+                        self::quote($p['k'])
+                    ),
+                    null,
+                    $p['k']
                 );
             }
         }
@@ -824,8 +956,8 @@ final class TrackingLinkLint
         // The fixed link.
         $out = $keep;
         foreach ($out as $i => $p) {
-            foreach ($fixMacro as $a => $b) {
-                $p['v'] = str_replace($a, $b, $p['v']);
+            if ($fixMacro !== []) {
+                $p['v'] = strtr($p['v'], $fixMacro);
             }
             if (($p['k'] === 'utm_source' || $p['k'] === 'utm_medium') && !self::isMacro($p['v'])) {
                 $p['v'] = mb_strtolower($p['v']);
@@ -858,10 +990,7 @@ final class TrackingLinkLint
                 $out[] = ['k' => $k, 'v' => $v];
             }
         }
-        $fixedPath = $path;
-        foreach ($fixMacro as $a => $b) {
-            $fixedPath = str_replace($a, $b, $fixedPath);
-        }
+        $fixedPath = $fixMacro !== [] ? strtr($path, $fixMacro) : $path;
         $qs = implode(
             '&',
             array_map(static fn (array $p): string => ($p['noeq'] ?? false) ? $p['k'] : $p['k'] . '=' . $p['v'], $out)
@@ -877,12 +1006,21 @@ final class TrackingLinkLint
             }
         }
 
+        foreach ($issues as $i => $issue) {
+            // dup and dupsame say how many times in their own words.
+            if ($issue['count'] > 1 && $issue['code'] !== 'dup' && $issue['code'] !== 'dupsame') {
+                $issues[$i]['text'] .= sprintf(' Found %d times in this link.', $issue['count']);
+            }
+        }
         $issues = self::sortIssues($issues);
+        $status = self::statusOf($issues);
+        $issues = self::capIssues($issues);
 
         // The fixed link is handed back to be pasted, so it is offered only
         // when a check of it no longer breaks: a foreign macro with no
-        // equivalent is advice, and leaves a link that still breaks.
-        $fixedLink = $anyFix && $fixed !== $raw ? $fixed : null;
+        // equivalent is advice, and leaves a link that still breaks. Nor is
+        // it offered when macros past the first MAX_MACROS went unchecked.
+        $fixedLink = $anyFix && $fixed !== $raw && $macrosChecked ? $fixed : null;
         if ($fixedLink !== null && !self::$rechecking) {
             self::$rechecking = true;
             try {
@@ -897,21 +1035,35 @@ final class TrackingLinkLint
             }
         }
 
+        // The first MAX_PARAMS parameters, and the ones read across links or
+        // against the trackers wherever they are.
+        $params = [];
+        foreach ($keep as $i => $p) {
+            if ($i < self::MAX_PARAMS || in_array(strtolower($p['k']), self::PARAMS_ALWAYS_LISTED, true)) {
+                $params[] = ['key' => $p['k'], 'value' => self::decode($p['v'])];
+            }
+        }
+        $keys = null;
+        if (count($params) < count($keep)) {
+            $keys = "\n" . implode("\n", array_column($keep, 'k')) . "\n";
+        }
+
         return [
             'link' => $raw,
             'kind' => $kind,
             'host' => $host,
             'platform' => $chosen,
             'platform_from' => $from,
-            'status' => self::statusOf($issues),
+            'status' => $status,
             'issues' => $issues,
             'fixed' => $fixedLink,
-            'params' => array_map(
-                static fn (array $p): array => ['key' => $p['k'], 'value' => self::decode($p['v'])],
-                $keep
-            ),
-            'macros' => array_map(static fn (array $m): string => $m['t'], $macros),
+            'params' => $params,
+            'params_total' => count($keep),
+            'macros' => $macros,
+            'macros_total' => $macrosTotal,
             'channel' => $channel,
+            '_utm' => $utm,
+            '_keys' => $keys,
         ];
     }
 
@@ -1072,8 +1224,8 @@ final class TrackingLinkLint
     }
 
     /**
-     * @param list<array{severity: string, code: string, text: string, fix: ?string}> $issues
-     * @return list<array{severity: string, code: string, text: string, fix: ?string}>
+     * @param list<array{severity: string, code: string, text: string, fix: ?string, count: int}> $issues
+     * @return list<array{severity: string, code: string, text: string, fix: ?string, count: int}>
      */
     public static function sortIssues(array $issues): array
     {
@@ -1086,7 +1238,49 @@ final class TrackingLinkLint
         return $issues;
     }
 
-    /** @param list<array{severity: string, code: string, text: string, fix: ?string}> $issues */
+    /**
+     * At most MAX_ISSUES issues, worst first: past that the last is a `more`
+     * issue counting the ones not listed. An earlier `more` is folded in, so
+     * issues added after the lint (TrackerLinkCheck's) keep the bound.
+     *
+     * @param list<array{severity: string, code: string, text: string, fix: ?string, count: int}> $issues
+     * @return list<array{severity: string, code: string, text: string, fix: ?string, count: int}>
+     */
+    public static function capIssues(array $issues): array
+    {
+        $notListed = 0;
+        $listed = [];
+        foreach ($issues as $issue) {
+            if ($issue['code'] === 'more') {
+                $notListed += $issue['count'];
+            } else {
+                $listed[] = $issue;
+            }
+        }
+        $listed = self::sortIssues($listed);
+        $room = $notListed > 0 ? self::MAX_ISSUES - 1 : self::MAX_ISSUES;
+        if (count($listed) > $room) {
+            // Sorted first, so the issues cut are never worse than the ones listed.
+            $notListed += count($listed) - (self::MAX_ISSUES - 1);
+            $listed = array_slice($listed, 0, self::MAX_ISSUES - 1);
+        }
+        if ($notListed > 0) {
+            $listed[] = [
+                'severity' => 'info',
+                'code' => 'more',
+                'text' => sprintf(
+                    '%d more problems in this link are not listed. Fix the ones above and check it again.',
+                    $notListed
+                ),
+                'fix' => null,
+                'count' => $notListed,
+            ];
+        }
+
+        return $listed;
+    }
+
+    /** @param list<array{severity: string, code: string, text: string, fix: ?string, count: int}> $issues */
     public static function statusOf(array $issues): string
     {
         $status = 'ok';
@@ -1108,21 +1302,20 @@ final class TrackingLinkLint
         return [
             'link' => $raw, 'kind' => 'bad', 'host' => '', 'platform' => null, 'platform_from' => null,
             'status' => 'break',
-            'issues' => [['severity' => 'break', 'code' => $code, 'text' => $text, 'fix' => null]],
-            'fixed' => null, 'params' => [], 'macros' => [], 'channel' => null,
+            'issues' => [['severity' => 'break', 'code' => $code, 'text' => $text, 'fix' => null, 'count' => 1]],
+            'fixed' => null, 'params' => [], 'params_total' => 0, 'macros' => [], 'macros_total' => 0,
+            'channel' => null, '_utm' => [], '_keys' => null,
         ];
     }
 
-    /** @param array{issues: list<array{code: string}>} $result */
-    private static function hasCode(array $result, string $code): bool
+    /**
+     * A key or value as an issue's text quotes it: up to QUOTE_CHARS
+     * characters, then "…", so a long value does not make every issue
+     * naming it as long.
+     */
+    public static function quote(string $value): string
     {
-        foreach ($result['issues'] as $issue) {
-            if ($issue['code'] === $code) {
-                return true;
-            }
-        }
-
-        return false;
+        return mb_strlen($value) > self::QUOTE_CHARS ? mb_substr($value, 0, self::QUOTE_CHARS - 1) . '…' : $value;
     }
 
     /** @param list<string> $list */

@@ -369,7 +369,7 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
 
         self::assertSame(['notracker', 'http'], self::codes($wrong));
         self::assertNull($wrong['fixed'], 'https alone leaves a link naming no tracker of the account');
-        self::assertSame(['http', 'trackervar'], self::codes($missingVariable));
+        self::assertSame(['trackervar', 'http'], self::codes($missingVariable));
         self::assertSame(
             'https://t.example/tracking202/redirect/dl.php?t202id=' . self::LIVE . '&t202kw={keyword}',
             $missingVariable['fixed']
@@ -388,5 +388,67 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
             self::codes(self::check([$link], '')[0]),
             'with no tracking domain there is nothing to compare'
         );
+    }
+
+    public function testATrackerIsReadTheSameWhenItsParametersComeLastOfAThousand(): void
+    {
+        $filler = implode('&', array_map(static fn (int $j): string => 'a' . $j . '=1', range(1, 1000)));
+        [$first, $last, $missing] = self::check([
+            self::REDIRECT . 't202id=' . self::LIVE . '&t202kw={keyword}&c1={adgroupid}&' . $filler,
+            self::REDIRECT . $filler . '&t202id=' . self::LIVE . '&t202kw={keyword}&c1={adgroupid}',
+            self::REDIRECT . $filler . '&t202id=' . self::LIVE . '&t202kw={keyword}',
+        ]);
+
+        self::assertSame(1003, $last['params_total']);
+        self::assertLessThan(1003, count($last['params']), 'the list is cut');
+        self::assertSame(self::codes($first), self::codes($last));
+        self::assertSame(['long'], self::codes($last), 'c1 and t202kw are found past the cut');
+        self::assertSame(self::LIVE, $last['tracker']['tracker_id_public']);
+        self::assertSame(['trackervar', 'long'], self::codes($missing), 'and a missing one is still missing');
+        foreach ([$first, $last, $missing] as $result) {
+            self::assertArrayNotHasKey('_keys', $result);
+            self::assertArrayNotHasKey('_utm', $result);
+        }
+    }
+
+    public function testTheTrackersIssuesAreListedWhenTheLinkHasMoreThanTheBound(): void
+    {
+        $bad = implode('&', array_map(static fn (int $j): string => 'a' . $j . '=%', range(1, 30)));
+        [$result] = self::check([self::REDIRECT . 't202id=' . self::THEIRS . '&' . $bad]);
+
+        self::assertCount(TrackingLinkLint::MAX_ISSUES, $result['issues']);
+        self::assertSame('notracker', $result['issues'][0]['code']);
+        self::assertSame('more', $result['issues'][TrackingLinkLint::MAX_ISSUES - 1]['code']);
+        self::assertSame(1, array_count_values(self::codes($result))['more']);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function reviewedShapes(): iterable
+    {
+        yield 'one parameter repeated' => ['repeated'];
+        yield 'utm values spelled many ways' => ['split'];
+    }
+
+    /**
+     * POST /trackers/check-links' handler, trackers read and all, at PHP's
+     * default memory limit, for 300 links that each hold many problems.
+     *
+     * @dataProvider reviewedShapes
+     */
+    public function testTheHandlerAnswersHeavyLinksInABoundedSize(string $shape): void
+    {
+        self::requireScratch();
+        $answer = TrackingLinkLintTest::runBounded($shape, self::OWNER);
+
+        self::assertLessThan(4 * $answer['request_bytes'] + 1_000_000, $answer['answer_bytes']);
+        self::assertLessThan(15.0, $answer['seconds']);
+        $codes = array_column($answer['first']['issues'], 'count', 'code');
+        if ($shape === 'repeated') {
+            self::assertSame(2033, $codes['dupsame']);
+            self::assertArrayHasKey('notracker', $codes, 't202id=1 is none of the account\'s trackers');
+        } else {
+            self::assertSame(1, $codes['split']);
+        }
+        self::assertArrayNotHasKey('_keys', $answer['first']);
     }
 }

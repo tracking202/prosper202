@@ -2580,9 +2580,21 @@ paths:
 
         `status` is `break` (the click is lost or misreported), `warn`, or
         `ok`. Every issue has a `severity` (`break`, `warn` or `info`), a
-        `code`, `text` saying what is wrong, and `fix` saying what `fixed`
-        changed for it (null when the fix is the caller's). Codes may be
-        added; read `severity` for what to do.
+        `code`, `text` saying what is wrong, `fix` saying what `fixed`
+        changed for it (null when the fix is the caller's), and `count`, how
+        many times the problem is in the link: a problem repeated (one
+        parameter or macro many times) is one issue. Codes may be added;
+        read `severity` for what to do.
+
+        The answer is bounded whatever the links hold. A link lists at most
+        20 issues, worst first; past that the last is a `more` issue whose
+        `count` is how many are not listed (`status` and `fixed` still
+        reflect every issue). `params` lists the first 50 parameters, and
+        `t202id`, `t202kw` and the utm source, medium and campaign wherever
+        they are, with `params_total` counting all of them; `macros` lists
+        the first 50 macros, with `macros_total`. A `split` issue names at
+        most 3 other spellings and counts the rest, and a key or value quoted
+        in an issue's text is cut at 100 characters.
 
         `platform` reads the links as that platform's (its macros, its click
         id, its source and medium); left out, each link's platform is told
@@ -20264,20 +20276,31 @@ components:
               fix:
                 type: string
                 nullable: true
+              count:
+                type: integer
+                minimum: 1
+                description: >-
+                  How many times the problem is in the link; for `more`, how
+                  many issues are not listed
         fixed:
           type: string
           nullable: true
         params:
           type: array
+          description: >-
+            The first 50 parameters, and t202id, t202kw, utm_source,
+            utm_medium and utm_campaign wherever they are
           items:
             type: object
             properties:
               key: {type: string}
               value: {type: string}
+        params_total: {type: integer, description: How many parameters the link has}
         macros:
           type: array
           items: {type: string}
-          description: The macros the link holds, as written
+          description: The first 50 macros the link holds, as written
+        macros_total: {type: integer, description: How many macros the link holds}
         channel:
           type: string
           nullable: true

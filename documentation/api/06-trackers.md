@@ -151,8 +151,9 @@ curl -X POST https://your-domain.com/api/v3/trackers/check-links \
 `platform` is `google`, `microsoft`, `meta`, `tiktok` or `linkedin`; left
 out, each link's platform is told from its macros, its `utm_source` or its
 template form. Each link comes back with a `status` (`break`, `warn` or
-`ok`), its `issues` (each with a `severity`, a `code`, `text` and the `fix`
-made for it), `fixed` (the link with every fix made, or `null` when
+`ok`), its `issues` (each with a `severity`, a `code`, `text`, the `fix`
+made for it and a `count` of how many times the problem is in the link),
+`fixed` (the link with every fix made, or `null` when
 nothing changed or the link would still break), and
 `tracker` when its `t202id` is one of yours:
 
@@ -167,7 +168,7 @@ nothing changed or the link would still break), and
       "kind": "url",
       "status": "break",
       "issues": [
-        {"severity": "break", "code": "clickid", "text": "Has a fixed gclid (Cj0KCQiA), copied from one click. …", "fix": "Removed gclid. Google Ads adds a fresh one per click."}
+        {"severity": "break", "code": "clickid", "text": "Has a fixed gclid (Cj0KCQiA), copied from one click. …", "fix": "Removed gclid. Google Ads adds a fresh one per click.", "count": 1}
       ],
       "fixed": "https://track.example.com/tracking202/redirect/dl.php?t202id=8837291",
       "tracker": {"tracker_id": 42, "tracker_id_public": 8837291, "campaign": "Summer offer", "traffic_source": "Google Ads", "traffic_source_account": "Main"}
@@ -184,7 +185,7 @@ What it checks, by `code`:
   `htmlamp` (`&amp;` copied from a page's code), `secondq` (a second `?`),
   `hashfirst` (parameters after `#`), `inner` (a link inside a parameter,
   unencoded), `noval`, `pct`, `plus`, `dup`, `dupsame`, `long`, `bare`,
-  `notlink`, `encoding`, `toolong`.
+  `notlink`, `encoding`, `toolong`, and `more` (the issues past the first 20, counted).
 - **Macros and click ids**: `clickid` (a click id fixed to one value),
   `macroforeign` (another platform's macro), `macrocase`, `macrounknown`,
   `lpurl` (a tracking template without the platform's landing page macro).
@@ -205,6 +206,15 @@ What it checks, by `code`:
   `trackervar` (a variable the traffic source passes is missing),
   `nokeyword` (no `t202kw`), `trackerdomain` (another host than your
   tracking domain).
+
+The answer stays small whatever is pasted. A problem repeated in a link (one
+parameter or macro many times) is one issue with its `count`. A link lists
+at most 20 issues, worst first; past that the last is a `more` issue whose
+`count` is how many are not listed. `params` lists the first 50 parameters
+(and `t202id`, `t202kw` and the utm source, medium and campaign wherever
+they are) with `params_total`, and `macros` the first 50 macros with
+`macros_total`. A `split` issue names three other spellings and counts the
+rest, and a value quoted in an issue is cut at 100 characters.
 
 New codes may be added; read `severity` for what to do. The same check runs
 in `p202 tracker check-links` and the Tracking202 connector's

@@ -66,11 +66,15 @@ final class TrackerLinkCheck
      */
     private function checkOne(array $result): array
     {
+        // Every parameter name, when the lint cut `params`: what the link
+        // lacks is read from it, never from the cut list.
+        $allKeys = is_string($result['_keys'] ?? null) ? $result['_keys'] : null;
+        unset($result['_keys']);
         $result['tracker'] = null;
         if ($result['kind'] === 'bad') {
             return $result;
         }
-        /** @var list<array{severity: string, code: string, text: string, fix: ?string}> $issues */
+        /** @var list<array{severity: string, code: string, text: string, fix: ?string, count: int}> $issues */
         $issues = $result['issues'];
         /** @var list<array{key: string, value: string}> $params */
         $params = $result['params'];
@@ -85,6 +89,9 @@ final class TrackerLinkCheck
                 $caseOnly = $param['key'];
             }
         }
+        // Defined after $present is filled: an arrow function captures it by value.
+        $has = static fn (string $key): bool => array_key_exists($key, $present)
+            || ($allKeys !== null && !str_contains($key, "\n") && str_contains($allKeys, "\n" . $key . "\n"));
         $path = '';
         if ($result['kind'] === 'url') {
             $parsed = parse_url((string) ($result['fixed'] ?? $result['link']));
@@ -124,7 +131,7 @@ final class TrackerLinkCheck
             $issues[] = self::issue('break', 'trackerid', sprintf(
                 'Its t202id, “%s”, isn’t a tracker id (a whole number), so Prosper202 refuses these clicks. Copy the '
                 . 'link again from Setup › Get Links.',
-                $t202id
+                TrackingLinkLint::quote($t202id)
             ));
 
             return self::withIssues($result, $issues);
@@ -166,16 +173,16 @@ final class TrackerLinkCheck
             $issues[] = self::issue('break', 'trackerpath', sprintf(
                 'Goes to %s, which never reads t202id (only dl.php, pt.php and rtr.php do, in lowercase), so these '
                 . 'clicks are not recorded for the tracker. Copy the link again from Setup › Get Links.',
-                $dirServed
+                TrackingLinkLint::quote($dirServed
                     ? ($script !== '' ? $script : self::REDIRECT_PATH)
-                    : substr($path, (int) $at, strlen(self::REDIRECT_PATH)) . $script
+                    : substr($path, (int) $at, strlen(self::REDIRECT_PATH)) . $script)
             ));
         } elseif ($isRedirector) {
             if ($toRedirect && $script !== 'rtr.php') {
                 $issues[] = self::issue('break', 'trackerpath', sprintf(
                     'Its tracker is a redirector’s, which only rtr.php runs: through %s it has no campaign, so these '
                     . 'clicks go nowhere. Copy the link again from Setup › Get Links.',
-                    $script
+                    TrackingLinkLint::quote($script)
                 ));
             } elseif ($tracker['rotator_row'] === null) {
                 $issues[] = self::issue(
@@ -190,7 +197,7 @@ final class TrackerLinkCheck
                 $issues[] = self::issue('break', 'trackerpath', sprintf(
                     'Its tracker is an advanced landing page’s, whose link is the page’s own address: through %s it '
                     . 'has no campaign, so these clicks go nowhere. Copy the link again from Setup › Get Links.',
-                    $script
+                    TrackingLinkLint::quote($script)
                 ));
             } elseif ($tracker['landing_page_deleted'] === null) {
                 $issues[] = self::issue(
@@ -250,7 +257,7 @@ final class TrackerLinkCheck
         $networkId = $tracker['ppc_network_id'] !== null ? (int) $tracker['ppc_network_id'] : 0;
         if ($networkId > 0) {
             foreach ($this->variables($networkId) as $variable) {
-                if (array_key_exists($variable['parameter'], $present)) {
+                if ($has($variable['parameter'])) {
                     continue;
                 }
                 $issues[] = self::issue('warn', 'trackervar', sprintf(
@@ -267,7 +274,7 @@ final class TrackerLinkCheck
             }
         }
 
-        if (!array_key_exists('t202kw', $present)) {
+        if (!$has('t202kw')) {
             $issues[] = self::issue(
                 'info',
                 'nokeyword',
@@ -423,21 +430,24 @@ final class TrackerLinkCheck
         return isset($parsed['port']) ? $host . ':' . $parsed['port'] : $host;
     }
 
-    /** @return array{severity: string, code: string, text: string, fix: ?string} */
+    /** @return array{severity: string, code: string, text: string, fix: ?string, count: int} */
     private static function issue(string $severity, string $code, string $text): array
     {
-        return ['severity' => $severity, 'code' => $code, 'text' => $text, 'fix' => null];
+        return ['severity' => $severity, 'code' => $code, 'text' => $text, 'fix' => null, 'count' => 1];
     }
 
     /**
      * @param array<string, mixed> $result
-     * @param list<array{severity: string, code: string, text: string, fix: ?string}> $issues
+     * @param list<array{severity: string, code: string, text: string, fix: ?string, count: int}> $issues
      * @return array<string, mixed>
      */
     private static function withIssues(array $result, array $issues): array
     {
-        $result['issues'] = TrackingLinkLint::sortIssues($issues);
-        $result['status'] = TrackingLinkLint::statusOf($result['issues']);
+        // The tracker's own issues first among equals, so the bound never
+        // cuts them for the lint's.
+        $issues = array_merge(array_slice($issues, count($result['issues'])), $result['issues']);
+        $result['status'] = TrackingLinkLint::statusOf($issues);
+        $result['issues'] = TrackingLinkLint::capIssues($issues);
         foreach ($issues as $issue) {
             // A tracker the link names wrongly is not fixed by the platform half's
             // changes, so a "fixed" link would still break.
