@@ -148,7 +148,7 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // to 34,600 for `p202 text-ad check-copy` (131 bytes), which met it at 34,451.
 // Raised to 34,750 for `p202 report late-sales` (130 bytes), which met it at
 // 34,712, and to 35,000 for `p202 report budget` (113 bytes), which met it at
-// 34,712 too.
+// 34,712 too; `p202 report geo` (110 bytes) fits it at 34,959.
 const briefCatalogBudget = 35000
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {

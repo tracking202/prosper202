@@ -1,0 +1,553 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Report\Geo;
+
+use Prosper202\Statistics\GammaPoisson;
+
+/**
+ * How sure each location's results are: a geo opportunity finder run on
+ * the account's own clicks, cost, sales and income by country, region or
+ * city.
+ *
+ * Each location's sales per unit of cost is shrunk toward the account's
+ * (empirical-Bayes gamma-Poisson): after C sales on cost S, with a prior
+ * worth a0 sales at the account's rate R, the rate is Gamma(C + a0,
+ * S + a0 / R). a0 is the prior strength that best explains how far the
+ * locations spread around the account's rate (maximum marginal likelihood
+ * of the negative binomial, searched on a log grid from 1 to 200), less
+ * sure by the account rate's own uncertainty (1 / (1 / strength + 1 / C)).
+ *
+ * Each location is then sorted by the chance its true cost per sale (or
+ * return on spend) beats the target:
+ *  - scale: 80% sure or more (in judge(), that it beats the target by at
+ *    least EDGE); a bid increase of how far it beats the target, from 10% up
+ *    to the largest increase allowed;
+ *  - exclude: 90% sure it misses, and its estimate at least twice the target
+ *    cost (or half the target return);
+ *  - pull: 80% sure it misses (in judge(), by at least EDGE); a bid cut of
+ *    how far it misses, 10% to 90%;
+ *  - early: less spend than one sale at the target (or no cost recorded at
+ *    all, judge()), so too soon to say;
+ *  - keep: the rest.
+ * The engine's 'win' (beats the target but already shown for most searches)
+ * needs impression share, which no click carries, so every sure winner here
+ * is 'scale'.
+ *
+ * model() is a port of a JavaScript model and, for the same inputs, answers
+ * what that model answers (GeoConfidenceTest holds it to the model's own
+ * output). judge(), which a report calls, adds what the model did not have
+ * and which no location's figures can override (each threshold says what it
+ * guarantees where it is defined):
+ *  - an account with fewer than MIN_ACCOUNT_SALES sales has every location
+ *    early: the centre every location is shrunk to is itself unsure;
+ *  - the prior is worth at least MIN_PRIOR_SALES sales, so a young or
+ *    diverse account does not leave a gamma with its mass piled at 0;
+ *  - under roas a location's sale value is a point (the inputs are sums, so
+ *    nothing says how its sales vary), so one with fewer than VALUE_SALES
+ *    sales is never scaled (where it is 80% sure to beat the target at all,
+ *    it is early with no chance,
+ *    estimate or range, as they rest on that value), is judged at the
+ *    higher of its own sale value and the account's (a pull back or
+ *    exclusion then holds even if its few sales are worth what they
+ *    seemed), and counts in the account's default target and average sale
+ *    value at that average, not at its own. A location past VALUE_SALES
+ *    with one large sale among them still counts at its own value;
+ *  - a location is scaled or pulled back only when 80% sure it beats or
+ *    misses the target by EDGE, not merely at all (chance_beats_target
+ *    stays the chance of beating it at all, so a keep can show 80% or
+ *    more: likely ahead, by less than a bid change is worth).
+ *
+ * Pure arithmetic with no I/O.
+ */
+final class GeoConfidence
+{
+    /** The classes, in the order the rows are sorted. */
+    public const array CLASSES = ['scale', 'keep', 'early', 'pull', 'exclude'];
+
+    public const array METRICS = ['cpa', 'roas'];
+
+    /** Sure enough to move a bid. */
+    public const float SURE = 0.8;
+
+    /** Sure enough, and far enough off, to stop showing there. */
+    public const float SURE_TO_EXCLUDE = 0.9;
+
+    /** The range a location's estimate is given with: its 10th and 90th percentiles. */
+    public const float LOW = 0.1;
+    public const float HIGH = 0.9;
+
+    /** Sales' worth of the account's average sale value each location's own leans on (ROAS). */
+    public const float VALUE_PRIOR_SALES = 5.0;
+
+    /**
+     * judge(): below this many sales in the account every location is early.
+     * The account's rate is the centre each location is shrunk to and the
+     * default target; on fewer than 10 sales it is unsure by more than ±30%
+     * (1/√10), three times the smallest bid change, and one location's luck
+     * is most of the account's figure. A target set by hand does not lift
+     * it, since the centre is the account's either way.
+     */
+    public const int MIN_ACCOUNT_SALES = 10;
+
+    /**
+     * judge(): the least the prior is worth, in sales. The fitted strength
+     * can be 1 (a diverse account) and the account rate's own doubt lowers
+     * it further (to 0.5 on one sale), and a gamma of shape under 1 puts its
+     * mass near 0: a location at the target cost with no sale read as 92%
+     * sure to miss, though no sale on that spend happens 37% of the time at
+     * the target. With 5, at the account's own cost per sale a location with
+     * no sale is pulled back only after about 1.7 targets of spend (no sale
+     * there 18% of the time at the target) and excluded only after 5 (0.7%);
+     * and 2 sales on next to no cost are not a sure winner (76%).
+     */
+    public const float MIN_PRIOR_SALES = 5.0;
+
+    /**
+     * judge(), roas: the sales a location needs before its own sale value
+     * can make it a winner or set the account's default target; twice the
+     * VALUE_PRIOR_SALES it leans on, so its own sales outweigh the account's
+     * two to one and a single sale is at most a tenth of them.
+     */
+    public const float VALUE_SALES = 10.0;
+
+    /**
+     * judge(): how far past the target a location has to be, 80% sure, to
+     * be scaled or pulled back: half the smallest bid change, the edge from
+     * which that change is closer to right than leaving the bid alone. Each
+     * location is tested on its own against a prior capped at STRENGTH_MAX,
+     * so where the locations are in truth alike many come out 80% sure to
+     * beat or miss the target by chance: on 50 alike locations over 20
+     * draws 14% were told to move their bid 10%, half of them the wrong
+     * way; with this edge 0.3% are. Raising the cap instead lets the many
+     * alike locations shrink away the one that really differs (measured on
+     * random sales: with the cap at 1,000, a location half as dear again on
+     * 67 sales was called in 0 of 20 draws, against 16 here), and a larger
+     * edge does too (0 of 20 at the full MIN_CHANGE). GeoConfidenceTest
+     * holds the alike locations to almost no calls and, on fixed sales, the
+     * one that differs to its call in every draw.
+     */
+    public const float EDGE = self::MIN_CHANGE / 2.0;
+
+    /** The prior strengths searched, in sales: a log grid of GRID_STEPS + 1 points. */
+    public const float STRENGTH_MIN = 1.0;
+    public const float STRENGTH_MAX = 200.0;
+    public const int GRID_STEPS = 80;
+
+    /** A bid increase asked in percent (50) as judge() takes it (0.5). */
+    public static function fraction(int $percent): float
+    {
+        return $percent / 100;
+    }
+
+    /** The smallest bid change worth making, and the largest cut. */
+    public const float MIN_CHANGE = 0.1;
+    public const float MAX_CUT = 0.9;
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * Every placed location judged, none refused for its own figures: a
+     * location with no cost (or a cost below 0, a credit larger than its
+     * charges) says nothing about what a sale costs there, so it is set
+     * aside as early, with no chance, estimate or bid, and left out of the
+     * account's rate and target; a location whose income is below 0 (its
+     * corrections larger than its sales) is judged as earning none, and its
+     * seen return shows the figure as it is. The rest go to model().
+     *
+     * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
+     * @param string $metric cpa (cost per sale) or roas (income per unit of cost)
+     * @param ?float $target the cost per sale or return to beat; the account's own when null
+     * @param float $maxIncrease the largest bid increase, 0.1 = +10%
+     * @return array{
+     *     model: array<string, mixed>,
+     *     rows: array<string, array<string, mixed>>,
+     *     totals: array<string, mixed>
+     * } rows keyed by the location's key, in sort order
+     * @throws GeoConfidenceException when the locations cannot be judged
+     */
+    public static function judge(array $locations, string $metric, ?float $target, float $maxIncrease): array
+    {
+        $paid = $noCost = [];
+        $sales = 0.0;
+        foreach ($locations as $l) {
+            foreach (['cost', 'sales', 'income'] as $field) {
+                if (!is_finite((float) $l[$field])) {
+                    throw new \InvalidArgumentException("A location's $field must be finite");
+                }
+            }
+            $sales += max(0.0, (float) $l['sales']);
+            if (!($l['cost'] > 0.0) || $l['sales'] < 0.0) {
+                $noCost[] = $l;
+                continue;
+            }
+            $paid[] = ['income' => max(0.0, (float) $l['income'])] + $l;
+        }
+        if ($paid !== [] && $sales > 0.0 && array_sum(array_column($paid, 'sales')) <= 0.0) {
+            throw new GeoConfidenceException(null, 'Only locations with no cost recorded have sales, so nothing says'
+                . ' what a sale costs: record cost (Update › CPC or the spend ledger) or pick another window.');
+        }
+        if ($paid === [] && $sales > 0.0) {
+            throw new GeoConfidenceException(null, 'There is no cost in these locations, so nothing says what a sale'
+                . ' costs: record cost (Update › CPC or the spend ledger) or pick another window.');
+        }
+        try {
+            $judged = self::run($paid, $metric, $target, $maxIncrease, true);
+        } catch (GeoConfidenceException $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            throw new GeoConfidenceException(
+                null,
+                'The odds could not be worked out for these figures, so the locations are listed without them.',
+                $e
+            );
+        }
+
+        $rows = $judged['rows'];
+        $noCostSales = 0.0;
+        foreach ($noCost as $l) {
+            $lSales = max(0.0, (float) $l['sales']);
+            $noCostSales += $lSales;
+            $rows[$l['key']] = [
+                'class' => 'early',
+                'bid_adjustment' => 0.0,
+                'chance_beats_target' => null,
+                'estimate' => null,
+                'estimate_low' => null,
+                'estimate_high' => null,
+                'seen' => null,
+                'performance' => null,
+                'spend_not_earning' => 0.0,
+                'share_of_spend' => null,
+                'sale_value' => null,
+            ];
+            $judged['totals']['classes']['early']['locations']++;
+            $judged['totals']['classes']['early']['cost'] += (float) $l['cost'];
+            $judged['totals']['classes']['early']['sales'] += $lSales;
+        }
+        foreach ($locations as $l) {
+            if ($metric === 'roas' && $l['income'] < 0.0 && isset($judged['rows'][$l['key']])) {
+                $rows[$l['key']]['seen'] = $l['income'] / $l['cost'];
+            }
+        }
+        $order = array_flip(self::CLASSES);
+        $costs = array_column($locations, 'cost', 'key');
+        uksort($rows, static fn (string|int $p, string|int $q): int =>
+            ($order[$rows[$p]['class']] <=> $order[$rows[$q]['class']])
+            ?: ($costs[$q] <=> $costs[$p])
+            ?: strcmp((string) $p, (string) $q));
+        $judged['rows'] = $rows;
+        $judged['totals']['no_cost'] = ['locations' => count($noCost), 'sales' => $noCostSales];
+
+        return $judged;
+    }
+
+    /**
+     * The JavaScript model as it runs, on locations that all carry cost,
+     * sales and income at or above 0 (GeoConfidenceTest holds it to the
+     * model's own output). judge() is what a report calls: it adds the
+     * floors in the class's docblock, which this leaves out.
+     *
+     * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
+     *     every placed location, with cost, sales and income at or above 0
+     * @param string $metric cpa (cost per sale) or roas (income per unit of cost)
+     * @param ?float $target the cost per sale or return to beat; the account's own when null
+     * @param float $maxIncrease the largest bid increase, 0.1 = +10%
+     * @return array{
+     *     model: array<string, mixed>,
+     *     rows: array<string, array<string, mixed>>,
+     *     totals: array<string, mixed>
+     * } rows keyed by the location's key, in sort order
+     * @throws GeoConfidenceException when the locations cannot be judged
+     */
+    public static function model(array $locations, string $metric, ?float $target, float $maxIncrease): array
+    {
+        return self::run($locations, $metric, $target, $maxIncrease, false);
+    }
+
+    /**
+     * The model, with judge()'s floors ($floors) or as ported.
+     *
+     * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
+     * @return array{
+     *     model: array<string, mixed>,
+     *     rows: array<string, array<string, mixed>>,
+     *     totals: array<string, mixed>
+     * }
+     * @throws GeoConfidenceException when the locations cannot be judged
+     */
+    private static function run(
+        array $locations,
+        string $metric,
+        ?float $target,
+        float $maxIncrease,
+        bool $floors
+    ): array {
+        if (!in_array($metric, self::METRICS, true)) {
+            throw new \InvalidArgumentException("No metric named $metric");
+        }
+        if (!is_finite($maxIncrease) || $maxIncrease < self::MIN_CHANGE || $maxIncrease > 10.0) {
+            throw new \InvalidArgumentException("The largest increase must be from 0.1 to 10; got $maxIncrease");
+        }
+        if ($target !== null && (!is_finite($target) || $target <= 0.0)) {
+            throw new \InvalidArgumentException("The target must be above 0; got $target");
+        }
+        $spend = $sales = $value = $valueSales = $valueIncome = 0.0;
+        foreach ($locations as $l) {
+            foreach (['cost', 'sales', 'income'] as $field) {
+                if (!is_finite((float) $l[$field]) || $l[$field] < 0) {
+                    throw new \InvalidArgumentException("A location's $field must be finite and not negative");
+                }
+            }
+            $spend += $l['cost'];
+            $sales += $l['sales'];
+            $value += $l['income'];
+            if ($l['sales'] >= self::VALUE_SALES) {
+                $valueSales += $l['sales'];
+                $valueIncome += $l['income'];
+            }
+        }
+        if (!($sales > 0.0)) {
+            throw new GeoConfidenceException(null, 'There are no sales in these locations, so every one looks the same: pick a longer window.');
+        }
+        if (!($spend > 0.0)) {
+            throw new GeoConfidenceException(null, 'There is no cost in these locations, so nothing says what a sale costs: record cost (Update › CPC or the spend ledger) or pick another window.');
+        }
+        if ($metric === 'roas' && !($value > 0.0)) {
+            throw new GeoConfidenceException('metric', 'roas needs income, and these locations have none in this window: use cpa.');
+        }
+
+        $rate = $sales / $spend;
+        $accountCpa = $spend / $sales;
+        $accountRoas = $value / $spend;
+        $aov = $value / $sales;
+        $targetRoas = $accountRoas;
+        if ($floors && $valueSales > 0.0 && $valueIncome > 0.0) {
+            // The sale value of the locations with enough sales to have one;
+            // the rest count at it, cost and sales kept.
+            $aov = $valueIncome / $valueSales;
+            $targetRoas = 0.0;
+            foreach ($locations as $l) {
+                $mature = $l['sales'] >= self::VALUE_SALES;
+                $targetRoas += $mature ? $l['income'] : $l['sales'] * $aov;
+            }
+            $targetRoas /= $spend;
+        }
+        $targetSet = $target !== null;
+        $target ??= $metric === 'cpa' ? $accountCpa : $targetRoas;
+
+        $items = array_map(static fn (array $l): array => ['C' => (float) $l['sales'], 'E' => $l['cost'] * $rate], $locations);
+        $a0 = 1.0 / (1.0 / self::strength($items) + 1.0 / $sales);
+        if ($floors) {
+            $a0 = max(self::MIN_PRIOR_SALES, $a0);
+        }
+        $young = $floors && $sales < self::MIN_ACCOUNT_SALES;
+
+        $rows = [];
+        $unitQuantiles = [];
+        foreach ($locations as $l) {
+            $s = (float) $l['cost'];
+            $c = (float) $l['sales'];
+            $v = (float) $l['income'];
+            $a = $c + $a0;
+            $b = $s + $a0 / $rate;
+            $locRate = $a / $b;
+            $locAov = $metric === 'roas' ? ($v + self::VALUE_PRIOR_SALES * $aov) / ($c + self::VALUE_PRIOR_SALES) : $aov;
+            $fewSales = $floors && $metric === 'roas' && $c < self::VALUE_SALES;
+            if ($fewSales) {
+                $locAov = max($locAov, $aov);
+            }
+            // Locations with as many sales share a shape, so the bisection runs once a shape.
+            $unit = $unitQuantiles[sprintf('%.17g', $a)] ??= [self::quantile(self::LOW, $a, 1.0), self::quantile(self::HIGH, $a, 1.0)];
+            $lo = $unit[0] / $b;
+            $hi = $unit[1] / $b;
+            // The rate of sales per unit of cost at which the location is exactly at target.
+            $need = $metric === 'cpa' ? 1.0 / $target : $target / $locAov;
+            $beat = 1.0 - GammaPoisson::lowerRegularized($a, $b * $need);
+            $miss = 1.0 - $beat;
+            $beatBy = $floors ? 1.0 - GammaPoisson::lowerRegularized($a, $b * $need * (1.0 + self::EDGE)) : $beat;
+            $missBy = $floors ? GammaPoisson::lowerRegularized($a, $b * $need * (1.0 - self::EDGE)) : $miss;
+            if ($metric === 'cpa') {
+                $estimate = 1.0 / $locRate;
+                $estimateLow = 1.0 / $hi;
+                $estimateHigh = 1.0 / $lo;
+                $seen = $c > 0.0 ? $s / $c : null;
+                $performance = $target / $estimate;
+                $deep = $estimate >= 2.0 * $target;
+                $early = $s < $target;
+                $lost = $s - $s * $locRate * $target;
+            } else {
+                $estimate = $locRate * $locAov;
+                $estimateLow = $lo * $locAov;
+                $estimateHigh = $hi * $locAov;
+                $seen = $s > 0.0 ? $v / $s : null;
+                $performance = $estimate / $target;
+                $deep = $estimate <= $target / 2.0;
+                $early = $s * $target < $aov;
+                $lost = $s - $s * $locRate * $locAov / $target;
+            }
+
+            $adjustment = 0.0;
+            // A winner on a sale value too few sales show: the figures rest on that value, so none is given.
+            $heldBack = $fewSales && $beat >= self::SURE;
+            if ($heldBack) {
+                $beat = $estimate = $estimateLow = $estimateHigh = $performance = $locAov = null;
+                $lost = 0.0;
+            }
+            if ($young || $heldBack) {
+                $class = 'early';
+            } elseif ($beatBy >= self::SURE) {
+                $class = 'scale';
+                $adjustment = max(self::MIN_CHANGE, min($maxIncrease, self::round5($performance - 1.0)));
+            } elseif ($miss >= self::SURE_TO_EXCLUDE && $deep) {
+                $class = 'exclude';
+            } elseif ($missBy >= self::SURE) {
+                $class = 'pull';
+                $adjustment = min(-self::MIN_CHANGE, max(-self::MAX_CUT, self::round5($performance - 1.0)));
+            } elseif ($early) {
+                $class = 'early';
+            } else {
+                $class = 'keep';
+            }
+
+            $rows[$l['key']] = [
+                'class' => $class,
+                'bid_adjustment' => $adjustment,
+                'chance_beats_target' => $beat,
+                'estimate' => $estimate,
+                'estimate_low' => $estimateLow,
+                'estimate_high' => $estimateHigh,
+                'seen' => $seen,
+                'performance' => $performance,
+                'spend_not_earning' => max(0.0, $lost),
+                'share_of_spend' => $s / $spend,
+                'sale_value' => $metric === 'roas' ? $locAov : null,
+            ];
+        }
+
+        $order = array_flip(self::CLASSES);
+        $costs = array_column($locations, 'cost', 'key');
+        uksort($rows, static fn (string|int $p, string|int $q): int =>
+            ($order[$rows[$p]['class']] <=> $order[$rows[$q]['class']])
+            ?: ($costs[$q] <=> $costs[$p])
+            ?: strcmp((string) $p, (string) $q));
+
+        return [
+            'model' => [
+                'metric' => $metric,
+                'target' => $target,
+                'target_set' => $targetSet,
+                'account_cpa' => $accountCpa,
+                'account_roas' => $accountRoas,
+                'sales_per_cost' => $rate,
+                'average_sale_value' => $aov,
+                'prior_sales' => $a0,
+                'max_increase' => $maxIncrease,
+                'min_account_sales' => $floors ? self::MIN_ACCOUNT_SALES : null,
+                'account_sales' => $sales,
+                'range' => ['low' => self::LOW, 'high' => self::HIGH],
+            ],
+            'rows' => $rows,
+            'totals' => self::totals($rows, $locations),
+        ];
+    }
+
+    /**
+     * The quantile p of Gamma(shape a, rate b): bisection, 80 halvings of
+     * [0, max(1, a + 10√a + 10) / b]. b only scales it (the quantile at rate
+     * b is the one at rate 1 over b), which judge() leans on.
+     */
+    public static function quantile(float $p, float $a, float $b): float
+    {
+        $lo = 0.0;
+        $hi = max(1.0, $a + 10.0 * sqrt($a) + 10.0) / $b;
+        for ($i = 0; $i < 80; $i++) {
+            $mid = ($lo + $hi) / 2.0;
+            if (GammaPoisson::lowerRegularized($a, $mid * $b) < $p) {
+                $lo = $mid;
+            } else {
+                $hi = $mid;
+            }
+        }
+
+        return ($lo + $hi) / 2.0;
+    }
+
+    /**
+     * The prior strength, in sales, with the largest marginal likelihood of
+     * the locations' sales (negative binomial with mean E), on a log grid.
+     * Unlike a moments estimate it is not ruled by the biggest locations, so
+     * a long tail of small bad ones counts.
+     *
+     * @param list<array{C: float, E: float}> $items
+     */
+    public static function strength(array $items): float
+    {
+        $best = self::STRENGTH_MAX;
+        $bestL = -INF;
+        for ($k = 0; $k <= self::GRID_STEPS; $k++) {
+            $a = self::STRENGTH_MIN * (self::STRENGTH_MAX / self::STRENGTH_MIN) ** ($k / self::GRID_STEPS);
+            $l = 0.0;
+            $lnGammaA = GammaPoisson::lnGamma($a);
+            $lnGammaCA = [];
+            foreach ($items as $it) {
+                if ($it['E'] > 0.0) {
+                    $l += ($lnGammaCA[sprintf('%.17g', $it['C'])] ??= GammaPoisson::lnGamma($it['C'] + $a)) - $lnGammaA
+                        + $a * log($a / ($a + $it['E'])) + $it['C'] * log($it['E'] / ($a + $it['E']));
+                }
+            }
+            if ($l > $bestL + 1e-9) {
+                $bestL = $l;
+                $best = $a;
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * Each class's count, cost and sales, the cost of the locations to pull
+     * back or exclude and what of it is not earning at the target, and the
+     * cost and sales of those to scale.
+     *
+     * @param array<string, array<string, mixed>> $rows
+     * @param list<array{key: string, cost: float, sales: float, income: float}> $locations
+     * @return array<string, mixed>
+     */
+    private static function totals(array $rows, array $locations): array
+    {
+        $byKey = [];
+        foreach ($locations as $l) {
+            $byKey[$l['key']] = $l;
+        }
+        $classes = array_fill_keys(self::CLASSES, ['locations' => 0, 'cost' => 0.0, 'sales' => 0.0]);
+        $wasteCost = $wasteNotEarning = 0.0;
+        foreach ($rows as $key => $row) {
+            $l = $byKey[$key];
+            $classes[$row['class']]['locations']++;
+            $classes[$row['class']]['cost'] += $l['cost'];
+            $classes[$row['class']]['sales'] += $l['sales'];
+            if ($row['class'] === 'pull' || $row['class'] === 'exclude') {
+                $wasteCost += $l['cost'];
+                $wasteNotEarning += $row['spend_not_earning'];
+            }
+        }
+
+        return [
+            'classes' => $classes,
+            'pull_and_exclude_cost' => $wasteCost,
+            'pull_and_exclude_not_earning' => $wasteNotEarning,
+            'scale_cost' => $classes['scale']['cost'],
+            'scale_sales' => $classes['scale']['sales'],
+        ];
+    }
+
+    /** To the nearest 5%, halves away from zero toward +∞ as JavaScript's Math.round does. */
+    private static function round5(float $x): float
+    {
+        return floor($x * 20.0 + 0.5) / 20.0;
+    }
+}
