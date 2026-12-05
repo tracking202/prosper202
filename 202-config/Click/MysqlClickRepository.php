@@ -120,6 +120,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         });
         $this->recordFilterReason($click);
         $this->recordPublisher($click);
+        $this->recordRequestFlags($click);
         $this->recordLastSeen($click);
         $this->link($click);
     }
@@ -1283,6 +1284,52 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     }
 
     /**
+     * The request headers bot checks read (RequestHeaderFlags), written as the
+     * publisher is: after the click commits, a failure logged and never the
+     * click's. Until the 1.9.81 upgrade makes the table, nothing is written.
+     * A re-click keeps its first visit's.
+     */
+    private function recordRequestFlags(ClickRecord $click): void
+    {
+        $flags = $click->requestFlags;
+        if ($flags === null) {
+            return;
+        }
+        try {
+            $this->write(
+                'INSERT INTO 202_click_request_flags (click_id, entry, http_version, fetch_dest,'
+                    . ' fetch_mode, fetch_site, ch_platform, chrome_major, flags, requested_with)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'iiiiiiiiis',
+                [
+                    $click->clickId, $flags->entry, $flags->httpVersion, $flags->fetchDest, $flags->fetchMode,
+                    $flags->fetchSite, $flags->chPlatform, $flags->chromeMajor, $flags->flags, $flags->requestedWith,
+                ]
+            );
+        } catch (\Throwable $e) {
+            if (self::requestFlagsTableMissing($e)) {
+                return;
+            }
+            error_log('Prosper202 request flags: click ' . $click->clickId . '\'s request headers were not recorded: '
+                . $e->getMessage());
+        }
+    }
+
+    private static function requestFlagsTableMissing(\Throwable $e): bool
+    {
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            if (
+                Connection::isMysqlError($current, 1146, '')
+                && str_contains($current->getMessage(), TableRegistry::CLICK_REQUEST_FLAGS)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * When the click's landing page last had a click (LandingPageLastSeen),
      * written as the filter reason is: after the click commits, a failure
      * logged and never the click's.
@@ -1331,7 +1378,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         return [$click->clickId, $click->clickIdPublic, $click->clickCloaking, $click->clickIn, $click->clickOut];
     }
 
-    /** @param list<int|string> $values */
+    /** @param list<int|string|null> $values null binds SQL NULL */
     private function write(string $sql, string $types, array $values): void
     {
         $stmt = $this->conn->prepareWrite($sql);
