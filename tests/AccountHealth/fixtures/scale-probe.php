@@ -100,6 +100,43 @@ switch ($shape) {
             $o .= 'c,,' . implode(' ', $words) . ",Phrase\n";
         }
         break;
+    case 'broad-shared':
+        // Half the keywords hold alpha and beta, half gamma; each negative is a
+        // different broad of 8 or 9 of alpha, beta and gamma, so none blocks.
+        $o = "Campaign,Ad group,Keyword,Match type,Status,Clicks,Cost,Conversions\n";
+        for ($i = 0; $i < intdiv($n, 2); $i++) {
+            $o .= 'c,g,' . ($i % 2 === 0 ? 'alpha beta' : 'gamma') . " w$i,Broad match,Enabled,1,1,0\n";
+        }
+        $o .= "\nCampaign,Ad group,Negative keyword,Match type\n";
+        for ($i = 0; $i < $n - intdiv($n, 2); $i++) {
+            [$x, $digits] = $i < 3 ** 8 ? [$i, 8] : [$i - 3 ** 8, 9];
+            $words = [];
+            for ($j = 0; $j < $digits; $j++, $x = intdiv($x, 3)) {
+                $words[] = ['alpha', 'beta', 'gamma'][$x % 3];
+            }
+            $o .= 'c,,' . implode(' ', $words) . ",Broad\n";
+        }
+        break;
+    case 'broad-subsets':
+        // Each keyword holds 10 of 20 shared words; each negative is a broad of
+        // 11 of them, a different set each, so none blocks and none is merged.
+        $o = "Campaign,Ad group,Keyword,Match type,Status,Clicks,Cost,Conversions\n";
+        $twenty = array_map(static fn (int $j): string => "v$j", range(0, 19));
+        $pick = static function (int $seed, int $count) use ($twenty): string {
+            mt_srand($seed);
+            $words = $twenty;
+            shuffle($words);
+
+            return implode(' ', array_slice($words, 0, $count));
+        };
+        for ($i = 0; $i < intdiv($n, 2); $i++) {
+            $o .= 'c,g,' . $pick($i, 10) . " w$i,Broad match,Enabled,1,1,0\n";
+        }
+        $o .= "\nCampaign,Ad group,Negative keyword,Match type\n";
+        for ($i = 0; $i < $n - intdiv($n, 2); $i++) {
+            $o .= 'c,,' . $pick(5_000_000 + $i, 11) . ",Broad\n";
+        }
+        break;
     case 'phrase-long':
         // The same with 40 words of a, b and c in each keyword and
         // each negative: more phrase words than the automaton holds.

@@ -16,25 +16,30 @@ use Prosper202\AccountHealth\ExportReader;
  * with negatives repeated, in other ad groups, at campaign level naming an
  * ad group, written as [exact] or "phrase", and with names that read as
  * numbers; with words repeated, phrase negatives as long as a keyword or
- * longer, and with the phrase automaton holding all of them, none, or only
- * the first few words' worth (the rest tried one by one).
+ * longer, with the phrase automaton holding all of them, none, or only
+ * the first few words' worth (the rest found by hash), and with the sets of
+ * keywords broad negatives name held as bits, as lists, or the three
+ * largest as bits and the rest as lists.
  */
 final class NegativeConflictsTest extends TestCase
 {
-    /** @return iterable<string, array{int, string, int}> */
+    /** @return iterable<string, array{int, string, int, int}> */
     public static function seeds(): iterable
     {
+        // Up to 300 live keywords: a set as bits is at most 38 bytes (and 64 counted for its string), so a budget of 306 holds three.
         foreach (['narrow', 'wide', 'sparse'] as $vocabulary) {
             foreach ([AccountAudit::PHRASE_NODES, 0, 3] as $nodes) {
-                foreach ([1, 2, 3, 5, 8, 13] as $seed) {
-                    yield "$vocabulary, $nodes phrase words, seed $seed" => [$seed, $vocabulary, $nodes];
+                foreach ([AccountAudit::BIT_BYTES, 0, 3 * (38 + 64)] as $bits) {
+                    foreach ([1, 2, 3, 5, 8, 13] as $seed) {
+                        yield "$vocabulary, $nodes phrase words, $bits bit bytes, seed $seed" => [$seed, $vocabulary, $nodes, $bits];
+                    }
                 }
             }
         }
     }
 
     /** @dataProvider seeds */
-    public function testFindsWhatReadingEveryPairFinds(int $seed, string $vocabulary, int $nodes): void
+    public function testFindsWhatReadingEveryPairFinds(int $seed, string $vocabulary, int $nodes, int $bits): void
     {
         mt_srand($seed);
         $wide = $vocabulary !== 'narrow';
@@ -64,7 +69,7 @@ final class NegativeConflictsTest extends TestCase
 
         $expected = self::everyPair($d);
         self::assertNotEmpty($expected, 'the generated export has conflicts to find');
-        self::assertSame(self::indexes($d, $expected), self::indexes($d, AccountAudit::negativeConflicts($d, $nodes)));
+        self::assertSame(self::indexes($d, $expected), self::indexes($d, AccountAudit::negativeConflicts($d, $nodes, $bits)));
     }
 
     /**

@@ -271,6 +271,9 @@ final class AccountAudit
     /** The most words of phrase negatives negativeConflicts() puts in its automaton (about 25 MB); the rest are found by hash. */
     public const int PHRASE_NODES = 200_000;
 
+    /** The most bytes negativeConflicts() gives to sets of keywords as bits; the rest are lists. */
+    public const int BIT_BYTES = 40_000_000;
+
     /** A prime under 2^31, so a hash times the base stays inside an int. */
     private const int HASH_MOD = 2_147_483_647;
 
@@ -283,25 +286,47 @@ final class AccountAudit
      * (Aho-Corasick), one per campaign and ad group, up to $phraseNodes of
      * their words; past that, by a hash of their words, compared with a hash
      * of each run of the keyword's words of each of their lengths (a base
-     * chosen per call, and every hit compared word by word). A keyword is
-     * tried against broad negatives only where they are filed under one of
-     * its own words: each under the word the fewest live keywords share. A negative
-     * with a word no live keyword has, or more words than any, blocks none.
-     * An ad-group negative is filed under its ad group too, and of negatives
+     * chosen per call, and every hit compared word by word). A broad negative
+     * blocks the keywords in every one of its sets: the keywords with each of
+     * its words, in its campaign, in its ad group. A set is a string of one bit
+     * per live keyword, so a negative's keywords are the `&` of its sets
+     * (taken in C), or, for a set of few keywords (or past $bitBytes), a list
+     * of them, and the negatives are taken in the export's order, each finding
+     * only the keywords no earlier one found. A negative with a word no live
+     * keyword has, or more words than any, blocks none. Of negatives
      * that act alike (one campaign, ad group, match and text; for broad ones,
      * the same set of words) the first is kept, the only one that can be
      * found first.
      *
      * @return list<array{\stdClass, \stdClass}>
      */
-    public static function negativeConflicts(AccountExport $d, int $phraseNodes = self::PHRASE_NODES): array
+    public static function negativeConflicts(AccountExport $d, int $phraseNodes = self::PHRASE_NODES, int $bitBytes = self::BIT_BYTES): array
     {
         $wordsOf = static fn (string $t): array => array_values(array_unique(explode(' ', $t)));
+        // The sets broad negatives name: 'w' and a word, 'c' and a campaign, 'g' and an ad group.
+        $named = [];
+        foreach ($d->negatives as $n) {
+            if ($n->text === '' || $n->match === 'exact' || $n->match === 'phrase') {
+                continue;
+            }
+            foreach (explode(' ', $n->text) as $w) {
+                $named['w' . $w] = true;
+            }
+            if ($n->campaign !== '') {
+                $named['c' . $n->campaign] = true;
+            }
+            if ($n->level === 'adgroup' && $n->adgroup !== '') {
+                $named['g' . $n->adgroup] = true;
+            }
+        }
+        // [set]: the live keywords in it, by their place in $live, four bytes each.
+        $post = [];
         $live = [];
         $seen = [];
         $longest = 0;
         foreach ($d->keywords as $k) {
             if ($k->live) {
+                $r = count($live);
                 $live[] = $k;
                 $longest = max($longest, substr_count($k->text, ' ') + 1);
                 $own = [];
@@ -309,11 +334,19 @@ final class AccountAudit
                     if (!isset($own[$w])) {
                         $own[$w] = true;
                         $seen[$w] = ($seen[$w] ?? 0) + 1;
+                        if (isset($named['w' . $w])) {
+                            $post['w' . $w] = ($post['w' . $w] ?? '') . pack('V', $r);
+                        }
+                    }
+                }
+                foreach (['c' . $k->campaign => $k->campaign, 'g' . $k->adgroup => $k->adgroup] as $set => $v) {
+                    if ($v !== '' && isset($named[$set])) {
+                        $post[$set] = ($post[$set] ?? '') . pack('V', $r);
                     }
                 }
             }
         }
-        unset($own);
+        unset($own, $named);
         // Word ids for the automaton: every word a live keyword has.
         $id = [];
         foreach (array_keys($seen) as $n => $w) {
@@ -323,9 +356,8 @@ final class AccountAudit
         // [campaign][text] and [campaign][ad group][text]: the first exact negative.
         $exact = [];
         $exactInGroup = [];
-        // [campaign][word] and [campaign][ad group][word]: broad negatives, tried one by one.
-        $filed = [];
-        $filedInGroup = [];
+        // The broad negatives kept, in order: [index, the sets it names].
+        $broad = [];
         // [campaign][ad group or none][words][hash]: the phrase negatives past the automaton.
         $byHash = [];
         $base = random_int(2, self::HASH_MOD - 2);
@@ -359,16 +391,12 @@ final class AccountAudit
                 continue;
             }
             $kept[$n->campaign][$scope][$match][$key] = true;
-            $best = null;
-            foreach ($set as $w) {
-                if ($best === null || ($seen[$w] ?? 0) < ($seen[$best] ?? 0)) {
-                    $best = $w;
-                }
-            }
-            if (!isset($seen[$best])) {
-                continue;
-            }
             if ($isPhrase) {
+                foreach ($set as $w) {
+                    if (!isset($seen[$w])) {
+                        continue 2;
+                    }
+                }
                 $words = explode(' ', $n->text);
                 if (count($words) > $longest) {
                     continue;
@@ -385,13 +413,40 @@ final class AccountAudit
                 }
                 continue;
             }
-            if ($inGroup) {
-                $filedInGroup[$n->campaign][$n->adgroup][$best][] = $i;
-            } else {
-                $filed[$n->campaign][$best][] = $i;
+            $sets = array_map(static fn (string $w): string => 'w' . $w, $set);
+            if ($n->campaign !== '') {
+                $sets[] = 'c' . $n->campaign;
             }
+            if ($inGroup) {
+                $sets[] = 'g' . $n->adgroup;
+            }
+            foreach ($sets as $x) {
+                if (!isset($post[$x])) {
+                    continue 2;
+                }
+            }
+            $broad[] = [$i, $sets];
         }
         unset($kept);
+        // The sets of more than one keyword in 128, largest first, as bits while $bitBytes lasts.
+        $bytes = intdiv(count($live) + 7, 8);
+        $bits = [];
+        $sizes = array_map(static fn (string $l): int => intdiv(strlen($l), 4), $post);
+        arsort($sizes);
+        $room = $bitBytes;
+        foreach ($sizes as $x => $size) {
+            if ($size * 128 < count($live) || $room < $bytes + 64) {
+                break;
+            }
+            $room -= $bytes + 64;
+            $b = str_repeat("\0", $bytes);
+            foreach (unpack('V*', $post[$x]) as $r) {
+                $b[$r >> 3] = chr(ord($b[$r >> 3]) | 1 << ($r & 7));
+            }
+            $bits[$x] = $b;
+            unset($post[$x]);
+        }
+        unset($sizes);
         $powers = [];
 
         // The automaton: a root per campaign and ad group or none; $next[node * $ids + word]
@@ -440,7 +495,7 @@ final class AccountAudit
             }
         }
 
-        $hit = [];
+        $sureOf = [];
         foreach ($live as $k) {
             $campaigns = $k->campaign !== '' ? ['', $k->campaign] : [''];
             $group = $k->adgroup !== '' ? $k->adgroup : null;
@@ -515,37 +570,57 @@ final class AccountAudit
                     }
                 }
             }
-            // The broad negatives filed under the keyword's words, before the first found.
-            $tries = [];
-            $own = [];
-            foreach (self::words($k->text) as $w) {
-                if (isset($own[$w])) {
-                    continue;
-                }
-                $own[$w] = true;
-                foreach ($campaigns as $c) {
-                    foreach ($filed[$c][$w] ?? [] as $i) {
-                        if ($i < $sure) {
-                            $tries[] = $i;
-                        }
-                    }
-                    if ($group !== null) {
-                        foreach ($filedInGroup[$c][$group][$w] ?? [] as $i) {
-                            if ($i < $sure) {
-                                $tries[] = $i;
-                            }
-                        }
-                    }
+            $sureOf[] = $sure;
+        }
+
+        // Each broad negative in order finds the keywords in all its sets that no
+        // earlier one found: $open has a bit for each keyword still to find.
+        $foundBy = [];
+        $left = count($live);
+        $open = str_repeat("\xFF", intdiv(count($live), 8)) . (count($live) % 8 === 0 ? '' : chr((1 << count($live) % 8) - 1));
+        foreach ($broad as [$i, $sets]) {
+            if ($left === 0) {
+                break;
+            }
+            $acc = $open;
+            $lists = [];
+            foreach ($sets as $x) {
+                if (isset($bits[$x])) {
+                    $acc &= $bits[$x];
+                } else {
+                    $lists[] = $post[$x];
                 }
             }
-            sort($tries);
-            $found = $sure;
-            foreach ($tries as $i) {
-                if (self::negativeBlocks($d->negatives[$i], $k->text)) {
-                    $found = $i;
-                    break;
+            $rows = [];
+            if ($lists === []) {
+                for ($o = strspn($acc, "\0"); $o < $bytes; $o += 1 + strspn($acc, "\0", $o + 1)) {
+                    $byte = ord($acc[$o]);
+                    for ($b = 0; $b < 8; $b++) {
+                        if (($byte >> $b & 1) === 1) {
+                            $rows[] = 8 * $o + $b;
+                        }
+                    }
                 }
+            } else {
+                usort($lists, static fn (string $a, string $b): int => strlen($a) <=> strlen($b));
+                $rows = unpack('V*', $lists[0]);
+                for ($l = 1; $l < count($lists) && $rows !== []; $l++) {
+                    $rows = array_intersect($rows, unpack('V*', $lists[$l]));
+                }
+                $rows = array_filter($rows, static fn (int $r): bool => (ord($acc[$r >> 3]) >> ($r & 7) & 1) === 1);
             }
+            foreach ($rows as $r) {
+                if ($i < $sureOf[$r]) {
+                    $foundBy[$r] = $i;
+                }
+                $open[$r >> 3] = chr(ord($open[$r >> 3]) & ~(1 << ($r & 7)) & 0xFF);
+                $left--;
+            }
+        }
+
+        $hit = [];
+        foreach ($live as $r => $k) {
+            $found = min($sureOf[$r], $foundBy[$r] ?? PHP_INT_MAX);
             if ($found !== PHP_INT_MAX) {
                 $hit[] = [$k, $d->negatives[$found]];
             }
