@@ -251,6 +251,10 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
             }
             $good = $kind === 'redirector' ? 'rtr.php' : ($kind === 'advanced landing page' ? 'pt.php' : 'dl.php');
             $cases["$kind via $good/extra"] = [$tracker, $t . $good . '/extra?' . $query, []];
+            // The directory in the wrong case: Linux serves no such script.
+            foreach (['https://t.example/tracking202/Redirect/', 'https://t.example/TRACKING202/REDIRECT/'] as $dir) {
+                $cases["$kind via $dir$good"] = [$tracker, $dir . $good . '?' . $query, ['trackerpath']];
+            }
         }
 
         return $cases;

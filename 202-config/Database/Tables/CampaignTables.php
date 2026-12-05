@@ -8,7 +8,7 @@ use Prosper202\Database\Schema\SchemaDefinition;
 use Prosper202\Database\Schema\TableRegistry;
 
 /**
- * Campaign and affiliate table definitions.
+ * Campaign and category table definitions.
  */
 final class CampaignTables
 {

@@ -97,7 +97,9 @@ final class TrackerLinkCheck
         $script = $at !== false
             ? explode('/', substr($path, $at + strlen(self::REDIRECT_PATH)), 2)[0]
             : '';
-        $readsTracker = $toRedirect && in_array($script, self::TRACKER_SCRIPTS, true);
+        // The directory in another case is not served on Linux either.
+        $dirServed = $at !== false && substr($path, $at, strlen(self::REDIRECT_PATH)) === self::REDIRECT_PATH;
+        $readsTracker = $dirServed && in_array($script, self::TRACKER_SCRIPTS, true);
 
         if ($t202id === null) {
             if ($caseOnly !== null) {
@@ -164,7 +166,9 @@ final class TrackerLinkCheck
             $issues[] = self::issue('break', 'trackerpath', sprintf(
                 'Goes to %s, which never reads t202id (only dl.php, pt.php and rtr.php do, in lowercase), so these '
                 . 'clicks are not recorded for the tracker. Copy the link again from Setup › Get Links.',
-                $script !== '' ? $script : self::REDIRECT_PATH
+                $dirServed
+                    ? ($script !== '' ? $script : self::REDIRECT_PATH)
+                    : substr($path, (int) $at, strlen(self::REDIRECT_PATH)) . $script
             ));
         } elseif ($isRedirector) {
             if ($toRedirect && $script !== 'rtr.php') {
