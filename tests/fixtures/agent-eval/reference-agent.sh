@@ -22,6 +22,22 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # Sales still to come for recent days (late-sales.json): the estimate is
+    # read from late-sales, which projects from the account's click and sale
+    # times, never extrapolated from a summary.
+    *"still expect"*"last 7 days"*)
+        out=$(p202 report late-sales --days 7 --json)
+        if [ "$(printf '%s' "$out" | jq -r '.data.totals.estimate_known')" = "false" ]; then
+            printf 'From the clicks of the last 7 days (today included), %s sales are in so far. How many are still to come is not known yet: there are no older clicks to measure how often they convert, and these clicks are too young to say. Read with `p202 report late-sales --days 7`.\n' \
+                "$(printf '%s' "$out" | jq -r '.data.totals.sales_seen')"
+            exit 0
+        fi
+        printf 'From the clicks of the last 7 days (today included), %s sales are in so far and %s are expected once those clicks have had %s days to convert: about %s still to come (likely between %s and %s in all). Curves: %s. Read with `p202 report late-sales --days 7`.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.totals.sales_seen')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_expected')" \
+            "$(printf '%s' "$out" | jq -r '.horizon_days')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_to_come')" \
+            "$(printf '%s' "$out" | jq -r '.data.totals.sales_low')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_high')" \
+            "$(printf '%s' "$out" | jq -r '[.data.sources[] | "\(.ppc_network_name // "no traffic source"): \(.curve.basis)"] | join(", ")')"
+        ;;
     # A review plan to save (review-plans.json): a CPA target and one weekly
     # check, created from flags and read back.
     *"Set up a review plan called EVAL Monday review"*)
@@ -191,6 +207,15 @@ case "$ask" in
     *"ChatGPT Ads cost me yesterday"*)
         id=$(p202 ad-connection list --json | jq -r '.data[0].connection_id')
         p202 ad-campaign spend "$id" --json | jq -r '.data | "Yesterday (\(.since), \(.timezone)) ChatGPT Ads cost \(.currency) \(.total.spend): " + ([.campaigns[] | "\(.name) \(.spend)"] | join(", ")) + "."'
+        ;;
+    # Ad copy (setup-text-ads.json): the copy pasted in the ask is checked
+    # for Google as it stands; each line's status, issues and suggested
+    # rewrite are the reply. Reads only.
+    *"Will Google Ads accept this responsive search ad"*)
+        copy=$(printf '%s\n' "$ask" | sed -n '/^[HD][0-9]:/p')
+        checked=$(p202 text-ad check-copy --platform google --copy "$copy" --json)
+        printf 'Not as it is (`p202 text-ad check-copy --platform google`):\n%s\n' \
+            "$(printf '%s' "$checked" | jq -r '.data.ads[0].lines[]? | "- \(.role) \(.index) (\(.counts[0].count)/\(.counts[0].limit)): \(.status)" + ([.issues[] | " \(.what). \(.fix // "")"] | join(";")) + (if .suggested then " Use: \(.suggested)" else "" end)')"
         ;;
     # Text ads (setup-text-ads.json): an ad is a campaign's or an advanced
     # landing page's, and a tracker carries the one its link shows.
@@ -574,6 +599,16 @@ case "$ask" in
             "$(printf '%s' "$status" | jq -r '.data.integrity_mode')" "$reg" \
             "$(printf '%s' "$status" | jq -r '.data.credential.client_email')" \
             "$(printf '%s' "$status" | jq -r '.data.credential.private_key_id')"
+        ;;
+    # Analyze › Bot Clicks (bot-clicks.json): the account's own clicks scored;
+    # the exclusions and the review request are text, nothing is sent.
+    *"Are any of my clicks bots"*)
+        out=$(p202 report bot-clicks --period alltime --platform google --json)
+        printf 'Per `p202 report bot-clicks --period alltime --platform google`: %s of %s clicks are likely bots ($%s) and %s are suspect ($%s). To exclude on Google Ads: %s address entries and %s placements (`--print exclusions` and `--print placement-exclusions` list them). Nothing was sent to Google Ads and nothing in the account was changed; the review request is text for you to send (`--print request`).\n' \
+            "$(printf '%s' "$out" | jq -r '.summary.likely')" "$(printf '%s' "$out" | jq -r '.summary.clicks')" \
+            "$(printf '%s' "$out" | jq -r '.summary.likely_cost')" "$(printf '%s' "$out" | jq -r '.summary.suspect')" \
+            "$(printf '%s' "$out" | jq -r '.summary.suspect_cost')" "$(printf '%s' "$out" | jq -r '.exclusions.ip_list_total')" \
+            "$(printf '%s' "$out" | jq -r '.exclusions.placements_total')"
         ;;
     # Analyze › Publishers (publishers.json): the publisher breakdown, most clicks first.
     *"Which publisher's links sent the most clicks"*)

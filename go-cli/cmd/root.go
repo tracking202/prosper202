@@ -102,6 +102,9 @@ func run(args []string, stderr io.Writer) int {
 		err = unknownSubcommandError(rootCmd, args)
 	}
 	if err == nil {
+		err = flagAliasConflict(rootCmd, args)
+	}
+	if err == nil {
 		api.ForgetLastAnswer()
 		rootCmd.SetArgs(args)
 		err = rootCmd.Execute()
@@ -210,9 +213,10 @@ func SetVersion(version string) {
 // normalizeFlagName makes '-' and '_' interchangeable in every flag name, so
 // --aff-campaign-id and --aff_campaign_id (and --sort-dir / --sort_dir) refer to
 // the same flag. Names canonicalize to kebab-case (what help displays); the
-// snake_case API-style spelling keeps working everywhere.
-func normalizeFlagName(_ *pflag.FlagSet, name string) pflag.NormalizedName {
-	return pflag.NormalizedName(strings.ReplaceAll(name, "_", "-"))
+// snake_case API-style spelling keeps working everywhere. An alias in
+// flagAliases (--category-id) names its flag where the command has one.
+func normalizeFlagName(fs *pflag.FlagSet, name string) pflag.NormalizedName {
+	return pflag.NormalizedName(aliasedFlagName(fs, strings.ReplaceAll(name, "_", "-")))
 }
 
 func init() {

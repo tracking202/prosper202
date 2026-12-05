@@ -63,7 +63,7 @@ class SystemController
             '202_clicks'             => 'Clicks',
             '202_conversion_logs'    => 'Conversions',
             '202_aff_campaigns'      => 'Campaigns',
-            '202_aff_networks'       => 'Affiliate Networks',
+            '202_aff_networks'       => 'Categories',
             '202_ppc_accounts'       => 'PPC Accounts',
             '202_trackers'           => 'Trackers',
             '202_landing_pages'      => 'Landing Pages',
