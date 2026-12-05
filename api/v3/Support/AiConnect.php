@@ -54,6 +54,17 @@ final class AiConnect
     ];
 
     /**
+     * Read only when the person approving ticks it (the approval page's
+     * customer_records): Customer LTV's reads include each customer's name,
+     * email, phone and address, which no connection gets unasked. Per-source
+     * payback figures are the reports' (GET /reports/payback), not these.
+     */
+    public const OPT_IN_READ_AREAS = ['ltv'];
+
+    /** The approval page's label for OPT_IN_READ_AREAS; refusals name it. */
+    public const CUSTOMER_RECORDS_LABEL = 'Also read my customers\' records';
+
+    /**
      * Preselected on the approval page. Read only, until proposals can be
      * applied from a web page: today only `p202 change apply` and the API
      * can, so "propose" would strand a person without the CLI.
@@ -183,9 +194,10 @@ final class AiConnect
      * The scope a chosen access mints, or null for an access that is not one
      * of the three: `<area>:read` for each area the tools read, and for the
      * areas they change `<area>:stage` beside it (propose) or `<area>:write`
-     * in its place (write).
+     * in its place (write), and `<area>:read` for each OPT_IN_READ_AREAS
+     * area when $customerRecords.
      */
-    public static function scopeFor(string $access): ?string
+    public static function scopeFor(string $access, bool $customerRecords = false): ?string
     {
         if (!in_array($access, self::ACCESSES, true)) {
             return null;
@@ -196,6 +208,11 @@ final class AiConnect
             $tokens[] = $area . ($changes && $access === 'write' ? ':write' : ':read');
             if ($changes && $access === 'propose') {
                 $tokens[] = $area . ':stage';
+            }
+        }
+        if ($customerRecords) {
+            foreach (self::OPT_IN_READ_AREAS as $area) {
+                $tokens[] = $area . ':read';
             }
         }
         return implode(',', $tokens);
@@ -217,12 +234,25 @@ final class AiConnect
      */
     public static function accessCovering(string $scope): ?string
     {
-        foreach (self::ACCESSES as $access) {
-            if (Auth::scopesSatisfy(explode(',', (string) self::scopeFor($access)), $scope)) {
-                return $access;
+        foreach ([false, true] as $customerRecords) {
+            foreach (self::ACCESSES as $access) {
+                if (Auth::scopesSatisfy(explode(',', (string) self::scopeFor($access, $customerRecords)), $scope)) {
+                    return $access;
+                }
             }
         }
         return null;
+    }
+
+    /** Whether only a connection approved with the customer records ticked passes a check for $scope. */
+    public static function coveringNeedsCustomerRecords(string $scope): bool
+    {
+        foreach (self::ACCESSES as $access) {
+            if (Auth::scopesSatisfy(explode(',', (string) self::scopeFor($access)), $scope)) {
+                return false;
+            }
+        }
+        return self::accessCovering($scope) !== null;
     }
 
     /**
@@ -253,15 +283,53 @@ final class AiConnect
         return $rank[$held] > $rank[$covering] ? $held : $covering;
     }
 
-    /** The access a stored scope was minted for, or null when it is none of the three. */
+    /**
+     * The access a stored scope was minted for, with or without the customer
+     * records, or null when it is none of the six.
+     */
     public static function accessFor(string $scope): ?string
     {
         foreach (self::ACCESSES as $access) {
-            if (self::scopeFor($access) === $scope) {
+            if (self::scopeFor($access) === $scope || self::scopeFor($access, true) === $scope) {
                 return $access;
             }
         }
         return null;
+    }
+
+    /**
+     * Whether a connection approved again must have the customer records
+     * ticked: its new key needs them for $scope, or its key ($keyScopes)
+     * holds them now and approving again should not take them away.
+     *
+     * @param string[] $keyScopes
+     */
+    public static function customerRecordsToApprove(string $scope, array $keyScopes): bool
+    {
+        if (self::coveringNeedsCustomerRecords($scope)) {
+            return true;
+        }
+        foreach (self::OPT_IN_READ_AREAS as $area) {
+            if (in_array($area . ':read', $keyScopes, true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The approval form's customer_records: absent is not ticked, '1' is
+     * ticked (what the checkbox posts), and anything else is refused (null)
+     * rather than read as either (CLAUDE.md #4, #11).
+     *
+     * @param array<string, mixed> $post
+     */
+    public static function customerRecordsChoice(array $post): ?bool
+    {
+        if (!array_key_exists('customer_records', $post)) {
+            return false;
+        }
+        return $post['customer_records'] === '1' ? true : null;
     }
 
     /**
