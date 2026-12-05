@@ -212,6 +212,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_waste", Command: []string{"report", "waste"}, Title: "Wasted spend and lists to paste", Kind: mcpRead, Omit: append([]string{"fixes"}, rareFilters...),
 		Note:  "fixes holds each platform's lists to paste (text), for the person to paste: nothing is changed on any platform.",
 		Words: []string{"wasted spend", "wasted ad spend", "losing money", "negative keywords", "exclusion list", "placement exclusions", "bid adjustments", "google ads", "meta ads", "tiktok ads", "microsoft ads", "how sure"}},
+	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
+	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
+		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",
+		Words: []string{"sales still to come", "late conversions", "conversion lag", "delayed sales", "time to convert", "expected cpa", "true roi of recent days", "conversions not in yet"}},
 	// Setup › Check Ad Copy: rules only, nothing stored. --file is the CLI's: a tool call passes the copy itself.
 	{Name: "text_ad_check_copy", Command: []string{"text-ad", "check-copy"}, Title: "Check ad copy against the platforms' limits and rules", Kind: mcpRead,
 		Omit:  []string{"file"},

@@ -306,7 +306,7 @@ final class ReportFilterTest extends TestCase
     public function testEveryReportEndpointRefusesAnUnknownParameter(): void
     {
         $controller = new ReportsController($this->createMock(\mysqli::class), 1);
-        foreach (['summary', 'breakdown', 'timeseries', 'daypart', 'weekpart'] as $report) {
+        foreach (['summary', 'breakdown', 'timeseries', 'daypart', 'weekpart', 'lateSales'] as $report) {
             try {
                 $controller->$report(['campain_id' => '7']);
                 self::fail("$report ignored an unknown parameter");
