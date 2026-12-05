@@ -193,7 +193,13 @@ final class WasteScorer
         $overMargin = GammaPoisson::chanceCostAbove($conversions, $cost, $target * WasteModel::BID_MARGIN, $prior, $priorSpend);
         // A winner keeps one prior conversion on its target's spend: on no
         // spend, the prior's conversion would call rows at the line winners.
-        $beatsMargin = 1.0 - GammaPoisson::chanceCostAbove($conversions, $cost, $target / WasteModel::BID_MARGIN, $prior, $target * $prior);
+        $beatsMargin = 1.0 - GammaPoisson::chanceCostAbove(
+            $conversions,
+            $cost,
+            $target / WasteModel::BID_MARGIN,
+            $prior,
+            $target * $prior
+        );
         $overspend = $m->overspend($cost, $conversions, $income);
 
         $share = $m->allowedSpend($conversions, $income) / max(1e-9, $cost);

@@ -185,4 +185,22 @@ final class WasteFilteredClicksIntegrationTest extends TestCase
                 . ' WHERE de.user_id = ' . self::USER . " AND k.keyword = 'wfc gizmo' COLLATE utf8mb4_bin");
         }
     }
+
+    /**
+     * The conversion check runs for every breakdown, not only the search
+     * ones the exact-negative check reads: each one's SQL has to run on a
+     * real server, under show=real and an explicit show alike.
+     */
+    public function testEveryBreakdownIsJudgedOnRealClicks(): void
+    {
+        $breakdowns = (new ReportsController(self::$db, self::USER))->breakdown(['period' => 'last7', 'limit' => '1'])['available_breakdowns'];
+        self::assertContains('keyword', $breakdowns);
+        foreach ($breakdowns as $breakdown) {
+            foreach ([[], ['show' => 'filtered']] as $extra) {
+                $answer = self::waste(['breakdown' => $breakdown] + $extra);
+                self::assertSame($extra['show'] ?? 'real', $answer['show'], $breakdown);
+                self::assertIsArray($answer['fixes']['google'], $breakdown);
+            }
+        }
+    }
 }

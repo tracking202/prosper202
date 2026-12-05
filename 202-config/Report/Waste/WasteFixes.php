@@ -51,7 +51,8 @@ final class WasteFixes
     ];
 
     private const string NOTHING_SURE = 'Nothing here is 90% sure to be wasting money yet.';
-    private const string NO_NAME = 'The rows wasting money have no name to paste: their clicks recorded none for this breakdown.';
+    private const string NO_NAME = 'The rows wasting money have no name to paste: '
+        . 'their clicks recorded none for this breakdown.';
 
     private function __construct()
     {
@@ -119,10 +120,11 @@ final class WasteFixes
         $out = [];
         foreach ($only ?? self::PLATFORMS as $platform) {
             [$lists, $note] = self::listsFor($platform, $dimension, $waste, $cuts, $drains, $kept, $unchecked);
-            if ($cutsUnchecked && ($note === null || str_starts_with($note, self::NOTHING_SURE) || str_starts_with($note, self::NO_NAME))) {
+            $generic = $note === null || str_starts_with($note, self::NOTHING_SURE) || str_starts_with($note, self::NO_NAME);
+            if ($cutsUnchecked && $generic) {
                 // A platform's own refusal (no keyword targeting, no IP exclusions) still stands.
-                $note = 'No row is listed to cut: the clicks this report leaves out were too many to check for conversions. '
-                    . 'Narrow the window or the filters.';
+                $note = 'No row is listed to cut: the clicks this report leaves out were too many to check '
+                    . 'for conversions. Narrow the window or the filters.';
             }
             $out[$platform] = ['name' => self::PLATFORM_NAMES[$platform], 'lists' => $lists, 'note' => $note];
         }

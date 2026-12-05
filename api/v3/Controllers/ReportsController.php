@@ -782,7 +782,8 @@ class ReportsController
                 [$elsewhere, $convertedVetoes, $cutsUnchecked] = $this->wasteConverted($breakdownType, $params, $rows);
             }
             foreach ($rows as $i => $row) {
-                $rows[$i]['converted_elsewhere'] = max(0, ($elsewhere[(string) $row['id']] ?? 0) - (int) $row['total_leads']);
+                $all = $elsewhere[(string) $row['id']] ?? 0;
+                $rows[$i]['converted_elsewhere'] = max(0, $all - (int) $row['total_leads']);
             }
 
             $scorer = new WasteScorer($model);
@@ -877,9 +878,8 @@ class ReportsController
             $id = (string) $row['id'];
             $converted[$id] = ($converted[$id] ?? 0) + (int) $row['converted'];
             if (!isset($readIds[$id]) && is_string($row['converted_name'])) {
-                $vetoes[] = [
-                    'name' => $sanitize ? (string) ResponseSanitizer::cleanVisitorString($row['converted_name']) : $row['converted_name'],
-                ];
+                $name = $row['converted_name'];
+                $vetoes[] = ['name' => $sanitize ? (string) ResponseSanitizer::cleanVisitorString($name) : $name];
             }
         }
         $stmt->close();
