@@ -175,10 +175,10 @@ final class LearningRefresh
         $stmt = $this->conn->prepareRead(
             // Table names written out so AccountScopedJoinTest reads the tie.
             'SELECT u.user_id FROM 202_users u'
-            . ' LEFT JOIN (SELECT l.user_id, MIN(l.next_check_at) AS next_at FROM 202_learned_settings l'
-            . " WHERE l.status <> 'held_default' GROUP BY l.user_id) s ON s.user_id = u.user_id"
+            . ' LEFT JOIN 202_learned_settings l ON l.user_id = u.user_id AND l.status <> \'held_default\''
             . ' WHERE u.user_active = 1 AND u.user_deleted = 0'
-            . ' ORDER BY COALESCE(s.next_at, 0), u.user_id'
+            . ' GROUP BY u.user_id'
+            . ' ORDER BY COALESCE(MIN(l.next_check_at), 0), u.user_id'
         );
 
         return array_map(static fn (array $r): int => (int) $r['user_id'], $this->conn->fetchAll($stmt));

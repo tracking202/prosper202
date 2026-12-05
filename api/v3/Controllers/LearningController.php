@@ -106,6 +106,7 @@ final class LearningController
      */
     public function hold(array $payload): array
     {
+        PayloadKeys::refuseUnknown($payload, self::PIN_KEYS, 'a learned setting to hold or release');
         [$setting, $subject] = $this->pinTarget($payload);
         $changed = $this->store->hold($this->userId, $setting->key(), $subject, $setting->version(), $setting->expertDefault($subject), time());
 
@@ -122,6 +123,7 @@ final class LearningController
      */
     public function release(array $payload): array
     {
+        PayloadKeys::refuseUnknown($payload, self::PIN_KEYS, 'a learned setting to hold or release');
         [$setting, $subject] = $this->pinTarget($payload);
         $now = time();
         $changed = $this->store->release($this->userId, $setting->key(), $subject, $setting->version(), $setting->expertDefault($subject), $now);
@@ -141,7 +143,6 @@ final class LearningController
      */
     private function pinTarget(array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, self::PIN_KEYS, 'a learned setting to hold or release');
         PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'subject', self::SUBJECT_KEYS, 'a subject', self::subjectValueErrors(...)));
         $errors = [];
         if (!array_key_exists('key', $payload) || $payload['key'] === null) {
