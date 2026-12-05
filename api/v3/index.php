@@ -829,6 +829,13 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // The wasted money and the rows to cut are campaign data through
+            // and through (a masked answer would still name every loser and
+            // its odds): asked for, not masked, as Analyze › Wasted Spend is.
+            $r->get('/waste', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->waste($queryParams);
+            });
             // Budget moves are drawn from spend and revenue, so there is no
             // masked version: the answer is the money (RolePermissionTest).
             $r->get('/budget-curves', function () use ($auth, $db, $crud, $queryParams) {
@@ -1763,7 +1770,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|'
-                    . 'bot-clicks|budget-curves|skills[/{id}|/check]}',
+                    . 'waste|bot-clicks|budget-curves|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',

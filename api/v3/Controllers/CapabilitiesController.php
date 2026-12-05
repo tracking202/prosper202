@@ -210,6 +210,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/waste: each breakdown row's odds of losing
+                    // money, the wasted total, and lists to paste into each
+                    // ad platform. `report losers` reads each row's
+                    // `sure_over_target` from it, page by page (`offset`).
+                    'report_waste' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

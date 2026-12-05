@@ -149,6 +149,7 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 34,750 for `p202 report late-sales` (130 bytes), which met it at
 // 34,712, and to 35,000 for `p202 report budget` (113 bytes), which met it at
 // 34,712 too.
+// `report waste` and the `skill` commands joined it at 34,980.
 const briefCatalogBudget = 35000
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {

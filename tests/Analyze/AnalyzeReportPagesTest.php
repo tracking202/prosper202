@@ -56,6 +56,7 @@ final class AnalyzeReportPagesTest extends TestCase
             $ownPages = [
                 'bot_clicks.php', 'ltv.php', 'mobile_apps.php',
                 'publishers.php', 'budget_curves.php', 'review_plans.php',
+                'wasted_spend.php',
             ];
             if (in_array($page, $ownPages, true)) {
                 continue;

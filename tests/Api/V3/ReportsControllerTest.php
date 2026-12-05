@@ -343,6 +343,209 @@ final class ReportsControllerTest extends TestCase
         self::assertSame([500, 1000], [$result['limit'], $result['offset']]);
     }
 
+    // ─── waste ──────────────────────────────────────────────────────
+
+    /** Three keywords over the window: a sure loser, a seller, a small zero-conversion row. */
+    /**
+     * @param list<array<string, mixed>> $otherCurrencies ledger rows in a currency not the account's
+     */
+    private function wasteDb(array $otherCurrencies = [], float $accountIncome = 200.0): \mysqli
+    {
+        $rows = [
+            ['id' => 1, 'name' => 'free stuff', 'total_clicks' => 100, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 100],
+            ['id' => 2, 'name' => 'running shoes', 'total_clicks' => 50, 'total_leads' => 10, 'total_income' => 200, 'total_cost' => 50],
+            ['id' => 3, 'name' => 'free tips', 'total_clicks' => 10, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 10],
+        ];
+
+        return $this->createMysqliMock([
+            'converted_name' => [],
+            '202_conversion_logs' => $otherCurrencies,
+            'user_account_currency' => [],
+            'GROUP BY' => $rows,
+            'FROM 202_dataengine' => ['total_clicks' => 160, 'total_leads' => 10, 'total_income' => $accountIncome, 'total_cost' => 160],
+        ]);
+    }
+
+    public function testWasteRefusesToValueConversionsByRevenueInSeveralCurrencies(): void
+    {
+        $eur = [['currency' => 'EUR', 'conversions' => 1, 'amount' => '10']];
+        try {
+            (new ReportsController($this->wasteDb($eur), 1, self::noLedger()))->waste([]);
+            self::fail('judged rows by revenue summed across currencies');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('another currency', $e->getFieldErrors()['payout'] ?? '');
+        }
+
+        foreach ([['target_cpa' => '5'], ['payout' => '20']] as $params) {
+            $answer = (new ReportsController($this->wasteDb($eur), 1, self::noLedger()))->waste($params);
+            self::assertSame('free stuff', $answer['data'][0]['name'], json_encode($params) . ' does not read the revenue');
+            self::assertNotSame([], $answer['other_currencies']);
+        }
+    }
+
+    public function testWasteByCostAloneIsJudgedWhenRefundsTakeTheRevenueBelowZero(): void
+    {
+        $answer = (new ReportsController($this->wasteDb([], -40.0), 1, self::noLedger()))->waste(['target_cpa' => '5']);
+        self::assertSame('cut', array_column($answer['data'], null, 'name')['free stuff']['action']);
+
+        try {
+            (new ReportsController($this->wasteDb([], -40.0), 1, self::noLedger()))->waste([]);
+            self::fail('valued conversions by a net refund');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('target_cpa', $e->getFieldErrors(), 'the model asks for a target, as with no revenue');
+        }
+    }
+
+    public function testWastePagesItsListedRowsAndKeepsTheTotalsWhole(): void
+    {
+        $all = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste([]);
+        self::assertSame(['free stuff', 'free tips', 'running shoes'], array_column($all['data'], 'name'));
+        self::assertSame([3, 3, 0], [$all['listed'], $all['matching'], $all['offset']]);
+
+        $page = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste(['limit' => '1', 'offset' => '1']);
+        self::assertSame(['free tips'], array_column($page['data'], 'name'));
+        self::assertSame([1, 3, 1, 1], [$page['listed'], $page['matching'], $page['limit'], $page['offset']]);
+        self::assertSame($all['totals'], $page['totals'], 'the totals cover every row judged, whatever the page');
+        self::assertSame($all['fixes'], $page['fixes']);
+
+        $past = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste(['offset' => '9']);
+        self::assertSame([[], 0, 3], [$past['data'], $past['listed'], $past['matching']]);
+    }
+
+    public function testWasteWithinItsTargetHasNoAction(): void
+    {
+        $all = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste([]);
+        $byName = array_column($all['data'], null, 'name');
+        self::assertSame('cut', $byName['free stuff']['action']);
+        self::assertNull($byName['running shoes']['action']);
+        self::assertNull($byName['running shoes']['bid_adjust']);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @param list<array<string, mixed>> $window every row of the breakdown, id and veto_name, as the exact
+     *     list's check reads them
+     */
+    private function wasteRowsDb(array $rows, array $window = []): \mysqli
+    {
+        return $this->createMysqliMock([
+            'veto_name' => $window,
+            'converted_name' => [],
+            '202_conversion_logs' => [],
+            'user_account_currency' => [],
+            'GROUP BY' => $rows,
+            'FROM 202_dataengine' => [
+                'total_clicks' => 100, 'total_leads' => 2, 'total_income' => 0, 'total_cost' => 1504,
+            ],
+        ]);
+    }
+
+    /**
+     * The phrase negatives are read from every row judged, and a breakdown
+     * cut at WASTE_MAX_ROWS has rows nobody read, a converting one perhaps:
+     * it lists none. An exact negative leaves out a row that was never
+     * judged.
+     */
+    public function testWasteListsNoPhraseNegativesPastItsCutAndSparesRowsItNeverJudged(): void
+    {
+        $row = static fn (string $name, float $cost): array => [
+            'id' => crc32($name), 'name' => $name, 'total_clicks' => 5, 'total_leads' => 0, 'total_income' => 0,
+            'total_cost' => $cost,
+        ];
+        $rows = [
+            $row('free shoes', 500.0), $row('free boots', 500.0), $row('free sandals', 500.0),
+            $row('[cheap trial]', 300.0), $row('Cheap Trial', 0.0),
+        ];
+        $params = ['target_cpa' => '20', 'platform' => 'google'];
+
+        $whole = (new ReportsController($this->wasteRowsDb($rows), 1, self::noLedger()))->waste($params);
+        self::assertFalse($whole['truncated']);
+        self::assertSame(['free'], array_column($whole['word_drains'], 'phrase'));
+        self::assertSame("[free shoes]\n[free boots]\n[free sandals]", $whole['fixes']['google']['lists'][0]['text']);
+
+        for ($i = count($rows); $i <= ReportsController::WASTE_MAX_ROWS; $i++) {
+            $rows[] = $row("row $i", 0.01);
+        }
+        $cut = (new ReportsController($this->wasteRowsDb($rows), 1, self::noLedger()))->waste($params);
+        self::assertTrue($cut['truncated']);
+        self::assertSame([], $cut['word_drains']);
+        self::assertStringContainsString('[free shoes]', $cut['fixes']['google']['lists'][0]['text']);
+    }
+
+    /**
+     * The breakdown is cut at its costliest rows, and a converting twin of
+     * a costly waste row ("free shoes", $1, one sale, beside "[free shoes]")
+     * sorts last by cost. The exact negative would block it, so it is not
+     * offered; with no twin past the cut it still is, and when the rows
+     * past the cut are too many to check, no exact negative is.
+     */
+    public function testAnExactNegativeNeverBlocksAConvertingRowPastTheCut(): void
+    {
+        $row = static fn (int $id, string $name, float $cost, int $leads = 0): array => [
+            'id' => $id, 'name' => $name, 'total_clicks' => 5, 'total_leads' => $leads,
+            'total_income' => $leads * 300, 'total_cost' => $cost,
+        ];
+        $rows = [$row(1, '[free shoes]', 30000.0), $row(2, '[free boots]', 20000.0)];
+        for ($i = 0; $i < ReportsController::WASTE_MAX_ROWS; $i++) {
+            $rows[] = $row(100 + $i, "filler $i", 10.0);
+        }
+        $rows[] = $row(9, 'boots sale', 5.0, 1);
+        $rows[] = $row(10, 'free shoes', 1.0, 1);
+        $window = array_map(static fn (array $r): array => ['id' => $r['id'], 'veto_name' => $r['name']], $rows);
+        // What the costliest-first read answers: one row past the cut.
+        $rows = array_slice($rows, 0, ReportsController::WASTE_MAX_ROWS + 1);
+        $params = ['target_cpa' => '20', 'platform' => 'google'];
+
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $window), 1, self::noLedger()))->waste($params);
+        self::assertTrue($answer['truncated']);
+        $lists = array_column($answer['fixes']['google']['lists'], null, 'title');
+        $exact = $lists['Negative keywords, exact match']['text'] ?? null;
+        self::assertSame('[free boots]', $exact, 'the converting "free shoes" past the cut is spared');
+
+        $noTwin = array_values(array_filter($window, static fn (array $r): bool => $r['id'] !== 10));
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $noTwin), 1, self::noLedger()))->waste($params);
+        $lists = array_column($answer['fixes']['google']['lists'], null, 'title');
+        self::assertSame("[free shoes]\n[free boots]", $lists['Negative keywords, exact match']['text'] ?? null);
+
+        $tooMany = $noTwin;
+        for ($i = count($tooMany); $i <= ReportsController::WASTE_VETO_MAX_ROWS; $i++) {
+            $tooMany[] = ['id' => 100000 + $i, 'veto_name' => "unread $i"];
+        }
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $tooMany), 1, self::noLedger()))->waste($params);
+        $titles = array_column($answer['fixes']['google']['lists'], 'title');
+        self::assertNotContains('Negative keywords, exact match', $titles);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function refusedWasteParams(): iterable
+    {
+        yield 'offset not a number' => [['offset' => 'x'], 'offset'];
+        yield 'negative offset' => [['offset' => '-1'], 'offset'];
+        yield 'limit past the cap' => [['limit' => '501'], 'limit'];
+        yield 'target not a number' => [['target_cpa' => 'abc'], 'target_cpa'];
+        yield 'zero target' => [['target_roas' => '0'], 'target_roas'];
+        yield 'cost target with a payout' => [['target_cpa' => '5', 'payout' => '10'], 'target_cpa'];
+        yield 'unknown verdict' => [['verdict' => 'waste,bad'], 'verdict'];
+        yield 'unknown platform' => [['platform' => 'yahoo'], 'platform'];
+        yield 'unknown breakdown' => [['breakdown' => 'moon'], 'breakdown'];
+    }
+
+    /**
+     * @param array<string, string> $params
+     * @dataProvider refusedWasteParams
+     */
+    public function testWasteRefusesWhatItCannotRead(array $params, string $field): void
+    {
+        try {
+            (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste($params);
+            self::fail('accepted ' . json_encode($params));
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey($field, $e->getFieldErrors(), $e->getMessage());
+        }
+    }
+
     // ─── breakdown truncation ───────────────────────────────────────
 
     /**
