@@ -137,13 +137,13 @@ final class LearningView
         $test = self::backtestText($row->verdict);
 
         return match ($row->status) {
-            LearnedStatus::LEARNED => 'Learned from your data' . ($evidence !== '' ? ' ' . $evidence : '') . ($test !== '' ? '; ' . $test : '') . '.',
+            LearnedStatus::LEARNED => 'Learned from your data' . ($evidence !== '' ? ' (' . $evidence . ')' : '') . ($test !== '' ? '; ' . $test : '') . '.',
             LearnedStatus::THIN => 'Expert default: there is not enough data in your account yet to learn this. It is checked again every '
                 . LearningRun::REFRESH_DAYS . ' days.',
-            LearnedStatus::DEFAULT => 'Expert default: a value learned from your data' . ($evidence !== '' ? ' ' . $evidence : '')
+            LearnedStatus::DEFAULT => 'Expert default: a value learned from your data' . ($evidence !== '' ? ' (' . $evidence . ')' : '')
                 . ' was not reliably better on past data (' . self::reason($row->verdict) . ').',
             LearnedStatus::FAILED => $resolved->isLearned()
-                ? 'Learned from your data' . ($evidence !== '' ? ' ' . $evidence : '') . '; the last check failed, so this value is kept for up to '
+                ? 'Learned from your data' . ($evidence !== '' ? ' (' . $evidence . ')' : '') . '; the last check failed, so this value is kept for up to '
                     . Resolution::STALE_DAYS . ' days after it was learned while the check is tried again.'
                 : 'Expert default: the last check failed and is tried again later.',
             default => 'Expert default.',

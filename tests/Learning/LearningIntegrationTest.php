@@ -349,7 +349,7 @@ final class LearningIntegrationTest extends TestCase
         self::assertCount(1, $refreshed['learning']);
         $entry = $refreshed['learning'][0];
         self::assertSame(['learned', 'learned', 'Threshold 7.5', 'Threshold 10'], [$entry['status'], $entry['source'], $entry['describe'], $entry['expert_default_describe']]);
-        self::assertSame('Learned from your data from 1,240 sales over 90 days; on 26 past weeks its absolute error was 31% lower than the expert default\'s.', $entry['summary']);
+        self::assertSame('Learned from your data (from 1,240 sales over 90 days); on 26 past weeks its absolute error was 31% lower than the expert default\'s.', $entry['summary']);
 
         $held = $api->hold(['key' => 'test.threshold', 'subject' => ['kind' => 'ppc_network', 'id' => self::NETWORK]])['data'];
         self::assertSame([true, 'held_default', 'default', true, ['threshold' => 10.0]], [$held['changed'], $held['status'], $held['source'], $held['held'], $held['value']]);
