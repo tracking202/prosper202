@@ -150,14 +150,24 @@ coverage limitation and never equate absent rows with zero traffic:
     cannot answer by source yet. Fall back to `maxx_experiment_stats` (by
     variant, not by source) and `maxx_experiment_insights`, whose suggestions
     can name a split by traffic source.
-- **Cuts funding other moves:** check whether a cut or pause is independently
-  beneficial or relies on reallocating spend to a raise. Assess the combined
-  expected gain and the practicality of making both moves; do not describe
-  an individually harmful cut as a standalone improvement. Use explicit
-  dependencies when the answer provides them, but do not assume the model
-  supplies a particular paired-move field. For a profitable source, require
-  stronger evidence before approving a cut, especially with no user-specified
-  lower budget.
+- **A cut or pause with `paired_with`** loses money on its own: it pays for
+  the raise of the sources it names. Its `chance_of_gain` and
+  `expected_weekly_gain` are its own, as on every move (so they read as a
+  loss), and `pair_chance_of_gain` and `pair_expected_weekly_gain` are the
+  cut with its share of those raises. Put the two to the user as one change,
+  made together; a cut made without its raise only loses. The plan pairs a
+  cut with a raise only when the two together gain with at least an 80%
+  chance, and never pauses or cuts a source that is profitable with high
+  probability to feed another unless the weekly budget is under what those
+  sources spent (with no weekly budget, or one no larger than last week's
+  spend, its reason says when a larger one
+  would let the plan raise it). A cut with no `paired_with` whose
+  reason says "to keep within the ... weekly budget" is there because the
+  budget given is under last week's spend.
+- **A cut with no `paired_with`** must be beneficial on its own; do not
+  describe an individually harmful cut as a standalone improvement. For a
+  profitable source, require stronger evidence before approving a cut,
+  especially when the user gave no lower budget.
 - **Sales still to come:** the model counts late sales (`learned`); a source
   whose sales arrive days after the click looks worse in the last week than it
   is. Do not override a move only because the last few days look thin.
@@ -178,9 +188,10 @@ per traffic source account and week, in the account's currency:
   growth cap would otherwise keep the source below that minimum.
 - A previously paused source restarts at no more than `restart_at_most`
   (normally 300 units of the account's currency).
-- Do not introduce a nonzero weekly budget below `min_budget` (normally 100).
-  Check an existing subminimum budget against the actual plan rather than
-  treating a general threshold as an instruction to pause a profitable source.
+- Do not introduce a nonzero weekly budget below `min_budget` (normally 100);
+  under that, pause it or raise it to `min_budget`. A source that ran under
+  `min_budget` and is profitable with high probability may be kept where it
+  was when the budget has no room to raise it.
 - Allow at most `max_blocks` exclusions and `max_bid_ups` bid-ups
   (normally 2 of each).
 
