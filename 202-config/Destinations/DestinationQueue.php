@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Prosper202\Destinations;
 
+use Prosper202\Attribution\CountedAmount;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\OpenAiBrowserRef;
+use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\TrafficSourcePixels;
@@ -66,6 +68,9 @@ final class DestinationQueue
     public const REFUSED = \Prosper202\Conversion\AdPlatformConsent::REFUSED;
     /** The minutely cron's budget. */
     public const RUN_SECONDS = 15;
+    /** How far back, and how many of the newest sales, a test fire's forecast checks (forecast()). */
+    public const FORECAST_DAYS = 30;
+    public const FORECAST_SAMPLE = 200;
     /** The longest page address a destination is given; a longer one is none, never cut into another page. */
     public const PAGE_URL_CHARS = 2048;
     /** Ranges filter_var() passes that hold no visitor a platform could match: shared, IETF-protocol, benchmarking. */
@@ -269,8 +274,7 @@ final class DestinationQueue
             $result = new SendResult(false, false, null, 'not sent: ' . $e->getMessage());
         }
         $id = $this->insertTest($userId, $destinationId, $result, $now);
-
-        return [
+        $answer = [
             'delivery_id' => $id,
             'valid' => $result->delivered,
             'status_code' => $result->status,
@@ -278,6 +282,86 @@ final class DestinationQueue
             'reason' => $result->reason !== '' ? $result->reason : null,
             'sent' => $result->summary,
         ];
+        if ($destination['adapter'] instanceof ConversionsApiDestination) {
+            // A made-up conversion passing says nothing of the real ones: a Meta website event needs a browser
+            // that a postback's sale never has, and the test fire supplies one.
+            $answer['forecast'] = $this->forecast($destination, $now);
+        }
+
+        return $answer;
+    }
+
+    /**
+     * What the destination's current settings would do with the account's
+     * latest sales: the newest FORECAST_SAMPLE of the last FORECAST_DAYS
+     * that it would be sent (paid, not replaced, a campaign it takes), each
+     * put through every check a send makes, nothing sent. `sales` is how
+     * many there are in all; `would_send`, `would_fail` and `withheld`
+     * count the ones `checked`, and `reasons` names the commonest causes.
+     * A sale is checked as if it were sent a minute after it was made, so
+     * the platform's age limit does not fail an old one that went in time.
+     * `would_send` means nothing here would refuse it; the platform's own
+     * verdict comes only from a send.
+     *
+     * @param array<string, mixed> $destination
+     * @return array{days: int, sales: int, checked: int, would_send: int, would_fail: int, withheld: int, reasons: list<array{status: string, reason: string, n: int}>}
+     */
+    public function forecast(array $destination, int $now): array
+    {
+        $adapter = $destination['adapter'];
+        if (!$adapter instanceof ConversionsApiDestination) {
+            throw new \LogicException('a forecast is made only for a conversions API destination');
+        }
+        $userId = (int) $destination['user_id'];
+        $out = ['days' => self::FORECAST_DAYS, 'sales' => 0, 'checked' => 0, 'would_send' => 0, 'would_fail' => 0, 'withheld' => 0, 'reasons' => []];
+        $campaigns = $destination['settings']['campaign_ids'] ?? [];
+        if (!is_array($campaigns)) {
+            return $out;
+        }
+        $campaigns = array_values(array_filter($campaigns, 'is_int'));
+        $where = ' FROM 202_conversion_logs cl WHERE cl.user_id = ? AND cl.conv_time >= ? AND cl.deleted = 0 AND cl.superseded_by IS NULL
+              AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout >= 0'
+            . ($campaigns === [] ? '' : ' AND cl.campaign_id IN (' . implode(',', array_fill(0, count($campaigns), '?')) . ')');
+        $types = 'ii' . str_repeat('i', count($campaigns));
+        $params = [$userId, $now - self::FORECAST_DAYS * 86400, ...$campaigns];
+        $stmt = $this->conn->prepareRead('SELECT COUNT(*) AS n' . $where);
+        $this->conn->bind($stmt, $types, $params);
+        $out['sales'] = (int) ($this->conn->fetchOne($stmt)['n'] ?? 0);
+        if ($out['sales'] === 0) {
+            return $out;
+        }
+        $stmt = $this->conn->prepareRead('SELECT cl.conv_id' . $where . ' ORDER BY cl.conv_id DESC LIMIT ' . self::FORECAST_SAMPLE);
+        $this->conn->bind($stmt, $types, $params);
+        $reasons = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            try {
+                $facts = $this->prepare($destination, (int) $row['conv_id']);
+                [$status, $result] = $facts instanceof ConversionFacts
+                    ? [null, $adapter->check($destination['settings'], $facts, $facts->convTime + 60)]
+                    : $facts;
+            } catch (\JsonException | DestinationInputException $e) {
+                [$status, $result] = ['failed', new SendResult(false, false, null, 'not sent: ' . $e->getMessage())];
+            }
+            if ($status === 'cancelled') {
+                continue;
+            }
+            $out['checked']++;
+            if ($result->delivered) {
+                $out['would_send']++;
+                continue;
+            }
+            $status = ($status === 'withheld' || $result->withheld) ? 'withheld' : 'failed';
+            $out[$status === 'withheld' ? 'withheld' : 'would_fail']++;
+            $key = $status . "\0" . $result->reason;
+            $reasons[$key] = ($reasons[$key] ?? 0) + 1;
+        }
+        arsort($reasons);
+        foreach (array_slice($reasons, 0, 5, true) as $key => $n) {
+            [$status, $reason] = explode("\0", (string) $key, 2);
+            $out['reasons'][] = ['status' => $status, 'reason' => $reason, 'n' => $n];
+        }
+
+        return $out;
     }
 
     /**
@@ -446,10 +530,34 @@ final class DestinationQueue
      */
     private function deliver(array $destination, int $convId, int $now): array
     {
+        $facts = $this->prepare($destination, $convId);
+        if (!$facts instanceof ConversionFacts) {
+            return $facts;
+        }
+        $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
+
+        return [match (true) {
+            $result->delivered => 'sent',
+            $result->withheld => 'withheld',
+            $result->retry || $result->waitUntil !== null => 'pending',
+            default => 'failed',
+        }, $result];
+    }
+
+    /**
+     * What one conversion would be sent as, or the row's next status and why
+     * it is not sent: every check a send makes before it reaches the
+     * platform, reading only.
+     *
+     * @param array<string, mixed> $destination
+     * @return ConversionFacts|array{0: string, 1: SendResult}
+     */
+    private function prepare(array $destination, int $convId): ConversionFacts|array
+    {
         $userId = $destination['user_id'];
         // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
         // 202_clicks_advance and 202_clicks_site are one row per click, written by its latest visit.
-        $stmt = $this->conn->prepareWrite('SELECT cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, '
+        $stmt = $this->conn->prepareWrite('SELECT cl.conv_id, cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.payable, cl.reverses_conv_id, cl.superseded_reason, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, cl.user_agent, cl.source, cl.pixel_type, '
             . ConsentWithheld::partsSql() . ', '
             . IpAddressSql::address('ip', 'ip6') . ' AS ip_address, landing.site_url_address AS landing_url, outbound.site_url_address AS outbound_url,
                    ac.aff_campaign_id AS campaign_found, ac.identity_signals
@@ -511,6 +619,25 @@ final class DestinationQueue
             return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
         }
         $clickId = (int) $conv['click_id'];
+        $value = (string) $conv['click_payout'];
+        if ($destination['adapter'] instanceof ConversionsApiDestination) {
+            // These platforms take one event a sale and no adjustment: the
+            // value goes once, net of what is known when it goes.
+            $sent = $this->replacedAndSent((int) $destination['destination_id'], $userId, $clickId, $convId);
+            if ($sent !== null) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: it replaces conversion ' . $sent
+                    . ', which was already sent to ' . $destination['adapter']->platform() . ' under the same event id; '
+                    . $destination['adapter']->platform() . ' cannot change a sent event\'s value, and a second event under that id would be counted again once its duplicate window has passed')];
+            }
+            if ((int) $conv['payable'] !== 1) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: the conversion is no longer a paid sale')];
+            }
+            $net = CountedAmount::of($this->conn, $conv, true);
+            if ($net === null) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: refunded in full before it was sent, so there is no sale to report')];
+            }
+            $value = Amount::fromUnits($net);
+        }
         $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
         if ($click === null) {
             return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
@@ -529,14 +656,27 @@ final class DestinationQueue
                 $userId
             )
             : [null, [], []];
+        // The visitor's address and browser go under one rule: user data on, the campaign capturing identity, a browser signal with the latest visit.
+        $identified = $userData && self::visitorMayBeIdentified($conv) && $this->latestVisitSignalled($clickId, $userId);
         $ownTransactionId = isset($conv['transaction_id']) ? (string) $conv['transaction_id'] : null;
         $eventId = DestinationEventId::of($this->conn, $userId, $clickId, $convId, $ownTransactionId);
-        $facts = new ConversionFacts(
+        if ($destination['adapter'] instanceof ConversionsApiDestination) {
+            $earlier = $this->sentUnderEventId((int) $destination['destination_id'], $userId, $clickId, $convId, $eventId);
+            if ($earlier !== null) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: conversion ' . $earlier . ' of the same click was already sent to '
+                    . $destination['adapter']->platform() . ' under event id ' . $eventId . '; a second event under that id would be counted again once its duplicate window has passed')];
+            }
+        }
+
+        $ipSetting = VisitorIp::setting($destination['settings']);
+        $address = $identified ? VisitorIp::apply(self::visitorAddress($ip), $ipSetting) : null;
+
+        return new ConversionFacts(
             $convId,
             $clickId,
             (int) $conv['campaign_id'],
             (int) $conv['conv_time'],
-            (string) $conv['click_payout'],
+            $value,
             $currency,
             $eventId,
             $tokens,
@@ -545,24 +685,61 @@ final class DestinationQueue
             $phones,
             $this->zone($userId),
             $clickTime === null ? null : (int) $clickTime,
-            $userData && self::visitorMayBeIdentified($conv) && $this->latestVisitSignalled($clickId, $userId)
-                ? self::visitorAddress($ip) : null,
-            // Not stored for a click yet: nothing is guessed in its place.
-            null,
+            $address,
+            // Only the conversions APIs read it; a request that was not the visitor's browser has none.
+            $identified && $destination['adapter'] instanceof ConversionsApiDestination
+                ? VisitorUserAgent::of($conv['source'] ?? null, $conv['pixel_type'] ?? null, $conv['user_agent'] ?? null) : null,
             self::pageUrl($conv['landing_url'] ?? null) ?? self::pageUrl($conv['outbound_url'] ?? null),
             $click['ppc_account_id'],
             $eventId !== DestinationEventId::from($ownTransactionId, $convId),
             $userData && $destination['adapter'] instanceof OpenAiAdsDestination && self::visitorMayBeIdentified($conv)
-                ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null
+                ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null,
+            $address !== null && $ipSetting === VisitorIp::TRUNCATED
         );
-        $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
+    }
 
-        return [match (true) {
-            $result->delivered => 'sent',
-            $result->withheld => 'withheld',
-            $result->retry || $result->waitUntil !== null => 'pending',
-            default => 'failed',
-        }, $result];
+    /**
+     * Another conversion of click $clickId already sent to the destination
+     * under $eventId, or null: a goal outcome decided again writes a new
+     * conversion with its event's transaction id, which can be the id a sale
+     * already went under.
+     */
+    private function sentUnderEventId(int $destinationId, int $userId, int $clickId, int $convId, string $eventId): ?int
+    {
+        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id FROM 202_conversion_logs cl
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
+                AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
+            WHERE cl.click_id = ? AND cl.user_id = ? AND cl.conv_id <> ?
+            ORDER BY cl.conv_id");
+        $this->conn->bind($stmt, 'iiii', [$destinationId, $clickId, $userId, $convId]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $id = (int) $row['conv_id'];
+            if (DestinationEventId::of($this->conn, $userId, $clickId, $id, isset($row['transaction_id']) ? (string) $row['transaction_id'] : null) === $eventId) {
+                return $id;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The first conversion $convId replaced (the campaign pays the latest
+     * one, or a newer revenue upload) that was already sent to the
+     * destination, or null. The replacement goes under that one's event id
+     * (DestinationEventId), and a platform that dedupes on it for a while
+     * (Meta and TikTok: 48 hours) counts it as a second sale after that.
+     */
+    private function replacedAndSent(int $destinationId, int $userId, int $clickId, int $convId): ?int
+    {
+        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id FROM 202_conversion_logs cl
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
+                AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
+            WHERE cl.click_id = ? AND cl.user_id = ? AND cl.superseded_by = ? AND cl.superseded_reason IN ('replace', 'batch')
+            ORDER BY cl.conv_id LIMIT 1");
+        $this->conn->bind($stmt, 'iiii', [$destinationId, $clickId, $userId, $convId]);
+        $row = $this->conn->fetchOne($stmt);
+
+        return $row === null ? null : (int) $row['conv_id'];
     }
 
     /**
@@ -835,12 +1012,14 @@ final class DestinationQueue
         int $now,
         ?array $summary = null
     ): int {
+        // A test the type checked and did not send (ConversionsApiDestination) is valid and withheld, never sent.
+        $status = !$result->delivered ? 'failed' : (($result->summary['sent'] ?? true) === false ? 'withheld' : 'sent');
         $stmt = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::DESTINATION_DELIVERIES
             . '` (user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, last_status_code, last_error, summary, created_at, sent_at)
              VALUES (?, ?, NULL, ?, ?, 1, ?, ?, ?, ?, ?, ?)');
-        $this->conn->bind($stmt, 'iissiissii', [$userId, $destinationId, self::KIND_TEST, $result->delivered ? 'sent' : 'failed', $now,
+        $this->conn->bind($stmt, 'iissiissii', [$userId, $destinationId, self::KIND_TEST, $status, $now,
             $result->status, self::clip($result->reason, 255), self::summaryJson($summary ?? $result->summary), $now,
-            $result->delivered ? $now : null]);
+            $status === 'sent' ? $now : null]);
 
         return $this->conn->executeInsert($stmt);
     }
