@@ -17,8 +17,10 @@ use Prosper202\Database\Connection;
  * another — the total holds numbers in more than one currency, and every
  * reader that shows it says which, and how much of each, from here.
  *
- * The figures are the account's for the period, whatever else the report
+ * others() is the account's for the period, whatever else the report
  * filters by: the reports' own rows hold no currency to filter with.
+ * othersOfReportRows() reads the ledger rows of the report's own rows, for
+ * a reader whose figures must not speak for clicks its filters left out.
  */
 final class RevenueCurrencies
 {
@@ -54,16 +56,7 @@ final class RevenueCurrencies
         // its first two columns), then each other one by its range of the
         // period: `currency <> ?` could not bound the time, and read every
         // row in another currency on every report.
-        // Grouped by the key's own columns, so it reads one index entry a currency.
-        $distinct = $conn->prepareRead('SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY user_id, currency');
-        $conn->bind($distinct, 'i', [$userId]);
-        $currencies = [];
-        foreach ($conn->fetchAll($distinct) as $row) {
-            $currency = (string) ($row['currency'] ?? '');
-            if ($currency !== $accountCurrency) {
-                $currencies[] = $currency;
-            }
-        }
+        $currencies = self::recordedOtherThan($conn, $userId, $accountCurrency);
         if ($currencies === []) {
             return [];
         }
@@ -88,8 +81,80 @@ final class RevenueCurrencies
         $stmt = $conn->prepareRead($sql . " GROUP BY cl.currency ORDER BY cl.currency = '', cl.currency");
         $conn->bind($stmt, $types, $values);
 
+        return self::fromRows($conn->fetchAll($stmt));
+    }
+
+    /**
+     * others() for the clicks a report's own terms select: $where is the
+     * report's WHERE over its rows (202_dataengine as `de`, the account and
+     * the window among the terms), so a report filtered to some campaigns,
+     * sources or anything else it filters by is told of their revenue
+     * alone, never of the rest of the account's. The period is the report
+     * rows' click time, as the report's totals count it.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return list<array{currency: ?string, conversions: int, amount: string}>
+     */
+    public static function othersOfReportRows(
+        Connection $conn,
+        int $userId,
+        string $accountCurrency,
+        array $where,
+        array $binds,
+        string $types
+    ): array {
+        if ($where === []) {
+            throw new \InvalidArgumentException('A report\'s rows are selected by its account at least');
+        }
+        $currencies = self::recordedOtherThan($conn, $userId, $accountCurrency);
+        if ($currencies === []) {
+            return [];
+        }
+        $counted = LedgerReportSql::countedPredicate('cl');
+        $sql = 'SELECT cl.currency, SUM(cl.reverses_conv_id IS NULL AND ' . $counted . ') AS conversions,'
+            . ' SUM(IF(' . $counted . ', cl.click_payout, 0)) AS amount'
+            . ' FROM 202_dataengine de'
+            . ' INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id'
+            . ' AND cl.currency IN (' . implode(', ', array_fill(0, count($currencies), '?')) . ')'
+            . ' WHERE ' . implode(' AND ', $where)
+            . " GROUP BY cl.currency ORDER BY cl.currency = '', cl.currency";
+        $stmt = $conn->prepareRead($sql);
+        $conn->bind($stmt, str_repeat('s', count($currencies)) . $types, [...$currencies, ...$binds]);
+
+        return self::fromRows($conn->fetchAll($stmt));
+    }
+
+    /**
+     * The currencies the account's rows recorded other than its own ('' for
+     * none recorded), read by user_currency_click_time's first two columns.
+     *
+     * @return list<string>
+     */
+    private static function recordedOtherThan(Connection $conn, int $userId, string $accountCurrency): array
+    {
+        // Grouped by the key's own columns, so it reads one index entry a currency.
+        $distinct = $conn->prepareRead('SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY user_id, currency');
+        $conn->bind($distinct, 'i', [$userId]);
+        $currencies = [];
+        foreach ($conn->fetchAll($distinct) as $row) {
+            $currency = (string) ($row['currency'] ?? '');
+            if ($currency !== $accountCurrency) {
+                $currencies[] = $currency;
+            }
+        }
+
+        return $currencies;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows currency, conversions, amount
+     * @return list<array{currency: ?string, conversions: int, amount: string}>
+     */
+    private static function fromRows(array $rows): array
+    {
         $others = [];
-        foreach ($conn->fetchAll($stmt) as $row) {
+        foreach ($rows as $row) {
             $conversions = (int) ($row['conversions'] ?? 0);
             $units = Amount::toUnits((string) ($row['amount'] ?? '0'));
             if ($conversions === 0 && $units === 0) {

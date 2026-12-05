@@ -17,11 +17,46 @@ final class ClientReportFormatTest extends TestCase
         self::assertSame('$150.25', $usd->money(150.25));
         self::assertSame('$1,235', $usd->money(1234.56));
         self::assertSame('-$3.00', $usd->money(-3.0));
-        self::assertSame('$0.00', $usd->money(-0.001), 'a rounded zero has no sign');
+        self::assertSame('$0.00', $usd->money(-1e-13), 'a rounded zero has no sign');
         self::assertSame('–', $usd->money(null));
         self::assertSame('–', $usd->money(INF));
         self::assertSame('€9.99', (new ClientReportFormat('EUR'))->money(9.99));
         self::assertSame('CHF 9.99', (new ClientReportFormat('CHF'))->money(9.99), 'a currency with no symbol is named');
+    }
+
+    public function testAnAmountUnderADollarKeepsThreeSignificantFigures(): void
+    {
+        $usd = new ClientReportFormat('USD');
+        self::assertSame(['$0.003', '$0.0025', '$0.045', '$0.05', '$0.45', '$0.333', '$0.50', '$0.00125'], array_map(
+            static fn (float $x): string => $usd->money($x),
+            [0.003, 0.0025, 0.045, 0.05, 0.45, 1 / 3, 0.5, 0.00125]
+        ));
+        self::assertSame('-$0.001', $usd->money(-0.001));
+        self::assertSame(['0.004%', '0.345%', '0.1%'], [ClientReportFormat::percent(0.00004), ClientReportFormat::percent(0.00345), ClientReportFormat::percent(0.001)]);
+        self::assertSame(['0.50x', '0.103x'], [ClientReportFormat::times(0.5), ClientReportFormat::times(0.103)]);
+    }
+
+    public function testTwoDifferentFiguresSaidSideBySideNeverReadTheSame(): void
+    {
+        $usd = new ClientReportFormat('USD');
+        self::assertSame(['$0.003', '$0.0025'], $usd->moneyPair(0.003, 0.0025));
+        self::assertSame(['$0.045', '$0.05'], $usd->moneyPair(0.045, 0.05));
+        self::assertSame(['$5.00', '$5.00'], $usd->moneyPair(5.0, 5.0), 'equal figures gain no digits');
+        self::assertSame(['$12.50', '–'], $usd->moneyPair(12.5, null));
+        self::assertSame(['0.1%', '0.103%'], ClientReportFormat::percentPair(0.001, 0.00103));
+        self::assertSame(['1.001x', '1.004x'], ClientReportFormat::timesPair(1.001, 1.004));
+        mt_srand(608);
+        for ($i = 0; $i < 5000; $i++) {
+            // A figure from 0.0000001 up, against one 0.1% to 3% away.
+            $a = mt_rand(1, 10 ** 7) / 10 ** mt_rand(2, 7);
+            $b = $a * (1 + (mt_rand(0, 1) * 2 - 1) * mt_rand(10, 300) / 10000);
+            [$x, $y] = $usd->moneyPair($a, $b);
+            self::assertNotSame($x, $y, "$a against $b");
+            [$x, $y] = ClientReportFormat::percentPair($a / 1000, $b / 1000);
+            self::assertNotSame($x, $y, "$a% against $b%");
+            [$x, $y] = ClientReportFormat::timesPair($a, $b);
+            self::assertNotSame($x, $y, "{$a}x against {$b}x");
+        }
     }
 
     public function testRatesAndChangesAreWrittenAsPeopleSayThem(): void

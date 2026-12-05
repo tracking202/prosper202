@@ -197,6 +197,22 @@ final class ClientReport
         };
     }
 
+    /**
+     * value() of a figure now and before, said side by side: two different
+     * values never read the same.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function valuePair(string $k, ?float $now, ?float $before): array
+    {
+        return match ($k) {
+            'cost', 'value', 'cpc', 'cpa', 'aov' => $this->f->moneyPair($now, $before),
+            'cvr' => ClientReportFormat::percentPair($now, $before),
+            'roas' => ClientReportFormat::timesPair($now, $before),
+            default => [$this->value($k, $now), $this->value($k, $before)],
+        };
+    }
+
     private function counted(float $n): string
     {
         return ClientReportFormat::count($n) . ' ' . (round($n) == 1 ? $this->one : $this->many);
@@ -210,8 +226,11 @@ final class ClientReport
         $Many = ucfirst($many);
         $money = static fn (?float $x): string => $f->money($x);
         $x = static fn (?float $v): string => ClientReportFormat::times($v);
-        $pct = static fn (?float $v): string => ClientReportFormat::percent($v);
         $whole = static fn (float $fraction): string => ClientReportFormat::wholePercent($fraction);
+        // Two figures said side by side: two different values never read the same.
+        $moneys = static fn (?float $a, ?float $b): array => $f->moneyPair($a, $b);
+        $xs = static fn (?float $a, ?float $b): array => ClientReportFormat::timesPair($a, $b);
+        $pcts = static fn (?float $a, ?float $b): array => ClientReportFormat::percentPair($a, $b);
 
         $curT = self::derive($current);
         $prevT = $previous === null ? null : self::derive($previous);
@@ -354,13 +373,15 @@ final class ClientReport
                 ? ', about the same as before.'
                 : ', ' . ($m['direction'] > 0 ? 'up' : 'down') . ' from ' . $was . '.');
             if ($roasGoal && $hasValue) {
-                $happened[] = 'Revenue was ' . $money($c['value']) . ', a return of ' . $x($c['roas']) . ' on ad spend'
-                    . ($ok && $p['roas'] !== null ? $before($M['roas'], $x($p['roas'])) : '.');
+                [$roasNow, $roasBefore] = $xs($c['roas'], $ok ? $p['roas'] : null);
+                $happened[] = 'Revenue was ' . $money($c['value']) . ', a return of ' . $roasNow . ' on ad spend'
+                    . ($ok && $p['roas'] !== null ? $before($M['roas'], $roasBefore) : '.');
                 if ($this->target !== null && $c['roas'] !== null) {
                     $happened[] = 'The target is ' . $x($this->target) . ($c['roas'] >= $this->target ? ', so this is on target.' : ', so this is short of it.');
                 }
             } elseif ($c['conv'] > 0) {
-                $s = 'Each ' . $one . ' cost ' . $money($c['cpa']) . ($ok && $p['cpa'] !== null ? $before($M['cpa'], $money($p['cpa'])) : '.');
+                [$cpaNow, $cpaBefore] = $moneys($c['cpa'], $ok ? $p['cpa'] : null);
+                $s = 'Each ' . $one . ' cost ' . $cpaNow . ($ok && $p['cpa'] !== null ? $before($M['cpa'], $cpaBefore) : '.');
                 if ($this->target !== null && $goal === 'cpa') {
                     $s .= ' The target is ' . $money($this->target) . ($c['cpa'] <= $this->target
                         ? ', so this is on target.'
@@ -384,9 +405,10 @@ final class ClientReport
                 . ($c['cost'] < 0 ? ' and a recorded spend of ' . $money($c['cost']) . ', below zero.' : ' and no ad spend.');
             if ($hasValue) {
                 $rv = $M['value'];
-                $happened[] = 'Revenue was ' . $money($c['value']) . (!$ok || $rv['change_pct'] === null ? '.'
+                [$valueNow, $valueBefore] = $moneys($c['value'], $ok ? $p['value'] : null);
+                $happened[] = 'Revenue was ' . $valueNow . (!$ok || $rv['change_pct'] === null ? '.'
                     : ($rv['direction'] === 0 ? ', about the same as before.'
-                        : ', ' . ($rv['direction'] > 0 ? 'up' : 'down') . ' from ' . $money($p['value'])
+                        : ', ' . ($rv['direction'] > 0 ? 'up' : 'down') . ' from ' . $valueBefore
                             . ($rv['real'] ? '.' : ', a change that could be chance.')));
             }
         }
@@ -400,14 +422,15 @@ final class ClientReport
                 $parts[] = ['k' => 'aov', 'g' => $L($c['aov'], $p['aov'])];
             }
             $gTot = array_sum(array_column($parts, 'g'));
-            $say = function (array $part) use ($c, $p, $money, $pct, $many): string {
+            $say = function (array $part) use ($c, $p, $moneys, $pcts, $many): string {
                 $up = $part['g'] > 0;
+                [$now, $was] = $part['k'] === 'cvr' ? $pcts($c['cvr'], $p['cvr']) : $moneys($c[$part['k']], $p[$part['k']]);
 
                 return match ($part['k']) {
                     'cvr' => ($up ? 'more of the clicks turned into ' : 'fewer of the clicks turned into ') . $many
-                        . ' (' . $pct($c['cvr']) . ' of clicks, against ' . $pct($p['cvr']) . ' before)',
-                    'cpc' => ($up ? 'clicks got cheaper' : 'clicks cost more') . ' (' . $money($c['cpc']) . ' each, against ' . $money($p['cpc']) . ' before)',
-                    default => ($up ? 'each sale was worth more' : 'each sale was worth less') . ' (' . $money($c['aov']) . ' on average, against ' . $money($p['aov']) . ' before)',
+                        . ' (' . $now . ' of clicks, against ' . $was . ' before)',
+                    'cpc' => ($up ? 'clicks got cheaper' : 'clicks cost more') . ' (' . $now . ' each, against ' . $was . ' before)',
+                    default => ($up ? 'each sale was worth more' : 'each sale was worth less') . ' (' . $now . ' on average, against ' . $was . ' before)',
                 };
             };
             $sorted = $parts;
@@ -510,9 +533,10 @@ final class ClientReport
                 $cheaper = $its < $c['cpa'] * 0.9;
                 $dearer = $its > $c['cpa'] * 1.1;
                 if ($cheaper || $dearer) {
+                    [$itsText, $averageText] = $moneys($its, $c['cpa']);
                     $why[] = 'Spend moved toward ' . $shift['cp']['name'] . ' (' . $whole($shift['s1']) . '% of spend, against ' . $whole($shift['s0']) . '% before), which '
-                        . ($cheaper ? 'brings ' . $many . ' at ' . $money($its) . ', below' : 'costs ' . $money($its) . ' per ' . $one . ', above')
-                        . ' the ' . $money($c['cpa']) . ' average.';
+                        . ($cheaper ? 'brings ' . $many . ' at ' . $itsText . ', below' : 'costs ' . $itsText . ' per ' . $one . ', above')
+                        . ' the ' . $averageText . ' average.';
                 }
             }
             $fresh = array_values(array_filter($camps, static fn (array $cp): bool => $cp['p'] === null && $cp['c']['cost'] > 0 && $cp['c']['cost'] >= $c['cost'] * 0.03));
@@ -598,11 +622,13 @@ final class ClientReport
                 . ' recorded, when the rest of the period points to about ' . ClientReportFormat::count($gap['expected'])
                 . '. A run like that is more likely a tracking problem than bad luck.';
             if ($goal === 'cpa' && $c['conv'] > 0) {
-                $s .= ' Leave those days out and each ' . $one . ' cost ' . $money($exCost / $c['conv'])
-                    . ($ok && $p['cpa'] !== null ? ', against ' . $money($p['cpa']) . ' before.' : '.');
+                [$without, $was] = $moneys($exCost / $c['conv'], $ok ? $p['cpa'] : null);
+                $s .= ' Leave those days out and each ' . $one . ' cost ' . $without
+                    . ($ok && $p['cpa'] !== null ? ', against ' . $was . ' before.' : '.');
             } elseif ($roasGoal && $exCost > 0) {
-                $s .= ' Leave those days out and the return was ' . $x($c['value'] / $exCost)
-                    . ($ok && $p['roas'] !== null ? ', against ' . $x($p['roas']) . ' before.' : '.');
+                [$without, $was] = $xs($c['value'] / $exCost, $ok ? $p['roas'] : null);
+                $s .= ' Leave those days out and the return was ' . $without
+                    . ($ok && $p['roas'] !== null ? ', against ' . $was . ' before.' : '.');
             }
             $warn[] = $s;
             $convLead = !$ok || ($conv['change_pct'] === null && !$conv['new']) ? ucfirst($this->counted($c['conv']))
@@ -614,9 +640,9 @@ final class ClientReport
         }
         if ($trend !== null) {
             $isRoas = $trend['metric'] === 'roas';
+            [$first, $second] = $isRoas ? $xs($trend['first'], $trend['second']) : $moneys($trend['first'], $trend['second']);
             $warn[] = ($isRoas ? 'Return on ad spend ' : 'Cost per ' . $one . ' ') . ($trend['worse'] ? 'got worse' : 'improved')
-                . ' through the period: ' . ($isRoas ? $x($trend['first']) : $money($trend['first'])) . ' in the first half, '
-                . ($isRoas ? $x($trend['second']) : $money($trend['second'])) . ' in the second.';
+                . ' through the period: ' . $first . ' in the first half, ' . $second . ' in the second.';
         }
 
         $others = array_map(static fn (array $row): array => ['currency' => $row['currency'], 'conversions' => (int) $row['conversions'],
@@ -631,6 +657,9 @@ final class ClientReport
         $figures = [];
         foreach ($keys as $k) {
             $m = $M[$k];
+            // A figure called steady may read the same as before; one called a change may not.
+            [$valueText, $previousText] = !$ok ? [$this->value($k, $m['value']), null]
+                : ($m['direction'] !== 0 ? $this->valuePair($k, $m['value'], $m['previous']) : [$this->value($k, $m['value']), $this->value($k, $m['previous'])]);
             $figures[] = [
                 'metric' => $k,
                 'label' => $this->label($k),
@@ -640,8 +669,8 @@ final class ClientReport
                 'change' => $ok ? ($m['change_pct'] === null && !$m['new'] ? null : ($m['direction'] === 0 ? 'steady' : ClientReportFormat::change($m['change_pct'], $m['new']))) : null,
                 'could_be_chance' => $ok && $m['direction'] !== 0 && !$m['real'],
                 'better' => $ok && $m['real'] && $m['better'] !== 0 ? $m['better'] > 0 : null,
-                'value_text' => $this->value($k, $m['value']),
-                'previous_text' => $ok ? $this->value($k, $m['previous']) : null,
+                'value_text' => $valueText,
+                'previous_text' => $previousText,
             ];
         }
 
@@ -704,8 +733,11 @@ final class ClientReport
         $many = $this->many;
         $money = static fn (?float $x): string => $f->money($x);
         $x = static fn (?float $v): string => ClientReportFormat::times($v);
-        $pct = static fn (?float $v): string => ClientReportFormat::percent($v);
         $whole = static fn (float $fraction): string => ClientReportFormat::wholePercent($fraction);
+        // Two figures said side by side: "A, against B" with A and B as pairs.
+        $moneys = static fn (?float $a, ?float $b, string $between): string => implode($between, $f->moneyPair($a, $b));
+        $xs = static fn (?float $a, ?float $b, string $between): string => implode($between, ClientReportFormat::timesPair($a, $b));
+        $pcts = static fn (?float $a, ?float $b, string $between): string => implode($between, ClientReportFormat::percentPair($a, $b));
         $roasGoal = $goal === 'roas';
         $acts = [];
         $push = static function (float $score, string $id, string $title, string $why) use (&$acts): void {
@@ -766,8 +798,8 @@ final class ClientReport
                 ? 'It spent ' . $money($t['cost']) . ' with no ' . $many . ', when the rest of the account would have brought about '
                     . ClientReportFormat::count($t['cost'] * ($c['conv'] - $t['conv']) / ($c['cost'] - $t['cost'])) . ' for that money.'
                 : ($roasGoal
-                    ? 'It returned ' . $x($t['roas']) . ' on ' . $money($t['cost']) . ', against ' . $x($loser['r0']) . ' for the rest of the account.'
-                    : 'It brought ' . $this->counted($t['conv']) . ' at ' . $money($t['cpa']) . ' each, against ' . $money(1 / $loser['r0']) . ' for the rest of the account.')
+                    ? 'It returned ' . implode(' on ' . $money($t['cost']) . ', against ', ClientReportFormat::timesPair($t['roas'], $loser['r0'])) . ' for the rest of the account.'
+                    : 'It brought ' . $this->counted($t['conv']) . ' at ' . $moneys($t['cpa'], 1 / $loser['r0'], ' each, against ') . ' for the rest of the account.')
                 . ' That gap is too big to be chance.' . ($move > 0 ? ' Moving ' . $money($move) . ' ' . $per . ' to stronger campaigns should lift results at the same spend.' : '');
             $push(70 + min(20, $loser['excess'] / max(1, $c['cost']) * 100), 'cut_campaign',
                 $t['conv'] <= 0 ? 'Pause or rebuild ' . $cp['name'] : 'Cut the budget for ' . $cp['name'] . ' by about a third', $why);
@@ -776,14 +808,14 @@ final class ClientReport
             $t = $winner['cp']['c'];
             $push(60, 'grow_campaign', 'Give ' . $winner['cp']['name'] . ' more budget',
                 ($roasGoal
-                    ? 'It returned ' . $x($t['roas']) . ', against ' . $x($winner['r0']) . ' for the rest.'
-                    : 'It brought ' . $many . ' at ' . $money($t['cpa']) . ', against ' . $money(1 / $winner['r0']) . ' for the rest.')
+                    ? 'It returned ' . $xs($t['roas'], $winner['r0'], ', against ') . ' for the rest.'
+                    : 'It brought ' . $many . ' at ' . $moneys($t['cpa'], 1 / $winner['r0'], ', against ') . ' for the rest.')
                 . ' Raise its budget 15 to 20% if budget is what holds it back, then check its ' . ($roasGoal ? 'return' : 'cost per ' . $one)
                 . ' after a week. Results usually ease a little as a campaign grows.');
         }
         if ($ok && $gap === null && isset($M['cvr']) && $M['cvr']['real'] && $M['cvr']['change_pct'] !== null && $M['cvr']['change_pct'] <= -0.1) {
             $push(65, 'landing_page', 'Check the landing page and the offer',
-                'Conversion rate fell from ' . $pct($p['cvr']) . ' to ' . $pct($c['cvr']) . '. Look for page changes, slow loading, a broken form or a changed offer around the start of the period.');
+                'Conversion rate fell from ' . $pcts($p['cvr'], $c['cvr'], ' to ') . '. Look for page changes, slow loading, a broken form or a changed offer around the start of the period.');
         }
         if ($ok && isset($M['cpc']) && $M['cpc']['real'] && $M['cpc']['change_pct'] !== null && $M['cpc']['change_pct'] >= 0.12) {
             $push(42, 'click_prices', 'Review bids and click prices',
@@ -804,23 +836,23 @@ final class ClientReport
         if ($trend !== null && $trend['worse']) {
             $isRoas = $trend['metric'] === 'roas';
             $push(58, 'find_change', 'Find what changed around ' . ClientReportFormat::day($trend['from']),
-                ($isRoas ? 'Return on ad spend went from ' . $x($trend['first']) . ' to ' . $x($trend['second'])
-                    : 'Cost per ' . $one . ' went from ' . $money($trend['first']) . ' to ' . $money($trend['second']))
+                ($isRoas ? 'Return on ad spend went from ' . $xs($trend['first'], $trend['second'], ' to ')
+                    : 'Cost per ' . $one . ' went from ' . $moneys($trend['first'], $trend['second'], ' to '))
                 . ' between the two halves of the period. Look for budget, bid, targeting or landing page changes made that week.');
         }
         if ($winner === null && $this->target !== null) {
             if (!$roasGoal && $c['cpa'] !== null && $c['cpa'] <= $this->target * 0.85) {
                 $push(35, 'room_to_grow', 'Spend a little more while cost per ' . $one . ' is under target',
-                    'At ' . $money($c['cpa']) . ' against a ' . $money($this->target) . ' target there is room to grow. Raise budgets 10 to 20% on the campaigns under target and watch the next two weeks.');
+                    'At ' . $moneys($c['cpa'], $this->target, ' against a ') . ' target there is room to grow. Raise budgets 10 to 20% on the campaigns under target and watch the next two weeks.');
             }
             if ($roasGoal && $c['roas'] !== null && $c['roas'] >= $this->target * 1.15) {
                 $push(35, 'room_to_grow', 'Spend a little more while the return is above target',
-                    'At ' . $x($c['roas']) . ' against a ' . $x($this->target) . ' target there is room to grow. Raise budgets 10 to 20% on the best campaigns and watch the next two weeks.');
+                    'At ' . $xs($c['roas'], $this->target, ' against a ') . ' target there is room to grow. Raise budgets 10 to 20% on the best campaigns and watch the next two weeks.');
             }
         }
         if ($ok && isset($M['aov']) && $M['aov']['real'] && $M['aov']['change_pct'] !== null && $M['aov']['change_pct'] <= -0.1) {
             $push(38, 'order_value', 'Look at what people are buying',
-                'The average order fell from ' . $money($p['aov']) . ' to ' . $money($c['aov']) . '. Check discount codes, the product mix and which products the ads promote.');
+                'The average order fell from ' . $moneys($p['aov'], $c['aov'], ' to ') . '. Check discount codes, the product mix and which products the ads promote.');
         }
         $push(8, 'test_page', 'Test one new landing page or offer',
             'Run it against the current page for at least two weeks, with half the traffic each, and keep whichever brings '

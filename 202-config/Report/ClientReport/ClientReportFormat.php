@@ -31,16 +31,46 @@ final class ClientReportFormat
         return $this->currency;
     }
 
-    public function money(?float $x): string
+    /**
+     * An amount: cents, none from $1,000 or on a whole $100 and over, and
+     * three significant figures under $1, so a cost per click of $0.003 is
+     * not $0.00 and $0.045 is not $0.05. $extra adds digits (moneyPair()).
+     */
+    public function money(?float $x, int $extra = 0): string
     {
         if ($x === null || !is_finite($x)) {
             return '–';
         }
         $a = abs($x);
-        $digits = $a >= 1000 || ($a >= 100 && round($a) === $a) ? 0 : 2;
+        $base = $a >= 1000 || ($a >= 100 && round($a) === $a) ? 0 : 2;
+        $digits = self::digits($a, $base, $extra);
         $symbol = self::SYMBOLS[$this->currency] ?? $this->currency . ' ';
 
-        return ($x < 0 && round($a, $digits) > 0 ? '-' : '') . $symbol . number_format($a, $digits);
+        return ($x < 0 && round($a, $digits) > 0 ? '-' : '') . $symbol . self::fixed($a, $digits, $base);
+    }
+
+    /**
+     * Two amounts said side by side ("$0.003 each, against $0.0025 before"):
+     * money() of each, with digits added until two different amounts read
+     * differently.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public function moneyPair(?float $a, ?float $b): array
+    {
+        return self::pair(fn (?float $x, int $extra): string => $this->money($x, $extra), $a, $b);
+    }
+
+    /** @return array{0: string, 1: string} percent() of two fractions said side by side, as moneyPair(). */
+    public static function percentPair(?float $a, ?float $b): array
+    {
+        return self::pair(static fn (?float $x, int $extra): string => self::percent($x, $extra), $a, $b);
+    }
+
+    /** @return array{0: string, 1: string} times() of two returns said side by side, as moneyPair(). */
+    public static function timesPair(?float $a, ?float $b): array
+    {
+        return self::pair(static fn (?float $x, int $extra): string => self::times($x, $extra), $a, $b);
     }
 
     public static function count(?float $x): string
@@ -48,24 +78,74 @@ final class ClientReportFormat
         return $x === null || !is_finite($x) ? '–' : number_format(round($x));
     }
 
-    /** A fraction as a percent: 0.0345 is 3.45%, 0.25 is 25%. */
-    public static function percent(?float $x): string
+    /** A fraction as a percent: 0.0345 is 3.45%, 0.25 is 25%, 0.00004 is 0.004%. */
+    public static function percent(?float $x, int $extra = 0): string
     {
         if ($x === null || !is_finite($x)) {
             return '–';
         }
-        $text = number_format($x * 100, $x < 0.1 ? 2 : 1, '.', ',');
-        if (str_contains($text, '.')) {
-            $text = rtrim(rtrim($text, '0'), '.');
-        }
+        $p = $x * 100;
+        $digits = self::digits(abs($p), $x < 0.1 ? 2 : 1, $extra);
 
-        return $text . '%';
+        return ($x < 0 && round(abs($p), $digits) > 0 ? '-' : '') . self::fixed(abs($p), $digits, 0) . '%';
     }
 
-    /** A return on ad spend: 3.2x. */
-    public static function times(?float $x): string
+    /** A return on ad spend: 3.2x, 0.85x, 0.0425x. */
+    public static function times(?float $x, int $extra = 0): string
     {
-        return $x === null || !is_finite($x) ? '–' : number_format($x, $x >= 10 ? 1 : 2) . 'x';
+        if ($x === null || !is_finite($x)) {
+            return '–';
+        }
+        $base = abs($x) >= 10 ? 1 : 2;
+
+        return ($x < 0 && round(abs($x), self::digits(abs($x), $base, $extra)) > 0 ? '-' : '')
+            . self::fixed(abs($x), self::digits(abs($x), $base, $extra), $base) . 'x';
+    }
+
+    /** Most digits after the point any figure is written with. */
+    private const int MAX_DIGITS = 12;
+
+    /** $base digits after the point and $extra more, and under 1 at least three significant figures. */
+    private static function digits(float $a, int $base, int $extra): int
+    {
+        $digits = $base + $extra;
+        if ($a > 0 && $a < 1) {
+            $digits = max($digits, 2 + $extra - (int) floor(log10($a)));
+        }
+
+        return min($digits, self::MAX_DIGITS);
+    }
+
+    /** $a (not below 0) with $digits after the point, trailing zeros past $keep dropped. */
+    private static function fixed(float $a, int $digits, int $keep): string
+    {
+        $text = number_format($a, $digits);
+        if ($digits > $keep) {
+            $point = strpos($text, '.');
+            $min = $point === false ? strlen($text) : $point + 1 + $keep;
+            $text = substr($text, 0, max($min, strlen(rtrim($text, '0'))));
+            $text = rtrim($text, '.');
+        }
+
+        return $text;
+    }
+
+    /**
+     * $format of $a and $b, with digits added until two different values
+     * read differently, so no sentence calls a change between two figures it
+     * writes the same.
+     *
+     * @param \Closure(?float, int): string $format
+     * @return array{0: string, 1: string}
+     */
+    private static function pair(\Closure $format, ?float $a, ?float $b): array
+    {
+        $extra = 0;
+        do {
+            $pair = [$format($a, $extra), $format($b, $extra)];
+        } while ($a !== null && $b !== null && $a != $b && $pair[0] === $pair[1] && ++$extra <= self::MAX_DIGITS);
+
+        return $pair;
     }
 
     /** A change as people say it: "up 12%", "down 4.5%", "flat", or "new" when there was none before. */

@@ -1494,12 +1494,13 @@ class ReportsController
         }
 
         $currency = (string) $current['data']['currency'];
+        $otherCurrencies = $this->reportedOtherCurrencies($windows['current'], $currency, $current['other_currencies']);
         $report = ClientReport::build($totals($current['data']), $totals($previous['data']), array_values($campaigns), $days, [
             'currency' => $currency,
             'current' => ['from' => $localDay($windows['window']['time_from']), 'to' => $localDay($windows['window']['time_to'])],
             'previous' => ['from' => $localDay($windows['previous_window']['time_from']), 'to' => $localDay($windows['previous_window']['time_to'])],
             'to_date' => $windows['window']['time_to'] >= $now,
-            'other_currencies' => $current['other_currencies'],
+            'other_currencies' => $otherCurrencies,
             'goal' => $options['goal'],
             'target' => $options['target'],
             'conversion_word' => $options['conversion_word'],
@@ -1517,9 +1518,38 @@ class ReportsController
             'campaigns_truncated' => $currentCut || $previousCut,
             'timezone' => $timezone,
             'currency' => $currency,
-            'other_currencies' => $current['other_currencies'],
+            'other_currencies' => $otherCurrencies,
             'unmatched_conversions' => $current['unmatched_conversions'],
         ] + array_intersect_key($current, ['spend_ledger' => true]);
+    }
+
+    /**
+     * What a report's totals hold in other currencies when it is handed to
+     * someone who sees only what it covers: money()'s list (the account's
+     * for the window) when the report filters by nothing but its window,
+     * and otherwise the revenue of the clicks its filters select, so a
+     * report filtered to one client's campaigns never names another's.
+     *
+     * @param array<string, mixed> $params the report's window and filters
+     * @param list<array{currency: ?string, conversions: int, amount: float}> $ofAccount money()'s list for the window
+     * @return list<array{currency: ?string, conversions: int, amount: float}>
+     */
+    private function reportedOtherCurrencies(array $params, string $currency, array $ofAccount): array
+    {
+        $filters = array_intersect_key($params, array_flip(ReportFilter::filterNames()));
+        if (array_filter($filters, static fn (mixed $v): bool => $v !== '' && $v !== null) === []) {
+            return $ofAccount;
+        }
+        [$where, $binds, $types] = $this->filtered($params);
+
+        return RevenueCurrencies::forAnswer(RevenueCurrencies::othersOfReportRows(
+            new \Prosper202\Database\Connection($this->db),
+            $this->userId,
+            $currency,
+            $where,
+            $binds,
+            $types
+        ));
     }
 
     /**

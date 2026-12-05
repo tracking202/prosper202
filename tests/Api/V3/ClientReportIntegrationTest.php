@@ -84,7 +84,7 @@ final class ClientReportIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::USER, self::OTHER] as $u) {
-            foreach (['202_dataengine', '202_aff_campaigns', '202_users'] as $table) {
+            foreach (['202_conversion_logs', '202_dataengine', '202_aff_campaigns', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $u");
             }
         }
@@ -156,6 +156,40 @@ final class ClientReportIntegrationTest extends TestCase
             } catch (ValidationException $refused) {
                 self::assertArrayNotHasKey('compare', $refused->getFieldErrors(), json_encode($params));
             }
+        }
+    }
+
+    public function testAReportFilteredToOneCampaignNamesNoOtherCampaignsRevenue(): void
+    {
+        $zone = new \DateTimeZone(self::ZONE);
+        $sale = static function (int $click, int $campaign, string $at, string $amount, string $currency) use ($zone): void {
+            $time = (new \DateTimeImmutable($at, $zone))->getTimestamp();
+            self::q('INSERT INTO 202_conversion_logs SET user_id = ' . self::USER . ", click_id = $click, campaign_id = $campaign,"
+                . " click_payout = $amount, click_time = $time, conv_time = $time, time_difference = '', pixel_type = 0,"
+                . " user_agent = '', source = 'postback', dedupe_key = 'tx:$click', currency = '$currency', currency_basis = 1");
+        };
+        // Search's Nov 1 click sold in GBP, Social's Nov 11 click in EUR; the account counts in USD.
+        $sale(self::FIRST_CLICK + 1, self::$ids['search'], '2026-11-01 12:30', '55.00000', 'GBP');
+        $sale(self::FIRST_CLICK + 20, self::$ids['social'], '2026-11-11 12:30', '777.00000', 'EUR');
+        try {
+            $note = static fn (array $answer): string => implode(' ', array_filter(
+                $answer['data']['worth_knowing'],
+                static fn (string $s): bool => str_contains($s, 'Not all revenue')
+            ));
+            $search = $this->report(['period' => 'lastmonth', 'aff_campaign_id' => (string) self::$ids['search']]);
+            self::assertSame([['currency' => 'GBP', 'conversions' => 1, 'amount' => 55.0]], $search['other_currencies']);
+            self::assertStringContainsString('GBP 55.00 (1 conversion)', $note($search));
+            self::assertStringNotContainsString('EUR', $search['text'], 'Social\'s sale is not Search\'s client\'s to read');
+
+            $social = $this->report(['period' => 'lastmonth', 'aff_campaign_id' => (string) self::$ids['social']]);
+            self::assertSame([['currency' => 'EUR', 'conversions' => 1, 'amount' => 777.0]], $social['other_currencies']);
+            self::assertStringNotContainsString('GBP', $social['text']);
+
+            $both = $this->report(['period' => 'lastmonth']);
+            self::assertSame(['EUR', 'GBP'], array_column($both['other_currencies'], 'currency'), 'unfiltered, the account\'s as before');
+            self::assertSame([], $this->report(['period' => 'lastmonth', 'aff_campaign_id' => '999999'])['other_currencies']);
+        } finally {
+            self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
         }
     }
 

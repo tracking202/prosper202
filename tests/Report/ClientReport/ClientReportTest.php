@@ -6,6 +6,7 @@ namespace Tests\Report\ClientReport;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Report\ClientReport\ClientReport;
+use Prosper202\Report\ClientReport\ClientReportText;
 
 /**
  * ClientReport::build() writes a window up from its totals: which changes are
@@ -361,6 +362,46 @@ final class ClientReportTest extends TestCase
             implode(' ', $r['worth_knowing'])
         );
         self::assertSame([], self::build(self::t(1000, 4000, 40, 3000), null, ['previous' => null])['worth_knowing']);
+    }
+
+    public function testACostPerClickUnderACentIsWrittenWithTheDigitsThatTellTheTwoApart(): void
+    {
+        // $300 and $250 on 100,000 clicks each: $0.003 against $0.0025, up 20%.
+        $r = self::build(self::t(300, 100000, 1000), self::t(250, 100000, 1000));
+        $cpc = self::figures($r)['cpc'];
+        self::assertSame(['$0.003', '$0.0025', 'up 20%'], [$cpc['value_text'], $cpc['previous_text'], $cpc['change']]);
+        self::assertStringContainsString('clicks cost more ($0.003 each, against $0.0025 before)', implode(' ', $r['why']));
+        self::assertSame(['$0.30', '$0.25'], [self::figures($r)['cpa']['value_text'], self::figures($r)['cpa']['previous_text']]);
+
+        // $0.045 against $0.05 is cheaper, and reads so.
+        $r = self::build(self::t(4500, 100000, 1000), self::t(5000, 100000, 1000));
+        $cpc = self::figures($r)['cpc'];
+        self::assertSame(['$0.045', '$0.05'], [$cpc['value_text'], $cpc['previous_text']]);
+        self::assertStringContainsString('clicks got cheaper ($0.045 each, against $0.05 before)', implode(' ', $r['why']));
+        self::assertStringContainsString('Cost per click: $0.045', ClientReportText::render($r));
+    }
+
+    public function testNoFigureIsCalledAChangeFromAValueItWritesTheSame(): void
+    {
+        mt_srand(6080);
+        for ($i = 0; $i < 400; $i++) {
+            $clicks = (float) mt_rand(1000, 2000000);
+            $t = static fn (float $scale): array => self::t(
+                round($clicks * mt_rand(1, 4000) / 100000 * $scale, 2),
+                round($clicks * mt_rand(80, 120) / 100),
+                (float) mt_rand(1, 3000),
+                round(mt_rand(0, 1) * mt_rand(1, 500000) / 100, 2)
+            );
+            $r = self::build($t(1.0), $t(mt_rand(90, 110) / 100));
+            foreach ($r['figures'] as $figure) {
+                if ($figure['change'] !== null && $figure['change'] !== 'steady' && $figure['change'] !== 'new') {
+                    self::assertNotSame($figure['value_text'], $figure['previous_text'], json_encode($figure));
+                }
+            }
+            foreach ($r['why'] as $line) {
+                self::assertDoesNotMatchRegularExpression('/\((\S+) (each|of clicks|on average), against \1 before\)/', $line);
+            }
+        }
     }
 
     public function testSpendBelowZeroIsNeverCalledNoSpend(): void

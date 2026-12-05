@@ -151,4 +151,51 @@ final class PreviousWindowTest extends TestCase
         $ended = $of('2026-04-02 09:00:00');
         self::assertSame('2026-02-28 23:59:59', $show($ended['previous_window']['time_to']), 'a window that has ended is not cut');
     }
+
+    public function testTheStretchBeforeIsAsManyDaysWhateverTheMonthsBetween(): void
+    {
+        $utc = new \DateTimeZone('UTC');
+        $at = static fn (string $local): int => (new \DateTimeImmutable($local, $utc))->getTimestamp();
+        $show = static fn (int $t): string => (new \DateTimeImmutable('@' . $t))->format('Y-m-d H:i:s');
+        $cut = static fn (string $from, string $to, string $now): array => PreviousWindow::soFar(PreviousWindow::of(
+            ['time_from' => $from, 'time_to' => $to],
+            static fn (): string => 'UTC',
+            $at($now)
+        ), $at($now), $utc)['previous_window'];
+
+        // February 1 to March 1 is 29 days; the 34 days before start on Dec 29,
+        // and 29 days on is Jan 27, not Jan 30 (Dec 29 plus "a month and a day").
+        $w = $cut('2026-02-01', '2026-03-06', '2026-03-02 00:00:00');
+        self::assertSame(['2025-12-29 00:00:00', '2026-01-27 00:00:00'], [$show($w['time_from']), $show($w['time_to'])]);
+
+        // Elapsed time with a month in it, carried onto a start in a month of
+        // another length: 36 days and 9 hours on is 36 days and 9 hours on.
+        $w = $cut('2026-01-15', '2026-03-20', '2026-02-20 09:30:00');
+        self::assertSame(['2025-11-11 00:00:00', '2025-12-17 09:30:00'], [$show($w['time_from']), $show($w['time_to'])]);
+
+        // Every custom range ending after now, over a year of starts: the
+        // stretch before is exactly as long as the stretch so far.
+        $checked = 0;
+        for ($start = $at('2025-12-01 00:00:00'); $start < $at('2027-01-01 00:00:00'); $start += 5 * 86400) {
+            foreach ([3, 17, 30, 45, 61, 92] as $span) {
+                foreach ([0.2, 0.5, 0.97] as $part) {
+                    $from = gmdate('Y-m-d', $start);
+                    $to = gmdate('Y-m-d', $start + ($span - 1) * 86400);
+                    $now = $start + (int) round($span * 86400 * $part);
+                    $w = PreviousWindow::soFar(PreviousWindow::of(
+                        ['time_from' => $from, 'time_to' => $to],
+                        static fn (): string => 'UTC',
+                        $now
+                    ), $now, $utc);
+                    self::assertSame(
+                        $now - $w['window']['time_from'],
+                        $w['previous_window']['time_to'] - $w['previous_window']['time_from'],
+                        "$from to $to at " . gmdate('Y-m-d H:i:s', $now)
+                    );
+                    $checked++;
+                }
+            }
+        }
+        self::assertSame(1440, $checked);
+    }
 }

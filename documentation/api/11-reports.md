@@ -336,7 +336,8 @@ manager, against the window before it (stepped back as `compare=previous`
 steps: last month against the month before, last30 against the 30 days before
 it, dates as the same number of days before). A window that ends after now
 (this month, or dates running past today) is labelled "so far" and compared
-with as much of the window before, on the account's wall clock, and its last
+with as much of the window before (as many days and hours on the account's
+wall clock), and its last
 day, not yet over, is left out of the check for days with no conversions. It
 takes every report filter,
 and needs a window with both ends: a period other than `alltime`, or
@@ -351,11 +352,15 @@ and needs a window with both ends: a period other than `alltime`, or
   names two or more days in a row with spend and no conversions where some
   were expected (also in `tracking_gap`), a second half weaker than the
   first (`trend`), and revenue recorded in another currency
-  (`other_currencies`), which the totals add as recorded.
+  (`other_currencies`), which the totals add as recorded. With a filter set,
+  `other_currencies` covers only the clicks the filter selects, so a report
+  filtered to one client's campaigns names no other campaign's revenue.
 - `next_steps`: up to three, each with an `id`, a `title` and a `why`.
 - `figures`: spend, clicks, conversions, revenue and the rates, each with its
   `value`, `previous`, `change_pct`, `better` (null when it is neither) and
-  `could_be_chance`. A rate over nothing is `null`, and so are cost per click
+  `could_be_chance`, and `value_text` and `previous_text` as the report writes
+  them: under 1 with three significant figures ($0.003, 0.004%), and two
+  different values never written the same. A rate over nothing is `null`, and so are cost per click
   and cost per conversion in a window that recorded no cost, which the
   sentences then neither compare nor explain. A change is called only when it is 3% or more and too
   large for the traffic behind it to be chance (a two-sided test at 95% on the
