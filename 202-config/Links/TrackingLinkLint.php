@@ -190,21 +190,28 @@ final class TrackingLinkLint
      */
     public static function linesOf(string $text): array
     {
+        // Walked line by line and left at the first line past MAX_LINKS, so a
+        // paste of any size holds no more than that many lines in memory.
         $lines = [];
-        $nonBlank = 0;
-        foreach (preg_split('/\r?\n/', $text) ?: [] as $line) {
-            $line = self::trim($line);
-            if ($line === '') {
+        $length = strlen($text);
+        $at = 0;
+        while ($at < $length) {
+            $end = strpos($text, "\n", $at);
+            if ($end === false) {
+                $end = $length;
+            }
+            $line = self::trim(rtrim(substr($text, $at, $end - $at), "\r"));
+            $at = $end + 1;
+            if ($line === '' || str_starts_with($line, '#')) {
                 continue;
             }
-            if (str_starts_with($line, '#')) {
-                continue;
+            if (count($lines) === self::MAX_LINKS) {
+                return ['links' => $lines, 'cut' => true];
             }
-            $nonBlank++;
             $lines[] = $line;
         }
 
-        return ['links' => array_slice($lines, 0, self::MAX_LINKS), 'cut' => $nonBlank > self::MAX_LINKS];
+        return ['links' => $lines, 'cut' => false];
     }
 
     /**

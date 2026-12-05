@@ -231,6 +231,26 @@ final class TrackingLinkLintTest extends TestCase
         self::assertFalse($commented['cut'], 'comments are not links, so they do not count toward the limit');
     }
 
+    public function testAPasteOfAnySizeIsReadOnlyToItsLimit(): void
+    {
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'display_errors=stderr', __DIR__ . '/fixtures/lines-of-bounded.php'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        self::assertIsResource($proc);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($proc), 'an 8 MB paste: ' . substr($err . $out, 0, 2000));
+        $read = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(TrackingLinkLint::MAX_LINKS, $read['links']);
+        self::assertTrue($read['cut']);
+        // The paste itself is 8 MB; reading it must not hold its lines too.
+        self::assertLessThan(32 * 1024 * 1024, $read['peak_bytes']);
+    }
+
     public function testARepeatedParameterIsOneIssueWithACount(): void
     {
         $same = TrackingLinkLint::check('https://lp.example/a?k=1&k=1&k=1', 'google');
