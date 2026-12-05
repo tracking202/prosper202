@@ -59,8 +59,12 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// about 410; report_summary's compare and report_timeseries' group_by
 	// about 360; autopilot_suggest (every traffic source account's moves for
 	// a user's own Claude to review, read-only, seed and step left out)
-	// about 1,450; report_losers' min_sure (the waste model's odds) about 105.
-	const budget = 102825
+	// about 1,450; report_budget_curves (scale, hold or cut each source,
+	// listed up front since budget is a common ask) about 2,340, which met
+	// the list at 105,061.
+	// report_losers' min_sure (the waste model's odds) about 105, which met
+	// it at 105,151.
+	const budget = 105200
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
@@ -86,8 +90,10 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// 40,000 for the eight review_plan tools (6,759), which met the list at
 	// 35,811, to 45,900 for report_bot_clicks, which brought it to 45,856, and
 	// to 47,300 for text_ad_check_copy, which met it at 45,856.
-	// Raised to 50,800 when they met report_waste and the skill tools,
-	// and to 53,100 for report_late_sales, which met it at 53,002.
+	// Raised to 49,600 for report_late_sales, which met it at 49,562, and to
+	// 52,500 for report_budget_curves, which brought it to 52,158 (it moved
+	// to the always-loaded catalogue later).
+	// Raised to 53,100 when report_waste and the skill tools met it at 53,003.
 	const budget = 53100
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
@@ -411,6 +417,7 @@ var mcpDeferredAnswerSources = map[string]string{
 	"spend":         "SpendLedgerController.php",
 	"ppc-account":   "PpcAccountPixelsController.php",
 	"maxx":          "MaxxController.php",
+	"report budget": "BudgetCurvesController.php",
 	"text-ad":       "TextAdsController.php",
 	"report":        "ReportsController.php",
 	"skill":         "SkillsController.php",
@@ -423,7 +430,10 @@ var mcpDeferredAnswerSources = map[string]string{
 func TestMCPDeferredNotesNameKeysTheAnswerCarries(t *testing.T) {
 	named := 0
 	for _, s := range mcpDeferredToolSpecs {
-		file, ok := mcpDeferredAnswerSources[s.Command[0]]
+		file, ok := mcpDeferredAnswerSources[strings.Join(s.Command, " ")]
+		if !ok {
+			file, ok = mcpDeferredAnswerSources[s.Command[0]]
+		}
 		if !ok {
 			t.Errorf("%s: no controller listed for `p202 %s` in mcpDeferredAnswerSources", s.Name, s.Command[0])
 			continue
