@@ -329,13 +329,13 @@ final class SetupCodeController
     {
         $how = 'Give each offer as campaign:<id> (`p202 campaign list`) or rotator:<id> (`p202 rotator list`), comma separated, e.g. offers=campaign:12,rotator:3';
         if (!array_key_exists('offers', $query)) {
-            throw new ValidationException('Please select an affiliate campaign or rotator', [
+            throw new ValidationException('Please select a campaign or rotator', [
                 'offers' => 'An advanced landing page links out to one or more offers. ' . $how,
             ]);
         }
         $raw = $query['offers'];
         if (!is_string($raw) || trim($raw) === '') {
-            throw new ValidationException('Please select an affiliate campaign or rotator', ['offers' => $how]);
+            throw new ValidationException('Please select a campaign or rotator', ['offers' => $how]);
         }
         $items = explode(',', $raw);
         if (count($items) > self::MAX_OFFERS) {

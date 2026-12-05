@@ -123,7 +123,7 @@ final class SchemaInstaller
     }
 
     /**
-     * Create campaign and affiliate tables.
+     * Create campaign and category tables.
      */
     public function createCampaignTables(): void
     {

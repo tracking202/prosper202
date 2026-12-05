@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Setup;
 
 /**
- * The Link Assistant on Setup › Campaigns: it recognises an affiliate
+ * The Link Assistant on Setup › Campaigns: it recognises a partner
  * network's link and suggests where that network takes a sub id, carrying
  * [[subid]]. The page only ever suggests; the user applies it with a click.
  *

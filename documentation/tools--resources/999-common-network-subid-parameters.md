@@ -2,11 +2,11 @@
 
 Find your network's SubID field, then put Prosper202's `[[subid]]` in it on your offer URL. Prosper202 replaces `[[subid]]` with a different click ID on every click, and your network sends that ID back in its postback so the conversion is credited to the click.
 
-- Keep `[[subid]]` exactly as written, and leave your affiliate ID and the other URL parameters as the network gave them.
+- Keep `[[subid]]` exactly as written, and leave your account ID and the other URL parameters as the network gave them.
 - Put nothing else in that field: the network sends the whole value back, and the postback matches only the bare click ID. Put `[[c1]]` and other tokens in fields of their own.
 - Put the field before a deep link's destination URL (Admitad, Awin).
 - Short links and merchant-specific formats may need the network's own link generator.
-- If your network is not listed, ask your affiliate manager which field takes a unique external click ID, and which postback token returns it.
+- If your network is not listed, ask your account manager at the network which field takes a unique external click ID, and which postback token returns it.
 
 | Network or platform | Field | Also | Notes |
 |---|---|---|---|
