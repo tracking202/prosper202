@@ -123,6 +123,18 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  deleteNote,
 		Words: []string{"remove pixel", "delete pixel", "stop a pixel firing", "pixels"}},
 
+	// Target bids from a campaign's lifetime value (Analyze › Target Bids), and the economics they read.
+	{Name: "report_bids", Command: []string{"report", "bids"}, Title: "Target bids from lifetime value", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"},
+		Note:  "inputs says where each figure came from (override, saved, measured, payout, default); give a figure to override it for this answer.",
+		Words: []string{"target bid", "target cpc", "how much can i bid", "max cpc from lifetime value", "target cpa", "payback period", "target roas", "bid calculator"}},
+	{Name: "campaign_economics_get", Command: []string{"campaign", "economics", "get"}, Title: "A campaign's unit economics", Kind: mcpRead,
+		Args:  []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)},
+		Words: []string{"unit economics", "saved margin and churn", "campaign economics", "order value and churn"}},
+	{Name: "campaign_economics_set", Command: []string{"campaign", "economics", "set"}, Title: "Save a campaign's unit economics", Kind: mcpUpdate, NotStaged: true,
+		Args:  []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)},
+		Note:  "Only the figures given change; report_bids reads them for every later answer.",
+		Words: []string{"save unit economics", "set gross margin", "set churn rate", "set order value", "campaign economics"}},
+
 	// Maxx, the landing page optimizer (/maxx): sites and experiments at Maxx, reached with the install's
 	// Prosper202 customer API key. Every write reaches Maxx (OpenWorld) and previews with dry_run.
 	{Name: "maxx_site_list", Command: []string{"maxx", "site", "list"}, Title: "Maxx sites", Kind: mcpRead, OpenWorld: true,

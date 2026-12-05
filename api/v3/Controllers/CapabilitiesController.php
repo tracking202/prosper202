@@ -210,6 +210,13 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/bids?aff_campaign_id=: a campaign's target
+                    // and most-to-pay cost per sale, click and 1,000 views
+                    // from what a customer is worth over a horizon, and
+                    // GET|PATCH /campaigns/{id}/economics, the figures the
+                    // owner gives it (BidReport). `report breakeven` stays
+                    // payout-based: lifetime value is this report's.
+                    'report_bids' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/bids` | A campaign's target bids from what a customer is worth over their lifetime (see [Target bids](#target-bids)) |
 | `GET` | `/reports/late-sales` | The recent days' sales still to come, by traffic source, and cost per sale and ROI as expected once they arrive (see [Sales still to come](#sales-still-to-come)) |
 | `GET` | `/reports/bot-clicks` | Every click scored for bot likelihood, with what the likely ones cost, the addresses and placements to exclude, and a review request for the ad platform (see [Bot clicks](#bot-clicks)) |
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |
@@ -327,6 +328,65 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
+
+## Target bids
+
+`GET /reports/bids?aff_campaign_id=12&period=last30` works out what a new
+customer of the campaign is worth over a horizon, and the cost per click,
+per customer and per 1,000 views that keeps the profit you want. Analyze ›
+Target Bids and `p202 report bids` show the same answer.
+
+Every figure is filled in for you, and the answer's `inputs` says where
+each came from:
+
+| Source | Meaning |
+| ------ | ------- |
+| `override` | given in this request (`order_value=49`, `gross_margin_pct=70`, …) |
+| `saved` | the campaign's economics (`GET`/`PATCH /campaigns/{id}/economics`) |
+| `measured` | the campaign's own figures in the window (leads per click; income per lead, before refunds when a refund rate is applied and after them when none is; the share of that income refunded, a partial refund counted as its part), and from all of its customers, whatever the window (repeat orders, monthly churn over the last 90 days, and under the `subscription` model the average monthly price when enough subscriptions stand behind it) |
+| `payout` | the campaign's payout, when it had no income in the window |
+| `default` | a stand-in, named in `assumptions` when it is something only you know (gross margin 100%, keep 30% of a customer's profit) |
+
+The figures: `model` (`orders` or `subscription`), `order_value`,
+`monthly_churn_pct`, `repeat_orders_per_year`, `horizon_months` (1 to 60),
+`gross_margin_pct`, `payment_fees_pct`, `refund_rate_pct`,
+`fixed_cost_per_customer`, `conv_rate_pct`, `close_rate_pct` and
+`keep_profit_pct` (0 to 95). `current_cpc` is the cost per click paid now,
+the window's average when not given. A figure the answer needs and finds
+nowhere (an order value, a conversion rate) is listed in `problems`, and
+`result` is `null`.
+
+```json
+{"data": {"aff_campaign_id": 1, "currency": "USD", "model": "subscription",
+  "inputs": {"order_value": {"value": 49, "source": "saved"}, "monthly_churn_pct": {"value": 6, "source": "saved"}, "conv_rate_pct": {"value": 2, "source": "measured"}, "…": {}},
+  "result": {"lifetime_profit": 342.398728, "target_cpa": 239.679109, "max_cpa": 342.398728, "target_cpc": 4.793582, "max_cpc": 6.847975, "payback_months_target": 6.394086, "…": 0},
+  "current": {"cpc": 0.5, "source": "measured", "verdict": "under_target", "…": 0},
+  "platforms": [{"name": "Google Search", "ctr_pct": 6, "converts_pct": 100, "target_cpc": 4.793582, "max_cpc": 6.847975, "target_cpm": 287.614931, "max_cpm": 410.878473}],
+  "traffic_sources": [{"ppc_network_id": 1, "name": "Search ads", "clicks": 600, "leads": 18, "conv_rate_pct": 3, "avg_cpc": 0.7, "target_cpc": 7.190373, "max_cpc": 10.271962, "verdict": "under_target"}],
+  "drivers": [{"input": "conv_rate_pct", "label": "Click conversion rate", "target_cpc_change_if_20pct_better": 0.958716, "target_cpc_change_if_20pct_worse": -0.958716}]}}
+```
+
+`platforms` turns the target into a cost per 1,000 views with each ad
+platform's click-through rate (five defaults, or the campaign's saved list;
+this route takes no list of its own, so save one to change them);
+`traffic_sources` prices each source's own conversion rate at the campaign's
+customer value; `drivers` ranks the figures by how far a 20% change moves
+the target CPC. The route takes the reports' window and filters, needs
+`access_to_campaign_data` and the `reports` read scope, and a campaign that
+is not the account's is a `404`. Servers that serve it list
+`features.report_bids` in `/capabilities` (1.9.81 and later).
+
+### A campaign's economics
+
+`GET /campaigns/{id}/economics` is what you gave the campaign, each figure
+`null` when not given, with `updated_at`. `PATCH` changes the
+figures the body names and keeps the rest; `null` clears one, so the bids go
+back to measured or default. `platforms` is a list of up to 10
+`{"name", "ctr_pct", "converts_pct"}`, `converts_pct` being how well the
+platform's clicks convert against the campaign's (100 is the same). A number
+sent as text, a value out of range or an unknown key is a `422` naming it.
+Both are Setup's: they need `access_to_setup_section` and the `campaigns`
+scope.
 
 ## Sales still to come
 

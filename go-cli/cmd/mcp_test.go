@@ -285,6 +285,7 @@ var mcpReadToolRequired = map[string]map[string]string{
 	"report_groups":     {"by": "campaign"},
 	"report_crosstab":   {"rows": "country", "cols": "ppc_account"},
 	"report_breakeven":  {"aff_campaign_id": "1"},
+	"report_bids":       {"aff_campaign_id": "1"},
 	"forecast":          {"metric": "clicks"},
 	"click_filter_test": {"ip": "203.0.113.7"},
 	// Maxx's keys go into the request path, so "1" is refused before any request.

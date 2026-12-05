@@ -1,0 +1,677 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Bids;
+
+use Api\V3\Controllers\BidsController;
+use Api\V3\Exception\NotFoundException;
+use Api\V3\Exception\ValidationException;
+use Api\V3\Support\BidReport;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Bids\BidEngine;
+use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
+use Prosper202\DataEngine\ClickRollupSql;
+use Prosper202\Database\Connection;
+use Prosper202\Database\SchemaInstaller;
+
+/**
+ * A campaign's economics and target bids against a real server: the
+ * economics are stored and read for the owner's live campaign only, PATCH
+ * changes what it names and null clears a figure, and the bids take each
+ * figure from the request, the saved economics, the campaign's own traffic
+ * and customers, or a default, in that order, and say which.
+ *
+ * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
+ * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
+ * it installs the schema there and writes users 6401 and 6402's rows.
+ *
+ * @group integration
+ */
+final class BidReportIntegrationTest extends TestCase
+{
+    private const USER = 6401;
+    private const OTHER = 6402;
+    private const CLICK_BASE = 64010000;
+
+    private static ?\mysqli $db = null;
+    private static int $sold = 7000;
+    private static int $traffic = 0;
+    private static int $quiet = 0;
+    private static int $customersCampaign = 0;
+    private static int $others = 0;
+    private static int $deleted = 0;
+    private static int $incomeOnly = 0;
+
+    public static function setUpBeforeClass(): void
+    {
+        $host = getenv('P202_TEST_DB_HOST');
+        if ($host === false || $host === '') {
+            return;
+        }
+        if (!function_exists('_mysqli_query')) {
+            eval('function _mysqli_query($dbOrSql, $sql = null) '
+                . '{ return $sql === null ? null : $dbOrSql->query($sql); }');
+        }
+        mysqli_report(MYSQLI_REPORT_STRICT);
+        try {
+            $db = @mysqli_connect(
+                $host,
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+        } catch (\Throwable) {
+            return;
+        }
+        if (!$db) {
+            return;
+        }
+        $db->query("SET SESSION sql_mode=''");
+        (new SchemaInstaller($db))->install();
+        self::$db = $db;
+        self::cleanUp();
+        self::seed();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+        }
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        if (self::$db === null) {
+            self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
+        }
+        self::q('DELETE FROM 202_campaign_economics WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach ([self::USER, self::OTHER] as $u) {
+            $tables = [
+                '202_dataengine', '202_aff_campaigns', '202_campaign_economics', '202_clicks', '202_customers',
+                '202_subscriptions', '202_ppc_networks', '202_clicks_spy', '202_conversion_logs',
+            ];
+            foreach ($tables as $table) {
+                self::$db->query("DELETE FROM $table WHERE user_id = $u");
+            }
+        }
+    }
+
+    private static function q(string $sql): int
+    {
+        self::assertTrue(self::$db->query($sql), self::$db->error . ' in ' . $sql);
+
+        return (int) self::$db->insert_id;
+    }
+
+    private static function campaign(int $user, string $name, float $payout, int $deleted = 0): int
+    {
+        return self::q("INSERT INTO 202_aff_campaigns SET user_id = $user, aff_network_id = 0,"
+            . " aff_campaign_name = '$name', aff_campaign_url = 'https://bids.example', aff_campaign_payout = $payout,"
+            . " aff_campaign_foreign_payout = 0, aff_campaign_time = 0, aff_campaign_deleted = $deleted");
+    }
+
+    private static function row(
+        int $user,
+        int $campaign,
+        int $ppcNetwork,
+        int $clicks,
+        int $leads,
+        string $income,
+        string $cost
+    ): void {
+        static $click = self::CLICK_BASE;
+        $click++;
+        self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = $click, click_time = " . (time() - 3600)
+            . ", aff_campaign_id = $campaign, ppc_network_id = $ppcNetwork, country_id = 0,"
+            . ' ppc_account_id = 0, landing_page_id = 0, keyword_id = 0, ip_id = 0, click_referer_site_url_id = 0,'
+            . " device_id = 0, click_filtered = 0, click_bot = 0, click_lead = $leads, payout = 0,"
+            . " clicks = $clicks, click_out = $clicks, leads = $leads, income = $income, cost = $cost");
+    }
+
+    /**
+     * The traffic campaign: two sources, 1,000 clicks, 20 leads, 1,000 of
+     * income and 500 of cost, so 2% of clicks convert, a lead is worth 50
+     * and a click costs 0.50. The quiet campaign has no traffic and no
+     * payout. The customers campaign has 25 subscriptions of 40 a month
+     * (5 cancelled in the last 90 days) and 25 customers who each ordered
+     * twice over a year. The income-only campaign has 250 of income from
+     * 100 clicks and no leads.
+     */
+    private static function seed(): void
+    {
+        $u = self::USER;
+        self::$traffic = self::campaign($u, 'bids traffic', 30);
+        self::$quiet = self::campaign($u, 'bids quiet', 0);
+        self::$customersCampaign = self::campaign($u, 'bids customers', 10);
+        self::$others = self::campaign(self::OTHER, 'bids not yours', 30);
+        self::$deleted = self::campaign($u, 'bids deleted', 30, 1);
+        self::$incomeOnly = self::campaign($u, 'bids income only', 30);
+        $network = "INSERT INTO 202_ppc_networks SET user_id = $u, ppc_network_time = 0, ppc_network_name = ";
+        $search = self::q($network . "'bids search'");
+        $social = self::q($network . "'bids social'");
+        self::row($u, self::$traffic, $search, 600, 18, '900.00000', '420.00000');
+        self::row($u, self::$traffic, $social, 400, 2, '100.00000', '80.00000');
+        self::row(self::OTHER, self::$others, 0, 1000, 500, '99999.00000', '1.00000');
+        self::row($u, self::$incomeOnly, 0, 100, 0, '250.00000', '10.00000');
+
+        $now = time();
+        $year = 31557600;
+        for ($n = 1; $n <= 25; $n++) {
+            $click = self::CLICK_BASE + 5000 + $n;
+            self::q("INSERT INTO 202_clicks SET click_id = $click, user_id = $u,"
+                . ' aff_campaign_id = ' . self::$customersCampaign
+                . ', ppc_account_id = 0, click_cpc = 0, click_time = ' . ($now - $year));
+            $customer = self::q("INSERT INTO 202_customers SET user_id = $u, primary_ref = 'bids-$n',"
+                . ' first_seen_time = ' . ($now - $year)
+                . ", last_activity_time = $now, first_click_id = $click, order_count = 2,"
+                . " created_at = $now, updated_at = $now");
+            $status = $n <= 5 ? 'canceled' : 'active';
+            self::q("INSERT INTO 202_subscriptions SET user_id = $u, customer_id = $customer,"
+                . " external_sub_id = 'bids-sub-$n',"
+                . " amount = 40, currency = 'USD', status = '$status', mrr = 40, started_at = " . ($now - $year)
+                . ", current_period_start = $now, current_period_end = $now, canceled_at = "
+                . ($status === 'canceled' ? $now - 86400 : 'NULL') . ", created_at = $now, updated_at = $now");
+        }
+    }
+
+    private function store(): CampaignEconomics
+    {
+        return new CampaignEconomics(new Connection(self::$db));
+    }
+
+    /** @return array<string, mixed> */
+    private function bids(array $params): array
+    {
+        return (new BidReport(self::$db, self::USER))->read($params + ['period' => 'alltime'])['data'];
+    }
+
+    public function testEconomicsAreStoredForTheOwnersLiveCampaignOnly(): void
+    {
+        $figures = array_replace(CampaignEconomics::none(), [
+            'model' => 'orders', 'order_value' => 80.0,
+            'platforms' => [['name' => 'Search', 'ctr_pct' => 4.5, 'converts_pct' => 100.0]],
+        ]);
+        $store = $this->store();
+
+        self::assertTrue($store->save(self::USER, self::$traffic, $figures));
+        self::assertSame($figures, $store->load(self::USER, self::$traffic));
+        self::assertIsInt($store->updatedAt(self::USER, self::$traffic));
+
+        self::assertFalse($store->save(self::USER, self::$others, $figures), 'another account\'s campaign');
+        self::assertFalse($store->save(self::USER, self::$deleted, $figures), 'a deleted campaign');
+        self::assertNull(
+            $store->load(self::OTHER, self::$traffic),
+            'the owner\'s figures read as none for another account'
+        );
+        $count = self::$db->query('SELECT COUNT(*) AS n FROM 202_campaign_economics WHERE aff_campaign_id IN ('
+            . self::$others . ', ' . self::$deleted . ')');
+        self::assertNotFalse($count);
+        self::assertSame(0, (int) $count->fetch_assoc()['n']);
+
+        self::assertTrue($store->save(self::USER, self::$traffic, CampaignEconomics::none()));
+        self::assertNull($store->load(self::USER, self::$traffic), 'nothing given removes the row');
+    }
+
+    public function testPatchChangesWhatItNamesAndNullClears(): void
+    {
+        $c = new BidsController(self::$db, self::USER);
+        $first = $c->updateEconomics(self::$traffic, ['order_value' => 60, 'gross_margin_pct' => 70.5])['data'];
+        self::assertSame(60.0, $first['order_value']);
+        self::assertSame(70.5, $first['gross_margin_pct']);
+        self::assertNull($first['model']);
+
+        $second = $c->updateEconomics(self::$traffic, ['order_value' => null, 'horizon_months' => 24])['data'];
+        self::assertNull($second['order_value'], 'null clears the figure');
+        self::assertSame(70.5, $second['gross_margin_pct'], 'a figure not named is kept');
+        self::assertSame(24, $second['horizon_months']);
+        self::assertSame($second, $c->economics(self::$traffic)['data']);
+
+        $refused = [
+            ['order_value' => '60'], ['gross_margin_pct' => 0], ['horizon_months' => 61], ['margin' => 5],
+            ['platforms' => [['name' => 'X']]],
+        ];
+        foreach ($refused as $bad) {
+            try {
+                $c->updateEconomics(self::$traffic, $bad);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (ValidationException $refused) {
+                self::assertNotSame([], $refused->getFieldErrors(), json_encode($bad));
+            }
+        }
+        self::assertSame($second, $c->economics(self::$traffic)['data'], 'a refused body changes nothing');
+
+        $this->expectException(NotFoundException::class);
+        $c->updateEconomics(self::$others, ['order_value' => 5]);
+    }
+
+    public function testAFigureFinerThanTheColumnKeepsIsRefusedAndTheRowStillReads(): void
+    {
+        $c = new BidsController(self::$db, self::USER);
+        $kept = $c->updateEconomics(self::$traffic, ['order_value' => 60, 'monthly_churn_pct' => 5])['data'];
+
+        $finer = [
+            ['order_value' => 0.000001], ['monthly_churn_pct' => 99.999999], ['gross_margin_pct' => 0.000004],
+            ['order_value' => 12.3456789],
+        ];
+        foreach ($finer as $bad) {
+            $field = (string) array_key_first($bad);
+            try {
+                $c->updateEconomics(self::$traffic, $bad);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (ValidationException $refused) {
+                self::assertSame(422, $refused->getCode(), json_encode($bad));
+                self::assertStringContainsString(
+                    'at most 5 decimal places',
+                    $refused->getFieldErrors()[$field] ?? '',
+                    json_encode($bad)
+                );
+            }
+            self::assertSame($kept, $c->economics(self::$traffic)['data'], 'the row still reads, unchanged');
+            self::assertArrayHasKey('result', $this->bids(['aff_campaign_id' => (string) self::$traffic]));
+        }
+
+        $errors = [];
+        CampaignEconomics::fromForm(['order_value' => '0.000001', 'monthly_churn_pct' => '99.999999'], $errors);
+        self::assertStringContainsString('at most 5 decimal places', $errors['order_value'] ?? '', 'the page');
+        self::assertStringContainsString('at most 5 decimal places', $errors['monthly_churn_pct'] ?? '', 'the page');
+
+        try {
+            $this->bids(['aff_campaign_id' => (string) self::$traffic, 'order_value' => '1.123456789']);
+            self::fail('accepted an override of 9 decimal places');
+        } catch (ValidationException $refused) {
+            self::assertStringContainsString('at most 5 decimal places', $refused->getFieldErrors()['order_value']);
+        }
+        self::assertSame(1.5, $c->updateEconomics(self::$traffic, ['order_value' => 1.5])['data']['order_value']);
+        $finest = $c->updateEconomics(self::$traffic, ['monthly_churn_pct' => 99.99999])['data'];
+        self::assertSame(99.99999, $finest['monthly_churn_pct']);
+        self::assertSame($finest, $c->economics(self::$traffic)['data']);
+    }
+
+    public function testAChangeWaitsForOneAlreadyUnderWayAndKeepsIt(): void
+    {
+        $env = static fn (string $name, string $default): string => (string) (getenv($name) ?: $default);
+        $connect = static fn (): \mysqli => mysqli_connect(
+            $env('P202_TEST_DB_HOST', '127.0.0.1'),
+            $env('P202_TEST_DB_USER', 'root'),
+            $env('P202_TEST_DB_PASS', ''),
+            $env('P202_TEST_DB_NAME', 'prosper202'),
+            (int) $env('P202_TEST_DB_PORT', '3306')
+        );
+        $quiet = self::$quiet;
+        $this->store()->save(self::USER, $quiet, array_replace(CampaignEconomics::none(), ['order_value' => 10.0]));
+
+        $other = $connect();
+        $other->begin_transaction();
+        $other->query("SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id = $quiet FOR UPDATE");
+        $other->query("UPDATE 202_campaign_economics SET econ_gross_margin_pct = 40 WHERE aff_campaign_id = $quiet");
+
+        $child = proc_open(
+            [PHP_BINARY, '-r', sprintf(
+                'require %s; $db = mysqli_connect(getenv("P202_TEST_DB_HOST"),'
+                . ' getenv("P202_TEST_DB_USER") ?: "root", getenv("P202_TEST_DB_PASS") ?: "",'
+                . ' getenv("P202_TEST_DB_NAME") ?: "prosper202", (int) (getenv("P202_TEST_DB_PORT") ?: 3306)); '
+                . '$r = (new Prosper202\Bids\CampaignEconomics(new Prosper202\Database\Connection($db)))'
+                . '->update(%d, %d, ["horizon_months" => 6]); echo $r === null ? "none" : "done";',
+                var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true),
+                self::USER,
+                $quiet
+            )],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        self::assertIsResource($child);
+        $waiting = false;
+        for ($i = 0; $i < 100 && !$waiting; $i++) {
+            usleep(50000);
+            $held = self::$db->query(
+                "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST
+                  WHERE ID <> CONNECTION_ID() AND COMMAND IN ('Query', 'Execute')
+                    AND (INFO LIKE '%202_aff_campaigns%' OR INFO LIKE '%202_campaign_economics%')"
+            );
+            self::assertNotFalse($held);
+            $waiting = (int) $held->fetch_assoc()['n'] > 0;
+        }
+        $other->commit();
+        $other->close();
+        $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        proc_close($child);
+        self::assertTrue($waiting, 'the change did not wait for the one under way: ' . $out);
+        self::assertSame('done', $out);
+
+        $kept = $this->store()->load(self::USER, $quiet);
+        self::assertSame(
+            array_replace(
+                CampaignEconomics::none(),
+                ['order_value' => 10.0, 'horizon_months' => 6, 'gross_margin_pct' => 40.0]
+            ),
+            $kept,
+            'the change kept the one it waited for'
+        );
+        self::assertNull($this->store()->update(self::OTHER, $quiet, ['horizon_months' => 7]), 'another account');
+        $this->store()->save(self::USER, $quiet, CampaignEconomics::none());
+    }
+
+    public function testBidsMeasureTheCampaignAndSayWhereEachFigureCameFrom(): void
+    {
+        $d = $this->bids(['aff_campaign_id' => (string) self::$traffic]);
+
+        self::assertSame([], $d['problems']);
+        self::assertSame(['value' => 2.0, 'source' => 'measured'], $d['inputs']['conv_rate_pct']);
+        self::assertSame(['value' => 50.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertSame(['value' => 'orders', 'source' => 'default'], $d['inputs']['model']);
+        self::assertSame('default', $d['inputs']['gross_margin_pct']['source']);
+        self::assertSame('default', $d['platforms_source']);
+        self::assertSame(0.5, $d['current']['cpc']);
+        self::assertSame('measured', $d['current']['source']);
+        self::assertNotSame([], $d['assumptions']);
+
+        $engine = BidEngine::analyze([
+            'model' => 'orders', 'price' => 50.0, 'churn' => 0.05, 'repeat' => 0.0, 'horizon' => 12,
+            'margin' => 1.0, 'fees' => 0.0, 'refunds' => 0.0, 'fixed' => 0.0, 'cr' => 0.02, 'close' => 1.0,
+            'keep' => 0.3, 'current' => 0.5, 'platforms' => [],
+        ]);
+        self::assertEqualsWithDelta($engine['tgtCpc'], $d['result']['target_cpc'], 1e-6);
+        self::assertEqualsWithDelta(0.7, $d['result']['target_cpc'], 1e-6, '50 × 2% × 70%');
+        self::assertEqualsWithDelta(1.0, $d['result']['max_cpc'], 1e-6);
+        self::assertSame('under_target', $d['current']['verdict']);
+
+        $sources = array_column($d['traffic_sources'], null, 'name');
+        self::assertSame(['bids search', 'bids social'], array_keys($sources));
+        self::assertEqualsWithDelta(
+            35 * 0.03,
+            $sources['bids search']['target_cpc'],
+            1e-6,
+            'its own 3% at a 35 target per customer'
+        );
+        self::assertEqualsWithDelta(0.7, $sources['bids search']['avg_cpc'], 1e-6);
+        self::assertSame('under_target', $sources['bids search']['verdict']);
+        self::assertSame(
+            'above_target',
+            $sources['bids social']['verdict'],
+            '0.5% of 35 is 0.175, of 50 is 0.25, and it pays 0.20'
+        );
+    }
+
+    public function testSavedFiguresBeatMeasuredAndARequestBeatsSaved(): void
+    {
+        $this->store()->save(
+            self::USER,
+            self::$traffic,
+            array_replace(CampaignEconomics::none(), ['order_value' => 100.0, 'keep_profit_pct' => 50.0])
+        );
+
+        $saved = $this->bids(['aff_campaign_id' => (string) self::$traffic]);
+        self::assertSame(['value' => 100.0, 'source' => 'saved'], $saved['inputs']['order_value']);
+        self::assertSame(['value' => 50.0, 'source' => 'saved'], $saved['inputs']['keep_profit_pct']);
+        self::assertSame('measured', $saved['inputs']['conv_rate_pct']['source']);
+        self::assertEqualsWithDelta(1.0, $saved['result']['target_cpc'], 1e-6, '100 × 2% × 50%');
+
+        $asked = $this->bids([
+            'aff_campaign_id' => (string) self::$traffic, 'order_value' => '200', 'current_cpc' => '3',
+        ]);
+        self::assertSame(['value' => 200.0, 'source' => 'override'], $asked['inputs']['order_value']);
+        self::assertSame('saved', $asked['inputs']['keep_profit_pct']['source']);
+        self::assertSame(
+            ['cpc' => 3.0, 'source' => 'override'],
+            array_intersect_key($asked['current'], ['cpc' => 0, 'source' => 0])
+        );
+
+        $tried = (new BidReport(self::$db, self::USER))->forCampaign(
+            self::$traffic,
+            ['period' => 'alltime'],
+            ['gross_margin_pct' => 50.0],
+            null,
+            false
+        )['data'];
+        self::assertSame('measured', $tried['inputs']['order_value']['source'], 'a try without the saved figures');
+        self::assertSame('default', $tried['inputs']['keep_profit_pct']['source']);
+        self::assertSame('override', $tried['inputs']['gross_margin_pct']['source']);
+    }
+
+    public function testARefusedOverrideNamesItsParameter(): void
+    {
+        $refused = [
+            'order_value' => '12abc', 'horizon_months' => '0', 'model' => 'yearly', 'current_cpc' => '-1',
+            'margin' => '5',
+        ];
+        foreach ($refused as $param => $value) {
+            try {
+                $this->bids(['aff_campaign_id' => (string) self::$traffic, $param => $value]);
+                self::fail("accepted $param=$value");
+            } catch (ValidationException $refused) {
+                self::assertArrayHasKey($param, $refused->getFieldErrors(), "$param=$value");
+            }
+        }
+    }
+
+    public function testNothingToWorkFromIsAProblemNotAZero(): void
+    {
+        $d = $this->bids(['aff_campaign_id' => (string) self::$quiet]);
+
+        self::assertNull($d['result']);
+        self::assertCount(2, $d['problems'], implode(' | ', $d['problems']));
+        self::assertStringContainsString('give an order value', $d['problems'][0]);
+        self::assertStringContainsString('give a conversion rate', $d['problems'][1]);
+        self::assertNull($d['inputs']['order_value']['value']);
+        self::assertNull($d['current']);
+    }
+
+    public function testCustomersGiveTheSubscriptionPriceAndChurn(): void
+    {
+        $d = $this->bids(['aff_campaign_id' => (string) self::$customersCampaign, 'conv_rate_pct' => '1']);
+
+        self::assertSame(['value' => 'subscription', 'source' => 'measured'], $d['inputs']['model']);
+        self::assertSame(['value' => 40.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertSame('measured', $d['inputs']['monthly_churn_pct']['source']);
+        self::assertEqualsWithDelta(
+            5 / 25 / 3 * 100,
+            $d['inputs']['monthly_churn_pct']['value'],
+            0.5,
+            '5 of 25 at risk over three months'
+        );
+        self::assertSame(25, $d['measured']['customers']);
+        self::assertEqualsWithDelta(1.0, (float) $d['measured']['repeat_orders_per_year'], 0.05);
+    }
+
+    public function testAnOrdersModelIsNotPricedAtASubscriptionsPrice(): void
+    {
+        $d = $this->bids([
+            'aff_campaign_id' => (string) self::$customersCampaign, 'model' => 'orders', 'conv_rate_pct' => '1',
+        ]);
+
+        self::assertSame(['value' => 'orders', 'source' => 'override'], $d['inputs']['model']);
+        self::assertSame(['value' => 10.0, 'source' => 'payout'], $d['inputs']['order_value'], 'no income: the payout');
+        self::assertSame(40.0, $d['measured']['monthly_price'], 'still shown');
+    }
+
+    public function testIncomeWithoutLeadsIsNoPayout(): void
+    {
+        $d = $this->bids(['aff_campaign_id' => (string) self::$incomeOnly, 'conv_rate_pct' => '1']);
+
+        self::assertNull($d['result']);
+        self::assertSame(['value' => null, 'source' => 'default'], $d['inputs']['order_value']);
+        self::assertSame(
+            ['The campaign has income but no leads in this window to divide it by: give an order value.'],
+            $d['problems']
+        );
+    }
+
+    /**
+     * A campaign whose sales go through the ledger and the rollup as a
+     * conversion's do: one click per sale, each sale's refunds (amounts
+     * taken back) recorded as reversals of it, the click recomputed and
+     * rolled up, and $idle more clicks that did not convert.
+     *
+     * @param list<list<string>> $sales each sale's amount, then its refunds
+     */
+    private static function soldCampaign(string $name, array $sales, int $idle): int
+    {
+        $u = self::USER;
+        $campaign = self::campaign($u, $name, 30);
+        $conn = new Connection(self::$db);
+        $ledger = new MysqlConversionLedger($conn);
+        $at = time() - 3600;
+        foreach ($sales as $sale) {
+            $click = self::CLICK_BASE + ++self::$sold;
+            $columns = "click_id = $click, user_id = $u, aff_campaign_id = $campaign, landing_page_id = 0,"
+                . " ppc_account_id = 0, click_cpc = 0.10000, click_payout = 0, click_lead = 0, click_time = $at";
+            self::q("INSERT INTO 202_clicks SET $columns");
+            self::q("INSERT INTO 202_clicks_spy SET $columns");
+            $log = static fn (string $amount, string $more): int => self::q(
+                "INSERT INTO 202_conversion_logs SET click_id = $click, user_id = $u, campaign_id = $campaign,"
+                . " click_payout = $amount, click_time = $at, conv_time = " . ($at + 60) . ", time_difference = '',"
+                . " pixel_type = 0, user_agent = '', source = 'postback', dedupe_key = 'bids:" . $click . ':'
+                . uniqid() . "', payable = 1, deleted = 0" . $more
+            );
+            $sold = $log(array_shift($sale), '');
+            foreach ($sale as $refund) {
+                $log('-' . $refund, ", reverses_conv_id = $sold");
+            }
+            $ledger->clickTransaction(
+                $click,
+                $u,
+                static fn () => $ledger->recompute($click, $campaign, $u)
+            );
+            ClickRollupSql::rollUpClick($conn, $click);
+        }
+        self::row($u, $campaign, 0, $idle, 0, '0.00000', '0.00000');
+
+        return $campaign;
+    }
+
+    /**
+     * 25 sales of 100 on 1,000 clicks: four refunded in full, one by half,
+     * and one by half in two refunds (7 refunds of 25 sales, 500 of 2,500
+     * taken back). A click's value is its sales net of their refunds, so
+     * income is 2,000 and a customer is worth 80: the order value is 100
+     * before refunds, and 20% of it is refunded, taken off once. Taking it
+     * off the net 80 again (64) bid 20% low; a refund rate counted in
+     * refunds per sale (28%) would make it 72.
+     */
+    public function testRefundsComeOffTheCustomersValueOnce(): void
+    {
+        $sales = array_fill(0, 25, ['100.00000']);
+        for ($n = 0; $n < 4; $n++) {
+            $sales[$n][] = '100.00000';
+        }
+        $sales[4][] = '50.00000';
+        $sales[5] = ['100.00000', '20.00000', '30.00000'];
+        $campaign = self::soldCampaign('bids refunds', $sales, 975);
+
+        $rolled = self::$db->query('SELECT SUM(income), SUM(leads), SUM(clicks) FROM 202_dataengine'
+            . " WHERE user_id = " . self::USER . " AND aff_campaign_id = $campaign")->fetch_row();
+        self::assertEqualsWithDelta(2000.0, (float) $rolled[0], 1e-6, 'the rollup writes income net of refunds');
+        self::assertSame(['25', '1000'], [$rolled[1], $rolled[2]], 'a refunded sale is still a lead');
+
+        $d = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame([], $d['problems']);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertSame(['value' => 20.0, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
+        self::assertSame(['value' => 2.5, 'source' => 'measured'], $d['inputs']['conv_rate_pct']);
+        self::assertEqualsWithDelta(80.0, $d['result']['max_cpa'], 1e-6, 'what a customer brought in: 2,000 / 25');
+        self::assertEqualsWithDelta(56.0, $d['result']['target_cpa'], 1e-6);
+        self::assertEqualsWithDelta(2.0, $d['result']['max_cpc'], 1e-6, '80 × 2.5%');
+        self::assertEqualsWithDelta(1.4, $d['result']['target_cpc'], 1e-6);
+        self::assertSame(80.0, $d['measured']['income_per_lead']);
+        self::assertSame(100.0, $d['measured']['income_per_lead_before_refunds']);
+        self::assertSame(7, $d['measured']['refunds']);
+        self::assertSame(500.0, $d['measured']['refund_amount']);
+        self::assertSame(20.0, $d['measured']['refund_rate_pct']);
+
+        $rate = $this->bids(['aff_campaign_id' => (string) $campaign, 'refund_rate_pct' => '10']);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $rate['inputs']['order_value']);
+        self::assertEqualsWithDelta(90.0, $rate['result']['max_cpa'], 1e-6, 'a rate given comes off the 100 once');
+        $none = $this->bids(['aff_campaign_id' => (string) $campaign, 'refund_rate_pct' => '0']);
+        self::assertEqualsWithDelta(100.0, $none['result']['max_cpa'], 1e-6, 'a rate of 0 given is applied too');
+
+        $this->store()->save(
+            self::USER,
+            $campaign,
+            array_replace(CampaignEconomics::none(), ['refund_rate_pct' => 25.0])
+        );
+        $saved = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $saved['inputs']['order_value']);
+        self::assertEqualsWithDelta(75.0, $saved['result']['max_cpa'], 1e-6, 'a saved rate comes off the 100 once');
+
+        $priced = $this->bids(['aff_campaign_id' => (string) $campaign, 'order_value' => '120']);
+        self::assertEqualsWithDelta(
+            90.0,
+            $priced['result']['max_cpa'],
+            1e-6,
+            'an order value given is a price: the saved 25% comes off it'
+        );
+    }
+
+    /**
+     * Ten sales of 100 on 400 clicks, two refunded: too few to measure a
+     * refund rate, so none is applied, and the order value is the income
+     * per lead after refunds, 80, not the 100 before them.
+     */
+    public function testBelowTheSampleTheOrderValueIsAfterRefunds(): void
+    {
+        $sales = array_fill(0, 10, ['100.00000']);
+        $sales[0][] = '100.00000';
+        $sales[1][] = '100.00000';
+        $campaign = self::soldCampaign('bids few refunds', $sales, 390);
+
+        $d = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame(['value' => 0.0, 'source' => 'default'], $d['inputs']['refund_rate_pct']);
+        self::assertSame(['value' => 80.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertEqualsWithDelta(80.0, $d['result']['max_cpa'], 1e-6);
+        self::assertEqualsWithDelta(2.0, $d['result']['max_cpc'], 1e-6, '80 × 2.5%');
+
+        $rate = $this->bids(['aff_campaign_id' => (string) $campaign, 'refund_rate_pct' => '25']);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $rate['inputs']['order_value']);
+        self::assertEqualsWithDelta(75.0, $rate['result']['max_cpa'], 1e-6);
+    }
+
+    /** The review's case: 25 sales of 100, five refunded in full, worth 2,000 / 25 = 80 a customer. */
+    public function testFiveOfTwentyFiveRefundedInFullLeaveEighty(): void
+    {
+        $sales = array_fill(0, 25, ['100.00000']);
+        for ($n = 0; $n < 5; $n++) {
+            $sales[$n][] = '100.00000';
+        }
+        $d = $this->bids(['aff_campaign_id' => (string) self::soldCampaign('bids five refunded', $sales, 975)]);
+
+        self::assertSame(['value' => 20.0, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
+        self::assertEqualsWithDelta(80.0, $d['result']['max_cpa'], 1e-6, 'was 64: the 20% came off the net 80');
+    }
+
+    /**
+     * Every sale refunded: the customers brought in nothing, so nothing is
+     * bid. It is not priced at the campaign's payout (30), which stands in
+     * only where there were no sales at all.
+     */
+    public function testEverySaleRefundedIsNotPricedAtThePayout(): void
+    {
+        $few = self::soldCampaign('bids few all refunded', array_fill(0, 10, ['100.00000', '100.00000']), 390);
+        $d = $this->bids(['aff_campaign_id' => (string) $few]);
+        self::assertSame(['value' => 0.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertNull($d['result']);
+        self::assertSame(['Enter a price or order value above zero.'], $d['problems']);
+
+        $many = self::soldCampaign('bids many all refunded', array_fill(0, 20, ['100.00000', '100.00000']), 780);
+        $d = $this->bids(['aff_campaign_id' => (string) $many]);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertSame(['value' => 100.0, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
+        self::assertSame(0.0, $d['result']['max_cpa']);
+        self::assertSame(0.0, $d['result']['max_cpc']);
+    }
+
+    public function testAnotherAccountsCampaignIsNotFound(): void
+    {
+        $this->expectException(NotFoundException::class);
+        $this->bids(['aff_campaign_id' => (string) self::$others]);
+    }
+}
