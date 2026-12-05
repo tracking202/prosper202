@@ -117,11 +117,18 @@ final class LinkedInCapiDestination extends ConversionsApiDestination
         }
         // LinkedIn refuses an event with none of the identifiers it matches
         // on (its INVALID_USER_IDENTIFICATION_FIELD_VALUE); a hashed phone
-        // is taken beside one of them but is not one itself.
-        if (array_filter($ids, static fn (array $id): bool => $id['idType'] !== 'SHA256_PHONE') === []) {
-            throw new DestinationInputException('user', 'not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has '
-                . ($ids === [] ? 'neither' : 'only a phone number, which LinkedIn does not match on by itself')
-                . '; send user data, or record the customer\'s email with the conversion');
+        // is taken beside one of them but is not one itself. Nor is a
+        // truncated address: it is the visitor's network, which LinkedIn
+        // would match as though it were the visitor (CLAUDE.md #30), so it
+        // goes only beside a hashed email.
+        $truncated = VisitorIp::setting($settings) === VisitorIp::TRUNCATED;
+        $matchable = array_filter($ids, static fn (array $id): bool => $id['idType'] === 'SHA256_EMAIL'
+            || ($id['idType'] === 'PLAINTEXT_IP_ADDRESS' && !$truncated));
+        if ($matchable === []) {
+            throw new DestinationInputException('user', 'not sent: LinkedIn needs a hashed email or the visitor\'s full IP address, and this conversion has '
+                . ($ids === [] ? 'neither' : 'only ' . ($truncated ? 'a truncated IP address or a phone number, which LinkedIn does not match on by themselves'
+                    : 'a phone number, which LinkedIn does not match on by itself'))
+                . '; send user data, set the IP address to full, or record the customer\'s email with the conversion');
         }
 
         return [

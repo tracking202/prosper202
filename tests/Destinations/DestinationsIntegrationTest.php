@@ -1728,6 +1728,7 @@ final class DestinationsIntegrationTest extends TestCase
         return new DestinationStore(new Connection(self::$db), [
             \Prosper202\Destinations\MetaCapiDestination::TYPE => new \Prosper202\Destinations\MetaCapiDestination($sender),
             \Prosper202\Destinations\TikTokEventsDestination::TYPE => new \Prosper202\Destinations\TikTokEventsDestination($sender),
+            \Prosper202\Destinations\LinkedInCapiDestination::TYPE => new \Prosper202\Destinations\LinkedInCapiDestination($sender),
         ]);
     }
 
@@ -1767,12 +1768,13 @@ final class DestinationsIntegrationTest extends TestCase
         $noUserData = $create('100000000005', ['action_source' => 'system_generated']);
         self::assertSame('truncated', $store->get(1, $cut)['settings']['ip_address']);
         self::assertArrayNotHasKey('ip_address', $store->get(1, $full)['settings'], 'whole is the default and is not stored');
-        foreach (['half', 1, ['none']] as $bad) {
+        // A null is refused, not read as the default (full) or as off.
+        foreach ([['ip_address', 'half'], ['ip_address', 1], ['ip_address', ['none']], ['ip_address', null], ['send_user_data', null], ['send_user_data', 'false']] as [$key, $bad]) {
             try {
-                $create('100000000009', ['ip_address' => $bad]);
-                self::fail('refused: ip_address ' . json_encode($bad));
+                $create('100000000009', [$key => $bad]);
+                self::fail("refused: $key " . json_encode($bad));
             } catch (\Prosper202\Destinations\DestinationInputException $e) {
-                self::assertSame('settings.ip_address', $e->field);
+                self::assertSame("settings.$key", $e->field);
             }
         }
         $queue = static fn (bool $eu = false): DestinationQueue => new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => $eu);
@@ -1868,6 +1870,23 @@ final class DestinationsIntegrationTest extends TestCase
         $user = $this->capi[0]['body']['data'][0]['user'];
         self::assertSame(['E.C.P.tt-click-104', '198.51.100.0', $browser], [$user['ttclid'], $user['ip'], $user['user_agent']]);
         self::assertCount(1, self::deliveries($tiktok));
+
+        // LinkedIn matches on the address alone only when it is the visitor's: a truncated one, with no
+        // hashed email beside it, fails unsent and says why; the whole address goes.
+        $store->update(1, $tiktok, ['enabled' => false], time());
+        $linkedIn = static fn (string $name, array $settings): int => (int) $store->create(1, \Prosper202\Destinations\LinkedInCapiDestination::TYPE, $name, $settings + ['conversion_rule_id' => '9876543', 'send_user_data' => true], $token, time())['destination_id'];
+        $linkedInFull = $linkedIn('LinkedIn whole', []);
+        $linkedInCut = $linkedIn('LinkedIn network', ['ip_address' => 'truncated']);
+        $this->capi = [];
+        $visit(105);
+        $fromPixel($this->record(105, 'ORD-85'));
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame([1, 1], [$run['sent'], $run['failed']], json_encode($run));
+        self::assertCount(1, $this->capi, 'one request, the whole address\'s');
+        self::assertSame([['idType' => 'PLAINTEXT_IP_ADDRESS', 'idValue' => '198.51.100.7']], $this->capi[0]['body']['user']['userIds']);
+        self::assertSame('sent', self::deliveries($linkedInFull)[0]['status']);
+        self::assertSame('failed', self::deliveries($linkedInCut)[0]['status']);
+        self::assertStringContainsString('only a truncated IP address', (string) self::deliveries($linkedInCut)[0]['last_error']);
     }
 
     /**

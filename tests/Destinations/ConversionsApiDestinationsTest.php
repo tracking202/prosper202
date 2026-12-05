@@ -370,14 +370,24 @@ final class ConversionsApiDestinationsTest extends TestCase
 
         // Without an identifier LinkedIn matches on it cannot take it, and nothing goes.
         $none = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(ip: null), false, self::NOW);
-        self::assertSame('not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has neither; send user data, or record the customer\'s email with the conversion', $none->reason);
+        self::assertSame('not sent: LinkedIn needs a hashed email or the visitor\'s full IP address, and this conversion has neither; send user data, set the IP address to full, or record the customer\'s email with the conversion', $none->reason);
         // A hashed phone goes beside one of them, never alone (LinkedIn refuses that event).
         $phoneOnly = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(ip: null, phones: [$linkedin->hashPhone('+81 3 1234 5678')]), false, self::NOW);
         self::assertFalse($phoneOnly->delivered);
-        self::assertStringStartsWith('not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has only a phone number', $phoneOnly->reason);
+        self::assertStringStartsWith('not sent: LinkedIn needs a hashed email or the visitor\'s full IP address, and this conversion has only a phone number', $phoneOnly->reason);
         $phoneAndIp = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(phones: [$linkedin->hashPhone('+81 3 1234 5678')]), false, self::NOW);
         self::assertTrue($phoneAndIp->delivered, $phoneAndIp->reason);
         self::assertCount(2, $this->sent);
+
+        // A truncated address is the visitor's network, not the visitor: it goes beside a hashed email, never alone.
+        $cut = ['ip_address' => 'truncated'] + $settings;
+        $networkOnly = $linkedin->send($cut, ['access_token' => self::TOKEN], self::facts(ip: '198.51.100.0', phones: [$linkedin->hashPhone('+81 3 1234 5678')]), false, self::NOW);
+        self::assertFalse($networkOnly->delivered);
+        self::assertStringStartsWith('not sent: LinkedIn needs a hashed email or the visitor\'s full IP address, and this conversion has only a truncated IP address or a phone number', $networkOnly->reason);
+        self::assertCount(2, $this->sent, 'nothing was sent for it');
+        $networkAndEmail = $linkedin->send($cut, ['access_token' => self::TOKEN], self::facts(ip: '198.51.100.0', emails: [$email]), false, self::NOW);
+        self::assertTrue($networkAndEmail->delivered, $networkAndEmail->reason);
+        self::assertSame(['SHA256_EMAIL', 'PLAINTEXT_IP_ADDRESS'], $networkAndEmail->summary['user']);
     }
 
     public function testAnAmountBelowZeroOrAnUnknownCurrencyIsNotSent(): void

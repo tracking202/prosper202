@@ -137,7 +137,9 @@ once.
   Google learns of an address comes from its own tag in the visitor's
   browser, not from Prosper202.
 - **A visitor who refused consent is sent to no ad platform.** When a
-  visitor refuses (`p202_consent` with any value but `1`), none of their
+  visitor refuses (`p202_consent` with any value but `1`, or a browser
+  that sends Global Privacy Control, `Sec-GPC: 1`, with a click or with a
+  conversion pixel it loads), none of their
   conversions goes to GA4, Google Ads, ChatGPT Ads, Meta, TikTok or
   LinkedIn, as a destination or in
   an [offline conversion file](offline-conversions.md) (the download, the
@@ -557,9 +559,11 @@ signal, so there is nothing to state on their behalf.
   row shows it. Its rate limit (code 40100) and its internal errors (codes
   50000 and up) are tried again like any other "later".
 - **LinkedIn** conversions older than 90 days fail unsent, and so does one
-  with neither a hashed email nor the visitor's IP address: LinkedIn
+  with neither a hashed email nor the visitor's full IP address: LinkedIn
   matches on those, and takes a hashed phone number only beside one of
-  them. LinkedIn's own click id (`li_fat_id`) is not recorded on clicks,
+  them. With *IP address* set to `truncated`, the network goes only beside
+  a hashed email: it is not the visitor, and LinkedIn would match it as
+  though it were. LinkedIn's own click id (`li_fat_id`) is not recorded on clicks,
   so it is not sent.
 
 A 2xx answer counts as sent only when it says the event was taken: Meta's
