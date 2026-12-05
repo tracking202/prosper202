@@ -335,7 +335,7 @@ Q "INSERT INTO 202_app_postbacks (user_id, registration_id, received_at, protoco
 
 # ─────────────────────────────────────────────────────────────────────
 say "the link builder"
-eq "$(api POST /aff-networks '{"aff_network_name":"apps-ui-pass"}')" 201 "an affiliate network"
+eq "$(api POST /aff-networks '{"aff_network_name":"apps-ui-pass"}')" 201 "a category"
 NET=$(field "d['data']['aff_network_id']")
 eq "$(api POST /campaigns "{\"aff_campaign_name\":\"apps-ui-pass Android\",\"aff_campaign_url\":\"https://example.com/offer\",\"aff_campaign_payout\":\"2.50\",\"aff_network_id\":$NET,\"payout_mode\":\"accumulate\"}")" 201 \
    "an Android campaign still pointing at a web offer"

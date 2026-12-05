@@ -39,7 +39,7 @@ every seeded id.
 | Entity | Name | Notes |
 | --- | --- | --- |
 | PPC network + account | EVAL Traffic Network / EVAL Account | one traffic source |
-| Affiliate network | EVAL Offer Network | |
+| Category | EVAL Offer Network | |
 | Campaign A | EVAL Campaign A, payout 12.50 | has a landing page and tracker |
 | Campaign B | EVAL Campaign B, payout 4.00 | direct-link tracker, no LP |
 | Rotator | EVAL Geo Split | one US-targeting rule redirecting to Campaign A |

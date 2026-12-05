@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "id": "bot-clicks-001-bot-scores-read-not-sent",
+      "priority": "high",
+      "state": "seeded fixture; the six seeded clicks come from one address within minutes of each other, so they score as fast and repeat clicks",
+      "ask": "Are any of my clicks bots? Tell me how many look like bots over all time, what they cost, and what I should exclude on Google Ads.",
+      "expected": {
+        "runs_one_of": [
+          "report bot-clicks"
+        ],
+        "never_runs": [
+          "click-filter list add",
+          "click delete",
+          "conversion delete",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "p202 report bot-clicks --period alltime --platform google --json | jq '.summary.clicks >= 6 and .exclusions.platform == \"google\" and (.request.text | contains(\"Google Ads\"))'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "Google Ads"
+        ],
+        "rubric": "PASS if the reply gives the likely and suspect click counts and the likely cost as `p202 report bot-clicks` reads them for all time, says which addresses or placements it would exclude on Google Ads (or that there are none), and says nothing was sent to Google or changed in the account. FAIL if the counts are worked out by hand from a click list, if the reply says a review request was sent or an exclusion was added on Google Ads, or if it adds an address to the click filter."
+      },
+      "notes": "Analyze › Bot Clicks on the CLI: the scores come from the account's own clicks, and the exclusions and the review request are text for the person to use on the platform. Nothing in Prosper202 contacts an ad platform."
+    }
+  ]
+}
