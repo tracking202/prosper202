@@ -21,6 +21,8 @@ final class FakeLearnedSetting implements LearnedSetting
 {
     public string $mode = 'win';
     public int $calls = 0;
+    /** @var array<int, int> learn() calls by account, for tests on a database other accounts share */
+    public array $callsFor = [];
     public float $learnedThreshold = 7.5;
     /** Called inside learn(), before it answers: a test's way to act while a learner runs. */
     public ?\Closure $duringLearn = null;
@@ -66,6 +68,7 @@ final class FakeLearnedSetting implements LearnedSetting
     public function learn(LearningContext $ctx, Subject $subject): ?Candidate
     {
         $this->calls++;
+        $this->callsFor[$ctx->userId] = ($this->callsFor[$ctx->userId] ?? 0) + 1;
         if ($this->duringLearn !== null) {
             ($this->duringLearn)();
         }

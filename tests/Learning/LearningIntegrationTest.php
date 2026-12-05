@@ -137,6 +137,17 @@ final class LearningIntegrationTest extends TestCase
         return new Connection(self::$db);
     }
 
+    /**
+     * learn() calls for the two test accounts; due() also visits any other
+     * account the scratch database holds.
+     *
+     * @return array{int, int}
+     */
+    private static function ours(FakeLearnedSetting $setting): array
+    {
+        return [$setting->callsFor[self::OWNER] ?? 0, $setting->callsFor[self::OTHER] ?? 0];
+    }
+
     private static function refresh(FakeLearnedSetting ...$settings): LearningRefresh
     {
         return new LearningRefresh(self::conn(), new Registry($settings), new LearnedSettingStore(self::conn()));
@@ -151,7 +162,7 @@ final class LearningIntegrationTest extends TestCase
         $now = time();
         $tally = self::refresh($setting)->due($now, microtime(true) + 30);
         self::assertGreaterThanOrEqual(2, $tally['accounts'], 'both test accounts were visited');
-        self::assertSame(2, $setting->calls, 'one learning per account');
+        self::assertSame([1, 1], self::ours($setting), 'one learning per account');
 
         $r = $layer->resolve(self::OWNER, $setting, Subject::account());
         self::assertSame(Resolved::LEARNED, $r->source);
@@ -165,10 +176,10 @@ final class LearningIntegrationTest extends TestCase
 
         // Not due again for a week: the next hour's run learns nothing.
         self::refresh($setting)->due($now + 3600, microtime(true) + 30);
-        self::assertSame(2, $setting->calls);
+        self::assertSame([1, 1], self::ours($setting));
         // A week later it is.
         self::refresh($setting)->due($now + 7 * 86400, microtime(true) + 30);
-        self::assertSame(4, $setting->calls);
+        self::assertSame([2, 2], self::ours($setting));
         self::assertSame('1', self::one('SELECT COUNT(*) AS n FROM 202_learned_setting_history WHERE user_id = ' . self::OWNER)['n'],
             'the same status and value add no history');
     }
