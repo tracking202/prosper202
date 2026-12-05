@@ -22,7 +22,7 @@ Another key thing to pay attention to is selecting the proper date range to filt
 
 ## Initial Filters
 
-Next, you can filter by specific PPC networks and even further with specific accounts or specific affiliate networks or categories and further with specific campaigns. Keep in mind these are all optional and the more specific you make it, the more targeted the results will be. You have the option of filtering for specific keywords, IPs, or referrer. If you don't have anything specific to filter for in this area or are unsure, leave it blank.
+Next, you can filter by specific PPC networks and even further with specific accounts or specific categories and further with specific campaigns. Keep in mind these are all optional and the more specific you make it, the more targeted the results will be. You have the option of filtering for specific keywords, IPs, or referrer. If you don't have anything specific to filter for in this area or are unsure, leave it blank.
 
 ## More Options
 

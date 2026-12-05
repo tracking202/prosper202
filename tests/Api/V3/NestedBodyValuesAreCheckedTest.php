@@ -81,6 +81,16 @@ final class NestedBodyValuesAreCheckedTest extends TestCase
      * contain the text).
      */
     private const REGISTERED = [
+        'CategoryAliases::body' => [
+            'rows' => [
+                'why' => 'Not a read: index.php renames each bulk row\'s category keys to the stored names and '
+                    . 'hands the rows on whole to Controller::bulkUpsert(), whose create() and update() refuse '
+                    . 'each row\'s unknown keys. A rows value that is not a list is left as sent for it to refuse.',
+                'contains' => [
+                    'CategoryAliases::body' => "\$payload['rows'] = self::rows(\$payload['rows'], \$keys, 'rows');",
+                ],
+            ],
+        ],
         'MysqlCustomerCrmRepository::upsert' => [
             'aliases' => [
                 'why' => 'The repository behind POST /ltv/customers and PATCH /ltv/customers/{id}; both check '

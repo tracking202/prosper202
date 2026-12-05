@@ -422,7 +422,16 @@ if ($raParallelClick !== null) {
         }
     }
 } else {
-    $raClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray($mysql, $click_id, $clickIdentity);
+    $raClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray(
+        $mysql,
+        $click_id,
+        $clickIdentity,
+        \Prosper202\Click\RequestHeaderFlags::forRequest(
+            ($ptTemplateHit ?? false) === true
+                ? \Prosper202\Click\RequestHeaderFlags::ENTRY_PARALLEL_TEMPLATE
+                : \Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_ADVANCED
+        )
+    );
     try {
         p202WithHeldCacheWrites(static fn () => $clickRepo->recordClick($raClick));
     } catch (\Throwable $raWriteError) {
