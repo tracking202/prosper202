@@ -221,6 +221,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
 		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
 		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
+	// Analyze › Platform Claims: what each ad platform claims beside the sales Prosper202 counted from its source.
+	{Name: "report_claims", Command: []string{"report", "claims"}, Title: "Ad platform claims against your own conversions", Kind: mcpRead, Omit: append([]string{"ppc-network-id"}, rareFilters...),
+		Required: []string{"claimed-conversions"},
+		Note:     "The claims are the figures the user reads in each ads manager; ids are ppc_network_list's. Nothing is read from any ad platform.",
+		Words:    []string{"platform over-claiming", "attribution reality check", "ad platforms claim more conversions", "meta claims more sales", "google ads conversions vs real", "double counted conversions", "view-through conversions", "platform reported revenue"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
 	// account's settings, holding none of its figures (reports/skills).
