@@ -237,6 +237,8 @@ final class AgentGuardIntegrationTest extends TestCase
         } catch (UnreadableGuardException) {
         }
         self::assertSame('1', (string) self::$db->query('SELECT killed FROM 202_agent_guard WHERE user_id = ' . self::USER)->fetch_row()[0], 'the kill switch is written though the policy does not read');
+        $store = new \Prosper202\AgentGuard\GuardStore(new \Prosper202\Database\Connection(self::$db));
+        self::assertTrue($store->setKilled(self::USER, true, 'test', 1), 'switching it answers that the limits are there, read or not');
 
         $fresh = self::api()->startOver()['data'];
         self::assertSame(['api_keys', 'dry_run', true, true], [$fresh['applies_to'], $fresh['policy']['mode'], $fresh['enabled'], $fresh['killed']], 'every key held, in a dry run, the kill switch kept');
@@ -260,12 +262,14 @@ final class AgentGuardIntegrationTest extends TestCase
             self::assertFalse(self::gate(self::AI_KEY)->holds(self::USER), 'before 1.9.81 no limits can have been saved');
             foreach (['1.9.81', '1.9.82', 'not a version', null] as $stored) {
                 $store($stored);
+                $refused = null;
                 try {
                     self::gate(self::AI_KEY)->holds(self::USER);
-                    self::fail('a missing table read as no limits at ' . ($stored ?? 'no version'));
-                } catch (\Throwable $e) {
-                    self::assertStringContainsString('202_agent_guard', $e->getMessage(), $stored ?? 'no version');
+                } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+                    $refused = $e->getMessage();
                 }
+                self::assertNotNull($refused, 'a missing table read as no limits at ' . ($stored ?? 'no version'));
+                self::assertStringContainsString('202_agent_guard', $refused, $stored ?? 'no version');
             }
         } finally {
             self::q('RENAME TABLE 202_agent_guard_away TO 202_agent_guard');

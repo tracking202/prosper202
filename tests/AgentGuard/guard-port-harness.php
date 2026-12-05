@@ -8,6 +8,11 @@ declare(strict_types=1);
 
 use Prosper202\AgentGuard\GuardEngine;
 
+if (\PHP_SAPI !== 'cli') {
+    \http_response_code(404);
+    exit;
+}
+
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 $cases = json_decode((string) stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
