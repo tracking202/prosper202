@@ -30,6 +30,7 @@ type autopilotServer struct {
 	// "paged" says more sales remain than the page holds; "unpaid" adds
 	// rows the reports do not count as sales.
 	convMode      string
+	truncated     bool // the daily timeseries says it was cut short
 	extraAccounts bool // an account with cost and no clicks
 	manyCountries bool // 40 countries, more than the rows and bot rows read
 }
@@ -75,7 +76,7 @@ func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
 			day["period"] = start.AddDate(0, 0, d).Format("2006-01-02")
 			rows = append(rows, day)
 		}
-		write(map[string]interface{}{"data": rows, "timezone": "America/New_York", "truncated": false,
+		write(map[string]interface{}{"data": rows, "timezone": "America/New_York", "truncated": s.truncated,
 			"spend_ledger": map[string]interface{}{"note": "the ledger's cost reaches 2026-11-29"}})
 	case strings.HasSuffix(path, "/reports/breakdown") && q.Get("breakdown") == "ppc_account":
 		rows := []interface{}{row("1", "Search A", 2800, 140, 4200, 1400), row("2", "Social B", 2800, 14, 420, 1400), row("0", "", 50, 0, 0, 0)}
@@ -310,6 +311,15 @@ func TestAutopilotSuggestRefusesAMissingFigure(t *testing.T) {
 	}
 }
 
+// A timeseries the server cut short is missing its latest days, never a source that stopped.
+func TestAutopilotSuggestRefusesATruncatedTimeseries(t *testing.T) {
+	startAutopilot(t, &autopilotServer{t: t, truncated: true})
+	_, _, err := executeCommand("autopilot", "suggest", "--dims", "none", "--json")
+	if err == nil || exitCodeForError(err) != ExitServer || !strings.Contains(err.Error(), "cut the daily timeseries") || !strings.Contains(hintFor(err), "--weeks") {
+		t.Fatalf("err %v (exit %d, hint %q), want a server error saying the series was cut, with --weeks as the next step", err, exitCodeForError(err), hintFor(err))
+	}
+}
+
 func TestAutopilotSuggestRefusesBadFlags(t *testing.T) {
 	startAutopilot(t, &autopilotServer{t: t})
 	for _, c := range []struct {
@@ -321,6 +331,7 @@ func TestAutopilotSuggestRefusesBadFlags(t *testing.T) {
 		{[]string{"--dims", "country,planet"}, `--dims: "planet" is not a dimension`},
 		{[]string{"--dims", "country,region,device_type,browser,platform,isp,keyword"}, "at most 6"},
 		{[]string{"--weekly-budget", "-5"}, "--weekly-budget must be a positive amount"},
+		{[]string{"--weekly-budget", "50"}, "--weekly-budget must be at least 100"},
 		{[]string{"--step", "abc"}, "--step must be a positive amount"},
 		{[]string{"--step", "400"}, "--step must be at most 100"},
 		{[]string{"--payout", "NaN"}, "--payout must be a positive amount"},

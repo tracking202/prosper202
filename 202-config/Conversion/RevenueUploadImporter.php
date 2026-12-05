@@ -343,8 +343,8 @@ final class RevenueUploadImporter
     }
 
     /**
-     * Words that name the affiliate's money, the likeliest first: a network
-     * report's "Commission" or "Payout" is the affiliate's take, its
+     * Words that name the account's money, the likeliest first: a network
+     * report's "Commission" or "Payout" is the account's take, its
      * "Revenue", "Amount" or "Sale" more often the order's value.
      */
     private const AMOUNT_WORDS = ['commission', 'payout', 'earning', 'revenue', 'income', 'amount', 'sale'];

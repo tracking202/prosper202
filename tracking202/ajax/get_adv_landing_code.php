@@ -55,7 +55,7 @@ $offer = static fn (string $name, int $n): string => (string) ($_POST[$name . $n
 	}
 
 	if ($success != true) {
-		die(p202_flash('bad', 'Please select an affiliate campaign or rotator, and make sure no unused ones are there.'));
+		die(p202_flash('bad', 'Please select a campaign or rotator, and make sure no unused ones are there.'));
 	}
 
 //show tracking code
@@ -124,7 +124,7 @@ $offer = static fn (string $name, int $n): string => (string) ($_POST[$name . $n
 					}
 				}
 				echo p202_setup_code_box($outbound_go, ['label' => 'Outbound link']);
-				echo '<details class="p202-disclosure mb-3"><summary>PHP redirect <span class="p202-disclosure__hint">cloaks the affiliate link</span></summary>'
+				echo '<details class="p202-disclosure mb-3"><summary>PHP redirect <span class="p202-disclosure__hint">hides the offer link</span></summary>'
 					. '<div class="p202-disclosure__body">' . p202_setup_code_box($outbound_php, ['long' => true]) . '</div></details>';
 			}
 
