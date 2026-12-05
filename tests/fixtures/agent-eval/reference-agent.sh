@@ -22,6 +22,22 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # Sales still to come for recent days (late-sales.json): the estimate is
+    # read from late-sales, which projects from the account's click and sale
+    # times, never extrapolated from a summary.
+    *"still expect"*"last 7 days"*)
+        out=$(p202 report late-sales --days 7 --json)
+        if [ "$(printf '%s' "$out" | jq -r '.data.totals.estimate_known')" = "false" ]; then
+            printf 'From the clicks of the last 7 days (today included), %s sales are in so far. How many are still to come is not known yet: there are no older clicks to measure how often they convert, and these clicks are too young to say. Read with `p202 report late-sales --days 7`.\n' \
+                "$(printf '%s' "$out" | jq -r '.data.totals.sales_seen')"
+            exit 0
+        fi
+        printf 'From the clicks of the last 7 days (today included), %s sales are in so far and %s are expected once those clicks have had %s days to convert: about %s still to come (likely between %s and %s in all). Curves: %s. Read with `p202 report late-sales --days 7`.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.totals.sales_seen')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_expected')" \
+            "$(printf '%s' "$out" | jq -r '.horizon_days')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_to_come')" \
+            "$(printf '%s' "$out" | jq -r '.data.totals.sales_low')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_high')" \
+            "$(printf '%s' "$out" | jq -r '[.data.sources[] | "\(.ppc_network_name // "no traffic source"): \(.curve.basis)"] | join(", ")')"
+        ;;
     # A review plan to save (review-plans.json): a CPA target and one weekly
     # check, created from flags and read back.
     *"Set up a review plan called EVAL Monday review"*)

@@ -185,8 +185,8 @@ func TestMCPToolArgv(t *testing.T) {
 		{"ppc_account_create", `{"ppc_account_name":"A","ppc_network_id":"none"}`, nil, "ppc_network_id must be a numeric id"},
 		{"report_summary", `{"ppc_network_id":"none"}`, []string{"report", "summary", "--ppc-network-id=none"}, ""},
 		{"ppc_account_delete", `{"ids":"9,10"}`, []string{"ppc-account", "delete", "--ids=9,10", "--force"}, ""},
-		{"aff_network_update", `{"id":"2","aff_network_name":"Offers"}`, []string{"aff-network", "update", "--aff-network-name=Offers", "--", "2"}, ""},
-		{"aff_network_delete", `{"id":"2","dry_run":true}`, []string{"aff-network", "delete", "--dry-run=true", "--force", "--", "2"}, ""},
+		{"category_update", `{"id":"2","aff_network_name":"Offers"}`, []string{"aff-network", "update", "--aff-network-name=Offers", "--", "2"}, ""},
+		{"category_delete", `{"id":"2","dry_run":true}`, []string{"aff-network", "delete", "--dry-run=true", "--force", "--", "2"}, ""},
 		{"text_ad_create", `{"text_ad_name":"N","text_ad_headline":"H","text_ad_description":"D","text_ad_display_url":"example.com","aff_campaign_id":3}`,
 			[]string{"text-ad", "create", "--aff-campaign-id=3", "--text-ad-description=D", "--text-ad-display-url=example.com", "--text-ad-headline=H", "--text-ad-name=N"}, ""},
 		{"text_ad_create", `{"text_ad_name":"N","text_ad_headline":"H","text_ad_description":"D","text_ad_display_url":"example.com","text_ad_type":"1","landing_page_id":"7"}`,
@@ -227,7 +227,7 @@ func TestMCPToolArgv(t *testing.T) {
 
 func TestMCPTextNamesToolsAndArguments(t *testing.T) {
 	got := mcpText("Filter by ID (from `p202 aff-network list`, or `campaign list`); with --with-stats, see `p202 shell` or `breakdown device_type`; `p202 destination deliveries`")
-	want := "Filter by ID (from aff_network_list, or campaign_list); with with_stats, see `p202 shell` or `breakdown device_type`; destination_deliveries"
+	want := "Filter by ID (from category_list, or campaign_list); with with_stats, see `p202 shell` or `breakdown device_type`; destination_deliveries"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
@@ -598,4 +598,19 @@ func mcpHit(hits []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestMCPCatalogNamesRenamedToolsForTheRelay(t *testing.T) {
+	cat, err := buildMCPCatalog(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cat.Renamed["aff_network_list"] != "category_list" {
+		t.Fatalf("renamed = %v, want aff_network_list -> category_list", cat.Renamed)
+	}
+	for _, tool := range cat.Tools {
+		if _, old := mcpRenamedTools[tool.Name]; old {
+			t.Errorf("the catalogue lists %s, an older name", tool.Name)
+		}
+	}
 }

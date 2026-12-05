@@ -117,6 +117,20 @@ the same window (`time_from` and `time_to` from the answer's `window`):
     cannot answer by source yet. Fall back to `maxx_experiment_stats` (by
     variant, not by source) and `maxx_experiment_insights`, whose suggestions
     can name a split by traffic source.
+- **A cut or pause with `paired_with`** loses money on its own: it pays for
+  the raise of the sources it names. Its `chance_of_gain` and
+  `expected_weekly_gain` are its own, as on every move (so they read as a
+  loss), and `pair_chance_of_gain` and `pair_expected_weekly_gain` are the
+  cut with its share of those raises. Put the two to the user as one change,
+  made together; a cut made without its raise only loses. The plan pairs a
+  cut with a raise only when the two together gain with at least an 80%
+  chance, and never pauses or cuts a source that is profitable with high
+  probability to feed another unless the weekly budget is under what those
+  sources spent (with no weekly budget, or one no larger than last week's
+  spend, its reason says when a larger one
+  would let the plan raise it). A cut with no `paired_with` whose
+  reason says "to keep within the ... weekly budget" is there because the
+  budget given is under last week's spend.
 - **Sales still to come:** the model counts late sales (`learned`); a source
   whose sales arrive days after the click looks worse in the last week than it
   is. Do not override a move only because the last few days look thin.
@@ -134,8 +148,9 @@ Whatever you accept or change, per traffic source account and week:
 - A weekly budget at most **2x** last week's, except that a source that spent
   under $50 may be raised to **$100**, the least a source runs on.
 - A paused source restarts at **$300** a week or less.
-- No live budget under **$100** a week; under that, pause it or raise it to
-  $100.
+- No new budget under **$100** a week; under that, pause it or raise it to
+  $100. A source that ran under $100 and is profitable with high probability
+  may be kept where it was when the budget has no room to raise it to $100.
 - At most **2 exclusions** and **2 bid-ups**.
 
 The model already holds these; an override must too. If the user asks for
