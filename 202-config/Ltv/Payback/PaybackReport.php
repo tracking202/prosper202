@@ -55,7 +55,7 @@ final class PaybackReport
      */
     public const float MAX_NET_RETENTION_12M = 1.2;
 
-    /** The most a staying customer's revenue is taken to move in a month, up or down (startingRevenue()). */
+    /** The most a staying customer's revenue is taken to have grown in a month (startingRevenue()). */
     public const float MAX_SURVIVOR_GROWTH = 0.05;
 
     /**
@@ -93,7 +93,8 @@ final class PaybackReport
      * @param ?int $take how many rows to work out from $offset (null: every one). Only these get a
      *     model: the total needs every source's spend and customers, not every source's model, and an
      *     account with tens of thousands of sources would not fit a request's memory otherwise.
-     * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>, summary: array<string, mixed>}
+     * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>} no summary: the caller cuts
+     *     the rows to the page it answers and summarises those (summary())
      */
     public static function build(
         array $spend,
@@ -216,7 +217,7 @@ final class PaybackReport
             }
         }
 
-        return ['rows' => $rows, 'total' => $total, 'summary' => self::summary($rows)];
+        return ['rows' => $rows, 'total' => $total];
     }
 
     /**
@@ -418,21 +419,29 @@ final class PaybackReport
      * by expansion from their first month, so it starts from this, not from
      * today's average: customers who have stayed for years have already
      * expanded, and counting it again would overstate lifetime value by about
-     * churn over net churn. The rate is held within MAX_SURVIVOR_GROWTH either
-     * way, so a few months of noise cannot rescale years of age.
+     * churn over net churn.
+     *
+     * The rate is measured over REVENUE_MONTHS, so it is held within
+     * MAX_SURVIVOR_GROWTH and no subscription is taken back further than a
+     * year of the best retention the model is given: none starts below its
+     * revenue today over MAX_NET_RETENTION_12M, however long it has billed. A
+     * rate below 0 takes nothing back: revenue churn already charges the
+     * contraction, and starting higher would let one downgrade in a small
+     * book make a source look better.
      *
      * @param array<string, mixed> $raw
      */
     private static function startingRevenue(array $raw, ?float $growth): float
     {
         $byAge = $raw['mrr_by_age'];
-        if ($byAge === [] || $growth === null) {
+        if ($byAge === [] || $growth === null || !($growth > 0)) {
             return (float) $raw['mrr'];
         }
-        $step = 1 + max(-self::MAX_SURVIVOR_GROWTH, min(self::MAX_SURVIVOR_GROWTH, $growth));
+        $step = 1 + min(self::MAX_SURVIVOR_GROWTH, $growth);
+        $least = 1 / self::MAX_NET_RETENTION_12M;
         $sum = 0.0;
         foreach ($byAge as $age => $mrr) {
-            $sum += $mrr / $step ** (int) $age;
+            $sum += $mrr * max($least, $step ** -(int) $age);
         }
 
         return $sum;
@@ -678,13 +687,13 @@ final class PaybackReport
 
     /**
      * The rows' verdicts counted, with the spend each holds, and the rows
-     * that return the most and the least: over the rows worked out (a page),
-     * which come most spend first.
+     * that return the most and the least: over the rows of the page answered,
+     * never the one past it a page is read with to say whether more remain.
      *
-     * @param list<array<string, mixed>> $rows
+     * @param list<array<string, mixed>> $rows build()'s rows, cut to the page
      * @return array<string, mixed>
      */
-    private static function summary(array $rows): array
+    public static function summary(array $rows): array
     {
         $count = array_fill_keys(self::VERDICTS, 0) + ['not_judged' => 0];
         $spend = array_fill_keys(self::VERDICTS, 0.0) + ['not_judged' => 0.0];

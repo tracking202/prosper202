@@ -21427,14 +21427,16 @@ components:
           nullable: true
           description: >-
             What today's paying customers paid when they began, per customer: each subscription's MRR
-            taken back by survivor_growth for every month it has billed. The model grows revenue from
-            here, so expansion already in today's figure is not counted twice.
+            taken back by survivor_growth (at most 5%) for every month it has billed, never below its
+            MRR today over 1.2 (a year of the best retention the model is given). The model grows revenue
+            from here, so expansion already in today's figure is not counted twice. Growth below 0 takes
+            nothing back: revenue churn already charges the contraction.
         survivor_growth:
           type: number
           nullable: true
           description: >-
             How a staying customer's revenue moves a month (expansion less contraction over the revenue
-            of those who stayed), as a fraction; held within 5% either way when taking arpa back to arpa_start
+            of those who stayed), as a fraction, as measured; only growth is taken back to arpa_start
         refund_rate: {type: number, nullable: true, description: "Refunded over billed subscription revenue, last six complete months"}
         arpa_kept: {type: number, nullable: true, description: "arpa_start less refunds: what the model is given"}
         logo_churn: {type: number, nullable: true, description: Customers lost a month, as a fraction}

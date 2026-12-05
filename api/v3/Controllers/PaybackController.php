@@ -151,13 +151,13 @@ class PaybackController
         ], $offset, PageRows::fetchLimit($limit));
         // Only the page's rows are worked out (the total needs every source's
         // spend, not every source's model), one past its end so `truncated`
-        // is a fact.
+        // is a fact; the summary is of the rows answered.
         [$page, $truncated] = PageRows::cut($report['rows'], $limit);
 
         return [
             'data' => $page,
             'total' => $report['total'],
-            'summary' => $report['summary'],
+            'summary' => PaybackReport::summary($page),
             'by' => $by,
             'currency' => $currency,
             'window' => $window['answer'],

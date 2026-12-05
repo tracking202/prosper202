@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Ltv\Payback;
 
+use Api\V3\Controllers\PaybackController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
@@ -429,5 +430,51 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             'none' => ['name' => null, 'starting' => 200.0, 'lost' => 60.0, 'contraction' => 0.0,
                 'expansion' => 20.0],
         ], self::byId($move['rows']));
+    }
+
+    /**
+     * A page is summarised on the rows it answers: the read takes one row
+     * past the page so `truncated` is a fact, and that row is in no count,
+     * verdict or best and worst source (GET /reports/payback, Analyze ›
+     * Payback and `p202 ltv payback` all answer through the controller).
+     */
+    public function testAPageIsSummarisedOnTheRowsItAnswers(): void
+    {
+        // Spend on both of account 1's accounts its new customers came through.
+        $this->exec('TRUNCATE TABLE 202_dataengine');
+        $click = self::utc('2026-11-05 12:00');
+        $this->exec("INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_account_id, clicks, cost) VALUES
+            (1, 901, $click, 2, 1, 900), (1, 902, $click, 3, 1, 10)");
+        try {
+            $controller = new PaybackController(self::$db, 1);
+            $params = ['by' => 'ppc_account', 'gross_margin_pct' => '80',
+                'time_from' => (string) self::utc('2026-11-01 00:00'),
+                'time_to' => (string) self::utc('2026-11-30 23:59')];
+            $now = self::utc('2026-12-15 12:00');
+            $whole = $controller->payback($params, $now);
+            self::assertFalse($whole['truncated']);
+            self::assertGreaterThanOrEqual(2, count($whole['data']), 'two sources, so a page of one leaves one out');
+
+            $page = $controller->payback($params + ['limit' => '1'], $now);
+            self::assertTrue($page['truncated']);
+            self::assertCount(1, $page['data']);
+            self::assertSame($whole['data'][0]['id'], $page['data'][0]['id']);
+            $summary = $page['summary'];
+            self::assertSame(1, $summary['sources'], 'the row past the page is not counted');
+            self::assertSame(1, array_sum($summary['verdicts']));
+            self::assertNotNull($whole['summary']['best'], 'the whole answer names a best source');
+            self::assertNotSame($whole['summary']['best']['id'], $whole['summary']['worst']['id']);
+            self::assertEqualsWithDelta($page['data'][0]['spend'], $summary['spend'], 1e-9);
+            foreach (['best', 'worst'] as $end) {
+                self::assertSame($page['data'][0]['id'], $summary[$end]['id'] ?? null, "$end names the page's row");
+            }
+            self::assertSame($whole['total'], $page['total'], 'the total is the account\'s on every page');
+
+            $next = $controller->payback($params + ['limit' => '1', 'offset' => '1'], $now);
+            self::assertSame(1, $next['summary']['sources']);
+            self::assertSame($whole['data'][1]['id'], $next['data'][0]['id']);
+        } finally {
+            $this->exec('TRUNCATE TABLE 202_dataengine');
+        }
     }
 }

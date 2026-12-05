@@ -70,7 +70,9 @@ final class PaybackReportTest extends TestCase
     ): array {
         $totalSpend ??= array_sum(array_column($spend, 'cost'));
 
-        return PaybackReport::build($spend, $totalSpend, $new, $subs, $move, $refunds, $settings);
+        $report = PaybackReport::build($spend, $totalSpend, $new, $subs, $move, $refunds, $settings);
+
+        return $report + ['summary' => PaybackReport::summary($report['rows'])];
     }
 
     public function testASourceIsJudgedOnItsOwnCustomersBlendedWithTheAccountsHistory(): void
@@ -198,24 +200,111 @@ final class PaybackReportTest extends TestCase
             [self::move(1, 10500.0, 500.0, 0.0, 200.0)]];
         $measured = self::report(...$args)['total']['measured'];
 
-        self::assertEqualsWithDelta(0.02, $measured['survivor_growth'], 1e-12);
-        self::assertEqualsWithDelta(100.0, $measured['arpa_start'], 1e-9);
-        self::assertEqualsWithDelta(100.0, $measured['arpa_kept'], 1e-9, 'the model is given the starting figure');
+        // Taken back no further than a year of the best retention the model
+        // is given (24 months at 2% would be 1.61 times).
+        self::assertEqualsWithDelta(0.02, $measured['survivor_growth'], 1e-12, 'the measured rate is said as measured');
+        $start = (100.0 + 100.0 * 1.02 ** 24 / PaybackReport::MAX_NET_RETENTION_12M) / 2;
+        self::assertEqualsWithDelta($start, $measured['arpa_start'], 1e-9);
+        self::assertEqualsWithDelta($start, $measured['arpa_kept'], 1e-9, 'the model is given the starting figure');
         self::assertEqualsWithDelta((100.0 + 100.0 * 1.02 ** 24) / 2, $measured['arpa'], 1e-9, 'today\'s stays as is');
 
-        // Contraction moves it the other way; no age history leaves today's figure.
+        // Contraction leaves today's figure, as does no age history.
         $shrinking = self::report(...[...array_slice($args, 0, 3), [self::move(1, 10500.0, 500.0, 200.0, 0.0)]]);
-        self::assertGreaterThan($measured['arpa'], $shrinking['total']['measured']['arpa_start']);
+        self::assertEqualsWithDelta($measured['arpa'], $shrinking['total']['measured']['arpa_start'], 1e-9);
         unset($args[2][0]['mrr_by_age']);
         self::assertEqualsWithDelta($measured['arpa'], self::report(...$args)['total']['measured']['arpa_start'], 1e-9);
 
-        // A short burst of upgrades is held within the bound.
-        $burst = self::report(...[...array_slice($args, 0, 2), [$subs], [self::move(1, 1500.0, 500.0, 0.0, 900.0)]]);
-        self::assertEqualsWithDelta(
-            (100.0 + 100.0 * 1.02 ** 24 / (1 + PaybackReport::MAX_SURVIVOR_GROWTH) ** 24) / 2,
-            $burst['total']['measured']['arpa_start'],
-            1e-9
+        // Within the bound the rate is taken back as measured: a book of
+        // customers 0 and 5 months old growing 3% a month.
+        $young = self::subs(1, 2, 100.0 + 100.0 * 1.03 ** 5, 2, 0, 0)
+            + ['mrr_by_age' => [0 => 100.0, 5 => 100.0 * 1.03 ** 5]];
+        $growing = self::report(
+            ...[...array_slice($args, 0, 2), [$young], [self::move(1, 10500.0, 500.0, 0.0, 300.0)]]
         );
+        self::assertEqualsWithDelta(100.0, $growing['total']['measured']['arpa_start'], 1e-9);
+
+        // A short burst of upgrades is held within the same bound.
+        $burst = self::report(...[...array_slice($args, 0, 2), [$subs], [self::move(1, 1500.0, 500.0, 0.0, 900.0)]]);
+        self::assertEqualsWithDelta($start, $burst['total']['measured']['arpa_start'], 1e-9);
+    }
+
+    /**
+     * Twenty customers at 50 a month, 0 to 48 months old, one cancellation, a
+     * cost of 400 each: the book a single plan change was measured on.
+     *
+     * @param array<int, float> $extraByAge MRR a plan change added at an age
+     * @return array<string, mixed> the source's row
+     */
+    private static function bookOfTwenty(float $contraction, float $expansion, array $extraByAge = []): array
+    {
+        $byAge = [];
+        for ($i = 0; $i < 20; $i++) {
+            $age = (int) round($i * 48 / 19);
+            $byAge[$age] = ($byAge[$age] ?? 0.0) + 50.0;
+        }
+        foreach ($extraByAge as $age => $mrr) {
+            $byAge[$age] += $mrr;
+        }
+        $subs = self::subs(1, 20, array_sum($byAge), 20, 0, 1) + ['mrr_by_age' => $byAge];
+
+        return self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 8000.0]],
+            [self::newRow(1, 20)],
+            [$subs],
+            [self::move(1, 6000.0 + $contraction, 50.0, $contraction, $expansion)]
+        )['rows'][0];
+    }
+
+    public function testOneDowngradeNeverMakesASourceLookBetter(): void
+    {
+        $base = self::bookOfTwenty(0.0, 0.0);
+        self::assertEqualsWithDelta(50.0, $base['measured']['arpa_start'], 1e-9);
+        self::assertSame('keep', $base['verdict']);
+        $rank = array_flip(PaybackReport::VERDICTS);
+        // One customer moved from a dearer plan to the same 50: the contraction
+        // is measured, and today's revenue stands as the start.
+        foreach ([30.0, 60.0, 100.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0, 450.0] as $contraction) {
+            $row = self::bookOfTwenty($contraction, 0.0);
+            self::assertLessThan(0.0, $row['measured']['survivor_growth']);
+            $case = "a downgrade of $contraction";
+            self::assertEqualsWithDelta(50.0, $row['measured']['arpa_start'], 1e-9, $case);
+            self::assertGreaterThanOrEqual($base['payback_months'], $row['payback_months'], $case);
+            self::assertLessThanOrEqual($base['ltv_cac'], $row['ltv_cac'], $case);
+            self::assertGreaterThanOrEqual($rank[$base['verdict']], $rank[$row['verdict']], $case);
+        }
+    }
+
+    public function testOneUpgradeTakesTheStartBackAtMostAYearOfTheBestRetention(): void
+    {
+        $base = self::bookOfTwenty(0.0, 0.0);
+        // The oldest customer moved from 50 to 500.
+        $row = self::bookOfTwenty(0.0, 450.0, [48 => 450.0]);
+        $arpa = 1450.0 / 20;
+        self::assertEqualsWithDelta($arpa, $row['measured']['arpa'], 1e-9);
+        $least = $arpa / PaybackReport::MAX_NET_RETENTION_12M;
+        self::assertGreaterThanOrEqual($least - 1e-9, $row['measured']['arpa_start']);
+        self::assertLessThan($arpa, $row['measured']['arpa_start']);
+        self::assertLessThanOrEqual($base['payback_months'], $row['payback_months'], 'more revenue, no longer payback');
+    }
+
+    public function testYearsOfAgeAreNotTakenBackAtAFewMonthsRate(): void
+    {
+        $old = static function (int $age, float $contraction, float $expansion): array {
+            $subs = self::subs(1, 20, 1000.0, 20, 0, 1) + ['mrr_by_age' => [$age => 1000.0]];
+
+            return self::report(
+                [['id' => 1, 'name' => 'Search', 'cost' => 8000.0]],
+                [self::newRow(1, 20)],
+                [$subs],
+                [self::move(1, 6000.0 + $contraction, 50.0, $contraction, $expansion)]
+            )['total']['measured'];
+        };
+        // Shrinking at the most a month for 120 months does not make 50 today
+        // thousands when they began.
+        self::assertEqualsWithDelta(50.0, $old(120, 450.0, 0.0)['arpa_start'], 1e-9);
+        // Growing for 240 months does not make it nothing either.
+        $least = 50.0 / PaybackReport::MAX_NET_RETENTION_12M;
+        self::assertEqualsWithDelta($least, $old(240, 0.0, 450.0)['arpa_start'], 1e-9);
     }
 
     public function testEveryJudgedFigureCarriesARangeThatNarrowsWithData(): void

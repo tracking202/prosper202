@@ -176,8 +176,10 @@ and `p202 ltv payback` answer the same.
   stayed for years have already expanded, and the model grows a new
   customer's revenue by expansion from the first month, so it starts from
   `arpa_start`: each subscription's MRR taken back by `survivor_growth` (how
-  a staying customer's revenue moves a month, held within 5% either way) for
-  every month it has billed. Refunds come off that (`measured.refund_rate`,
+  a staying customer's revenue grows a month, at most 5%) for every month it
+  has billed, never below its MRR today over 1.2 (a year of the best
+  retention the model is given). Revenue that shrinks takes nothing back,
+  since revenue churn already charges it. Refunds come off that (`measured.refund_rate`,
   refunded over billed subscription revenue over the last six complete
   months; `arpa_kept` is what the model is given).
 - **Customer churn**: cancellations in the last 90 days over the months
