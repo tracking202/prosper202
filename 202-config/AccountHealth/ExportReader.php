@@ -273,12 +273,17 @@ final class ExportReader
      * with a quote (after blanks) runs to its closing quote, "" inside it
      * being one quote.
      *
+     * Whether the cell so far is blank is asked once it is not: a cell
+     * that is not blank stays so as it grows, and asking at every quote
+     * made a long cell of quotes take minutes (ExportScaleTest).
+     *
      * @return \Generator<int, list<string>>
      */
     private static function rows(string $text, string $d): \Generator
     {
         $row = [];
         $cell = '';
+        $filled = false;
         $q = false;
         $len = strlen($text);
         for ($i = 0; $i < $len; $i++) {
@@ -296,14 +301,18 @@ final class ExportReader
                 }
                 continue;
             }
-            if ($c === '"' && Numbers::trim($cell) === '') {
-                $q = true;
-                $cell = '';
-                continue;
+            if ($c === '"' && !$filled) {
+                if (Numbers::trim($cell) === '') {
+                    $q = true;
+                    $cell = '';
+                    continue;
+                }
+                $filled = true;
             }
             if ($c === $d) {
                 $row[] = Numbers::trim($cell);
                 $cell = '';
+                $filled = false;
                 continue;
             }
             if ($c === "\r") {
@@ -314,6 +323,7 @@ final class ExportReader
                 yield $row;
                 $row = [];
                 $cell = '';
+                $filled = false;
                 continue;
             }
             $cell .= $c;

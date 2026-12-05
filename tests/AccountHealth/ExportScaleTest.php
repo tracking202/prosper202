@@ -19,8 +19,10 @@ use Prosper202\AccountHealth\ExportReader;
  * The shapes are the ones that cost most per row: a keyword with a
  * campaign of its own and no campaign report (its spend summed from the
  * keyword), a responsive ad with every headline, an ad group with a
- * campaign of its own, and keywords and negatives sharing their words in
- * one campaign (each negative tried against each keyword).
+ * campaign of its own, and negatives that are tried and do not block:
+ * an exact negative of each keyword's text in other ad groups, and a phrase
+ * negative of every keyword's words out of order. And one cell of quotes as
+ * long as the byte cap allows, which once took minutes to split.
  */
 final class ExportScaleTest extends TestCase
 {
@@ -31,7 +33,7 @@ final class ExportScaleTest extends TestCase
     /** @return array<string, mixed> */
     private static function probe(string $shape, int $rows): array
     {
-        $cmd = [PHP_BINARY, '-d', 'memory_limit=' . self::LIMIT, __DIR__ . '/fixtures/scale-probe.php', dirname(__DIR__, 2) . '/vendor/autoload.php', $shape, (string) $rows];
+        $cmd = [PHP_BINARY, '-d', 'memory_limit=' . self::LIMIT, '-d', 'max_execution_time=' . (int) (self::SECONDS * 4), __DIR__ . '/fixtures/scale-probe.php', dirname(__DIR__, 2) . '/vendor/autoload.php', $shape, (string) $rows];
         $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         self::assertIsResource($proc);
         $out = (string) stream_get_contents($pipes[1]);
@@ -49,7 +51,7 @@ final class ExportScaleTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function shapes(): iterable
     {
-        foreach (['keyword-per-campaign', 'ads', 'groups', 'terms', 'negatives'] as $shape) {
+        foreach (['keyword-per-campaign', 'ads', 'groups', 'terms', 'sculpt', 'phrasemiss'] as $shape) {
             yield $shape => [$shape];
         }
     }
@@ -63,6 +65,16 @@ final class ExportScaleTest extends TestCase
         self::assertSame(ExportReader::MAX_ROWS, $answer['rows']);
         self::assertGreaterThan(0, $answer['checked']);
         self::assertLessThan(self::SECONDS, $answer['seconds'], "the $shape export took {$answer['seconds']} s");
+    }
+
+    public function testACellOfQuotesAsLongAsTheByteCapIsRead(): void
+    {
+        $answer = self::probe('quote-cell', 1);
+
+        self::assertArrayNotHasKey('refused', $answer, (string) ($answer['refused'] ?? ''));
+        self::assertSame(1, $answer['rows']);
+        self::assertGreaterThan(4_000_000, $answer['longest']);
+        self::assertLessThan(self::SECONDS, $answer['seconds'], "the cell of quotes took {$answer['seconds']} s");
     }
 
     public function testOneRowOverTheCapIsRefusedNamingTheCap(): void

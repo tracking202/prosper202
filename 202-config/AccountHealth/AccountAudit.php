@@ -269,7 +269,10 @@ final class AccountAudit
      * Every word of a negative that blocks is a word of the keyword, at any
      * match type, so a keyword is tried only against the negatives of its
      * campaign filed under one of its own words: each negative under the
-     * word the fewest live keywords share.
+     * word the fewest live keywords share. An ad-group negative is filed
+     * under its ad group too, an exact one is found by its text, and of
+     * negatives that act alike (one campaign, ad group, match and text) the
+     * first is kept, the only one that can be found first.
      *
      * @return list<array{\stdClass, \stdClass}>
      */
@@ -286,11 +289,32 @@ final class AccountAudit
                 }
             }
         }
+        // [campaign][text] and [campaign][ad group][text]: the first exact negative.
+        $exact = [];
+        $exactInGroup = [];
+        // [campaign][word] and [campaign][ad group][word]: phrase and broad negatives.
         $filed = [];
+        $filedInGroup = [];
+        // [campaign][ad group or none][match][text]: the phrase and broad negatives kept.
+        $kept = [];
         foreach ($d->negatives as $i => $n) {
             if ($n->text === '') {
                 continue;
             }
+            $inGroup = $n->level === 'adgroup' && $n->adgroup !== '';
+            if ($n->match === 'exact') {
+                if ($inGroup) {
+                    $exactInGroup[$n->campaign][$n->adgroup][$n->text] ??= $i;
+                } else {
+                    $exact[$n->campaign][$n->text] ??= $i;
+                }
+                continue;
+            }
+            $scope = $inGroup ? 'g' . $n->adgroup : '';
+            if (isset($kept[$n->campaign][$scope][$n->match][$n->text])) {
+                continue;
+            }
+            $kept[$n->campaign][$scope][$n->match][$n->text] = true;
             $best = null;
             foreach ($wordsOf($n->text) as $w) {
                 if ($best === null || ($seen[$w] ?? 0) < ($seen[$best] ?? 0)) {
@@ -298,19 +322,35 @@ final class AccountAudit
                 }
             }
             if (isset($seen[$best])) {
-                $filed[$n->campaign][$best][] = $i;
+                if ($inGroup) {
+                    $filedInGroup[$n->campaign][$n->adgroup][$best][] = $i;
+                } else {
+                    $filed[$n->campaign][$best][] = $i;
+                }
             }
         }
         $hit = [];
         foreach ($live as $k) {
+            $campaigns = $k->campaign !== '' ? ['', $k->campaign] : [''];
+            $group = $k->adgroup !== '' ? $k->adgroup : null;
             $tries = [];
-            foreach ($wordsOf($k->text) as $w) {
-                foreach ($filed[''][$w] ?? [] as $i) {
-                    $tries[] = $i;
+            foreach ($campaigns as $c) {
+                if (isset($exact[$c][$k->text])) {
+                    $tries[] = $exact[$c][$k->text];
                 }
-                if ($k->campaign !== '') {
-                    foreach ($filed[$k->campaign][$w] ?? [] as $i) {
+                if ($group !== null && isset($exactInGroup[$c][$group][$k->text])) {
+                    $tries[] = $exactInGroup[$c][$group][$k->text];
+                }
+            }
+            foreach ($wordsOf($k->text) as $w) {
+                foreach ($campaigns as $c) {
+                    foreach ($filed[$c][$w] ?? [] as $i) {
                         $tries[] = $i;
+                    }
+                    if ($group !== null) {
+                        foreach ($filedInGroup[$c][$group][$w] ?? [] as $i) {
+                            $tries[] = $i;
+                        }
                     }
                 }
             }

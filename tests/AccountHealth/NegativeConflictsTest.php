@@ -11,7 +11,10 @@ use Prosper202\AccountHealth\ExportReader;
 /**
  * The negative-keyword conflict check reads its negatives through an index
  * so a large export finishes; it has to find what reading every negative
- * against every keyword finds, the same negative first, in the same order.
+ * against every keyword finds, the same negative first, in the same order:
+ * with negatives repeated, in other ad groups, at campaign level naming an
+ * ad group, written as [exact] or "phrase", and with names that read as
+ * numbers.
  */
 final class NegativeConflictsTest extends TestCase
 {
@@ -27,19 +30,28 @@ final class NegativeConflictsTest extends TestCase
     public function testFindsWhatReadingEveryPairFinds(int $seed): void
     {
         mt_srand($seed);
-        $words = ['roof', 'repair', 'leak', 'free', 'cheap', 'near', 'me', '12', '012', 'gutter'];
+        $words = ['roof', 'Roof', 'repair', 'leak', 'free', 'cheap', 'near', 'me', '12', '012', 'gutter'];
+        $camps = ['A', 'a', 'B', '', '12', '012'];
+        $groups = ['G1', 'g1', 'G2', '12', '012', ''];
         $pick = static fn (int $n): string => implode(' ', array_map(static fn (): string => $words[mt_rand(0, count($words) - 1)], range(1, $n)));
         $kw = "Campaign,Ad group,Keyword,Match type,Status\n";
         for ($i = 0; $i < 300; $i++) {
-            $c = ['A', 'B', ''][mt_rand(0, 2)];
-            $kw .= "$c,G" . mt_rand(1, 3) . ',' . $pick(mt_rand(1, 4)) . ',' . ['Exact match', 'Phrase match', 'Broad match'][mt_rand(0, 2)] . ',' . (mt_rand(0, 5) === 0 ? 'Paused' : 'Enabled') . "\n";
+            $kw .= $camps[mt_rand(0, 5)] . ',' . $groups[mt_rand(0, 5)] . ',' . $pick(mt_rand(1, 4)) . ',' . ['Exact match', 'Phrase match', 'Broad match'][mt_rand(0, 2)] . ',' . (mt_rand(0, 5) === 0 ? 'Paused' : 'Enabled') . "\n";
         }
-        $neg = "Campaign,Ad group,Negative keyword,Match type\n";
-        for ($i = 0; $i < 120; $i++) {
-            $c = ['A', 'B', ''][mt_rand(0, 2)];
-            $g = mt_rand(0, 1) === 0 ? '' : 'G' . mt_rand(1, 3);
-            $neg .= "$c,$g," . $pick(mt_rand(1, 3)) . ',' . ['Exact', 'Phrase', 'Broad', 'Campaign negative phrase'][mt_rand(0, 3)] . "\n";
+        $negs = [];
+        for ($i = 0; $i < 160; $i++) {
+            if ($negs !== [] && mt_rand(0, 3) === 0) {
+                $negs[] = $negs[mt_rand(0, count($negs) - 1)];
+                continue;
+            }
+            $t = $pick(mt_rand(1, 3));
+            $m = ['Exact', 'Phrase', 'Broad', 'Campaign negative phrase', 'Campaign negative exact', ''][mt_rand(0, 5)];
+            if ($m === '') {
+                $t = ['[' . $t . ']', '"' . $t . '"', $t][mt_rand(0, 2)];
+            }
+            $negs[] = $camps[mt_rand(0, 5)] . ',' . $groups[mt_rand(0, 5)] . ',' . $t . ',' . $m;
         }
+        $neg = "Campaign,Ad group,Negative keyword,Match type\n" . implode("\n", $negs) . "\n";
         $d = ExportReader::read($kw . "\n" . $neg);
 
         $expected = [];

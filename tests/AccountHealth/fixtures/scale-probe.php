@@ -59,16 +59,33 @@ switch ($shape) {
             $o .= "t$i,c,g,k,1,1,0\n";
         }
         break;
-    case 'negatives':
-        // Every keyword and negative in one campaign, sharing their words.
+    case 'sculpt':
+        // One exact keyword per ad group, and an exact negative of the same
+        // text in each of as many other ad groups: none of them blocks.
+        $o = "Campaign,Ad group,Keyword,Match type,Status,Clicks,Cost,Conversions\n";
+        for ($i = 0; $i < intdiv($n, 2); $i++) {
+            $o .= "c,g$i,alpha,Exact match,Enabled,1,1,0\n";
+        }
+        $o .= "\nCampaign,Ad group,Negative keyword,Match type\n";
+        for ($i = 0; $i < $n - intdiv($n, 2); $i++) {
+            $o .= "c,n$i,alpha,Exact\n";
+        }
+        break;
+    case 'phrasemiss':
+        // Every keyword holds both words of every negative, out of order.
         $o = "Campaign,Ad group,Keyword,Match type,Status,Clicks,Cost,Conversions\n";
         for ($i = 0; $i < intdiv($n, 2); $i++) {
             $o .= "c,g,alpha beta w$i,Broad match,Enabled,1,1,0\n";
         }
         $o .= "\nCampaign,Ad group,Negative keyword,Match type\n";
         for ($i = 0; $i < $n - intdiv($n, 2); $i++) {
-            $o .= "c,,alpha beta z$i,Phrase\n";
+            $o .= "c,,beta alpha,Phrase\n";
         }
+        break;
+    case 'quote-cell':
+        // One row whose keyword is a word and then quotes, up to the byte cap.
+        $o = "Campaign,Ad group,Keyword,Clicks,Cost\nc,g,x";
+        $o .= str_repeat('"', AccountHealthController::MAX_EXPORT_BYTES - strlen($o) - 5) . ",1,1\n";
         break;
     default:
         fwrite(STDERR, "unknown shape $shape\n");
@@ -99,4 +116,4 @@ for ($i = 0; $i < AccountHealthController::CAMPAIGN_PAGES * ReportsController::B
 $m = TrackedSales::apply($d, $keywords, $campaigns, static fn (string $s): string => $s);
 $answer = HealthCheck::answer($d, 'USD', 'account', ['keywords' => $m['keywords'], 'judged_on' => $m['judged_on']], TrackedSales::gapCheck($m, false, 'Google Ads'));
 $out = json_encode(['data' => $answer], JSON_THROW_ON_ERROR);
-echo json_encode(['rows' => array_sum($d->read), 'checked' => $answer['checked'], 'seconds' => microtime(true) - $start, 'peak' => memory_get_peak_usage(), 'answer_bytes' => strlen($out)]), "\n";
+echo json_encode(['rows' => array_sum($d->read), 'longest' => array_reduce($d->keywords, static fn (int $m, object $k): int => max($m, strlen((string) $k->raw)), 0), 'checked' => $answer['checked'], 'seconds' => microtime(true) - $start, 'peak' => memory_get_peak_usage(), 'answer_bytes' => strlen($out)]), "\n";
