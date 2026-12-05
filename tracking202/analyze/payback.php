@@ -550,6 +550,12 @@ template_top('Payback');
                 $sentences[] = ['How often buyers come back', $learning['repeat_model']['reason']];
             }
             $sentences[] = ['Track record', $learning['backtest']['track_record']];
+            $share = (float) ($learning['counts']['sampled_share'] ?? 1.0);
+            if ($share < 1.0) {
+                $sentences[] = ['Sample', 'Your book is large, so the model was fitted on '
+                    . max(1, (int) round($share * 100)) . '% of your customers, the same ones on every fit and each read whole, so'
+                    . ' the fit stays within what one server request can hold. Ranges come from that sample.'];
+            }
             if ($learning['bias_correction'] !== null) {
                 $factor = (float) $learning['bias_correction']['factor'];
                 $sentences[] = ['Correction', abs($factor - 1) < 0.005

@@ -113,6 +113,8 @@ final class FatigueLearningIntegrationTest extends TestCase
         $pool = $store->observations(FatigueLearningStore::LEDGER, self::USER);
         self::assertArrayNotHasKey(self::USER, $pool);
         $direct = FatigueLearner::conclude(FatigueLearner::observe(self::$history, null), $pool, self::USER);
+        // Every ad of this ledger fits the ad-days a learning reads (FatigueController::AD_DAYS_MAX).
+        $direct['replay']['ads_truncated'] = false;
         self::assertSame(self::normal($direct), self::normal($stored['learned']));
         self::assertNull($store->find(self::OTHER, FatigueLearningStore::LEDGER), 'the other account learned nothing');
         self::assertNotContains(self::USER, $store->due($now, 1000), 'learned this week');
@@ -176,6 +178,7 @@ final class FatigueLearningIntegrationTest extends TestCase
         $stored = $store->find(self::USER, FatigueLearningStore::LEDGER)['learned'];
         $pool = $store->observations(FatigueLearningStore::LEDGER, self::USER);
         $byHours = FatigueLearner::conclude(FatigueLearner::observe($history, null), $pool, self::USER);
+        $byHours['replay']['ads_truncated'] = false;
         $byDays = FatigueLearner::conclude(FatigueLearner::observe(self::$history, null), $pool, self::USER);
         self::assertEqualsWithDelta(self::normal($byHours), self::normal($stored), 1e-9, 'learned with each day\'s hours');
         // Read by its days, the moved ad's move is wear: the record, the labels' noise and the observation differ.

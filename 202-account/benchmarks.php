@@ -90,13 +90,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         }
         $posted = ['business_type' => $businessType, 'region' => $region, 'switches' => $switches];
         if ($errors === []) {
+            $saved = false;
             try {
                 $store->save($userId, $businessType, $region, $switches, time());
-                $on = array_keys(array_filter($switches));
-                p202_account_flash('ok', $on === []
-                    ? 'Saved. Every tool is off, so nothing is sent.'
-                    : 'Saved. The next daily send sends what each switched-on tool shows below.');
-                p202_account_redirect($self . '#settings');
+                $saved = true;
             } catch (ValueRefused $refused) {
                 $field = str_starts_with($refused->field, 'tools.') ? 'tools' : $refused->field;
                 $errors[$field] = ucfirst($refused->why);
@@ -104,6 +101,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 // A save waits for a contribution being posted (ContributionSender holds the account's lock).
                 error_log('Shared benchmarks: the settings of account ' . $userId . ' could not be saved: ' . $failed->getMessage());
                 p202_account_flash('bad', 'Your settings were not saved just now, so nothing changed. Try again in a minute.');
+                p202_account_redirect($self . '#settings');
+            }
+            if ($saved) {
+                $on = array_keys(array_filter($switches));
+                p202_account_flash('ok', $on === []
+                    ? 'Saved. Every tool is off, so nothing is sent.'
+                    : 'Saved. The next daily send sends what each switched-on tool shows below.');
                 p202_account_redirect($self . '#settings');
             }
         }

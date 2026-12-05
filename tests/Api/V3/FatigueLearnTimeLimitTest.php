@@ -31,7 +31,7 @@ final class FatigueLearnTimeLimitTest extends TestCase
             . 'try { ' . $call . ' echo "ran"; } catch (Api\V3\HttpException $e) {'
             . ' echo $e->getCode(), " ", $e->getMessage(); }'
             . 'echo "\n", ini_get("max_execution_time");';
-        $args = [PHP_BINARY, '-n'];
+        $args = [PHP_BINARY];
         foreach ($ini as $setting) {
             $args[] = '-d';
             $args[] = $setting;
