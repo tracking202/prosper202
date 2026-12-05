@@ -13,6 +13,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/weekpart` | Performance by day of week |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/cohort-curves` | Customer retention and lifetime value by the month of first payment, overall or per traffic source, from Customer LTV's customers (see [Retention and LTV curves by cohort](20-ltv.md#retention-and-ltv-curves-by-cohort-get-reportscohort-curves)) |
 | `GET` | `/reports/late-sales` | The recent days' sales still to come, by traffic source, and cost per sale and ROI as expected once they arrive (see [Sales still to come](#sales-still-to-come)) |
 | `GET` | `/reports/bot-clicks` | Every click scored for bot likelihood, with what the likely ones cost, the addresses and placements to exclude, and a review request for the ad platform (see [Bot clicks](#bot-clicks)) |
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |

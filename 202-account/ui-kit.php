@@ -29,6 +29,7 @@ $sections = [
 	'forms' => 'Forms',
 	'pills' => 'Pills',
 	'tiles' => 'Tiles',
+	'curve' => 'Curve',
 	'table' => 'Table',
 	'reports' => 'Report partials',
 	'panel' => 'Panel &amp; list',
@@ -258,6 +259,18 @@ $sections = [
 		<div class="p202-tile"><div class="p202-tile__label">Decoded revenue</div><div class="p202-tile__value">$8,912</div></div>
 		<div class="p202-tile is-muted"><div class="p202-tile__label">Undecoded</div><div class="p202-tile__value">140</div><div class="p202-tile__sub">no matching rule</div></div>
 	</div>
+</section>
+
+<section class="p202-section" id="curve">
+	<h2 class="p202-section__title">Curve</h2>
+	<svg viewBox="0 0 320 140" width="100%" class="p202-curve" role="img" aria-label="Share still active by month: fitted line, likely range and observed points">
+		<line x1="30" x2="310" y1="10" y2="10" class="p202-curve__grid" /><line x1="30" x2="310" y1="120" y2="120" class="p202-curve__grid" />
+		<text x="24" y="14" text-anchor="end" font-size="11" class="p202-curve__axis">100%</text><text x="24" y="124" text-anchor="end" font-size="11" class="p202-curve__axis">0%</text>
+		<polygon points="30,10 110,44 190,66 310,84 310,104 190,90 110,70 30,10" class="p202-curve__band" />
+		<polyline points="30,10 110,57 190,78 310,94" class="p202-curve__line" />
+		<circle cx="110" cy="54" r="3" class="p202-curve__dot"><title>Month 6: 69% still active</title></circle>
+		<circle cx="190" cy="80" r="3" class="p202-curve__dot"><title>Month 12: 45% still active</title></circle>
+	</svg>
 </section>
 
 <section class="p202-section" id="table">
