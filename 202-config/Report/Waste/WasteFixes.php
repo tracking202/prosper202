@@ -12,7 +12,9 @@ use Prosper202\Report\TsvCell;
  * on what the breakdown's rows are (kindOf()): search terms become negative
  * keywords, placements an exclusion list, locations and devices targeting
  * changes, IPs an IP exclusion list, and the rest rows to pause or bid down.
- * Only rows the model is 90% sure are wasting money are listed (waste).
+ * Only rows the model is 90% sure are wasting money are listed (waste), and
+ * only a row none of whose clicks converted is put on a list that stops its
+ * traffic (WasteScorer's cut): a row that converted is bid down.
  *
  * A row's name is the visitor's or the platform's text: every line is one
  * line, with no tab or control character in it, so a pasted list cannot run
@@ -48,6 +50,9 @@ final class WasteFixes
         'device_type' => 'Device', 'device' => 'Device model', 'platform' => 'Operating system', 'browser' => 'Browser',
     ];
 
+    private const string NOTHING_SURE = 'Nothing here is 90% sure to be wasting money yet.';
+    private const string NO_NAME = 'The rows wasting money have no name to paste: their clicks recorded none for this breakdown.';
+
     private function __construct()
     {
     }
@@ -71,7 +76,9 @@ final class WasteFixes
      * A breakdown cut at its costliest rows has rows nobody judged: the
      * caller passes those whose exactKeyOf() is in exactKeys() as
      * $unjudged, or $unchecked when it could not read them all, and then
-     * no exact negative is listed.
+     * no exact negative is listed. $cutsUnchecked says the clicks the report
+     * leaves out could not all be read for conversions, so any cut row may
+     * have converted: no cut is listed at all.
      *
      * @param list<array<string, mixed>> $scored WasteScorer::score()'s rows
      * @param list<array<string, mixed>> $drains WasteScorer::wordDrains()'s phrases
@@ -79,6 +86,7 @@ final class WasteFixes
      * @param list<array<string, mixed>> $unjudged the breakdown's rows score() left out (no spend, no
      *     conversions, or past the cut)
      * @param bool $unchecked rows past the cut were not all read
+     * @param bool $cutsUnchecked the left-out clicks were not all read for conversions
      * @return array<string, array{name: string, lists: list<array<string, mixed>>, note: ?string}>
      */
     public static function forPlatforms(
@@ -87,10 +95,18 @@ final class WasteFixes
         array $drains,
         ?array $only = null,
         array $unjudged = [],
-        bool $unchecked = false
+        bool $unchecked = false,
+        bool $cutsUnchecked = false
     ): array {
-        $waste = array_values(array_filter($scored, static fn (array $r): bool => $r['verdict'] === WasteScorer::VERDICT_WASTE));
+        $waste = array_values(array_filter(
+            $scored,
+            static fn (array $r): bool => $r['verdict'] === WasteScorer::VERDICT_WASTE
+                && !($cutsUnchecked && $r['action'] === WasteScorer::ACTION_CUT)
+        ));
         $cuts = array_values(array_filter($waste, static fn (array $r): bool => $r['action'] === WasteScorer::ACTION_CUT));
+        if ($cutsUnchecked) {
+            $drains = [];
+        }
         $kept = [];
         foreach ($scored as $r) {
             if ($r['verdict'] !== WasteScorer::VERDICT_WASTE || $r['action'] !== WasteScorer::ACTION_CUT) {
@@ -103,6 +119,11 @@ final class WasteFixes
         $out = [];
         foreach ($only ?? self::PLATFORMS as $platform) {
             [$lists, $note] = self::listsFor($platform, $dimension, $waste, $cuts, $drains, $kept, $unchecked);
+            if ($cutsUnchecked && ($note === null || str_starts_with($note, self::NOTHING_SURE) || str_starts_with($note, self::NO_NAME))) {
+                // A platform's own refusal (no keyword targeting, no IP exclusions) still stands.
+                $note = 'No row is listed to cut: the clicks this report leaves out were too many to check for conversions. '
+                    . 'Narrow the window or the filters.';
+            }
             $out[$platform] = ['name' => self::PLATFORM_NAMES[$platform], 'lists' => $lists, 'note' => $note];
         }
 
@@ -276,9 +297,7 @@ final class WasteFixes
 
         $lists = array_values(array_filter($lists, static fn (array $l): bool => $l['count'] > 0));
         if ($lists === [] && $note === null) {
-            $note = $waste === []
-                ? 'Nothing here is 90% sure to be wasting money yet.'
-                : 'The rows wasting money have no name to paste: their clicks recorded none for this breakdown.';
+            $note = $waste === [] ? self::NOTHING_SURE : self::NO_NAME;
         }
 
         return [$lists, $note];

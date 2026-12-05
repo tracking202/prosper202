@@ -671,12 +671,22 @@ class ReportsController
      * WASTE_VETO_MAX_ROWS rows lists no exact negatives and, as ever when
      * cut, no phrase negatives.
      *
+     * Only real clicks are judged unless `show` says otherwise: a filtered
+     * click (the owner's own, a listed address, a crawler, a repeat visit)
+     * carries its tracker's CPC as cost, so the owner's test clicks on their
+     * own brand term made it a negative keyword. A row that converted among
+     * the clicks left out is never cut (wasteConverted()).
+     *
      * @param array<string, mixed> $params
      * @return array<string, mixed>
      */
     public function waste(array $params): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('waste'));
+        if (!array_key_exists('show', $params) || $params['show'] === '' || $params['show'] === null) {
+            $params['show'] = 'real';
+        }
+        $show = $params['show'];
 
         $breakdownType = $params['breakdown'] ?? '';
         if ($breakdownType === '') {
@@ -725,6 +735,8 @@ class ReportsController
         $drains = [];
         $pastTheCut = [];
         $unchecked = false;
+        $convertedVetoes = [];
+        $cutsUnchecked = false;
         // No spend in the window: nothing can be wasted, and there is no
         // model to settle, so the answer lists nothing.
         if ((float) $account['total_cost'] > 0.0) {
@@ -764,10 +776,20 @@ class ReportsController
                 0
             );
             [$rows, $truncated] = PageRows::cut($rows, self::WASTE_MAX_ROWS);
+            // Every click is judged under show=all, so none converted elsewhere.
+            $elsewhere = [];
+            if ($show !== 'all') {
+                [$elsewhere, $convertedVetoes, $cutsUnchecked] = $this->wasteConverted($breakdownType, $params, $rows);
+            }
+            foreach ($rows as $i => $row) {
+                $rows[$i]['converted_elsewhere'] = max(0, ($elsewhere[(string) $row['id']] ?? 0) - (int) $row['total_leads']);
+            }
 
             $scorer = new WasteScorer($model);
             $scored = $scorer->score($rows);
-            $drains = WasteFixes::kindOf($breakdownType) === 'search' ? $scorer->wordDrains($rows, $truncated) : [];
+            $drains = WasteFixes::kindOf($breakdownType) === 'search'
+                ? $scorer->wordDrains($rows, $truncated || $cutsUnchecked, $convertedVetoes)
+                : [];
             if ($truncated && WasteFixes::kindOf($breakdownType) === 'search') {
                 $keys = WasteFixes::exactKeys($scored);
                 [$pastTheCut, $unchecked] = $this->wasteVetoes($breakdownType, $where, $binds, $types, $rows, $keys);
@@ -780,6 +802,7 @@ class ReportsController
         return [
             'data' => array_slice($listed, $offset, $limit),
             'breakdown' => $breakdownType,
+            'show' => $show,
             'totals' => WasteScorer::totals($scored),
             'account' => [
                 'total_cost' => $account['total_cost'],
@@ -793,8 +816,9 @@ class ReportsController
                 $scored,
                 $drains,
                 $platforms,
-                [...WasteScorer::unjudged($rows), ...$pastTheCut],
-                $unchecked
+                [...WasteScorer::unjudged($rows), ...$pastTheCut, ...$convertedVetoes],
+                $unchecked,
+                $cutsUnchecked
             ),
             'listed' => max(0, min($limit, count($listed) - $offset)),
             'matching' => count($listed),
@@ -803,6 +827,64 @@ class ReportsController
             'truncated' => $truncated,
             'rows_judged' => count($scored),
         ] + $money + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * The breakdown's conversions over every click the filters take, `show`
+     * aside: a row the judged clicks show with no sale may have one among
+     * the clicks `show` leaves out (a repeat visit that bought), and a cut
+     * would block it. Answers each row's conversions by id, the rows the
+     * breakdown did not read that converted (named, as a veto for the exact
+     * and phrase negatives), and true when more than WASTE_VETO_MAX_ROWS
+     * rows converted, which are not read: then no row is cut.
+     *
+     * @param array<string, mixed> $params
+     * @param list<array<string, mixed>> $read the rows the breakdown read
+     * @return array{0: array<string, int>, 1: list<array{name: string}>, 2: bool}
+     */
+    private function wasteConverted(string $breakdownType, array $params, array $read): array
+    {
+        [$where, $binds, $types] = $this->filtered(['show' => 'all'] + $params);
+        $bd = self::BREAKDOWNS[$breakdownType];
+        $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
+        $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
+        $sql = "SELECT ref.{$bd['id']} AS id, $nameSql AS converted_name, SUM(de.leads) AS converted
+            FROM 202_dataengine de
+            " . self::dimensionJoin($breakdownType) . '
+            WHERE ' . implode(' AND ', $where) . "
+            GROUP BY $group
+            HAVING SUM(de.leads) > 0
+            LIMIT ?";
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types . 'i', ...[...$binds, self::WASTE_VETO_MAX_ROWS + 1]);
+        $this->execute($stmt, 'Waste conversion check failed');
+        $result = $this->resultOf($stmt, 'Waste conversion check failed');
+
+        $readIds = [];
+        foreach ($read as $r) {
+            $readIds[(string) $r['id']] = true;
+        }
+        $sanitize = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
+        $converted = [];
+        $vetoes = [];
+        $seen = 0;
+        while ($row = $result->fetch_assoc()) {
+            if (++$seen > self::WASTE_VETO_MAX_ROWS) {
+                $stmt->close();
+
+                return [[], [], true];
+            }
+            $id = (string) $row['id'];
+            $converted[$id] = ($converted[$id] ?? 0) + (int) $row['converted'];
+            if (!isset($readIds[$id]) && is_string($row['converted_name'])) {
+                $vetoes[] = [
+                    'name' => $sanitize ? (string) ResponseSanitizer::cleanVisitorString($row['converted_name']) : $row['converted_name'],
+                ];
+            }
+        }
+        $stmt->close();
+
+        return [$converted, $vetoes, false];
     }
 
     /**

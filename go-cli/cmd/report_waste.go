@@ -40,8 +40,11 @@ var reportWasteCmd = &cobra.Command{
 	Long: "Judges each row of a breakdown on this install's own conversions and revenue, late sales too: the odds\n" +
 		"its true cost per conversion is above the target (sure_over_target), what to do about it (cut, or bid down by\n" +
 		"bid_adjust percent), how sure the model is of that (sure), and a verdict: waste (90% sure or more and\n" +
-		"overspent), watch (70%), winner, or ok. A row's odds start even (one conversion at its target) and its own\n" +
-		"traffic moves them, so a small row is not called a loser on noise or on the account's totals.\n\n" +
+		"overspent), watch (70%), winner, or ok. The odds come from the row's own traffic alone: a row truly at its\n" +
+		"target is called 90% sure at most one time in ten, and a row with no sale needs 2.3 times its target to be.\n" +
+		"A row that made a sale is bid down, never cut, so it is on no list that stops its traffic.\n\n" +
+		"Only real clicks are judged unless --show says otherwise: the owner's own clicks, filtered addresses, crawlers\n" +
+		"and repeat visits carry cost but are left out, and a row whose left-out clicks converted is not cut.\n\n" +
 		"The target is break-even on recorded revenue by default; --target-roas, --payout (a fixed value per conversion)\n" +
 		"or --target-cpa change it. totals.wasted adds the overspend of the waste rows only.\n\n" +
 		"--fixes prints the lists to paste into Google Ads, Meta, TikTok and Microsoft Advertising (exclusions,\n" +
@@ -267,6 +270,8 @@ func printWasteFixes(w io.Writer, a wasteAnswer) error {
 
 func init() {
 	addReportFilters(reportWasteCmd)
+	// The waste report judges real clicks unless told otherwise (ReportsController::waste()).
+	reportWasteCmd.Flags().Lookup("show").Usage = strings.Replace(reportWasteCmd.Flags().Lookup("show").Usage, "(default all)", "(default real)", 1)
 	reportWasteCmd.Flags().StringP("breakdown", "b", "keyword", "Dimension to judge (keyword: search terms; c1 to c4 or referer: placements)")
 	enumFlag(reportWasteCmd, "breakdown", dimensionEnum(breakdownDimensions))
 	for _, t := range wasteTargetFlags {
@@ -305,6 +310,12 @@ func wasteOdds(c *api.Client, params map[string]string, payout float64, want map
 	}
 	if payout > 0 {
 		q["payout"] = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.6f", payout), "0"), ".")
+	}
+	// The odds describe the same clicks as the rows they are put beside: the
+	// breakdown counts every click unless --show says otherwise, and the
+	// waste report counts only real ones.
+	if q["show"] == "" {
+		q["show"] = "all"
 	}
 	q["limit"] = fmt.Sprint(wasteOddsPage)
 	odds := map[string]int{}

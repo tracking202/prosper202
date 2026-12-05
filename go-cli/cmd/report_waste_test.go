@@ -261,6 +261,10 @@ func TestLosersReadsTheWasteOddsAndHoldsBackTheUnsure(t *testing.T) {
 			if r.query.Get("breakdown") != "keyword" {
 				t.Errorf("the odds are asked of the same breakdown: %v", r.query)
 			}
+			// The breakdown counts every click; the waste report only real ones unless told.
+			if r.query.Get("show") != "all" {
+				t.Errorf("the odds are asked of the same clicks as the rows: %v", r.query)
+			}
 		}
 	}
 	if got := strings.Join(pages, " "); got != "0+500 500+500" {

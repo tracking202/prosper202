@@ -6,6 +6,8 @@ namespace Tests\Report\Waste;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Report\Waste\WasteFixes;
+use Prosper202\Report\Waste\WasteModel;
+use Prosper202\Report\Waste\WasteScorer;
 
 final class WasteFixesTest extends TestCase
 {
@@ -26,6 +28,59 @@ final class WasteFixesTest extends TestCase
         return [
             'name' => $name, 'verdict' => 'waste', 'action' => 'cut', 'bid_adjust' => -100, 'overspend' => $overspend,
         ];
+    }
+
+    /**
+     * A row that converted is never on a list that stops its traffic, on any
+     * platform, whatever the breakdown's rows are: it costs many times its
+     * target, and it is bid down or cut back, never excluded or paused.
+     * Scored by the real scorer, so the rule is held from verdict to line.
+     */
+    public function testARowThatConvertedIsOnNoListThatStopsItsTraffic(): void
+    {
+        $scorer = new WasteScorer(WasteModel::settle(50.0, null, null, 10000.0, 200.0, 0.0));
+        $row = static fn (string $name, float $cost, float $leads, float $elsewhere = 0.0): array => [
+            'id' => crc32($name), 'name' => $name, 'total_clicks' => 10, 'total_cost' => $cost,
+            'total_leads' => $leads, 'total_income' => 0.0, 'converted_elsewhere' => $elsewhere,
+        ];
+        $scored = $scorer->score([
+            $row('junk', 1000.0, 0.0),
+            $row('sold at a loss', 1000.0, 1.0),
+            $row('sold unjudged', 1000.0, 0.0, 1.0),
+        ]);
+        foreach ($scored as $r) {
+            self::assertSame('waste', $r['verdict'], $r['name']);
+        }
+        foreach (['keyword', 'utm_term', 'c1', 'referer', 'country', 'city', 'device_type', 'browser', 'text_ad', 'utm_campaign', 'ip', 'ppc_account', 'landing_page'] as $dimension) {
+            $listed = false;
+            foreach (WasteFixes::forPlatforms($dimension, $scored, []) as $platform => $fix) {
+                foreach ($fix['lists'] as $list) {
+                    foreach (explode("\n", $list['text']) as $line) {
+                        $listed = $listed || str_contains($line, 'junk');
+                        if (!str_contains($line, 'sold')) {
+                            continue;
+                        }
+                        $where = "$dimension, $platform, {$list['title']}: $line";
+                        self::assertMatchesRegularExpression('/\t(Bid -[1-9]0?%|Bid -[1-9]5%|Cut budget [1-9][05]?%)$/', $line, $where);
+                    }
+                }
+            }
+            self::assertTrue($listed, "$dimension: the row with no sale is still listed");
+        }
+    }
+
+    public function testNoCutIsListedWhenTheLeftOutClicksWereNotAllChecked(): void
+    {
+        $scored = [self::cut('free stuff', 300.0), ['name' => 'cheap flights', 'verdict' => 'waste', 'action' => 'bid_down', 'bid_adjust' => -40, 'overspend' => 120.5]];
+        $fixes = WasteFixes::forPlatforms('keyword', $scored, [['phrase' => 'free', 'overspend' => 300.0]], null, [], false, true);
+        self::assertSame(['Keywords to pause or bid down'], array_column($fixes['google']['lists'], 'title'));
+        self::assertSame("cheap flights\tBid -40%", $fixes['google']['lists'][0]['text']);
+        self::assertStringContainsString('too many to check for conversions', (string) $fixes['google']['note']);
+        self::assertStringContainsString('no keyword targeting', (string) $fixes['meta']['note'], 'the platform\'s own note stands');
+
+        $ips = WasteFixes::forPlatforms('ip', [self::cut('192.0.2.9', 50.0)], [], ['google'], [], false, true);
+        self::assertSame([], $ips['google']['lists']);
+        self::assertStringContainsString('too many to check for conversions', (string) $ips['google']['note']);
     }
 
     public function testKinds(): void

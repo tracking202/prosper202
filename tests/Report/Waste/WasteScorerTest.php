@@ -9,9 +9,10 @@ use Prosper202\Report\Waste\WasteModel;
 use Prosper202\Report\Waste\WasteScorer;
 
 /**
- * Odds and verdicts. The expected odds were found by integrating the gamma
- * density numerically, not by the code under test; the actions and verdicts
- * follow the Wasted Spend Finder's engine.
+ * Odds and verdicts. The expected odds are the one-sided Poisson test,
+ * 1 - P(X <= conversions | spend / target), summed in closed form here, not
+ * by the code under test; the actions and verdicts follow the Wasted Spend
+ * Finder's engine, except that a row that converted is never cut.
  */
 final class WasteScorerTest extends TestCase
 {
@@ -32,24 +33,24 @@ final class WasteScorerTest extends TestCase
         self::assertSame('waste', $j['verdict']);
         self::assertSame('cut', $j['action']);
         self::assertSame(-100, $j['bid_adjust']);
-        self::assertEqualsWithDelta(0.9990881180344492, $j['odds'], 1e-9);
+        self::assertEqualsWithDelta(1 - exp(-6.0), $j['odds'], 1e-9);
         self::assertSame(99, $j['sure']);
         self::assertSame(300.0, $j['overspend']);
         self::assertSame(50.0, $j['target_cpa']);
         self::assertSame(350.0, $j['est_cpa']);
-        self::assertEqualsWithDelta(50.0 * log(10.0) - 50.0, $j['spend_to_be_sure'], 0.01);
+        self::assertEqualsWithDelta(50.0 * log(10.0), $j['spend_to_be_sure'], 0.01);
     }
 
     public function testLessSureRowsAreWatchedOrLeftAlone(): void
     {
-        $watch = self::cpa()->judge(40.0, 0.0, 0.0);
+        $watch = self::cpa()->judge(80.0, 0.0, 0.0);
         self::assertSame('watch', $watch['verdict']);
-        self::assertEqualsWithDelta(0.8347011117784152, $watch['odds'], 1e-9);
-        self::assertSame(83, $watch['sure']);
+        self::assertEqualsWithDelta(1 - exp(-1.6), $watch['odds'], 1e-9);
+        self::assertSame(79, $watch['sure']);
 
         $ok = self::cpa()->judge(10.0, 0.0, 0.0);
         self::assertSame('ok', $ok['verdict']);
-        self::assertSame(69, $ok['sure']);
+        self::assertSame(18, $ok['sure']);
     }
 
     public function testAConvertingRowOverTargetIsBidDownJudgedAgainstTheMargin(): void
@@ -58,9 +59,9 @@ final class WasteScorerTest extends TestCase
         $j = self::cpa()->judge(1000.0, 10.0, 0.0);
         self::assertSame('bid_down', $j['action']);
         self::assertSame(-50, $j['bid_adjust']);
-        self::assertEqualsWithDelta(0.9460822306216924, $j['odds'], 1e-9);
-        self::assertSame(94, $j['sure']);
-        self::assertSame(99, $j['sure_over_target']);
+        self::assertEqualsWithDelta(0.922603984229643, $j['odds'], 1e-9);
+        self::assertSame(92, $j['sure']);
+        self::assertSame(98, $j['sure_over_target']);
         self::assertSame('waste', $j['verdict']);
         self::assertSame(500.0, $j['overspend']);
     }
@@ -71,17 +72,31 @@ final class WasteScorerTest extends TestCase
         $j = self::cpa()->judge(400.0, 7.0, 0.0);
         self::assertSame('bid_down', $j['action']);
         self::assertSame(-10, $j['bid_adjust']);
-        self::assertEqualsWithDelta(0.43105876111784186, $j['odds'], 1e-9);
-        self::assertSame(67, $j['sure_over_target']);
+        self::assertEqualsWithDelta(0.3126789490208507, $j['odds'], 1e-9);
+        self::assertSame(54, $j['sure_over_target']);
         self::assertSame('ok', $j['verdict']);
     }
 
-    public function testAConvertingRowFarUnderItsShareIsCut(): void
+    /**
+     * A cut goes on a list that stops the row's traffic (an exact negative,
+     * an exclusion, a pause), and a row that converted is never put there,
+     * however far over its target: it is bid down, at most 90%.
+     */
+    public function testAConvertingRowFarOverItsTargetIsBidDownNeverCut(): void
     {
-        // 1 sale for $400: allowed $50, a share of 0.125, under 0.3.
+        // 1 sale for $400: allowed $50, a share of 0.125, so -87.5% rounds to -85.
         $j = self::cpa()->judge(400.0, 1.0, 0.0);
-        self::assertSame('cut', $j['action']);
-        self::assertSame(-100, $j['bid_adjust']);
+        self::assertSame('waste', $j['verdict']);
+        self::assertSame('bid_down', $j['action']);
+        self::assertSame(-85, $j['bid_adjust']);
+
+        // No sale among the clicks judged, but one among those left out (an owner's or a repeat visit's).
+        $elsewhere = self::cpa()->judge(400.0, 0.0, 0.0, 1.0);
+        self::assertSame('bid_down', $elsewhere['action']);
+        self::assertSame(-90, $elsewhere['bid_adjust']);
+        $scored = self::cpa()->score([self::row('sold once, unjudged', 400.0, 0.0) + ['converted_elsewhere' => 1]]);
+        self::assertSame('bid_down', $scored[0]['action']);
+        self::assertSame('cut', self::cpa()->judge(400.0, 0.0, 0.0)['action'], 'the same row with no sale anywhere');
     }
 
     public function testAWinner(): void
@@ -102,9 +117,8 @@ final class WasteScorerTest extends TestCase
     {
         $s = new WasteScorer(WasteModel::settle(null, null, null, 1000.0, 10.0, 2000.0));
         $j = $s->judge(500.0, 0.0, 0.0);
-        // The odds start from one conversion at the row's own $200 target, not the account's $100:
-        // P(1, (200 + 500) / 200) = 1 - e^-3.5.
-        self::assertEqualsWithDelta(1 - exp(-3.5), $j['odds'], 1e-9);
+        // Judged against the row's own $200 target, not the account's $100: 1 - e^-(500 / 200).
+        self::assertEqualsWithDelta(1 - exp(-2.5), $j['odds'], 1e-9);
         self::assertSame('waste', $j['verdict']);
         self::assertSame(200.0, $j['target_cpa']);
         // The same spend that earned twice its cost is no waste.
@@ -126,7 +140,7 @@ final class WasteScorerTest extends TestCase
             self::row('ok', 10.0, 0.0),
             self::row('nothing', 0.0, 0.0),
             self::row('cut', 300.0, 0.0),
-            self::row('watch', 40.0, 0.0),
+            self::row('watch', 80.0, 0.0),
             self::row('bid', 1000.0, 10.0),
             self::row('win', 300.0, 20.0),
         ]);
@@ -139,9 +153,9 @@ final class WasteScorerTest extends TestCase
         self::assertSame(2, $t['wasted_rows']);
         self::assertSame(300.0, $t['cut']);
         self::assertSame(500.0, $t['bid_down']);
-        self::assertSame(40.0, $t['watch']);
+        self::assertSame(80.0, $t['watch']);
         self::assertSame(1, $t['watch_rows']);
-        self::assertSame(1650.0, $t['spend']);
+        self::assertSame(1690.0, $t['spend']);
         self::assertSame(5, $t['rows']);
     }
 
@@ -154,17 +168,17 @@ final class WasteScorerTest extends TestCase
     public function testWordDrainsFindTheWordsThatLoseMoney(): void
     {
         $drains = self::cpa()->wordDrains([
-            self::row('free shoes', 100.0, 0.0),
-            self::row('free shoes online', 120.0, 0.0),
-            self::row('shoes free download', 90.0, 0.0),
-            self::row('the free stuff', 80.0, 0.0),
+            self::row('free shoes', 150.0, 0.0),
+            self::row('free shoes online', 170.0, 0.0),
+            self::row('shoes free download', 140.0, 0.0),
+            self::row('the free stuff', 130.0, 0.0),
             self::row('the best running shoes', 60.0, 3.0),
             self::row('the best running shoes', 60.0, 3.0),
         ]);
         self::assertSame(['free'], array_column($drains, 'phrase'));
         self::assertSame(4, $drains[0]['rows']);
-        self::assertSame(390.0, $drains[0]['total_cost']);
-        self::assertSame(390.0, $drains[0]['overspend']);
+        self::assertSame(590.0, $drains[0]['total_cost']);
+        self::assertSame(590.0, $drains[0]['overspend']);
         self::assertSame(99, $drains[0]['sure']);
         self::assertSame(['free shoes', 'free shoes online', 'shoes free download'], $drains[0]['examples']);
     }
@@ -184,7 +198,7 @@ final class WasteScorerTest extends TestCase
      * and a row's odds used to start from one conversion at that cost: a
      * row with one $0.50 click was 99% sure, and a row at $2 a conversion
      * 99% sure to cost more than $20. The odds rest on the row's own
-     * figures now; only est_cpa still starts from the account.
+     * figures alone; only est_cpa still starts from the account.
      */
     public function testARowWithAlmostNoDataIsNotSureFromTheAccountAlone(): void
     {
@@ -209,13 +223,13 @@ final class WasteScorerTest extends TestCase
         $cheap = $s->judge(4.0, 2.0, 0.0);
         self::assertLessThan(90, $cheap['sure_over_target'], '2 conversions on $4 against a $20 target');
         self::assertSame('ok', $cheap['verdict']);
-        // shape 3, x = (20 + 4) / 20: 1 - e^-1.2 (1 + 1.2 + 0.72)
-        self::assertSame((int) floor(100 * (1 - exp(-1.2) * (1 + 1.2 + 0.72))), $cheap['sure_over_target']);
+        // 1 - P(X <= 2 | 4 / 20) = 1 - e^-0.2 (1 + 0.2 + 0.02)
+        self::assertSame((int) floor(100 * (1 - exp(-0.2) * (1 + 0.2 + 0.02))), $cheap['sure_over_target']);
 
-        // Its own traffic still decides: $60 with no sale is 1 - e^-4 sure against $20.
+        // Its own traffic still decides: $60 with no sale is 1 - e^-3 sure against $20.
         $loser = $s->judge(60.0, 0.0, 0.0);
         self::assertSame('waste', $loser['verdict']);
-        self::assertEqualsWithDelta(1 - exp(-4.0), $loser['odds'], 1e-9);
+        self::assertEqualsWithDelta(1 - exp(-3.0), $loser['odds'], 1e-9);
     }
 
     /**
@@ -253,6 +267,19 @@ final class WasteScorerTest extends TestCase
         // A row with no spend and no sale was never judged: its words are not ours to block either.
         $unjudged = array_merge($rows, [self::row('free trial', 0.0, 0.0)]);
         self::assertNotContains('free', array_column(self::cpa()->wordDrains($unjudged), 'phrase'));
+
+        // A row that is waste but sold is bid down, not cut: a phrase negative would block it as well.
+        $soldAtALoss = array_merge($rows, [self::row('free gift', 1000.0, 1.0)]);
+        $phrases = array_column(self::cpa()->wordDrains($soldAtALoss), 'phrase');
+        self::assertNotContains('free', $phrases, 'blocks the search that sold, at a loss');
+        self::assertContains('cheap', $phrases);
+
+        // So is a row whose sale was among the clicks the report leaves out, read or not.
+        $elsewhere = array_merge($rows, [self::row('free socks', 600.0, 0.0) + ['converted_elsewhere' => 1]]);
+        self::assertNotContains('free', array_column(self::cpa()->wordDrains($elsewhere), 'phrase'));
+        $vetoed = self::cpa()->wordDrains($rows, false, [['name' => 'Free delivery']]);
+        self::assertNotContains('free', array_column($vetoed, 'phrase'), 'a converting row only the left-out clicks hold');
+        self::assertContains('cheap', array_column($vetoed, 'phrase'));
     }
 
     public function testNoPhraseNegativesFromATruncatedBreakdown(): void

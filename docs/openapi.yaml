@@ -5655,10 +5655,21 @@ paths:
         TikTok and Microsoft Advertising. Rows are judged on this install's
         own clicks, conversions and revenue, late and repeat sales included,
         against the account's own totals over the same window and filters
-        (a Gamma-Poisson model). A row's odds start from one conversion at
-        its target, so they rest on its own figures and a row with almost
-        no spend is never sure; its `est_cpa` starts from one conversion at
-        the account's cost per conversion (`model.prior_cpa`).
+        (a Gamma-Poisson model). A row's odds rest on its own figures
+        alone (the one-sided Poisson test against its target): a row with
+        no spend is 0% sure, a row with no conversions is 90% sure from 2.3
+        times its target, and a row whose true cost per conversion is at
+        its target is called 90% sure at most one time in ten. Its
+        `est_cpa` starts from one conversion at the account's cost per
+        conversion (`model.prior_cpa`).
+
+
+        Only real clicks are judged unless `show` is given (`show` is
+        `real` by default here, and the answer says which in `show`): a
+        filtered click (the owner's own, a filtered address, a crawler, a
+        repeat visit) carries its tracker's cost, and judging it made
+        negatives of terms only the owner had clicked. A row whose clicks
+        `show` leaves out converted is never cut.
 
 
         By default a row pays its way when its revenue covers its cost
@@ -5673,8 +5684,10 @@ paths:
 
         Each row carries `sure_over_target` (the chance, in whole percent up
         to 99, that its true cost per conversion is above the target), an
-        `action` (`cut` when it has no conversions or earns under 30% of its
-        target, else `bid_down` by `bid_adjust`; null within its target),
+        `action` (`cut` when none of its clicks converted, including those
+        `show` leaves out; else `bid_down` by `bid_adjust`, so a row that
+        converted is on no exclusion, negative or pause list; null within
+        its target),
         `sure` (the odds the action rests on: a bid-down is judged against the target plus 25%),
         a `verdict` (`waste` at 90% sure and overspent, `watch` at 70%,
         `winner`, `ok`), its `overspend` and `spend_to_be_sure`.
@@ -5761,8 +5774,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, breakdown, totals, account, model, word_drains, fixes, truncated, rows_judged]
+                required: [data, breakdown, show, totals, account, model, word_drains, fixes, truncated, rows_judged]
                 properties:
+                  show:
+                    type: string
+                    description: The clicks judged, as the `show` filter names them; `real` unless the request said otherwise.
                   data:
                     type: array
                     items:
@@ -5791,7 +5807,7 @@ paths:
                             bid_adjust:
                               type: integer
                               nullable: true
-                              description: -100 for a cut, else -10 to -90 in fives; null with action.
+                              description: -100 for a cut (a row none of whose clicks converted), else -10 to -90 in fives; null with action.
                             overspend:
                               type: number
                               description: What it spent beyond what its sales allow at the target.
@@ -5803,6 +5819,9 @@ paths:
                             spend_to_be_sure:
                               type: number
                               description: What it would have to spend with its conversions so far for the model to be 90% sure.
+                            converted_elsewhere:
+                              type: integer
+                              description: Conversions on the row's clicks that `show` leaves out (0 under `show=all`). A row with any is bid down, never cut.
                         - $ref: "#/components/schemas/ReportMetrics"
                   breakdown:
                     type: string

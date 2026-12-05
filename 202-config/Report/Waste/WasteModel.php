@@ -18,10 +18,11 @@ namespace Prosper202\Report\Waste;
  *  - cpa: `target_cpa` given. A row pays its way when its cost per
  *    conversion is at most the target; its income is not read.
  *
- * A row's odds start from one conversion (PRIOR_CONVERSIONS) at its target,
- * an even start its own traffic has to move, so the odds rest on the row's
- * own figures (WasteScorer). Its estimated cost per conversion starts from
- * one conversion at the account's own (priorCpa), an average row.
+ * A row's odds rest on its own figures alone (WasteScorer): a row with no
+ * spend is 0% sure, and a row whose true cost per conversion is at its target
+ * is called 90% sure at most one time in ten. Its estimated cost per
+ * conversion starts from one conversion (PRIOR_CONVERSIONS) at the account's
+ * own (priorCpa), an average row.
  */
 final class WasteModel
 {
@@ -35,8 +36,6 @@ final class WasteModel
     public const float WASTE_SURENESS = 0.9;
     /** The odds at which a row is worth watching. */
     public const float WATCH_SURENESS = 0.7;
-    /** Below this share of its target, a converting row is cut rather than bid down. */
-    public const float CUT_SHARE = 0.3;
 
     private function __construct(
         public readonly string $mode,
