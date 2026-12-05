@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"p202/internal/output"
 )
@@ -54,8 +55,8 @@ func TestCommandsThatComputeRefuseAMaskedAnswer(t *testing.T) {
 		{"campaign", "optimize", "3"},
 		{"report", "losers", "--breakdown", "ppc_account"},
 		{"forecast", "--metric", "clicks"},
-		// A fixed window: the default --days 90 ends before 2026-09-04 from 2026-12-03 on.
-		append([]string{"analytics", "--group-by", "country", "--split-at", "2026-09-04"}, splitWindowArgs...),
+		// A split inside the default 90-day window, so the refusal is the mask's.
+		{"analytics", "--group-by", "country", "--split-at", time.Now().UTC().AddDate(0, 0, -30).Format("2006-01-02")},
 	} {
 		stdout, _, err := executeCommand(append(args, "--json")...)
 		if err == nil {
