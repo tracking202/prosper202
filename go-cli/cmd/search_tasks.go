@@ -86,7 +86,7 @@ var searchTasks = []searchTask{
 		Phrases: []string{"rotator split test results", "which destination is winning", "which offer is winning the split"}},
 	{Run: "p202 rotator set-rules",
 		Phrases: []string{"redirector rules", "rotator rules", "rule order", "reorder rules", "weighted split", "split traffic by weight",
-			"add a redirector rule", "a rule that sends visitors to a url"}},
+			"add a redirector rule"}},
 	{Run: "p202 app list", Pages: []string{"Setup › Mobile Apps"},
 		Phrases: []string{"registered apps"}},
 	{Run: "p202 landing-page code", Pages: []string{"Setup › Get LP Code"},
