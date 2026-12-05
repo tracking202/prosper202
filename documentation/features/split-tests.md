@@ -165,10 +165,9 @@ What it says:
 
 A test that would need more than 10 years (520 weeks) at its traffic is not
 planned: the answer says so, and that a larger lift or more traffic is the
-way to a plan. A role without campaign data reads a test's own plan with the
-traffic and every figure it can be read back from as null (the counts and
-costs, the exact days, and the lift and power reached by a given day); the
-rate, the visitors a version needs, and the whole weeks and dates stay.
+way to a plan. A test's own plan is its traffic in another form, so it needs a
+role with access to campaign data, as Analyze › Test Planner does; any role can
+plan from figures it sends (`GET /reports/test-plan`).
 
 Stopping early, on the first day a version looks ahead, gives false winners:
 run it the weeks it says. A Maxx experiment shifts its traffic toward the

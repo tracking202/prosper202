@@ -93,6 +93,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"rotator test end date", "how long should the rotator test run"}},
 	{Run: "p202 maxx experiment test-plan",
 		Phrases: []string{"how long should the maxx experiment run", "experiment sample size"}},
+	{Run: "p202 rotator rule-create",
+		Phrases: []string{"add a redirector rule", "add a rotator rule", "new redirect rule"}},
 	{Run: "p202 rotator set-rules",
 		Phrases: []string{"redirector rules", "rotator rules", "rule order", "reorder rules", "weighted split", "split traffic by weight"}},
 	{Run: "p202 app list", Pages: []string{"Setup › Mobile Apps"},

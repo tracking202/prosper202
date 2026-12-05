@@ -25,6 +25,10 @@ final class TestPlanParams
         'visitors_per_day', 'cost_per_visitor', 'upstream', 'start', 'end',
     ];
 
+    /** The days start and end may name. */
+    public const FIRST_DAY = '2000-01-01';
+    public const LAST_DAY = '2100-12-31';
+
     /** What only the calculator takes: the test's shape, which a test's own plan reads from the test. */
     public const CALCULATOR_ONLY = ['variants', 'weights', 'per_variant'];
 
@@ -97,6 +101,10 @@ final class TestPlanParams
             $parsed = is_string($day) ? \DateTimeImmutable::createFromFormat('!Y-m-d', $day, new \DateTimeZone('UTC')) : false;
             if ($parsed === false || $parsed->format('Y-m-d') !== $day) {
                 throw new ValidationException("Invalid $name", [$name => 'A day, written YYYY-MM-DD']);
+            }
+            // A plan runs up to ten years past its start, so its days stay four-digit years.
+            if ($day < self::FIRST_DAY || $day > self::LAST_DAY) {
+                throw new ValidationException("Invalid $name", [$name => 'A day from ' . self::FIRST_DAY . ' to ' . self::LAST_DAY]);
             }
             $in[$name] = $day;
         }

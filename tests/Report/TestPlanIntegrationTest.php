@@ -98,11 +98,13 @@ final class TestPlanIntegrationTest extends TestCase
         $fifty = '[{"name":"tpShort","weight":50},{"name":"tpLong","weight":50}]';
         $i['lp'] = self::page(self::USER, 'tp b page');
         $i['lpQuiet'] = self::page(self::USER, 'tp a quiet page');
+        $i['lpAll'] = self::page(self::USER, 'tp c every click converts');
         $i['lpNoTest'] = self::page(self::USER, 'tp page no test');
         $i['lpDeleted'] = self::page(self::USER, 'tp deleted page', 1);
         $i['lpOther'] = self::page(self::OTHER, 'tp other page');
         self::splitTest($i['lp'], self::USER, $fifty);
         self::splitTest($i['lpQuiet'], self::USER, $fifty);
+        self::splitTest($i['lpAll'], self::USER, $fifty);
         self::splitTest($i['lpDeleted'], self::USER, $fifty);
         self::splitTest($i['lpOther'], self::OTHER, $fifty);
         $i['c4short'] = self::insert("INSERT INTO 202_tracking_c4 SET c4 = 'tpShort'");
@@ -158,6 +160,10 @@ final class TestPlanIntegrationTest extends TestCase
         $click($lp + $lead, $i['c4long'], null);
         $click($lp, $i['c4long'], null);
         $click($lp, $i['c4long'], null);
+        // A page whose every click converts: a rate no lift can be planned on.
+        foreach ([$i['c4short'], $i['c4short'], $i['c4long'], $i['c4long']] as $c4) {
+            $click(['landing_page_id' => $i['lpAll']] + $lead, $c4, null);
+        }
         // Clicks on the page that went to no version of the test, one before
         // its first: not the test's traffic, so neither its start nor its pace.
         $click($lp + ['click_time' => self::$first - 1800], $i['c4stray'], null);
@@ -196,6 +202,7 @@ final class TestPlanIntegrationTest extends TestCase
         self::assertSame([
             ['kind' => 'landing_page', 'id' => $i['lpQuiet'], 'name' => 'tp a quiet page'],
             ['kind' => 'landing_page', 'id' => $i['lp'], 'name' => 'tp b page'],
+            ['kind' => 'landing_page', 'id' => $i['lpAll'], 'name' => 'tp c every click converts'],
             ['kind' => 'rotator_rule', 'id' => $i['rot'], 'rule_id' => $i['ruleUnnamed'], 'name' => 'tp rotator › rule ' . $i['ruleUnnamed']],
             ['kind' => 'rotator_rule', 'id' => $i['rot'], 'rule_id' => $i['rule'], 'name' => 'tp rotator › tp split'],
         ], $this->controller()->tests(), 'a deleted page, a page with no test and a rule with one destination are left out');
@@ -283,6 +290,13 @@ final class TestPlanIntegrationTest extends TestCase
             } catch (NotFoundException) {
                 self::addToAssertionCount(1);
             }
+        }
+        try {
+            $this->controller()->landingPage($i['lpAll'], self::window());
+            self::fail('planned from a rate of 100%');
+        } catch (ValidationException $e) {
+            self::assertSame(['baseline'], array_keys($e->getFieldErrors()), 'the rate is refused, not the lift');
+            self::assertStringContainsString('100.0%', $e->getFieldErrors()['baseline']);
         }
         $tooLongs = [
             fn () => $this->controller()->landingPage(

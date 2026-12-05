@@ -88,6 +88,8 @@ $labels = [
     'start' => 'Start', 'end' => 'Must end by', 'cost_per_visitor' => 'Cost per visitor', 'plan' => 'Plan',
 ];
 $pct = static fn (?float $x, int $places = 1): string => $x === null ? '–' : number_format($x * 100, $places) . '%';
+// A setting as it was entered (99.5% is not 100%): up to two places, no trailing zeros.
+$setting = static fn (float $x): string => rtrim(rtrim(number_format($x * 100, 2, '.', ''), '0'), '.') . '%';
 $count = static fn (float|int $n): string => number_format((float) $n);
 $day = static fn (string $ymd): string => date('D M j, Y', (int) strtotime($ymd . ' 12:00:00'));
 $statusText = ['ok' => 'A sensible length', 'warn' => 'Long: over 4 weeks', 'bad' => 'Too long: over 8 weeks'];
@@ -274,7 +276,7 @@ template_top('Test Planner');
                     </tbody>
                 </table>
             </div>
-            <p class="form-text">A two-proportion z-test at <?php echo $pct(1 - $plan['settings']['alpha'], 0); ?> confidence and <?php echo $pct($plan['settings']['power'], 0); ?> power, <?php echo $plan['settings']['sides'] === 1 ? 'one-sided' : 'two-sided'; ?><?php echo $plan['settings']['comparisons'] > 1 ? ', each of the ' . (int) $plan['settings']['comparisons'] . ' challengers held to ' . $pct($plan['settings']['alpha_each'], 2) . ' (Bonferroni)' : ''; ?>. Lifts are relative to the rate now.</p>
+            <p class="form-text">A two-proportion z-test at <?php echo $setting(1 - $plan['settings']['alpha']); ?> confidence and <?php echo $setting($plan['settings']['power']); ?> power, <?php echo $plan['settings']['sides'] === 1 ? 'one-sided' : 'two-sided'; ?><?php echo $plan['settings']['comparisons'] > 1 ? ', each of the ' . (int) $plan['settings']['comparisons'] . ' challengers held to ' . $pct($plan['settings']['alpha_each'], 2) . ' (Bonferroni)' : ''; ?>. Lifts are relative to the rate now.</p>
         <?php } ?>
     </div>
 </div>

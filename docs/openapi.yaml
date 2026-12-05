@@ -6740,8 +6740,8 @@ paths:
         weight sets the pace), its baseline and traffic, its start, and how
         far it has come (TestPlanForTest). Any figure can be sent instead.
         `show` is `real` unless sent. Needs read scope on `rotators` and on
-        `reports`; a role without campaign data gets the counts as null and
-        `masked: true`.
+        `reports`, and a role with access to campaign data (a 403 without
+        it): a plan is the rule's traffic in another form.
       operationId: rotatorRuleTestPlan
       parameters:
         - $ref: "#/components/parameters/period"
@@ -16784,8 +16784,8 @@ paths:
         them: its versions and weights, its baseline and traffic, its start,
         and how far it has come (TestPlanForTest). Any figure can be sent
         instead. `show` is `real` unless sent. Needs read scope on
-        `landing_pages` and on `reports`; a role without campaign data gets
-        the counts as null and `masked: true`.
+        `landing_pages` and on `reports`, and a role with access to campaign
+        data (a 403 without it): a plan is the test's traffic in another form.
       operationId: landingPageTestPlan
       parameters:
         - $ref: "#/components/parameters/period"
@@ -17739,8 +17739,9 @@ components:
       name: start
       in: query
       description: >-
-        The day the test starts, YYYY-MM-DD in the account's zone; today for
-        the calculator, the test's first click for a test, when absent.
+        The day the test starts, YYYY-MM-DD in the account's zone, from
+        2000-01-01 to 2100-12-31; today for the calculator, the test's first
+        click for a test, when absent.
       schema:
         type: string
         format: date
@@ -17748,8 +17749,9 @@ components:
       name: end
       in: query
       description: >-
-        A day the test should stop by, YYYY-MM-DD, after start: the plan's
-        power_check says what the test can catch by then.
+        A day the test should stop by, YYYY-MM-DD, after start and by
+        2100-12-31: the plan's power_check says what the test can catch by
+        then.
       schema:
         type: string
         format: date
@@ -22322,11 +22324,7 @@ components:
         published test duration planner. Rates, lifts and power are
         fractions (0.032 is 3.2%). With uneven weights the version with the
         fewest visitors sets the pace. A plan longer than 520 weeks (ten
-        years) is refused with a 422 under `plan`. In a test's own plan
-        masked for a role without campaign data, every figure the test's
-        traffic can be read back from is null (counts, costs, exact days, and
-        the lift and power reached by a day); whole weeks, days and dates
-        stay.
+        years) is refused with a 422 under `plan`.
       properties:
         variants: {type: integer, description: "Versions, counting the control"}
         baseline_rate: {type: number}

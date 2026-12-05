@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Exception\ValidationException;
-use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\TestPlanParams;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Stats\TestSizing;
 
 /**
- * GET /reports/test-plan's chain (TestPlansController::calculator) and the
- * mask a test's own plan answers a role without campaign data with.
+ * GET /reports/test-plan's chain (TestPlansController::calculator).
  */
 final class TestPlanParamsTest extends TestCase
 {
@@ -59,41 +57,17 @@ final class TestPlanParamsTest extends TestCase
         self::assertSame('bad', $plan['status']);
     }
 
-    /**
-     * A masked plan carries nothing the test's traffic can be read back
-     * from: two tests that differ only in their visitors a day, finishing in
-     * the same week and needing the same more days, answer the same.
-     */
-    public function testAMaskedPlanIsTheSameAtAnyTrafficInTheSameWeek(): void
+    public function testADayOutsideTheCenturiesAPlanCanNameIsRefused(): void
     {
-        $answers = [];
-        foreach ([1234.0, 1236.5] as $daily) {
-            $plan = TestSizing::plan([
-                'variants' => 3, 'base' => 0.032, 'mde' => 0.2, 'daily' => $daily, 'weights' => [50, 25, 25],
-                'upstream' => 0.18, 'cost' => 0.42,
-                'start' => '2026-11-20', 'end' => '2026-12-18', 'today' => '2026-12-01',
-                'visitors_so_far' => [9000, 4500, 4400],
-            ]);
-            self::assertArrayNotHasKey('problems', $plan);
-            $response = ['data' => [
-                'versions' => [['id' => 1, 'weight' => 50, 'visitors' => 9000, 'conversions' => 288]],
-                'measured' => ['days' => 11.5, 'baseline_rate' => 0.032, 'visitors_per_day' => $daily],
-                'plan' => $plan,
-            ]];
-            $answers[] = CampaignFigures::mask(
-                $response,
-                [...CampaignFigures::SPLIT_TEST, ...CampaignFigures::TEST_PLAN]
-            );
+        foreach (['start' => '9999-01-01', 'end' => '1999-12-31'] as $name => $day) {
+            try {
+                self::calculator(['baseline' => '3', 'visitors_per_day' => '1000', $name => $day]);
+                self::fail("planned from $name $day");
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey($name, $e->getFieldErrors());
+            }
         }
-        self::assertSame($answers[0]['data']['plan']['weeks'], $answers[1]['data']['plan']['weeks']);
-        self::assertSame($answers[0], $answers[1]);
-        self::assertNull($answers[0]['data']['plan']['exact_days']);
-        self::assertNull($answers[0]['data']['plan']['faster']['looser']['exact_days']);
-        foreach (['power_now', 'detectable_lift_now', 'visitors_per_variant'] as $read) {
-            self::assertNull($answers[0]['data']['plan']['progress'][$read], "$read gives the visitors so far");
-        }
-        self::assertNull($answers[0]['data']['plan']['at_planned_end']['power']);
-        $settings = $answers[0]['data']['plan']['settings'];
-        self::assertSame(0.8, $settings['power'], 'the power asked for is a setting, not a figure');
+        $plan = self::calculator(['baseline' => '3', 'visitors_per_day' => '1000', 'start' => TestPlanParams::LAST_DAY]);
+        self::assertSame(4, strlen(explode('-', $plan['planned_end'])[0]), 'the last start still ends in a four-digit year');
     }
 }

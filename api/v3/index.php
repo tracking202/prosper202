@@ -643,7 +643,6 @@ try {
         $otherCurrencies = \Api\V3\Support\CampaignFigures::OTHER_CURRENCIES;
         $reportFigures = [...\Api\V3\Support\CampaignFigures::REPORT, ...$otherCurrencies];
         $splitTestFigures = \Api\V3\Support\CampaignFigures::SPLIT_TEST;
-        $testPlanFigures = [...$splitTestFigures, ...\Api\V3\Support\CampaignFigures::TEST_PLAN];
         $matchFigures = [...\Api\V3\Support\CampaignFigures::MATCH_METHODS, ...$otherCurrencies];
         // The summary's own counts (people, refunds, unmatched conversions) are campaign figures too.
         $summaryFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::SUMMARY];
@@ -1254,14 +1253,20 @@ try {
             return $campaignFigures($split::asSeenBy($crud($split)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures);
         });
         // How big that split test has to be, sized from its own clicks
-        // (TestPlansController), asked and masked as the split test is.
-        $router->get('/landing-pages/{id}/test-plan', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $testPlanFigures) {
+        // (TestPlansController). A plan is the test's traffic put through
+        // settings the caller chooses (the lift, the window, the filters), so
+        // no masked form of it keeps the traffic hidden: it is asked for, as
+        // Analyze › Test Planner is. GET /reports/test-plan plans from the
+        // figures a caller sends, for any role.
+        $router->get('/landing-pages/{id}/test-plan', function ($ctx) use ($crud, $auth, $db, $queryParams) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
             $auth->requireScope('reports:read');
-            return $campaignFigures($crud(\Api\V3\Controllers\TestPlansController::class)->landingPage(PathId::of($ctx), $queryParams), $testPlanFigures);
+            return $crud(\Api\V3\Controllers\TestPlansController::class)->landingPage(PathId::of($ctx), $queryParams);
         });
-        $router->get('/rotators/{id}/rules/{ruleId}/test-plan', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $testPlanFigures) {
+        $router->get('/rotators/{id}/rules/{ruleId}/test-plan', function ($ctx) use ($crud, $auth, $db, $queryParams) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
             $auth->requireScope('reports:read');
-            return $campaignFigures($crud(\Api\V3\Controllers\TestPlansController::class)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $testPlanFigures);
+            return $crud(\Api\V3\Controllers\TestPlansController::class)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams);
         });
 
         // ── Multi-touch attribution ──────────────────────────────────────

@@ -189,6 +189,10 @@ final class TestPlansController
             if ($measuredRate === null) {
                 $missing['baseline'] = ($visitors === 0 ? 'The test has no clicks in this window' : 'The test has no conversions in this window')
                     . ' to read a baseline from: give the conversion rate it starts from, a percent such as 3.2';
+            } elseif ($measuredRate >= 1) {
+                // Not a lift's fault: no lift on a rate of 100% or more is a rate.
+                $missing['baseline'] = sprintf('The test converts at %s%% in this window, which no lift can be planned on', number_format($measuredRate * 100, 1))
+                    . ': give the conversion rate it starts from, a percent below 100 such as 3.2';
             } else {
                 $in['base'] = $measuredRate;
             }
