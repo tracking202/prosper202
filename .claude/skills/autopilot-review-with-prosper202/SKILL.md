@@ -164,10 +164,11 @@ coverage limitation and never equate absent rows with zero traffic:
   would let the plan raise it). A cut with no `paired_with` whose
   reason says "to keep within the ... weekly budget" is there because the
   budget given is under last week's spend.
-- **A cut with no `paired_with`** must be beneficial on its own; do not
-  describe an individually harmful cut as a standalone improvement. For a
-  profitable source, require stronger evidence before approving a cut,
-  especially when the user gave no lower budget.
+- **Any other cut** that loses money on its own is there only to keep within
+  a weekly budget under last week's spend (its reason says so); never present
+  it as an improvement in itself. For a profitable source, require stronger
+  evidence before approving a cut, especially when the user gave no lower
+  budget.
 - **Sales still to come:** the model counts late sales (`learned`); a source
   whose sales arrive days after the click looks worse in the last week than it
   is. Do not override a move only because the last few days look thin.
