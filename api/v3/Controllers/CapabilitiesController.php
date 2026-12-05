@@ -287,6 +287,9 @@ class CapabilitiesController
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,
+                    // /learning: values learned from the account's own data in
+                    // place of expert defaults; refresh, hold and release.
+                    'learning' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the

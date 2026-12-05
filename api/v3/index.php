@@ -1164,6 +1164,21 @@ try {
             $auth->requirePermission($db, 'access_to_campaign_data');
         }]);
 
+        // ── Learning: values learned from the account's own data ──────────
+        // (Prosper202\Learning) in place of expert defaults. Learned values
+        // and their evidence come from cost and income, so every route asks
+        // access_to_campaign_data. A refresh runs learners within a time
+        // budget and has no preview (dry_run is refused with 422).
+        $router->group('/learning', function (Router $r) use ($crud, $payload, $queryParams) {
+            $cls = \Api\V3\Controllers\LearningController::class;
+            $r->get('', fn() => $crud($cls)->list($queryParams));
+            $r->post('/refresh', fn() => $crud($cls)->refresh($payload));
+            $r->post('/hold', fn() => $crud($cls)->hold($payload));
+            $r->post('/release', fn() => $crud($cls)->release($payload));
+        }, [static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+        }]);
+
         // ── Ad connections: ad platform accounts reached through their API ─
         // Setup's, like the destinations they set up. Not stageable: a body
         // carries a key, and a check or setup is a call to the platform.
@@ -1942,6 +1957,7 @@ try {
                     . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
+                'learning'      => '/learning[/refresh|/hold|/release]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
                 'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',

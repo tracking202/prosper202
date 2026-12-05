@@ -61,6 +61,9 @@ final class MiscTables
             self::reviewPlanRuns(),
             // What each account's fatigue history taught its fatigue report
             self::fatigueLearning(),
+            // Learned settings
+            self::learnedSettings(),
+            self::learnedSettingHistory(),
             // DNI tables
             self::dniNetworks(),
             // Slack notices waiting to be sent
@@ -801,6 +804,66 @@ final class MiscTables
                 `result` mediumtext NOT NULL,
                 PRIMARY KEY (`user_id`, `source`),
                 KEY `learned_at` (`learned_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * One value learned from an account's own data per setting and subject
+     * (Prosper202\Learning): what the last check found (status), the
+     * learned value only while status is learned (or a failure keeps the
+     * last accepted one, Resolution::STALE_DAYS), the expert default it
+     * was judged against, the backtest's verdict and when to check again.
+     * held_default is an expert's pin of the default, which the cron leaves.
+     */
+    public static function learnedSettings(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LEARNED_SETTINGS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LEARNED_SETTINGS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `setting_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `subject_kind` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `subject_id` int(10) unsigned NOT NULL,
+                `learner_version` int(10) unsigned NOT NULL,
+                `status` varchar(12) NOT NULL,
+                `value_json` mediumtext DEFAULT NULL,
+                `default_json` mediumtext NOT NULL,
+                `evidence_json` mediumtext DEFAULT NULL,
+                `verdict_json` mediumtext DEFAULT NULL,
+                `failure_reason` varchar(255) DEFAULT NULL,
+                `checked_at` int(10) unsigned DEFAULT NULL,
+                `fitted_at` int(10) unsigned DEFAULT NULL,
+                `failures` smallint(5) unsigned NOT NULL DEFAULT 0,
+                `next_check_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`user_id`, `setting_key`, `subject_kind`, `subject_id`),
+                KEY `next_check_at` (`next_check_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Each change of a learned setting's status or value, newest last;
+     * LearnedSettingStore keeps the newest HISTORY_KEEP per setting and
+     * subject.
+     */
+    public static function learnedSettingHistory(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LEARNED_SETTING_HISTORY,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LEARNED_SETTING_HISTORY . "` (
+                `history_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `setting_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `subject_kind` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `subject_id` int(10) unsigned NOT NULL,
+                `changed_at` int(10) unsigned NOT NULL,
+                `learner_version` int(10) unsigned NOT NULL,
+                `status` varchar(12) NOT NULL,
+                `value_json` mediumtext DEFAULT NULL,
+                `verdict_json` mediumtext DEFAULT NULL,
+                PRIMARY KEY (`history_id`),
+                KEY `setting_subject` (`user_id`, `setting_key`, `subject_kind`, `subject_id`, `history_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
