@@ -559,6 +559,53 @@ final class SharingIntegrationTest extends TestCase
         $this->assertSame(0, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'fatigue.wear'")->fetchColumn());
     }
 
+    /**
+     * The run reads who has a tool switched on once, at its start, and posts
+     * each queued row later: the owner who switches off in between is refused
+     * only by the re-read under the account's lock before the post. The
+     * switch-off is the owner's save on another session, made while the run
+     * posts another account's row (and holds that account's lock, not this
+     * one's), and it leaves this account's row queued, so nothing but the
+     * re-read stands between it and the service. A delete drops the queued
+     * rows as well, so it is not this test's case.
+     */
+    public function testASwitchOffWhileEarlierQueuedRowsArePostedSendsNothingOfThatTool(): void
+    {
+        $this->fatigue->figures[self::OTHER] = Figures::fatigue();
+        $this->optIn(self::OWNER);
+        $this->optIn(self::OTHER);
+        $this->assertSame(2, $this->sender($this->client($this->deadUrl()))->run(time(), time() + 60)['queued']);
+        $queued = $this->store()->queued(BenchmarkStore::KIND_CONTRIBUTE);
+        $this->assertCount(2, $queued);
+        [$first, $victim] = [$queued[0], $queued[1]];
+        $victimId = (int) $victim['user_id'];
+        $this->assertNotSame((int) $first['user_id'], $victimId);
+
+        $url = ($this->service ??= StandInService::start(self::STANDIN_ENV))->url();
+        $other = self::otherSession();
+        $other->query('SET SESSION innodb_lock_wait_timeout = 2');
+        $switchedOff = false;
+        $client = function () use ($url, $other, $victimId, &$switchedOff): BenchmarksClient {
+            if (!$switchedOff) {
+                (new BenchmarkStore(new Connection($other), $this->registry()))
+                    ->save($victimId, 'ecommerce', 'europe', [FatigueWear::TOOL => false], time());
+                $switchedOff = true;
+            }
+
+            return new BenchmarksClient($url, 5);
+        };
+        $tally = $this->sender($client)->run(time(), time() + 60);
+        $other->close();
+
+        $this->assertTrue($switchedOff, 'The owner\'s switch-off ran during the run.');
+        $this->assertFalse($this->store()->switches($victimId)[FatigueWear::TOOL]);
+        $posted = $this->posted('contribute');
+        $this->assertCount(1, $posted, 'A contribution was posted after its owner switched the tool off.');
+        $this->assertStringContainsString(substr((string) $first['payload'], 1, -1), $posted[0]['body'], 'The one posted is the other account\'s.');
+        $this->assertSame(1, $tally['sent'], (string) json_encode($tally));
+        $this->assertSame(BenchmarkStore::QUEUED, $this->latest($victimId)['status'], 'The switched-off row stays unsent.');
+    }
+
     public function testADeleteDropsTheToolsContributionsStillWaitingToBePosted(): void
     {
         $this->optIn(self::OWNER, [FatigueWear::TOOL => true, PaybackLifetime::TOOL => true]);

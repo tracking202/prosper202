@@ -22849,7 +22849,19 @@ components:
       description: What the account's payback model learned, present when one is fitted
       properties:
         data_through: {type: integer, description: The moment the data was read}
-        counts: {type: object, additionalProperties: true}
+        counts:
+          type: object
+          additionalProperties: true
+          properties:
+            sampled_share:
+              type: number
+              description: >-
+                The share of the account's customers the fit read, 0 to 1. A
+                book of more than 25,000 subscriptions and buyers is fitted on
+                a sample of whole customers, the same ones on every fit, so its
+                forecasts, ranges and cost ceilings can differ from a fit on
+                every customer. Absent on a model fitted before it was
+                recorded, which read every customer.
         churn_model:
           type: object
           nullable: true

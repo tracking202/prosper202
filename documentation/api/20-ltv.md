@@ -260,7 +260,11 @@ A fit that fails is tried again an hour later, then after twice as long
 each time it fails again, at most a day; `learning.last_failure` says why
 the last one failed and when the next is due. The model is fitted from the
 account's own customers, in its currency, and stored in
-`202_payback_learning`; nothing is sent anywhere.
+`202_payback_learning`; nothing is sent anywhere. A book of more than
+25,000 subscriptions and buyers is fitted on a sample of whole customers,
+the same ones on every fit, and `learning.counts.sampled_share` gives the
+share read (absent means every customer): a sampled fit's forecasts,
+ranges and cost ceilings can differ from a fit on every customer.
 
 A measured problem stops the model's figures on a row unless it is only
 about too little history (`learning.problem_decisions` gives each

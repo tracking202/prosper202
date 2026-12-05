@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -192,6 +193,9 @@ func ltvPaybackNote(data []byte) string {
 				State    string `json:"state"`
 				Sentence string `json:"sentence"`
 			} `json:"shared_benchmark"`
+			Counts *struct {
+				SampledShare *float64 `json:"sampled_share"`
+			} `json:"counts"`
 		} `json:"learning"`
 	}
 	if json.Unmarshal(data, &resp) != nil {
@@ -260,6 +264,11 @@ func ltvPaybackNote(data []byte) string {
 			}
 			if l.SharedBenchmark != nil && l.SharedBenchmark.Sentence != "" {
 				line += " " + l.SharedBenchmark.Sentence
+			}
+			if l.Counts != nil && l.Counts.SampledShare != nil && *l.Counts.SampledShare < 1 {
+				line += fmt.Sprintf(" The book is large, so the model was fitted on %d%% of its customers (the same ones every fit);"+
+					" figures can differ from a fit on every customer (learning.counts.sampled_share).",
+					max(1, int(math.Round(*l.Counts.SampledShare*100))))
 			}
 			parts = append(parts, line)
 		case "none":

@@ -309,3 +309,20 @@ func TestLtvPaybackRefitFailureIsTheServers(t *testing.T) {
 		t.Errorf("stdout = %q", stdout)
 	}
 }
+
+func TestLtvPaybackNoteSaysWhenTheFitReadASample(t *testing.T) {
+	sampled := ltvPaybackNote([]byte(`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null,
+		"counts":{"monthly":30000,"sampled_share":0.4}}}`))
+	if !strings.Contains(sampled, "fitted on 40% of its customers") || !strings.Contains(sampled, "can differ from a fit on every customer") {
+		t.Errorf("sampled note = %q", sampled)
+	}
+	for _, body := range []string{
+		`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null,"counts":{"monthly":10,"sampled_share":1}}}`,
+		`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null,"counts":{"monthly":10}}}`,
+		`{"data":[],"total":{"main":null},"learning":{"status":"fitted","reason":null}}`,
+	} {
+		if note := ltvPaybackNote([]byte(body)); strings.Contains(note, "%") || strings.Contains(note, "sample") {
+			t.Errorf("every customer read, note = %q", note)
+		}
+	}
+}
