@@ -51,6 +51,7 @@ final class RolePermissionTest extends TestCase
         'GET /reports/daypart' => '$reportFigures',
         'GET /reports/weekpart' => '$reportFigures',
         'GET /reports/groups' => '$reportFigures',
+        'GET /reports/late-sales' => '$lateSalesFigures',
         'GET /reports/payout' => '$payoutFigures',
         'GET /rotators/{id}/stats' => '$reportFigures',
         'GET /rotators/{id}/rules/{ruleId}/split-test' => '$splitTestFigures',
