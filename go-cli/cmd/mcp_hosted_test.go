@@ -50,6 +50,8 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"review_plan_create":           {"name": "Weekly", "target_mode": "cpa", "target": "40", "check": []interface{}{"wasted_spend:weekly"}},
 	"review_plan_update":           {"plan": map[string]interface{}{"name": "Weekly", "target_mode": "cpa", "target": 35, "checks": []interface{}{map[string]interface{}{"check": "pacing", "cadence": "weekly"}}}},
 	"maxx_experiment_edit_link":    {"key": "exp_abcdefgh1234"},
+	"learning_hold":                {"key": "test.threshold"},
+	"learning_release":             {"key": "test.threshold"},
 
 	"ad_campaign_activate":     {"id": "cmpn_1"},
 	"ppc_account_pixel_create": {"type_id": "4", "code": "https://network.example/pb?c=[[subid]]"},
@@ -699,6 +701,8 @@ var mcpNotHostedInput = map[string]string{
 	"destination_hash_match":    `{"value":"jo@example.com"}`,
 	"review_plan_create":        `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
 	"review_plan_update":        `{"id":"4","target":"35"}`,
+	"learning_hold":             `{"key":"test.threshold"}`,
+	"learning_release":          `{"key":"test.threshold"}`,
 }
 
 // mcpHitPrefix counts the requests to a path under prefix, past the version

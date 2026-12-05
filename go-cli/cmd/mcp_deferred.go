@@ -405,6 +405,22 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_channel_mix", Command: []string{"report", "channel-mix"}, Title: "Channel mix: what each traffic source adds", Kind: mcpRead, Omit: append([]string{"weekly"}, rareFilters...),
 		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
 		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
+
+	// What Prosper202 learned (My Account › What Prosper202 Learned): values learned from the account's own
+	// data that replaced an expert default only where they did better on its past results. The learning
+	// area is not one an AI connection's key reaches, and the writes are not stageable.
+	{Name: "learning_list", Command: []string{"learning", "list"}, Title: "What Prosper202 learned", Kind: mcpRead, NotHosted: true,
+		Note:  "Each setting and subject: the value used now (source learned or default), held, the evidence and the backtest verdict.",
+		Words: []string{"learned settings", "what prosper202 learned from my data", "expert defaults", "why is this setting used"}},
+	{Name: "learning_refresh", Command: []string{"learning", "refresh"}, Title: "Learn settings now", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Note:  "A learned value is used only where it beat the expert default on the account's past data.",
+		Words: []string{"relearn settings", "learn from my data now", "learned settings"}},
+	{Name: "learning_hold", Command: []string{"learning", "hold"}, Title: "Keep a setting's expert default", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Required: []string{"key"},
+		Words:    []string{"keep the expert default", "stop using a learned value", "learned settings"}},
+	{Name: "learning_release", Command: []string{"learning", "release"}, Title: "Learn a held setting again", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Required: []string{"key"},
+		Words:    []string{"use the learned value again", "release a held setting", "learned settings"}},
 }
 
 func skillArg() mcpArg {
