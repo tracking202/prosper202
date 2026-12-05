@@ -101,7 +101,7 @@ var reportFatigueCmd = &cobra.Command{
 			opts.Fields = reportFatigueColumns
 		}
 		output.RenderWith(rows, opts)
-		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.Statuses.OverTarget, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote)))
+		noteForPeople(cmd, fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.Statuses.OverTarget, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, resp.TodayLeftOut, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote)))
 		return nil
 	},
 }
@@ -146,7 +146,7 @@ func fatigueParams(cmd *cobra.Command) (map[string]string, error) {
 
 // fatigueNote is the line under the table: what is worn, what the wear cost,
 // and what the table cannot show.
-func fatigueNote(worn, wearing, overTarget int, wearCost *float64, currency string, truncated bool, salesNote string) string {
+func fatigueNote(worn, wearing, overTarget int, wearCost *float64, currency string, truncated, todayLeftOut bool, salesNote string) string {
 	parts := []string{fmt.Sprintf("%d worn out, %d wearing, %d over target.", worn, wearing, overTarget)}
 	if wearCost != nil && *wearCost > 0 {
 		parts = append(parts, fmt.Sprintf("Lost to wear in the last 7 days: %.2f %s.", *wearCost, currency))
@@ -157,7 +157,10 @@ func fatigueNote(worn, wearing, overTarget int, wearCost *float64, currency stri
 	if salesNote != "" {
 		parts = append(parts, salesNote)
 	}
-	parts = append(parts, "Today is left out while its sales come in.")
+	// A window that ends before today has nothing of today to leave out.
+	if todayLeftOut {
+		parts = append(parts, "Today is left out while its sales come in.")
+	}
 	return strings.Join(parts, " ")
 }
 

@@ -84,7 +84,8 @@ final class FatigueModel
      * @param array{ads: list<array{name: string, has_conv?: bool, days: list<array{d: int, impr: float|int,
      *     clicks: float|int, spend?: float|int, conv?: float|int, revenue?: float|int}>}>,
      *     has_spend: bool, has_conv: bool, first: int, last: int} $data
-     *     days are whole day numbers (days since 1970-01-01 of the account's calendar), each ad's in order
+     *     days are whole day numbers (days since 1970-01-01 of the account's calendar), each ad's in order;
+     *     or FatigueInput::data(), read under the same settled days as $opts names
      * @param array{target?: ?float, lead?: ?int, events?: string, settled?: ?int, salesSettled?: ?int} $opts
      *     events: the word a thin ad's reason counts its events in (the JavaScript engine's "clicks"; "sales"
      *     when the events are sales); settled: the last day whose events are all in (a day number, as the
@@ -99,24 +100,20 @@ final class FatigueModel
             : self::DEFAULT_LEAD;
         $settled = $opts['settled'] ?? null;
         $salesSettled = $opts['salesSettled'] ?? $settled;
-        $tot = ['impr' => 0.0, 'clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0];
-        // The same sums over the ads whose sales are counted: all of them unless marked.
-        $sold = ['clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0, 'revenue' => 0.0];
-        foreach ($data['ads'] as $ad) {
-            $counted = $ad['has_conv'] ?? true;
-            foreach ($ad['days'] as $r) {
-                $tot['impr'] += $r['impr'];
-                $tot['clicks'] += $r['clicks'];
-                $tot['spend'] += $r['spend'] ?? 0;
-                $tot['conv'] += $r['conv'] ?? 0;
-                if ($counted && ($salesSettled === null || $r['d'] <= $salesSettled)) {
-                    $sold['clicks'] += $r['clicks'];
-                    $sold['spend'] += $r['spend'] ?? 0;
-                    $sold['conv'] += $r['conv'] ?? 0;
-                    $sold['revenue'] += $r['revenue'] ?? 0;
-                }
+        // Every input goes through FatigueInput: the days the model reads,
+        // and the account's sums folded over every day.
+        if (!isset($data['folded'])) {
+            $input = new FatigueInput($settled, $opts['salesSettled'] ?? null);
+            foreach ($data['ads'] as $ad) {
+                $input->add($ad);
             }
+            $data = $input->data($data['has_spend'], $data['has_conv'], $data['first'], $data['last']);
         }
+        if ($data['folded']['settled'] !== $settled || $data['folded']['salesSettled'] !== $salesSettled) {
+            throw new \LogicException('The input was read for other settled days than the ones asked');
+        }
+        // The account's sums; sold: over the ads whose sales are counted (all of them unless marked).
+        ['tot' => $tot, 'sold' => $sold] = $data['folded'];
         $hasConv = $data['has_conv'];
         $hasSpend = $data['has_spend'];
         $pooledCvr = $hasConv && $sold['clicks'] > 0 ? $sold['conv'] / $sold['clicks'] : null;
@@ -498,6 +495,14 @@ final class FatigueModel
                 ];
             }
         }
+        // The days FatigueInput folded (before), read as sums from the ad's first day.
+        $before = $ad['before'] ?? ['through' => null, 'n' => 0, 'impr' => 0.0, 'clicks' => 0.0, 'spend' => 0.0,
+            'conv' => 0.0];
+        $after = static fn (array $rows): array => $before['through'] === null ? $rows : array_values(array_filter(
+            $rows,
+            static fn (array $r): bool => $r['d'] > $before['through']
+        ));
+        $actAfter = $after($act);
         $t0 = $act !== [] ? $act[0]['d'] : 0;
         foreach ($act as $k => $r) {
             $act[$k]['t'] = $r['d'] - $t0;
@@ -537,12 +542,14 @@ final class FatigueModel
         $spendS7 = self::sum($s7, 'spend');
         $convS7 = self::sum($s7, 'conv');
         $o = [
-            'name' => $ad['name'], 'days' => $act, 'win' => $win, 'first' => $act !== [] ? $t0 : null, 'last' => $last,
+            'name' => $ad['name'], 'win' => $win, 'first' => $act !== [] ? $t0 : null, 'last' => $last,
             'launched' => $act !== [] && $t0 > $data['first'],
-            'ageDays' => $act !== [] ? $last - $t0 + 1 : 0, 'activeDays' => count($act),
+            'ageDays' => $act !== [] ? $last - $t0 + 1 : 0, 'activeDays' => $before['n'] + count($actAfter),
             'stopped' => $last !== null && $last < $data['last'] - 2,
-            'impr' => self::sum($act, 'impr'), 'clicks' => self::sum($act, 'clicks'),
-            'spend' => self::sum($act, 'spend'), 'conv' => self::sum($act, 'conv'),
+            'impr' => self::sum($actAfter, 'impr', $before['impr']),
+            'clicks' => self::sum($actAfter, 'clicks', $before['clicks']),
+            'spend' => self::sum($actAfter, 'spend', $before['spend']),
+            'conv' => self::sum($actAfter, 'conv', $before['conv']),
             'spend7' => self::sum($r7, 'spend'), 'impr7' => self::sum($r7, 'impr'),
             'clicks7' => self::sum($r7, 'clicks'), 'conv7' => self::sum($r7, 'conv'),
             'status' => 'thin', 'why' => null, 'hasConv' => $hasConv,
@@ -618,7 +625,8 @@ final class FatigueModel
         // The sale rate per event, pulled toward the account's with five
         // sales' worth of weight.
         $o['cvr'] = $pooledCvr
-            ? (self::sum($sold, 'conv') + 5) / (self::sum($sold, 'clicks') + 5 / $pooledCvr)
+            ? (self::sum($after($sold), 'conv', $before['conv']) + 5)
+                / (self::sum($after($sold), 'clicks', $before['clicks']) + 5 / $pooledCvr)
             : null;
         $o['cpaNow'] = $o['cpm7'] !== null && $o['cvr'] ? fdiv($o['cpm7'], 1000 * $o['ctrNow'] * $o['cvr']) : null;
         if ($o['cpaNow'] !== null && $target) {
@@ -1629,9 +1637,9 @@ final class FatigueModel
     }
 
     /** @param list<array<string, int|float>> $rows */
-    private static function sum(array $rows, string $key): float
+    private static function sum(array $rows, string $key, float $from = 0.0): float
     {
-        $s = 0.0;
+        $s = $from;
         foreach ($rows as $r) {
             $s += $r[$key] ?? 0;
         }

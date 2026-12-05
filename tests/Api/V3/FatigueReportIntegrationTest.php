@@ -32,6 +32,9 @@ final class FatigueReportIntegrationTest extends TestCase
     private const ZONE = 'America/New_York';
     private const DAYS = 21;
 
+    /** The limit the long read is run at (testManyAdsOverALongWindowAreReadInLittleMemory). */
+    private const LONG_READ_LIMIT = '14M';
+
     /** utm_content ids: a falling ad, a steady ad, and one only the other account's clicks carry. */
     private const FALLING = 640101;
     private const STEADY = 640102;
@@ -356,6 +359,147 @@ final class FatigueReportIntegrationTest extends TestCase
     }
 
     /** Clicks that cost nothing have no cost per sale and no target, never a target of 0. */
+    /**
+     * A long window is read a few ads at a time and only the days the model
+     * reads are kept (FatigueInput): the answer is the model's over every
+     * day the SQL holds, to the last bit. The ads are ranked by clicks in
+     * the opposite order of their ids, their costs carry cents (so the order
+     * the account's cost is summed in shows), one pauses for a month, one
+     * has days that cost and drew no click, one ran only in the first weeks
+     * and again yesterday.
+     */
+    public function testALongWindowAnswersAsTheModelOverEveryDay(): void
+    {
+        $from = -110;
+        $shapes = [
+            640106 => ['steady-long', 500],
+            640105 => ['paused-long', 400],
+            640104 => ['early-and-yesterday', 300],
+        ];
+        $raw = [];
+        foreach ($shapes as $id => [$name, $clicks]) {
+            self::q("INSERT INTO 202_utm_content SET utm_content_id = $id, utm_content = '$name'");
+            $days = [];
+            for ($t = $from; $t < self::DAYS; $t++) {
+                if ($name === 'paused-long' && $t >= -60 && $t < -30) {
+                    continue;
+                }
+                if ($name === 'early-and-yesterday' && $t >= $from + 20 && $t < self::DAYS - 1) {
+                    continue;
+                }
+                $n = $name === 'steady-long' && $t % 9 === 4 ? 0 : $clicks + ($t * 7) % 23;
+                $sales = $n === 0 ? 0 : (int) round($n * 0.05 * exp(0.004 * min(0, $t)));
+                $cost = round(0.13 * $n + 1.37 + (($t * 3) % 10) / 100, 2);
+                self::click(self::USER, $t, $id, self::OUR_AD, $n, $sales, $cost);
+                $days[] = [
+                    'd' => self::$firstDay + $t, 'impr' => $n, 'clicks' => $sales, 'spend' => $cost, 'conv' => $sales,
+                    'revenue' => 0.0, 'mix' => $n > 0 ? 1.0 : null,
+                ];
+            }
+            $raw[$name] = ['name' => $name, 'days' => $days];
+        }
+        $report = self::report([
+            'time_from' => (string) (self::$noon - 12 * 3600 + $from * 86400),
+            'time_to' => (string) (self::$noon + self::DAYS * 86400),
+            'by' => 'utm_content',
+        ]);
+        $settled = self::dayOf($report['sales_settled_through']);
+        // Ranked by clicks: the order the account's sums are folded in.
+        $ads = [$raw['steady-long'], $raw['paused-long'], $raw['early-and-yesterday']];
+        $first = self::$firstDay + $from;
+        $last = self::$firstDay + self::DAYS - 1;
+        $data = ['ads' => $ads, 'has_spend' => true, 'has_conv' => true, 'first' => $first, 'last' => $last];
+        $model = FatigueModel::analyze(
+            $data,
+            ['events' => 'sales', 'settled' => $settled, 'salesSettled' => $settled]
+        );
+        $expected = FatigueController::present(
+            $model,
+            $data,
+            ['steady-long' => 640106, 'paused-long' => 640105, 'early-and-yesterday' => 640104],
+            'utm_content'
+        );
+        // The hour mix the SQL works out is one number for every day here, but a day's offset against
+        // its week's (log of mix over mix) is not exactly 0 in floating point: rates and odds are compared
+        // to 1e-12, and every sum (which no mix touches) to the last bit.
+        self::assertSame(array_column($expected['data'], 'name'), array_column($report['data'], 'name'));
+        foreach ($expected['data'] as $k => $row) {
+            foreach ($row as $field => $value) {
+                $what = "{$row['name']}: $field";
+                if (is_float($value) && !in_array($field, ['spend', 'spend_7d', 'cost_per_sale_7d'], true)) {
+                    $near = 1e-12 * max(1.0, abs($value));
+                    self::assertEqualsWithDelta($value, $report['data'][$k][$field], $near, $what);
+                } else {
+                    self::assertSame($value, $report['data'][$k][$field], $what);
+                }
+            }
+        }
+        foreach (['avg_cost_per_sale', 'spend_7d', 'judged', 'statuses'] as $key) {
+            self::assertSame($expected['summary'][$key], $report['summary'][$key], "summary $key");
+        }
+        foreach (['first_day', 'last_day', 'target', 'target_basis'] as $key) {
+            self::assertSame($expected[$key], $report[$key], $key);
+        }
+        self::assertGreaterThan(0, $report['summary']['judged']);
+        self::assertSame(3, $report['ads_read']);
+    }
+
+    /**
+     * A long window of many ads is read without holding every day of every
+     * ad (FatigueInput keeps about 40 an ad): 90 ads of 400 days, read in a
+     * child process at a memory limit the report fits in only that way.
+     */
+    public function testManyAdsOverALongWindowAreReadInLittleMemory(): void
+    {
+        $from = -380;
+        $rows = [];
+        $id = 6450000;
+        for ($a = 0; $a < 90; $a++) {
+            $utm = 640110 + $a;
+            self::q("INSERT INTO 202_utm_content SET utm_content_id = $utm, utm_content = 'long-$a'");
+            for ($t = $from; $t < self::DAYS - 1; $t++) {
+                $n = 200 + ($t * 7 + $a) % 41;
+                $sales = (int) round($n * 0.05);
+                $time = self::$noon + $t * 86400;
+                $rows[] = '(' . self::USER . ', ' . ++$id . ", $time, 0, 1, 1, 0, 0, '0', $utm, " . self::OUR_AD
+                    . ", $n, $n, $sales, 1, 0, 0, 0, 0, " . round(0.13 * $n, 2) . ')';
+                if (count($rows) === 2000) {
+                    self::insertClicks($rows);
+                    $rows = [];
+                }
+            }
+        }
+        self::insertClicks($rows);
+        $out = [];
+        $status = 0;
+        exec(
+            escapeshellarg(PHP_BINARY) . ' -d memory_limit=' . self::LONG_READ_LIMIT . ' '
+                . escapeshellarg(__DIR__ . '/fatigue-controller-memory-child.php') . ' ' . self::USER . ' '
+                . (self::$noon - 12 * 3600 + $from * 86400) . ' ' . (self::$noon + self::DAYS * 86400) . ' 2>&1',
+            $out,
+            $status
+        );
+        $text = implode("\n", $out);
+        self::assertSame(0, $status, $text);
+        $r = json_decode((string) end($out), true);
+        self::assertIsArray($r, $text);
+        self::assertSame(self::LONG_READ_LIMIT, $r['limit']);
+        self::assertSame(90, $r['ads']);
+        self::assertSame(90, $r['judged']);
+    }
+
+    /** @param list<string> $rows */
+    private static function insertClicks(array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+        self::q('INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_network_id, ppc_account_id,'
+            . ' aff_campaign_id, landing_page_id, keyword_id, variable_set_id, utm_content_id, text_ad_id, clicks,'
+            . ' click_out, leads, click_lead, click_filtered, click_bot, payout, income, cost) VALUES '
+            . implode(', ', $rows));
+    }
+
     public function testNoCostReadsNoTargetRatherThanAZeroOne(): void
     {
         for ($t = 0; $t < self::DAYS; $t++) {
