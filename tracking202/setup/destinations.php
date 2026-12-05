@@ -916,7 +916,7 @@ if ($logDestination !== null) {
                                 <?php echo p202_setup_options(p202_destination_ip_choices(), $postedAction === 'create_openai_ads' ? $value('oai_ip_address', 'full') : 'full'); ?>
                             </select>
                             <?php echo p202_setup_feedback($oaiErrors, 'settings.ip_address'); ?>
-                            <div class="form-text">Sent only with hashed user data on, and only whole: a platform reads the field as the visitor's own address.</div>
+                            <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server; a network names no visitor, so it never counts as the identifier a platform requires.</div>
                         </div>
                     </div>
                 </details>

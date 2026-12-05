@@ -24903,12 +24903,14 @@ components:
             Google Ads are sent no IP address.
         ip_address:
           type: string
-          enum: [full, none]
+          enum: [full, truncated, none]
           default: full
           description: >-
-            The visitor's IP address, with send_user_data on: full, sent as the click stored it; none, never sent.
-            There is no network-only choice: every platform reads the field as the visitor's own address, so an
-            address cut to its network would name someone else's. Only none is stored and served.
+            The visitor's IP address as it is sent, with send_user_data on: full, as the click stored it;
+            truncated, network only (an IPv4 address's /24, an IPv6 one's /48); none, never sent. A network
+            names no visitor, so it never counts as an identifier a platform requires: a Meta, TikTok or
+            LinkedIn event whose only customer field would be the network fails unsent. Only a value other
+            than full is stored and served.
         consent:
           type: object
           description: |

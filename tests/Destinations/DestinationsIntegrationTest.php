@@ -1728,14 +1728,15 @@ final class DestinationsIntegrationTest extends TestCase
         return new DestinationStore(new Connection(self::$db), [
             \Prosper202\Destinations\MetaCapiDestination::TYPE => new \Prosper202\Destinations\MetaCapiDestination($sender),
             \Prosper202\Destinations\TikTokEventsDestination::TYPE => new \Prosper202\Destinations\TikTokEventsDestination($sender),
+            \Prosper202\Destinations\LinkedInCapiDestination::TYPE => new \Prosper202\Destinations\LinkedInCapiDestination($sender),
         ]);
     }
 
     /**
      * Meta's Conversions API through the real queue: the visitor's browser
      * goes only with a conversion a pixel in that browser reported, the
-     * address goes whole or not at all as the destination's ip_address
-     * setting says (never cut to its network), and a visitor who refused
+     * address goes whole, cut to its network or not at all as the
+     * destination's ip_address setting says, and a visitor who refused
      * consent, or who may be in the EEA, the UK or Switzerland, is sent
      * nothing, as for every type that takes no consent signal.
      */
@@ -1761,13 +1762,14 @@ final class DestinationsIntegrationTest extends TestCase
         $token = ['access_token' => 'EAAB-test-token-0123456789abcdef'];
         $create = static fn (string $pixel, array $settings): int => (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta ' . $pixel, $settings + ['pixel_id' => $pixel], $token, time())['destination_id'];
         $full = $create('100000000001', ['send_user_data' => true, 'action_source' => 'website']);
+        $cut = $create('100000000002', ['send_user_data' => true, 'ip_address' => 'truncated', 'action_source' => 'website']);
         $none = $create('100000000003', ['send_user_data' => true, 'ip_address' => 'none', 'action_source' => 'website']);
         $server = $create('100000000004', ['send_user_data' => true, 'action_source' => 'system_generated']);
         $noUserData = $create('100000000005', ['action_source' => 'system_generated']);
+        self::assertSame('truncated', $store->get(1, $cut)['settings']['ip_address']);
         self::assertSame('none', $store->get(1, $none)['settings']['ip_address']);
         self::assertArrayNotHasKey('ip_address', $store->get(1, $full)['settings'], 'whole is the default and is not stored');
-        // A network address in a platform's field for the visitor's own would name another visitor.
-        foreach (['truncated', 'half', 1, ['none']] as $bad) {
+        foreach (['half', 'Truncated', 1, ['none']] as $bad) {
             try {
                 $create('100000000009', ['ip_address' => $bad]);
                 self::fail('refused: ip_address ' . json_encode($bad));
@@ -1793,9 +1795,10 @@ final class DestinationsIntegrationTest extends TestCase
         $pixelConv = $this->record(100, 'ORD-80');
         $fromPixel($pixelConv);
         $run = $queue()->sendDue(20, 5, time() + 1);
-        self::assertSame(4, $run['sent'], json_encode($run));
+        self::assertSame(5, $run['sent'], json_encode($run));
         $sent = $byPixel();
         self::assertSame('198.51.100.7', $sent['100000000001']['user_data']['client_ip_address'], 'the positive control: the whole address');
+        self::assertSame('198.51.100.0', $sent['100000000002']['user_data']['client_ip_address'], 'truncated: its /24');
         self::assertArrayNotHasKey('client_ip_address', $sent['100000000003']['user_data'], 'none: no address');
         self::assertSame($browser, $sent['100000000001']['user_data']['client_user_agent'], 'a pixel\'s request names the visitor\'s browser');
         self::assertSame('fb.1.' . (self::CLICK_TIME * 1000) . '.IwAR3xYz_fb-click', $sent['100000000001']['user_data']['fbc']);
@@ -1812,7 +1815,7 @@ final class DestinationsIntegrationTest extends TestCase
         $postback = $this->record(101, 'ORD-81');
         self::fixture("UPDATE 202_conversion_logs SET source='postback', pixel_type=0, user_agent='curl/8.5.0' WHERE conv_id=$postback");
         $run = $queue()->sendDue(20, 5, time() + 1);
-        self::assertSame([1, 3], [$run['sent'], $run['failed']], json_encode($run));
+        self::assertSame([1, 4], [$run['sent'], $run['failed']], json_encode($run));
         $sent = $byPixel();
         self::assertSame([100000000004], array_keys($sent));
         self::assertArrayNotHasKey('client_user_agent', $sent['100000000004']['user_data']);
@@ -1828,7 +1831,7 @@ final class DestinationsIntegrationTest extends TestCase
         $visit(102);
         $fromPixel($this->record(102, 'ORD-82'));
         $run = $queue(true)->sendDue(20, 5, time() + 1);
-        self::assertSame([0, 4], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([0, 5], [$run['sent'], $run['withheld']], json_encode($run));
         self::assertSame([], $this->capi);
         self::assertStringContainsString('EEA or UK', (string) self::deliveries($server)[2]['last_error']);
 
@@ -1848,13 +1851,13 @@ final class DestinationsIntegrationTest extends TestCase
         ));
         $fromPixel($this->record(103, 'ORD-83'));
         $run = $queue()->sendDue(20, 5, time() + 1);
-        self::assertSame([0, 4], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([0, 5], [$run['sent'], $run['withheld']], json_encode($run));
         self::assertSame([], $this->capi);
         self::assertStringStartsWith(DestinationQueue::REFUSED, (string) self::deliveries($none)[3]['last_error']);
 
-        // TikTok takes the same facts: its ttclid, the browser from the pixel, the address.
-        $tiktok = (int) $store->create(1, \Prosper202\Destinations\TikTokEventsDestination::TYPE, 'TikTok', ['event_source_id' => 'CABC123XYZ', 'send_user_data' => true], $token, time())['destination_id'];
-        foreach ([$full, $none, $server, $noUserData] as $off) {
+        // TikTok takes the same facts: its ttclid, the browser from the pixel, the address cut as set.
+        $tiktok = (int) $store->create(1, \Prosper202\Destinations\TikTokEventsDestination::TYPE, 'TikTok', ['event_source_id' => 'CABC123XYZ', 'send_user_data' => true, 'ip_address' => 'truncated'], $token, time())['destination_id'];
+        foreach ([$full, $cut, $none, $server, $noUserData] as $off) {
             $store->update(1, $off, ['enabled' => false], time());
         }
         $visit(104);
@@ -1865,8 +1868,26 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame('https://business-api.tiktok.com/open_api/v1.3/event/track/', $this->capi[0]['url']);
         self::assertContains('Access-Token: EAAB-test-token-0123456789abcdef', $this->capi[0]['headers']);
         $user = $this->capi[0]['body']['data'][0]['user'];
-        self::assertSame(['E.C.P.tt-click-104', '198.51.100.7', $browser], [$user['ttclid'], $user['ip'], $user['user_agent']]);
+        self::assertSame(['E.C.P.tt-click-104', '198.51.100.0', $browser], [$user['ttclid'], $user['ip'], $user['user_agent']]);
         self::assertCount(1, self::deliveries($tiktok));
+
+        // LinkedIn matches on an email or the visitor's address: a network names no visitor, so a sale with only
+        // the network fails unsent and says why, while the whole address carries the same sale.
+        $store->update(1, $tiktok, ['enabled' => false], time());
+        $this->capi = [];
+        $linkedIn = static fn (string $rule, array $settings): int => (int) $store->create(1, \Prosper202\Destinations\LinkedInCapiDestination::TYPE, 'LinkedIn ' . $rule,
+            $settings + ['conversion_rule_id' => $rule, 'send_user_data' => true], ['access_token' => 'AQV-linkedin-token-0123456789'], time())['destination_id'];
+        $whole = $linkedIn('7654321', []);
+        $network = $linkedIn('7654322', ['ip_address' => 'truncated']);
+        $visit(105);
+        $fromPixel($this->record(105, 'ORD-85'));
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame([1, 1], [$run['sent'], $run['failed']], json_encode($run));
+        self::assertCount(1, $this->capi);
+        self::assertSame([['idType' => 'PLAINTEXT_IP_ADDRESS', 'idValue' => '198.51.100.7']], $this->capi[0]['body']['user']['userIds'], 'the positive control: the whole address');
+        self::assertSame('sent', self::deliveries($whole)[0]['status']);
+        self::assertSame('failed', self::deliveries($network)[0]['status']);
+        self::assertStringContainsString('only the visitor\'s network (the destination sends the IP address network only)', (string) self::deliveries($network)[0]['last_error']);
     }
 
     /** A Meta destination on the conversions-API store; $settings over a server event with no user data. */

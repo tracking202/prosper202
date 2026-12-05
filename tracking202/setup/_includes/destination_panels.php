@@ -84,6 +84,7 @@ function p202_destination_ip_choices(): array
 {
     return [
         VisitorIp::FULL => 'Sent as recorded',
+        VisitorIp::TRUNCATED => 'Network only (IPv4 /24, IPv6 /48)',
         VisitorIp::NONE => 'Not sent',
     ];
 }
@@ -216,7 +217,7 @@ function p202_destination_capi_form(string $type, array $errors, ?array $posted,
                 </div>
                 <div class="form-text mb-3">Each event is checked before it goes; one the platform would reject fails unsent, with the reason in its log. <?php echo p202_setup_e(p202_destination_capi_privacy_sentence($privacy)); ?></div>
                 <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-<?php echo p202_setup_e($type); ?>"<?php echo array_intersect_key($errors, array_flip($advancedKeys)) !== [] ? ' open' : ''; ?>>
-                    <summary>Advanced <span class="p202-disclosure__hint"><?php echo $spec['test_code'] ? 'event, test event code, ' : ''; ?>whether the IP address goes</span></summary>
+                    <summary>Advanced <span class="p202-disclosure__hint"><?php echo $spec['test_code'] ? 'event, test event code, ' : ''; ?>how much of the IP address goes</span></summary>
                     <div class="p202-disclosure__body">
                         <?php foreach ($spec['selects'] as $key => [$label, $choices, $help]) {
                             echo $select($key, 'settings.' . $key, $label, $choices, $value($key, (string) array_key_first($choices)), $help);
@@ -224,7 +225,7 @@ function p202_destination_capi_form(string $type, array $errors, ?array $posted,
                         if ($spec['test_code']) {
                             echo $input('test_event_code', 'settings.test_event_code', 'Test event code', 'text', $value('test_event_code'), 'From the test events tool. Only the test fire goes under it, kept out of your reports; real sales always go as real events.');
                         }
-                        echo $select('ip_address', 'settings.ip_address', 'Visitor\'s IP address', p202_destination_ip_choices(), $value('ip_address', VisitorIp::FULL), 'Sent only with hashed user data on, and only whole: a platform reads the field as the visitor\'s own address.'); ?>
+                        echo $select('ip_address', 'settings.ip_address', 'Visitor\'s IP address', p202_destination_ip_choices(), $value('ip_address', VisitorIp::FULL), 'Sent only with hashed user data on. Network only cuts it before it leaves this server; a network names no visitor, so it never counts as the identifier a platform requires.'); ?>
                     </div>
                 </details>
                 <div class="p202-form-actions">
@@ -669,7 +670,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         <?php echo p202_setup_options(p202_destination_ip_choices(), $choice('ip_address', $ip)); ?>
                     </select>
                     <?php echo p202_setup_feedback($errors, 'settings.ip_address'); ?>
-                    <div class="form-text">Sent only with hashed user data on, and only whole: a platform reads the field as the visitor's own address.</div>
+                    <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server; a network names no visitor, so it never counts as the identifier a platform requires.</div>
                 </div>
                 <?php } ?>
                 <?php if (!$isOai && !$isCapi) { ?>

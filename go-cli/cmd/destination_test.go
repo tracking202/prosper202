@@ -518,12 +518,12 @@ func TestAConversionsAPIDestinationIsCreatedWithItsTokenFromAFile(t *testing.T) 
 	}
 
 	created := map[string][]string{
-		"meta_capi":     {"--pixel-id", "123456789012", "--action-source", "system_generated", "--send-user-data", "--ip-address", "none"},
+		"meta_capi":     {"--pixel-id", "123456789012", "--action-source", "system_generated", "--send-user-data", "--ip-address", "truncated"},
 		"tiktok_events": {"--event-source-id", "C4ABCDEF123", "--event-source", "web", "--test-event-code", "TEST123", "--ip-address", "none"},
 		"linkedin_capi": {"--conversion-rule-id", "1234567", "--ip-address", "full"},
 	}
 	wants := map[string][]string{
-		"meta_capi":     {`"pixel_id":"123456789012"`, `"action_source":"system_generated"`, `"send_user_data":true`, `"ip_address":"none"`},
+		"meta_capi":     {`"pixel_id":"123456789012"`, `"action_source":"system_generated"`, `"send_user_data":true`, `"ip_address":"truncated"`},
 		"tiktok_events": {`"event_source_id":"C4ABCDEF123"`, `"event_source":"web"`, `"test_event_code":"TEST123"`, `"ip_address":"none"`},
 		"linkedin_capi": {`"conversion_rule_id":"1234567"`},
 	}
@@ -548,15 +548,14 @@ func TestAConversionsAPIDestinationIsCreatedWithItsTokenFromAFile(t *testing.T) 
 	}
 
 	refused := map[string][]string{
-		"no token":                      {"--type", "meta_capi", "--pixel-id", "123456789012"},
-		"no pixel":                      {"--type", "meta_capi", "--access-token-file", tokenFile},
-		"no conversion rule":            {"--type", "linkedin_capi", "--access-token-file", tokenFile},
-		"tiktok's id on meta":           {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--event-source-id", "C4"},
-		"meta's source on tiktok":       {"--type", "tiktok_events", "--event-source-id", "C4", "--access-token-file", tokenFile, "--action-source", "website"},
-		"a consent flag":                {"--type", "linkedin_capi", "--conversion-rule-id", "1", "--access-token-file", tokenFile, "--ad-user-data", "granted"},
-		"an IP setting not known":       {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--ip-address", "half"},
-		"an address cut to its network": {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--ip-address", "truncated"},
-		"another type's secret":         {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--api-secret-file", tokenFile},
+		"no token":                {"--type", "meta_capi", "--pixel-id", "123456789012"},
+		"no pixel":                {"--type", "meta_capi", "--access-token-file", tokenFile},
+		"no conversion rule":      {"--type", "linkedin_capi", "--access-token-file", tokenFile},
+		"tiktok's id on meta":     {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--event-source-id", "C4"},
+		"meta's source on tiktok": {"--type", "tiktok_events", "--event-source-id", "C4", "--access-token-file", tokenFile, "--action-source", "website"},
+		"a consent flag":          {"--type", "linkedin_capi", "--conversion-rule-id", "1", "--access-token-file", tokenFile, "--ad-user-data", "granted"},
+		"an IP setting not known": {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--ip-address", "half"},
+		"another type's secret":   {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--api-secret-file", tokenFile},
 	}
 	for name, extra := range refused {
 		bodies = nil

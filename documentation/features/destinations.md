@@ -128,12 +128,14 @@ once.
   (its `__obref` cookie, [kept with the click](chatgpt-ads.md#4-put-openais-pixel-on-your-landing-page))
   goes as `user.obref`, unchanged. The raw
   values are never written to the queue, the log or an error.
-- **Whether the IP address goes** is each destination's own *IP
+- **How much of the IP address goes** is each destination's own *IP
   address* setting (`ip_address`): `full` (the default) sends it as the
-  click stored it, `none` sends no address. There is no network-only
-  choice: every platform reads the field as the visitor's own address, so
-  an address cut to its network would name another visitor, and LinkedIn
-  would match on it as though it were the buyer's. It applies wherever an
+  click stored it, `truncated` (*Network only*) sends only its network (an
+  IPv4 address's /24, an IPv6 one's /48), `none` sends no address. A
+  network names no visitor, so it never counts as an identifier a platform
+  requires: a Meta, TikTok or LinkedIn event whose only customer field
+  would be the network (beside the browser) fails unsent and says so, and
+  a platform may match fewer sales on it than on the whole address. It applies wherever an
   address is sent: ChatGPT Ads, Meta, TikTok and LinkedIn, and only on the
   terms above. GA4 and Google Ads are sent no IP address at all; what
   Google learns of an address comes from its own tag in the visitor's
@@ -564,9 +566,9 @@ signal, so there is nothing to state on their behalf.
   row shows it. Its rate limit (code 40100) and its internal errors (codes
   50000 and up) are tried again like any other "later".
 - **LinkedIn** conversions older than 90 days fail unsent, and so does one
-  with neither a hashed email nor the visitor's IP address: LinkedIn
-  matches on those, and takes a hashed phone number only beside one of
-  them. LinkedIn's own click id (`li_fat_id`) is not recorded on clicks,
+  with neither a hashed email nor the visitor's whole IP address: LinkedIn
+  matches on those, and takes a hashed phone number, or an address sent
+  network only, only beside one of them. LinkedIn's own click id (`li_fat_id`) is not recorded on clicks,
   so it is not sent.
 
 **One event a sale, at what it is worth when it goes.** None of the three
@@ -717,8 +719,8 @@ POST /api/v3/destinations
 
 `tiktok_events` takes `event_source_id`, `event_name`, `event_source`
 (`web`, `offline`, `crm`) and `test_event_code`; `linkedin_capi` takes
-`conversion_rule_id`. Every type takes `ip_address` (`full`, `none`); `full` is the default and
-is not stored. `meta_capi` without `action_source` takes the one its
+`conversion_rule_id`. Every type takes `ip_address` (`full`, `truncated`,
+`none`); `full` is the default and is not stored. `meta_capi` without `action_source` takes the one its
 campaigns' sales can be sent under (see Meta above).
 
 A read shows `status`: `ready`, `needs_authorisation` (a Google Ads

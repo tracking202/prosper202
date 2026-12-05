@@ -62,11 +62,12 @@ final class ConversionsApiDestinationsTest extends TestCase
         ?string $ip = '198.51.100.23',
         ?string $ua = self::UA,
         ?int $customer = 812,
+        bool $network = false,
     ): ConversionFacts {
         return new ConversionFacts(
             7, 4242, 30, $convTime, $value, $currency, 'ORD-1001',
             $click + ['c1' => '', 'gclid' => ''], $customer, $emails, $phones, 'UTC', self::NOW - 3600,
-            $ip, $ua, $page, 70
+            $ip, $ua, $page, 70, ipIsNetworkOnly: $network
         );
     }
 
@@ -378,6 +379,57 @@ final class ConversionsApiDestinationsTest extends TestCase
         $phoneAndIp = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(phones: [$linkedin->hashPhone('+81 3 1234 5678')]), false, self::NOW);
         self::assertTrue($phoneAndIp->delivered, $phoneAndIp->reason);
         self::assertCount(2, $this->sent);
+
+        // An address sent network only names no visitor: it goes beside an email, never in place of one.
+        $networkOnly = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(ip: '198.51.100.0', network: true), false, self::NOW);
+        self::assertFalse($networkOnly->delivered);
+        self::assertSame('not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has only the visitor\'s network (the destination sends the IP address network only), which names no visitor; set ip_address to full, or record the customer\'s email with the conversion', $networkOnly->reason);
+        $networkAndPhone = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(ip: '198.51.100.0', network: true, phones: [$linkedin->hashPhone('+81 3 1234 5678')]), false, self::NOW);
+        self::assertFalse($networkAndPhone->delivered);
+        self::assertStringContainsString('only the visitor\'s network and a phone number (the destination sends the IP address network only)', $networkAndPhone->reason);
+        self::assertCount(2, $this->sent, 'neither went');
+        $networkAndEmail = $linkedin->send($settings, ['access_token' => self::TOKEN], self::facts(ip: '198.51.100.0', network: true, emails: [$email]), false, self::NOW);
+        self::assertTrue($networkAndEmail->delivered, $networkAndEmail->reason);
+        self::assertSame([
+            ['idType' => 'SHA256_EMAIL', 'idValue' => $email],
+            ['idType' => 'PLAINTEXT_IP_ADDRESS', 'idValue' => '198.51.100.0'],
+        ], $this->lastBody()['user']['userIds']);
+        // The test fire's made-up customer stands in when the network is all there is, so the check still passes.
+        $fire = $linkedin->body($settings, self::facts(ip: '198.51.100.0', network: true), true, self::NOW);
+        self::assertSame(['PLAINTEXT_IP_ADDRESS', 'SHA256_EMAIL'], array_column($fire['user']['userIds'], 'idType'));
+    }
+
+    /**
+     * Meta and TikTok take any user field as a customer; an address sent
+     * network only names no visitor, so with nothing else but the browser
+     * the sale fails unsent, and beside a real identifier it still goes.
+     */
+    public function testANetworkOnlyAddressNeverStandsInForTheCustomerFieldMetaAndTikTokRequire(): void
+    {
+        $meta = $this->type(MetaCapiDestination::class);
+        [$metaSettings] = $meta->validate(['pixel_id' => '123456789012345', 'action_source' => 'system_generated'], null);
+        $tiktok = $this->type(TikTokEventsDestination::class, ['body' => '{"code":0,"message":"OK"}']);
+        [$tiktokSettings] = $tiktok->validate(['event_source_id' => 'CPIXEL123'], null);
+        $bare = static fn (bool $network, array $click = []): ConversionFacts => self::facts(click: $click, ip: $network ? '198.51.100.0' : '198.51.100.23', customer: null, network: $network);
+
+        $whole = $meta->send($metaSettings, ['access_token' => self::TOKEN], $bare(false), false, self::NOW);
+        self::assertTrue($whole->delivered, 'the positive control: the whole address and the browser: ' . $whole->reason);
+        $cut = $meta->send($metaSettings, ['access_token' => self::TOKEN], $bare(true), false, self::NOW);
+        self::assertFalse($cut->delivered);
+        self::assertSame('not sent: Meta needs at least one customer field, and this conversion has only the visitor\'s network (the destination sends the IP address network only), which names no visitor; set ip_address to full, or record the customer\'s email with the conversion', $cut->reason);
+        $withClick = $meta->send($metaSettings, ['access_token' => self::TOKEN], $bare(true, ['fbclid' => 'IwAR2xYz']), false, self::NOW);
+        self::assertTrue($withClick->delivered, $withClick->reason);
+        self::assertSame('198.51.100.0', $this->lastBody()['data'][0]['user_data']['client_ip_address'], 'the network goes beside the click id');
+
+        $whole = $tiktok->send($tiktokSettings, ['access_token' => self::TOKEN], $bare(false), false, self::NOW);
+        self::assertTrue($whole->delivered, 'the positive control: ' . $whole->reason);
+        $cut = $tiktok->send($tiktokSettings, ['access_token' => self::TOKEN], $bare(true), false, self::NOW);
+        self::assertFalse($cut->delivered);
+        self::assertStringStartsWith('not sent: TikTok needs an email, phone, ttclid, or the visitor\'s IP address and browser, and this conversion has only the visitor\'s network', $cut->reason);
+        $withClick = $tiktok->send($tiktokSettings, ['access_token' => self::TOKEN], $bare(true, ['ttclid' => 'E.C.P.tt9']), false, self::NOW);
+        self::assertTrue($withClick->delivered, $withClick->reason);
+        self::assertSame('198.51.100.0', $this->lastBody()['data'][0]['user']['ip']);
+        self::assertCount(4, $this->sent, 'the two refused went nowhere');
     }
 
     public function testAnAmountBelowZeroOrAnUnknownCurrencyIsNotSent(): void

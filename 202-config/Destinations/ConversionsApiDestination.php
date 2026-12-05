@@ -252,6 +252,18 @@ abstract class ConversionsApiDestination implements DestinationType
         return $facts->customerId !== null && $facts->customerId > 0 ? hash('sha256', 'p202c.' . $facts->customerId) : null;
     }
 
+    /**
+     * The user fields hold nothing but an address sent network only and the
+     * browser: the platform takes them as a customer, but a network names no
+     * visitor, so it never stands in for the field the platform requires.
+     *
+     * @param array<string, mixed> $user
+     */
+    protected static function onlyTheNetwork(ConversionFacts $facts, array $user, string $ipKey, string $agentKey): bool
+    {
+        return $facts->ipIsNetworkOnly && isset($user[$ipKey]) && array_diff(array_keys($user), [$ipKey, $agentKey]) === [];
+    }
+
     /** The click id the click carries under $token, unmodified; '' when none. */
     protected static function clickToken(ConversionFacts $facts, string $token): string
     {

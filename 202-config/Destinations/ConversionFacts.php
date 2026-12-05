@@ -22,6 +22,8 @@ final class ConversionFacts
      *        captures identity, a browser signal came with the click's latest visit, and it was stored unmasked and
      *        public, then cut or left out as the destination's ip_address setting says (VisitorIp). A visitor who
      *        refused consent is sent no facts at all (ConsentWithheld::refusalOf())
+     * @param bool $ipIsNetworkOnly $ipAddress is the visitor's network (VisitorIp::TRUNCATED), not their address:
+     *        sent where the setting says, never counted as an identifier a platform requires
      * @param string|null $userAgent the visitor's browser as the conversion's own pixel request named it
      *        (VisitorUserAgent), under the address's conditions: read only for a conversions API destination
      *        (ConversionsApiDestination), null otherwise or when the request was not the visitor's browser
@@ -53,6 +55,7 @@ final class ConversionFacts
         public readonly int $ppcAccountId = 0,
         public readonly bool $restates = false,
         public readonly ?string $obref = null,
+        public readonly bool $ipIsNetworkOnly = false,
     ) {
     }
 

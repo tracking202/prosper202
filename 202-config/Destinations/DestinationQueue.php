@@ -668,6 +668,9 @@ final class DestinationQueue
             }
         }
 
+        $ipSetting = VisitorIp::setting($destination['settings']);
+        $address = $identified ? VisitorIp::apply(self::visitorAddress($ip), $ipSetting) : null;
+
         return new ConversionFacts(
             $convId,
             $clickId,
@@ -682,7 +685,7 @@ final class DestinationQueue
             $phones,
             $this->zone($userId),
             $clickTime === null ? null : (int) $clickTime,
-            $identified ? VisitorIp::apply(self::visitorAddress($ip), VisitorIp::setting($destination['settings'])) : null,
+            $address,
             // Only the conversions APIs read it; a request that was not the visitor's browser has none.
             $identified && $destination['adapter'] instanceof ConversionsApiDestination
                 ? VisitorUserAgent::of($conv['source'] ?? null, $conv['pixel_type'] ?? null, $conv['user_agent'] ?? null) : null,
@@ -690,7 +693,8 @@ final class DestinationQueue
             $click['ppc_account_id'],
             $eventId !== DestinationEventId::from($ownTransactionId, $convId),
             $userData && $destination['adapter'] instanceof OpenAiAdsDestination && self::visitorMayBeIdentified($conv)
-                ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null
+                ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null,
+            $address !== null && $ipSetting === VisitorIp::TRUNCATED
         );
     }
 

@@ -26,7 +26,7 @@ var (
 	destinationParamFields  = []string{"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "keyword", "c1", "c2", "c3", "c4", "campaign_id", "click_id"}
 	destinationConsent      = newEnum([]string{"granted", "denied", "unset"}, enumHint("What you state for Google's consent signal; unset stops sending it."))
 	destinationTypes        = newEnum([]string{"ga4", "google_ads", "openai_ads", "meta_capi", "tiktok_events", "linkedin_capi"})
-	destinationIPAddress    = newEnum([]string{"full", "none"}, enumHint("full: as the click stored it (the default); none: never sent. A platform reads it as the visitor's own address, so it is never cut to its network."))
+	destinationIPAddress    = newEnum([]string{"full", "truncated", "none"}, enumHint("full: as the click stored it (the default); truncated: network only, an IPv4 /24 or IPv6 /48, never counted as an identifier a platform requires; none: never sent."))
 	tiktokEventSources      = newEnum([]string{"web", "offline", "crm"})
 	openAiEventTypes        = []string{"order_created", "checkout_started", "items_added", "contents_viewed", "lead_created", "registration_completed", "appointment_scheduled", "page_viewed", "subscription_created", "trial_started", "custom"}
 	openAiScopes            = newEnum([]string{"oppref", "source", "all"}, enumHint("oppref: only conversions from ChatGPT ad clicks (the default); source: every conversion of --ppc-account-id; all: every conversion."))
@@ -410,11 +410,12 @@ var destinationCreateCmd = &cobra.Command{
 		"--conversion-rule-id (LinkedIn). Each event is checked as `p202 destination check-payload` checks one, and\n" +
 		"one the platform would refuse fails with the reason before it leaves. A visitor who refused consent, or who\n" +
 		"may be in the EEA, the UK or Switzerland, never reaches them. With --send-user-data the visitor's IP\n" +
-		"address goes too (--ip-address none leaves it out). A Meta website event needs the visitor's browser,\n" +
-		"which only a conversion a pixel in that browser reported has; without --action-source the server picks\n" +
-		"website or system_generated from its campaigns' recent sales. A sale goes net of the refunds recorded\n" +
-		"before it is sent, and one that replaces a sale already sent is withheld: none of the three changes a\n" +
-		"sent event's value.",
+		"address goes too (--ip-address truncated sends its network only, which never counts as an identifier a\n" +
+		"platform requires; none leaves it out). A Meta website event needs the visitor's browser, which only a\n" +
+		"conversion a pixel in that browser reported has; without --action-source the server picks website or\n" +
+		"system_generated from its campaigns' recent sales. A sale goes net of the refunds recorded before it is\n" +
+		"sent, and one that replaces a sale already sent is withheld: none of the three changes a sent event's\n" +
+		"value.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch enumValue(cmd, "type") {

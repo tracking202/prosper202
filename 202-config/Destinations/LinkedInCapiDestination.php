@@ -111,14 +111,23 @@ final class LinkedInCapiDestination extends ConversionsApiDestination
         if ($facts->ipAddress !== null && $facts->ipAddress !== '') {
             $ids[] = ['idType' => 'PLAINTEXT_IP_ADDRESS', 'idValue' => $facts->ipAddress];
         }
-        if ($test && $ids === []) {
+        // LinkedIn refuses an event with none of the identifiers it matches
+        // on (its INVALID_USER_IDENTIFICATION_FIELD_VALUE); a hashed phone
+        // is taken beside one of them but is not one itself, and nor is an
+        // address cut to its network, which names no visitor.
+        $network = $facts->ipIsNetworkOnly;
+        $identifying = static fn (array $ids): array => array_filter($ids, static fn (array $id): bool => $id['idType'] !== 'SHA256_PHONE'
+            && !($network && $id['idType'] === 'PLAINTEXT_IP_ADDRESS'));
+        if ($test && $identifying($ids) === []) {
             // A made-up customer for the check; a test fire is never sent.
             $ids[] = ['idType' => 'SHA256_EMAIL', 'idValue' => hash('sha256', 'test@example.com')];
         }
-        // LinkedIn refuses an event with none of the identifiers it matches
-        // on (its INVALID_USER_IDENTIFICATION_FIELD_VALUE); a hashed phone
-        // is taken beside one of them but is not one itself.
-        if (array_filter($ids, static fn (array $id): bool => $id['idType'] !== 'SHA256_PHONE') === []) {
+        if ($identifying($ids) === []) {
+            if ($network && in_array('PLAINTEXT_IP_ADDRESS', array_column($ids, 'idType'), true)) {
+                throw new DestinationInputException('user', 'not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has only the visitor\'s network'
+                    . (count($ids) > 1 ? ' and a phone number' : '')
+                    . ' (the destination sends the IP address network only), which names no visitor; set ip_address to full, or record the customer\'s email with the conversion');
+            }
             throw new DestinationInputException('user', 'not sent: LinkedIn needs a hashed email or the visitor\'s IP address, and this conversion has '
                 . ($ids === [] ? 'neither' : 'only a phone number, which LinkedIn does not match on by itself')
                 . '; send user data, or record the customer\'s email with the conversion');

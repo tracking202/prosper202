@@ -140,6 +140,9 @@ final class TikTokEventsDestination extends ConversionsApiDestination
         if ($agent !== null && $agent !== '') {
             $user['user_agent'] = $agent;
         }
+        if (!$test && self::onlyTheNetwork($facts, $user, 'ip', 'user_agent')) {
+            throw new DestinationInputException('user', 'not sent: TikTok needs an email, phone, ttclid, or the visitor\'s IP address and browser, and this conversion has only the visitor\'s network (the destination sends the IP address network only), which names no visitor; set ip_address to full, or record the customer\'s email with the conversion');
+        }
         $event = [
             'event' => (string) ($settings['event_name'] ?? 'Purchase'),
             'event_time' => $test ? $now : $facts->convTime,

@@ -191,6 +191,9 @@ final class MetaCapiDestination extends ConversionsApiDestination
             // A made-up customer, so the test event has the one field Meta asks for.
             $user['external_id'] = [hash('sha256', 'p202-test-customer')];
         }
+        if (!$test && self::onlyTheNetwork($facts, $user, 'client_ip_address', 'client_user_agent')) {
+            throw new DestinationInputException('user', 'not sent: Meta needs at least one customer field, and this conversion has only the visitor\'s network (the destination sends the IP address network only), which names no visitor; set ip_address to full, or record the customer\'s email with the conversion');
+        }
         if ($web && !isset($user['client_user_agent'])) {
             throw new DestinationInputException('user_agent', 'not sent: Meta needs the visitor\'s browser for a website event, and only a conversion a pixel in their browser reported has it (this came by postback or API, or user data is off); turn on user data, or set action_source to system_generated');
         }

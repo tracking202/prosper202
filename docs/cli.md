@@ -1223,7 +1223,7 @@ p202 destination check-payload --file body.json
 | `--campaign-id N` | Only this campaign's conversions (repeatable); none for every campaign |
 | `--send-user-data` | Send SHA-256 hashes of the customer's normalised email and E.164 phone, never the raw values |
 | `--all-campaigns` | Every campaign again (clears `--campaign-id`) |
-| `--ip-address full\|none` | With `--send-user-data`, whether the visitor's IP address goes: as stored (the default), or not at all; a platform reads it as the visitor's own address, so it is never cut to its network |
+| `--ip-address full\|truncated\|none` | With `--send-user-data`, how much of the visitor's IP address goes: as stored (the default), its network only (/24, /48; never counted as an identifier a platform requires), or none |
 | `--ad-user-data`, `--ad-personalization` | Google's consent signals as you state them: `granted`, `denied`, or `unset` to stop sending one |
 | `--customer-id`, `--login-customer-id` | Google Ads: the account the conversions go to, and the manager account your access goes through |
 | `--conversion-action` | Google Ads: the conversion action ID (`ctId`), or `customers/<id>/conversionActions/<id>` |
