@@ -220,7 +220,7 @@ final class LearningIntegrationTest extends TestCase
         $setting = new FakeLearnedSetting();
         $store = new LearnedSettingStore(self::conn());
         $now = time();
-        // The hold lands while learn() runs, on another session: record() sees it under lock and writes nothing.
+        // The hold lands while learn() runs, on another session: recordOutcome() sees it under lock and writes nothing.
         $setting->duringLearn = static function () use ($now): void {
             $other = new \mysqli(getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'), (string) (getenv('P202_TEST_DB_PASS') ?: ''),
                 (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
@@ -271,8 +271,9 @@ final class LearningIntegrationTest extends TestCase
         try {
             $layer->resolve(self::OWNER, $setting, Subject::account());
             self::fail('a failed read was answered');
+        } catch (\PHPUnit\Framework\AssertionFailedError $f) {
+            throw $f;
         } catch (\Throwable $e) {
-            self::assertNotInstanceOf(\PHPUnit\Framework\AssertionFailedError::class, $e, $e->getMessage());
             self::assertStringContainsString('202_learned_settings', $e->getMessage() . ($e->getPrevious()?->getMessage() ?? ''));
         } finally {
             self::q('RENAME TABLE 202_learned_settings_away TO 202_learned_settings');

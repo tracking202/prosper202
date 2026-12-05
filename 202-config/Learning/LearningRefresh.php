@@ -122,7 +122,7 @@ final class LearningRefresh
                 try {
                     $row = $this->store->find($userId, $key, $subject);
                 } catch (\UnexpectedValueException) {
-                    $row = null; // unreadable: learned again, and record() replaces it
+                    $row = null; // unreadable: learned again, and recordOutcome() replaces it
                 }
                 if ($row !== null && $row->isHeld()) {
                     $results[] = ['key' => $key, 'subject' => $subject, 'outcome' => LearningRun::HELD];

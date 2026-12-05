@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Learning;
 
-/** Where LearningRun records what a check found (LearnedSettingStore::record()). */
+/** Where LearningRun records what a check found (LearnedSettingStore::recordOutcome()). */
 interface LearnedRowWriter
 {
     /**
@@ -13,5 +13,5 @@ interface LearnedRowWriter
      *
      * @param callable(?LearnedRow): ?LearnedRow $build
      */
-    public function record(int $userId, string $key, Subject $subject, int $now, callable $build): bool;
+    public function recordOutcome(int $userId, string $key, Subject $subject, int $now, callable $build): bool;
 }

@@ -76,7 +76,7 @@ final class LearningRun
             $outcome = ['status' => LearnedStatus::FAILED, 'reason' => get_class($e) . ': ' . $e->getMessage()];
         }
 
-        $written = $this->store->record($ctx->userId, $key, $subject, $now,
+        $written = $this->store->recordOutcome($ctx->userId, $key, $subject, $now,
             static function (?LearnedRow $prev) use ($ctx, $key, $subject, $version, $default, $now, $outcome): LearnedRow {
                 if ($outcome['status'] === LearnedStatus::FAILED) {
                     $failures = ($prev?->failures ?? 0) + 1;

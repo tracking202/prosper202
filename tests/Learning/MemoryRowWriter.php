@@ -8,13 +8,13 @@ use Prosper202\Learning\LearnedRow;
 use Prosper202\Learning\LearnedRowWriter;
 use Prosper202\Learning\Subject;
 
-/** LearnedSettingStore::record()'s contract in memory, for LearningRun's unit tests. */
+/** LearnedSettingStore::recordOutcome()'s contract in memory, for LearningRun's unit tests. */
 final class MemoryRowWriter implements LearnedRowWriter
 {
     /** @var array<string, LearnedRow> */
     public array $rows = [];
 
-    public function record(int $userId, string $key, Subject $subject, int $now, callable $build): bool
+    public function recordOutcome(int $userId, string $key, Subject $subject, int $now, callable $build): bool
     {
         $id = "$userId:$key:{$subject->kind}:{$subject->id}";
         $prev = $this->rows[$id] ?? null;

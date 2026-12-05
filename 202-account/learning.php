@@ -20,6 +20,7 @@ use Prosper202\Learning\Subject;
 
 $rootPath = dirname(__DIR__);
 include_once $rootPath . '/202-config/connect.php';
+require_once $rootPath . '/202-config/functions-account-ui.php';
 
 AUTH::require_user();
 AUTH::require_permissions('access_to_campaign_data'); // learned values and their evidence come from cost and income
@@ -78,8 +79,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 }
 
 $entries = $api->list([])['data'];
-$token = (string) ($_SESSION['token'] ?? '');
-$tokenField = '<input type="hidden" name="token" value="' . $e($token) . '">';
 $when = static fn (?int $ts): string => $ts === null ? 'Not yet' : date('j M Y, g:i a', $ts);
 $learnedCount = count(array_filter($entries, static fn (array $x): bool => ($x['source'] ?? null) === 'learned'));
 $subjectName = static function (?array $subject): string {
@@ -106,7 +105,7 @@ template_top('What Prosper202 learned'); ?>
     <?php if ($entries !== []) { ?>
     <div class="p202-page-header__actions">
         <form method="post" action="<?php echo $e($self); ?>">
-            <?php echo $tokenField; ?>
+            <?php echo p202_account_token_field(); ?>
             <input type="hidden" name="action" value="refresh">
             <button type="submit" class="btn btn-primary"><i class="bi bi-arrow-repeat"></i> Check now</button>
         </form>
@@ -158,7 +157,7 @@ template_top('What Prosper202 learned'); ?>
                 <td>
                     <?php if ($subject !== null) { ?>
                     <form method="post" action="<?php echo $e($self); ?>">
-                        <?php echo $tokenField; ?>
+                        <?php echo p202_account_token_field(); ?>
                         <input type="hidden" name="action" value="<?php echo $held ? 'release' : 'hold'; ?>">
                         <input type="hidden" name="key" value="<?php echo $e($entry['key']); ?>">
                         <input type="hidden" name="subject" value="<?php echo $e($subject['kind'] . ':' . $subject['id']); ?>">

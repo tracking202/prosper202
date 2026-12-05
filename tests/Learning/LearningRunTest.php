@@ -17,7 +17,7 @@ use Prosper202\Learning\Subject;
 
 /**
  * LearningRun's decisions over an in-memory writer that keeps
- * LearnedSettingStore::record()'s contract; LearningIntegrationTest drives
+ * LearnedSettingStore::recordOutcome()'s contract; LearningIntegrationTest drives
  * the same runs through the real store on a server.
  */
 final class LearningRunTest extends TestCase

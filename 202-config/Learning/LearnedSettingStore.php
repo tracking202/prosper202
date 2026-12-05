@@ -65,7 +65,7 @@ final class LearnedSettingStore implements LearnedRowWriter
      *
      * @param callable(?LearnedRow): ?LearnedRow $build
      */
-    public function record(int $userId, string $key, Subject $subject, int $now, callable $build): bool
+    public function recordOutcome(int $userId, string $key, Subject $subject, int $now, callable $build): bool
     {
         return $this->conn->transaction(function () use ($userId, $key, $subject, $now, $build): bool {
             [$raw, $prev] = $this->locked($userId, $key, $subject);
