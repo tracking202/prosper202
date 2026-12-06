@@ -821,13 +821,14 @@ final class FatigueController
 
         return "SUM(de.income) AS revenue, MAX(de.income <> 0) AS has_revenue,
             MAX(CASE WHEN COALESCE(de.income, 0) = 0 THEN 0 ELSE
-                (SELECT CASE
+                COALESCE((SELECT CASE
                     WHEN SUM(cl.click_payout) = de.income
                      AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
                      AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
                  FROM 202_conversion_logs cl
                  WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
-                   AND cl.click_payout <> 0 AND $counted)
+                   AND cl.click_payout <> 0 AND $counted
+                 GROUP BY cl.click_id, cl.user_id), 1)
             END) AS unverified_revenue";
     }
 

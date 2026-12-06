@@ -784,6 +784,18 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertNotEmpty($eur['data']);
     }
 
+    public function testRevenueWithoutMatchingLedgerRowsHasNoProfitabilityTarget(): void
+    {
+        self::seedLedger();
+        self::q('UPDATE 202_dataengine SET income = leads * 20 WHERE user_id = ' . self::USER);
+
+        $report = self::report(self::window() + ['by' => 'ad']);
+        self::assertSame('unverified_currency', $report['target_basis']);
+        self::assertNull($report['target']);
+        self::assertNull($report['revenue_per_sale']);
+        self::assertNotEmpty($report['data']);
+    }
+
     /** @dataProvider offsettingRevenue */
     public function testOffsettingSettledRevenueHasNoProfitabilityCrossing(bool $sameDay): void
     {
