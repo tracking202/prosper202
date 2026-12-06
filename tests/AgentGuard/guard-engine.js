@@ -84,17 +84,18 @@ function evaluate(policy, call, state) {
   }
   if (up) {
     const budgets = state.budgets || {};
-    let total = 0; for (const k of Object.keys(budgets)) total += num(budgets[k]) || 0;
-    if (kind === 'budget' && from >= 0) total += to - from;
-    else if (kind === 'create' && okTo && to > 0) total += to;
-    else if (kind === 'enable' && key in (state.paused_budgets || {})) total += num(state.paused_budgets[key]) || 0;
+    const micros = (value) => Math.sign(value) * Math.round(Math.abs(value) * 1000000);
+    let total = 0; for (const k of Object.keys(budgets)) total += micros(num(budgets[k]) || 0);
+    if (kind === 'budget' && from >= 0) total += micros(to) - micros(from);
+    else if (kind === 'create' && okTo && to > 0) total += micros(to);
+    else if (kind === 'enable' && key in (state.paused_budgets || {})) total += micros(num(state.paused_budgets[key]) || 0);
     const today = num(state.spend_today) || 0, month = num(state.spend_month) || 0;
-    if (C.daily_spend > 0 && today >= C.daily_spend) deny.push({ code: 'daily_cap_spent', text: 'Today’s spend (' + r1(today) + ') has reached the ' + C.daily_spend + ' daily cap.' });
-    else if (C.daily_spend > 0 && kind !== 'bid' && total > C.daily_spend) deny.push({ code: 'daily_cap', text: 'Daily budgets would add up to ' + r1(total) + ', over the ' + C.daily_spend + ' daily cap.' });
+    if (C.daily_spend > 0 && micros(today) >= micros(C.daily_spend)) deny.push({ code: 'daily_cap_spent', text: 'Today’s spend (' + r1(today) + ') has reached the ' + C.daily_spend + ' daily cap.' });
+    else if (C.daily_spend > 0 && kind !== 'bid' && total > micros(C.daily_spend)) deny.push({ code: 'daily_cap', text: 'Daily budgets would add up to ' + r1(total / 1000000) + ', over the ' + C.daily_spend + ' daily cap.' });
     if (C.monthly_spend > 0) {
       const d = new Date(now), dim = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(), left = dim - d.getUTCDate();
-      const proj = month + Math.max(0, total - today) + total * left;
-      if (kind !== 'bid' && proj > C.monthly_spend) deny.push({ code: 'monthly_cap', text: 'At these budgets the month would end near ' + r1(proj) + ', over the ' + C.monthly_spend + ' monthly cap.' });
+      const proj = micros(month) + Math.max(0, total - micros(today)) + total * left;
+      if (kind !== 'bid' && proj > micros(C.monthly_spend)) deny.push({ code: 'monthly_cap', text: 'At these budgets the month would end near ' + r1(proj / 1000000) + ', over the ' + C.monthly_spend + ' monthly cap.' });
     }
     const an = anomaly(policy, state); if (an) ask.push(an);
     if (S.cooldown_hours > 0 && key) {

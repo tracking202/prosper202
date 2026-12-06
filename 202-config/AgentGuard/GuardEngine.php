@@ -209,35 +209,36 @@ final class GuardEngine
         }
         if ($up) {
             $budgets = is_array($state['budgets'] ?? null) ? $state['budgets'] : [];
+            // Normalize each amount before addition. Rounding only the
+            // final sum lets binary errors accumulate across campaigns.
+            $micros = static fn (float $value): float => round($value * 1_000_000);
             $total = 0.0;
             foreach ($budgets as $b) {
-                $total += self::numOr0($b);
+                $total += $micros(self::numOr0($b));
             }
             $paused = is_array($state['paused_budgets'] ?? null) ? $state['paused_budgets'] : [];
             if ($kind === 'budget' && $from >= 0) {
-                $total += $to - $from;
+                $total += $micros($to) - $micros($from);
             } elseif ($kind === 'create' && $okTo && $to > 0) {
-                $total += $to;
+                $total += $micros($to);
             } elseif ($kind === 'enable' && array_key_exists($key, $paused)) {
-                $total += self::numOr0($paused[$key]);
+                $total += $micros(self::numOr0($paused[$key]));
             }
             $today = self::numOr0($state['spend_today'] ?? null);
             $month = self::numOr0($state['spend_month'] ?? null);
-            // Platform budgets and ledger spend are recorded to six decimal places.
-            // Compare derived amounts at that precision, without binary float rounding noise.
             $daily = $C['daily_spend'] ?? null;
-            if (self::gt0($daily) && $today >= self::num($daily)) {
+            if (self::gt0($daily) && $micros($today) >= $micros(self::num($daily))) {
                 $deny[] = ['code' => 'daily_cap_spent', 'text' => 'Today’s spend (' . self::js(self::r1($today)) . ') has reached the ' . self::js($daily) . ' daily cap.'];
-            } elseif (self::gt0($daily) && $kind !== 'bid' && round($total, 6) > self::num($daily)) {
-                $deny[] = ['code' => 'daily_cap', 'text' => 'Daily budgets would add up to ' . self::js(self::r1($total)) . ', over the ' . self::js($daily) . ' daily cap.'];
+            } elseif (self::gt0($daily) && $kind !== 'bid' && $total > $micros(self::num($daily))) {
+                $deny[] = ['code' => 'daily_cap', 'text' => 'Daily budgets would add up to ' . self::js(self::r1($total / 1_000_000)) . ', over the ' . self::js($daily) . ' daily cap.'];
             }
             $monthly = $C['monthly_spend'] ?? null;
             if (self::gt0($monthly)) {
                 $sec = (int) floor($now / 1000);
                 $left = (int) gmdate('t', $sec) - (int) gmdate('j', $sec);
-                $proj = $month + max(0.0, $total - $today) + $total * $left;
-                if ($kind !== 'bid' && round($proj, 6) > self::num($monthly)) {
-                    $deny[] = ['code' => 'monthly_cap', 'text' => 'At these budgets the month would end near ' . self::js(self::r1($proj)) . ', over the ' . self::js($monthly) . ' monthly cap.'];
+                $proj = $micros($month) + max(0.0, $total - $micros($today)) + $total * $left;
+                if ($kind !== 'bid' && $proj > $micros(self::num($monthly))) {
+                    $deny[] = ['code' => 'monthly_cap', 'text' => 'At these budgets the month would end near ' . self::js(self::r1($proj / 1_000_000)) . ', over the ' . self::js($monthly) . ' monthly cap.'];
                 }
             }
             $an = self::anomaly($policy, $state);

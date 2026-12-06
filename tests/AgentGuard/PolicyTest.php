@@ -70,6 +70,23 @@ final class PolicyTest extends TestCase
         }
     }
 
+    public function testMonthlyCapIncludesEqualityAcrossManyCampaigns(): void
+    {
+        $policy = Policy::starting('USD');
+        $policy['mode'] = 'enforce';
+        $policy['caps']['monthly_spend'] = 9_897_680.0;
+        $policy['approval']['new_spend'] = false;
+        $call = ['tool' => 'ad_campaign_activate', 'args' => ['object_id' => 'new']];
+        $state = [
+            'now' => strtotime('2026-01-01T12:00:00Z') * 1000,
+            'budgets' => array_fill(0, 2000, 159.64),
+        ];
+        foreach ([[0.0, 'allow'], [0.000001, 'deny']] as [$newBudget, $expected]) {
+            $state['paused_budgets'] = ['new' => $newBudget];
+            self::assertSame($expected, GuardEngine::evaluate($policy, $call, $state)['decision']);
+        }
+    }
+
     public function testEachWriteIsCheckedAsItsTool(): void
     {
         $p = Policy::starting('USD');
