@@ -138,7 +138,9 @@ variants or a rotator rule's destinations, is read as a price test at
 `p202 rotator price-test <rotator_id> <rule_id>`, and the MCP tools
 `landing_page_price_test` and `rotator_price_test`. Once every variant has
 sold and the variants sell at different prices, **Setup › Landing Pages**
-shows it under **Split test** as **Which price wins**.
+shows **Observed average sale prices** under **Split test** when the amounts
+can be verified. Request a profitability comparison through the API, CLI,
+or MCP tool with the fixed prices for the tested versions.
 
 What it counts, for each version the test sends visitors to:
 
@@ -153,6 +155,12 @@ What it counts, for each version the test sends visitors to:
   (`price_from: average_sale`), unless `prices` states one per tested
   version, comma-separated in the test's order (`price_from: stated`).
 - `cost_per_sale` (0 unless set) comes off every sale.
+
+Prices and costs you enter are in the account currency. Visitors, buyers, and
+refund counts stay visible to roles with campaign data when historical amounts
+cannot be verified in that currency. Affected versions omit observed monetary
+fields, and the overall comparison explains why it was withheld. A segment can
+be compared when its figures and the overall refund amounts it uses are verified.
 
 What it says, in `analysis`:
 

@@ -511,7 +511,7 @@ if ($splitResults !== null) {
 				$pricesSeen[number_format((float) $priceVersion['price'], 2, '.', '')] = true;
 			}
 		}
-		if (count($pricesSeen) > 1) {
+		if ($priceAnswer['money_note'] !== null || count($pricesSeen) > 1) {
 			$priceResults = $priceAnswer;
 		}
 	} catch (\Throwable $priceResultsFailure) {
@@ -762,6 +762,8 @@ if ($error) {
 							<?php } ?>
 							<?php if ($priceResultsError) { ?>
 								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>
+							<?php } elseif (($priceResults['money_note'] ?? null) !== null) { ?>
+								<p class="form-text mt-3 mb-0"><?php echo p202_setup_e($priceResults['money_note']); ?></p>
 							<?php } elseif ($priceResults !== null && $priceResults['analysis'] === null) { ?>
 							    <h3 class="h6 mt-4 mb-2" id="price-results">Observed average sale prices</h3>
 							    <ul class="list-unstyled mb-2">

@@ -340,15 +340,24 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         $first = 99047200;
         $n = 0;
         $clicks = static function (string $name, int $visitors, int $buyers, float $price) use ($u, $lp, $c4, $first, &$n): void {
+            $at = time() - 3600;
             for ($k = 0; $k < $visitors; $k++) {
                 $n++;
                 $sale = $k < $buyers;
                 self::row('202_dataengine', [
-                    'user_id' => $u, 'click_id' => $first + $n, 'click_time' => time() - 3600, 'ppc_account_id' => 0,
+                    'user_id' => $u, 'click_id' => $first + $n, 'click_time' => $at, 'ppc_account_id' => 0,
                     'landing_page_id' => $lp, 'c4_id' => $c4[$name], 'click_lead' => $sale ? 1 : 0, 'click_filtered' => 0,
                     'click_bot' => 0, 'clicks' => 1, 'click_out' => 1, 'leads' => $sale ? 1 : 0, 'payout' => 0,
                     'income' => $sale ? $price : 0, 'cost' => 0,
                 ]);
+                if ($sale) {
+                    self::row('202_conversion_logs', [
+                        'click_id' => $first + $n, 'user_id' => $u, 'campaign_id' => 0,
+                        'click_payout' => $price, 'click_time' => $at, 'conv_time' => $at,
+                        'time_difference' => '', 'pixel_type' => 0, 'user_agent' => '',
+                        'dedupe_key' => "setup-price:$n", 'currency' => 'USD',
+                    ]);
+                }
             }
         };
         $lpPage = 'tracking202/setup/landing_pages.php';
@@ -361,7 +370,15 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
             $clicks('pgCheap', 1700, 51, 29.0);
             $clicks('pgDear', 1690, 40, 49.0);
             self::assertOnlyObservedPrices(self::page($lpPage, $edit));
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = $u");
+            $unverified = self::page($lpPage, $edit);
+            self::assertStringContainsString('Sale or refund amounts could not be verified', $unverified);
+            self::assertStringContainsString('pgCheap', $unverified, 'conversion results remain visible');
+            self::assertStringNotContainsString('id="price-results"', $unverified);
+            self::assertStringNotContainsString('>Which price wins</h3>', $unverified);
         } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = $u");
+            self::q("DELETE FROM 202_conversion_logs WHERE user_id = $u AND click_id BETWEEN $first AND " . ($first + $n));
             self::q("DELETE FROM 202_dataengine WHERE click_id BETWEEN $first AND " . ($first + $n));
             self::q("DELETE FROM 202_landing_page_split_tests WHERE landing_page_id = $lp");
             self::q("DELETE FROM 202_landing_pages WHERE landing_page_id = $lp");

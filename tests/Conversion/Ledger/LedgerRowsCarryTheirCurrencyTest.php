@@ -66,8 +66,8 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         ],
         'api/v3/Controllers/PriceTestsController.php' => [
             self::TOTALS,
-            'a price test adds its versions\' refunds across clicks as their revenue adds sales; a reversal takes'
-                . ' its sale\'s currency, and other_currencies says what the window holds in others',
+            'a price test verifies the unit and reconciles each click to its counted ledger rows'
+                . ' before publishing amounts or modeling refunds',
         ],
         '202-config/Attribution/AttributionReports.php' => [self::TOTALS, 'multi-touch credit adds conversions\' amounts across clicks, in the account\'s currency as its reports label them'],
         '202-config/Attribution/AttributionWorker.php' => [self::TOTALS, 'splits one conversion\'s amount into credits, which the attribution reports add'],

@@ -60,7 +60,7 @@ final class PriceTestResultsIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::USER, self::OTHER] as $u) {
-            foreach (['202_dataengine', '202_conversion_logs', '202_landing_page_split_tests', '202_landing_pages', '202_users'] as $t) {
+            foreach (['202_dataengine', '202_conversion_logs', '202_landing_page_split_tests', '202_landing_pages', '202_users_pref', '202_users'] as $t) {
                 self::q("DELETE FROM $t WHERE user_id = $u");
             }
             self::q("DELETE rr FROM 202_rotator_rules_redirects rr INNER JOIN 202_rotator_rules ru ON ru.id = rr.rule_id"
@@ -90,6 +90,7 @@ final class PriceTestResultsIntegrationTest extends TestCase
     {
         self::user(self::USER);
         self::user(self::OTHER);
+        self::row('202_users_pref', ['user_id' => self::USER, 'user_account_currency' => 'USD']);
         $i = &self::$ids;
         $i['lp'] = self::page(self::USER, 'pt page', '[{"name":"ptCheap","weight":50},{"name":"ptDear","weight":50},{"name":"ptOff","weight":0}]');
         $i['quiet'] = self::page(self::USER, 'pt quiet', '[{"name":"ptQuietA","weight":50},{"name":"ptQuietB","weight":50}]');
@@ -138,7 +139,8 @@ final class PriceTestResultsIntegrationTest extends TestCase
         // ptCheap at 29: 40 visitors (10 of them in pt Isle), 8 buyers; one
         // refunded in full, so its click earned nothing net.
         for ($k = 0; $k < 7; $k++) {
-            $click($lp, $i['c4cheap'], 29.0, $k < 2 ? $y9 : []);
+            $id = $click($lp, $i['c4cheap'], 29.0, $k < 2 ? $y9 : []);
+            $conversion($id, '29.00000');
         }
         $refunded = $click($lp, $i['c4cheap'], 0.0);
         $sale = $conversion($refunded, '29.00000');
@@ -149,17 +151,22 @@ final class PriceTestResultsIntegrationTest extends TestCase
         // ptDear at 49: 40 visitors (10 in pt Isle), 5 buyers; one refunded
         // 10 of 49, and one whose refund was deleted (not counted).
         for ($k = 0; $k < 3; $k++) {
-            $click($lp, $i['c4dear'], 49.0, $k < 1 ? $y9 : []);
+            $id = $click($lp, $i['c4dear'], 49.0, $k < 1 ? $y9 : []);
+            $conversion($id, '49.00000');
+            if ($k === 0) {
+                $i['isleSaleClick'] = $id;
+            }
         }
         $partial = $click($lp, $i['c4dear'], 39.0);
         $sale = $conversion($partial, '49.00000');
-        $conversion($partial, '-10.00000', ['reverses_conv_id' => $sale]);
+        $conversion($partial, '-6.25000', ['reverses_conv_id' => $sale]);
+        $i['partialRefund'] = $conversion($partial, '-3.75000', ['reverses_conv_id' => $sale]);
         $undone = $click($lp, $i['c4dear'], 49.0);
         $sale = $conversion($undone, '49.00000');
-        $conversion($undone, '-49.00000', ['reverses_conv_id' => $sale, 'deleted' => 1]);
+        $conversion($undone, '-49.00000', ['reverses_conv_id' => $sale, 'deleted' => 1, 'currency' => 'EUR']);
         // The other account's ledger rows naming this account's click.
-        $foreign = $conversion($undone, '49.00000', [], self::OTHER);
-        $conversion($undone, '-49.00000', ['reverses_conv_id' => $foreign], self::OTHER);
+        $foreign = $conversion($undone, '49.00000', ['currency' => 'EUR'], self::OTHER);
+        $conversion($undone, '-49.00000', ['reverses_conv_id' => $foreign, 'currency' => 'EUR'], self::OTHER);
         for ($k = 0; $k < 35; $k++) {
             $click($lp, $i['c4dear'], -1.0, $k < 9 ? $y9 : []);
         }
@@ -180,8 +187,14 @@ final class PriceTestResultsIntegrationTest extends TestCase
         }
         $through = static fn (string $d): array => ['rotator_id' => $i['rot'], 'rule_id' => $i['rule'], 'rule_redirect_id' => $i[$d]];
         for ($k = 0; $k < 20; $k++) {
-            $click(0, 0, $k < 4 ? 19.0 : -1.0, $through('dLow'));
-            $click(0, 0, $k < 3 ? 24.0 : -1.0, $through('dHigh'));
+            $low = $click(0, 0, $k < 4 ? 19.0 : -1.0, $through('dLow'));
+            $high = $click(0, 0, $k < 3 ? 24.0 : -1.0, $through('dHigh'));
+            if ($k < 4) {
+                $conversion($low, '19.00000');
+            }
+            if ($k < 3) {
+                $conversion($high, '24.00000');
+            }
         }
 
         // A test with no sale yet.
@@ -241,11 +254,75 @@ final class PriceTestResultsIntegrationTest extends TestCase
             . ", time_difference = '', pixel_type = 0, user_agent = '', source = 'postback', dedupe_key = 'pt:eur', payable = 1,"
             . " deleted = 0, currency = 'EUR'");
         try {
-            $data = $this->controller()->landingPage(self::$ids['lp'], self::window())['data'];
+            $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,49']))['data'];
         } finally {
             self::q("DELETE FROM 202_conversion_logs WHERE conv_id = $id");
         }
         self::assertSame([['currency' => 'EUR', 'conversions' => 1, 'amount' => 12.5]], $data['other_currencies']);
+        self::assertNull($data['money_note'], 'unrelated conversions do not block this test');
+        self::assertNotNull($data['analysis']);
+    }
+
+    public function testAfterACurrencyChangeHistoricalRefundsCannotBeUsedAsCurrentMoney(): void
+    {
+        $user = self::USER;
+        $isleSale = self::$ids['isleSaleClick'];
+        self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = $user");
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE user_id = $user AND click_id = $isleSale");
+        try {
+            $report = $this->controller()->landingPage(self::$ids['lp'], self::window([
+                'prices' => '29,49', 'segment' => 'country',
+            ]))['data'];
+            $observed = $this->controller()->landingPage(self::$ids['lp'], self::window())['data'];
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = $user");
+            self::q("UPDATE 202_conversion_logs SET currency = 'USD' WHERE user_id = $user AND click_id = $isleSale");
+        }
+
+        self::assertSame('EUR', $report['currency']);
+        self::assertSame([29.0, 49.0, null], array_column($report['versions'], 'price'), 'stated prices came from the request');
+        self::assertSame([null, null, null], array_column($observed['versions'], 'price'));
+        self::assertSame([null, null, 0.0], array_column($report['versions'], 'revenue'));
+        self::assertSame([null, null, 0.0], array_column($report['versions'], 'refunded'));
+        self::assertSame([8, 5, 0], array_column($report['versions'], 'buyers'));
+        self::assertSame([1, 1, 0], array_column($report['versions'], 'refunds'), 'two partial refunds count as one buyer');
+        self::assertTrue($report['refunds_tracked']);
+        self::assertNull($report['analysis']);
+        self::assertSame([$report['money_note']], $report['problems']);
+        self::assertStringContainsString('could not be verified', $report['money_note']);
+        foreach ($report['segments']['rows'] as $row) {
+            self::assertNull($row['verdict']);
+            self::assertSame([], $row['prices']);
+            self::assertSame([$report['money_note']], $row['problems']);
+        }
+        self::assertSame([2, 1], array_column($report['segments']['rows'][1]['versions'], 'buyers'));
+    }
+
+    public function testASegmentCanModelWhenOnlyAnotherSegmentsSaleHasUnknownCurrency(): void
+    {
+        $user = self::USER;
+        $isleSale = self::$ids['isleSaleClick'];
+        $query = self::window(['prices' => '29,49', 'segment' => 'country']);
+        self::q("UPDATE 202_conversion_logs SET currency = '' WHERE user_id = $user AND click_id = $isleSale");
+        try {
+            $report = $this->controller()->landingPage(self::$ids['lp'], $query)['data'];
+            $refund = self::$ids['partialRefund'];
+            self::q("UPDATE 202_conversion_logs SET currency = '' WHERE conv_id = $refund");
+            $unsafeRefund = $this->controller()->landingPage(self::$ids['lp'], $query)['data'];
+        } finally {
+            self::q("UPDATE 202_conversion_logs SET currency = 'USD' WHERE user_id = $user AND click_id = $isleSale");
+            self::q("UPDATE 202_conversion_logs SET currency = 'USD' WHERE conv_id = " . self::$ids['partialRefund']);
+        }
+
+        self::assertNull($report['analysis']);
+        self::assertSame([203.0, null, 0.0], array_column($report['versions'], 'revenue'));
+        [$land, $isle] = $report['segments']['rows'];
+        self::assertSame('pt Land', $land['name']);
+        self::assertNotNull($land['verdict']);
+        self::assertSame('pt Isle', $isle['name']);
+        self::assertNull($isle['verdict']);
+        self::assertSame([$report['money_note']], $isle['problems']);
+        self::assertNull($unsafeRefund['segments']['rows'][0]['verdict']);
     }
 
     public function testStatedPricesAndACostAreUsed(): void

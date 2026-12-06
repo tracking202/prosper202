@@ -17552,9 +17552,10 @@ paths:
         ledger; and which price earns the most per visitor once refunds and
         `cost_per_sale` come off, how sure that is, and how much more
         traffic should settle an open test (PriceTestResult). A variant's
-        price is what its buyers paid on average before refunds unless
-        `prices` states them. Until every tested variant has a price the
-        answer's `analysis` is null and `problems` says which have none.
+        observed price is what its buyers paid on average before refunds.
+        A comparison requires stated `prices` and verified amounts in the
+        account currency. When a comparison is withheld, `analysis` is null
+        and `problems` explains why.
         `show` is `real` unless sent. Needs read scope on `landing_pages`
         and on `reports`; a role without campaign data gets the counts as
         null and `masked: true`, the rates, chances and money rounded, and
@@ -23225,13 +23226,17 @@ components:
         first_click_at: {type: integer, nullable: true, description: "The first click in the window on a version at a weight above 0 (unix time)"}
         currency:
           type: string
-          description: The account's currency, which prices and revenue are in unless `other_currencies` lists more.
+          description: The account's currency for stated prices and verified monetary fields.
+        money_note:
+          type: string
+          nullable: true
+          description: Why monetary comparison was withheld for the tested clicks, if their amounts cannot be verified in the account currency.
         other_currencies:
           type: array
           description: >-
-            The window's revenue the ledger recorded in another currency
-            than `currency`, the account's whatever else the filters select:
-            revenue and refunds add those amounts as recorded.
+            Other-currency ledger totals for the account within the window.
+            The report verifies each version's own clicks separately. A version
+            with unverified money has null revenue, refunded amount, and observed price.
           items:
             $ref: "#/components/schemas/OtherCurrencyRevenue"
         refunds_tracked:

@@ -49,6 +49,8 @@ final class PriceTestsController
     /** The test's own parameters, beside the reports' window and filters. */
     private const OBSERVED_PRICES = 'State the fixed price for each version with prices before comparing winners. Observed average sale values are descriptive and can vary between orders.';
 
+    private const UNVERIFIED_MONEY = 'Sale or refund amounts could not be verified in the account currency for the tested clicks.';
+
     public const OWN_PARAMS = ['confidence', 'cost_per_sale', 'prices', 'segment', 'segment_limit'];
 
     /** The breakdowns a price test can be read by. */
@@ -173,7 +175,16 @@ final class PriceTestsController
                 'One price per version the test sends visitors to, in this order: '
                 . implode(', ', array_column($tested, 'name')) . ' (' . count($tested) . ' prices, comma-separated)']);
         }
-        $figures = $this->figures($t, $in, null);
+        $reports = new ReportsController($this->db, $this->userId);
+        $currency = $reports->accountCurrency();
+        $figures = $this->figures($t, $in, null, $currency);
+        $moneyNote = null;
+        foreach ($tested as $v) {
+            if (!empty($figures[$v['key']]['money_unverified'])) {
+                $moneyNote = self::UNVERIFIED_MONEY;
+                break;
+            }
+        }
         // Only the test's own versions count: a rotator's clicks can name a
         // destination since removed from the rule.
         $refundsTracked = false;
@@ -192,7 +203,7 @@ final class PriceTestsController
             if ($v['weight'] > 0 && $settings['prices'] !== null) {
                 $price = $settings['prices'][$at];
                 $source = 'stated';
-            } elseif ($f['buyers'] > 0) {
+            } elseif ($f['buyers'] > 0 && !$f['money_unverified']) {
                 $price = round(($f['revenue'] + $f['refunded']) / $f['buyers'], 4);
                 $source = 'average_sale';
             }
@@ -206,9 +217,9 @@ final class PriceTestsController
                 'tested' => $v['weight'] > 0,
                 'visitors' => $f['visitors'],
                 'buyers' => $f['buyers'],
-                'revenue' => $f['revenue'],
+                'revenue' => $f['money_unverified'] ? null : $f['revenue'],
                 'refunds' => $f['refunds'],
-                'refunded' => $f['refunded'],
+                'refunded' => $f['money_unverified'] ? null : $f['refunded'],
                 'price' => $price,
                 'price_from' => $source,
             ] + ['key' => $v['key']];
@@ -234,19 +245,16 @@ final class PriceTestsController
             'test' => $t['test'],
             'versions' => array_map(static fn (array $v): array => array_diff_key($v, ['key' => 1]), $versions),
             'first_click_at' => $first,
-            // Revenue and refunds add ledger amounts across clicks as the
-            // reports' totals do; other_currencies says what the window holds
-            // in another currency than the account's.
-            ...(new ReportsController($this->db, $this->userId))
-                ->money(array_diff_key($params, array_flip(self::OWN_PARAMS))),
+            ...$reports->money(array_diff_key($params, array_flip(self::OWN_PARAMS)), $currency),
+            'money_note' => $moneyNote,
             'refunds_tracked' => $refundsTracked,
         ];
-        $problems = self::unpriced($testedRows);
+        $problems = $moneyNote === null ? self::unpriced($testedRows) : [$moneyNote];
         if ($problems === [] && $settings['prices'] === null) {
             $problems[] = self::OBSERVED_PRICES;
         }
         $result = $problems === []
-            ? PriceTestAnalysis::analyze(self::prices($testedRows, $figures, $refundsTracked), $options)
+            ? PriceTestAnalysis::analyze(self::prices($testedRows, $figures, $figures, $refundsTracked), $options)
             : ['problems' => $problems];
         if (isset($result['problems'])) {
             $answer += ['analysis' => null, 'problems' => $result['problems']];
@@ -258,6 +266,8 @@ final class PriceTestsController
                 $t,
                 $in,
                 $testedRows,
+                $figures,
+                $currency,
                 $refundsTracked,
                 $settings,
                 $result['verdict'] ?? null
@@ -291,13 +301,15 @@ final class PriceTestsController
      * refund gives back are each version's overall ones.
      *
      * @param list<array<string, mixed>> $tested
-     * @param array<string, array<string, int|float>> $figures
+     * @param array<string, array<string, mixed>> $figures
+     * @param array<string, array<string, mixed>> $overallFigures
      * @return list<array<string, mixed>>
      */
-    private static function prices(array $tested, array $figures, bool $refundsTracked): array
+    private static function prices(array $tested, array $figures, array $overallFigures, bool $refundsTracked): array
     {
-        return array_map(static function (array $v) use ($figures, $refundsTracked): array {
+        return array_map(static function (array $v) use ($figures, $overallFigures, $refundsTracked): array {
             $f = $figures[$v['key']] ?? self::none();
+            $overall = $overallFigures[$v['key']] ?? self::none();
 
             return [
                 'name' => $v['name'],
@@ -305,7 +317,7 @@ final class PriceTestsController
                 'visitors' => (int) $f['visitors'],
                 'buyers' => (int) $f['buyers'],
                 'refunds' => $refundsTracked ? (int) $f['refunds'] : null,
-                'refund_each' => $v['refunds'] > 0 ? $v['refunded'] / $v['refunds'] : null,
+                'refund_each' => $overall['refunds'] > 0 ? $overall['refunded'] / $overall['refunds'] : null,
             ];
         }, $tested);
     }
@@ -318,7 +330,8 @@ final class PriceTestsController
      * @param array<string, mixed> $t
      * @param array{where: list<string>, binds: list<int|string>, types: string} $in
      * @param list<array<string, mixed>> $tested
-     * @param array{confidence: float, cost: float, segment: string|null, segment_limit: int} $settings
+     * @param array<string, array<string, mixed>> $overallFigures
+     * @param array{confidence: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int} $settings
      * @param array<string, mixed>|null $overall the test's verdict
      * @return array<string, mixed>
      */
@@ -326,6 +339,8 @@ final class PriceTestsController
         array $t,
         array $in,
         array $tested,
+        array $overallFigures,
+        string $currency,
         bool $refundsTracked,
         array $settings,
         ?array $overall
@@ -335,7 +350,7 @@ final class PriceTestsController
         if ($sql === null) {
             throw new \LogicException("No breakdown $segment");
         }
-        $figures = $this->figures($t, $in, $sql);
+        $figures = $this->figures($t, $in, $sql, $currency);
         // A group is the tested versions' clicks in it: a version sent no
         // visitors (weight 0) is in no verdict, so it sizes no group.
         $testedKeys = array_flip(array_column($tested, 'key'));
@@ -373,12 +388,22 @@ final class PriceTestsController
                 'differs' => false,
                 'problems' => [],
             ];
-            if ($settings['prices'] === null) {
-                $row['problems'] = [self::OBSERVED_PRICES];
+            foreach ($judged as $v) {
+                $key = $v['key'];
+                // The model borrows the arm's overall average refund, even for a group with no refunds.
+                if ($g['figures'][$key]['money_unverified'] || !empty($overallFigures[$key]['refund_unverified'])) {
+                    $row['problems'][] = self::UNVERIFIED_MONEY;
+                    break;
+                }
+            }
+            if ($row['problems'] === [] && $settings['prices'] === null) {
+                $row['problems'][] = self::OBSERVED_PRICES;
+            }
+            if ($row['problems'] !== []) {
                 $rows[] = $row;
                 continue;
             }
-            $result = PriceTestAnalysis::analyze(self::prices($judged, $g['figures'], $refundsTracked), [
+            $result = PriceTestAnalysis::analyze(self::prices($judged, $g['figures'], $overallFigures, $refundsTracked), [
                 'confidence' => $settings['confidence'],
                 'cost_per_sale' => $settings['cost'],
                 'draws' => self::SEGMENT_DRAWS,
@@ -417,29 +442,48 @@ final class PriceTestsController
      * @param array{join: string, id: string, name: string}|null $segment
      * @return array<string, array<string, mixed>>
      */
-    private function figures(array $t, array $in, ?array $segment): array
+    private function figures(array $t, array $in, ?array $segment, string $currency): array
     {
         $group = $t['group'];
         $select = "$group AS version_key";
         $groupBy = $group;
+        $rollup = 'version_key';
         $join = '';
         if ($segment !== null) {
             $select .= ", {$segment['id']} AS segment_id, {$segment['name']} AS segment_name";
             $groupBy .= ", {$segment['id']}, {$segment['name']}";
+            $rollup .= ', segment_id, segment_name';
             $join = ' ' . $segment['join'];
         }
         $where = implode(' AND ', $in['where']);
-        $out = [];
+        $counted = LedgerReportSql::countedPredicate('l');
+        // Keep one row per click observation. Verify its income and refund amounts
+        // alongside the totals so a concurrent ledger update cannot mix snapshots.
         $stmt = $this->prepare(
-            "SELECT $select, COUNT(*) AS visitors, COALESCE(SUM(de.leads > 0), 0) AS buyers,
-                    COALESCE(SUM(de.income), 0) AS revenue
-               FROM {$t['from']}$join WHERE $where GROUP BY $groupBy"
+            "SELECT $rollup, COUNT(*) AS visitors, COALESCE(SUM(buyer), 0) AS buyers,
+                    SUM(income) AS revenue, COUNT(DISTINCT IF(has_refund, click_id, NULL)) AS refunds,
+                    SUM(refunded) AS refunded, MAX(money_unverified) AS money_unverified,
+                    MAX(refund_unverified) AS refund_unverified
+               FROM (
+                    SELECT $select, de.click_id, de.leads > 0 AS buyer, COALESCE(de.income, 0) AS income,
+                           MAX(l.reverses_conv_id IS NOT NULL) AS has_refund,
+                           -SUM(IF(l.reverses_conv_id IS NOT NULL, l.click_payout, 0)) AS refunded,
+                           (COALESCE(SUM(l.click_payout), 0) <> COALESCE(de.income, 0)
+                            OR MAX(IF(l.click_payout <> 0 AND COALESCE(l.currency, '') <> ?, 1, 0))) AS money_unverified,
+                           MAX(IF(l.reverses_conv_id IS NOT NULL AND l.click_payout <> 0
+                                  AND COALESCE(l.currency, '') <> ?, 1, 0)) AS refund_unverified
+                      FROM {$t['from']}$join
+                      LEFT JOIN 202_conversion_logs l ON l.click_id = de.click_id AND l.user_id = de.user_id AND $counted
+                     WHERE $where
+                     GROUP BY $groupBy, de.click_id, de.click_time, de.leads, de.income
+               ) click_figures GROUP BY $rollup"
         );
-        $this->bind($stmt, $in['types'], ...$in['binds']);
+        $this->bind($stmt, 'ss' . $in['types'], $currency, $currency, ...$in['binds']);
         $this->execute($stmt, 'Price test query failed');
         $result = $this->resultOf($stmt, 'Price test query failed');
+        $out = [];
         while ($row = $result->fetch_assoc()) {
-            self::numbers($stmt, $row, ['visitors', 'buyers', 'revenue']);
+            self::numbers($stmt, $row, ['visitors', 'buyers', 'revenue', 'refunds', 'refunded']);
             $out[self::key($row, $segment !== null)] = [
                 'version_key' => (string) $row['version_key'],
                 'segment_id' => $row['segment_id'] ?? null,
@@ -447,34 +491,11 @@ final class PriceTestsController
                 'visitors' => (int) $row['visitors'],
                 'buyers' => (int) $row['buyers'],
                 'revenue' => round((float) $row['revenue'], 5),
-                'refunds' => 0,
-                'refunded' => 0.0,
+                'refunds' => (int) $row['refunds'],
+                'refunded' => round((float) $row['refunded'], 5),
+                'money_unverified' => (bool) $row['money_unverified'],
+                'refund_unverified' => (bool) $row['refund_unverified'],
             ];
-        }
-        $stmt->close();
-
-        // A refund is a counted reversal on the click; the click is the
-        // account's (de.user_id), and so are its ledger rows.
-        $stmt = $this->prepare(
-            "SELECT $select, COUNT(DISTINCT de.click_id) AS refunds, COALESCE(-SUM(l.click_payout), 0) AS refunded
-               FROM {$t['from']}$join
-               JOIN 202_conversion_logs l ON l.click_id = de.click_id AND l.user_id = de.user_id
-              WHERE $where AND l.reverses_conv_id IS NOT NULL AND " . LedgerReportSql::countedPredicate('l') . "
-              GROUP BY $groupBy"
-        );
-        $this->bind($stmt, $in['types'], ...$in['binds']);
-        $this->execute($stmt, 'Price test refund query failed');
-        $result = $this->resultOf($stmt, 'Price test refund query failed');
-        while ($row = $result->fetch_assoc()) {
-            self::numbers($stmt, $row, ['refunds', 'refunded']);
-            $key = self::key($row, $segment !== null);
-            if (!isset($out[$key])) {
-                // Every refunded click is one of the version's clicks.
-                $stmt->close();
-                throw new DatabaseException('Price test refunds name a version with no clicks');
-            }
-            $out[$key]['refunds'] = (int) $row['refunds'];
-            $out[$key]['refunded'] = round((float) $row['refunded'], 5);
         }
         $stmt->close();
 
@@ -503,10 +524,12 @@ final class PriceTestsController
         }
     }
 
-    /** @return array{visitors: int, buyers: int, revenue: float, refunds: int, refunded: float} */
+    /** @return array{visitors: int, buyers: int, revenue: float, refunds: int, refunded: float, money_unverified: bool} */
     private static function none(): array
     {
-        return ['visitors' => 0, 'buyers' => 0, 'revenue' => 0.0, 'refunds' => 0, 'refunded' => 0.0];
+        return [
+            'visitors' => 0, 'buyers' => 0, 'revenue' => 0.0, 'refunds' => 0, 'refunded' => 0.0, 'money_unverified' => false,
+        ];
     }
 
     /**
