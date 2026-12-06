@@ -186,7 +186,7 @@ func TestHostedReadToolsRefuseAnswersPastTheValueBound(t *testing.T) {
 		}
 		f := &valuesInstall{answer: func(string) []byte { return over }}
 		f.server(t)
-		input := map[string]string{}
+		input := map[string]interface{}{}
 		for _, a := range s.Args {
 			input[a.Name] = "1"
 			if a.Pattern == mcpChangeID {

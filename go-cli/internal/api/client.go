@@ -771,6 +771,7 @@ var readOnlyPost = map[string]bool{
 	// A conversions API payload, and which clean-up made a hash.
 	"destinations/payload-check": true,
 	"destinations/hash-match":    true,
+	"trackers/check-links":       true, // links, checked against the account's trackers
 	// a SKILL.md's format
 	"reports/skills/check": true,
 	"text-ads/check-copy":  true, // ad copy against the platforms' limits
