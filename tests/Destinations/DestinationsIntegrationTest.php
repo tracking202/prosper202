@@ -2030,13 +2030,7 @@ final class DestinationsIntegrationTest extends TestCase
         string $refund,
         ?int $outboundValue,
     ): void {
-        $other = new \mysqli(
-            (string) getenv('P202_TEST_DB_HOST'),
-            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
-            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
-            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
-            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
-        );
+        $other = self::openTestConnection();
         try {
             $recorded = false;
             $store = $this->capiStore(static function (string $host) use ($other, $refund, &$recorded): array {
@@ -2262,13 +2256,7 @@ final class DestinationsIntegrationTest extends TestCase
         $meta = $this->meta($store, '100000000088');
         $this->fbClick(126);
         $this->sale(126, 'REVIEW-LATE-REFUSAL', '19.90');
-        $refusal = new \mysqli(
-            (string) getenv('P202_TEST_DB_HOST'),
-            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
-            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
-            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
-            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
-        );
+        $refusal = self::openTestConnection();
         $wrote = false;
         $queue = new DestinationQueue(new Connection(self::$db), $store, static function (string $ip) use ($refusal, &$wrote): bool {
             \Prosper202\Identity\ConsentRefusal::record(new Connection($refusal), 126, time());
@@ -2285,16 +2273,59 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame([], $events);
     }
 
-    public function testAWithdrawalIsStoredEvenWhenDispatchKeepsTheConsentLock(): void
+    public function testAWriterCanWithdrawDuringResolutionWithoutStallingUnrelatedDeliveries(): void
     {
-        $this->fbClick(127);
-        $other = new \mysqli(
+        $other = self::openTestConnection();
+        try {
+            $wrote = false;
+            $store = $this->capiStore(static function (string $host) use ($other, &$wrote): array {
+                if (!$wrote) {
+                    // The writer locks the click row and then records refusal.
+                    (new MysqlConversionRepository(new Connection($other)))->record(1, [
+                        'click_id' => 129, 'transaction_id' => 'REFUSE-AT-HANDOFF', 'payout' => '19.90',
+                        'source' => 'api', 'consent_withheld' => true,
+                    ], MatchMethod::CLICK_ID);
+                    $wrote = true;
+                }
+
+                return ['203.0.113.20'];
+            });
+            $meta = $this->meta($this->capiStore(), '100000000090');
+            $this->fbClick(129);
+            $this->sale(129, 'REFUSE-AT-HANDOFF', '19.90');
+            $this->fbClick(130);
+            $this->sale(130, 'UNRELATED-SALE', '10.00');
+
+            $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+            $run = $queue->sendDue(20, 8, time() + 1);
+            self::assertTrue($wrote);
+            self::assertSame(1, (int) self::$db->query(
+                'SELECT COUNT(*) FROM 202_click_consent_refusals WHERE click_id = 129'
+            )->fetch_row()[0]);
+            self::assertSame([1, 1, 0], [$run['sent'], $run['withheld'], $run['retrying']], json_encode($run));
+            self::assertSame(['UNRELATED-SALE'], array_column($this->metaEvents(), 'event_id'));
+            $withheld = array_values(array_filter(self::deliveries($meta), static fn (array $row): bool => $row['status'] === 'withheld'));
+            self::assertStringContainsString(DestinationQueue::REFUSED, (string) $withheld[0]['last_error']);
+        } finally {
+            $other->close();
+        }
+    }
+
+    private static function openTestConnection(): \mysqli
+    {
+        return new \mysqli(
             (string) getenv('P202_TEST_DB_HOST'),
             (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
             (string) (getenv('P202_TEST_DB_PASS') ?: ''),
             (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
             (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
         );
+    }
+
+    public function testAWithdrawalIsStoredEvenWhenTheConsentLockTimesOut(): void
+    {
+        $this->fbClick(127);
+        $other = self::openTestConnection();
         try {
             \Prosper202\Identity\ConsentRefusal::whileLocked(new Connection($other), 127, static function (): void {
                 \Prosper202\Identity\ConsentRefusal::record(new Connection(self::$db), 127, time());

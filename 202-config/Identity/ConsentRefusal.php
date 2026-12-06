@@ -65,7 +65,7 @@ final class ConsentRefusal
     }
 
     /**
-     * Serialize a refusal write with destination dispatch for the same click.
+     * Serialize a refusal write with the final dispatch decision for the same click.
      *
      * @template T
      * @param callable(): T $work
@@ -118,9 +118,8 @@ final class ConsentRefusal
                 $conn->bind($stmt, 'ii', [$clickId, max(0, $at)]);
                 $conn->executeUpdate($stmt);
             };
-            // A dispatch may have started before the withdrawal and still be
-            // waiting on its vendor. Record the refusal even if it is still
-            // in flight, so later dispatches see it.
+            // A lock holder may be stalled. Preserve the refusal in the
+            // database so later dispatches see it even after a lock timeout.
             self::whileLocked($conn, $clickId, $write, afterTimeout: $write);
         } catch (\Throwable $e) {
             if (!self::tableMissing($e)) {

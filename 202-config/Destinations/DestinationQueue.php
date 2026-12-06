@@ -536,16 +536,13 @@ final class DestinationQueue
         if (!$facts instanceof ConversionFacts) {
             return $facts;
         }
-        return ConsentRefusal::whileLocked($this->conn, $facts->clickId, fn (): array =>
-            $this->dispatch($destination, $facts, $now)
-        );
+        return $this->dispatch($destination, $facts, $now);
     }
 
     /** @param array<string, mixed> $destination */
     private function dispatch(array $destination, ConversionFacts $facts, int $now): array
     {
         try {
-            $this->conn->transaction(fn () => $this->assertConsentForDispatch($facts->clickId));
             $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
         } catch (DestinationConsentWithdrawn) {
             return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
@@ -718,43 +715,55 @@ final class DestinationQueue
             $userData && $destination['adapter'] instanceof OpenAiAdsDestination && self::visitorMayBeIdentified($conv)
                 ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null,
             $address !== null && $ipSetting === VisitorIp::TRUNCATED,
-            beforeTransport: $destination['adapter'] instanceof ConversionsApiDestination
-                ? fn () => $this->assertSaleForDispatch($userId, $clickId, $convId, $value, $currency)
-                : fn () => $this->conn->transaction(fn () => $this->assertConsentForDispatch($clickId)),
+            beforeTransport: fn () => $this->assertReadyForDispatch(
+                $userId,
+                $clickId,
+                $convId,
+                $destination['adapter'] instanceof ConversionsApiDestination ? $value : null,
+                $currency,
+            ),
         );
     }
 
-    private function assertConsentForDispatch(int $clickId): void
-    {
-        if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
-            throw new DestinationConsentWithdrawn();
-        }
-    }
-
     /**
-     * Order the handoff check against ledger writers on the same click. Lock
-     * before the primary snapshot, and release before calling the transport.
+     * Match the writer's lock order: the ledger click row, then consent.
+     * Hold both only for the final decision, before handing off to transport.
      */
-    private function assertSaleForDispatch(int $userId, int $clickId, int $convId, string $value, string $currency): void
-    {
+    private function assertReadyForDispatch(
+        int $userId,
+        int $clickId,
+        int $convId,
+        ?string $saleValue,
+        string $currency,
+    ): void {
         $ledger = new MysqlConversionLedger($this->conn);
-        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $convId, $value, $currency): void {
-            $stmt = $this->conn->prepareWrite(
-                'SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, currency
-                 FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? AND click_id = ?'
-            );
-            $this->conn->bind($stmt, 'iii', [$convId, $userId, $clickId]);
-            $sale = $this->conn->fetchOne($stmt);
-            $net = $sale !== null && $sale['superseded_by'] === null
-                ? CountedAmount::of($this->conn, $sale, true)
-                : null;
-            $this->assertConsentForDispatch($clickId);
-            if ($click === null || $net === null || $net !== Amount::toUnits($value)
-                || RowCurrency::read($sale['currency'] ?? null) !== $currency
-            ) {
+        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $convId, $saleValue, $currency): void {
+            $current = $click !== null
+                && ($saleValue === null || $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency));
+            ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
+                if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
+                    throw new DestinationConsentWithdrawn();
+                }
+            });
+            if (!$current) {
                 throw new DestinationSaleChanged();
             }
         });
+    }
+
+    private function saleMatches(int $userId, int $clickId, int $convId, string $value, string $currency): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, currency
+             FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? AND click_id = ?'
+        );
+        $this->conn->bind($stmt, 'iii', [$convId, $userId, $clickId]);
+        $sale = $this->conn->fetchOne($stmt);
+
+        return $sale !== null
+            && $sale['superseded_by'] === null
+            && CountedAmount::of($this->conn, $sale, true) === Amount::toUnits($value)
+            && RowCurrency::read($sale['currency'] ?? null) === $currency;
     }
 
     /**

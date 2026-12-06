@@ -162,11 +162,11 @@ once.
   is sent, whichever visit it credits and whichever request recorded it, so
   a later request that carries no `p202_consent`, or `1`, a later visit of
   the same click that consents (a click-through in a later second) and a
-  later conversion that consents do not give it back. Conversions not yet
-  sent when the refusal arrives are held back too; a conversion already
-  sent before it arrived stays sent. Only another click starts fresh: a new
-  ad click of the same person is another click, and a refusal on one is not
-  read on the other. A refusal arrives:
+  later conversion that consents do not give it back. The worker checks
+  for a refusal again just before handing off the outbound request.
+  If a refusal is already recorded at that point, the worker withholds the
+  conversion. A new click starts fresh even for the same person. A refusal
+  arrives:
   - on a visit of the click: the tracking link, a click through a rotator,
     or the landing page's pageview when the page calls
     `p202.consent(false)` before it (called after the pageview, the refusal
