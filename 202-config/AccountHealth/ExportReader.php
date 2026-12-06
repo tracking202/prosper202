@@ -885,7 +885,6 @@ final class ExportReader
             $c->rows = 0;
             $c->kw = 0;
             $c->ag = [];
-            $c->statBlock = null;
             $c->statRows = 0;
             foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $s) {
                 $c->$s = NAN;
@@ -969,24 +968,18 @@ final class ExportReader
             if ($s('status') !== '' && $c->statusCol === '') {
                 $c->statusCol = $s('status');
             }
-            // Each set of figures comes from one report. Rows within that
-            // report can add up, such as when they are split by day.
-            // Conversion value may come from its own campaign report.
-            $value = $stats['value'];
-            if (is_finite($value) && ($c->valueBlock === null || $c->valueBlock === $bi)) {
-                $c->valueBlock = $bi;
-                $c->value = (is_finite($c->value) ? $c->value : 0.0) + $value;
-            }
-            unset($stats['value']);
-            if (array_filter($stats, 'is_finite') !== [] && ($c->statBlock === null || $c->statBlock === $bi)) {
-                $c->statBlock = $bi;
-                $c->statRows++;
-                foreach ($stats as $k => $value) {
-                    if (is_finite($value)) {
-                        $c->$k = (is_finite($c->$k) ? $c->$k : 0.0) + $value;
-                    }
+            // The first report to supply each metric owns it. Day rows in
+            // that report add up, while overlapping totals elsewhere do not.
+            $performance = false;
+            foreach ($stats as $metric => $value) {
+                $block = $metric . 'Block';
+                if (is_finite($value) && ($c->$block === null || $c->$block === $bi)) {
+                    $c->$block = $bi;
+                    $c->$metric = (is_finite($c->$metric) ? $c->$metric : 0.0) + $value;
+                    $performance = $performance || $metric !== 'value';
                 }
             }
+            $c->statRows += (int) $performance;
         }
         if ($kind === 'ag') {
             $g = $this->grp($s('campaign'), $s('adgroup'));
@@ -1139,8 +1132,8 @@ final class ExportReader
             $c->isv = Numbers::share($c->is);
             $c->lostbv = Numbers::share($c->lostb);
             $c->lostrv = Numbers::share($c->lostr);
-            if ($c->statRows === 0) {
-                // With no campaign report, spend comes from its keywords.
+            if ($c->costBlock === null && $c->convBlock === null) {
+                // With neither campaign figure, use both from its keywords.
                 $cost = 0.0;
                 $conv = 0.0;
                 $found = false;

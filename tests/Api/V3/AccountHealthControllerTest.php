@@ -494,7 +494,22 @@ final class AccountHealthControllerTest extends TestCase
             "Campaign,Campaign ID,Cost (EUR),Clicks,Conversions\n"
                 . "Oak,110,29,8,2\nTotal: Search campaigns,111,73,19,8\n",
         ];
-        foreach (['Pine' => $reports, 'Total: Search campaigns' => $selectedReports] as $name => [$first, $second]) {
+        $overlappingReports = [
+            "Campaign,Bid strategy type,Conv. value (EUR),Clicks\nPine,Target ROAS,13,19\n",
+            "Campaign,Cost (EUR),Clicks,Conversions\nPine,60,15,6\nPine,13,4,2\nOak,29,8,2\n",
+        ];
+        $overlappingSelectedReports = [
+            "Campaign,Campaign type,Bid strategy type,Conv. value (EUR),Clicks\n"
+                . "Oak,Search,,9,8\nTotal: Search campaigns,Search,Target ROAS,13,19\nTotal: Selected campaigns,,,22,27\n",
+            $selectedReports[1],
+        ];
+        $cases = [
+            ['Pine', $reports],
+            ['Total: Search campaigns', $selectedReports],
+            ['Pine', $overlappingReports],
+            ['Total: Search campaigns', $overlappingSelectedReports],
+        ];
+        foreach ($cases as [$name, [$first, $second]]) {
             foreach ([$first . "\n" . $second, $second . "\n" . $first] as $export) {
                 $campaigns = array_column(ExportReader::read($export)->campaigns, null, 'name');
                 self::assertSame(13.0, $campaigns[$name]->value);
@@ -503,6 +518,24 @@ final class AccountHealthControllerTest extends TestCase
                 self::assertSame(102.0, $answer['totals']['cost']);
                 self::assertSame(10.0, $answer['totals']['conversions']);
                 self::assertSame('pass', array_column($answer['checks'], 'status', 'id')['value']);
+            }
+        }
+    }
+
+    public function testKeywordFallbackSuppliesSpendAndConversionsWhenNeitherIsReported(): void
+    {
+        $keywords = "Campaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nPine,Trees,pine,19,43,3\n";
+        foreach ([
+            ["Campaign,Bid strategy type,Clicks,Conv. value (EUR)\nPine,Target ROAS,19,13\n", 43.0, 3.0, 'keywords'],
+            ["Campaign,Clicks,Cost (EUR),Conversions\nPine,19,0,0\n", 0.0, 0.0, 'campaigns'],
+            ["Campaign,Clicks,Conversions\nPine,19,0\n", null, 0.0, 'keywords'],
+            ["Campaign,Clicks,Cost (EUR)\nPine,19,0\n", 0.0, null, 'campaigns'],
+        ] as [$campaign, $cost, $conversions, $source]) {
+            foreach ([$campaign . "\n" . $keywords, $keywords . "\n" . $campaign] as $export) {
+                $report = ExportReader::read($export);
+                self::assertSame($cost, is_finite($report->campaigns[0]->cost) ? $report->campaigns[0]->cost : null);
+                self::assertSame($conversions, is_finite($report->campaigns[0]->conv) ? $report->campaigns[0]->conv : null);
+                self::assertSame($source, $report->costFrom);
             }
         }
     }

@@ -15,7 +15,10 @@ final class ExportCampaign extends \stdClass
     public mixed $rows = null;
     public mixed $kw = null;
     public mixed $ag = null;
-    public mixed $statBlock = null;
+    public ?int $imprBlock = null;
+    public ?int $clicksBlock = null;
+    public ?int $costBlock = null;
+    public ?int $convBlock = null;
     public ?int $valueBlock = null;
     public mixed $statRows = null;
     public mixed $impr = null;

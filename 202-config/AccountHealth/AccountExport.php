@@ -66,7 +66,7 @@ final class AccountExport
         };
         $this->campStats = false;
         foreach ($this->campaigns as $c) {
-            if ($c->statRows > 0 && is_finite($c->cost)) {
+            if ($c->costBlock !== null) {
                 $this->campStats = true;
                 break;
             }
