@@ -672,7 +672,7 @@ final class ExportReader
             if (!$candidateContinues) {
                 continue;
             }
-            if ($activeContinues && $activeIsAd && !$changesHeaderUnit && ($movesCurrency || $monetarySettings)) {
+            if ($activeContinues && $activeIsAd) {
                 $adIdColumn = array_search('ad id', array_map([self::class, 'normalize'], $activeHeader), true);
                 if (
                     $adIdColumn !== false
@@ -682,7 +682,9 @@ final class ExportReader
                     continue;
                 }
 
-                return self::AMBIGUOUS_AD_REPORT;
+                if (!$changesHeaderUnit && ($movesCurrency || $monetarySettings)) {
+                    return self::AMBIGUOUS_AD_REPORT;
+                }
             }
 
             return self::REPORT_SEPARATOR;
@@ -754,16 +756,19 @@ final class ExportReader
         if (in_array(strtolower($campaign), self::EMPTY_DIMENSIONS, true)) {
             return false;
         }
-        $statusColumn = array_search('cstatus', $columns, true);
-        if ($statusColumn === false) {
-            $statusColumn = array_search('status', $columns, true);
+        $statuses = [
+            'enabled', 'paused', 'removed', 'eligible', 'eligible limited', 'not eligible',
+            'limited by budget', 'budget limited', 'limited budget', 'limited', 'pending', 'ended',
+        ];
+        foreach (array_keys(array_intersect($columns, ['cstatus', 'status'])) as $i) {
+            if (in_array(self::normalize($row[$i] ?? ''), $statuses, true)) {
+                return true;
+            }
         }
         $typeColumn = array_search('ctype', $columns, true);
-        $status = $statusColumn === false ? '' : self::normalize($row[$statusColumn] ?? '');
         $type = $typeColumn === false ? '' : self::normalize($row[$typeColumn] ?? '');
 
-        return in_array($status, ['enabled', 'paused', 'removed', 'eligible'], true)
-            || preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')\z/', $type) === 1;
+        return preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')\z/', $type) === 1;
     }
 
     /** @param list<?string> $columns */

@@ -1086,6 +1086,9 @@ final class AccountHealthControllerTest extends TestCase
         $settings = [
             ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,37,'],
             ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,USD 37,'],
+            ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Eligible (limited),USD 37,'],
+            ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Not eligible,USD 37,'],
+            ['Campaign,Status,Daily budget,Currency code', 'Maple,Limited by budget,USD 37,'],
             ['Campaign,Campaign type,Target CPA', 'Maple,Search,27'],
         ];
         foreach (["\n", "\r\n"] as $newline) {
@@ -1115,6 +1118,37 @@ final class AccountHealthControllerTest extends TestCase
                 $identified = $controller->check(['export' => $withIds])['data'];
                 self::assertSame(1, $identified['read']['reports']);
                 self::assertSame(3, $identified['read']['ads']);
+            }
+        }
+    }
+
+    public function testPopulatedAdIdsResolveAdCopyWithADifferentHeaderCurrency(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $ads = [
+            'Ad ID,Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost (EUR)',
+            '101,Maple,Home,Desk,Shop,Today,10',
+        ];
+        foreach ([["\n", ','], ["\r\n", "\t"]] as [$newline, $delimiter]) {
+            $encode = static fn (array $rows): string => str_replace(',', $delimiter, implode($newline, $rows));
+            $withIds = $controller->check(['export' => $encode([
+                ...$ads,
+                '102,Campaign,Campaign status,Daily budget (USD),Good,Now,3',
+                '103,Maple,Enabled,37,Good,Now,7',
+            ])])['data'];
+            self::assertSame(1, $withIds['read']['reports']);
+            self::assertSame(3, $withIds['read']['ads']);
+            self::assertSame('EUR', $withIds['currency']);
+
+            try {
+                $controller->check(['export' => $encode([
+                    ...$ads,
+                    'Campaign,Campaign status,Daily budget (USD)',
+                    'Maple,Enabled,37',
+                ])]);
+                self::fail('accepted genuine adjacent settings with another currency');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
             }
         }
     }
