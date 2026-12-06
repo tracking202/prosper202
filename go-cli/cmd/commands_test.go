@@ -150,8 +150,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // 34,712, and to 35,000 for `p202 report budget` (113 bytes), which met it at
 // 34,712 too. Raised to 35,150 for `p202 destination check-payload` and
 // `hash-match`, which with the 1.9.81 merge met it at 35,099.
-// Raised to 35,300 for `p202 report account-health`, bringing it to 35,265.
-const briefCatalogBudget = 35300
+// With both Account Health and Hour by Day, the catalog is 35,400 bytes.
+const briefCatalogBudget = 35450
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

@@ -231,6 +231,11 @@ class CapabilitiesController
                     // for one ad platform and the addresses and placements
                     // to exclude there.
                     'report_bot_clicks' => true,
+                    // GET /reports/hour-by-day: each weekday hour's odds
+                    // against a target (the hour-by-day model), bid adjustments,
+                    // hours to switch off, and the schedule as text for
+                    // Google Ads, Microsoft Advertising, Meta and TikTok.
+                    'report_hour_by_day' => true,
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,
