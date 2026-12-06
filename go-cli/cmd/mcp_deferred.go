@@ -326,6 +326,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list); or give ids for several.", false)},
 		Note:  deleteNote,
 		Words: []string{"delete review plan", "remove review plan", "review plans"}},
+	// Overview › Channel Mix: what each traffic source's spend adds to total sales, and the budget move that pays.
+	{Name: "report_channel_mix", Command: []string{"report", "channel-mix"}, Title: "Channel mix: what each traffic source adds", Kind: mcpRead, Omit: append([]string{"weekly"}, rareFilters...),
+		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
+		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
 }
 
 func skillArg() mcpArg {
