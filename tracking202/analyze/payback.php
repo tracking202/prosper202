@@ -404,11 +404,20 @@ template_top('Payback');
         . ' and expansion ' . $pct($measured['expansion']) . ' a month. Good is payback in 12 months or less and'
         . ' LTV:CAC of 3 or more.';
     $caveats = [];
+    $why = [];
     if ($measured['expansion_capped'] === true) {
-        $caveats[] = 'Expansion measured ' . $pct($measured['expansion_measured']) . ' a month; the model uses '
-            . $pct($measured['expansion']) . ', the most that keeps a year\'s revenue retention at '
+        $why[] = 'it is held to what keeps a year\'s revenue retention at '
             . round(PaybackReport::MAX_NET_RETENTION_12M * 100) . '%, since a few large upgrades in a short'
-            . ' history would otherwise compound into a lifetime value no business reaches.';
+            . ' history would otherwise compound into a lifetime value no business reaches';
+    }
+    if ($measured['expansion_weighed'] === true) {
+        $why[] = 'your customers\' upgrades so far show only in part how long growth lasts, so '
+            . $pct($measured['growth_weight']) . ' of it is believed (more as history builds), and revenue'
+            . ' per account when customers began is taken back by the same rate';
+    }
+    if ($why !== []) {
+        $caveats[] = 'Expansion measured ' . $pct($measured['expansion_measured']) . ' a month; the model uses '
+            . $pct($measured['expansion']) . ': ' . implode('; ', $why) . '.';
     }
     if ($measured['other_currency_active'] > 0 && !isset($total['problems']['arpa'])) {
         $caveats[] = number_format((int) $measured['other_currency_active']) . ' active subscriptions bill in'

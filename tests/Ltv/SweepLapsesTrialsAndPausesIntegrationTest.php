@@ -216,6 +216,36 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
         ]);
     }
 
+    public function testRefreshingPastDueBeforeManualCancellationDoesNotCreatePaidChurn(): void
+    {
+        $now = time();
+        $periodEnd = $now - self::GRACE - self::DAY;
+        $customer = self::customer();
+        $api = new LtvController(self::db(), self::USER);
+        $ids = [
+            'trialing' => self::subscription($customer, 'trialing', $periodEnd, 0.0),
+            'paused' => self::subscription($customer, 'paused', $periodEnd),
+        ];
+        self::sweep();
+        foreach ($ids as $origin => $id) {
+            $externalId = self::externalId($id);
+            $api->upsertSubscription([
+                'external_sub_id' => $externalId, 'customer_id' => $customer, 'amount' => 10,
+                'status' => 'past_due', 'current_period_start' => $periodEnd - 30 * self::DAY,
+                'current_period_end' => $periodEnd,
+            ]);
+            $api->subscriptionEvent($externalId, ['event_type' => 'cancel']);
+            $row = self::row('SELECT status, status_before_cancel FROM 202_subscriptions WHERE subscription_id = ' . $id);
+            self::assertSame(['status' => 'canceled', 'status_before_cancel' => $origin], $row);
+        }
+        $measures = new PaybackMeasures(new Connection(self::db()));
+        $subscriptions = $measures->subscriptions(self::USER, 'ppc_network', 'USD', time() + 1);
+        self::assertCount(1, $subscriptions);
+        self::assertSame([0, 0, 0.0], [
+            $subscriptions[0]['paying_customers'], $subscriptions[0]['canceled_in_window'], $subscriptions[0]['exposure_months'],
+        ]);
+    }
+
     public function testADirectFailedFirstChargeKeepsTheSubscriptionUnpaidInPayback(): void
     {
         $now = time();
