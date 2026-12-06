@@ -54,7 +54,7 @@ final class AnalyzeReportPagesTest extends TestCase
         $known = array_column(AnalyzeReportController::REPORTS, 'page');
         foreach ($m[1] as $page) {
             $ownPages = [
-                'bot_clicks.php', 'client_report.php', 'ltv.php', 'mobile_apps.php',
+                'bot_clicks.php', 'client_report.php', 'ltv.php', 'mobile_apps.php', 'payback.php',
                 'platform_claims.php', 'publishers.php', 'geo_confidence.php', 'budget_curves.php', 'hour_by_day.php', 'ad_fatigue.php', 'cohort_curves.php', 'review_plans.php', 'test_planner.php', 'target_bids.php',
             ];
             if (in_array($page, $ownPages, true)) {

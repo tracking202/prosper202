@@ -91,6 +91,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         $p202StripItems[] = ['Geo Confidence', 'tracking202/analyze/geo_confidence.php', ['geo_confidence.php']];
         $p202StripItems[] = ['Ad Fatigue', 'tracking202/analyze/ad_fatigue.php', ['ad_fatigue.php']];
         $p202StripItems[] = ['Client Report', 'tracking202/analyze/client_report.php', ['client_report.php']];
+        $p202StripItems[] = ['Payback', 'tracking202/analyze/payback.php', ['payback.php']];
         $p202StripItems[] = ['Target Bids', 'tracking202/analyze/target_bids.php', ['target_bids.php']];
         $p202StripItems[] = ['Bot Clicks', 'tracking202/analyze/bot_clicks.php', ['bot_clicks.php']];
         $p202StripItems[] = ['Hour by Day', 'tracking202/analyze/hour_by_day.php', ['hour_by_day.php']];
