@@ -170,6 +170,34 @@ final class TrackedSalesTest extends TestCase
         }
     }
 
+    public function testACampaignUtmMatchUsesClicksFromTheReportWithItsTotals(): void
+    {
+        $activity = "Campaign,Impr.,Clicks\nMaple,70,20\n";
+        $keywords = "Campaign,Ad group,Keyword,Impr.,Clicks,Cost,Conversions\nMaple,Desks,oak desk,70,20,10,2\n";
+        foreach ([
+            "Campaign,Impr.,Clicks,Cost,Conversions\nMaple,400,100,100,20\n",
+            "Campaign,Impr.,Cost,Conversions\nMaple,400,100,20\n",
+        ] as $money) {
+            foreach ([$activity . "\n" . $money, $money . "\n" . $activity] as $campaigns) {
+                foreach ([$campaigns, $campaigns . "\n" . $keywords] as $export) {
+                    $d = ExportReader::read($export);
+                    $tracked = [['name' => 'Maple', 'clicks' => 20, 'conversions' => 3, 'revenue' => 0.0]];
+                    $result = TrackedSales::apply($d, [], $tracked, self::same(...));
+                    self::assertSame(0, $result['campaigns']['matched_by_utm_campaign']);
+                    TrackedSales::counts($d, true);
+                    self::assertSame(20.0, $d->conv);
+                }
+            }
+        }
+        $money = "Campaign,Impr.,Clicks,Cost,Conversions\nMaple,400,100,100,20\n";
+        $d = ExportReader::read($activity . "\n" . $money);
+        $tracked = [['name' => 'Maple', 'clicks' => 100, 'conversions' => 3, 'revenue' => 0.0]];
+        $result = TrackedSales::apply($d, [], $tracked, self::same(...));
+        self::assertSame(1, $result['campaigns']['matched_by_utm_campaign']);
+        TrackedSales::counts($d, true);
+        self::assertSame(3.0, $d->conv);
+    }
+
     public function testAUtmCampaignOfTheSameNameGivesTheCampaignItsSales(): void
     {
         $d = self::export();

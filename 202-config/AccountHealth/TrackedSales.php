@@ -347,8 +347,8 @@ final class TrackedSales
      */
     private static function clicksOf(ExportCampaign $c, array $keywords): float
     {
-        if (is_finite($c->clicks)) {
-            return $c->clicks;
+        if (is_finite($c->utmReportClicks)) {
+            return $c->utmReportClicks;
         }
         if (!$c->keywordScopeMatches) {
             return NAN;

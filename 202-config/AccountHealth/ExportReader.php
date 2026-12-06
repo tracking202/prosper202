@@ -230,6 +230,14 @@ final class ExportReader
                 if (count(array_diff($r, [''])) === 0) {
                     continue;
                 }
+                // A campaign header pasted without a separator must not
+                // let the next report's metrics fall under these columns.
+                if (isset($idx['campaign']) && self::columnOf($r[$idx['campaign']] ?? '') === 'campaign') {
+                    $repeated = array_intersect(self::ADDITIVE_METRICS, array_map([self::class, 'columnOf'], $r));
+                    if ($repeated !== []) {
+                        throw new \InvalidArgumentException('Separate pasted reports with a blank line before each new report.');
+                    }
+                }
                 foreach ($moneyColumns as $i => $_currency) {
                     if (preg_match(self::TOTAL_LABEL, $r[$i] ?? '') === 1) {
                         throw new \InvalidArgumentException('The export has a totals label in a monetary column. Include the report name and status columns when you export it.');
@@ -1173,6 +1181,53 @@ final class ExportReader
             && ($campaign->convBlock === null || isset($corroborated[$campaign->convBlock]));
     }
 
+    private function reportScopesMatch(ExportCampaign $campaign, int $first, int $second): bool
+    {
+        if ($first === $second) {
+            return true;
+        }
+        $comparison = $campaign->reportCoverage[$second] ?? [];
+        $shared = array_intersect_key($campaign->reportCoverage[$first] ?? [], $comparison);
+        foreach ($shared as $metric => $amount) {
+            if (isset($campaign->incomplete[$metric][$first]) || isset($campaign->incomplete[$metric][$second])
+                || $amount !== $comparison[$metric]
+            ) {
+                return false;
+            }
+        }
+
+        return Numbers::hasActivity(...array_values($shared));
+    }
+
+    private function trackedReportClicks(ExportCampaign $campaign): float
+    {
+        if (!$campaign->moneyScopesMatch) {
+            return NAN;
+        }
+        $owners = array_filter(
+            [$campaign->convBlock, $campaign->costBlock, $campaign->valueBlock],
+            static fn (?int $block): bool => $block !== null
+        );
+        foreach (array_unique([...$owners, $campaign->clicksBlock]) as $block) {
+            if ($block === null || isset($campaign->incomplete['clicks'][$block])) {
+                continue;
+            }
+            $clicks = $campaign->reportCoverage[$block]['clicks'] ?? NAN;
+            if (!is_finite($clicks)) {
+                continue;
+            }
+            foreach ($owners as $owner) {
+                if (!$this->reportScopesMatch($campaign, $block, $owner)) {
+                    continue 2;
+                }
+            }
+
+            return $clicks;
+        }
+
+        return NAN;
+    }
+
     /**
      * @param array<string, int> $skipped
      * @param array{from: string, to: string, days: int}|null $range
@@ -1223,21 +1278,10 @@ final class ExportReader
                     $c->$metric = NAN;
                 }
             }
-            if ($c->costBlock !== null && $c->convBlock !== null && $c->costBlock !== $c->convBlock) {
-                $spend = $c->reportCoverage[$c->costBlock] ?? [];
-                $conversions = $c->reportCoverage[$c->convBlock] ?? [];
-                $common = array_intersect_key($spend, $conversions);
-                $c->moneyScopesMatch = Numbers::hasActivity(...array_values($common));
-                foreach ($common as $field => $amount) {
-                    if (isset($c->incomplete[$field][$c->costBlock])
-                        || isset($c->incomplete[$field][$c->convBlock])
-                        || $amount !== $conversions[$field]
-                    ) {
-                        $c->moneyScopesMatch = false;
-                        break;
-                    }
-                }
+            if ($c->costBlock !== null && $c->convBlock !== null) {
+                $c->moneyScopesMatch = $this->reportScopesMatch($c, $c->costBlock, $c->convBlock);
             }
+            $c->utmReportClicks = $this->trackedReportClicks($c);
             $this->fillCampaignMetrics($c, $kwsOf[$c->name] ?? []);
         }
         unset($kwsOf);

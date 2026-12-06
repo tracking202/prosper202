@@ -623,6 +623,14 @@ final class AccountHealthControllerTest extends TestCase
                 self::assertStringContainsString('cover different dates', $e->getFieldErrors()['export'] ?? '');
             }
         }
+        foreach ([$spend . $conversions, $conversions . $spend] as $export) {
+            try {
+                (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export]);
+                self::fail('accepted campaign reports without a blank separator');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
+            }
+        }
     }
 
     /** @return iterable<string, array{string, string, list<float|null>}> */

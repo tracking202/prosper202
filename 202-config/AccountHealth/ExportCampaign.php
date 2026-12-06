@@ -26,6 +26,7 @@ final class ExportCampaign extends \stdClass
     public array $reportCoverage = [];
     public bool $moneyScopesMatch = true;
     public bool $keywordScopeMatches = false;
+    public float $utmReportClicks = NAN;
     public bool $hasActivity = false;
     public bool $costColumn = false;
     public bool $convColumn = false;
