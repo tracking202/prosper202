@@ -849,6 +849,14 @@ try {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->botClicks($queryParams);
             });
+            // Each hour's odds against the target and the schedule to paste
+            // are campaign data through and through (masked figures would
+            // still say which hours lose): asked for, not masked, as
+            // Analyze › Hour by Day is.
+            $r->get('/hour-by-day', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->hourByDay($queryParams);
+            });
         });
 
         // The media buyer skills: instructions for an AI assistant, written
@@ -1777,7 +1785,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|'
-                    . 'bot-clicks|budget-curves|fatigue|skills[/{id}|/check]}',
+                    . 'bot-clicks|budget-curves|hour-by-day|fatigue|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
