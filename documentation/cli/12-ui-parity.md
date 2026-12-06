@@ -54,6 +54,7 @@ record links only to the caller's own records
 | Breakdown Analysis | `/reports/timeseries`, `/reports/breakdown` | `p202 report timeseries`, `report breakdown` | ✅ |
 | Day Parting / Week Parting | `/reports/daypart`, `/reports/weekpart` | `p202 report daypart`, `report weekpart` | ✅ |
 | Analyze › Bot Clicks | `/reports/bot-clicks` | `p202 report bot-clicks` (`--print request\|exclusions\|placement-exclusions` for the texts to copy) | ✅ |
+| Analyze › Hour by Day | `/reports/hour-by-day` | `p202 report hour-by-day` (`--paste google\|microsoft\|meta` for the schedules) | ✅ |
 | Group Overview (up to four groupings, nested, with subtotals) | `GET /reports/groups?by=…` | `p202 report groups --by …` | ✅ |
 | Group Overview's Match method level (conversions by how their click was found) | `GET /conversions/match-methods`, `GET /conversions?match_method=…` | `p202 conversion match-methods`, `conversion list --match-method …` | ≈ by campaign and conversion time; the page splits by click time, with each group's clicks and cost |
 | Late Sales (sales still to come for the recent days, by day and by traffic source) | `GET /reports/late-sales` | `p202 report late-sales` (`--by-source`) | ✅ |
@@ -66,6 +67,7 @@ record links only to the caller's own records
 | Keywords, Text Ads, Countries, Cities, Regions, ISP/Carrier, Landing Pages, Devices, Browsers, Platforms | `/reports/breakdown?breakdown=…` | `p202 report breakdown --breakdown …`, `p202 analytics --group-by …` | ✅ |
 | Referers, IPs, Custom Variables (`c1`–`c4`, UTM), device type, rotator and rule | `/reports/breakdown?breakdown=referer\|referer_url\|ip\|c1…c4\|utm_*\|device_type\|rotator\|rotator_rule` | `p202 report breakdown --breakdown …` | ✅ |
 | Analyze › Publishers (what each publisher's links did) | `/reports/breakdown?breakdown=publisher`, `/reports/groups?by=publisher,publisher_link,campaign`, `publisher_id` on every `/reports/*` | `p202 report breakdown --breakdown publisher`, `p202 report groups --by publisher,publisher_link,campaign`, `--publisher-id` | ✅ |
+| Analyze › Ad Fatigue (which ads are wearing out, how sure, and when to have a new one live) | `/reports/fatigue` | `p202 report fatigue` | ✅ |
 | Analyze › Client Report (a range written up for a client: what happened, why, what next; copy, download, print) | `GET /reports/client` (`html=1` for the document) | `p202 report client` (`--html`) | ✅ |
 | The pages' filters (text ad, region, ISP, browser, platform, device type, keyword, IP, referer, "show") and periods | every `/reports/*` | every `p202 report …` command | ✅ |
 | Customer LTV (customers, companies, subscriptions, products, fields, webhooks, integrations, merges) | `/ltv/…` | `p202 ltv …` | ✅ |

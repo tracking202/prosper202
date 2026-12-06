@@ -64,16 +64,63 @@ final class ConsentRefusal
         }
     }
 
+    /**
+     * Serialize a refusal write with the final dispatch decision for the same click.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @param (callable(): T)|null $afterTimeout durable withdrawal only, never dispatch
+     * @return T
+     */
+    public static function whileLocked(Connection $conn, int $clickId, callable $work, ?callable $afterTimeout = null): mixed
+    {
+        $db = $conn->fetchOne($conn->prepareWrite('SELECT DATABASE() AS name'));
+        $lock = 'p202_consent_' . sha1((string) ($db['name'] ?? '') . ':' . $clickId);
+        $stmt = $conn->prepareWrite('SELECT GET_LOCK(?, 15) AS acquired');
+        $conn->bind($stmt, 's', [$lock]);
+        $acquired = $conn->fetchOne($stmt)['acquired'] ?? null;
+        if ((string) $acquired === '0' && $afterTimeout !== null) {
+            return $afterTimeout();
+        }
+        if ((string) $acquired !== '1') {
+            throw new \RuntimeException('Could not lock consent for dispatch or withdrawal');
+        }
+        try {
+            return $work();
+        } finally {
+            $stmt = $conn->prepareWrite('SELECT RELEASE_LOCK(?) AS released');
+            $conn->bind($stmt, 's', [$lock]);
+            $conn->fetchOne($stmt);
+        }
+    }
+
+    /**
+     * Read the latest refusal inside the dispatch transaction. A locking
+     * read waits for a refusal written in a transaction that has yet to commit.
+     */
+    public static function hasRefusalForDispatch(Connection $conn, int $clickId): bool
+    {
+        $stmt = $conn->prepareWrite('SELECT click_id FROM `' . self::TABLE . '` WHERE click_id = ? FOR UPDATE');
+        $conn->bind($stmt, 'i', [$clickId]);
+
+        return $conn->fetchOne($stmt) !== null;
+    }
+
     /** Click $clickId refused, by a request at $at (a visit, or a conversion's own request). */
     public static function record(Connection $conn, int $clickId, int $at): void
     {
         try {
-            $stmt = $conn->prepareWrite(
-                'INSERT INTO `' . self::TABLE . '` (click_id, refused_at) VALUES (?, ?)'
-                    . ' ON DUPLICATE KEY UPDATE refused_at = GREATEST(refused_at, VALUES(refused_at))'
-            );
-            $conn->bind($stmt, 'ii', [$clickId, max(0, $at)]);
-            $conn->executeUpdate($stmt);
+            $write = static function () use ($conn, $clickId, $at): void {
+                $stmt = $conn->prepareWrite(
+                    'INSERT INTO `' . self::TABLE . '` (click_id, refused_at) VALUES (?, ?)'
+                        . ' ON DUPLICATE KEY UPDATE refused_at = GREATEST(refused_at, VALUES(refused_at))'
+                );
+                $conn->bind($stmt, 'ii', [$clickId, max(0, $at)]);
+                $conn->executeUpdate($stmt);
+            };
+            // A lock holder may be stalled. Preserve the refusal in the
+            // database so later dispatches see it even after a lock timeout.
+            self::whileLocked($conn, $clickId, $write, afterTimeout: $write);
         } catch (\Throwable $e) {
             if (!self::tableMissing($e)) {
                 throw $e;
