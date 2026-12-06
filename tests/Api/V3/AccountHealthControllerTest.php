@@ -1076,6 +1076,49 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testMonetaryCampaignSettingsAfterAdsNeedASeparatorEvenWithoutRowCurrency(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $ads = [
+            'Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost,Currency code',
+            'Maple,Home,Desk,Shop,Today,10,EUR',
+        ];
+        $settings = [
+            ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,37,'],
+            ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,USD 37,'],
+            ['Campaign,Campaign type,Target CPA', 'Maple,Search,27'],
+        ];
+        foreach (["\n", "\r\n"] as $newline) {
+            $first = implode($newline, $ads);
+            foreach ($settings as [$header, $row]) {
+                $second = implode($newline, [$header, $row]);
+                try {
+                    $controller->check(['export' => $first . $newline . $second]);
+                    self::fail('accepted adjacent campaign settings as ads');
+                } catch (ValidationException $e) {
+                    $error = $e->getFieldErrors()['export'] ?? '';
+                    self::assertStringContainsString('This export is ambiguous', $error);
+                    self::assertStringContainsString('Separate pasted reports', $error);
+                }
+                $separated = $controller->check([
+                    'export' => $first . $newline . $newline . str_replace('USD', 'EUR', $second),
+                ])['data'];
+                self::assertSame(2, $separated['read']['reports']);
+                self::assertSame(1, $separated['read']['ads']);
+
+                $withIds = implode($newline, [
+                    'Ad ID,' . $ads[0],
+                    '101,' . $ads[1],
+                    '102,' . $header,
+                    '103,' . $row,
+                ]);
+                $identified = $controller->check(['export' => $withIds])['data'];
+                self::assertSame(1, $identified['read']['reports']);
+                self::assertSame(3, $identified['read']['ads']);
+            }
+        }
+    }
+
     public function testAdHeadlinesCannotSupplyTheCurrencyOfACandidateReport(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
@@ -1098,12 +1141,12 @@ final class AccountHealthControllerTest extends TestCase
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
         foreach (["\n", "\r\n"] as $newline) {
-            foreach (['Try', 'TRY', 'EUR', 'CAD', 'jpy'] as $headline) {
+            foreach (['Try,2026', 'TRY,2026', 'EUR,2026', 'CAD,2026', 'jpy,2026', 'Shop,EUR 2026'] as $cells) {
                 $report = [
                     'Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost,Currency code',
                     'Maple,Home,Desk,Shop,Today,10,EUR',
                     'Campaign,Ad group,Currency code,Cost',
-                    'Maple,Home,' . $headline . ',2026',
+                    'Maple,Home,' . $cells,
                 ];
                 try {
                     $controller->check(['export' => implode($newline, $report)]);

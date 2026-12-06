@@ -111,7 +111,7 @@ final class ExportReader
     // Match only a dimension word here. columnOf() validates the full normalized header.
     private const string REPORT_DIMENSION_TOKEN = '/(?<![a-z0-9])(?:campaign|ad|keywords?|criterion|search)(?![a-z0-9])/i';
     private const string REPORT_SEPARATOR = 'Separate pasted reports with a blank line before each new report.';
-    private const string AMBIGUOUS_AD_CURRENCY = 'This export is ambiguous: ad text also fits a report with currency columns. '
+    private const string AMBIGUOUS_AD_REPORT = 'This export is ambiguous: ad text also fits a report with monetary fields. '
         . 'Separate pasted reports with a blank line. For a single ad report, include and populate its Ad ID column.';
     private const string AMBIGUOUS_TOTALS = 'The export has campaign names that could be campaign-type totals. Include campaign status and campaign IDs when you export it.';
 
@@ -666,16 +666,13 @@ final class ExportReader
                 $offset,
                 $columns,
                 $activeContinues,
-                requireRowCurrency: $activeContinues && $movesCurrency && !$changesHeaderUnit && (!$monetarySettings || $activeIsAd),
+                requireRowCurrency: $activeContinues && $movesCurrency && !$changesHeaderUnit && !$monetarySettings,
                 requireSettingsMoney: $monetarySettings
             );
             if (!$candidateContinues) {
                 continue;
             }
-            if (
-                $activeContinues && $movesCurrency && !$changesHeaderUnit
-                && $activeIsAd
-            ) {
+            if ($activeContinues && $activeIsAd && !$changesHeaderUnit && ($movesCurrency || $monetarySettings)) {
                 $adIdColumn = array_search('ad id', array_map([self::class, 'normalize'], $activeHeader), true);
                 if (
                     $adIdColumn !== false
@@ -685,7 +682,7 @@ final class ExportReader
                     continue;
                 }
 
-                return self::AMBIGUOUS_AD_CURRENCY;
+                return self::AMBIGUOUS_AD_REPORT;
             }
 
             return self::REPORT_SEPARATOR;
@@ -874,8 +871,10 @@ final class ExportReader
             }
             try {
                 $codes = self::parseMoneyCell($cell);
-                if ($requireRowCurrency && $isMoney && $codes !== []) {
-                    $hasCurrency = $hasCurrency || array_any($codes, [MinorUnits::class, 'supports']);
+                if ($requireRowCurrency && $isMoney) {
+                    foreach ($codes as $code) {
+                        $hasCurrency = $hasCurrency || MinorUnits::supports($code);
+                    }
                 }
             } catch (\InvalidArgumentException) {
                 return false;
