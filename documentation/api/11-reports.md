@@ -686,6 +686,11 @@ positive monthly recurring revenue in the account currency.
 The orders model measures the first counted sale and its refunds per lead.
 Later purchases on the same click still appear in the observed income totals
 and contribute to the repeat-order evidence when linked to a customer.
+Measured revenue and refund amounts require counted ledger entries in the
+account currency that reconcile with the scoped click totals. When they
+cannot be verified, the report can still use an order value you supply.
+Changing the account currency clears saved order values and fixed costs per
+customer. Other campaign economics are preserved.
 
 The figures: `model` (`orders` or `subscription`), `order_value`,
 `monthly_churn_pct`, `repeat_orders_per_year`, `horizon_months` (1 to 60),

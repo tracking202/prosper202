@@ -211,7 +211,7 @@ $labels = [
     'close_rate_pct' => ['Close rate %', 'Leads that become customers. 100 when a lead is the sale.'],
     'platforms' => [
         'Ad platforms',
-        'One a line: name, CTR %, and how well its clicks convert against the campaign\'s, in % (100 is the same).',
+        'One per line: name, CTR %, and relative conversion % (100 is the same). Put names with commas in double quotes. Use [] for no platforms or leave blank for defaults.',
     ],
 ];
 $common = ['model', 'order_value', 'gross_margin_pct', 'conv_rate_pct', 'keep_profit_pct'];

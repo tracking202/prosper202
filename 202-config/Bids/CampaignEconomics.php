@@ -111,7 +111,7 @@ final class CampaignEconomics
 
     /**
      * The page's form: every field as text, an empty one meaning "not
-     * given"; platforms one a line as "name, CTR %, converts %".
+     * given"; platforms one a line as "name, CTR %, converts %", or [] for no platforms.
      *
      * @param array<string, mixed> $post
      * @param array<string, string> $errors
@@ -520,6 +520,9 @@ final class CampaignEconomics
      */
     private static function platformLines(string $text, array &$errors): array|false
     {
+        if ($text === '[]') {
+            return [];
+        }
         $lines = preg_split('/\r\n|\r|\n/', $text);
         if ($lines === false) {
             $errors['platforms'] = 'The ad platforms could not be read.';
@@ -531,7 +534,7 @@ final class CampaignEconomics
             if (trim($line) === '') {
                 continue;
             }
-            $parts = array_map('trim', explode(',', $line));
+            $parts = array_map(static fn (?string $part): string => trim($part ?? ''), str_getcsv($line, ',', '"', ''));
             if (count($parts) < 2 || count($parts) > 3) {
                 $errors['platforms'] = 'Line ' . ($n + 1)
                     . ' of the ad platforms is not "name, CTR %" or "name, CTR %, converts %".';
@@ -543,7 +546,7 @@ final class CampaignEconomics
                 if (!isset($parts[$at])) {
                     continue;
                 }
-                if (preg_match('/^[0-9]+(\.[0-9]+)?$/D', $parts[$at]) !== 1) {
+                if (!is_numeric($parts[$at])) {
                     $errors['platforms'] = 'Line ' . ($n + 1) . ' of the ad platforms: '
                         . $parts[$at] . ' is not a number.';
 
@@ -586,9 +589,10 @@ final class CampaignEconomics
             $value = $economics[$field] ?? null;
             $out[$field] = match (true) {
                 $value === null => '',
-                $field === 'platforms' => implode("\n", array_map(
-                    static fn (array $p): string => $p['name'] . ', ' . self::shown((float) $p['ctr_pct'])
-                        . ', ' . self::shown((float) $p['converts_pct']),
+                $field === 'platforms' => $value === [] ? '[]' : implode("\n", array_map(
+                    static fn (array $p): string => '"' . str_replace('"', '""', $p['name']) . '", '
+                        . json_encode($p['ctr_pct'], JSON_THROW_ON_ERROR)
+                        . ', ' . json_encode($p['converts_pct'], JSON_THROW_ON_ERROR),
                     $value
                 )),
                 is_float($value) => self::shown($value),

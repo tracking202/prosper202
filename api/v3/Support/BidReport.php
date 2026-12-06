@@ -138,9 +138,9 @@ final class BidReport
             $this->now ?? time()
         );
 
-        $firstOrder = $traffic['total_leads'] > 0 && $traffic['total_conversions'] > 0
-            ? $reports->firstOrderAmounts($window)
-            : null;
+        $firstOrder = $traffic['total_income'] != 0 || $traffic['total_conversions'] > 0 || $traffic['total_refunds'] > 0
+            ? $reports->firstOrderAmounts($window, (string) $traffic['currency'])
+            : ['gross' => 0.0, 'refunded' => 0.0, 'sales' => 0, 'verified' => true];
         $measured = self::measured($traffic, $customers, (float) $campaign['aff_campaign_payout'], $firstOrder);
         [$inputs, $platforms, $assumptions] = self::resolve($overrides, $saved, $measured);
         $currentSource = 'override';
@@ -156,9 +156,14 @@ final class BidReport
         foreach (['order_value', 'conv_rate_pct'] as $required) {
             if ($inputs[$required]['value'] === null) {
                 $problems[] = match ($required) {
-                    'order_value' => $measured['income'] > 0
-                        ? 'The campaign has income but no leads in this window to divide it by: give an order value.'
-                        : 'The campaign has no income in this window and no payout: give an order value.',
+                    'order_value' => match (true) {
+                        $measured['income'] > 0 && $traffic['total_leads'] === 0
+                            => 'The campaign has income but no leads in this window to divide it by: give an order value.',
+                        !$measured['revenue_verified']
+                            => 'Campaign revenue could not be verified in the account currency. Give an order value.',
+                        $measured['income'] > 0 => 'Give an order value for this campaign.',
+                        default => 'The campaign has no income in this window and no payout: give an order value.',
+                    },
                     default => 'The campaign has no leads in this window: give a conversion rate,'
                         . ' or pick a window with leads.',
                 };
@@ -264,13 +269,13 @@ final class BidReport
      *
      * @param array<string, mixed> $traffic the summary's data
      * @param array<string, mixed> $customers MeasuredCustomers::forCampaign()
-     * @param array{gross: float, refunded: float, sales: int}|null $firstOrder
-     * @return array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float,
+     * @param array{gross: float, refunded: float, sales: int, verified: bool} $firstOrder
+     * @return array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float, revenue_verified: bool,
      *     order_values: array{subscription: ?float, orders: ?float},
      *     gross_order_values: array{subscription: ?float, orders: ?float},
      *     refund_rates: array{subscription: ?float, orders: ?float}}
      */
-    private static function measured(array $traffic, array $customers, float $payout, ?array $firstOrder): array
+    private static function measured(array $traffic, array $customers, float $payout, array $firstOrder): array
     {
         $clicks = (int) $traffic['total_clicks'];
         $leads = (int) $traffic['total_leads'];
@@ -293,13 +298,14 @@ final class BidReport
         // The order value is measured for the model the answer ends up with
         // (resolve()): a subscription's average MRR is no order's value.
         // A subscription's MRR is a price, before refunds, in both.
-        $perLead = $leads > 0 && $gross > 0 ? max(0.0, $income) / $leads : null;
-        $grossPerLead = $leads > 0 && $gross > 0 ? $gross / $leads : null;
-        $orderGross = $firstOrder['gross'] ?? $gross;
-        $orderRefund = max(0.0, $firstOrder['refunded'] ?? $refunded);
-        $orderSales = $firstOrder['sales'] ?? $conversions;
+        $verified = $firstOrder['verified'];
+        $perLead = $verified && $leads > 0 && $gross > 0 ? max(0.0, $income) / $leads : null;
+        $grossPerLead = $verified && $leads > 0 && $gross > 0 ? $gross / $leads : null;
+        $orderGross = $firstOrder['gross'];
+        $orderRefund = max(0.0, $firstOrder['refunded']);
+        $orderSales = $firstOrder['sales'];
         $firstPriceKnown = $orderGross > 0 || ($gross > 0 && $orderSales > 0);
-        $grossFirst = $leads > 0 && $firstPriceKnown ? max(0.0, $orderGross) / $leads : null;
+        $grossFirst = $verified && $leads > 0 && $firstPriceKnown ? max(0.0, $orderGross) / $leads : null;
         $netFirst = $grossFirst === null ? null : max(0.0, $orderGross - $orderRefund) / $leads;
         $enoughPrices = $customers['subscriptions_priced'] >= MeasuredCustomers::MIN_SAMPLE;
         $mrr = $enoughSubs && $enoughPrices && $customers['monthly_price'] > 0
@@ -315,17 +321,17 @@ final class BidReport
             'shown' => [
                 'clicks' => $clicks,
                 'leads' => $leads,
-                'income' => round($income, 5),
+                'income' => $verified ? round($income, 5) : null,
                 'cost' => round((float) $traffic['total_cost'], 5),
                 'avg_cpc' => round((float) $traffic['avg_cpc'], 5),
                 'conv_rate_pct' => $clicks > 0 ? round($leads / $clicks * 100, 6) : null,
-                'income_per_lead' => $leads > 0 ? round($income / $leads, 5) : null,
-                'income_per_lead_before_refunds' => $leads > 0 ? round($gross / $leads, 5) : null,
+                'income_per_lead' => $verified && $leads > 0 ? round($income / $leads, 5) : null,
+                'income_per_lead_before_refunds' => $verified && $leads > 0 ? round($gross / $leads, 5) : null,
                 'payout' => round($payout, 5),
                 'conversions' => $conversions,
                 'refunds' => (int) $traffic['total_refunds'],
-                'refund_amount' => round($refunded, 5),
-                'refund_rate_pct' => round($refundShare, 6),
+                'refund_amount' => $verified ? round($refunded, 5) : null,
+                'refund_rate_pct' => $verified ? round($refundShare, 6) : null,
                 'customers' => $customers['customers'],
                 'repeat_orders_per_year' => self::rounded($customers['repeat_orders_per_year']),
                 'subscriptions_active' => $customers['subscriptions_active'],
@@ -335,11 +341,11 @@ final class BidReport
                 'min_sample' => MeasuredCustomers::MIN_SAMPLE,
             ],
         ] + [
-            'payout' => $payout, 'income' => $gross,
+            'payout' => $payout, 'income' => $gross, 'revenue_verified' => $verified,
             'order_values' => $orderValues, 'gross_order_values' => $grossOrderValues,
             'refund_rates' => [
-                'subscription' => $conversions >= MeasuredCustomers::MIN_SAMPLE ? $refundShare : null,
-                'orders' => $orderSales >= MeasuredCustomers::MIN_SAMPLE && $orderGross > 0
+                'subscription' => $verified && $conversions >= MeasuredCustomers::MIN_SAMPLE ? $refundShare : null,
+                'orders' => $verified && $orderSales >= MeasuredCustomers::MIN_SAMPLE && $orderGross > 0
                     ? min(100.0, $orderRefund / $orderGross * 100) : null,
             ],
         ];
@@ -351,7 +357,7 @@ final class BidReport
      *
      * @param array<string, mixed> $overrides
      * @param Economics $saved
-     * @param array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float,
+     * @param array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float, revenue_verified: bool,
      *     order_values: array{subscription: ?float, orders: ?float},
      *     gross_order_values: array{subscription: ?float, orders: ?float},
      *     refund_rates: array{subscription: ?float, orders: ?float}} $measured
@@ -383,7 +389,7 @@ final class BidReport
                     $measuredValue !== null => ['value' => $measuredValue, 'source' => 'measured'],
                     // The payout stands in only for income there is none of:
                     // income without leads to divide it by is no payout.
-                    $measured['income'] <= 0 && $measured['payout'] > 0
+                    $measured['revenue_verified'] && $measured['income'] <= 0 && $measured['payout'] > 0
                         => ['value' => $measured['payout'], 'source' => 'payout'],
                     default => ['value' => null, 'source' => 'default'],
                 };
@@ -409,6 +415,9 @@ final class BidReport
         };
 
         $assumptions = [];
+        if (!$measured['revenue_verified']) {
+            $assumptions[] = 'Recorded revenue was withheld because it could not be verified in the account currency.';
+        }
         if ($inputs['gross_margin_pct']['source'] === 'default') {
             $assumptions[] = 'Gross margin is taken as 100%, the order value all profit.'
                 . ' Give the margin if the sale has costs of goods.';

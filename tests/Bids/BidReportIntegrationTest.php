@@ -133,11 +133,17 @@ final class BidReportIntegrationTest extends TestCase
     ): void {
         static $click = self::CLICK_BASE;
         $click++;
-        self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = $click, click_time = " . (time() - 3600)
+        $at = time() - 3600;
+        self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = $click, click_time = $at"
             . ", aff_campaign_id = $campaign, ppc_network_id = $ppcNetwork, country_id = 0,"
             . ' ppc_account_id = 0, landing_page_id = 0, keyword_id = 0, ip_id = 0, click_referer_site_url_id = 0,'
             . " device_id = 0, click_filtered = 0, click_bot = 0, click_lead = $leads, payout = 0,"
             . " clicks = $clicks, click_out = $clicks, leads = $leads, income = $income, cost = $cost");
+        if ($leads > 0 && (float) $income !== 0.0) {
+            self::q("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $click, campaign_id = $campaign,
+                click_time = $at, conv_time = $at, click_payout = $income, time_difference = '',
+                user_agent = '', pixel_type = 0, currency = 'USD', dedupe_key = 'bids:fixture:$click'");
+        }
     }
 
     /**
@@ -678,8 +684,13 @@ final class BidReportIntegrationTest extends TestCase
      * @param list<list<string>> $sales each sale's amount, then its refunds
      * @param ?string $repeatPurchase optional second order per click, with a $10 reversal
      */
-    private static function soldCampaign(string $name, array $sales, int $idle, ?string $repeatPurchase = null): int
-    {
+    private static function soldCampaign(
+        string $name,
+        array $sales,
+        int $idle,
+        ?string $repeatPurchase = null,
+        bool $repeatOccurredFirst = false
+    ): int {
         $u = self::USER;
         $campaign = self::campaign($u, $name, 30);
         $conn = new Connection(self::$db);
@@ -694,10 +705,10 @@ final class BidReportIntegrationTest extends TestCase
                 . " ppc_account_id = 0, click_cpc = 0.10000, click_payout = 0, click_lead = 0, click_time = $at";
             self::q("INSERT INTO 202_clicks SET $columns");
             self::q("INSERT INTO 202_clicks_spy SET $columns");
-            $log = static fn (string $amount, string $more): int => self::q(
+            $log = static fn (string $amount, string $more, ?int $occurredAt = null): int => self::q(
                 "INSERT INTO 202_conversion_logs SET click_id = $click, user_id = $u, campaign_id = $campaign,"
-                . " click_payout = $amount, click_time = $at, conv_time = " . ($at + 60) . ", time_difference = '',"
-                . " pixel_type = 0, user_agent = '', source = 'postback', dedupe_key = 'bids:" . $click . ':'
+                . " click_payout = $amount, click_time = $at, conv_time = " . ($occurredAt ?? $at + 60) . ", time_difference = '',"
+                . " pixel_type = 0, user_agent = '', currency = 'USD', source = 'postback', dedupe_key = 'bids:" . $click . ':'
                 . uniqid() . "', payable = 1, deleted = 0" . $more
             );
             $sold = $log(array_shift($sale), '');
@@ -705,7 +716,7 @@ final class BidReportIntegrationTest extends TestCase
                 $log('-' . $refund, ", reverses_conv_id = $sold");
             }
             if ($repeatPurchase !== null) {
-                $repeat = $log($repeatPurchase, '');
+                $repeat = $log($repeatPurchase, '', $repeatOccurredFirst ? $at + 30 : null);
                 $log('-10.00000', ", reverses_conv_id = $repeat");
                 $oneYearAgo = $at - 31557600;
                 self::q("INSERT INTO 202_customers SET user_id = $u, primary_ref = 'bids-repeat-$click',
@@ -748,6 +759,67 @@ final class BidReportIntegrationTest extends TestCase
         $overridden = $this->bids($smallParams + ['refund_rate_pct' => '10']);
         self::assertSame(['value' => 50.0, 'source' => 'measured'], $overridden['inputs']['order_value']);
         self::assertSame(45.0, $overridden['result']['first_sale_profit']);
+    }
+
+    public function testFirstPaymentAndRefundFollowOccurrenceWhenSalesArriveOutOfOrder(): void
+    {
+        $campaign = self::soldCampaign('bids out of order', array_fill(0, 20, ['50.00000']), 780, '80.00000', true);
+        $d = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame(['value' => 80.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertSame(['value' => 12.5, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
+        self::assertSame(70.0, $d['result']['first_sale_profit']);
+    }
+
+    public function testMixedOrUnknownRevenueCannotSetAnAccountCurrencyBid(): void
+    {
+        $u = self::USER;
+        $campaign = self::$traffic;
+        $params = ['aff_campaign_id' => (string) $campaign];
+        $sources = self::$db->query("SELECT click_id, ppc_network_id FROM 202_dataengine
+            WHERE user_id = $u AND aff_campaign_id = $campaign ORDER BY click_id")->fetch_all(MYSQLI_ASSOC);
+        $foreignClick = (int) $sources[1]['click_id'];
+        self::$db->begin_transaction();
+        try {
+            foreach (['EUR', ''] as $currency) {
+                self::q("UPDATE 202_conversion_logs SET currency = '$currency' WHERE user_id = $u AND click_id = $foreignClick");
+                $mixed = $this->bids($params);
+                self::assertNull($mixed['result']);
+                self::assertNull($mixed['measured']['income']);
+                self::assertSame(20, $mixed['measured']['leads']);
+                self::assertStringContainsString('account currency', $mixed['problems'][0]);
+                $manual = $this->bids($params + ['order_value' => '42']);
+                self::assertSame(42.0, $manual['result']['first_sale_revenue']);
+            }
+            $usdOnly = $this->bids($params + ['ppc_network_id' => (string) $sources[0]['ppc_network_id']]);
+            self::assertSame(['value' => 50.0, 'source' => 'measured'], $usdOnly['inputs']['order_value']);
+            self::assertSame(900.0, $usdOnly['measured']['income']);
+        } finally {
+            self::$db->rollback();
+        }
+    }
+
+    public function testARefundOfAnArchivedSaleReducesItsCountedLegacyBaseline(): void
+    {
+        $campaign = self::soldCampaign('bids legacy baseline', [['50.00000']], 40);
+        $u = self::USER;
+        $row = self::$db->query("SELECT click_id, click_time FROM 202_conversion_logs
+            WHERE campaign_id = $campaign AND user_id = $u")->fetch_assoc();
+        $click = (int) $row['click_id'];
+        $at = (int) $row['click_time'];
+        self::q("UPDATE 202_conversion_logs SET source = 'legacy_baseline'
+            WHERE click_id = $click AND user_id = $u");
+        $columns = "user_id = $u, click_id = $click, campaign_id = $campaign, click_time = $at,
+            time_difference = '', user_agent = '', pixel_type = 0, currency = 'USD', source = 'postback'";
+        $archived = self::q("INSERT INTO 202_conversion_logs SET $columns, click_payout = 50,
+            conv_time = $at, superseded_reason = 'pre_ledger', dedupe_key = 'bids:archived'");
+        self::q("INSERT INTO 202_conversion_logs SET $columns, click_payout = -10,
+            conv_time = $at + 120, reverses_conv_id = $archived, dedupe_key = 'bids:archived-refund'");
+        self::q("UPDATE 202_dataengine SET income = 40 WHERE click_id = $click AND user_id = $u");
+
+        $report = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame(['value' => 40.0, 'source' => 'measured'], $report['inputs']['order_value']);
+        self::assertSame(40.0, $report['result']['first_sale_profit']);
+        self::assertSame(10.0, $report['measured']['refund_amount']);
     }
 
     /**

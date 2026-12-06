@@ -5389,7 +5389,8 @@ paths:
                         description: >-
                           The campaign's own figures, whether or not they were used: clicks, leads,
                           income and refunds in the window; customers, repeat orders, subscriptions,
-                          churn and monthly price from all of its customers
+                          churn and monthly price from all of its customers. Revenue and refund amounts
+                          are null when they cannot be verified in the account currency.
                         additionalProperties: true
                       problems:
                         type: array
@@ -12956,6 +12957,9 @@ paths:
                           Conversions already recorded keep the currency they
                           were recorded in, unconverted; new ones are recorded
                           in the new currency.
+                      saved_bid_amounts:
+                        type: string
+                        description: Saved Target Bids order values and fixed costs per customer were cleared.
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":

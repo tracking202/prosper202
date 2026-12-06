@@ -9,6 +9,20 @@ use Prosper202\Bids\CampaignEconomics;
 
 final class CampaignEconomicsFormTest extends TestCase
 {
+    public function testPlatformSettingsRoundTripWithCommasAndPreciseRates(): void
+    {
+        $platforms = [
+            ['name' => 'Search, "brand"', 'ctr_pct' => 0.000001, 'converts_pct' => 1.123456],
+            ['name' => 'Retargeting', 'ctr_pct' => 1.123456, 'converts_pct' => 100.0],
+        ];
+        foreach ([$platforms, [], null] as $value) {
+            $stored = array_replace(CampaignEconomics::none(), ['platforms' => $value]);
+            $errors = [];
+            self::assertSame($stored, CampaignEconomics::fromForm(CampaignEconomics::asForm($stored), $errors));
+            self::assertSame([], $errors);
+        }
+    }
+
     public function testReadsACommaAsAThousandsSeparator(): void
     {
         $errors = [];
