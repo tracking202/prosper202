@@ -361,7 +361,7 @@ final class AccountHealthControllerTest extends TestCase
         $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
             'export' => "Campaign,Campaign type,Bid strategy type,Budget,Cost (EUR)\n"
                 . "Oak,Search,Manual CPC,10,61\nTotal: Search,Search,Manual CPC,12,39\n"
-                . "Total: Search,Search,,,100\n",
+                . "Total: Campaigns,,,,100\nTotal: Search,Search,,,100\n",
         ])['data'];
 
         self::assertSame(100.0, $answer['totals']['cost']);
@@ -371,19 +371,29 @@ final class AccountHealthControllerTest extends TestCase
     public function testAnAdHeadlineDistinguishesDetailFromAnAccountTotal(): void
     {
         $export = \Prosper202\AccountHealth\ExportReader::read(
-            "Campaign,Headline 1,Cost (EUR)\nJade,Brass Lighting,48\n"
-            . "Total: Account,Patio Lighting,12\nTotal: Account,,60\n"
+            "Campaign,Headline 3,Cost,Currency code\nJade,Brass Lighting,48,EUR\n"
+            . "Total: Account,Patio Lighting,12,EUR\nTotal: Ads,,60,GBP\nTotal: Account,,60,GBP\n"
         );
 
         self::assertCount(2, $export->ads);
-        self::assertSame(['totals row' => 1], $export->skipped);
+        self::assertSame(['totals row' => 2], $export->skipped);
+        self::assertSame(['EUR'], $export->currencies);
+    }
+
+    public function testSparseTypeLabelsBeforeTheAccountTotalMustReconcile(): void
+    {
+        $this->expectException(ValidationException::class);
+        (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign,Campaign type,Cost (EUR)\nOak,Search,73\nPine,Shopping,24\n"
+                . "Total: Search campaigns,Search,73\nTotal: Shopping campaigns,Shopping,24\nTotal: Account,,97\n",
+        ]);
     }
 
     public function testATotalsLabelInAMonetaryColumnIsRejected(): void
     {
         $this->expectException(ValidationException::class);
         (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
-            'export' => "Avg. CPC,Campaign,Cost (EUR)\n,Oak,61\nTotal: Account,,39\n,Total: Campaigns,100\n",
+            'export' => "Avg. CPC,Campaign,Cost (EUR)\n,Oak,61\nTotal: Account,Total: Campaigns,61\n",
         ]);
     }
 

@@ -203,14 +203,18 @@ final class ExportReader
                 $idx['keyword'] = $idx['negkw'];
             }
             $neg = isset($idx['negkw']);
+            $hasHeadlineColumn = preg_grep('/\Ah[0-9]+\z/', array_keys($idx)) !== [];
             $report = match (true) {
                 isset($idx['term']) => 'term',
                 isset($idx['keyword']) => 'keyword',
-                isset($idx['adtype']) || isset($idx['h1']) || isset($idx['strength']) => 'ad',
+                isset($idx['adtype']) || $hasHeadlineColumn || isset($idx['strength']) => 'ad',
                 isset($idx['adgroup']) => 'adgroup',
                 default => 'campaign',
             };
             $overall = false;
+            $ambiguousTypeLabel = false;
+            $campaignSpend = 0.0;
+            $reportedSpend = NAN;
             foreach (array_keys($idx) as $k) {
                 if ($k !== 'negkw') {
                     $b->has[$k] = true;
@@ -223,7 +227,18 @@ final class ExportReader
                 if (count(array_diff($r, [''])) === 0) {
                     continue;
                 }
-                if (self::isTotalRow($r, $totalContext, $labelColumn, $report, $overall)) {
+                foreach ($moneyColumns as $i => $_currency) {
+                    if (preg_match(self::TOTAL_LABEL, $r[$i] ?? '') === 1) {
+                        throw new \InvalidArgumentException('The export has a totals label in a monetary column. Include the report name and status columns when you export it.');
+                    }
+                }
+                $hadOverall = $overall;
+                if (self::isTotalRow($r, $totalContext, $labelColumn, $report, $overall, $ambiguousTypeLabel)) {
+                    if (!$hadOverall && $overall && $ambiguousTypeLabel && isset($idx['cost'])) {
+                        $cell = $r[$idx['cost']] ?? '';
+                        self::parseMoneyCell($cell);
+                        $reportedSpend = Numbers::num($cell);
+                    }
                     $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
                     continue;
                 }
@@ -235,8 +250,17 @@ final class ExportReader
                 foreach ($idx as $k => $i) {
                     $o[$k] = $r[$i] ?? '';
                 }
+                if ($report === 'campaign' && ($o['campaign'] ?? '') !== '' && isset($o['cost'])) {
+                    $cost = Numbers::num($o['cost']);
+                    $campaignSpend += is_finite($cost) ? $cost : 0.0;
+                }
                 $o['neg'] = $neg || preg_match('/negative/i', $o['match'] ?? '') === 1;
                 $b->add($blocks, $o);
+            }
+            // A sparse type label above the total might also be a real name.
+            // Require the detail spend to reconcile before using such rows.
+            if ($ambiguousTypeLabel && (!is_finite($reportedSpend) || abs($campaignSpend - $reportedSpend) > 0.00001)) {
+                throw new \InvalidArgumentException('The export has a campaign name that could be a campaign-type total. Include the campaign status and campaign ID columns or the overall total when you export it.');
             }
             $blocks++;
         }
@@ -263,7 +287,8 @@ final class ExportReader
         array $context,
         ?int $labelColumn,
         string $report,
-        bool &$overall
+        bool &$overall,
+        bool &$ambiguousTypeLabel
     ): bool {
         $label = $labelColumn === null ? '' : strtolower($row[$labelColumn] ?? '');
         $markers = $label === '' ? [] : ['label' => $label];
@@ -295,13 +320,21 @@ final class ExportReader
                 $overall = true;
                 return true;
             }
-            $explicit = in_array($key, ['label', 'cstatus', 'gstatus', 'status'], true)
-                || array_diff($context, ['campaign', 'ctype']) !== [];
-            if (($overall || $explicit)
-                && preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')(?: campaigns?)?\z/', $label) === 1
-                && ($campaignType === '' || preg_replace('/ campaigns?\z/', '', $label) === $campaignType)
+            if (preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')(?: campaigns?)?\z/', $label) !== 1
+                || ($campaignType !== '' && preg_replace('/ campaigns?\z/', '', $label) !== $campaignType)
+            ) {
+                continue;
+            }
+            if (in_array($report, ['campaign', 'keyword'], true)
+                && in_array($key, ['label', 'cstatus', 'gstatus', 'status'], true)
             ) {
                 return true;
+            }
+            if ($report === 'campaign' && $key === 'campaign') {
+                if ($overall) {
+                    return true;
+                }
+                $ambiguousTypeLabel = true;
             }
         }
 
@@ -412,9 +445,6 @@ final class ExportReader
             $cell = $row[$i] ?? '';
             if ($cell === '') {
                 continue;
-            }
-            if (preg_match(self::TOTAL_LABEL, $cell) === 1) {
-                throw new \InvalidArgumentException('The export has a totals label in a monetary column. Include the report name and status columns when you export it.');
             }
             $codes = self::parseMoneyCell($cell);
             $amount = Numbers::num($cell);
