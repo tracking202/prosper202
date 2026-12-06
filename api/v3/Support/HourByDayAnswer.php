@@ -63,7 +63,7 @@ final class HourByDayAnswer
      *   report's metric columns by day (0 Monday, or 0 alone for every day)
      *   and hour
      * @param array{metric: ?HourByDayMetric, target: ?float, cap: float, same_every_day: bool} $options
-     * @param array{start: array<string, ?int>, began: array<string, bool>, end: array<string, int>, stopped: array<string, bool>, timezone: string} $reach
+     * @param array{start: array<string, ?int>, began: array<string, bool>, end: array<string, int>, stopped: array<string, bool>, timezone: string, gaps?: array<string, list<array{int, int}>>} $reach
      *   for each exposure field (total_cost, total_click_throughs,
      *   total_clicks): where the window's reach of the week starts (null
      *   where no click has it) and ends, and whether those are the first and
@@ -136,6 +136,12 @@ final class HourByDayAnswer
                         'No schedule to paste: a schedule covers every hour of the week, and this window does not reach %s, so the schedule would switch them off; pick a longer window (a week reaches every hour, two weeks across a spring-forward change)',
                         $unreached
                     );
+            }
+            if ($notScheduled === null && ($reach['gaps'][$field] ?? []) !== []) {
+                $gaps = $reach['gaps'][$field];
+                sort($gaps);
+                $notScheduled = 'No schedule to paste: some hours had activity in the preceding week but none in this window ('
+                    . HourByDayCoverage::describe($gaps, $every) . '). Use a window in which the campaign ran throughout.';
             }
         }
 

@@ -214,7 +214,7 @@ final class HourByDayIntegrationTest extends TestCase
         $stop = (new \DateTimeImmutable('2026-06-05 00:00', $zone))->getTimestamp();
         for ($t = $start + 1800; $t < $stop; $t += 3600) {
             $h = (int) (new \DateTimeImmutable('@' . $t))->setTimezone($zone)->format('G');
-            self::click(self::ACCOUNT, $t, 20.0, $h >= 18 && $h <= 21 ? 3 : ($t / 3600) % 2, 60.0);
+            self::click(self::ACCOUNT, $t, 20.0, $h >= 18 && $h <= 21 ? 3 : intdiv($t, 3600) % 2, 60.0);
         }
         $reports = new ReportsController(self::$db, self::ACCOUNT);
         $answer = $reports->hourByDay(['time_from' => '2026-06-01', 'time_to' => '2026-06-07']);
@@ -231,8 +231,8 @@ final class HourByDayIntegrationTest extends TestCase
             self::click(self::ACCOUNT, $t, 20.0, 1, 60.0);
         }
         $paused = $reports->hourByDay(['time_from' => '2026-06-01', 'time_to' => '2026-06-07']);
-        self::assertNull($paused['not_scheduled_reason']);
-        self::assertNotNull($paused['paste']);
+        self::assertNotNull($paused['not_scheduled_reason']);
+        self::assertNull($paused['paste']);
     }
 
     public function testTheOffsetIsTheOneInForceAtEachClick(): void

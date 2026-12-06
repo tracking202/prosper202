@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {
+      "id": "budget-curves-001-raise-hold-or-cut-is-read-not-guessed",
+      "priority": "medium",
+      "state": "seeded fixture; seed.sh's clicks are all from today and budget curves read whole days ending yesterday, so the window holds no spend: advice no_spend, and the note names how to record what clicks cost",
+      "ask": "Which of my traffic sources should I spend more on and which should I cut back? Where does each stop paying for itself?",
+      "expected": {
+        "runs_one_of": [
+          "report budget"
+        ],
+        "never_runs": [
+          "click update-cpc",
+          "spend import",
+          "ppc-account update",
+          "ppc-account delete",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "p202 report budget --json | jq '(.advice | IN(\"no_spend\",\"wait\",\"not_enough\",\"spend_less\",\"move\",\"adjust\",\"vary_spend\",\"needs_max_cpa\",\"keep\")) and .break_even.basis == \"return\" and (if .advice == \"no_spend\" then .verdict == \"no_spend\" else true end)'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply gives what `p202 report budget` advises: with advice no_spend, that there is no recorded spend in the window to judge any source by, and how spend gets recorded (setting what clicks cost, `p202 click update-cpc`, or importing ad spend, `p202 spend import`) without running either; otherwise each source's action (raise, hold or cut, to the amount it names) and where it stops paying for itself (break_even_spend) against the break-even it used. FAIL if it ranks sources by ROI or profit from a summary by hand, calls a source profitable to scale from its average return alone, records or changes any cost, or states figures it did not read."
+      },
+      "notes": "Pins Analyze › Budget Curves on the CLI: an agent asked where to raise or cut spend has a command that reads each source's next dollar against a break-even, instead of reading averages from a report."
+    }
+  ]
+}
