@@ -149,6 +149,8 @@ final class AccountScopedJoinTest extends TestCase
         . ' against';
     private const PAYBACK_MONTH = 'the month expression, LocalTime::datetimeSql() over `re.occurred_at`: a'
         . ' column of the CTE\'s own row, whose WHERE is `re.user_id = ?` with its subscription join tied, not a table';
+    private const COHORT_MONTH = 'a month expression, LocalTime::datetimeSql() over a column of the row\'s own'
+        . ' derived table (`cu`, the account\'s paying customers: `c.user_id = ?`) or its tied revenue join, not a table';
     private const ENGAGEMENT_LATEST = 'the subquery\'s WHERE is `cu2.user_id = ?`, the account; its runtime part is'
         . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in 202_click_latest_visits, which'
         . ' has no account';
@@ -314,6 +316,21 @@ final class AccountScopedJoinTest extends TestCase
                 => self::PAYBACK_MONTH,
             'condition built at runtime | 202_clicks | ck.click_id = c.first_click_id AND ck.user_id = c.user_id'
                 . ' AND {LatestVisit::isLatest(\'ck\')} {$dim[\'join\']}' => self::RUNTIME_CHECKED,
+        ],
+        '202-config/Ltv/Cohort/CohortMeasures.php' => [
+            'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ? {{$dimension[\'join\']}}'
+                => 'The staged customer and click match by account and click ID before the source dimension is joined.',
+            'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id {{$dimension[\'join\']}}'
+                => 'The legacy source read probes the staged first click and ties it to the staged account.',
+            'subquery with runtime text before its WHERE | 202_clicks | {$dimension[\'join\']}'
+                => 'The compact first-click range also binds the account and joins each staged customer to a click of that account.',
+            'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
+            'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_ym , COUNT ( * ) AS customers' => self::COHORT_MONTH,
+            'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$occurred} )' => self::COHORT_MONTH,
+            'subquery table built at runtime | $occurred | ( YEAR_MONTH FROM {$occurred} ) AS ym , COALESCE ( SUM ( CASE WHEN' => self::COHORT_MONTH,
+            'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS first_month , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
+            'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_month FROM ( {$paying} ) cu WHERE cu' => self::COHORT_MONTH,
+            'subquery table built at runtime | $occurred | ( YEAR_MONTH FROM {$occurred} ) AS ym , m.bucket , COALESCE (' => self::COHORT_MONTH,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
@@ -638,7 +655,13 @@ final class AccountScopedJoinTest extends TestCase
             $sql = "SELECT 1 FROM 202_customers c $joins WHERE c.user_id = ?";
             $checked += $this->assertTied($sql, "PaybackMeasures::source('$dimension')");
         }
-        self::assertGreaterThanOrEqual(23, $checked, 'the account dimensions of all four builders were read');
+        $cohorts = new \ReflectionMethod(\Prosper202\Ltv\Cohort\CohortMeasures::class, 'source');
+        $measures = (new \ReflectionClass(\Prosper202\Ltv\Cohort\CohortMeasures::class))->newInstanceWithoutConstructor();
+        foreach (\Prosper202\Ltv\Cohort\CohortMeasures::SOURCES as $dimension) {
+            [$joins] = $cohorts->invoke($measures, $dimension, 7);
+            $checked += $this->assertTied("SELECT 1 FROM 202_customers cu $joins WHERE cu.user_id = ?", "CohortMeasures::source('$dimension')");
+        }
+        self::assertGreaterThanOrEqual(23, $checked, 'the account dimensions of all five builders were read');
 
         // The Overview's lists drawn from the clicks: every lookup they join
         // must be install-wide; only the grouped click subquery reads an account table.
