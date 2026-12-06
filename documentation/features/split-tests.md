@@ -149,8 +149,9 @@ What it counts, for each version the test sends visitors to:
   revenue what those clicks earned, net of refunds.
 - Refunds are the buyers with a counted refund in the conversion ledger, and
   what each refund gave back is the ledger's own amount, so a partial refund
-  costs what it cost. With no refund anywhere in the test, the refund share is
-  taken as 0 and `refunds_tracked` is false.
+  costs what it cost. When no positive-weight version has a refund, the
+  model uses a refund share of 0 and `refunds_tracked` is false. Disabled
+  versions still show their own refund history.
 - A version's price is what its buyers paid on average before refunds
   (`price_from: average_sale`), unless `prices` states one per tested
   version, comma-separated in the test's order (`price_from: stated`).

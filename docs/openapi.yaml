@@ -23685,8 +23685,8 @@ components:
         refunds_tracked:
           type: boolean
           description: >-
-            Whether any version has a counted refund; with none, the refund
-            share is taken as 0.
+            Whether any positive-weight version has a counted refund. If none
+            does, the analysis assumes a refund share of 0.
         analysis:
           type: object
           nullable: true

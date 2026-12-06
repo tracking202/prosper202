@@ -373,9 +373,19 @@ final class PriceTestResultsIntegrationTest extends TestCase
         self::assertSame('pt rotator › pt prices', $data['test']['name']);
     }
 
-    public function testARefundOnADestinationNoLongerInTheRuleChangesNothing(): void
+    public function testRefundsOutsideTheTestedDestinationsDoNotChangeTheModel(): void
     {
         $i = self::$ids;
+        $paused = self::insert("INSERT INTO 202_rotator_rules_redirects SET rule_id = {$i['rule']},"
+            . " name = 'Paused', weight = '0', redirect_url = 'https://example.com/paused'");
+        $query = self::window(['prices' => '19,24', 'segment' => 'country']);
+        $read = fn (): array => $this->controller()->rotatorRule($i['rot'], $i['rule'], $query)['data'];
+        $before = $read();
+        self::assertFalse($before['refunds_tracked']);
+        self::assertSame([null, null], array_column($before['analysis']['prices'], 'refunds'));
+        self::assertCount(1, $before['segments']['rows']);
+        self::assertCount(2, $before['segments']['rows'][0]['prices']);
+
         $click = self::FIRST_CLICK + 901;
         self::row('202_dataengine', [
             'user_id' => self::USER, 'click_id' => $click, 'click_time' => self::$now, 'ppc_account_id' => 0,
@@ -392,16 +402,22 @@ final class PriceTestResultsIntegrationTest extends TestCase
         $sale = $ledger('19.00000', '', 1);
         $refund = $ledger('-19.00000', ", reverses_conv_id = $sale", 2);
         try {
-            $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window())['data'];
+            self::assertSame($before, $read(), 'a removed destination is absent from the report');
+            self::q("UPDATE 202_dataengine SET rule_redirect_id = $paused WHERE click_id = $click AND user_id = " . self::USER);
+            $after = $read();
         } finally {
             self::q("DELETE FROM 202_conversion_logs WHERE conv_id IN ($sale, $refund)");
             self::q("DELETE FROM 202_dataengine WHERE click_id = $click AND user_id = " . self::USER);
+            self::q("DELETE FROM 202_rotator_rules_redirects WHERE id = $paused");
         }
-        self::assertFalse($data['refunds_tracked']);
-        self::assertSame([0, 0], array_column($data['versions'], 'refunds'));
-        $prices = implode(',', array_column(array_filter($data['versions'], static fn (array $v): bool => $v['tested']), 'price'));
-        $stated = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window(['prices' => $prices]))['data'];
-        self::assertSame([null, null], array_column($stated['analysis']['prices'], 'refunds'));
+        self::assertFalse($after['refunds_tracked']);
+        self::assertSame($before['analysis'], $after['analysis']);
+        self::assertSame($before['segments'], $after['segments']);
+        self::assertSame(array_slice($before['versions'], 0, 2), array_slice($after['versions'], 0, 2));
+        self::assertSame([
+            'id' => $paused, 'name' => 'Paused', 'weight' => 0, 'tested' => false, 'visitors' => 1, 'buyers' => 1,
+            'revenue' => 0.0, 'refunds' => 1, 'refunded' => 19.0, 'price' => 19.0, 'price_from' => 'average_sale',
+        ], $after['versions'][2]);
     }
 
     /**

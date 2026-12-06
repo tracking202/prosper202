@@ -33,9 +33,8 @@ use Prosper202\Stats\PriceTestAnalysis;
  *  - price: the one stated with `prices`, else what a buyer paid on
  *    average before refunds ((revenue + refunded) / buyers).
  *
- * Refunds are modelled only when some version has one: with none anywhere
- * the share is taken as 0 and `refunds_tracked` says so, since a ledger
- * with no refund in it is as likely to record none as to have had none.
+ * The model uses refunds only when a tested version has one. With none,
+ * it uses a refund share of 0 and sets `refunds_tracked` to false.
  *
  * With `segment`, the same verdict for each of the biggest groups of the
  * test's clicks by that breakdown (ReportsController::breakdownSql(), the
@@ -185,10 +184,9 @@ final class PriceTestsController
                 break;
             }
         }
-        // Only the test's own versions count: a rotator's clicks can name a
-        // destination since removed from the rule.
+        // Historical refunds on disabled versions are descriptive.
         $refundsTracked = false;
-        foreach ($t['versions'] as $v) {
+        foreach ($tested as $v) {
             if (($figures[$v['key']]['refunds'] ?? 0) > 0) {
                 $refundsTracked = true;
             }
