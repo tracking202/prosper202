@@ -124,6 +124,43 @@ final class WasteExactNegativesIntegrationTest extends TestCase
         return array_column($answer['fixes']['google']['lists'], 'text', 'title');
     }
 
+    public function testGoogleListsOmitInvalidTermsAndDoNotAttributeSearchOperatorArguments(): void
+    {
+        self::seed([
+            'wxn free hats!' => [self::USER, 300.0, 0],
+            'wxn red, sneakers' => [self::USER, 280.0, 0],
+            'wxn phone @ home' => [self::USER, 200.0, 0],
+            'wxn running gloves' => [self::USER, 100.0, 0],
+            'wxn site:www.example.com dark chocolate east' => [self::USER, 30.0, 0],
+            'wxn site:www.example.com dark chocolate west' => [self::USER, 31.0, 0],
+            'wxn site:www.example.com dark chocolate north' => [self::USER, 32.0, 0],
+            'wxn blue+car today' => [self::USER, 30.0, 0],
+            'wxn blue+car tomorrow' => [self::USER, 31.0, 0],
+            'wxn blue+car later' => [self::USER, 32.0, 0],
+            'wxn flowers delivery east' => [self::USER, 31.0, 0],
+            'wxn flowers delivery west' => [self::USER, 32.0, 0],
+            'wxn flowers delivery north' => [self::USER, 33.0, 0],
+            'wxn chocolate dark' => [self::USER, 6.0, 1],
+            'wxn local flowers here' => [self::USER, 6.0, 1],
+            'wxn local delivery here' => [self::USER, 6.0, 1],
+        ]);
+        try {
+            $answer = (new ReportsController(self::$db, self::USER))->waste(
+                ['period' => 'last7', 'target_cpa' => '10', 'platform' => 'google']
+            );
+            [$exact, $phrases] = $answer['fixes']['google']['lists'];
+            self::assertStringContainsString('[wxn running gloves]', $exact['text']);
+            self::assertDoesNotMatchRegularExpression('/[!,@]|site:|blue\+car/', $exact['text']);
+            self::assertSame([4, 196.0], [$exact['count'], $exact['saves']]);
+            self::assertStringContainsString('"flowers delivery"', $phrases['text']);
+            self::assertDoesNotMatchRegularExpression('/\b(?:site|wwwexamplecom|blue|car)\b/', $phrases['text']);
+            $drains = array_column($answer['word_drains'], null, 'phrase');
+            self::assertSame([3, 96.0], [$drains['flowers delivery']['rows'], $drains['flowers delivery']['overspend']]);
+        } finally {
+            self::cleanUp();
+        }
+    }
+
     public function testAnExactNegativeSparesAConvertingRowPastTheCut(): void
     {
         $rows = [

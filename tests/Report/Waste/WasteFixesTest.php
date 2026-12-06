@@ -300,8 +300,9 @@ final class WasteFixesTest extends TestCase
             self::cut('=HYPERLINK("http://x")', 5.0),
             ['name' => '@SUM(A1)', 'verdict' => 'waste', 'action' => 'bid_down', 'bid_adjust' => -40, 'overspend' => 2.0],
         ];
-        $google = WasteFixes::forPlatforms('keyword', $rows, [], ['google'])['google']['lists'];
-        self::assertSame("'=HYPERLINK(\"http://x\")\tPause\n'@SUM(A1)\tBid -40%", $google[1]['text']);
+        $google = array_column(WasteFixes::forPlatforms('keyword', $rows, [], ['google'])['google']['lists'], 'text', 'title');
+        self::assertArrayNotHasKey('Negative keywords, exact match', $google);
+        self::assertSame("'=HYPERLINK(\"http://x\")\tPause\n'@SUM(A1)\tBid -40%", $google['Keywords to pause or bid down']);
         $device = WasteFixes::forPlatforms('device_type', $rows, [], ['google'])['google']['lists'];
         self::assertStringContainsString("\t-100%", $device[0]['text']);
     }

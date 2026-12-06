@@ -171,7 +171,7 @@ final class WasteFixes
                 $exact = [];
                 foreach ($unchecked ? [] : $cuts as $row) {
                     $term = self::exactTerm($row);
-                    if ($google && self::hasGoogleSearchOperator($term)) {
+                    if ($google && !self::canPasteGoogleNegative($term)) {
                         continue;
                     }
                     $key = self::exactKey($row);
@@ -196,7 +196,7 @@ final class WasteFixes
                     $phrases = [];
                     foreach ($drains as $d) {
                         $p = self::oneLine(str_replace('"', '', (string) $d['phrase']));
-                        if ($p !== '' && (!$google || !self::hasGoogleSearchOperator($p))) {
+                        if ($p !== '' && (!$google || self::canPasteGoogleNegative($p))) {
                             $phrases[] = ['"' . $p . '"', (float) $d['overspend']];
                         }
                     }
@@ -373,10 +373,11 @@ final class WasteFixes
         return self::oneLine(str_replace(['[', ']', '"'], ' ', self::oneLine($name)));
     }
 
-    /** Google can rewrite these literals, invalidating the kept-key or phrase check. */
-    private static function hasGoogleSearchOperator(string $term): bool
+    /** Google rejects some symbols and rewrites operators before matching negatives. */
+    private static function canPasteGoogleNegative(string $term): bool
     {
-        return preg_match('/(?:^|\s)(?:site:|-|OR(?:\s|$))|\+/iu', $term) === 1;
+        return strpbrk($term, ',!@%^()={};~`<>?\\|') === false
+            && preg_match('/(?:^|\s)(?:site:|-|OR(?:\s|$))|\+/iu', $term) === 0;
     }
 
     /** Match terms conservatively across platforms, including periods Google Ads ignores. */
