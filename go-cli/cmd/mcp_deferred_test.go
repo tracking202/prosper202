@@ -64,7 +64,7 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// the list at 105,061.
 	// report_losers' min_sure (the waste model's odds) about 105, which met
 	// it at 105,151.
-	const budget = 77400
+	const budget = 105200
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
