@@ -323,7 +323,7 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
      * 30 buyers each between them; from there, figures rounded to what the
      * role needs (PriceTestsController::asSeenBy()).
      */
-    public function testAPriceTestShowsThisRoleNoCounts(): void
+    public function testAPriceTestWithNoStatedPricesShowsOnlyObservedPrices(): void
     {
         $u = self::USER;
         $lp = self::insert("INSERT INTO 202_landing_pages SET user_id = $u, aff_campaign_id = 0,"
@@ -356,25 +356,11 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         try {
             $clicks('pgCheap', 300, 9, 29.0);
             $clicks('pgDear', 310, 3, 49.0);
-            $early = self::page($lpPage, $edit);
-            self::assertStringContainsString('>Which price wins</h3>', $early);
-            self::assertStringContainsString('Too early to call: the test needs more buyers before it can say which price earns the most per visitor.', $early);
-            self::assertStringContainsString('once the test has the buyers to call it.', $early);
-            $table = self::priceTable($early);
-            self::assertSame(2, substr_count($table, '<td class="num">?</td>'), 'no buyer count');
-            self::assertStringNotContainsString('<td class="num">9</td>', $table);
-            self::assertSame(6, substr_count($table, '<td class="num">–</td>'), 'no figure read from the counts');
+            self::assertOnlyObservedPrices(self::page($lpPage, $edit));
 
             $clicks('pgCheap', 1700, 51, 29.0);
             $clicks('pgDear', 1690, 40, 49.0);
-            $read = self::page($lpPage, $edit);
-            self::assertStringNotContainsString('the test needs more buyers', $read);
-            self::assertMatchesRegularExpression('~>Which price wins</h3>\s*<p class="mb-2">Too early to call: pgDear \(49\) leads with an? \d{1,2}% chance~', $read);
-            self::assertStringNotContainsString('once the test has the buyers to call it.', $read);
-            $table = self::priceTable($read);
-            self::assertSame(2, substr_count($table, '<td class="num">?</td>'), 'still no buyer count');
-            self::assertStringNotContainsString('<td class="num">60</td>', $table);
-            self::assertSame(0, substr_count($table, '<td class="num">–</td>'), 'the rounded figures show');
+            self::assertOnlyObservedPrices(self::page($lpPage, $edit));
         } finally {
             self::q("DELETE FROM 202_dataengine WHERE click_id BETWEEN $first AND " . ($first + $n));
             self::q("DELETE FROM 202_landing_page_split_tests WHERE landing_page_id = $lp");
@@ -383,12 +369,14 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         }
     }
 
-    private static function priceTable(string $page): string
+    private static function assertOnlyObservedPrices(string $page): void
     {
-        $found = preg_match('~aria-describedby="price-results">(.*?)</table>~s', $page, $m);
-        self::assertSame(1, $found, 'the page shows the price table');
-
-        return $m[1];
+        self::assertSame(1, preg_match('~id="price-results">Observed average sale prices</h3>\s*<ul[^>]*>(.*?)</ul>~s', $page, $matches));
+        self::assertMatchesRegularExpression('~<li>pgCheap: [^<]*29(?:\.00)?</li>~', $matches[1]);
+        self::assertMatchesRegularExpression('~<li>pgDear: [^<]*49(?:\.00)?</li>~', $matches[1]);
+        self::assertStringNotContainsString('>Which price wins</h3>', $page);
+        self::assertStringNotContainsString('aria-describedby="price-results"', $page);
+        self::assertStringContainsString('To compare fixed prices, use', $page);
     }
 
     /**

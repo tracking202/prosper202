@@ -13,6 +13,9 @@ echo base64_decode("R0lGODlhAQABAIAAAAAAAAAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==
 include_once(substr(__DIR__, 0,-19) . '/202-config/connect2.php');
 include_once(substr(__DIR__, 0,-19) . '/202-config/class-dataengine-slim.php');
 include_once(substr(__DIR__, 0,-19) . '/202-config/static-endpoint-helpers.php');
+// Global Privacy Control is the visitor's refusal, as p202_consent=0 is:
+// every reader below, the inbound log and its replay included, reads it so.
+$_GET = \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($_GET, $_SERVER);
 p202InboundLogWatch($db, 'gpx');
 
 //get the aff_camapaign_id
