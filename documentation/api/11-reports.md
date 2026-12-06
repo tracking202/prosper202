@@ -729,7 +729,10 @@ How it is worked out:
   to the platform's caps, and `capped_share` is how often they bit.
 - **Conversions.** Sales per dollar over the last 42 days, recent days
   counting more, with the days' own overdispersion; cost per sale and, where
-  the days carry revenue, revenue and ROAS follow.
+  the days carry revenue, revenue and ROAS follow. Pacing shows monetary
+  results only when the report's revenue amounts reconcile with counted
+  transactions in the account currency. Spend and conversion pacing remain
+  available when revenue cannot be verified.
 - **The plan.** The budget left over the days left is the even pace
   (`even_pace`); `schedule` spreads it by the weekday pattern so the last day
   lands on the budget. `daily_budget` is the even pace, or the target's daily

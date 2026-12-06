@@ -725,7 +725,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $types .= 'i';
             $values[] = 1;
         }
-        if ($explicitPayout === 0 && $amountUnits === 0 && $reverses === null
+        if ($payable && $explicitPayout === 0 && $amountUnits === 0 && $reverses === null
+            && !($data['payout_defaulted'] ?? false)
             && ExplicitZeroPayout::columnPresent($this->conn)
         ) {
             $columns[] = ExplicitZeroPayout::COLUMN;

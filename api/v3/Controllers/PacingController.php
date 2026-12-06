@@ -102,6 +102,7 @@ final class PacingController
 
         $days = [];
         $previous = '';
+        $unverifiedRevenue = false;
         foreach ($series['data'] as $row) {
             $date = $row['period'] ?? null;
             $isDay = is_string($date) && preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $date) === 1;
@@ -114,17 +115,30 @@ final class PacingController
             if ($date < $fromYmd || $date >= $todayYmd) {
                 continue;
             }
+            $revenueStatus = (int) ($row['revenue_status'] ?? 0);
+            $unverifiedRevenue = $unverifiedRevenue || $revenueStatus === 2;
             $days[] = [
                 'date' => $date,
                 'cost' => (float) $row['total_cost'],
                 'conversions' => (float) $row['total_leads'],
                 'revenue' => (float) $row['total_income'],
-                'revenue_recorded' => (bool) ($row['revenue_recorded'] ?? false),
+                'revenue_recorded' => $revenueStatus === 1,
             ];
         }
 
+        if ($unverifiedRevenue) {
+            foreach ($days as $index => $day) {
+                $days[$index]['revenue'] = 0.0;
+                $days[$index]['revenue_recorded'] = false;
+            }
+        }
+        $answer = Pacing::answer($days, $todayYmd, $asked);
+        if ($unverifiedRevenue) {
+            $answer['notes'][] = 'Revenue and ROAS are unavailable because some revenue could not be verified in the account currency.';
+        }
+
         return [
-            'data' => Pacing::answer($days, $todayYmd, $asked) + [
+            'data' => $answer + [
                 'today' => $todayYmd,
                 'timezone' => $series['timezone'],
                 'currency' => $series['currency'],

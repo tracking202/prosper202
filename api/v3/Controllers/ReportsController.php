@@ -1029,18 +1029,24 @@ class ReportsController
                                AND cl.click_payout <> 0 AND $counted";
         }
         if ($includeRevenueEvidence) {
-            // A committed ledger change can precede the dataengine refresh.
-            // Recognize a zero only when the counted amount agrees with it.
+            // A committed ledger change can precede the dataengine refresh. Verify the
+            // subtotal and currency per click before different rows can offset each other.
             $counted = LedgerReportSql::countedPredicate('cl');
             $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
                 ? ' OR cl.explicit_zero_payout = 1'
                 : '';
-            $trackedRevenue = "MAX(de.income <> 0 OR (de.leads > 0 AND EXISTS (
-                SELECT 1 FROM 202_conversion_logs cl
+            $currency = $this->accountCurrency();
+            $trackedRevenue = "MAX(COALESCE((
+                SELECT CASE WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                    AND SUM(cl.click_payout <> 0 AND COALESCE(cl.currency, '') <> ?) = 0
+                    THEN 1 ELSE 2 END
+                FROM 202_conversion_logs cl
                 WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
                   AND (cl.click_payout <> 0 $explicitZero) AND $counted
-                GROUP BY cl.click_id, cl.user_id HAVING SUM(cl.click_payout) = 0
-            ))) AS revenue_recorded,";
+                GROUP BY cl.click_id, cl.user_id
+            ), CASE WHEN COALESCE(de.income, 0) = 0 THEN 0 ELSE 2 END)) AS revenue_status,";
+            $binds = [$currency, ...$binds];
+            $types = 's' . $types;
         }
         if ($trackRevenue) {
             $currency = $this->accountCurrency();

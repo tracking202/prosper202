@@ -208,6 +208,8 @@ final class PacingIntegrationTest extends TestCase
             self::q("UPDATE 202_dataengine SET income = -30 WHERE user_id = $user
                 AND ppc_network_id = $search AND click_time = $time");
             self::assertSame(1, self::$db->affected_rows);
+            self::assertNull($this->pacing([])['so_far']['revenue'], 'a rollup without ledger currency cannot be labeled');
+            $this->stampPacingRevenue($search, $time, -30);
             $refund = $this->pacing([]);
             self::assertSame(-30.0, $refund['so_far']['revenue']);
             self::assertSame(-30.0, $refund['days'][3]['revenue']);
@@ -217,6 +219,7 @@ final class PacingIntegrationTest extends TestCase
             self::q("UPDATE 202_dataengine SET income = 30 WHERE user_id = $user
                 AND ppc_network_id = $social AND click_time = $socialTime");
             self::assertSame(1, self::$db->affected_rows);
+            $this->stampPacingRevenue($social, $socialTime, 30);
             $offset = $this->pacing([]);
             self::assertSame(0.0, $offset['so_far']['revenue']);
             self::assertSame(0.0, $offset['days'][3]['revenue']);
@@ -226,9 +229,29 @@ final class PacingIntegrationTest extends TestCase
             $positive = $this->pacing(['ppc_network_id' => (string) $social]);
             self::assertSame(30.0, $positive['so_far']['revenue']);
             self::assertGreaterThan(0, $positive['forecast']['roas']);
+
+            self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE user_id = $user AND click_time = $time");
+            $mixed = $this->pacing([]);
+            self::assertSame($offset['so_far']['spend'], $mixed['so_far']['spend']);
+            self::assertSame($offset['so_far']['conversions'], $mixed['so_far']['conversions']);
+            self::assertNull($mixed['so_far']['revenue']);
+            self::assertNull($mixed['days'][3]['revenue']);
+            self::assertNull($mixed['forecast']['revenue']);
+            self::assertNull($mixed['forecast']['roas']);
+            self::assertSame($positive, $this->pacing(['ppc_network_id' => (string) $social]));
         } finally {
             self::$db->rollback();
         }
+    }
+
+    private function stampPacingRevenue(int $network, int $time, int $payout): void
+    {
+        $user = self::USER;
+        self::q("INSERT INTO 202_conversion_logs
+            (user_id, click_id, campaign_id, click_time, conv_time, click_payout, deleted,
+                time_difference, pixel_type, user_agent, payable, currency, dedupe_key)
+            SELECT user_id, click_id, 1, click_time, click_time, $payout, 0, '', 0, '', 1, 'USD', 'pacing-currency'
+            FROM 202_dataengine WHERE user_id = $user AND ppc_network_id = $network AND click_time = $time");
     }
 
     public function testASameClickFullRefundKeepsItsObservedZero(): void
@@ -260,6 +283,9 @@ final class PacingIntegrationTest extends TestCase
             self::assertNull($refund['forecast']['revenue']);
             self::assertNull($refund['forecast']['roas']);
             self::assertNull($this->pacing(['ppc_network_id' => (string) self::$networks['social']])['so_far']['revenue']);
+
+            self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE reverses_conv_id = $sale");
+            self::assertNull($this->pacing($params)['so_far']['revenue']);
         } finally {
             self::$db->rollback();
         }
@@ -305,6 +331,14 @@ final class PacingIntegrationTest extends TestCase
         self::assertSame(30.0, $settled['days'][3]['revenue']);
         self::assertSame(30.0, $settled['so_far']['revenue']);
         self::assertGreaterThan(0, $settled['forecast']['roas']);
+
+        $repo->record($user, $input + ['transaction_id' => 'different-currency', 'payout' => '20', 'currency' => 'EUR'],
+            MatchMethod::CLICK_ID);
+        $mixed = $this->pacing([]);
+        self::assertGreaterThan(0, $mixed['so_far']['conversions']);
+        self::assertNull($mixed['so_far']['revenue']);
+        self::assertNull($mixed['forecast']['revenue']);
+        self::assertNull($mixed['forecast']['roas']);
     }
 
     public function testAReportFilterNarrowsTheDays(): void
