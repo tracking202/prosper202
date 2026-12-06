@@ -131,6 +131,46 @@ final class ClientReportIntegrationTest extends TestCase
             'November in New York is 30 days and an hour, the hour the clocks went back');
     }
 
+    public function testClientReportUsesSummaryTotalsWithoutReadingVisitorTables(): void
+    {
+        $db = new class (
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        ) extends \mysqli {
+            /** @var list<string> */
+            public array $prepared = [];
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                $this->prepared[] = $query;
+
+                return parent::prepare($query);
+            }
+        };
+        try {
+            $controller = new ReportsController($db, self::USER);
+            $params = ['time_from' => '2026-11-01', 'time_to' => '2026-11-30'];
+            $answer = $controller->clientReport($params, self::NOW);
+            $sql = implode("\n", $db->prepared);
+            foreach (['202_clicks_visitor', '202_identity_visitors'] as $table) {
+                self::assertStringNotContainsString($table, $sql);
+            }
+
+            $summary = $controller->summary($params);
+            $figures = array_column($answer['data']['figures'], 'value', 'metric');
+            foreach (['cost' => 'total_cost', 'clicks' => 'total_clicks', 'conv' => 'total_leads'] as $name => $field) {
+                self::assertSame((float) $summary['data'][$field], $figures[$name]);
+            }
+            self::assertArrayHasKey('unique_visitors', $summary['data']);
+            self::assertSame($summary['unmatched_conversions'], $answer['unmatched_conversions']);
+        } finally {
+            $db->close();
+        }
+    }
+
     public function testAWindowThatEndsAfterNowIsComparedWithAsManyDaysBefore(): void
     {
         // Nov 5 at 12:00: November so far is Nov 1 to 5, against Oct 2 to Oct 6 at 12:00.

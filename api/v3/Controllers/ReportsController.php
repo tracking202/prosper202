@@ -349,8 +349,15 @@ class ReportsController
         if ($compare !== '') {
             return $this->comparedSummary($params, $compare);
         }
+
+        return $this->readSummary($params, includeDetails: true);
+    }
+
+    /** Read the shared report totals, with the public summary's extra figures when requested. */
+    private function readSummary(array $params, bool $includeDetails): array
+    {
         [$where, $binds, $types] = $this->filtered($params);
-        $people = $this->visitorsAndRefunds($where, $binds, $types);
+        $people = $includeDetails ? $this->visitorsAndRefunds($where, $binds, $types) : [];
         $ledger = $this->ledger($params);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -382,11 +389,15 @@ class ReportsController
         // Beside data, not in it: data is what a client adds across servers.
         $data = self::typedMetrics($row ?? []) + $people + ['currency' => $this->accountCurrency()];
 
-        return [
+        $answer = [
             'data' => $data,
             'other_currencies' => $this->money($params, $data['currency'])['other_currencies'],
-            'unmatched_conversions' => $this->unmatchedConversions($params),
-        ] + $this->ledgerMeta($ledger);
+        ];
+        if ($includeDetails) {
+            $answer['unmatched_conversions'] = $this->unmatchedConversions($params);
+        }
+
+        return $answer + $this->ledgerMeta($ledger);
     }
 
     /**
@@ -1453,7 +1464,7 @@ class ReportsController
 
     /**
      * GET /reports/client: a report to hand a client (ClientReport), over a
-     * window and the one before it (PreviousWindow), read from summary(),
+     * window and the one before it (PreviousWindow), read from the shared summary totals,
      * the campaign breakdown and the daily series, so every figure is the
      * one those reports serve. `data` is the report as fields, `text` the
      * whole of it as plain text, and with html=1 `html` a standalone
@@ -1486,8 +1497,8 @@ class ReportsController
         // before (a named period that ends now already is).
         $windows = PreviousWindow::soFar($windows, $now, new \DateTimeZone($timezone));
 
-        $current = $this->summary($windows['current']);
-        $previous = $this->summary($windows['previous']);
+        $current = $this->readSummary($windows['current'], includeDetails: false);
+        $previous = $this->readSummary($windows['previous'], includeDetails: false);
         $totals = static fn (array $data): array => [
             'cost' => (float) $data['total_cost'],
             'clicks' => (float) $data['total_clicks'],
@@ -1567,7 +1578,7 @@ class ReportsController
             'currency' => $currency,
             'other_currencies' => $otherCurrencies,
             'previous_other_currencies' => $previousOtherCurrencies,
-            'unmatched_conversions' => $current['unmatched_conversions'],
+            'unmatched_conversions' => $this->unmatchedConversions($windows['current']),
         ] + array_intersect_key($current, ['spend_ledger' => true]);
     }
 
