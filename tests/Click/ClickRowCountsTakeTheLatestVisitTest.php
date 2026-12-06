@@ -59,6 +59,9 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
         '202-config/Click/ClickRetention.php::clicksOlderThan' => [1, 'COUNT_EXPIRED, each click once.'],
         '202-config/Click/ReClickBackfill.php::reClickedClicks' => [1, 'Finds the re-clicked clicks by counting each'
             . ' click\'s visits (HAVING COUNT(*) > 1): it counts visits on purpose.'],
+        '202-config/Ltv/Cohort/CohortMeasures.php::unstagedSourcePage' => [1, 'The visits CTE uses the latest visit'
+            . ' index when present and ranks candidates by descending click time per click and account.'
+            . ' The members CTE joins only rank 1 before counting customers or summing their revenue.'],
         '202-config/Ltv/MysqlLtvRepository.php::breakdown' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
             . ' $spendWhere.'],
         'api/legacy/functions.php::reportQuery' => [1, 'Each group\'s figures append isLatest(\'2c\'), held in'
@@ -76,7 +79,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
     ];
 
     /** The list only shrinks: raise this only with a reason a reviewer accepts. */
-    private const CEILING = 14;
+    private const CEILING = 15;
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 
