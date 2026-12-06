@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Analyze;
 
+use Api\V3\Controllers\UsersController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Bids\CampaignEconomics;
 use Prosper202\Database\Connection;
@@ -85,7 +86,9 @@ final class TargetBidsPageIntegrationTest extends TestCase
     protected function setUp(): void
     {
         self::requireScratch();
-        self::q("UPDATE 202_users_pref SET user_pref_time_predefined = 'alltime' WHERE user_id = " . self::OWNER);
+        self::q("UPDATE 202_users_pref SET user_pref_time_predefined = 'alltime', user_account_currency = 'USD'"
+            . ' WHERE user_id = ' . self::OWNER);
+        self::q('DELETE FROM 202_currency_changes WHERE user_id = ' . self::OWNER);
         self::q('DELETE FROM 202_campaign_economics WHERE user_id = ' . self::OWNER);
     }
 
@@ -96,7 +99,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
         self::q("DELETE FROM 202_user_role WHERE user_id = $owner");
         $tables = [
             '202_users', '202_users_pref', '202_aff_campaigns', '202_ppc_networks', '202_dataengine',
-            '202_campaign_economics',
+            '202_campaign_economics', '202_conversion_logs', '202_currency_changes',
         ];
         foreach ($tables as $table) {
             self::q("DELETE FROM $table WHERE user_id = $owner");
@@ -120,12 +123,17 @@ final class TargetBidsPageIntegrationTest extends TestCase
         $social = self::insert($networks . "'bidspage social'");
         $rows = [[99095101, $search, 600, 18, 900, 420], [99095102, $social, 400, 2, 100, 80]];
         foreach ($rows as [$click, $network, $clicks, $leads, $income, $cost]) {
+            $at = time() - 3600;
             self::q("INSERT INTO 202_dataengine SET user_id = $owner, click_id = $click,"
-                . ' click_time = ' . (time() - 3600)
+                . " click_time = $at"
                 . ', aff_campaign_id = ' . self::$campaign . ", ppc_network_id = $network, country_id = 0,"
                 . ' ppc_account_id = 0, landing_page_id = 0, keyword_id = 0, ip_id = 0, click_referer_site_url_id = 0,'
                 . " device_id = 0, click_filtered = 0, click_bot = 0, click_lead = $leads, payout = 0,"
                 . " clicks = $clicks, click_out = $clicks, leads = $leads, income = $income, cost = $cost");
+            $campaign = self::$campaign;
+            self::q("INSERT INTO 202_conversion_logs SET user_id = $owner, click_id = $click, campaign_id = $campaign,
+                click_time = $at, conv_time = $at, click_payout = $income, time_difference = '',
+                user_agent = '', pixel_type = 0, currency = 'USD', dedupe_key = 'bids-page:$click'");
         }
     }
 
@@ -193,6 +201,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
         return array_replace([
             'token' => 'SESSION',
             'aff_campaign_id' => (string) self::$campaign,
+            'economics_currency' => 'USD',
             'model' => 'subscription',
             'order_value' => '49',
             'monthly_churn_pct' => '6',
@@ -260,6 +269,50 @@ final class TargetBidsPageIntegrationTest extends TestCase
 
         self::assertStringContainsString('Invalid or expired form token', $html);
         self::assertNull($this->saved());
+    }
+
+    public function testUnreconciledIncomeCannotSetATargetOnThePage(): void
+    {
+        $click = 99095101;
+        self::q("UPDATE 202_dataengine SET income = 901 WHERE user_id = " . self::OWNER . " AND click_id = $click");
+        try {
+            $html = self::page(['aff_campaign_id' => (string) self::$campaign]);
+            self::assertStringContainsString('Campaign revenue could not be verified in the account currency', $html);
+            self::assertStringNotContainsString('>Target CPC</div>', $html);
+        } finally {
+            self::q("UPDATE 202_dataengine SET income = 900 WHERE user_id = " . self::OWNER . " AND click_id = $click");
+        }
+    }
+
+    public function testAFormFromBeforeACurrencyChangeCannotRestoreItsOldAmounts(): void
+    {
+        $old = self::figures(['act' => 'save', 'order_value' => '100', 'fixed_cost_per_customer' => '10']);
+        self::page([], $old, true);
+        $usd = self::page();
+        self::assertStringContainsString('name="economics_currency" value="USD"', $usd);
+
+        (new UsersController(self::$db))->updatePreferences(
+            self::OWNER,
+            ['user_account_currency' => 'EUR'],
+            static fn (string $from, string $to, string $payout): array => ['exchange_payout' => $payout]
+        );
+        self::assertNull($this->saved()['order_value']);
+        self::assertNull($this->saved()['fixed_cost_per_customer']);
+
+        $eur = self::page([], array_replace($old, ['gross_margin_pct' => '70']));
+        self::assertStringContainsString('The account currency changed.', $eur);
+        self::assertStringContainsString('name="economics_currency" value="EUR"', $eur);
+        self::assertNull($this->saved()['order_value']);
+        self::assertNull($this->saved()['fixed_cost_per_customer']);
+        self::assertSame(80.0, $this->saved()['gross_margin_pct']);
+
+        self::page([], array_replace($old, [
+            'economics_currency' => 'EUR',
+            'order_value' => '85',
+            'fixed_cost_per_customer' => '8',
+        ]), true);
+        self::assertSame(85.0, $this->saved()['order_value']);
+        self::assertSame(8.0, $this->saved()['fixed_cost_per_customer']);
     }
 
     public function testABadFigureIsNamedAndNothingIsSaved(): void

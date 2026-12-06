@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Bids;
 
 use Api\V3\Controllers\BidsController;
+use Api\V3\Controllers\ConversionsController;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\BidReport;
@@ -100,7 +101,7 @@ final class BidReportIntegrationTest extends TestCase
         foreach ([self::USER, self::OTHER] as $u) {
             $tables = [
                 '202_dataengine', '202_aff_campaigns', '202_campaign_economics', '202_clicks', '202_customers',
-                '202_subscriptions', '202_ppc_networks', '202_clicks_spy', '202_conversion_logs',
+                '202_subscriptions', '202_ppc_networks', '202_clicks_spy', '202_conversion_logs', '202_users_pref',
             ];
             foreach ($tables as $table) {
                 self::$db->query("DELETE FROM $table WHERE user_id = $u");
@@ -158,6 +159,7 @@ final class BidReportIntegrationTest extends TestCase
     private static function seed(): void
     {
         $u = self::USER;
+        self::q("INSERT INTO 202_users_pref SET user_id = $u, user_account_currency = 'USD'");
         self::$traffic = self::campaign($u, 'bids traffic', 30);
         self::$quiet = self::campaign($u, 'bids quiet', 0);
         self::$customersCampaign = self::campaign($u, 'bids customers', 10);
@@ -768,6 +770,50 @@ final class BidReportIntegrationTest extends TestCase
         self::assertSame(['value' => 80.0, 'source' => 'measured'], $d['inputs']['order_value']);
         self::assertSame(['value' => 12.5, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
         self::assertSame(70.0, $d['result']['first_sale_profit']);
+    }
+
+    public function testABackdatedAdjustmentReconcilesIncomeWithoutBecomingTheFirstPayment(): void
+    {
+        $user = self::USER;
+        $campaign = self::campaign($user, 'bids backdated adjustment', 30);
+        self::q("UPDATE 202_aff_campaigns SET payout_mode = 'accumulate' WHERE aff_campaign_id = $campaign");
+        $click = self::CLICK_BASE + ++self::$sold;
+        $at = time() - 3600;
+        $columns = "click_id = $click, user_id = $user, aff_campaign_id = $campaign, landing_page_id = 0,"
+            . " ppc_account_id = 0, click_cpc = 0.10000, click_payout = 0, click_lead = 0, click_time = $at";
+        self::q("INSERT INTO 202_clicks SET $columns");
+        self::q("INSERT INTO 202_clicks_spy SET $columns");
+        $api = new ConversionsController(self::$db, $user);
+        $record = static function (string $id, int $payout, int $when) use ($api, $click): void {
+            $api->create([
+                'click_id' => $click,
+                'customer_ref' => "bids-adjustment-$click",
+                'transaction_id' => "bids-adjustment-$click-$id",
+                'conv_time' => $when,
+                'payout' => $payout,
+            ]);
+        };
+        $conn = new Connection(self::$db);
+        $read = function () use ($conn, $click, $campaign): array {
+            ClickRollupSql::rollUpClick($conn, $click);
+
+            return $this->bids(['aff_campaign_id' => (string) $campaign]);
+        };
+
+        $record('sale', 50, $at + 60);
+        $first = $read();
+        self::assertSame(50.0, $first['inputs']['order_value']['value'], implode(' ', $first['problems']));
+
+        $record('adjustment', -8, $at + 10);
+        $adjusted = $read();
+        self::assertSame(42.0, $adjusted['measured']['income']);
+        self::assertSame(['value' => 50.0, 'source' => 'measured'], $adjusted['inputs']['order_value']);
+        self::assertSame(50.0, $adjusted['result']['first_sale_revenue']);
+
+        $record('earlier-sale', 80, $at + 30);
+        $earlier = $read();
+        self::assertSame(122.0, $earlier['measured']['income']);
+        self::assertSame(['value' => 80.0, 'source' => 'measured'], $earlier['inputs']['order_value']);
     }
 
     public function testMixedOrUnknownRevenueCannotSetAnAccountCurrencyBid(): void

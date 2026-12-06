@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Bids;
 
+use Api\V3\Controllers\UsersController;
 use JsonException;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
@@ -241,6 +242,29 @@ final class CampaignEconomics
         $this->write($userId, $campaignId, $economics);
 
         return true;
+    }
+
+    /**
+     * Save a rendered form only while its currency still matches the account.
+     * Lock preferences before writing economics, in currency changes' order.
+     * Null means the form's currency no longer matches.
+     *
+     * @param Economics $economics
+     */
+    public function saveForCurrency(int $userId, int $campaignId, array $economics, string $formCurrency): ?bool
+    {
+        return $this->conn->transaction(function () use ($userId, $campaignId, $economics, $formCurrency): ?bool {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT user_account_currency FROM 202_users_pref WHERE user_id = ? FOR UPDATE'
+            );
+            $this->conn->bind($stmt, 'i', [$userId]);
+            $pref = $this->conn->fetchOne($stmt);
+            if ($pref === null || $formCurrency !== UsersController::normalizeCurrency($pref['user_account_currency'])) {
+                return null;
+            }
+
+            return $this->save($userId, $campaignId, $economics);
+        });
     }
 
     /** @param Economics $economics */

@@ -472,13 +472,14 @@ class ReportsController
         [$where, $binds, $types] = $this->filtered($params);
         $whereClause = 'WHERE ' . implode(' AND ', $where);
         $counted = LedgerReportSql::countedPredicate('l');
+        $purchase = 'l.reverses_conv_id IS NULL AND l.click_payout >= 0';
         $stmt = $this->prepare(
             "WITH window_clicks AS (
                 SELECT de.click_id, de.user_id, de.income, de.leads FROM 202_dataengine de $whereClause
             ), parts AS (
                 SELECT ld.income, ld.leads, l.conv_id, l.reverses_conv_id, l.click_payout, l.currency,
                     target.superseded_reason,
-                    FIRST_VALUE(l.conv_id) OVER sale_order AS first_id,
+                    FIRST_VALUE(CASE WHEN $purchase THEN l.conv_id END) OVER sale_order AS first_id,
                     FIRST_VALUE(l.source) OVER sale_order AS first_source,
                     COALESCE(SUM(l.click_payout) OVER (PARTITION BY ld.click_id, ld.user_id), 0) AS ledger_total
                 FROM window_clicks ld
@@ -486,14 +487,13 @@ class ReportsController
                 LEFT JOIN 202_conversion_logs target ON target.conv_id = l.reverses_conv_id
                     AND target.click_id = ld.click_id AND target.user_id = ld.user_id
                 WINDOW sale_order AS (PARTITION BY ld.click_id, ld.user_id
-                    ORDER BY l.reverses_conv_id IS NOT NULL, l.conv_time, l.conv_id)
+                    ORDER BY ($purchase) DESC, l.conv_time, l.conv_id)
             )
-            SELECT COALESCE(SUM(CASE WHEN leads > 0 AND conv_id = first_id
-                        AND reverses_conv_id IS NULL THEN click_payout ELSE 0 END), 0) AS gross,
+            SELECT COALESCE(SUM(CASE WHEN leads > 0 AND conv_id = first_id THEN click_payout ELSE 0 END), 0) AS gross,
                 COALESCE(-SUM(CASE WHEN leads > 0 AND (reverses_conv_id = first_id
-                        OR (superseded_reason = 'pre_ledger' AND first_source = 'legacy_baseline'))
+                        OR (first_id IS NOT NULL AND superseded_reason = 'pre_ledger' AND first_source = 'legacy_baseline'))
                     THEN click_payout ELSE 0 END), 0) AS refunded,
-                COALESCE(SUM(leads > 0 AND conv_id = first_id AND reverses_conv_id IS NULL), 0) AS sales,
+                COALESCE(SUM(leads > 0 AND conv_id = first_id), 0) AS sales,
                 COALESCE(MAX(ledger_total <> COALESCE(income, 0)
                     OR (COALESCE(click_payout, 0) <> 0 AND COALESCE(currency, '') <> ?)), 0) AS unverified
             FROM parts"

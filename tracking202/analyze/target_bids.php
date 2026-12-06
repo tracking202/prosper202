@@ -15,6 +15,7 @@
 
 declare(strict_types=1);
 
+use Api\V3\Controllers\UsersController;
 use Api\V3\Exception\HttpException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\BidReport;
@@ -99,6 +100,7 @@ $tried = null;
 $current = null;
 $currentText = '';
 $posted = null;
+$postedCurrency = $_POST['economics_currency'] ?? null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $tokenGood = AUTH::check_csrf_token();
     $act = $_POST['act'] ?? null;
@@ -136,7 +138,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         } elseif ($act === 'save') {
             try {
-                if (!$economicsStore->save($accountId, $postedCampaign, $economics)) {
+                $written = $economicsStore->saveForCurrency(
+                    $accountId,
+                    $postedCampaign,
+                    $economics,
+                    is_string($postedCurrency) ? $postedCurrency : ''
+                );
+                if ($written === null) {
+                    $posted = null;
+                    $current = null;
+                    $currentText = '';
+                    $flash = p202_flash(
+                        'bad',
+                        'The account currency changed. Review the figures in the current currency before saving.'
+                    );
+                } elseif (!$written) {
                     $flash = p202_flash('bad', 'That campaign is not one of yours, or was deleted. Nothing was saved.');
                 } else {
                     header('Location: ' . $self . '?' . $query(['saved' => '1']), true, 303);
@@ -163,6 +179,9 @@ $report = null;
 $reportError = '';
 $saved = null;
 $savedRead = true;
+// Read the currency before the saved amounts, so a currency change while
+// rendering cannot give a stale amount a form token for the new currency.
+$formCurrency = (new UsersController($db))->accountCurrency($accountId);
 if ($campaignId !== null) {
     try {
         $saved = $economicsStore->load($accountId, $campaignId);
@@ -188,7 +207,8 @@ if ($campaignId !== null) {
     }
 }
 $form = $posted ?? CampaignEconomics::asForm($saved ?? CampaignEconomics::none());
-$currency = (string) ($report['currency'] ?? 'USD');
+$currency = (string) ($report['currency'] ?? $formCurrency);
+$formCurrency = $posted !== null && is_string($postedCurrency) ? $postedCurrency : $formCurrency;
 $money = static fn (?float $v): string => $v === null ? '–' : dollar_format($v, $currency);
 $pct = static fn (?float $v, int $places = 2): string => $v === null ? '–' : number_format($v, $places) . '%';
 
@@ -510,6 +530,7 @@ template_top('Target Bids');
         <div class="p202-panel__body">
             <input type="hidden" name="token" value="<?php echo $e((string) ($_SESSION['token'] ?? '')); ?>">
             <input type="hidden" name="aff_campaign_id" value="<?php echo $e((string) $campaignId); ?>">
+            <input type="hidden" name="economics_currency" value="<?php echo $e($formCurrency); ?>">
             <div class="row g-3 mb-3">
                 <?php foreach ($common as $name) {
                     echo $field($name);
