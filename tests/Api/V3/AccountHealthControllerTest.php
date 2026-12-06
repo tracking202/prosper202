@@ -902,7 +902,12 @@ final class AccountHealthControllerTest extends TestCase
         foreach ([["\n", ','], ["\n", ';'], ["\r\n", ','], ["\r\n", ';']] as [$ending, $middleDelimiter]) {
             $blocks = [
                 implode($ending, ['Campaign,Campaign type,Campaign status,Cost (EUR)', 'Maple,Search,Enabled,117']),
-                implode($ending, [implode($middleDelimiter, ['Campaign / Name', 'Campaign type', 'Conv. value (USD)']), implode($middleDelimiter, ['Cedar', 'Search', '48'])]),
+                implode($ending, [
+                    implode($middleDelimiter, ['Campaign / Name', 'Campaign type', 'Conv. value (USD)']),
+                    'Ash',
+                    implode($middleDelimiter, ['Willow', 'Search', '']),
+                    implode($middleDelimiter, [$middleDelimiter === ';' ? 'Cedar, West' : 'Cedar', 'Search', '48']),
+                ]),
                 implode($ending, ['Campaign / Name,Campaign status,Clicks', 'Pine', 'Birch,Enabled,', 'Oak,Enabled,9']),
             ];
             foreach ([$ending => 'Separate pasted reports', $ending . $ending => 'multiple currencies'] as $separator => $error) {

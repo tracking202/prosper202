@@ -708,6 +708,9 @@ final class ExportReader
         $rows->rewind();
         $rows->next();
         $hasEvidence = false;
+        // A foreign separator can split an active-looking label into several
+        // text fields. A performance layout needs one of its own measured values.
+        $needsObservedValue = $needsMetric || ($stopAtHeader && array_intersect(self::ADDITIVE_METRICS, $columns) !== []);
         for (; $rows->valid(); $rows->next()) {
             $row = $rows->current();
             if ($stopAtHeader && self::mightContainReportHeader($row, false)) {
@@ -730,7 +733,7 @@ final class ExportReader
                 continue;
             }
             // A dimension-only row can precede the evidence in either layout.
-            if (count($row) > 1 && (!$needsMetric || self::fitsReportRow($row, $columns, true))) {
+            if (count($row) > 1 && (!$needsObservedValue || self::fitsReportRow($row, $columns, true))) {
                 if (!$needsMetric) {
                     return true;
                 }
@@ -761,7 +764,15 @@ final class ExportReader
             if (!in_array($key, self::ADDITIVE_METRICS, true)) {
                 continue;
             }
-            if (!is_finite(Numbers::num($cell)) || self::columnOf($cell) !== null) {
+            if (!in_array($key, self::MONEY_KEYS, true) && preg_match('/[\p{L}\p{Sc}]/u', $cell) === 1) {
+                return false;
+            }
+            try {
+                self::parseMoneyCell($cell);
+            } catch (\InvalidArgumentException) {
+                return false;
+            }
+            if (!is_finite(Numbers::num($cell))) {
                 return false;
             }
             $hasMetric = true;
