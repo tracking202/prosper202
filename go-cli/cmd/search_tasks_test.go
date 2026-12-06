@@ -242,7 +242,6 @@ var searchKnownMisses = map[string]string{
 	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said":        "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
 	"ios-sdk-001-encode-a-funnel-goal":                                      "describes the encoding's meaning, not the command; app encoding create third",
 	"ltv-004-line-items-on-a-sale-with-no-known-customer":                   "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
-	"optimize-002-no-campaign-earns-more-so-nothing-is-routed":              "\"per click\" on a traffic source account puts click update-cpc first; campaign optimize second",
 	"review-plans-001-a-plan-is-saved-with-its-target-and-cadence":          "a plan whose check is wasted spend: two subjects, and \"wasted spend\" names report waste's task; review-plan suggest fourth",
 	"setup-code-002-an-advanced-page-names-its-offers":                      "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
 	"setup-code-004-a-traffic-source-variable-reaches-the-link":             "\"pass it along as adid\" names no variable; the link ranks the tracker first",
