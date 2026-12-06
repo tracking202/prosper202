@@ -151,9 +151,9 @@ final class CohortMeasures
         if ($clicks > 0) {
             $lo = (int) $missing['lo'];
             $hi = (int) $missing['hi'];
-            // A compact span can be scanned once without reading unrelated history.
-            // For sparse IDs, probe only the customers' first clicks.
-            if ($hi - $lo < 4 * $clicks) {
+            // A range with relatively few rows is cheaper to scan once than
+            // to probe each ID across all partitions.
+            if ($hi - $lo < 4 * $clicks || $this->fitsClickRange($lo, $hi, $clicks)) {
                 $this->copyRows(
                     "$sourceRows ($select FROM 202_clicks ck FORCE INDEX (click_id)
                      STRAIGHT_JOIN p202_cohort_people p ON p.first_click_id = ck.click_id AND p.user_id = ck.user_id
@@ -180,6 +180,21 @@ final class CohortMeasures
         }
 
         return true;
+    }
+
+    /**
+     * Sparsely allocated IDs can still have few rows. Limit the index walk
+     * used to decide whether the range is crowded with unrelated clicks.
+     */
+    private function fitsClickRange(int $lo, int $hi, int $clicks): bool
+    {
+        $stmt = $this->conn->prepareRead(
+            'SELECT click_id FROM 202_clicks FORCE INDEX (click_id)
+             WHERE click_id BETWEEN ? AND ? LIMIT ?, 1'
+        );
+        $this->conn->bind($stmt, 'iii', [$lo, $hi, 12 * $clicks]);
+
+        return $this->conn->fetchOne($stmt) === null;
     }
 
     /** Drop the request's connection-local tables. */
@@ -493,7 +508,9 @@ final class CohortMeasures
     /**
      * One row per paying customer of the account: first payment, the moment
      * they were last active (both unix seconds) and their first click. Binds,
-     * in order: user, now (payment cutoff), now, now, user, user.
+     * in order: user (voids), user, now (payment cutoff), now, now, user, user.
+     * Read payments in customer order to avoid walking the account's full
+     * time index and sorting the ledger again for the customer groups.
      */
     private function paying(): string
     {
@@ -502,7 +519,7 @@ final class CohortMeasures
                 FROM 202_customers c
                 INNER JOIN (
                     SELECT pr.customer_id, MIN(pr.occurred_at) AS first_paid, MAX(pr.occurred_at) AS last_paid
-                    FROM 202_revenue_events pr
+                    FROM 202_revenue_events pr FORCE INDEX (user_customer_time)
                     LEFT JOIN (
                         SELECT DISTINCT idempotency_key FROM 202_revenue_events
                         WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
