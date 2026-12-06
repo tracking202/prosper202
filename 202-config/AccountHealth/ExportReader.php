@@ -291,37 +291,27 @@ final class ExportReader
         array &$currencies,
     ): void {
         $hasMoney = false;
-        foreach ($moneyColumns as $i => $headerCode) {
+        $amountCurrencies = [];
+        foreach (array_keys($moneyColumns) as $i) {
             $cell = $row[$i] ?? '';
             if ($cell === '') {
                 continue;
             }
-            // Strip a stated ISO-style code before converting the amount, preserving its sign.
-            $cellCode = null;
-            if (preg_match(
-                '/\A[\s(+-]*([A-Za-z]{3})(?=\s*[(+-]?\s*[0-9.,])|(?<=[0-9.,)])\s*([A-Za-z]{3})(?=\s*\)?\z)/u',
-                $cell,
-                $match,
-                PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE,
-            ) === 1) {
-                [$code, $offset] = $match[1][0] === null ? $match[2] : $match[1];
-                $cellCode = strtoupper($code);
-                $cell = substr_replace($cell, '', $offset, strlen($code));
-                $row[$i] = Numbers::trim($cell);
-            }
+            $codes = self::readAmountCurrency($cell);
             if (!is_finite(Numbers::num($cell))) {
                 continue;
             }
             $hasMoney = true;
-            foreach ([$headerCode, $cellCode] as $code) {
-                if ($code !== null) {
-                    $currencies[$code] = true;
-                }
+            if ($codes !== []) {
+                $row[$i] = $cell;
+                $amountCurrencies += array_fill_keys($codes, true);
             }
         }
-        if (!$hasMoney || $currencyColumns === []) {
+        if (!$hasMoney) {
             return;
         }
+        // A populated reporting row uses the column units even when a metric is blank.
+        $currencies += array_fill_keys(array_filter($moneyColumns), true) + $amountCurrencies;
         $isPriceAsset = false;
         foreach ($priceColumns as $i) {
             if (($row[$i] ?? '') !== '') {
@@ -339,6 +329,32 @@ final class ExportReader
             }
             $currencies[$code] = true;
         }
+    }
+
+    /** @return list<string> explicit codes in an amount, leaving its signed number in `$cell` */
+    private static function readAmountCurrency(string &$cell): array
+    {
+        if (preg_match('/(?<![A-Za-z])[A-Za-z]{3}(?![A-Za-z])/', $cell) !== 1 || preg_match('/[0-9]/', $cell) !== 1) {
+            return [];
+        }
+        $symbolsRemoved = (string) preg_replace('/\p{Sc}/u', '', $cell);
+        $codes = [];
+        $number = preg_replace_callback(
+            '/(\A[\s\p{Z}(+-]*)([A-Z]{3})(?=[\s\p{Z}(+-]*[0-9.,])|(?<=[0-9.,)])[\s\p{Z}]*([A-Z]{3})(?=[\s\p{Z})]*\z)/iu',
+            static function (array $match) use (&$codes): string {
+                $codes[] = strtoupper($match[3] ?? $match[2]);
+
+                return $match[1];
+            },
+            $symbolsRemoved,
+        );
+        $number = Numbers::trim($number ?? '');
+        if (preg_match('/\A(?:[+-]?[\s\p{Z}]*[0-9.,][0-9.,\s\p{Z}]*|\([\s\p{Z}]*[0-9.,][0-9.,\s\p{Z}]*\))\z/u', $number) !== 1) {
+            throw new \InvalidArgumentException('The export has an invalid currency amount; use a value such as EUR 12.50.');
+        }
+        $cell = $number;
+
+        return $codes;
     }
 
     private static function normalize(string $h): string

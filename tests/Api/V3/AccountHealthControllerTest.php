@@ -74,6 +74,21 @@ final class AccountHealthControllerTest extends TestCase
             'export',
             'multiple currencies (EUR, GBP)',
         ];
+        yield 'a single amount names different currencies' => [
+            ['export' => "Campaign,Cost\nRoof,EUR 100 GBP\n"],
+            'export',
+            'multiple currencies (EUR, GBP)',
+        ];
+        yield 'an amount uses an unsupported currency format' => [
+            ['export' => "Campaign,Cost\nRoof,100 EUR 15\n"],
+            'export',
+            'invalid currency amount',
+        ];
+        yield 'a blank rate still declares a contradictory currency' => [
+            ['export' => "Campaign,Cost (CAD),Avg. CPC (EUR)\nRoof,100,\n"],
+            'export',
+            'multiple currencies (CAD, EUR)',
+        ];
         yield 'export over the row cap' => [['export' => "Campaign,Keyword,Cost\n" . str_repeat("Roof,leak,1\n", ExportReader::MAX_ROWS + 1)], 'export', 'more than 25,000 rows'];
     }
 
@@ -145,11 +160,12 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame(100.0, $answer['totals']['cost']);
     }
 
-    public function testAReportingRateHeaderCanIdentifyTheSpendCurrency(): void
+    /** @dataProvider rateAmounts */
+    public function testAReportingRateHeaderCanIdentifyTheSpendCurrency(string $rate): void
     {
         $db = new FakeMysqliConnection();
         $answer = (new AccountHealthController($db, 1))->check([
-            'export' => "Campaign,Cost,Avg. CPC (EUR)\nRoof,100,1.25\n",
+            'export' => "Campaign,Cost,Avg. CPC (EUR)\nRoof,100,$rate\n",
         ])['data'];
 
         self::assertSame([], $db->preparedSql);
@@ -157,11 +173,18 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame(100.0, $answer['totals']['cost']);
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function rateAmounts(): iterable
+    {
+        yield 'amount provided' => ['1.25'];
+        yield 'amount omitted' => [''];
+    }
+
     public function testACurrencyPrefixPreservesTheSignOfAnAmount(): void
     {
         $db = new FakeMysqliConnection();
         $answer = (new AccountHealthController($db, 1))->check([
-            'export' => "Campaign,Cost\nRoof,EUR 100\nSiding,EUR -25\n",
+            'export' => "Campaign,Cost\nRoof,EUR €100\nSiding,EUR -€25 EUR\n",
         ])['data'];
 
         self::assertSame([], $db->preparedSql);
