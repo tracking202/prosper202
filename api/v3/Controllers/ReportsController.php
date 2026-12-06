@@ -923,6 +923,27 @@ class ReportsController
 
     public function timeseries(array $params): array
     {
+        return $this->readTimeseries($params);
+    }
+
+    /**
+     * Channel Mix also needs the window's exact net income and whether
+     * any click carried income before amounts could cancel in aggregation.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function channelMixTotals(array $params): array
+    {
+        return $this->readTimeseries($params, true);
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    private function readTimeseries(array $params, bool $trackRevenue = false): array
+    {
         ReportFilter::rejectUnknown($params, self::reportParams('timeseries'));
         $validIntervals = ['hour', 'day', 'week', 'month'];
         $interval = $params['interval'] ?? '';
@@ -980,9 +1001,14 @@ class ReportsController
             $groupOrder = ", ref.{$bd['id']} IS NULL, ref.{$bd['id']} ASC";
         }
 
+        $trackedRevenue = $trackRevenue
+            ? 'SUM(SUM(de.income)) OVER () AS window_revenue,
+               MAX(MAX(de.income <> 0)) OVER () AS window_has_revenue,'
+            : '';
         $sql = "SELECT
                 $groupExpr as period,
                 $groupSelect
+                $trackedRevenue
                 " . self::metricsSelect($sum) . "
             FROM 202_dataengine de
             {$ledger?->join}

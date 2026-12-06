@@ -321,13 +321,13 @@ regression. The ranges come from reruns on resampled 4-week blocks, and each
 `low` to `high` holds in 8 of 10 of them.
 
 A week's spend is its clicks' cost by traffic source, and its sales the
-revenue (or, with `sales=conversions` or no nonzero weekly revenue, the
+revenue (or, with `sales=conversions` or no nonzero click revenue, the
 conversions) on that week's clicks, as `GET /reports/timeseries` with
 `interval=week` and `group_by=ppc_network` answers them under the same
 filters. So a source's `tracked_sales` is what its own clicks are credited
 with, and its `contribution` is what its spend adds to the total through
 whichever clicks: the gap between the two is what last-click credit misses.
-If weekly revenue is present but the total is zero or negative, the report
+If click revenue is present but the exact net total is zero or negative, the report
 keeps the signed total and returns `unfitted` without a budget plan.
 
 ```json

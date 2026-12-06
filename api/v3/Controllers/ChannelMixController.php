@@ -114,7 +114,7 @@ final class ChannelMixController
         $filters = array_diff_key($params, array_flip(self::OWN_PARAMS));
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
 
-        $totals = $reports->timeseries($filters + [
+        $totals = $reports->channelMixTotals($filters + [
             'interval' => 'week',
             'time_from' => (string) $mondays[0]->getTimestamp(),
             'time_to' => (string) ($thisMonday->getTimestamp() - 1),
@@ -165,8 +165,13 @@ final class ChannelMixController
             }
         }
 
+        $trackedRevenue = [
+            'total' => (float) ($totals['data'][0]['window_revenue'] ?? 0.0),
+            'present' => (bool) ($totals['data'][0]['window_has_revenue'] ?? false),
+        ];
+
         return [
-            'data' => ChannelMix::answer($rows, array_values($sources), $asked, $this->reruns, sparse: true) + [
+            'data' => ChannelMix::answer($rows, array_values($sources), $asked, $this->reruns, sparse: true, trackedRevenue: $trackedRevenue) + [
                 'timezone' => $totals['timezone'],
                 'currency' => $totals['currency'],
             ],

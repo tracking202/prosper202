@@ -278,6 +278,46 @@ final class ChannelMixIntegrationTest extends TestCase
         self::assertContains(26, $cutting->spans, 'the first run asked for 26 weeks');
     }
 
+    /**
+     * @dataProvider offsetIncome
+     * @param array<int, string> $amounts
+     */
+    public function testOffsettingClickRevenueRemainsObservedAndHasNoBudgetPlan(array $amounts, bool $sameSource): void
+    {
+        self::$db->begin_transaction();
+        try {
+            self::q('UPDATE 202_dataengine SET income = 0 WHERE user_id = ' . self::USER);
+            if ($sameSource) {
+                $search = self::$networks['search'];
+                self::q("UPDATE 202_dataengine SET ppc_network_id = $search, ppc_account_id = 1 WHERE click_id = 650102");
+            }
+            foreach ($amounts as $clickId => $amount) {
+                self::q("UPDATE 202_dataengine SET income = $amount WHERE click_id = $clickId");
+            }
+
+            foreach ([[], ['sales' => 'revenue']] as $options) {
+                $report = $this->mix($options);
+                self::assertSame('revenue', $report['sales']['measure']);
+                self::assertSame(0.0, $report['sales']['total']);
+                self::assertSame('unfitted', $report['state']);
+                self::assertStringContainsString('Net tracked revenue is zero or negative', $report['reason']);
+                self::assertNull($report['plan']);
+            }
+        } finally {
+            self::$db->rollback();
+        }
+    }
+
+    /** @return array<string, array{array<int, string>, bool}> */
+    public static function offsetIncome(): array
+    {
+        return [
+            'same week, different sources' => [[650101 => '25.25', 650102 => '-25.25'], false],
+            'same week, one source' => [[650101 => '25.25', 650102 => '-25.25'], true],
+            'cent amounts across three weeks' => [[650101 => '0.10', 650105 => '0.20', 650109 => '-0.30'], false],
+        ];
+    }
+
     public function testATrafficSourceFilterIsRefusedNotIgnored(): void
     {
         $this->expectException(ValidationException::class);

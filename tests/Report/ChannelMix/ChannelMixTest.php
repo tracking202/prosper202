@@ -86,6 +86,9 @@ final class ChannelMixTest extends TestCase
         foreach ($made['weeks'] as $i => $w) {
             $made['weeks'][$i]['revenue'] = 0.0;
         }
+        foreach ($made['sources'] as $i => $source) {
+            $made['sources'][$i]['revenue'] = array_fill(0, count($source['revenue']), 0.0);
+        }
         $a = self::answer($made);
         self::assertSame('conversions', $a['sales']['measure']);
         self::assertStringContainsString('No revenue was tracked', implode(' ', $a['notes']));
@@ -211,7 +214,7 @@ final class ChannelMixTest extends TestCase
         yield 'no sales' => [static fn (array $made): array => ['weeks' => array_map(
             static fn (array $w): array => ['revenue' => 0.0, 'conversions' => 0.0] + $w,
             $made['weeks']
-        )] + $made, 'no_sales'];
+        )] + $zero($made, ['revenue', 'conversions']), 'no_sales'];
         yield 'too few weeks' => [static fn (array $made): array => [
             'weeks' => array_slice($made['weeks'], 0, 12),
             'sources' => array_map(static fn (array $s): array => [

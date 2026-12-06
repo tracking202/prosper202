@@ -6539,7 +6539,7 @@ paths:
         - name: sales
           in: query
           description: >-
-            What counts as a sale. Unset, revenue when any week has nonzero revenue,
+            What counts as a sale. Unset, revenue when any click has nonzero revenue,
             conversions otherwise. Observed revenue with a zero or negative
             total returns an unfitted revenue report without a budget plan.
           schema:

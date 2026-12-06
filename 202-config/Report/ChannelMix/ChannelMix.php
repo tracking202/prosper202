@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\ChannelMix;
 
+use Prosper202\Conversion\Ledger\Amount;
+
 /**
  * The channel mix answer from an account's own weeks: what each traffic
  * source's spend adds to total sales, beside the sales its clicks are
@@ -54,10 +56,18 @@ final class ChannelMix
      *        and the gross margin as a share (0.6 for 60%)
      * @param ?int $reruns the model's reruns, for tests; null sizes them from the data
      * @param bool $sparse whether missing source/week values represent zero
+     * @param array{total: float, present: bool}|null $trackedRevenue the scoped report window's
+     *        decimal sum and whether any underlying click had nonzero revenue before netting
      * @return array<string, mixed>
      */
-    public static function answer(array $weeks, array $sources, array $asked, ?int $reruns = null, bool $sparse = false): array
-    {
+    public static function answer(
+        array $weeks,
+        array $sources,
+        array $asked,
+        ?int $reruns = null,
+        bool $sparse = false,
+        ?array $trackedRevenue = null,
+    ): array {
         $count = count($weeks);
         if (!$sparse) {
             foreach ($sources as $source) {
@@ -76,7 +86,8 @@ final class ChannelMix
         }
 
         $measure = $asked['sales'] ?? null;
-        $hasRevenue = array_filter(array_column($weeks, 'revenue')) !== [];
+        $weeklyRevenue = array_column($weeks, 'revenue');
+        $hasRevenue = $trackedRevenue['present'] ?? self::hasNonzeroRevenue($weeklyRevenue, $sources);
         if ($measure === null) {
             $measure = $hasRevenue ? 'revenue' : 'conversions';
             if ($measure === 'conversions' && $count > 0) {
@@ -107,7 +118,9 @@ final class ChannelMix
         $weeks = array_slice($weeks, $first);
         $n = count($weeks);
         $sales = array_map(static fn (array $w): float => (float) $w[$measure], $weeks);
-        $totalSales = array_sum($sales);
+        $totalSales = $measure === 'revenue'
+            ? ($trackedRevenue['total'] ?? array_sum(array_map(Amount::toUnits(...), $weeklyRevenue)) / (10 ** Amount::SCALE))
+            : array_sum($sales);
         $conversions = array_sum(array_column($weeks, 'conversions'));
 
         $answer = [
@@ -567,6 +580,24 @@ final class ChannelMix
         }
 
         return $out;
+    }
+
+    /**
+     * @param list<float> $weeklyRevenue
+     * @param list<array<string, mixed>> $sources
+     */
+    private static function hasNonzeroRevenue(array $weeklyRevenue, array $sources): bool
+    {
+        if (array_filter($weeklyRevenue) !== []) {
+            return true;
+        }
+        foreach ($sources as $source) {
+            if (array_filter($source['revenue']) !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
