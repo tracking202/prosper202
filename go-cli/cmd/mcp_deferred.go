@@ -276,6 +276,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_geo", Command: []string{"report", "geo"}, Title: "How sure each location's results are", Kind: mcpRead, Omit: append([]string{"export"}, rareFilters...),
 		Note:  "Each location's class (scale, keep, early, pull, exclude), bid_adjustment (0.25 = +25%), chance_beats_target and estimate range. exports holds the lists to paste, for the person to paste: nothing is changed on any platform. unplaced is the spend GeoIP could not place.",
 		Words: []string{"geo bid adjustments", "location bid adjustments", "which countries to scale", "country performance", "region performance", "city performance", "exclude countries", "geo targeting", "how sure", "location exclusions"}},
+
+	// Analyze › Client Report: a window written up in sentences, from totals only.
+	{Name: "report_client", Command: []string{"report", "client"}, Title: "Client report for a date range", Kind: mcpRead,
+		Omit:  append([]string{"html"}, rareFilters...),
+		Note:  "A window written up for a client against the one before: give period or time_from and time_to. text is the report to paste; data its parts.",
+		Words: []string{"client report", "report for a client", "monthly report", "performance summary to send", "write up the month", "what happened and why"}},
+
 	// Analyze › Ad Fatigue: which ads are wearing out, how sure, and when to have a new one live.
 	{Name: "report_fatigue", Command: []string{"report", "fatigue"}, Title: "Ads wearing out and when to replace them", Kind: mcpRead, Omit: rareFilters,
 		Note:  "Each ad's status (worn, over_target, wearing, holding, rising, thin, off), how sure it is falling, and the day to have a new ad live. Nothing is changed on any platform.",

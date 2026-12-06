@@ -9,6 +9,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\BotClickAnswer;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\ClientReportOptions;
 use Api\V3\Support\HourByDayAnswer;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PreviousWindow;
@@ -24,6 +25,9 @@ use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\IpAddressSql;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Report\ClientReport\ClientReport;
+use Prosper202\Report\ClientReport\ClientReportHtml;
+use Prosper202\Report\ClientReport\ClientReportText;
 use Prosper202\Report\Geo\GeoConfidence;
 use Prosper202\Report\Geo\GeoConfidenceException;
 use Prosper202\Report\Geo\GeoExports;
@@ -345,6 +349,7 @@ class ReportsController
             'daypart', 'weekpart' => ['sort', 'sort_dir'],
             'hour_by_day' => HourByDayAnswer::PARAMS,
             'groups'     => self::GROUPS_PARAMS,
+            'client'     => ClientReportOptions::PARAMS,
             // Its window is its own (days, history): the filters only.
             'late-sales' => [...ReportFilter::filterNames(), ...self::LATE_SALES_PARAMS],
             'bot_clicks' => BotClickAnswer::PARAMS,
@@ -365,8 +370,15 @@ class ReportsController
         if ($compare !== '') {
             return $this->comparedSummary($params, $compare);
         }
+
+        return $this->readSummary($params, includeDetails: true);
+    }
+
+    /** Read the shared report totals, with the public summary's extra figures when requested. */
+    private function readSummary(array $params, bool $includeDetails): array
+    {
         [$where, $binds, $types] = $this->filtered($params);
-        $people = $this->visitorsAndRefunds($where, $binds, $types);
+        $people = $includeDetails ? $this->visitorsAndRefunds($where, $binds, $types) : [];
         $ledger = $this->ledger($params);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -398,11 +410,15 @@ class ReportsController
         // Beside data, not in it: data is what a client adds across servers.
         $data = self::typedMetrics($row ?? []) + $people + ['currency' => $this->accountCurrency()];
 
-        return [
+        $answer = [
             'data' => $data,
             'other_currencies' => $this->money($params, $data['currency'])['other_currencies'],
-            'unmatched_conversions' => $this->unmatchedConversions($params),
-        ] + $this->ledgerMeta($ledger);
+        ];
+        if ($includeDetails) {
+            $answer['unmatched_conversions'] = $this->unmatchedConversions($params);
+        }
+
+        return $answer + $this->ledgerMeta($ledger);
     }
 
     /**
@@ -1502,6 +1518,155 @@ class ReportsController
             'data' => $rows,
             'timezone' => $timezone,
         ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * GET /reports/client: a report to hand a client (ClientReport), over a
+     * window and the one before it (PreviousWindow), read from the shared summary totals,
+     * the campaign breakdown and the daily series, so every figure is the
+     * one those reports serve. `data` is the report as fields, `text` the
+     * whole of it as plain text, and with html=1 `html` a standalone
+     * document. Campaign names are the account's own (an inner join within
+     * the account); no customer record is read.
+     *
+     * @return array<string, mixed>
+     */
+    public function clientReport(array $params, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('client'));
+        $options = ClientReportOptions::read($params);
+        foreach (ClientReportOptions::PARAMS as $own) {
+            unset($params[$own]);
+        }
+        $timezone = $this->accountTimezone();
+        // One clock for both windows and for "so far".
+        $now ??= time();
+        try {
+            $windows = PreviousWindow::of($params, static fn (): string => $timezone, $now);
+        } catch (ValidationException $refused) {
+            // Said as this report's own need: it has no compare parameter to blame.
+            if (!array_key_exists('compare', $refused->getFieldErrors())) {
+                throw $refused;
+            }
+            throw new ValidationException('Invalid window', ['period' => 'A client report covers a window with both ends and'
+                . ' compares it with the one before: give a period such as lastmonth or last30, or time_from and time_to']);
+        }
+        // A window that ends after now is compared with as much of the one
+        // before (a named period that ends now already is).
+        $windows = PreviousWindow::soFar($windows, $now, new \DateTimeZone($timezone));
+
+        $current = $this->readSummary($windows['current'], includeDetails: false);
+        $previous = $this->readSummary($windows['previous'], includeDetails: false);
+        $totals = static fn (array $data): array => [
+            'cost' => (float) $data['total_cost'],
+            'clicks' => (float) $data['total_clicks'],
+            'conv' => (float) $data['total_leads'],
+            'value' => (float) $data['total_income'],
+        ];
+
+        // Every campaign of either window, the most spend first; a campaign
+        // past the 500th of a window is left out and `campaigns_truncated`
+        // says so.
+        $byCampaign = function (array $window): array {
+            $answer = $this->breakdown(['breakdown' => 'campaign', 'sort' => 'total_cost', 'limit' => (string) self::BREAKDOWN_MAX_LIMIT] + $window);
+
+            return [$answer['data'], $answer['truncated']];
+        };
+        [$currentRows, $currentCut] = $byCampaign($windows['current']);
+        [$previousRows, $previousCut] = $byCampaign($windows['previous']);
+        $campaigns = [];
+        foreach ([['c', $currentRows], ['p', $previousRows]] as [$side, $rows]) {
+            foreach ($rows as $row) {
+                $id = (int) $row['id'];
+                $campaigns[$id] ??= ['id' => $id, 'name' => (string) $row['name'], 'c' => null, 'p' => null];
+                $campaigns[$id][$side] = $totals($row);
+            }
+        }
+
+        // The window's days so far, in the account's timezone, a day with no
+        // traffic as zeros. A series the timeseries cut is not read at all:
+        // its missing days would read as days with nothing recorded.
+        $zone = new \DateTimeZone($timezone);
+        $localDay = static fn (int $t): string => (new \DateTimeImmutable('@' . $t))->setTimezone($zone)->format('Y-m-d');
+        $days = [];
+        $lastSecond = min($windows['window']['time_to'], $now);
+        if ($lastSecond >= $windows['window']['time_from']) {
+            $series = $this->timeseries(['interval' => 'day'] + $windows['current']);
+            if (!$series['truncated']) {
+                $byDay = [];
+                foreach ($series['data'] as $row) {
+                    $byDay[(string) $row['period']] = $totals($row);
+                }
+                $day = new \DateTimeImmutable($localDay($windows['window']['time_from']), $zone);
+                $last = $localDay($lastSecond);
+                for ($i = 0; $i < 2000 && $day->format('Y-m-d') <= $last; $i++, $day = $day->modify('+1 day')) {
+                    $date = $day->format('Y-m-d');
+                    $days[] = ['date' => $date] + ($byDay[$date] ?? ['cost' => 0.0, 'clicks' => 0.0, 'conv' => 0.0, 'value' => 0.0]);
+                }
+            }
+        }
+
+        $currency = (string) $current['data']['currency'];
+        $otherCurrencies = $this->reportedOtherCurrencies($windows['current'], $currency, $current['other_currencies']);
+        $previousOtherCurrencies = $this->reportedOtherCurrencies($windows['previous'], $currency, $previous['other_currencies']);
+        $report = ClientReport::build($totals($current['data']), $totals($previous['data']), array_values($campaigns), $days, [
+            'currency' => $currency,
+            'current' => ['from' => $localDay($windows['window']['time_from']), 'to' => $localDay($windows['window']['time_to'])],
+            'previous' => ['from' => $localDay($windows['previous_window']['time_from']), 'to' => $localDay($windows['previous_window']['time_to'])],
+            'to_date' => $windows['window']['time_to'] >= $now,
+            'campaigns_truncated' => ['current' => $currentCut, 'previous' => $previousCut],
+            'other_currencies' => $otherCurrencies,
+            'previous_other_currencies' => $previousOtherCurrencies,
+            'goal' => $options['goal'],
+            'target' => $options['target'],
+            'conversion_word' => $options['conversion_word'],
+        ]);
+        $people = ['client' => $options['client'], 'prepared_by' => $options['prepared_by']];
+
+        return [
+            'data' => $report,
+            'client' => $options['client'] === '' ? null : $options['client'],
+            'prepared_by' => $options['prepared_by'] === '' ? null : $options['prepared_by'],
+            'text' => ClientReportText::render($report, $people),
+        ] + ($options['html'] ? ['html' => ClientReportHtml::document($report, $people)] : []) + [
+            'window' => $windows['window'],
+            'previous_window' => $windows['previous_window'],
+            'campaigns_truncated' => $currentCut || $previousCut,
+            'timezone' => $timezone,
+            'currency' => $currency,
+            'other_currencies' => $otherCurrencies,
+            'previous_other_currencies' => $previousOtherCurrencies,
+            'unmatched_conversions' => $this->unmatchedConversions($windows['current']),
+        ] + array_intersect_key($current, ['spend_ledger' => true]);
+    }
+
+    /**
+     * What a report's totals hold in other currencies when it is handed to
+     * someone who sees only what it covers: money()'s list (the account's
+     * for the window) when the report filters by nothing but its window,
+     * and otherwise the revenue of the clicks its filters select, so a
+     * report filtered to one client's campaigns never names another's.
+     *
+     * @param array<string, mixed> $params the report's window and filters
+     * @param list<array{currency: ?string, conversions: int, amount: float}> $ofAccount money()'s list for the window
+     * @return list<array{currency: ?string, conversions: int, amount: float}>
+     */
+    private function reportedOtherCurrencies(array $params, string $currency, array $ofAccount): array
+    {
+        $filters = array_intersect_key($params, array_flip(ReportFilter::filterNames()));
+        if (array_filter($filters, static fn (mixed $v): bool => $v !== '' && $v !== null) === []) {
+            return $ofAccount;
+        }
+        [$where, $binds, $types] = $this->filtered($params);
+
+        return RevenueCurrencies::forAnswer(RevenueCurrencies::othersOfReportRows(
+            new \Prosper202\Database\Connection($this->db),
+            $this->userId,
+            $currency,
+            $where,
+            $binds,
+            $types
+        ));
     }
 
     /**
