@@ -210,6 +210,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/fatigue: each ad's trend, the odds it is
+                    // wearing out, the day it will cost more per sale than
+                    // the target and the day its replacement should be live
+                    // (access_to_campaign_data).
+                    'report_fatigue' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).
@@ -225,6 +230,11 @@ class CapabilitiesController
                     // for one ad platform and the addresses and placements
                     // to exclude there.
                     'report_bot_clicks' => true,
+                    // GET /reports/hour-by-day: each weekday hour's odds
+                    // against a target (the hour-by-day model), bid adjustments,
+                    // hours to switch off, and the schedule as text for
+                    // Google Ads, Microsoft Advertising, Meta and TikTok.
+                    'report_hour_by_day' => true,
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,
@@ -295,6 +305,15 @@ class CapabilitiesController
                     // The dimensions GET /reports/breakdown takes as
                     // `breakdown`, read from ReportsController itself.
                     'report_breakdowns' => ReportsController::breakdownDimensions(),
+                    // GET /reports/budget-curves: a spend-to-return curve per
+                    // source and today's budget moved where it earns most.
+                    'report_budget_curves' => [
+                        'group_by' => array_keys(\Api\V3\Controllers\BudgetCurvesController::GROUPS),
+                        'goals' => array_keys(\Api\V3\Controllers\BudgetCurvesController::GOALS),
+                        'min_days' => \Api\V3\Controllers\BudgetCurvesController::MIN_DAYS,
+                        'max_days' => \Api\V3\Controllers\BudgetCurvesController::MAX_DAYS,
+                        'max_groups' => \Api\V3\Controllers\BudgetCurvesController::MAX_GROUPS,
+                    ],
                     'conversion_ledger' => [
                         'sources' => array_map(static fn (\Prosper202\Conversion\Ledger\ConversionSource $s): string => $s->value, \Prosper202\Conversion\Ledger\ConversionSource::cases()),
                         'match_methods' => \Prosper202\Conversion\Ledger\MatchMethod::values(),
