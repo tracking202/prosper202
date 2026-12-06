@@ -285,6 +285,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 	"report_groups":             {"by": "campaign"},
 	"report_crosstab":           {"rows": "country", "cols": "ppc_account"},
 	"report_breakeven":          {"aff_campaign_id": "1"},
+	"report_client":             {"period": "last30"},
 	"forecast":                  {"metric": "clicks"},
 	"click_filter_test":         {"ip": "203.0.113.7"},
 	"destination_check_payload": {"payload": `{"data":[{"event_name":"Purchase"}]}`},

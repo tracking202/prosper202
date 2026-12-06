@@ -843,6 +843,13 @@ try {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->geo($queryParams);
             });
+            // A report to hand a client is the campaign data itself (a masked
+            // copy would still say which campaigns lose): asked for, not
+            // masked, as Analyze › Client Report is.
+            $r->get('/client', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->clientReport($queryParams);
+            });
             // How big a split test has to be, from the figures given
             // (TestPlansController): a calculator, reading no account data
             // but the account's zone for today's date.
@@ -1860,7 +1867,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|'
-                    . 'bot-clicks|budget-curves|channel-mix|claims|hour-by-day|fatigue|payback|skills[/{id}|/check]|'
+                    . 'client|bot-clicks|budget-curves|channel-mix|claims|hour-by-day|fatigue|payback|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
