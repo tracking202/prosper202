@@ -13,6 +13,7 @@ const start = source.indexOf('// --- First-party identity (plan §6.2) ---');
 const end = source.indexOf('// --- Split test: one variant per visitor ---', start);
 assert.ok(start > 0 && end > start, 'landing.php has the identity and consent blocks before the split test');
 const block = source.slice(start, end);
+const cookieWriter = source.slice(source.indexOf('function createCookie('), source.indexOf('function readCookie('));
 
 const URL_ = 'https://track.example/tracking202/static/consent.php';
 const NOTICE = 'a'.repeat(64);
@@ -194,6 +195,10 @@ const tcfYes = {eventStatus: 'tcloaded', gdprApplies: true, purpose: {consents: 
         assert.deepStrictEqual(p.posts[1].fields, {proof: 'PROOF-1', choice: 'withdrawn', source: 'banner', notice: NOTICE});
         assert.strictEqual(p.window.p202.lpid(), '');
         assert.strictEqual(p.forgotContext.length, 1, 'the withdrawal expires the click context cookie');
+        p.run(cookieWriter);
+        p.run('document.cookie = "other=1"');
+        p.run('createCookie("tracking202ctx", "delayed-context", 0)');
+        assert.strictEqual(p.run('document.cookie'), 'other=1', 'a completed response cannot restore withdrawn context');
     }
 
     // A refusal on the banner, then a yes from the page and its withdrawal,

@@ -231,6 +231,10 @@ function t202Enc(e) {
 }
 
 function createCookie(name, value, days) {
+	// A recording response can arrive after the visitor withdraws consent.
+	if (name === 'tracking202ctx' && value !== '' && (p202PurLinkRevoked || !p202ConsentGiven())) {
+		return;
+	}
 	var expires = "";
 	if (days) {
 		var date = new Date();
@@ -881,6 +885,9 @@ var p202PurLinkPoller = null;
 var p202PurLinkPollerProof = null;
 // Revoked is refused; a visitor not yet asked is held back by p202ConsentGiven().
 var p202PurLinkRevoked = !!p202PurLinkInitialRefusal || p202ConsentState() === 'refused';
+if (p202PurLinkRevoked || !p202ConsentGiven()) {
+    p202ClickContextForget();
+}
 // The redirect that stands in for a PurLink carries the link's own URL, so
 // a link with a deep link of its own keeps it (PurLinkDestination).
 function p202PurLinkFallback(offer, template) {
