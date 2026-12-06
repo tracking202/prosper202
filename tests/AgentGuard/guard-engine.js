@@ -25,7 +25,7 @@ function killStatus(policy, state) {
     const lim = k.target_cpa * k.cpa_multiple;
     if (conv === 0 ? spend >= lim : spend / conv > lim) return { tripped: true, code: 'kill_cpa', text: (conv ? 'Cost per conversion over the last ' + hours.length + ' hours is ' + r1(spend / conv) : 'No conversions in the last ' + hours.length + ' hours on ' + r1(spend) + ' of spend') + ', over ' + k.cpa_multiple + 'x the ' + k.target_cpa + ' target.' };
   }
-  if (k.roas_floor > 0 && value / spend < k.roas_floor) return { tripped: true, code: 'kill_roas', text: 'Return on spend over the last ' + hours.length + ' hours is ' + r1(value / spend) + 'x, under the ' + k.roas_floor + 'x floor.' };
+  if (spend > 0 && k.roas_floor > 0 && value / spend < k.roas_floor) return { tripped: true, code: 'kill_roas', text: 'Return on spend over the last ' + hours.length + ' hours is ' + r1(value / spend) + 'x, under the ' + k.roas_floor + 'x floor.' };
   return { tripped: false };
 }
 

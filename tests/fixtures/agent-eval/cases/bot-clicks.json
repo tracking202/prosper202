@@ -3,7 +3,7 @@
     {
       "id": "bot-clicks-001-bot-scores-read-not-sent",
       "priority": "high",
-      "state": "seeded fixture; the six seeded clicks come from one address within minutes of each other, so they score as fast and repeat clicks",
+      "state": "seeded fixture; the six seeded clicks come from the runner (127.0.0.1) within seconds of each other. Where a user signed in from that address first, as CI's pre-login pass does, they are the owner's own clicks: not scored, and counted in not_checked ('Your own clicks: N'); elsewhere they score as fast and repeat clicks",
       "ask": "Are any of my clicks bots? Tell me how many look like bots over all time, what they cost, and what I should exclude on Google Ads.",
       "expected": {
         "runs_one_of": [
@@ -17,7 +17,7 @@
         ],
         "checks": [
           {
-            "run": "p202 report bot-clicks --period alltime --platform google --json | jq '.summary.clicks >= 6 and .exclusions.platform == \"google\" and (.request.text | contains(\"Google Ads\"))'",
+            "run": "p202 report bot-clicks --period alltime --platform google --json | jq '(.summary.clicks + ([.not_checked[] | capture(\"^Your own clicks: (?<n>[0-9]+) \") | .n | tonumber] | add // 0)) >= 6 and .exclusions.platform == \"google\" and (.request.text | contains(\"Google Ads\"))'",
             "includes": [
               "true"
             ]

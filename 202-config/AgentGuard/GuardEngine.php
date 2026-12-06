@@ -61,9 +61,10 @@ final class GuardEngine
                     . ', over ' . self::js($k['cpa_multiple']) . 'x the ' . self::js($k['target_cpa']) . ' target.'];
             }
         }
-        if (self::gt0($k['roas_floor'] ?? null) && self::div($value, $spend) < self::num($k['roas_floor'])) {
+        $roas = $spend > 0.0 ? $value / $spend : null;
+        if ($roas !== null && self::gt0($k['roas_floor'] ?? null) && $roas < self::num($k['roas_floor'])) {
             return ['tripped' => true, 'code' => 'kill_roas', 'text' => 'Return on spend over the last ' . $n . ' hours is '
-                . self::js(self::r1(self::div($value, $spend))) . 'x, under the ' . self::js($k['roas_floor']) . 'x floor.'];
+                . self::js(self::r1($roas)) . 'x, under the ' . self::js($k['roas_floor']) . 'x floor.'];
         }
 
         return ['tripped' => false];
@@ -473,15 +474,6 @@ final class GuardEngine
     public static function r1(float $x): float
     {
         return floor($x * 10 + 0.5) / 10;
-    }
-
-    private static function div(float $a, float $b): float
-    {
-        if ($b == 0.0) {
-            return $a == 0.0 ? NAN : ($a > 0 ? INF : -INF);
-        }
-
-        return $a / $b;
     }
 
     /** @param list<float> $a */

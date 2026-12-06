@@ -89,7 +89,12 @@ final class PlanCatalog
             'kind' => self::KIND_PAGE,
             'title' => 'Ad fatigue',
             'tells' => 'Which ads are wearing out, and when to have the next one live.',
-            'where' => [],
+            'where' => [
+                [
+                    'page' => 'Analyze › Ad Fatigue', 'path' => 'tracking202/analyze/ad_fatigue.php',
+                    'command' => 'p202 report fatigue', 'requires' => null,
+                ],
+            ],
         ],
         'budget_moves' => [
             'kind' => self::KIND_ROWS, 'report' => 'campaign', 'cut' => true, 'scale' => true,

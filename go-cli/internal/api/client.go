@@ -768,6 +768,9 @@ var readOnlyPost = map[string]bool{
 	"goals/evaluate": true, // definitions against events
 	// What the AI agent limits decide for a call: logged with its decision, no setup changed.
 	"agent-guard/check": true,
+	// A conversions API payload, and which clean-up made a hash.
+	"destinations/payload-check": true,
+	"destinations/hash-match":    true,
 	// a SKILL.md's format
 	"reports/skills/check": true,
 	"text-ads/check-copy":  true, // ad copy against the platforms' limits

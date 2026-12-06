@@ -74,7 +74,7 @@ final class GoogleAdsDestinationTest extends TestCase
      * @param array<string, string> $click
      * @param list<string> $emails
      */
-    private static function facts(array $click = ['gclid' => 'Cj0KCQ-gclid'], array $emails = [], ?int $clickTime = self::NOW - 7 * 3600, string $zone = 'America/New_York', int $campaign = 30, int $convTime = self::NOW - 600): ConversionFacts
+    private static function facts(array $click = ['gclid' => 'Cj0KCQ-gclid'], array $emails = [], ?int $clickTime = self::NOW - 7 * 3600, string $zone = 'America/New_York', int $campaign = 30, int $convTime = self::NOW - 600, ?\Closure $beforeTransport = null): ConversionFacts
     {
         return new ConversionFacts(
             7,
@@ -89,8 +89,26 @@ final class GoogleAdsDestinationTest extends TestCase
             $emails,
             [],
             $zone,
-            $clickTime
+            $clickTime,
+            beforeTransport: $beforeTransport,
         );
+    }
+
+    public function testWithdrawalAfterOAuthPreventsTheUpload(): void
+    {
+        $ads = $this->ads();
+        $facts = self::facts(beforeTransport: function (): void {
+            self::assertCount(1, $this->sent);
+            self::assertStringContainsString('oauth2.googleapis.com', $this->sent[0][CURLOPT_URL]);
+            throw new \Prosper202\Destinations\DestinationConsentWithdrawn();
+        });
+
+        try {
+            $ads->send($this->settings(), self::credentials(), $facts, false, self::NOW);
+            self::fail('The conversion should not have reached the upload transport');
+        } catch (\Prosper202\Destinations\DestinationConsentWithdrawn) {
+            self::assertCount(1, $this->sent);
+        }
     }
 
     /** @return array<string, mixed> the upload body the transport was last handed */

@@ -120,6 +120,8 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
   recorded) in those hours the cost per conversion is not known, and with
   sales in another currency the return on spend is not; neither trips the
   switch, and a write that rests on the rule asks instead.
+  The return floor needs positive spend in the window. A refund with no
+  spend cannot trip it.
 - `anomaly`: when the last hour's spend is over `spend_multiple` times the
   median hour of the `baseline_hours` before it, a change that adds spend asks
   a person first.

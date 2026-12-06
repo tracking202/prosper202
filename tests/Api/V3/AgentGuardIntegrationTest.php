@@ -654,6 +654,37 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertSame(['campaign_id' => '9', 'access_token' => '[redacted]', 'nested' => ['client_secret' => '[redacted]']], $args);
     }
 
+    public function testRefundDoesNotPersistARoasTripUntilThereIsSpend(): void
+    {
+        self::syncSpend();
+        self::api()->put(self::settings([
+            'mode' => 'enforce',
+            'kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 2],
+        ]));
+        $hour = intdiv(self::NOW_MS, 3600000) * 3600;
+        $saleAt = $hour - 10 * 3600;
+        $refundAt = $hour - 1800;
+        $user = self::USER;
+        self::q("INSERT INTO 202_conversion_logs SET click_id = 619150, user_id = $user, campaign_id = 0, click_payout = 12,"
+            . " click_time = $saleAt, conv_time = $saleAt, time_difference = '', ip = '', pixel_type = 0, user_agent = '',"
+            . " deleted = 0, source = 'pixel', payable = 1, dedupe_key = 'guard-original', currency = 'USD'");
+        $original = self::$db->insert_id;
+        self::q("INSERT INTO 202_conversion_logs SET click_id = 619150, user_id = $user, campaign_id = 0, click_payout = -12,"
+            . " click_time = $saleAt, conv_time = $refundAt, time_difference = '', ip = '', pixel_type = 0, user_agent = '',"
+            . " deleted = 0, source = 'pixel', payable = 1, dedupe_key = 'guard-refund', currency = 'USD', reverses_conv_id = $original");
+        $write = fn () => self::gate(self::AI_KEY)->check($user, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true);
+
+        self::assertFalse(self::api()->get()['data']['status']['kill_switch']['tripped']);
+        self::assertIsInt($write());
+        self::assertFalse(self::api()->get()['data']['killed']);
+
+        self::q('INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
+            . " VALUES ($user, 'chatgpt_ads', 'acct', 'cmp', 'refund-ad', $hour, 6, 'USD', $hour, $hour)");
+        self::assertSame('kill_roas', self::api()->get()['data']['status']['kill_switch']['code']);
+        self::assertSame('kill_roas', self::guardRefusal($write)->getDetails()['reasons'][0]['code']);
+        self::assertTrue(self::api()->get()['data']['killed']);
+    }
+
     public function testTheCooldownSeesAChangeBehindMoreChangesThanAnyLimit(): void
     {
         $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];

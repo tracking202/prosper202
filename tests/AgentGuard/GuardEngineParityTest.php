@@ -18,6 +18,19 @@ final class GuardEngineParityTest extends TestCase
 {
     private const NOW = 1767182400000; // 2025-12-31T12:00:00Z, a month's last day
 
+    public function testRefundOnlyRevenueRequiresPositiveSpendToTripTheRoasFloor(): void
+    {
+        $policy = self::policy(['kill_switch' => ['target_cpa' => 0, 'min_spend' => 0, 'roas_floor' => 2]]);
+        $refundOnly = ['hours' => self::hours(1, 0, 0, -12)];
+        self::assertSame(['tripped' => false], GuardEngine::killStatus($policy, $refundOnly));
+        $withSpend = ['hours' => self::hours(1, 6, 0, -12)];
+        self::assertSame([
+            'tripped' => true,
+            'code' => 'kill_roas',
+            'text' => 'Return on spend over the last 1 hours is -2x, under the 2x floor.',
+        ], GuardEngine::killStatus($policy, $withSpend));
+    }
+
     /** @return array<string, mixed> */
     private static function policy(array $over = []): array
     {
@@ -114,6 +127,8 @@ final class GuardEngineParityTest extends TestCase
             $c(self::policy(['default_action' => 'check']), 'not_listed', []),
             $c(self::policy(['mode' => 'shadow']), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1]),
             // the kill switch: no sales on enough spend, sales too dear, sales under the return floor
+            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'min_spend' => 0, 'roas_floor' => 2]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(1, 0, 0, -12)]),
+            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'min_spend' => 0, 'roas_floor' => 2]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(1, 6, 0, -12)]),
             $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(6, 15, 0)]),
             $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(6, 20, 1)]),
             $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(6, 8, 0)]),
