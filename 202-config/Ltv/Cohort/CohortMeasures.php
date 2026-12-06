@@ -144,8 +144,8 @@ final class CohortMeasures
              WHERE cu.first_paid >= ? AND cu.first_paid < ? $only
              GROUP BY $id, $name, cohort_ym, last_ym"
         );
-        $this->conn->bind($stmt, 'iiiiiii' . $onlyTypes, [
-            $userId, $now, $now, $userId, $userId, $from, $to, ...$onlyValues,
+        $this->conn->bind($stmt, 'iiiiiiii' . $onlyTypes, [
+            $userId, $now, $now, $now, $userId, $userId, $from, $to, ...$onlyValues,
         ]);
         $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
             $fn([
@@ -219,8 +219,8 @@ final class CohortMeasures
                AND " . self::EVENT_NOT_A_VOID . ' AND ' . self::EVENT_NOT_VOIDED . " $only
              GROUP BY $id, $name, cohort_ym, ym"
         );
-        $this->conn->bind($stmt, 'ssiiiiiiii' . $onlyTypes, [
-            $currency, $currency, $userId, $now, $now, $userId, $userId, $from, $to, $to, ...$onlyValues,
+        $this->conn->bind($stmt, 'ssiiiiiiiii' . $onlyTypes, [
+            $currency, $currency, $userId, $now, $now, $now, $userId, $userId, $from, $to, $to, ...$onlyValues,
         ]);
         $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
             $fn([
@@ -260,7 +260,7 @@ final class CohortMeasures
              ORDER BY customers DESC, $id IS NULL, $id
              LIMIT ? OFFSET ?"
         );
-        $this->conn->bind($stmt, 'iiiiiiiii', [$userId, $now, $now, $userId, $userId, $from, $to, $limit, $offset]);
+        $this->conn->bind($stmt, 'iiiiiiiiii', [$userId, $now, $now, $now, $userId, $userId, $from, $to, $limit, $offset]);
 
         return array_map(static fn (array $row): array => [
             'id' => self::idOf($row['id']),
@@ -272,7 +272,7 @@ final class CohortMeasures
     /**
      * One row per paying customer of the account: first payment, the moment
      * they were last active (both unix seconds) and their first click. Binds,
-     * in order: user, now, now, user, user.
+     * in order: user, now (payment cutoff), now, now, user, user.
      */
     private function paying(): string
     {
@@ -282,7 +282,7 @@ final class CohortMeasures
                 INNER JOIN (
                     SELECT pr.customer_id, MIN(pr.occurred_at) AS first_paid, MAX(pr.occurred_at) AS last_paid
                     FROM 202_revenue_events pr
-                    WHERE pr.user_id = ? AND pr.amount > 0 AND pr.event_type IN ('purchase', 'renewal', 'one_time')
+                    WHERE pr.user_id = ? AND pr.occurred_at <= ? AND pr.amount > 0 AND pr.event_type IN ('purchase', 'renewal', 'one_time')
                       AND NOT EXISTS (SELECT 1 FROM 202_revenue_events vd
                           WHERE vd.user_id = pr.user_id
                             AND vd.idempotency_key = CASE

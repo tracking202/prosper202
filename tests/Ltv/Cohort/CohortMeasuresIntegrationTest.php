@@ -207,6 +207,29 @@ final class CohortMeasuresIntegrationTest extends TestCase
         self::assertContains($row('2026-06', '2026-09'), $utc);
     }
 
+    public function testAFutureRenewalDoesNotChangeRetentionBeforeItOccurs(): void
+    {
+        $controller = new CohortCurvesController(self::$db, 1);
+        $now = self::utc('2026-12-15 12:00');
+        $baseline = $controller->curves(['months' => '6'], $now);
+        $renewal = self::utc('2027-01-15 12:00');
+        $this->exec("INSERT INTO 202_revenue_events
+            (event_id, user_id, customer_id, event_type, amount, currency, occurred_at, source, created_at)
+            VALUES (40, 1, 1, 'renewal', 50, 'USD', $renewal, 'conversion', $now)");
+
+        self::assertSame($baseline, $controller->curves(['months' => '6'], $now));
+
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $julyActiveInJanuary = static function (int $at) use ($measures): int {
+            $customers = $measures->customers(1, null, self::ZONE, self::local('2026-06-01'), self::local('2026-12-01'), $at);
+
+            return array_sum(array_column(array_filter($customers, static fn (array $row): bool =>
+                $row['cohort'] === self::key('2026-07') && $row['last'] === self::key('2027-01')
+            ), 'customers'));
+        };
+        self::assertSame($julyActiveInJanuary($renewal - 1) + 1, $julyActiveInJanuary($renewal));
+    }
+
     public function testCustomersBySourceReadTheFirstClicksLatestVisit(): void
     {
         $measures = new CohortMeasures(new Connection(self::$db));
