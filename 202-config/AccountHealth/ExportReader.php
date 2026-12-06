@@ -681,7 +681,7 @@ final class ExportReader
             }
         }
         foreach ($columns as $i => $key) {
-            if (in_array($key, ['cost', 'value'], true) && ($unit = self::currencyOf($header[$i])) !== null) {
+            if (in_array($key, self::MONEY_KEYS, true) && ($unit = self::currencyOf($header[$i])) !== null) {
                 if (!isset($activeUnits[$unit])) {
                     return true;
                 }

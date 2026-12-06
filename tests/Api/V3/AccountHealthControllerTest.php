@@ -869,6 +869,33 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testOtherMoneyHeadersCanCorroborateAnAdjacentReport(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $ending) {
+            $first = implode($ending, [
+                'Campaign,Ad group,Headline 1,Headline 2,Cost (EUR)',
+                'Maple,Office,Work better,Shop desks,117',
+                '',
+            ]);
+            foreach (['Avg. CPC', 'Budget', 'Target CPA'] as $metric) {
+                $second = implode($ending, ["Campaign / Name,Conversions,$metric (USD)", 'Cedar,5,6']);
+                foreach (['' => 'Separate pasted reports', $ending => 'multiple currencies'] as $separator => $error) {
+                    try {
+                        $controller->check(['export' => $first . $separator . $second]);
+                        self::fail('accepted an invalid mixed-currency pair');
+                    } catch (ValidationException $e) {
+                        self::assertStringContainsString($error, $e->getFieldErrors()['export'] ?? '');
+                    }
+                }
+                $compatible = $controller->check([
+                    'export' => $first . $ending . str_replace('(USD)', '(EUR)', $second),
+                ])['data'];
+                self::assertSame(5.0, $compatible['totals']['conversions']);
+            }
+        }
+    }
+
     public function testShortAdsWithCurrencyLikeHeadlinesRemainAdRows(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
