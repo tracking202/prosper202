@@ -303,6 +303,41 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame(4, $answer['read']['campaigns']);
     }
 
+    public function testCampaignSubtotalLabelsAreRecognizedBeforeCurrencyIsRead(): void
+    {
+        $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign status,Campaign,Campaign type,Campaign ID,Cost,Currency code\n"
+                . "Enabled,Pine,Search,101,60,EUR\n"
+                . "Enabled,Total: Campaigns,Search,102,23,EUR\n"
+                . "Enabled,Total: Ads,Performance Max,103,17,EUR\n"
+                . "--,Total: Campaigns,,--,100,GBP\n"
+                . "Total: Search,--,Search,--,83,GBP\n"
+                . "Total: Performance Max,--,Performance Max,--,17,GBP\n"
+                . "Total: Search campaigns,,,,83,GBP\n"
+                . "Total: Account,,,,100,GBP\n",
+        ])['data'];
+
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(100.0, $answer['totals']['cost']);
+        self::assertSame(3, $answer['read']['campaigns']);
+    }
+
+    public function testOtherSearchTermsSubtotalIsNotAnIndividualSearchTerm(): void
+    {
+        $export = \Prosper202\AccountHealth\ExportReader::read(
+            "Search term,Campaign,Ad group,Clicks,Cost,Currency code\n"
+            . "patio umbrella,Maple,Patio,12,23,EUR\n"
+            . "Total: Other search terms,Maple,Patio,5,7,EUR\n"
+            . "Total: Search terms,,,17,30,EUR\n"
+            . "Total: Other search terms,,,11,17,GBP\n"
+            . "Total: Account,,,28,47,GBP\n"
+        );
+
+        self::assertSame(['EUR'], $export->currencies);
+        self::assertSame(['totals row' => 3], $export->skipped);
+        self::assertCount(2, $export->terms);
+    }
+
     /** @dataProvider spendHeaders */
     public function testPriceAssetCurrencyDoesNotRelabelAccountSpend(string $header, string $source, int $reads): void
     {
