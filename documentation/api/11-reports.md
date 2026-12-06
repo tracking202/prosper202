@@ -370,8 +370,9 @@ nowhere (an order value, a conversion rate) is listed in `problems`, and
 platform's click-through rate (five defaults, or the campaign's saved list;
 this route takes no list of its own, so save one to change them);
 `traffic_sources` prices each source's own conversion rate at the campaign's
-customer value; `drivers` ranks the figures by how far a 20% change moves
-the target CPC. The route takes the reports' window and filters, needs
+customer value. Both sets of bids cap the estimated click-to-lead rate at 100%
+before applying the close rate. `drivers` ranks the figures by how far a 20%
+change moves the target CPC. The route takes the reports' window and filters, needs
 `access_to_campaign_data` and the `reports` read scope, and a campaign that
 is not the account's is a `404`. Servers that serve it list
 `features.report_bids` in `/capabilities` (1.9.81 and later).

@@ -402,6 +402,32 @@ final class BidReportIntegrationTest extends TestCase
         );
     }
 
+    public function testPlatformAndSourceBidsCapTheConversionRateBeforeTheCloseRate(): void
+    {
+        $campaign = self::campaign(self::USER, 'bids high conversion', 0);
+        $network = self::q('INSERT INTO 202_ppc_networks SET user_id = ' . self::USER
+            . ", ppc_network_time = 0, ppc_network_name = 'bids repeat leads'");
+        self::row(self::USER, $campaign, $network, 100, 150, '15000.00000', '500.00000');
+        $this->store()->save(self::USER, $campaign, array_replace(CampaignEconomics::none(), [
+            'order_value' => 100.0,
+            'conv_rate_pct' => 80.0,
+            'close_rate_pct' => 50.0,
+            'platforms' => [['name' => 'Search', 'ctr_pct' => 6.0, 'converts_pct' => 200.0]],
+        ]));
+
+        $data = $this->bids(['aff_campaign_id' => (string) $campaign]);
+
+        self::assertSame([], $data['problems']);
+        self::assertSame(40.0, $data['result']['max_cpc']);
+        self::assertSame(50.0, $data['platforms'][0]['max_cpc']);
+        self::assertSame(35.0, $data['platforms'][0]['target_cpc']);
+        self::assertSame(3000.0, $data['platforms'][0]['max_cpm']);
+        self::assertSame(150, $data['traffic_sources'][0]['leads']);
+        self::assertSame(100.0, $data['traffic_sources'][0]['conv_rate_pct']);
+        self::assertSame(50.0, $data['traffic_sources'][0]['max_cpc']);
+        self::assertSame(35.0, $data['traffic_sources'][0]['target_cpc']);
+    }
+
     public function testSavedFiguresBeatMeasuredAndARequestBeatsSaved(): void
     {
         $this->store()->save(

@@ -513,7 +513,8 @@ final class BidReport
         foreach ($sources as $row) {
             $clicks = (int) $row['total_clicks'];
             $leads = (int) $row['total_leads'];
-            $rate = $clicks > 0 ? $leads / $clicks * $close : 0.0;
+            $conversion = $clicks > 0 ? min(1.0, $leads / $clicks) : null;
+            $rate = ($conversion ?? 0.0) * $close;
             $avgCpc = (float) $row['avg_cpc'];
             $target = $a['tgtCpa'] * $rate;
             $max = $a['maxCpa'] * $rate;
@@ -522,7 +523,7 @@ final class BidReport
                 'name' => (string) $row['name'],
                 'clicks' => $clicks,
                 'leads' => $leads,
-                'conv_rate_pct' => $clicks > 0 ? $r($leads / $clicks * 100) : null,
+                'conv_rate_pct' => $conversion !== null ? $r($conversion * 100) : null,
                 'avg_cpc' => $r($avgCpc),
                 'target_cpc' => $r($target),
                 'max_cpc' => $r($max),

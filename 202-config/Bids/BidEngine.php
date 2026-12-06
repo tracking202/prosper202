@@ -242,7 +242,8 @@ final class BidEngine
         $out['paybackTarget'] = self::payback($i, $c['tgtCpa']);
         $out['platforms'] = [];
         foreach ($i['platforms'] as $p) {
-            $rate = $c['rate'] * ($p['crMult'] > 0 ? $p['crMult'] : 1);
+            $conversion = min(1.0, $i['cr'] * ($p['crMult'] > 0 ? $p['crMult'] : 1));
+            $rate = $conversion * $i['close'];
             $cpc = $c['tgtCpa'] * $rate;
             $maxCpc = $c['maxCpa'] * $rate;
             $out['platforms'][] = $p + [
