@@ -18,6 +18,7 @@ use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
 use Prosper202\Click\Filter\ClickFilterVerdict;
+use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
@@ -1021,16 +1022,24 @@ class ReportsController
         $trackedRevenue = '';
         $currency = null;
         $clickLedger = '';
-        if ($trackRevenue || $includeRevenueEvidence) {
+        if ($trackRevenue) {
             $counted = LedgerReportSql::countedPredicate('cl');
             $clickLedger = "FROM 202_conversion_logs cl
                              WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
                                AND cl.click_payout <> 0 AND $counted";
         }
         if ($includeRevenueEvidence) {
-            // A full refund can net a click to zero before it is rolled up.
+            // A committed ledger change can precede the dataengine refresh.
+            // Recognize a zero only when the counted amount agrees with it.
+            $counted = LedgerReportSql::countedPredicate('cl');
+            $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
+                ? ' OR cl.explicit_zero_payout = 1'
+                : '';
             $trackedRevenue = "MAX(de.income <> 0 OR (de.leads > 0 AND EXISTS (
-                SELECT 1 $clickLedger
+                SELECT 1 FROM 202_conversion_logs cl
+                WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                  AND (cl.click_payout <> 0 $explicitZero) AND $counted
+                GROUP BY cl.click_id, cl.user_id HAVING SUM(cl.click_payout) = 0
             ))) AS revenue_recorded,";
         }
         if ($trackRevenue) {

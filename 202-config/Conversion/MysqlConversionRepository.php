@@ -7,6 +7,7 @@ namespace Prosper202\Conversion;
 use Prosper202\Bridge\EventBridge;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
+use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\ExchangeRateCache;
@@ -721,6 +722,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $refusalStored = $consentWithheld && ConsentWithheld::columnPresent($this->conn);
         if ($refusalStored) {
             $columns[] = ConsentWithheld::COLUMN;
+            $types .= 'i';
+            $values[] = 1;
+        }
+        if ($explicitPayout === 0 && $amountUnits === 0 && $reverses === null
+            && ExplicitZeroPayout::columnPresent($this->conn)
+        ) {
+            $columns[] = ExplicitZeroPayout::COLUMN;
             $types .= 'i';
             $values[] = 1;
         }

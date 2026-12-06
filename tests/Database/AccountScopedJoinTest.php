@@ -380,6 +380,8 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_app_postbacks | $trusted' => self::POSTBACK_FIRST_COPY,
         ],
         'api/v3/Controllers/ReportsController.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND ( cl.click_payout <> 0 {$explicitZero} ) AND {$counted}'
+                => 'Pacing checks the counted ledger for the report row’s own click and account.',
             'no table after JOIN | ? | INNER JOIN' => self::JOIN_REWRITE,
             'subquery with runtime text before its WHERE | 202_dataengine'
                 . ' | implode("\n ", $joins)' => self::GROUP_LEAVES,

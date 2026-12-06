@@ -6,6 +6,9 @@ namespace Tests\Api\V3;
 
 use Api\V3\Controllers\PacingController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 
 /**
@@ -25,6 +28,7 @@ final class PacingIntegrationTest extends TestCase
     private const USER = 6401;
     private const OTHER = 6402;
     private const MIDNIGHT_TRANSITION_USER = 6403;
+    private const WRITER_CLICK = 64019001;
     private const ZONE = 'America/New_York';
 
     private static ?\mysqli $db = null;
@@ -96,6 +100,11 @@ final class PacingIntegrationTest extends TestCase
             self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_ppc_networks WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
+        }
+        $writerClick = self::WRITER_CLICK;
+        $user = self::USER;
+        foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy'] as $table) {
+            self::$db->query("DELETE FROM $table WHERE user_id = $user AND click_id = $writerClick");
         }
         self::$networks = [];
     }
@@ -254,6 +263,48 @@ final class PacingIntegrationTest extends TestCase
         } finally {
             self::$db->rollback();
         }
+    }
+
+    public function testLedgerWriteMustReconcileWithTheRollupToReportAnObservedZero(): void
+    {
+        $user = self::USER;
+        $click = self::WRITER_CLICK;
+        $time = self::localTime('2026-12-04 12:00:00');
+        self::q("INSERT INTO 202_clicks SET click_id = $click, user_id = $user, aff_campaign_id = 0,
+            ppc_account_id = 0, click_cpc = 0, click_payout = 0, click_lead = 0, click_time = $time");
+        $conn = new Connection(self::$db);
+        $repo = new MysqlConversionRepository($conn);
+        $input = [
+            'click_id' => $click, 'click_time' => $time, 'conv_time' => self::$now,
+            'source' => 'postback', 'skip_ltv' => true,
+        ];
+
+        $repo->record($user, $input + ['transaction_id' => 'conversion-only'], MatchMethod::CLICK_ID);
+        $only = $this->pacing([]);
+        self::assertNull($only['days'][3]['revenue']);
+        self::assertNull($only['so_far']['revenue']);
+
+        $repo->record($user, $input + ['transaction_id' => 'known-zero', 'payout' => '0', 'currency' => 'USD'], MatchMethod::CLICK_ID);
+        $zero = $this->pacing([]);
+        self::assertSame(0.0, $zero['days'][3]['revenue']);
+        self::assertSame(0.0, $zero['so_far']['revenue']);
+        self::assertNull($zero['forecast']['revenue']);
+        self::assertNull($zero['forecast']['roas']);
+
+        $sale = $conn->transaction(static fn (): array => $repo->recordInTransaction(
+            $user,
+            $input + ['transaction_id' => 'settled-later', 'payout' => '30', 'currency' => 'USD'],
+            MatchMethod::CLICK_ID
+        ));
+        $stale = $this->pacing([]);
+        self::assertNull($stale['days'][3]['revenue']);
+        self::assertNull($stale['so_far']['revenue']);
+
+        $repo->afterRecordInTransaction($user, $sale);
+        $settled = $this->pacing([]);
+        self::assertSame(30.0, $settled['days'][3]['revenue']);
+        self::assertSame(30.0, $settled['so_far']['revenue']);
+        self::assertGreaterThan(0, $settled['forecast']['roas']);
     }
 
     public function testAReportFilterNarrowsTheDays(): void
