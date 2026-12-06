@@ -201,7 +201,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
         return array_replace([
             'token' => 'SESSION',
             'aff_campaign_id' => (string) self::$campaign,
-            'economics_currency' => 'USD',
+            'economics_currency_version' => 'USD:0',
             'model' => 'subscription',
             'order_value' => '49',
             'monthly_churn_pct' => '6',
@@ -289,30 +289,90 @@ final class TargetBidsPageIntegrationTest extends TestCase
         $old = self::figures(['act' => 'save', 'order_value' => '100', 'fixed_cost_per_customer' => '10']);
         self::page([], $old, true);
         $usd = self::page();
-        self::assertStringContainsString('name="economics_currency" value="USD"', $usd);
+        self::assertSame('USD:0', self::formVersion($usd));
 
-        (new UsersController(self::$db))->updatePreferences(
-            self::OWNER,
-            ['user_account_currency' => 'EUR'],
-            static fn (string $from, string $to, string $payout): array => ['exchange_payout' => $payout]
-        );
+        self::changeCurrency('EUR');
         self::assertNull($this->saved()['order_value']);
         self::assertNull($this->saved()['fixed_cost_per_customer']);
 
         $eur = self::page([], array_replace($old, ['gross_margin_pct' => '70']));
         self::assertStringContainsString('The account currency changed.', $eur);
-        self::assertStringContainsString('name="economics_currency" value="EUR"', $eur);
+        self::assertStringStartsWith('EUR:', self::formVersion($eur));
         self::assertNull($this->saved()['order_value']);
         self::assertNull($this->saved()['fixed_cost_per_customer']);
         self::assertSame(80.0, $this->saved()['gross_margin_pct']);
 
         self::page([], array_replace($old, [
-            'economics_currency' => 'EUR',
+            'economics_currency_version' => self::formVersion($eur),
             'order_value' => '85',
             'fixed_cost_per_customer' => '8',
         ]), true);
         self::assertSame(85.0, $this->saved()['order_value']);
         self::assertSame(8.0, $this->saved()['fixed_cost_per_customer']);
+
+        self::changeCurrency('USD');
+        $usdAgain = self::page([], array_replace($old, ['gross_margin_pct' => '71']));
+        self::assertStringContainsString('The account currency changed.', $usdAgain);
+        self::assertStringStartsWith('USD:', self::formVersion($usdAgain));
+        self::assertNotSame(self::formVersion($usd), self::formVersion($usdAgain));
+        self::assertNull($this->saved()['order_value']);
+        self::assertNull($this->saved()['fixed_cost_per_customer']);
+        self::assertSame(80.0, $this->saved()['gross_margin_pct']);
+
+        self::page([], array_replace($old, [
+            'economics_currency_version' => self::formVersion($usdAgain),
+            'order_value' => '93',
+            'fixed_cost_per_customer' => '9',
+        ]), true);
+        self::assertSame(93.0, $this->saved()['order_value']);
+        self::assertSame(9.0, $this->saved()['fixed_cost_per_customer']);
+    }
+
+    public function testAStaleTrialCannotRelabelOldCurrencyAmounts(): void
+    {
+        $trial = self::figures(['act' => 'try', 'order_value' => '100', 'fixed_cost_per_customer' => '10']);
+        $usd = self::page([], $trial);
+        self::assertSame('$9.64', self::tile($usd, 'Target CPC'));
+        self::assertStringContainsString('These bids use the figures you tried.', $usd);
+
+        self::changeCurrency('EUR');
+        $stale = self::page([], $trial);
+        self::assertStringContainsString('The account currency changed.', $stale);
+        self::assertStringNotContainsString('These bids use the figures you tried.', $stale);
+        self::assertStringNotContainsString('€9.64', $stale);
+
+        $staleCpc = self::page([], array_replace($trial, [
+            'order_value' => '',
+            'fixed_cost_per_customer' => '',
+            'current_cpc' => '2.50',
+        ]));
+        self::assertStringContainsString('The account currency changed.', $staleCpc);
+        self::assertStringNotContainsString('These bids use the figures you tried.', $staleCpc);
+
+        $fresh = self::page([], array_replace($trial, [
+            'economics_currency_version' => self::formVersion($stale),
+            'order_value' => '85',
+            'fixed_cost_per_customer' => '8',
+        ]));
+        self::assertSame('€8.20', self::tile($fresh, 'Target CPC'));
+        self::assertStringContainsString('These bids use the figures you tried.', $fresh);
+        self::assertNull($this->saved());
+    }
+
+    private static function formVersion(string $html): string
+    {
+        self::assertSame(1, preg_match('/name="economics_currency_version" value="([^"]+)"/', $html, $matches));
+
+        return $matches[1];
+    }
+
+    private static function changeCurrency(string $currency): void
+    {
+        (new UsersController(self::$db))->updatePreferences(
+            self::OWNER,
+            ['user_account_currency' => $currency],
+            static fn (string $from, string $to, string $payout): array => ['exchange_payout' => $payout]
+        );
     }
 
     public function testABadFigureIsNamedAndNothingIsSaved(): void

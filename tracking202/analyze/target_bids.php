@@ -15,7 +15,6 @@
 
 declare(strict_types=1);
 
-use Api\V3\Controllers\UsersController;
 use Api\V3\Exception\HttpException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\BidReport;
@@ -59,6 +58,12 @@ $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
 
 $conn = new Connection($db);
 $economicsStore = new CampaignEconomics($conn);
+$currencyContext = null;
+try {
+    $currencyContext = $economicsStore->formCurrency($accountId);
+} catch (\Throwable $failure) {
+    error_log('Analyze target bids: the form currency could not be read: ' . $failure->getMessage());
+}
 $campaigns = [];
 $campaignsRead = true;
 try {
@@ -100,7 +105,8 @@ $tried = null;
 $current = null;
 $currentText = '';
 $posted = null;
-$postedCurrency = $_POST['economics_currency'] ?? null;
+$postedVersion = $_POST['economics_currency_version'] ?? null;
+$currencyChanged = 'The account currency changed. Review the figures in the current currency before continuing.';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $tokenGood = AUTH::check_csrf_token();
     $act = $_POST['act'] ?? null;
@@ -113,6 +119,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $flash = p202_flash('bad', 'The form was sent without saying whether to try or save the figures.');
     } elseif ($act === 'save' && !$canSave) {
         $flash = p202_flash('bad', 'Saving a campaign\'s figures needs access to Setup. You can still try them.');
+    } elseif ($currencyContext === null || $postedVersion !== $currencyContext['version']) {
+        $campaignId = $postedCampaign;
+        $flash = p202_flash('bad', $currencyChanged);
     } else {
         $campaignId = $postedCampaign;
         $posted = [];
@@ -142,16 +151,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $accountId,
                     $postedCampaign,
                     $economics,
-                    is_string($postedCurrency) ? $postedCurrency : ''
+                    $currencyContext['version']
                 );
                 if ($written === null) {
                     $posted = null;
                     $current = null;
                     $currentText = '';
-                    $flash = p202_flash(
-                        'bad',
-                        'The account currency changed. Review the figures in the current currency before saving.'
-                    );
+                    $flash = p202_flash('bad', $currencyChanged);
                 } elseif (!$written) {
                     $flash = p202_flash('bad', 'That campaign is not one of yours, or was deleted. Nothing was saved.');
                 } else {
@@ -179,9 +185,6 @@ $report = null;
 $reportError = '';
 $saved = null;
 $savedRead = true;
-// Read the currency before the saved amounts, so a currency change while
-// rendering cannot give a stale amount a form token for the new currency.
-$formCurrency = (new UsersController($db))->accountCurrency($accountId);
 if ($campaignId !== null) {
     try {
         $saved = $economicsStore->load($accountId, $campaignId);
@@ -194,7 +197,18 @@ if ($campaignId !== null) {
             $bidReport = new BidReport($db, $accountId);
             $windowParams = ['time_from' => (string) (int) $time['from'], 'time_to' => (string) (int) $time['to']];
             $given = $tried !== null ? array_filter($tried, static fn ($v): bool => $v !== null) : [];
-            $report = $bidReport->forCampaign($campaignId, $windowParams, $given, $current, $tried === null)['data'];
+            $answer = $bidReport->forCampaign($campaignId, $windowParams, $given, $current, $tried === null)['data'];
+            if ($tried !== null && (
+                $answer['currency'] !== ($currencyContext['currency'] ?? null)
+                || $economicsStore->formCurrency($accountId) !== $currencyContext
+            )) {
+                $tried = null;
+                $posted = null;
+                $currentText = '';
+                $flash = p202_flash('bad', $currencyChanged);
+            } else {
+                $report = $answer;
+            }
         } catch (ValidationException $refused) {
             $reportError = implode(' ', $refused->getFieldErrors() ?: [$refused->getMessage()]);
         } catch (HttpException $refused) {
@@ -207,8 +221,7 @@ if ($campaignId !== null) {
     }
 }
 $form = $posted ?? CampaignEconomics::asForm($saved ?? CampaignEconomics::none());
-$currency = (string) ($report['currency'] ?? $formCurrency);
-$formCurrency = $posted !== null && is_string($postedCurrency) ? $postedCurrency : $formCurrency;
+$currency = (string) ($report['currency'] ?? $currencyContext['currency'] ?? 'USD');
 $money = static fn (?float $v): string => $v === null ? '–' : dollar_format($v, $currency);
 $pct = static fn (?float $v, int $places = 2): string => $v === null ? '–' : number_format($v, $places) . '%';
 
@@ -530,7 +543,7 @@ template_top('Target Bids');
         <div class="p202-panel__body">
             <input type="hidden" name="token" value="<?php echo $e((string) ($_SESSION['token'] ?? '')); ?>">
             <input type="hidden" name="aff_campaign_id" value="<?php echo $e((string) $campaignId); ?>">
-            <input type="hidden" name="economics_currency" value="<?php echo $e($formCurrency); ?>">
+            <input type="hidden" name="economics_currency_version" value="<?php echo $e($currencyContext['version'] ?? ''); ?>">
             <div class="row g-3 mb-3">
                 <?php foreach ($common as $name) {
                     echo $field($name);

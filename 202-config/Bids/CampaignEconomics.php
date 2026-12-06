@@ -245,21 +245,42 @@ final class CampaignEconomics
     }
 
     /**
-     * Save a rendered form only while its currency still matches the account.
+     * Read the currency and its latest change together, from the writer.
+     *
+     * @return ?array{currency: string, version: string}
+     */
+    public function formCurrency(int $userId): ?array
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT p.user_account_currency,
+                    COALESCE((SELECT MAX(cc.change_id) FROM 202_currency_changes cc
+                              WHERE cc.user_id = p.user_id AND cc.kind = 'change'), 0) AS revision
+             FROM 202_users_pref p WHERE p.user_id = ?"
+        );
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $pref = $this->conn->fetchOne($stmt);
+        if ($pref === null) {
+            return null;
+        }
+        $currency = UsersController::normalizeCurrency($pref['user_account_currency']);
+
+        return ['currency' => $currency, 'version' => $currency . ':' . $pref['revision']];
+    }
+
+    /**
+     * Save a rendered form only while its currency version still matches.
      * Lock preferences before writing economics, in currency changes' order.
-     * Null means the form's currency no longer matches.
+     * Null means the form's currency version no longer matches.
      *
      * @param Economics $economics
      */
-    public function saveForCurrency(int $userId, int $campaignId, array $economics, string $formCurrency): ?bool
+    public function saveForCurrency(int $userId, int $campaignId, array $economics, string $formVersion): ?bool
     {
-        return $this->conn->transaction(function () use ($userId, $campaignId, $economics, $formCurrency): ?bool {
-            $stmt = $this->conn->prepareWrite(
-                'SELECT user_account_currency FROM 202_users_pref WHERE user_id = ? FOR UPDATE'
-            );
+        return $this->conn->transaction(function () use ($userId, $campaignId, $economics, $formVersion): ?bool {
+            $stmt = $this->conn->prepareWrite('SELECT user_id FROM 202_users_pref WHERE user_id = ? FOR UPDATE');
             $this->conn->bind($stmt, 'i', [$userId]);
-            $pref = $this->conn->fetchOne($stmt);
-            if ($pref === null || $formCurrency !== UsersController::normalizeCurrency($pref['user_account_currency'])) {
+            $locked = $this->conn->fetchOne($stmt);
+            if ($locked === null || $formVersion !== ($this->formCurrency($userId)['version'] ?? null)) {
                 return null;
             }
 
