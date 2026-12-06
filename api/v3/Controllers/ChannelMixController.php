@@ -140,7 +140,6 @@ final class ChannelMixController
         }
 
         $sources = [];
-        $empty = array_fill(0, $weeks, 0.0);
         foreach ($this->groupedRows($reports, $filters, $mondays, $thisMonday) as $row) {
             $i = self::weekOf($row, $position);
             $id = $row['group_id'];
@@ -153,18 +152,21 @@ final class ChannelMixController
                 $sources[$key] = [
                     'id' => $id,
                     'name' => $name === '' ? 'Traffic source #' . $id : $name,
-                    'spend' => $empty,
-                    'revenue' => $empty,
-                    'conversions' => $empty,
+                    'spend' => [],
+                    'revenue' => [],
+                    'conversions' => [],
                 ];
             }
-            $sources[$key]['spend'][$i] += (float) $row['total_cost'];
-            $sources[$key]['revenue'][$i] += (float) $row['total_income'];
-            $sources[$key]['conversions'][$i] += (float) $row['total_leads'];
+            foreach (['spend' => 'total_cost', 'revenue' => 'total_income', 'conversions' => 'total_leads'] as $field => $column) {
+                $value = (float) $row[$column];
+                if ($value != 0.0) {
+                    $sources[$key][$field][$i] = ($sources[$key][$field][$i] ?? 0.0) + $value;
+                }
+            }
         }
 
         return [
-            'data' => ChannelMix::answer($rows, array_values($sources), $asked, $this->reruns) + [
+            'data' => ChannelMix::answer($rows, array_values($sources), $asked, $this->reruns, sparse: true) + [
                 'timezone' => $totals['timezone'],
                 'currency' => $totals['currency'],
             ],

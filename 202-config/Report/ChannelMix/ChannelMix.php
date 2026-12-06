@@ -47,22 +47,25 @@ final class ChannelMix
     /**
      * @param list<array{week: string, start: string, revenue: float, conversions: float}> $weeks the
      *        complete weeks asked for, oldest first: the account's total sales in each
-     * @param list<array{id: ?int, name: string, spend: list<float>, revenue: list<float>,
-     *     conversions: list<float>}> $sources
-     *        each traffic source's spend and last-click sales in each of $weeks; id null for clicks with no source
+     * @param list<array{id: ?int, name: string, spend: array<int, float>, revenue: array<int, float>,
+     *     conversions: array<int, float>}> $sources
+     *        each source's spend and last-click sales by week index; missing values are zero
      * @param array{sales?: ?string, margin?: ?float} $asked the measure (null: revenue when there is any)
      *        and the gross margin as a share (0.6 for 60%)
      * @param ?int $reruns the model's reruns, for tests; null sizes them from the data
+     * @param bool $sparse whether missing source/week values represent zero
      * @return array<string, mixed>
      */
-    public static function answer(array $weeks, array $sources, array $asked, ?int $reruns = null): array
+    public static function answer(array $weeks, array $sources, array $asked, ?int $reruns = null, bool $sparse = false): array
     {
         $count = count($weeks);
-        foreach ($sources as $source) {
-            foreach (['spend', 'revenue', 'conversions'] as $field) {
-                if (count($source[$field]) !== $count) {
-                    throw new \InvalidArgumentException("{$source['name']} has " . count($source[$field])
-                        . " weeks of $field, not $count");
+        if (!$sparse) {
+            foreach ($sources as $source) {
+                foreach (['spend', 'revenue', 'conversions'] as $field) {
+                    if (count($source[$field]) !== $count) {
+                        throw new \InvalidArgumentException("{$source['name']} has " . count($source[$field])
+                            . " weeks of $field, not $count");
+                    }
                 }
             }
         }
@@ -103,11 +106,6 @@ final class ChannelMix
         }
         $weeks = array_slice($weeks, $first);
         $n = count($weeks);
-        foreach ($sources as $i => $source) {
-            foreach (['spend', 'revenue', 'conversions'] as $field) {
-                $sources[$i][$field] = array_slice($source[$field], $first);
-            }
-        }
         $sales = array_map(static fn (array $w): float => (float) $w[$measure], $weeks);
         $totalSales = array_sum($sales);
         $conversions = array_sum(array_column($weeks, 'conversions'));
@@ -173,7 +171,7 @@ final class ChannelMix
             return $answer;
         }
 
-        $channels = self::channelsOf($spending, $notes);
+        $channels = self::channelsOf($spending, $notes, $count, $first);
         $model = MixModel::analyse(array_map(static fn (int $i): array => [
             'd' => self::dayOf($weeks[$i]['start']),
             'y' => $sales[$i],
@@ -311,13 +309,13 @@ final class ChannelMix
      * The channels the model fits: every source with spend, the largest first
      * when there are more than it can tell apart, the rest as one.
      *
-     * @param list<array{id: ?int, name: string, spend: list<float>, revenue: list<float>,
-     *     conversions: list<float>, total: float}> $spending
+     * @param list<array{id: ?int, name: string, spend: array<int, float>, revenue: array<int, float>,
+     *     conversions: array<int, float>, total: float}> $spending
      * @param list<string> $notes
-     * @return list<array{id: ?int, name: string, kind: string, spend: list<float>, revenue: list<float>,
-     *     conversions: list<float>, total: float}>
+     * @return list<array{id: ?int, name: string, kind: string, spend: array<int, float>, revenue: array<int, float>,
+     *     conversions: array<int, float>, total: float}>
      */
-    private static function channelsOf(array $spending, array &$notes): array
+    private static function channelsOf(array $spending, array &$notes, int $count, int $first): array
     {
         $channels = array_map(
             static fn (array $s): array => $s + ['kind' => $s['id'] === null ? 'none' : 'source'],
@@ -330,7 +328,7 @@ final class ChannelMix
             $rest = array_slice($channels, MixModel::MAX_CHANNELS - 1);
             $other = ['id' => null, 'name' => 'Other traffic sources', 'kind' => 'other', 'total' => 0.0];
             foreach (['spend', 'revenue', 'conversions'] as $field) {
-                $other[$field] = array_fill(0, count($rest[0][$field]), 0.0);
+                $other[$field] = array_fill(0, $count, 0.0);
                 foreach ($rest as $source) {
                     foreach ($source[$field] as $i => $v) {
                         $other[$field][$i] += $v;
@@ -345,7 +343,11 @@ final class ChannelMix
         }
         // Two sources with one name would read as one: the id tells them apart.
         $names = array_count_values(array_map(static fn (array $c): string => $c['name'], $channels));
+        $empty = array_fill(0, $count, 0.0);
         foreach ($channels as $i => $c) {
+            foreach (['spend', 'revenue', 'conversions'] as $field) {
+                $channels[$i][$field] = array_slice(array_replace($empty, $c[$field]), $first);
+            }
             if ($names[$c['name']] > 1 && $c['id'] !== null) {
                 $channels[$i]['name'] = $c['name'] . ' (#' . $c['id'] . ')';
             }
@@ -575,7 +577,8 @@ final class ChannelMix
             return true;
         }
         foreach ($sources as $source) {
-            if ($source['spend'][$i] != 0.0 || $source['revenue'][$i] != 0.0 || $source['conversions'][$i] != 0.0) {
+            if (($source['spend'][$i] ?? 0.0) != 0.0 || ($source['revenue'][$i] ?? 0.0) != 0.0
+                || ($source['conversions'][$i] ?? 0.0) != 0.0) {
                 return true;
             }
         }
