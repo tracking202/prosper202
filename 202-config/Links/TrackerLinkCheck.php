@@ -83,9 +83,10 @@ final class TrackerLinkCheck
         $caseOnly = null;
         foreach ($params as $param) {
             $present[$param['key']] = $param['value'];
-            if ($param['key'] === 't202id') {
+            $key = TrackingLinkLint::decode($param['key']);
+            if ($key === 't202id') {
                 $t202id = $param['value'];
-            } elseif (strtolower($param['key']) === 't202id') {
+            } elseif (strtolower($key) === 't202id') {
                 $caseOnly = $param['key'];
             }
         }
@@ -311,7 +312,7 @@ final class TrackerLinkCheck
             /** @var list<array{key: string, value: string}> $params */
             $params = $result['params'];
             foreach ($params as $param) {
-                $publicId = $param['key'] === 't202id' ? PublicId::parse($param['value']) : null;
+                $publicId = TrackingLinkLint::decode($param['key']) === 't202id' ? PublicId::parse($param['value']) : null;
                 if ($publicId !== null && !array_key_exists($publicId, $this->trackers)) {
                     $ids[$publicId] = $publicId;
                 }

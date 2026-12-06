@@ -145,6 +145,26 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         ], $result['tracker']);
     }
 
+    public function testTheCheckerRecognizesEncodedTrackerKeysAndDuplicateSpellings(): void
+    {
+        $encoded = '%74202id';
+        $suffix = '&t202kw={keyword}&c1={adgroupid}';
+        [$valid, $missing, $duplicate, $wrongCase] = self::check([
+            self::REDIRECT . $encoded . '=' . self::LIVE . $suffix,
+            self::REDIRECT . substr($suffix, 1),
+            self::REDIRECT . $encoded . '=' . self::LIVE . '&t202id=' . self::THEIRS . $suffix,
+            self::REDIRECT . '%54202id=' . self::LIVE . $suffix,
+        ]);
+
+        self::assertSame([], self::codes($valid));
+        self::assertSame(self::LIVE, $valid['tracker']['tracker_id_public']);
+        self::assertSame($encoded, $valid['params'][0]['key']);
+        self::assertSame(['notrackerid'], self::codes($missing));
+        self::assertSame(['dup'], self::codes($duplicate));
+        self::assertSame(['trackercase'], self::codes($wrongCase));
+        self::assertStringContainsString('%54202id', $wrongCase['issues'][0]['text']);
+    }
+
     public function testAVariableItsSourcePassesAndTheKeywordAreAskedFor(): void
     {
         [$result] = self::check([self::REDIRECT . 't202id=' . self::LIVE]);
@@ -395,7 +415,7 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         $filler = implode('&', array_map(static fn (int $j): string => 'a' . $j . '=1', range(1, 1000)));
         [$first, $last, $missing] = self::check([
             self::REDIRECT . 't202id=' . self::LIVE . '&t202kw={keyword}&c1={adgroupid}&' . $filler,
-            self::REDIRECT . $filler . '&t202id=' . self::LIVE . '&t202kw={keyword}&c1={adgroupid}',
+            self::REDIRECT . $filler . '&%74202id=' . self::LIVE . '&t202kw={keyword}&c1={adgroupid}',
             self::REDIRECT . $filler . '&t202id=' . self::LIVE . '&t202kw={keyword}',
         ]);
 

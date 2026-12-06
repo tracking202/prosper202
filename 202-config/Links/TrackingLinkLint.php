@@ -600,7 +600,7 @@ final class TrackingLinkLint
         /** @var array<string, array{n: int, values: list<string>, differs: bool, more: bool}> $dups */
         $dups = [];
         foreach ($pairs as $p) {
-            $lower = strtolower($p['k']);
+            $lower = self::parameterIdentity($p['k']);
             if (preg_match('/^utm_/i', $p['k']) === 1 && $p['k'] !== $lower) {
                 $add(
                     'break',
@@ -1046,7 +1046,7 @@ final class TrackingLinkLint
         // against the trackers wherever they are.
         $params = [];
         foreach ($keep as $i => $p) {
-            if ($i < self::MAX_PARAMS || in_array(strtolower($p['k']), self::PARAMS_ALWAYS_LISTED, true)) {
+            if ($i < self::MAX_PARAMS || in_array(self::parameterIdentity($p['k']), self::PARAMS_ALWAYS_LISTED, true)) {
                 $params[] = ['key' => $p['k'], 'value' => self::decode($p['v'])];
             }
         }
@@ -1209,6 +1209,14 @@ final class TrackingLinkLint
         }
 
         return null;
+    }
+
+    /** The tracker reads its decoded key, while the displayed key retains its spelling. */
+    private static function parameterIdentity(string $key): string
+    {
+        $lower = strtolower($key);
+
+        return str_contains($lower, '%') && strtolower(self::decode($lower)) === 't202id' ? 't202id' : $lower;
     }
 
     public static function isMacro(string $value): bool
