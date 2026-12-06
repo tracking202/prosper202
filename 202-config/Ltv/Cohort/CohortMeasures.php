@@ -83,8 +83,170 @@ final class CohortMeasures
     /** The revenue event (`re`) is not the offsetting adjustment of a deleted conversion. */
     private const string EVENT_NOT_A_VOID = "(re.idempotency_key IS NULL OR re.idempotency_key NOT LIKE 'void:conv:%')";
 
+    private ?string $population = null;
+    private ?string $sourceMap = null;
+
     public function __construct(private readonly Connection $conn)
     {
+    }
+
+    /**
+     * Stage the paying population and first-click sources once for a source
+     * report. With no temporary-table privilege the original reads still work.
+     */
+    public function stageSources(int $userId, string $by, int $from, int $to, int $now): bool
+    {
+        $dimension = self::JOINS[$by] ?? throw new \InvalidArgumentException("No source dimension named $by");
+        $suffix = bin2hex(random_bytes(8));
+        $population = 'p202_cohort_people_' . $suffix;
+        $sources = 'p202_cohort_sources_' . $suffix;
+        try {
+            $this->run("CREATE TEMPORARY TABLE $population (
+                customer_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL,
+                first_click_id BIGINT UNSIGNED NULL, first_paid BIGINT UNSIGNED NOT NULL,
+                last_active BIGINT UNSIGNED NOT NULL, latest_time BIGINT UNSIGNED NULL,
+                INDEX by_latest (latest_time), INDEX by_click (first_click_id, user_id, latest_time)
+            ) ENGINE=InnoDB");
+            $this->population = $population;
+            $this->run("CREATE TEMPORARY TABLE $sources (
+                customer_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+                source_id BIGINT UNSIGNED NULL, source_name TEXT CHARACTER SET utf8mb4 NULL,
+                INDEX by_customer (customer_id, user_id), INDEX by_source (source_id)
+            ) ENGINE=InnoDB");
+            $this->sourceMap = $sources;
+        } catch (\Throwable $error) {
+            $this->clearStaging();
+            error_log('Cohort temporary tables unavailable: ' . $error->getMessage());
+
+            return false;
+        }
+
+        $this->copyRows(
+            "SELECT cu.customer_id, cu.user_id, cu.first_click_id, cu.first_paid, cu.last_active, lv.click_time
+             FROM (" . $this->paying() . ") cu
+             LEFT JOIN 202_click_latest_visits lv ON lv.click_id = cu.first_click_id
+             WHERE cu.first_paid >= ? AND cu.first_paid < ?",
+            'iiiiiiii',
+            [$userId, $now, $now, $now, $userId, $userId, $from, $to],
+            $population,
+            'ssssss'
+        );
+
+        $select = "SELECT p.customer_id, p.user_id, {$dimension['id']}, {$dimension['name']}";
+        $stmt = $this->conn->prepareRead(
+            "SELECT MIN(latest_time) AS lo, MAX(latest_time) AS hi FROM $population
+             WHERE latest_time IS NOT NULL GROUP BY latest_time DIV 604800"
+        );
+        foreach ($this->conn->fetchAll($stmt) as $week) {
+            $lo = (int) $week['lo'];
+            $hi = (int) $week['hi'];
+            // Constant time bounds let both engines prune the click partitions
+            // before probing the primary key for the tracked latest visit.
+            $this->copyRows(
+                "$select FROM $population p
+                 INNER JOIN 202_clicks ck ON ck.click_id = p.first_click_id AND ck.user_id = p.user_id
+                    AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ?
+                 {$dimension['join']} WHERE p.latest_time BETWEEN ? AND ?",
+                'iiii',
+                [$lo, $hi, $lo, $hi],
+                $sources,
+                'ssss'
+            );
+        }
+
+        // Ordinary clicks and old data need not have a latest-visit entry.
+        // Scan the account's clicks once and probe the indexed staged rows.
+        $missing = $this->conn->fetchOne($this->conn->prepareRead(
+            "SELECT 1 FROM $population WHERE latest_time IS NULL AND first_click_id IS NOT NULL LIMIT 1"
+        ));
+        if ($missing !== null) {
+            $this->copyRows(
+                "$select FROM 202_clicks ck
+                 STRAIGHT_JOIN $population p ON p.first_click_id = ck.click_id AND p.user_id = ck.user_id
+                    AND p.latest_time IS NULL
+                 {$dimension['join']} WHERE ck.user_id = ?",
+                'i',
+                [$userId],
+                $sources,
+                'ssss'
+            );
+        }
+
+        return true;
+    }
+
+    /** Drop the request's connection-local tables. */
+    public function clearStaging(): void
+    {
+        foreach ([$this->sourceMap, $this->population] as $table) {
+            if ($table !== null) {
+                try {
+                    $this->run("DROP TEMPORARY TABLE IF EXISTS $table");
+                } catch (\Throwable $error) {
+                    error_log('Cohort temporary table cleanup failed: ' . $error->getMessage());
+                }
+            }
+        }
+        $this->sourceMap = $this->population = null;
+    }
+
+    /** @return array{string, list<int>} */
+    private function population(int $userId, int $now): array
+    {
+        return $this->population === null
+            ? ['(' . $this->paying() . ')', [$userId, $now, $now, $now, $userId, $userId]]
+            : [$this->population, []];
+    }
+
+    /**
+     * Stream a plain read to a private temporary file. The connection can
+     * insert rows after the read ends, without a locking INSERT ... SELECT
+     * or a result set sized to the account in PHP memory.
+     *
+     * @param list<int> $values
+     */
+    private function copyRows(string $query, string $types, array $values, string $table, string $rowTypes): void
+    {
+        $stream = tmpfile();
+        if ($stream === false) {
+            throw new \RuntimeException('Could not allocate a cohort staging file');
+        }
+        try {
+            $stmt = $this->conn->prepareRead($query);
+            $this->conn->bind($stmt, $types, $values);
+            $this->conn->eachRow($stmt, static function (array $row) use ($stream): void {
+                $line = json_encode(array_values($row), JSON_THROW_ON_ERROR) . "\n";
+                if (fwrite($stream, $line) !== strlen($line)) {
+                    throw new \RuntimeException('Could not write cohort staging rows');
+                }
+            });
+            rewind($stream);
+            $placeholders = '(' . implode(',', array_fill(0, strlen($rowTypes), '?')) . ')';
+            while (!feof($stream)) {
+                $batch = [];
+                for ($count = 0; $count < 750 && ($line = fgets($stream)) !== false; $count++) {
+                    array_push($batch, ...json_decode($line, true, 512, JSON_THROW_ON_ERROR));
+                }
+                if ($count > 0) {
+                    $query = "INSERT INTO $table VALUES " . implode(',', array_fill(0, $count, $placeholders));
+                    $this->run($query, str_repeat($rowTypes, $count), $batch);
+                }
+            }
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    /** @param list<int|string|null> $values */
+    private function run(string $query, string $types = '', array $values = []): void
+    {
+        $stmt = $this->conn->prepareRead($query);
+        try {
+            $this->conn->bind($stmt, $types, $values);
+            $this->conn->execute($stmt);
+        } finally {
+            $stmt->close();
+        }
     }
 
     /**
@@ -131,6 +293,7 @@ final class CohortMeasures
         callable $fn
     ): void {
         [$sourceJoin, $id, $name] = $this->source($by);
+        [$population, $populationBinds] = $this->population($userId, $now);
         [$only, $onlyTypes, $onlyValues] = self::only($id, $sourceIds);
         $first = LocalTime::datetimeSql('cu.first_paid', $timezone, $now);
         $last = LocalTime::datetimeSql('cu.last_active', $timezone, $now);
@@ -139,13 +302,13 @@ final class CohortMeasures
                     EXTRACT(YEAR_MONTH FROM $first) AS cohort_ym,
                     EXTRACT(YEAR_MONTH FROM $last) AS last_ym,
                     COUNT(*) AS customers
-             FROM (" . $this->paying() . ") cu
+             FROM $population cu
              $sourceJoin
              WHERE cu.first_paid >= ? AND cu.first_paid < ? $only
              GROUP BY $id, $name, cohort_ym, last_ym"
         );
-        $this->conn->bind($stmt, 'iiiiiiii' . $onlyTypes, [
-            $userId, $now, $now, $now, $userId, $userId, $from, $to, ...$onlyValues,
+        $this->conn->bind($stmt, str_repeat('i', count($populationBinds) + 2) . $onlyTypes, [
+            ...$populationBinds, $from, $to, ...$onlyValues,
         ]);
         $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
             $fn([
@@ -203,6 +366,7 @@ final class CohortMeasures
         callable $fn
     ): void {
         [$sourceJoin, $id, $name] = $this->source($by);
+        [$population, $populationBinds] = $this->population($userId, $now);
         [$only, $onlyTypes, $onlyValues] = self::only($id, $sourceIds);
         $first = LocalTime::datetimeSql('cu.first_paid', $timezone, $now);
         $occurred = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
@@ -212,15 +376,15 @@ final class CohortMeasures
                     EXTRACT(YEAR_MONTH FROM $occurred) AS ym,
                     COALESCE(SUM(CASE WHEN re.currency = ? THEN re.amount END), 0) AS revenue,
                     COALESCE(SUM(re.currency <> ?), 0) AS other_currency
-             FROM (" . $this->paying() . ") cu
+             FROM $population cu
              INNER JOIN 202_revenue_events re ON re.customer_id = cu.customer_id AND re.user_id = cu.user_id
              $sourceJoin
              WHERE cu.first_paid >= ? AND cu.first_paid < ? AND re.occurred_at < ?
                AND " . self::EVENT_NOT_A_VOID . ' AND ' . self::EVENT_NOT_VOIDED . " $only
              GROUP BY $id, $name, cohort_ym, ym"
         );
-        $this->conn->bind($stmt, 'ssiiiiiiiii' . $onlyTypes, [
-            $currency, $currency, $userId, $now, $now, $now, $userId, $userId, $from, $to, $to, ...$onlyValues,
+        $this->conn->bind($stmt, 'ss' . str_repeat('i', count($populationBinds) + 3) . $onlyTypes, [
+            $currency, $currency, ...$populationBinds, $from, $to, $to, ...$onlyValues,
         ]);
         $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
             $fn([
@@ -251,16 +415,21 @@ final class CohortMeasures
         int $offset
     ): array {
         [$sourceJoin, $id, $name] = $this->source($by);
+        [$population, $populationBinds] = $this->population($userId, $now);
         $stmt = $this->conn->prepareRead(
             "SELECT $id AS id, $name AS name, COUNT(*) AS customers
-             FROM (" . $this->paying() . ") cu
+             FROM $population cu
              $sourceJoin
              WHERE cu.first_paid >= ? AND cu.first_paid < ?
              GROUP BY $id, $name
              ORDER BY customers DESC, $id IS NULL, $id
              LIMIT ? OFFSET ?"
         );
-        $this->conn->bind($stmt, 'iiiiiiiiii', [$userId, $now, $now, $now, $userId, $userId, $from, $to, $limit, $offset]);
+        $this->conn->bind(
+            $stmt,
+            str_repeat('i', count($populationBinds) + 4),
+            [...$populationBinds, $from, $to, $limit, $offset]
+        );
 
         return array_map(static fn (array $row): array => [
             'id' => self::idOf($row['id']),
@@ -348,6 +517,13 @@ final class CohortMeasures
         }
         if (!isset(self::JOINS[$by])) {
             throw new \InvalidArgumentException("No source dimension named $by");
+        }
+        if ($this->sourceMap !== null) {
+            return [
+                "LEFT JOIN {$this->sourceMap} sm ON sm.customer_id = cu.customer_id AND sm.user_id = cu.user_id",
+                'sm.source_id',
+                'sm.source_name',
+            ];
         }
         $dim = self::JOINS[$by];
         $join = 'LEFT JOIN 202_clicks ck ON ck.click_id = cu.first_click_id AND ck.user_id = cu.user_id AND '

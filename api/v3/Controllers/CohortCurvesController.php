@@ -102,6 +102,9 @@ class CohortCurvesController
             $measures = new CohortMeasures(new Connection($this->db));
             $from = $first->getTimestamp();
             $to = $thisMonth->getTimestamp();
+            if ($sourceRows) {
+                $measures->stageSources($this->userId, $by, $from, $to, $now);
+            }
             // The account's cohorts are read without a source; a source page
             // reads the page's sources and only their rows (#35: the rows of
             // every source of a large account do not fit in a request).
@@ -155,6 +158,8 @@ class CohortCurvesController
             throw $e;
         } catch (\Throwable $e) {
             throw new DatabaseException('Cohort curves read failed: ' . $e->getMessage(), $e);
+        } finally {
+            ($measures ?? null)?->clearStaging();
         }
 
         $settings = ['gross_margin' => $margin / 100, 'discount_rate' => $discount / 100];

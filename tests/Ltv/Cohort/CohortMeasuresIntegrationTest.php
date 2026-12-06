@@ -254,6 +254,37 @@ final class CohortMeasuresIntegrationTest extends TestCase
         ]), self::sorted($measures->customers(1, 'ppc_account', self::ZONE, $from, $to, $now)));
     }
 
+    public function testStagedSourceReportsMatchTheUnstagedReads(): void
+    {
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        [$from, $to] = [self::local('2026-06-01'), self::local('2026-12-01')];
+
+        foreach (CohortMeasures::SOURCES as $by) {
+            $sources = $measures->sources(1, $by, $from, $to, $now, 10, 0);
+            $ids = array_column($sources, 'id');
+            $customers = $measures->customers(1, $by, self::ZONE, $from, $to, $now, $ids);
+            $revenue = $measures->revenue(1, $by, 'USD', self::ZONE, $from, $to, $now, $ids);
+            $total = $measures->revenue(1, null, 'USD', self::ZONE, $from, $to, $now);
+
+            try {
+                self::assertTrue($measures->stageSources(1, $by, $from, $to, $now));
+                self::assertSame($sources, $measures->sources(1, $by, $from, $to, $now, 10, 0));
+                self::assertSame(self::sorted($customers), self::sorted(
+                    $measures->customers(1, $by, self::ZONE, $from, $to, $now, $ids)
+                ));
+                self::assertSame(self::sorted($revenue), self::sorted(
+                    $measures->revenue(1, $by, 'USD', self::ZONE, $from, $to, $now, $ids)
+                ));
+                self::assertSame(self::sorted($total), self::sorted(
+                    $measures->revenue(1, null, 'USD', self::ZONE, $from, $to, $now)
+                ));
+            } finally {
+                $measures->clearStaging();
+            }
+        }
+    }
+
     public function testRevenueByMonthInTheAccountsCurrency(): void
     {
         $measures = new CohortMeasures(new Connection(self::$db));
