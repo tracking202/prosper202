@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\AccountHealth;
 
+use Prosper202\Destinations\MinorUnits;
 use Prosper202\Report\TsvCell;
 
 /**
@@ -715,17 +716,25 @@ final class ExportReader
             && array_intersect(['campaign', 'adgroup'], $columns) !== [];
     }
 
+    /** @param list<?string> $columns */
+    private static function hasCampaignSettingsColumns(array $columns): bool
+    {
+        return in_array('campaign', $columns, true)
+            && array_intersect(['cstatus', 'status', 'ctype'], $columns) !== []
+            && array_diff($columns, [null, 'campaign', 'status', ...self::CAMPAIGN_KEYS]) === [];
+    }
+
     /** @param list<?string> $columns @param list<string> $row */
     private static function corroboratesCampaignSettings(array $columns, array $row): bool
     {
-        if (!in_array('campaign', $columns, true) || array_intersect(self::ADDITIVE_METRICS, $columns) !== []) {
-            return false;
-        }
         $campaign = $row[array_search('campaign', $columns, true)] ?? '';
-        if (in_array(strtolower($campaign), self::EMPTY_DIMENSIONS, true) || count($row) > count($columns)) {
+        if (in_array(strtolower($campaign), self::EMPTY_DIMENSIONS, true)) {
             return false;
         }
         $statusColumn = array_search('cstatus', $columns, true);
+        if ($statusColumn === false) {
+            $statusColumn = array_search('status', $columns, true);
+        }
         $typeColumn = array_search('ctype', $columns, true);
         $status = $statusColumn === false ? '' : self::normalize($row[$statusColumn] ?? '');
         $type = $typeColumn === false ? '' : self::normalize($row[$typeColumn] ?? '');
@@ -766,9 +775,8 @@ final class ExportReader
                 // its own rows too, so an ordinary active-only row can still
                 // disprove a sequence of header-like ads or keywords.
                 $columns = array_map([self::class, 'columnOf'], $row);
-                if (!self::hasReportColumns($columns)) {
-                    $rows->next();
-                    return self::corroboratesCampaignSettings($columns, $rows->current() ?? []);
+                if (!self::hasReportColumns($columns) && !self::hasCampaignSettingsColumns($columns)) {
+                    return false;
                 }
                 $hasEvidence = false;
                 $requireRowCurrency = false;
@@ -782,6 +790,8 @@ final class ExportReader
                     return false;
                 }
                 $rowHasEvidence = !in_array(strtolower($keyword), self::EMPTY_DIMENSIONS, true) && $match !== '';
+            } elseif (self::hasCampaignSettingsColumns($columns)) {
+                $rowHasEvidence = self::corroboratesCampaignSettings($columns, $row);
             } else {
                 // A dimension-only row can precede measured evidence.
                 $rowHasEvidence = count($row) > 1 && (
@@ -823,7 +833,7 @@ final class ExportReader
             }
             $hasDimension = $hasDimension || in_array($key, self::REPORT_DIMENSIONS, true);
             if ($requireRowCurrency && ($key === 'currency_code' || $key === 'currency')) {
-                $hasCurrency = $hasCurrency || preg_match('/\A[A-Za-z]{3}\z/', $cell) === 1;
+                $hasCurrency = $hasCurrency || MinorUnits::supports(strtoupper($cell));
             }
             $isMoney = in_array($key, self::MONEY_KEYS, true);
             if (!in_array($key, self::ADDITIVE_METRICS, true) && !($requireRowCurrency && $isMoney)) {

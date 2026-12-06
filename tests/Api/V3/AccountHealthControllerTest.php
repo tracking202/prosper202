@@ -964,20 +964,22 @@ final class AccountHealthControllerTest extends TestCase
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
         foreach (["\n", "\r\n"] as $newline) {
-            $blocks = [
-                implode($newline, [
-                    'Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
-                    'Maple,Search,Enabled,Target ROAS,117,EUR',
-                ]),
-                implode($newline, ['Campaign,Conv. value,Currency code,Clicks', 'Maple,48,USD,9']),
-                implode($newline, ['Campaign,Campaign status', 'Maple,Enabled']),
-            ];
-            foreach ([1 => 'Separate pasted reports', 2 => 'multiple currencies'] as $lines => $message) {
-                try {
-                    $controller->check(['export' => implode(str_repeat($newline, $lines), $blocks)]);
-                    self::fail('accepted a paste that loses the middle report and its currency');
-                } catch (ValidationException $e) {
-                    self::assertStringContainsString($message, $e->getFieldErrors()['export'] ?? '');
+            foreach (['Campaign status', 'Status', 'Campaign type'] as $settingsColumn) {
+                $blocks = [
+                    implode($newline, [
+                        'Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
+                        'Maple,Search,Enabled,Target ROAS,117,EUR',
+                    ]),
+                    implode($newline, ['Campaign,Conv. value,Currency code,Clicks', 'Maple,48,USD,9']),
+                    implode($newline, ['Campaign,' . $settingsColumn, $settingsColumn === 'Campaign type' ? 'Maple,Search' : 'Maple,Enabled']),
+                ];
+                foreach ([1 => 'Separate pasted reports', 2 => 'multiple currencies'] as $lines => $message) {
+                    try {
+                        $controller->check(['export' => implode(str_repeat($newline, $lines), $blocks)]);
+                        self::fail('accepted a paste that loses the middle report and its currency');
+                    } catch (ValidationException $e) {
+                        self::assertStringContainsString($message, $e->getFieldErrors()['export'] ?? '');
+                    }
                 }
             }
         }
@@ -987,15 +989,42 @@ final class AccountHealthControllerTest extends TestCase
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
         foreach (["\n", "\r\n"] as $newline) {
-            $export = implode($newline, [
-                'Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost,Currency code',
-                'Maple,Home,Desk,Shop,Today,10,EUR',
-                'Campaign,Ad group,Currency code,Cost',
-                'Maple,Home,Shop desks,2026',
-            ]);
-            $result = $controller->check(['export' => $export])['data'];
-            self::assertSame(1, $result['read']['reports']);
-            self::assertSame(3, $result['read']['ads']);
+            foreach (['Shop desks', 'Buy', 'BUY'] as $headline) {
+                $export = implode($newline, [
+                    'Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost,Currency code',
+                    'Maple,Home,Desk,Shop,Today,10,EUR',
+                    'Campaign,Ad group,Currency code,Cost',
+                    'Maple,Home,' . $headline . ',2026',
+                ]);
+                $result = $controller->check(['export' => $export])['data'];
+                self::assertSame(1, $result['read']['reports']);
+                self::assertSame(3, $result['read']['ads']);
+            }
+        }
+    }
+
+    public function testHeaderLikeAdRowsDoNotCorroborateACampaignSettingsBoundary(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $newline) {
+            $controls = [
+                ['Campaign,Campaign status,Headline 1', 'Maple,Enabled,Shop desks', 6],
+                ['Campaign,Status', 'Maple,Enabled', 4],
+            ];
+            foreach ($controls as [$label, $following, $adCount]) {
+                $export = implode($newline, [
+                    'Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost,Currency code',
+                    'Maple,Home,Desk,Shop,Today,10,EUR',
+                    'Campaign,Conv. value,Currency code,Clicks',
+                    'Maple,48,USD,9',
+                    $label,
+                    $following,
+                    'Maple,Home,Order today,Learn more,Ships now,7,EUR',
+                ]);
+                $result = $controller->check(['export' => $export])['data'];
+                self::assertSame(1, $result['read']['reports']);
+                self::assertSame($adCount, $result['read']['ads']);
+            }
         }
     }
 
