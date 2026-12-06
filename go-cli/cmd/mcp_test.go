@@ -302,6 +302,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 	"maxx_experiment_live":      {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_test_plan": {"key": "exp_abcdefgh1234"},
 	"report_test_plan":          {"baseline": "3.2", "visitors_per_day": "4000"},
+	"agent_guard_check":         {"tool": "ad_campaign_activate"},
 	"tracker_check_links":       {"link": []string{"https://example.com/lp?utm_source=google"}},
 	// It needs one source of copy; pasted copy is the one with no ids.
 	"text_ad_check_copy": {"copy": "H1: Spring sale on boots"},
@@ -312,6 +313,8 @@ var mcpReadToolPosts = map[string]string{
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",
+	// A check logs the decision it answers; it asks a read scope and changes no setup.
+	"POST /api/v3/agent-guard/check": "agent_guard_check",
 	// The server checks the export it is sent and keeps nothing; it asks a
 	// read scope.
 	"POST /api/v3/reports/account-health": "report_account_health",

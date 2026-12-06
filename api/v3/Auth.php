@@ -261,6 +261,7 @@ final readonly class Auth
         'system',
         'sync',
         'staged-changes',
+        'agent-guard',
     ];
 
     /**
