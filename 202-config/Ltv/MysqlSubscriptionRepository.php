@@ -134,8 +134,8 @@ final class MysqlSubscriptionRepository
             $this->conn->bind($prevStmt, 'is', [$userId, $externalSubId]);
             $previous = $this->conn->fetchOne($prevStmt);
 
-            // A repeated delinquency snapshot is not a renewal. Keep the
-            // origin recorded by maintenance until billing status changes.
+            // A first failed charge keeps its unpaid trial origin. Repeated
+            // delinquency snapshots preserve the origin until payment or a status change.
             $stmt = $this->conn->prepareWrite(
                 "INSERT INTO 202_subscriptions
                     (user_id, customer_id, external_sub_id, plan_name, amount, currency,
@@ -151,6 +151,7 @@ final class MysqlSubscriptionRepository
                     billing_interval = VALUES(billing_interval),
                     billing_interval_count = VALUES(billing_interval_count),
                     status_before_cancel = CASE
+                        WHEN status = 'trialing' AND VALUES(status) = 'past_due' THEN status
                         WHEN status = 'past_due' AND VALUES(status) = 'past_due' THEN status_before_cancel
                         WHEN VALUES(status) <> 'canceled' THEN NULL
                         WHEN status = 'canceled' THEN status_before_cancel
