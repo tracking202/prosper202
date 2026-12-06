@@ -100,7 +100,7 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 61,800 for ad fatigue, bringing it to 61,706.
 	// Budget for the combined Ad Fatigue and test-plan tools.
 	// Budget for the combined deferred MCP catalog.
-	const budget = 86000
+	const budget = 86100
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

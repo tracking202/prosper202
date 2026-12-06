@@ -115,6 +115,35 @@ func TestReportWasteTableSaysWhatIsWasted(t *testing.T) {
 	}
 }
 
+func TestReportWastePaginationUsesTheListedRows(t *testing.T) {
+	var answer wasteAnswer
+	if err := json.Unmarshal([]byte(wasteBody), &answer); err != nil {
+		t.Fatal(err)
+	}
+	for _, capped := range []bool{false, true} {
+		answer.Truncated = capped
+		answer.Offset, answer.Listed, answer.Matching = 0, 2, 4
+		note := wasteSummaryNote(answer, nil)
+		if !strings.Contains(note, "--offset 2 reads on") {
+			t.Errorf("capped=%t: missing next offset in %q", capped, note)
+		}
+		if strings.Contains(note, "5000 costliest rows") != capped {
+			t.Errorf("capped=%t: inconsistent scoring cap note in %q", capped, note)
+		}
+		for _, page := range []struct{ offset, listed int }{{2, 2}, {2, 0}, {4, 0}} {
+			answer.Offset, answer.Listed = page.offset, page.listed
+			if note := wasteSummaryNote(answer, nil); strings.Contains(note, "reads on") {
+				t.Errorf("capped=%t at offset %d, listed %d: recommended paging in %q", capped, page.offset, page.listed, note)
+			}
+		}
+	}
+	spec, ok := findMCPDeferredSpec("report_waste")
+	if !ok || !strings.Contains(spec.Note, "offset + listed >= matching or listed is zero") ||
+		!strings.Contains(spec.Note, "truncated means the scoring cap") {
+		t.Errorf("report_waste must explain paging and the distinct scoring cap, got %q", spec.Note)
+	}
+}
+
 // --fixes prints each platform's lists as text to paste, with what each saves.
 func TestReportWasteFixesPrintsTheLists(t *testing.T) {
 	wasteServer(t, true, wasteAnswers(wasteBody))

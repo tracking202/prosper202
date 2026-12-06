@@ -50,7 +50,8 @@ var reportWasteCmd = &cobra.Command{
 		"--fixes prints the lists to paste into Google Ads, Meta, TikTok and Microsoft Advertising (exclusions,\n" +
 		"negative keywords, pauses and bid changes), one platform per --platform. Nothing is changed on any platform.\n\n" +
 		"It judges the 5000 costliest rows; truncated: true says there were more. The totals and lists cover every row\n" +
-		"judged, whatever --limit, --offset and --verdict list. No negative keyword is offered that would also block a\n" +
+		"judged, whatever --limit, --offset and --verdict list. Advance offset by listed until offset + listed reaches\n" +
+		"matching or listed is zero. No negative keyword is offered that would also block a\n" +
 		"row past that cut, and past 100000 rows no exact negatives are.",
 	Example: "  p202 report waste --period last30\n" +
 		"  p202 report waste --breakdown c1 --target-roas 2 --verdict waste,watch\n" +
@@ -219,7 +220,7 @@ func wasteSummaryNote(a wasteAnswer, params map[string]string) string {
 	note := fmt.Sprintf("Wasted: %s of %s spend, on %d row(s) 90%% sure or more (cuts %s, lower bids %s). Watching %s on %d row(s).",
 		botClickMoney(a.Totals.Wasted, a.Currency), botClickMoney(a.Totals.Spend, a.Currency), a.Totals.WastedRows,
 		botClickMoney(a.Totals.Cut, a.Currency), botClickMoney(a.Totals.BidDown, a.Currency), botClickMoney(a.Totals.Watch, a.Currency), a.Totals.WatchRows)
-	if a.Matching > a.Offset+a.Listed {
+	if a.Listed > 0 && a.Matching > a.Offset+a.Listed {
 		note += fmt.Sprintf(" %d of %d listed: --offset %d reads on.", a.Listed, a.Matching, a.Offset+a.Listed)
 	}
 	if a.Truncated {

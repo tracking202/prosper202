@@ -7103,8 +7103,10 @@ paths:
         `totals.wasted` adds the overspend of the waste rows only.
 
 
-        The costliest 5000 rows are judged (`truncated` says more exist);
-        `data` lists the first `limit`, waste first. An exact negative is
+        The costliest 5000 rows are judged. The `truncated` flag means
+        the report excluded some groups from scoring. Advance `offset` by
+        `listed` until `offset + listed >= matching` or `listed` is zero.
+        Totals and fixes cover every judged row on every page. An exact negative is
         left out when it would also block a row that is not cut, judged or
         not: when the answer is truncated, the rows past the cut are read
         for their names, and past 100000 rows in all no exact negatives are

@@ -420,7 +420,7 @@ const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app f
 	"- Report tools take period (today, yesterday, last7, last30, thismonth, ...) or time_from and time_to, and filters such as aff_campaign_id or ppc_account_id.\n" +
 	// Every answer to a request taking offset carries truncated, as do the report commands' pages (winners and
 	// losers past 5000 rows): said once here rather than on each tool.
-	"- truncated: true: rows remain; before summing, call again at offset + limit until false.\n" +
+	"- truncated: true: rows remain; call again at offset + limit until false unless the tool documents another paging rule.\n" +
 	"- An error comes back as JSON with a category, a message and usually a hint. Messages and hints name CLI commands and flags (`p202 campaign list`, --aff-campaign-id); the matching tool is campaign_list and the argument aff_campaign_id.\n" +
 	"- A delete runs without a further question once the tool call is approved; pass dry_run: true first and show the user what it would remove.\n" +
 	"- A rotator's rules are changed as one set: read them with rotator_get, edit the list, and send all of it back with rotator_set_rules (dry_run: true first)."
