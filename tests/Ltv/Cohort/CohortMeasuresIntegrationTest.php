@@ -306,6 +306,35 @@ final class CohortMeasuresIntegrationTest extends TestCase
         ]), self::sorted($rows));
     }
 
+    public function testHistoricalReclicksAndSameSecondTiesAttributeEachCustomerOnce(): void
+    {
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        [$from, $to] = [self::local('2026-06-01'), self::local('2026-12-01')];
+        $read = static fn (): array => [
+            $measures->sources(1, 'ppc_network', $from, $to, $now, 10, 0),
+            self::sorted($measures->customers(1, 'ppc_network', self::ZONE, $from, $to, $now)),
+            self::sorted($measures->revenue(1, 'ppc_network', 'USD', self::ZONE, $from, $to, $now)),
+        ];
+        $control = $read();
+        self::assertSame(4, array_sum(array_column($control[0], 'customers')));
+        self::assertSame(2, $control[0][0]['customers']);
+
+        $t = self::utc('2026-06-01 12:00');
+        $later = $t + 200;
+        $this->exec('DELETE FROM 202_click_latest_visits WHERE click_id = 1');
+        $this->exec("INSERT INTO 202_clicks (click_id, user_id, ppc_account_id, click_time) VALUES
+            (1, 1, 2, $later), (1, 2, 1, $later), (2, 1, 3, $t), (2, 1, 2, $t)");
+        self::assertSame($control, $read());
+
+        try {
+            self::assertTrue($measures->stageSources(1, 'ppc_network', $from, $to, $now));
+            self::assertSame($control, $read());
+        } finally {
+            $measures->clearStaging();
+        }
+    }
+
     public function testTheEndpointAnswersCohortsAndSources(): void
     {
         $now = self::utc('2026-12-15 12:00');

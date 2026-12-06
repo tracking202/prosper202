@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv\Cohort;
 
-use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
 use Prosper202\Report\LocalTime;
 
@@ -39,6 +38,9 @@ final class CohortMeasures
 {
     /** The dimensions a source can be, the reports' breakdown names. */
     public const array SOURCES = ['ppc_network', 'ppc_account', 'campaign'];
+
+    /** Old same-second visits have no row key. Choose the same route for each dimension. */
+    private const string SOURCE_VISIT_ORDER = 'ck.click_time DESC, ck.aff_campaign_id, ck.ppc_account_id';
 
     private const array JOINS = [
         'ppc_network' => [
@@ -106,9 +108,9 @@ final class CohortMeasures
             ) ENGINE=InnoDB");
             $this->populationCreated = true;
             $this->run("CREATE TEMPORARY TABLE p202_cohort_sources (
-                customer_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+                customer_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL,
                 source_id BIGINT UNSIGNED NULL, source_name TEXT CHARACTER SET utf8mb4 NULL,
-                INDEX by_customer (customer_id, user_id), INDEX by_source (source_id)
+                INDEX by_source (source_id)
             ) ENGINE=InnoDB");
             $this->sourceMapCreated = true;
         } catch (\Throwable $error) {
@@ -129,7 +131,10 @@ final class CohortMeasures
             'ssssss'
         );
 
-        $select = "SELECT p.customer_id, p.user_id, {$dimension['id']}, {$dimension['name']}";
+        $rank = self::SOURCE_VISIT_ORDER;
+        $select = "SELECT p.customer_id, p.user_id, {$dimension['id']} AS source_id, {$dimension['name']} AS source_name,
+            ROW_NUMBER() OVER (PARTITION BY p.customer_id ORDER BY $rank) AS visit_rank";
+        $sourceRows = 'SELECT customer_id, user_id, source_id, source_name FROM';
         $stmt = $this->conn->prepareRead(
             'SELECT MIN(latest_time) AS lo, MAX(latest_time) AS hi FROM p202_cohort_people
              WHERE latest_time IS NOT NULL GROUP BY latest_time DIV 604800'
@@ -140,10 +145,10 @@ final class CohortMeasures
             // Constant time bounds let both engines prune the click partitions
             // before probing the primary key for the tracked latest visit.
             $this->copyRows(
-                "$select FROM p202_cohort_people p
+                "$sourceRows ($select FROM p202_cohort_people p
                  INNER JOIN 202_clicks ck ON ck.click_id = p.first_click_id AND ck.user_id = p.user_id
                     AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ?
-                 {$dimension['join']} WHERE p.latest_time BETWEEN ? AND ?",
+                 {$dimension['join']} WHERE p.latest_time BETWEEN ? AND ?) visits WHERE visit_rank = 1",
                 'iiii',
                 [$lo, $hi, $lo, $hi],
                 'INSERT INTO p202_cohort_sources VALUES ',
@@ -158,10 +163,10 @@ final class CohortMeasures
         ));
         if ($missing !== null) {
             $this->copyRows(
-                "$select FROM 202_clicks ck
+                "$sourceRows ($select FROM 202_clicks ck
                  STRAIGHT_JOIN p202_cohort_people p ON p.first_click_id = ck.click_id AND p.user_id = ck.user_id
                     AND p.latest_time IS NULL
-                 {$dimension['join']} WHERE ck.user_id = ?",
+                 {$dimension['join']} WHERE ck.user_id = ?) visits WHERE visit_rank = 1",
                 'i',
                 [$userId],
                 'INSERT INTO p202_cohort_sources VALUES ',
@@ -293,7 +298,7 @@ final class CohortMeasures
         ?array $sourceIds,
         callable $fn
     ): void {
-        [$sourceJoin, $id, $name] = $this->source($by);
+        [$sourceJoin, $id, $name, $sourceBinds] = $this->source($by, $userId);
         [$population, $populationBinds] = $this->population($userId, $now);
         [$only, $onlyTypes, $onlyValues] = self::only($id, $sourceIds);
         $first = LocalTime::datetimeSql('cu.first_paid', $timezone, $now);
@@ -308,8 +313,8 @@ final class CohortMeasures
              WHERE cu.first_paid >= ? AND cu.first_paid < ? $only
              GROUP BY $id, $name, cohort_ym, last_ym"
         );
-        $this->conn->bind($stmt, str_repeat('i', count($populationBinds) + 2) . $onlyTypes, [
-            ...$populationBinds, $from, $to, ...$onlyValues,
+        $this->conn->bind($stmt, str_repeat('i', count($populationBinds) + count($sourceBinds) + 2) . $onlyTypes, [
+            ...$populationBinds, ...$sourceBinds, $from, $to, ...$onlyValues,
         ]);
         $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
             $fn([
@@ -366,7 +371,7 @@ final class CohortMeasures
         ?array $sourceIds,
         callable $fn
     ): void {
-        [$sourceJoin, $id, $name] = $this->source($by);
+        [$sourceJoin, $id, $name, $sourceBinds] = $this->source($by, $userId);
         [$population, $populationBinds] = $this->population($userId, $now);
         [$only, $onlyTypes, $onlyValues] = self::only($id, $sourceIds);
         $first = LocalTime::datetimeSql('cu.first_paid', $timezone, $now);
@@ -384,8 +389,8 @@ final class CohortMeasures
                AND " . self::EVENT_NOT_A_VOID . ' AND ' . self::EVENT_NOT_VOIDED . " $only
              GROUP BY $id, $name, cohort_ym, ym"
         );
-        $this->conn->bind($stmt, 'ss' . str_repeat('i', count($populationBinds) + 3) . $onlyTypes, [
-            $currency, $currency, ...$populationBinds, $from, $to, $to, ...$onlyValues,
+        $this->conn->bind($stmt, 'ss' . str_repeat('i', count($populationBinds) + count($sourceBinds) + 3) . $onlyTypes, [
+            $currency, $currency, ...$populationBinds, ...$sourceBinds, $from, $to, $to, ...$onlyValues,
         ]);
         $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
             $fn([
@@ -415,7 +420,7 @@ final class CohortMeasures
         int $limit,
         int $offset
     ): array {
-        [$sourceJoin, $id, $name] = $this->source($by);
+        [$sourceJoin, $id, $name, $sourceBinds] = $this->source($by, $userId);
         [$population, $populationBinds] = $this->population($userId, $now);
         $stmt = $this->conn->prepareRead(
             "SELECT $id AS id, $name AS name, COUNT(*) AS customers
@@ -428,8 +433,8 @@ final class CohortMeasures
         );
         $this->conn->bind(
             $stmt,
-            str_repeat('i', count($populationBinds) + 4),
-            [...$populationBinds, $from, $to, $limit, $offset]
+            str_repeat('i', count($populationBinds) + count($sourceBinds) + 4),
+            [...$populationBinds, ...$sourceBinds, $from, $to, $limit, $offset]
         );
 
         return array_map(static fn (array $row): array => [
@@ -509,12 +514,12 @@ final class CohortMeasures
      * id and name; both NULL for a customer with no first click, one whose
      * first click's source is not the account's, or with no dimension.
      *
-     * @return array{0: string, 1: string, 2: string}
+     * @return array{0: string, 1: string, 2: string, 3: list<int>}
      */
-    private function source(?string $by): array
+    private function source(?string $by, int $userId): array
     {
         if ($by === null) {
-            return ['', 'NULL', 'NULL'];
+            return ['', 'NULL', 'NULL', []];
         }
         if (!isset(self::JOINS[$by])) {
             throw new \InvalidArgumentException("No source dimension named $by");
@@ -524,13 +529,21 @@ final class CohortMeasures
                 'LEFT JOIN p202_cohort_sources sm ON sm.customer_id = cu.customer_id AND sm.user_id = cu.user_id',
                 'sm.source_id',
                 'sm.source_name',
+                [],
             ];
         }
         $dim = self::JOINS[$by];
-        $join = 'LEFT JOIN 202_clicks ck ON ck.click_id = cu.first_click_id AND ck.user_id = cu.user_id AND '
-            . LatestVisit::isLatest('ck') . "\n" . $dim['join'];
+        $rank = self::SOURCE_VISIT_ORDER;
+        $join = "LEFT JOIN (
+                    SELECT ck.click_id, ck.user_id, ck.aff_campaign_id, ck.ppc_account_id,
+                        ROW_NUMBER() OVER (PARTITION BY ck.click_id ORDER BY $rank) AS visit_rank
+                    FROM 202_clicks ck
+                    LEFT JOIN 202_click_latest_visits lv ON lv.click_id = ck.click_id
+                    WHERE ck.user_id = ? AND (lv.click_id IS NULL OR ck.click_time = lv.click_time)
+                 ) ck ON ck.click_id = cu.first_click_id AND ck.user_id = cu.user_id AND ck.visit_rank = 1
+                 {$dim['join']}";
 
-        return [$join, $dim['id'], $dim['name']];
+        return [$join, $dim['id'], $dim['name'], [$userId]];
     }
 
     /** A YYYYMM number as months since year 0. */

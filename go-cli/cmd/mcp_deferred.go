@@ -161,6 +161,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: []string{"cohort retention", "retention curve", "retention by cohort", "cohort analysis", "lifetime value by cohort",
 			"ltv curve", "customer churn curve", "are newer customers sticking", "36 month ltv", "ltv by traffic source"}},
 
+	// Setup › Check Links: links checked as an ad platform is handed them, and held to the account's trackers.
+	{Name: "tracker_check_links", Command: []string{"tracker", "check-links"}, Title: "Check tracking links before they go into an ad platform", Kind: mcpRead,
+		Omit: []string{"file"}, Required: []string{"link"},
+		Note: "Each link ok, warn or break, its issues, and fixed (the link with every fix made; null when nothing changed or it would still break). Reads only.",
+		Words: []string{"check my tracking link", "check ad link", "validate tracking template", "final url suffix", "utm parameters wrong",
+			"gclid in my link", "macros wrong", "will this link track", "is my link broken", "link checker", "check links"}},
+
 	// A traffic source account's conversion pixels (Setup › Traffic Sources › an account's Advanced).
 	{Name: "ppc_account_pixel_list", Command: []string{"ppc-account", "pixel", "list"}, Title: "A traffic source account's pixels", Kind: mcpRead,
 		Args:  []mcpArg{pixelAccountArg()},

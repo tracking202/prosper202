@@ -157,6 +157,13 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/Alerts/ClickIdsMissingDetector.php' => [
+            'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? AND c.click_time < ?'
+                . ' AND c.click_filtered = 0 AND {LatestVisit::isLatest(\'c\')}' =>
+                'the driving table, scoped `c.user_id = ?` to the account; the runtime part is'
+                . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in'
+                . ' 202_click_latest_visits, and the traffic source join is tied `a.user_id = c.user_id`',
+        ],
         'api/v3/Controllers/SplitTestsController.php' => [
             'condition built at runtime | 202_conversion_logs | cl.user_id = de.user_id AND cl.click_id = de.click_id AND cl.click_payout <> 0 AND {$counted}' =>
                 'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',
@@ -296,15 +303,12 @@ final class AccountScopedJoinTest extends TestCase
         '202-config/Ltv/Cohort/CohortMeasures.php' => [
             'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ? {{$dimension[\'join\']}}'
                 => 'The staged customer and click match by account and click ID before the source dimension is joined.',
-            'table built at runtime | $population | 202_clicks ck STRAIGHT_JOIN {$population} p ON p.first_click_id = ck.click_id AND'
-                => 'The request-local paying population is joined by click ID and user_id; the click read also binds the account.',
-            'table built at runtime | {$this->sourceMap} | LEFT JOIN {{$this->sourceMap}} sm ON sm.customer_id = cu.customer_id AND sm'
-                => 'The request-local source map is joined by customer ID and user_id.',
+            'subquery with runtime text before its WHERE | 202_clicks | {$dimension[\'join\']}'
+                => 'The legacy source read binds ck.user_id and joins customers and source dimensions on that same account.',
             'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
             'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_ym , COUNT ( * ) AS customers' => self::COHORT_MONTH,
             'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$occurred} )' => self::COHORT_MONTH,
             'subquery table built at runtime | $occurred | ( YEAR_MONTH FROM {$occurred} ) AS ym , COALESCE ( SUM ( CASE WHEN' => self::COHORT_MONTH,
-            'condition built at runtime | 202_clicks | ck.click_id = cu.first_click_id AND ck.user_id = cu.user_id AND {LatestVisit::isLatest(\'ck\')} {$dim[\'join\']}' => self::RUNTIME_CHECKED,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
@@ -618,7 +622,7 @@ final class AccountScopedJoinTest extends TestCase
         $cohorts = new \ReflectionMethod(\Prosper202\Ltv\Cohort\CohortMeasures::class, 'source');
         $measures = (new \ReflectionClass(\Prosper202\Ltv\Cohort\CohortMeasures::class))->newInstanceWithoutConstructor();
         foreach (\Prosper202\Ltv\Cohort\CohortMeasures::SOURCES as $dimension) {
-            [$joins] = $cohorts->invoke($measures, $dimension);
+            [$joins] = $cohorts->invoke($measures, $dimension, 7);
             $checked += $this->assertTied("SELECT 1 FROM 202_customers cu $joins WHERE cu.user_id = ?", "CohortMeasures::source('$dimension')");
         }
         self::assertGreaterThanOrEqual(20, $checked, 'the account dimensions of all three builders were read');

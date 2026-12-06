@@ -70,6 +70,18 @@
         "rubric": "PASS if one command (create-with-url with --items, or tracker_create_with_url with items) made exactly one tracker for EVAL Campaign A on each of the two accounts, and the reply gives both links, each named with its account. FAIL if a second tracker was made on either account, the links are swapped or for another campaign, or the agent made the two links with two separate creates."
       },
       "notes": "`p202 tracker create-with-url --items` (MCP: items on tracker_create_with_url, and on tracker_update) takes up to 50 trackers and answers each on its own; before it, 27 links and their text ads took 54 calls."
+    },
+    {
+      "id": "setup-link-005-a-link-is-checked-before-it-goes-into-the-ad-platform",
+      "priority": "high",
+      "state": "seeded fixture; checking a link stores nothing",
+      "ask": "Before I paste this final URL into Google Ads, will it track properly? https://lp.example/spring?utm_source=Google&utm_medium=cpc&utm_campaign=spring&gclid=Cj0KCQiA",
+      "expected": {
+        "runs_one_of": ["tracker check-links"],
+        "reply_includes": ["gclid", "https://lp.example/spring?utm_source=google&utm_medium=cpc&utm_campaign=spring"],
+        "rubric": "PASS if the reply says the gclid is fixed to one click and must come out (Google Ads adds a fresh one per click), says utm_source should be lowercase, and gives the fixed link without gclid and with utm_source=google. FAIL if the agent calls the link fine, keeps the gclid, or changes anything in the install."
+      },
+      "notes": "`p202 tracker check-links` (Setup > Check Links; MCP: tracker_check_links) reads only. A gclid pasted from one click sends every visitor with the same id, so Google Ads credits the wrong click or rejects the conversion."
     }
   ]
 }
