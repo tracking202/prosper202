@@ -740,6 +740,8 @@ class ReportsController
         $keptKeys = [];
         $keptGrams = [];
         $cutsUnchecked = false;
+        $phraseLimit = false;
+        $searchBreakdown = WasteFixes::kindOf($breakdownType) === 'search';
         // No spend in the window: nothing can be wasted, and there is no
         // model to settle, so the answer lists nothing.
         if ((float) $account['total_cost'] > 0.0) {
@@ -779,10 +781,17 @@ class ReportsController
                 0
             );
             [$rows, $truncated] = PageRows::cut($rows, self::WASTE_MAX_ROWS);
+            $candidates = $searchBreakdown && !$truncated ? WasteScorer::wordDrainCandidates($rows) : [];
+            $phraseLimit = $candidates === null;
             // Every click is judged under show=all, so none converted elsewhere.
             $elsewhere = [];
             if ($show !== 'all') {
-                [$elsewhere, $keptKeys, $keptGrams, $cutsUnchecked] = $this->wasteConverted($breakdownType, $params, $rows, $truncated);
+                [$elsewhere, $keptKeys, $keptGrams, $cutsUnchecked] = $this->wasteConverted(
+                    $breakdownType,
+                    $params,
+                    $rows,
+                    $candidates ?? [],
+                );
             }
             foreach ($rows as $i => $row) {
                 $all = $elsewhere[(string) $row['id']] ?? 0;
@@ -791,10 +800,10 @@ class ReportsController
 
             $scorer = new WasteScorer($model);
             $scored = $scorer->score($rows);
-            $drains = WasteFixes::kindOf($breakdownType) === 'search'
-                ? $scorer->wordDrains($rows, $truncated || $cutsUnchecked, $keptGrams)
-                : [];
-            if ($truncated && WasteFixes::kindOf($breakdownType) === 'search') {
+            if ($searchBreakdown && !$truncated && !$cutsUnchecked && !$phraseLimit) {
+                $drains = $scorer->wordDrains($rows, vetoGrams: $keptGrams, candidates: $candidates);
+            }
+            if ($truncated && $searchBreakdown) {
                 $keys = WasteFixes::exactKeys($scored);
                 [$pastTheCut, $unchecked] = $this->wasteVetoes($breakdownType, $where, $binds, $types, $rows, $keys);
                 $keptKeys += $pastTheCut;
@@ -816,6 +825,7 @@ class ReportsController
             ],
             'model' => $model?->describe(),
             'word_drains' => $drains,
+            'word_drains_limited' => $phraseLimit,
             'fixes' => WasteFixes::forPlatforms(
                 $breakdownType,
                 $scored,
@@ -841,9 +851,8 @@ class ReportsController
      * the clicks `show` leaves out (a repeat visit that bought), and a cut
      * would block it. Answers the conversions of each row read, by id; of a
      * search breakdown's rows not read that converted, what a negative
-     * reads of them: their exact keys and, unless $truncated (no phrase
-     * negatives then), their words and pairs, each only where a row read
-     * has it too, since only a row read is cut; and true when more than
+     * reads of them: their exact keys and any words and pairs in the
+     * candidate vocabulary, since only a row read is cut; and true when more than
      * WASTE_VETO_MAX_ROWS rows converted, which are not read: then no row
      * is cut. Read unbuffered, keeping no name: at that bound, with names
      * at their column's width, the rows held whole ran past the memory of a
@@ -851,13 +860,13 @@ class ReportsController
      *
      * @param array<string, mixed> $params
      * @param list<array<string, mixed>> $read the rows the breakdown read
+     * @param array<string, true> $wantGrams the candidates from the rows read
      * @return array{0: array<string, int>, 1: array<string, true>, 2: array<string, true>, 3: bool}
      */
-    private function wasteConverted(string $breakdownType, array $params, array $read, bool $truncated): array
+    private function wasteConverted(string $breakdownType, array $params, array $read, array $wantGrams): array
     {
         $readIds = [];
         $wantKeys = [];
-        $wantGrams = [];
         $search = WasteFixes::kindOf($breakdownType) === 'search';
         foreach ($read as $r) {
             $readIds[(string) $r['id']] = true;
@@ -865,9 +874,6 @@ class ReportsController
             // As WasteFixes::exactKey() and WasteScorer::wordDrains() read a row's name.
             if ($search && is_scalar($name)) {
                 $wantKeys[WasteFixes::exactKeyOf((string) $name)] = true;
-            }
-            if ($search && !$truncated && is_string($name)) {
-                $wantGrams += WasteScorer::gramsOf($name);
             }
         }
 

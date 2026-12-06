@@ -311,6 +311,27 @@ final class WasteScorerTest extends TestCase
         self::assertSame([], self::cpa()->wordDrains($rows, true), 'the rows past the cut were never read');
     }
 
+    public function testAReportWithTooManyDistinctTermsDoesNotSuggestPartialPhrases(): void
+    {
+        $rows = [
+            self::row('free shoes', 500.0, 0.0),
+            self::row('free boots', 500.0, 0.0),
+            self::row('free sandals', 500.0, 0.0),
+        ];
+        self::assertSame(['free'], array_column(self::cpa()->wordDrains($rows), 'phrase'));
+
+        for ($row = 0; $row < 1500; $row++) {
+            $terms = [];
+            for ($term = 0; $term < 20; $term++) {
+                $terms[] = "term-{$row}-{$term}";
+            }
+            $rows[] = self::row(implode(' ', $terms), 500.0, 0.0);
+        }
+        self::assertNull(WasteScorer::wordDrainCandidates($rows));
+        self::assertSame([], self::cpa()->wordDrains($rows));
+        self::assertCount(count($rows), self::cpa()->score($rows));
+    }
+
     public function testWordDrainsSkipNamesThatAreNotText(): void
     {
         self::assertSame([], self::cpa()->wordDrains([

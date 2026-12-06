@@ -59,6 +59,7 @@ final class WasteScorer
     ];
     /** A word or pair must recur in this many rows to be a phrase negative. */
     private const int DRAIN_MIN_ROWS = 3;
+    private const int DRAIN_VOCABULARY_MAX = 32768;
     /** At most this many phrase negatives. */
     private const int DRAIN_MAX = 15;
     /** A phrase negative's rows earn under this share of what they spent. */
@@ -256,12 +257,13 @@ final class WasteScorer
      * @param list<array<string, mixed>> $rows breakdown rows of search terms or keywords
      * @param bool $truncated whether rows past these exist (the breakdown was cut), or the vetoes could not all be read
      * @param array<string, true> $vetoGrams words and pairs no phrase negative may block (gramsOf())
+     * @param array<string, true>|null $candidates vocabulary from wordDrainCandidates(), if already read
      * @return list<array{phrase: string, rows: int, total_cost: float, total_leads: float, total_income: float,
      *   overspend: float, sure: int, examples: list<string>}>
      */
-    public function wordDrains(array $rows, bool $truncated = false, array $vetoGrams = []): array
+    public function wordDrains(array $rows, bool $truncated = false, array $vetoGrams = [], ?array $candidates = null): array
     {
-        if ($truncated) {
+        if ($truncated || ($candidates ?? self::wordDrainCandidates($rows)) === null) {
             return [];
         }
         $grams = [];
@@ -342,6 +344,30 @@ final class WasteScorer
         }
 
         return $listed;
+    }
+
+    /**
+     * Read the complete vocabulary before keeping per-phrase statistics.
+     * A bounded result keeps the counters and external vetoes small. When
+     * the vocabulary is larger, no phrase can be recommended from a partial read.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array<string, true>|null
+     */
+    public static function wordDrainCandidates(array $rows): ?array
+    {
+        $candidates = [];
+        foreach ($rows as $row) {
+            $name = $row['name'] ?? null;
+            if (is_string($name)) {
+                $candidates += self::gramsOf($name);
+                if (count($candidates) > self::DRAIN_VOCABULARY_MAX) {
+                    return null;
+                }
+            }
+        }
+
+        return $candidates;
     }
 
     /**
