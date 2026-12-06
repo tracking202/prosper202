@@ -272,7 +272,7 @@ final class AccountAudit
     public const int PHRASE_NODES = 200_000;
 
     /** The most bytes negativeConflicts() gives to sets of keywords as bits; the rest are lists. */
-    public const int BIT_BYTES = 40_000_000;
+    public const int BIT_BYTES = 24_000_000;
 
     /** A prime under 2^31, so a hash times the base stays inside an int. */
     private const int HASH_MOD = 2_147_483_647;
@@ -428,14 +428,14 @@ final class AccountAudit
             $broad[] = [$i, $sets];
         }
         unset($kept);
-        // The sets of more than one keyword in 128, largest first, as bits while $bitBytes lasts.
+        // Use bitsets for the largest posting lists while the byte budget lasts.
         $bytes = intdiv(count($live) + 7, 8);
         $bits = [];
         $sizes = array_map(static fn (string $l): int => intdiv(strlen($l), 4), $post);
         arsort($sizes);
         $room = $bitBytes;
-        foreach ($sizes as $x => $size) {
-            if ($size * 128 < count($live) || $room < $bytes + 64) {
+        foreach (array_keys($sizes) as $x) {
+            if ($room < $bytes + 64) {
                 break;
             }
             $room -= $bytes + 64;
@@ -448,6 +448,7 @@ final class AccountAudit
         }
         unset($sizes);
         $powers = [];
+        $negativeWords = [];
 
         // The automaton: a root per campaign and ad group or none; $next[node * $ids + word]
         // is the node a word leads to, $fail the longest proper suffix of a node's words
@@ -560,7 +561,7 @@ final class AccountAudit
                                 if ($i >= $sure) {
                                     break;
                                 }
-                                $neg = self::wordIds($d->negatives[$i]->text, $id);
+                                $neg = $negativeWords[$i] ??= self::wordIds($d->negatives[$i]->text, $id);
                                 if (substr_compare($seq, $neg, 4 * ($j - $size + 1), strlen($neg)) === 0) {
                                     $sure = $i;
                                     break;
