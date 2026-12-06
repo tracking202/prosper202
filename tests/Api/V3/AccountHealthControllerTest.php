@@ -84,8 +84,20 @@ final class AccountHealthControllerTest extends TestCase
             'export',
             'invalid currency amount',
         ];
+        foreach (['EUR 12.34.56', 'EUR 17 23', 'EUR 12€34'] as $amount) {
+            yield "invalid grouping in $amount" => [
+                ['export' => "Campaign,Cost\nRoof,$amount\n"],
+                'export',
+                'invalid currency amount',
+            ];
+        }
         yield 'a blank rate still declares a contradictory currency' => [
             ['export' => "Campaign,Cost (CAD),Avg. CPC (EUR)\nRoof,100,\n"],
+            'export',
+            'multiple currencies (CAD, EUR)',
+        ];
+        yield 'viewable CPM declares a contradictory currency' => [
+            ['export' => "Campaign,Cost (CAD),Avg. viewable CPM (EUR)\nRoof,100,0.50\n"],
             'export',
             'multiple currencies (CAD, EUR)',
         ];
@@ -161,11 +173,11 @@ final class AccountHealthControllerTest extends TestCase
     }
 
     /** @dataProvider rateAmounts */
-    public function testAReportingRateHeaderCanIdentifyTheSpendCurrency(string $rate): void
+    public function testAReportingRateHeaderCanIdentifyTheSpendCurrency(string $header, string $rate): void
     {
         $db = new FakeMysqliConnection();
         $answer = (new AccountHealthController($db, 1))->check([
-            'export' => "Campaign,Cost,Avg. CPC (EUR)\nRoof,100,$rate\n",
+            'export' => "Campaign,Cost,$header\nRoof,100,$rate\n",
         ])['data'];
 
         self::assertSame([], $db->preparedSql);
@@ -173,11 +185,12 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame(100.0, $answer['totals']['cost']);
     }
 
-    /** @return iterable<string, array{string}> */
+    /** @return iterable<string, array{string, string}> */
     public static function rateAmounts(): iterable
     {
-        yield 'amount provided' => ['1.25'];
-        yield 'amount omitted' => [''];
+        yield 'amount provided' => ['Avg. CPC (EUR)', '1.25'];
+        yield 'amount omitted' => ['Avg. CPC (EUR)', ''];
+        yield 'viewable CPM' => ['Avg. viewable CPM (EUR)', '0.50'];
     }
 
     public function testACurrencyPrefixPreservesTheSignOfAnAmount(): void
@@ -192,6 +205,18 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame(75.0, $answer['totals']['cost']);
     }
 
+    public function testCodedAmountsSupportLocaleGroupingAndAccountingNegatives(): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign\tCost\nRoof\tEUR 1.234,50\nSiding\t(EUR 1 200,25)\n",
+        ])['data'];
+
+        self::assertSame([], $db->preparedSql);
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(34.25, $answer['totals']['cost']);
+    }
+
     /** @dataProvider spendHeaders */
     public function testPriceAssetCurrencyDoesNotRelabelAccountSpend(string $header, string $source, int $reads): void
     {
@@ -199,7 +224,8 @@ final class AccountHealthControllerTest extends TestCase
         $db->whenQueryContainsReturnRows('SELECT user_account_currency', [['user_account_currency' => 'USD']]);
         $answer = (new AccountHealthController($db, 1))->check([
             'export' => "Campaign,$header,Conversions,Currency,Header 1,Price 1\nRoof,100,0,,,\n"
-                . "Roof,0,0,EUR,Starter,20\n\nCampaign,Currency,Header 1,Price 1\nRoof,GBP,Standard,30\n",
+                . "Roof,0,0,EUR,Starter,20\n\nCampaign,Cost,Avg. CPM (EUR),Currency,Header 1,Price 1\n"
+                . "Roof,0,,GBP,Standard,30\n",
         ])['data'];
 
         self::assertCount($reads, $db->preparedSql);

@@ -57,8 +57,11 @@ final class ExportReader
         'clicks' => ['clicks'],
         'cost' => ['cost', 'spend', 'amount spent'],
         'rate' => ['avg cpc', 'average cpc', 'cost per click', 'max cpc', 'max cpc bid', 'default max cpc',
-            'avg cpm', 'average cpm', 'cost per thousand impressions', 'cost conv', 'cost all conv',
-            'cost per conv', 'cost per conversion', 'avg cpa', 'average cpa', 'avg cost', 'average cost'],
+            'avg cpm', 'average cpm', 'cost per thousand impressions', 'cost per 1000 impressions',
+            'avg viewable cpm', 'average viewable cpm', 'avg vcpm', 'cost per thousand viewable impressions',
+            'avg cpv', 'average cpv', 'cost per view', 'avg cpe', 'average cpe', 'cost per engagement',
+            'cost per interaction', 'cost conv', 'cost all conv', 'cost per conv', 'cost per conversion',
+            'avg cpa', 'average cpa', 'avg cost', 'average cost'],
         'currency_code' => ['currency code'],
         'currency' => ['currency'],
         'price_asset' => ['price 1', 'price 2', 'price 3', 'price 4', 'price 5', 'price 6', 'price 7', 'price 8'],
@@ -290,6 +293,13 @@ final class ExportReader
         array $priceColumns,
         array &$currencies,
     ): void {
+        $isPriceAsset = false;
+        foreach ($priceColumns as $i) {
+            if (($row[$i] ?? '') !== '') {
+                $isPriceAsset = true;
+                break;
+            }
+        }
         $hasMoney = false;
         $amountCurrencies = [];
         foreach (array_keys($moneyColumns) as $i) {
@@ -298,7 +308,8 @@ final class ExportReader
                 continue;
             }
             $codes = self::readAmountCurrency($cell);
-            if (!is_finite(Numbers::num($cell))) {
+            $amount = Numbers::num($cell);
+            if (!is_finite($amount) || ($isPriceAsset && $amount === 0.0)) {
                 continue;
             }
             $hasMoney = true;
@@ -312,13 +323,6 @@ final class ExportReader
         }
         // A populated reporting row uses the column units even when a metric is blank.
         $currencies += array_fill_keys(array_filter($moneyColumns), true) + $amountCurrencies;
-        $isPriceAsset = false;
-        foreach ($priceColumns as $i) {
-            if (($row[$i] ?? '') !== '') {
-                $isPriceAsset = true;
-                break;
-            }
-        }
         foreach ($currencyColumns as $i => $key) {
             $code = strtoupper(Numbers::trim($row[$i] ?? ''));
             if ($code === '' || ($key === 'currency' && $isPriceAsset)) {
@@ -337,6 +341,9 @@ final class ExportReader
         if (preg_match('/(?<![A-Za-z])[A-Za-z]{3}(?![A-Za-z])/', $cell) !== 1 || preg_match('/[0-9]/', $cell) !== 1) {
             return [];
         }
+        if (preg_match('/[0-9][^\r\n]*\p{Sc}[^\r\n]*[0-9]/u', $cell) === 1) {
+            throw new \InvalidArgumentException('The export has an invalid currency amount; use a value such as EUR 12.50.');
+        }
         $symbolsRemoved = (string) preg_replace('/\p{Sc}/u', '', $cell);
         $codes = [];
         $number = preg_replace_callback(
@@ -349,7 +356,20 @@ final class ExportReader
             $symbolsRemoved,
         );
         $number = Numbers::trim($number ?? '');
-        if (preg_match('/\A(?:[+-]?[\s\p{Z}]*[0-9.,][0-9.,\s\p{Z}]*|\([\s\p{Z}]*[0-9.,][0-9.,\s\p{Z}]*\))\z/u', $number) !== 1) {
+        $unsigned = Numbers::trim(
+            str_starts_with($number, '(') && str_ends_with($number, ')')
+                ? substr($number, 1, -1)
+                : (string) preg_replace('/\A[+-]/', '', $number),
+        );
+        // Support the same decimal and thousands separators as Numbers::num, but
+        // require the complete amount to match before feeding it to that reader.
+        if (preg_match('/\A(?:
+               [0-9]+(?:\.[0-9]+|,[0-9]{1,2})?
+              |\.[0-9]+
+              |[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?
+              |[0-9]{1,3}(?:\.[0-9]{3})+(?:,[0-9]+)?
+              |[0-9]{1,3}(?:[\x20\x{00A0}\x{202F}][0-9]{3})+(?:\.[0-9]+|,[0-9]{1,2})?
+            )\z/ux', $unsigned) !== 1) {
             throw new \InvalidArgumentException('The export has an invalid currency amount; use a value such as EUR 12.50.');
         }
         $cell = $number;
