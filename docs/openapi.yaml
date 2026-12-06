@@ -18331,7 +18331,12 @@ paths:
         A fit has the maintenance's time budget (45 seconds) and is a 500
         past it. One fit of an account runs at a time: while one runs (this
         endpoint's or the maintenance's) the answer is a 409 naming it.
-        Nothing is sent anywhere. Needs the reports:write scope and the
+        Individual customer records and the fitted model stay on the
+        installation. When Payback sharing is enabled and the account has
+        an eligible configured group, the refit may request a display-only
+        Shared Benchmarks comparison if no fresh result is cached. That
+        request includes the contributor ID, benchmark tool and version,
+        and cohort group. Needs the reports:write scope and the
         access_to_campaign_data permission.
       operationId: reportsPaybackLearningRefresh
       requestBody:
