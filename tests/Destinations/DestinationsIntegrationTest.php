@@ -2187,4 +2187,33 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['hash'], $refusedBy(fn () => $api->hashMatch(['value' => 'jane@example.com', 'hash' => str_repeat('a', 201)])), 'a hash over 200 is the hash\'s');
         self::assertSame(['value', 'hash'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321), 'hash' => str_repeat('a', 201)])));
     }
+
+    public function testWithdrawalDuringPreparationWithholdsDispatch(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000088');
+        $this->fbClick(126);
+        $this->sale(126, 'REVIEW-LATE-REFUSAL', '19.90');
+        $refusal = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $wrote = false;
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static function (string $ip) use ($refusal, &$wrote): bool {
+            \Prosper202\Identity\ConsentRefusal::record(new Connection($refusal), 126, time());
+            $wrote = true;
+            return false;
+        });
+        $run = $queue->sendDue(20, 5, time() + 1);
+        $events = $this->metaEvents();
+        $refused = (int) self::$db->query('SELECT COUNT(*) FROM 202_click_consent_refusals WHERE click_id=126')->fetch_row()[0];
+        self::assertTrue($wrote);
+        self::assertSame(1, $refused);
+        self::assertSame(0, $run['sent']);
+        self::assertSame('withheld', self::deliveries($meta)[0]['status']);
+        self::assertSame([], $events);
+    }
 }

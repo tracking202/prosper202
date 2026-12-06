@@ -17,6 +17,7 @@ use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Identity\RequestSignals;
 use Prosper202\Identity\SignalType;
 use Prosper202\Http\EuropeanVisitor;
@@ -533,6 +534,20 @@ final class DestinationQueue
         $facts = $this->prepare($destination, $convId);
         if (!$facts instanceof ConversionFacts) {
             return $facts;
+        }
+        return ConsentRefusal::whileLocked($this->conn, $facts->clickId, fn (): array =>
+            $this->dispatch($destination, $facts, $now)
+        );
+    }
+
+    /** @param array<string, mixed> $destination */
+    private function dispatch(array $destination, ConversionFacts $facts, int $now): array
+    {
+        $refused = $this->conn->transaction(fn (): bool =>
+            ConsentRefusal::hasRefusalForDispatch($this->conn, $facts->clickId)
+        );
+        if ($refused) {
+            return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
         }
         $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
 
