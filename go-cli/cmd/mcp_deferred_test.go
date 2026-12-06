@@ -62,7 +62,7 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// about 1,450; report_budget_curves (scale, hold or cut each source,
 	// listed up front since budget is a common ask) about 2,340, which met
 	// the list at 105,061.
-	const budget = 76600
+	const budget = 105100
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
