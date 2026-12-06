@@ -983,8 +983,17 @@ class ReportsController
             $groupOrder = ", ref.{$bd['id']} IS NULL, ref.{$bd['id']} ASC";
         }
 
-        // Pacing distinguishes missing revenue from signed amounts that cancel within a bucket.
-        $revenueSelect = $includeRevenueEvidence ? 'MAX(de.income <> 0) as revenue_recorded,' : '';
+        // The rollup can net a sale and its full refund to zero while keeping
+        // the lead. Check the counted ledger only where that evidence matters.
+        $revenueSelect = '';
+        if ($includeRevenueEvidence) {
+            $counted = LedgerReportSql::countedPredicate('pacing_value');
+            $revenueSelect = "MAX(de.income <> 0 OR (de.leads > 0 AND EXISTS (
+                SELECT 1 FROM 202_conversion_logs pacing_value
+                WHERE pacing_value.user_id = de.user_id AND pacing_value.click_id = de.click_id
+                  AND pacing_value.click_payout <> 0 AND $counted
+            ))) AS revenue_recorded,";
+        }
         $sql = "SELECT
                 $groupExpr as period,
                 $groupSelect

@@ -222,6 +222,38 @@ final class PacingIntegrationTest extends TestCase
         }
     }
 
+    public function testASameClickFullRefundKeepsItsObservedZero(): void
+    {
+        $user = self::USER;
+        $network = self::$networks['search'];
+        $time = self::localTime('2026-12-04 12:00:00');
+        $params = ['ppc_network_id' => (string) $network];
+        self::$db->begin_transaction();
+        try {
+            $click = self::$db->query("SELECT click_id FROM 202_dataengine
+                WHERE user_id = $user AND ppc_network_id = $network AND click_time = $time")->fetch_row()[0];
+            self::q("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $click, campaign_id = 1,
+                click_time = $time, conv_time = $time, click_payout = 30, deleted = 1,
+                time_difference = '', user_agent = '', payable = 1, currency = 'USD'");
+            $sale = self::$db->insert_id;
+            self::assertNull($this->pacing($params)['so_far']['revenue'], 'a deleted sale is not evidence');
+
+            self::q("UPDATE 202_conversion_logs SET deleted = 0 WHERE conv_id = $sale AND user_id = $user");
+            self::q("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $click, campaign_id = 1,
+                click_time = $time, conv_time = $time, click_payout = -30, reverses_conv_id = $sale,
+                time_difference = '', user_agent = '', payable = 1, currency = 'USD'");
+            // The production rollup keeps the seeded lead and nets the two amounts to zero.
+            $refund = $this->pacing($params);
+            self::assertSame(0.0, $refund['days'][3]['revenue']);
+            self::assertSame(0.0, $refund['so_far']['revenue']);
+            self::assertNull($refund['forecast']['revenue']);
+            self::assertNull($refund['forecast']['roas']);
+            self::assertNull($this->pacing(['ppc_network_id' => (string) self::$networks['social']])['so_far']['revenue']);
+        } finally {
+            self::$db->rollback();
+        }
+    }
+
     public function testAReportFilterNarrowsTheDays(): void
     {
         $a = $this->pacing(['ppc_network_id' => (string) self::$networks['search']]);
