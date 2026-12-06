@@ -134,6 +134,15 @@ final class WasteExactNegativesIntegrationTest extends TestCase
             'wxn site:www.example.com dark chocolate east' => [self::USER, 30.0, 0],
             'wxn site:www.example.com dark chocolate west' => [self::USER, 31.0, 0],
             'wxn site:www.example.com dark chocolate north' => [self::USER, 32.0, 0],
+            'wxn [site:wrapped.example.com] dark chocolate east' => [self::USER, 30.0, 0],
+            'wxn [site:wrapped.example.com] dark chocolate west' => [self::USER, 31.0, 0],
+            'wxn [site:wrapped.example.com] dark chocolate north' => [self::USER, 32.0, 0],
+            'wxn "site:quoted.example.com" dark chocolate east' => [self::USER, 30.0, 0],
+            'wxn "site:quoted.example.com" dark chocolate west' => [self::USER, 31.0, 0],
+            'wxn "site:quoted.example.com" dark chocolate north' => [self::USER, 32.0, 0],
+            'wxn -site:negated.example.com dark chocolate east' => [self::USER, 30.0, 0],
+            'wxn -site:negated.example.com dark chocolate west' => [self::USER, 31.0, 0],
+            'wxn -site:negated.example.com dark chocolate north' => [self::USER, 32.0, 0],
             'wxn blue+car today' => [self::USER, 30.0, 0],
             'wxn blue+car tomorrow' => [self::USER, 31.0, 0],
             'wxn blue+car later' => [self::USER, 32.0, 0],
@@ -141,8 +150,8 @@ final class WasteExactNegativesIntegrationTest extends TestCase
             'wxn flowers delivery west' => [self::USER, 32.0, 0],
             'wxn flowers delivery north' => [self::USER, 33.0, 0],
             'wxn chocolate dark' => [self::USER, 6.0, 1],
-            'wxn local flowers here' => [self::USER, 6.0, 1],
-            'wxn local delivery here' => [self::USER, 6.0, 1],
+            'wxn flowers&weed+care today' => [self::USER, 6.0, 1],
+            'wxn delivery*weed+care today' => [self::USER, 6.0, 1],
         ]);
         try {
             $answer = (new ReportsController(self::$db, self::USER))->waste(
@@ -153,8 +162,10 @@ final class WasteExactNegativesIntegrationTest extends TestCase
             self::assertDoesNotMatchRegularExpression('/[!,@]|site:|blue\+car/', $exact['text']);
             self::assertSame([4, 196.0], [$exact['count'], $exact['saves']]);
             self::assertStringContainsString('"flowers delivery"', $phrases['text']);
-            self::assertDoesNotMatchRegularExpression('/\b(?:site|wwwexamplecom|blue|car)\b/', $phrases['text']);
+            self::assertDoesNotMatchRegularExpression('/\b(?:site|wwwexamplecom|wrappedexamplecom|quotedexamplecom|negatedexamplecom|blue|car)\b/', $phrases['text']);
             $drains = array_column($answer['word_drains'], null, 'phrase');
+            self::assertArrayNotHasKey('flowers', $drains);
+            self::assertArrayNotHasKey('delivery', $drains);
             self::assertSame([3, 96.0], [$drains['flowers delivery']['rows'], $drains['flowers delivery']['overspend']]);
         } finally {
             self::cleanUp();

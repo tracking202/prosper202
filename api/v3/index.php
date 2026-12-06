@@ -836,6 +836,13 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // Each location's chance of beating the target and the bid change
+            // it earns name every location's results: asked for, not masked,
+            // as Analyze › Geo Confidence is.
+            $r->get('/geo', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->geo($queryParams);
+            });
             // The wasted money and the rows to cut are campaign data through
             // and through (a masked answer would still name every loser and
             // its odds): asked for, not masked, as Analyze › Wasted Spend is.
@@ -1849,7 +1856,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|'
                     . 'waste|bot-clicks|budget-curves|channel-mix|claims|hour-by-day|fatigue|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',

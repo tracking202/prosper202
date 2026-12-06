@@ -223,6 +223,10 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/geo: each country's, region's or city's
+                    // chance of beating the CPA or ROAS target and the bid
+                    // change it earns (`p202 report geo`).
+                    'report_geo' => true,
                     // GET /reports/waste: each breakdown row's odds of losing
                     // money, the wasted total, and lists to paste into each
                     // ad platform. `report losers` reads each row's
