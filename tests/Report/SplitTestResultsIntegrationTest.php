@@ -288,6 +288,20 @@ final class SplitTestResultsIntegrationTest extends TestCase
         self::assertSame('sti offer', $byId['analysis']['versions'][0]['name']);
     }
 
+    public function testControlIdTakesPrecedenceOverAnIdenticalDestinationName(): void
+    {
+        $i = self::$ids;
+        $control = $i['dA'];
+        $other = $i['dB'];
+        self::q("UPDATE 202_rotator_rules_redirects SET name = '$control' WHERE id = $other");
+        try {
+            $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window(['control' => (string) $control]))['data'];
+            self::assertSame('Offer A', $data['analysis']['versions'][0]['name']);
+        } finally {
+            self::q("UPDATE 202_rotator_rules_redirects SET name = '' WHERE id = $other");
+        }
+    }
+
     /**
      * The pace (first click, days run, visitors a day) is the tested
      * versions' own: a version at weight 0 and a click outside the test
