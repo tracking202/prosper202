@@ -380,12 +380,43 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame(['EUR'], $export->currencies);
     }
 
-    public function testSparseTypeLabelsBeforeTheAccountTotalMustReconcile(): void
+    /** @dataProvider campaignSummaryLayouts */
+    public function testSparseTypeLabelsReconcileAllTheTotals(string $export, float $cost, int $campaigns): void
+    {
+        $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export])['data'];
+        self::assertSame($cost, $answer['totals']['cost']);
+        self::assertSame($campaigns, $answer['read']['campaigns']);
+    }
+
+    /** @return iterable<string, array{string, float, int}> */
+    public static function campaignSummaryLayouts(): iterable
+    {
+        yield 'subtotals before the account total' => [
+            "Campaign,Campaign type,Cost (EUR)\nOak,Search,73\nPine,Shopping,24\n"
+            . "Total: Search campaigns,Search,73\nTotal: Shopping campaigns,Shopping,24\nTotal: Account,,97\n",
+            97.0,
+            2,
+        ];
+        yield 'detail after the account total' => [
+            "Campaign,Campaign type,Cost (EUR)\nOak,Search,61\nTotal: Account,,87\n"
+            . "Total: Search campaigns,Search,26\n",
+            87.0,
+            2,
+        ];
+        yield 'zero-spend subtotal identified by clicks and conversions' => [
+            "Campaign,Campaign type,Cost (EUR),Clicks,Conversions\nOak,Search,0,6,2\nPine,Shopping,26,9,3\n"
+            . "Total: Search campaigns,Search,0,6,2\nTotal: Account,,26,15,5\n",
+            26.0,
+            2,
+        ];
+    }
+
+    public function testEqualNetSpendDoesNotResolveAmbiguousSignedSubtotals(): void
     {
         $this->expectException(ValidationException::class);
         (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
-            'export' => "Campaign,Campaign type,Cost (EUR)\nOak,Search,73\nPine,Shopping,24\n"
-                . "Total: Search campaigns,Search,73\nTotal: Shopping campaigns,Shopping,24\nTotal: Account,,97\n",
+            'export' => "Campaign,Campaign type,Cost (EUR)\nOak,Search,31\nPine,Shopping,(31)\n"
+                . "Total: Search campaigns,Search,31\nTotal: Shopping campaigns,Shopping,(31)\nTotal: Account,,0\n",
         ]);
     }
 

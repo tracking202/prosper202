@@ -266,7 +266,7 @@ var searchTasks = []searchTask{
 		Phrases: []string{"ad fatigue", "creative fatigue", "which ads are wearing out", "when to refresh an ad",
 			"creative refresh dates", "is my ad worn out"}},
 	{Run: "p202 report account-health --file export.csv", Pages: []string{"Analyze › Account Health"},
-		Phrases: []string{"account health", "audit my google ads account", "ad account audit", "google ads export",
+		Phrases: []string{"account health", "audit my google ads account", "ad account audit", "google ads export", "google ads keyword report",
 			"keywords with no sales", "missing negative keywords", "match types and negatives", "quality score check"}},
 	{Run: "p202 report budget", Pages: []string{"Analyze › Budget Curves"},
 		Phrases: []string{"budget curves", "returns curve", "diminishing returns", "where to move budget",

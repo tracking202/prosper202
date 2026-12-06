@@ -103,6 +103,8 @@ final class ExportReader
     private const array TOTAL_LABEL_COLUMNS = ['campaign', 'adgroup', 'keyword', 'negkw', 'term', 'cstatus', 'gstatus', 'status'];
     private const array ID_HEADERS = ['campaign id', 'ad group id', 'ad id', 'keyword id', 'criterion id'];
     private const array EMPTY_DIMENSIONS = ['', '--', '-', '—', '–', 'n/a'];
+    private const array ADDITIVE_METRICS = ['impr', 'clicks', 'cost', 'conv', 'value'];
+    private const string AMBIGUOUS_TOTALS = 'The export has campaign names that could be campaign-type totals. Include campaign status and campaign IDs when you export it.';
 
     /** @var array<string, string>|null */
     private static ?array $lookup = null;
@@ -211,10 +213,11 @@ final class ExportReader
                 isset($idx['adgroup']) => 'adgroup',
                 default => 'campaign',
             };
-            $overall = false;
-            $ambiguousTypeLabel = false;
-            $campaignSpend = 0.0;
-            $reportedSpend = NAN;
+            $metricColumns = $report === 'campaign'
+                ? array_intersect_key($idx, array_fill_keys(self::ADDITIVE_METRICS, true)) : [];
+            $detailTotals = [];
+            $reportedTotals = [];
+            $ambiguousRows = [];
             foreach (array_keys($idx) as $k) {
                 if ($k !== 'negkw') {
                     $b->has[$k] = true;
@@ -232,12 +235,17 @@ final class ExportReader
                         throw new \InvalidArgumentException('The export has a totals label in a monetary column. Include the report name and status columns when you export it.');
                     }
                 }
-                $hadOverall = $overall;
-                if (self::isTotalRow($r, $totalContext, $labelColumn, $report, $overall, $ambiguousTypeLabel)) {
-                    if (!$hadOverall && $overall && $ambiguousTypeLabel && isset($idx['cost'])) {
-                        $cell = $r[$idx['cost']] ?? '';
-                        self::parseMoneyCell($cell);
-                        $reportedSpend = Numbers::num($cell);
+                $total = self::totalRow($r, $totalContext, $labelColumn, $report);
+                if ($total === 'ambiguous') {
+                    if (count($ambiguousRows) === 12) {
+                        throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
+                    }
+                    $ambiguousRows[] = $r;
+                    continue;
+                }
+                if ($total !== null) {
+                    if ($total === 'overall' && $metricColumns !== [] && count($reportedTotals) < 8) {
+                        $reportedTotals[] = $r;
                     }
                     $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
                     continue;
@@ -250,17 +258,37 @@ final class ExportReader
                 foreach ($idx as $k => $i) {
                     $o[$k] = $r[$i] ?? '';
                 }
-                if ($report === 'campaign' && ($o['campaign'] ?? '') !== '' && isset($o['cost'])) {
-                    $cost = Numbers::num($o['cost']);
-                    $campaignSpend += is_finite($cost) ? $cost : 0.0;
+                if ($metricColumns !== [] && ($o['campaign'] ?? '') !== '') {
+                    foreach (self::totalMetrics($r, $metricColumns, []) as $key => $amount) {
+                        $detailTotals[$key] = ($detailTotals[$key] ?? 0.0) + $amount;
+                    }
                 }
                 $o['neg'] = $neg || preg_match('/negative/i', $o['match'] ?? '') === 1;
                 $b->add($blocks, $o);
             }
-            // A sparse type label above the total might also be a real name.
-            // Require the detail spend to reconcile before using such rows.
-            if ($ambiguousTypeLabel && (!is_finite($reportedSpend) || abs($campaignSpend - $reportedSpend) > 0.00001)) {
-                throw new \InvalidArgumentException('The export has a campaign name that could be a campaign-type total. Include the campaign status and campaign ID columns or the overall total when you export it.');
+            if ($ambiguousRows !== []) {
+                $metrics = static fn (array $row): array => self::totalMetrics($row, $metricColumns, $moneyColumns);
+                $detailMask = self::reconcileTotals(
+                    $detailTotals,
+                    array_map($metrics, $ambiguousRows),
+                    array_map($metrics, $reportedTotals)
+                );
+                foreach ($ambiguousRows as $i => $row) {
+                    if (($detailMask & (1 << $i)) === 0) {
+                        $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
+                        continue;
+                    }
+                    self::readCurrencies($row, $moneyColumns, $currencyColumns, $priceColumns, $currencies);
+                    $detail = ['neg' => false];
+                    foreach ($idx as $key => $position) {
+                        $detail[$key] = $row[$position] ?? '';
+                    }
+                    $b->add($blocks, $detail);
+                    $rowCount++;
+                }
+                if ($rowCount > self::MAX_ROWS) {
+                    throw new \InvalidArgumentException('The export has more than ' . number_format(self::MAX_ROWS) . ' rows. Export fewer reports, or fewer campaigns at a time, and check the rest separately.');
+                }
             }
             $blocks++;
         }
@@ -277,19 +305,17 @@ final class ExportReader
     /**
      * A label can appear in a name or status column, or in the first
      * leading label column of a customized report. A type label in a name
-     * column follows the overall total. In a status column it is explicit.
+     * column without other detail needs reconciliation against the total.
      *
      * @param list<string> $row
      * @param array<int, string> $context
      */
-    private static function isTotalRow(
+    private static function totalRow(
         array $row,
         array $context,
         ?int $labelColumn,
-        string $report,
-        bool &$overall,
-        bool &$ambiguousTypeLabel
-    ): bool {
+        string $report
+    ): ?string {
         $label = $labelColumn === null ? '' : strtolower($row[$labelColumn] ?? '');
         $markers = $label === '' ? [] : ['label' => $label];
         $campaignType = '';
@@ -305,7 +331,7 @@ final class ExportReader
             if (!in_array($key, self::TOTAL_LABEL_COLUMNS, true)
                 || preg_match(self::TOTAL_LABEL, $value) !== 1
             ) {
-                return false;
+                return null;
             }
             $markers[$key] = $value;
         }
@@ -317,8 +343,7 @@ final class ExportReader
             $label = $match[1] ?? '';
             $entity = self::TOTAL_ENTITIES[$report];
             if ($campaignType === '' && preg_match('/\A(?:account|' . $entity . ')?\z/', $label) === 1) {
-                $overall = true;
-                return true;
+                return 'overall';
             }
             if (preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')(?: campaigns?)?\z/', $label) !== 1
                 || ($campaignType !== '' && preg_replace('/ campaigns?\z/', '', $label) !== $campaignType)
@@ -328,17 +353,94 @@ final class ExportReader
             if (in_array($report, ['campaign', 'keyword'], true)
                 && in_array($key, ['label', 'cstatus', 'gstatus', 'status'], true)
             ) {
-                return true;
+                return 'subtotal';
             }
             if ($report === 'campaign' && $key === 'campaign') {
-                if ($overall) {
-                    return true;
-                }
-                $ambiguousTypeLabel = true;
+                return 'ambiguous';
             }
         }
 
+        return null;
+    }
+
+    /**
+     * @param list<string> $row
+     * @param array<string, int> $columns
+     * @param array<int, ?string> $moneyColumns
+     * @return array<string, float>
+     */
+    private static function totalMetrics(array $row, array $columns, array $moneyColumns): array
+    {
+        $metrics = [];
+        foreach ($columns as $key => $i) {
+            $cell = $row[$i] ?? '';
+            if (array_key_exists($i, $moneyColumns)) {
+                self::parseMoneyCell($cell);
+            }
+            $number = Numbers::num($cell);
+            if (is_finite($number)) {
+                $metrics[$key] = $number;
+            }
+        }
+
+        return $metrics;
+    }
+
+    /**
+     * @param array<string, float> $detail
+     * @param list<array<string, float>> $reported
+     */
+    private static function totalsAgree(array $detail, array $reported): bool
+    {
+        if ($detail === []) {
+            return false;
+        }
+        foreach ($reported as $candidate) {
+            foreach ($detail as $key => $amount) {
+                if (!isset($candidate[$key]) || abs($candidate[$key] - $amount) > 0.00001) {
+                    continue 2;
+                }
+            }
+            return true;
+        }
+
         return false;
+    }
+
+    /**
+     * Require a unique interpretation of the sparse rows. Enumerating both
+     * interpretations is bounded by the twelve permitted candidate rows.
+     *
+     * @param array<string, float> $detail
+     * @param list<array<string, float>> $ambiguous
+     * @param list<array<string, float>> $reported
+     */
+    private static function reconcileTotals(array $detail, array $ambiguous, array $reported): int
+    {
+        $match = null;
+        // Every metric seen in any candidate must appear in the confirming total.
+        foreach ($ambiguous as $row) {
+            $detail += array_fill_keys(array_keys($row), 0.0);
+        }
+        for ($mask = 0; $mask < 1 << count($ambiguous); $mask++) {
+            $sum = $detail;
+            foreach ($ambiguous as $i => $row) {
+                if (($mask & (1 << $i)) === 0) {
+                    continue;
+                }
+                foreach ($row as $key => $amount) {
+                    $sum[$key] += $amount;
+                }
+            }
+            if (self::totalsAgree($sum, $reported)) {
+                if ($match !== null) {
+                    throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
+                }
+                $match = $mask;
+            }
+        }
+
+        return $match ?? throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
     }
 
     /**
