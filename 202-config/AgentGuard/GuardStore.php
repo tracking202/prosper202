@@ -93,13 +93,17 @@ final class GuardStore
     public function setKilled(int $userId, bool $killed, string $by, int $now, bool $automatic = false): bool
     {
         // The saved policy can change between evaluation and the write.
-        $eligible = $automatic
-            ? " AND enabled = 1 AND killed = 0 AND JSON_UNQUOTE(JSON_EXTRACT(policy, '$.mode')) = 'enforce'"
-            : '';
         $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
-            . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ? WHERE user_id = ?' . $eligible);
+            . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ?'
+            . ' WHERE user_id = ? AND CASE'
+            . ' WHEN ? = 0 THEN 1'
+            . ' WHEN enabled = 1 AND killed = 0 AND JSON_VALID(policy)'
+            . " THEN JSON_UNQUOTE(JSON_EXTRACT(policy, ?)) = 'enforce'"
+            . ' ELSE 0 END');
         $by = mb_substr($by, 0, 64);
-        $this->conn->bind($stmt, 'iisisi', [$killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by, $userId]);
+        $this->conn->bind($stmt, 'iisisiis', [
+            $killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by, $userId, $automatic ? 1 : 0, '$' . '.mode',
+        ]);
         $this->conn->executeUpdate($stmt);
 
         // Whether the row is there, not whether its policy reads: the switch
