@@ -1196,31 +1196,94 @@ a.p202-sort:hover {
     text-align: center;
 }
 
-/* ---------- Curve ---------- */
+/* ---------- Returns curves (Analyze › Budget Curves) ---------- */
+
+.p202-curves {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 0.75rem;
+}
 
 .p202-curve {
     display: block;
-}
-
-.p202-curve__grid {
-    stroke: var(--bs-border-color);
+    width: 100%;
+    height: auto;
+    overflow: visible;
 }
 
 .p202-curve__axis {
-    fill: var(--bs-secondary-color);
+    stroke: var(--bs-border-color);
+    stroke-width: 1;
 }
 
 .p202-curve__band {
+    fill: var(--p202-accent-soft);
+    stroke: none;
+}
+
+.p202-curve__line {
+    fill: none;
+    stroke: var(--p202-accent);
+    stroke-width: 2;
+}
+
+.p202-curve__day {
+    fill: var(--bs-secondary-color);
+    opacity: 0.55;
+}
+
+.p202-curve__now {
+    stroke: var(--bs-secondary-color);
+    stroke-width: 1.5;
+    stroke-dasharray: 3 3;
+}
+
+.p202-curve__next {
+    stroke: var(--p202-good);
+    stroke-width: 1.5;
+}
+
+.p202-curve__label {
+    fill: var(--bs-secondary-color);
+    font-size: 11px;
+}
+
+.p202-curve__tick {
+    fill: var(--bs-secondary-color);
+    font-size: 10px;
+}
+
+.p202-curve__even {
+    stroke: var(--p202-bad, var(--bs-danger));
+    stroke-width: 1.5;
+    stroke-dasharray: 1 3;
+}
+
+/* ---------- Curve ---------- */
+
+.p202-cohort-curve {
+    display: block;
+}
+
+.p202-cohort-curve__grid {
+    stroke: var(--bs-border-color);
+}
+
+.p202-cohort-curve__axis {
+    fill: var(--bs-secondary-color);
+}
+
+.p202-cohort-curve__band {
     fill: var(--bs-primary);
     opacity: 0.15;
 }
 
-.p202-curve__line {
+.p202-cohort-curve__line {
     fill: none;
     stroke: var(--bs-primary);
     stroke-width: 2;
 }
 
-.p202-curve__dot {
+.p202-cohort-curve__dot {
     fill: var(--bs-body-color);
 }

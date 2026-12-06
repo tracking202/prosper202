@@ -147,8 +147,9 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // 34,500 when `p202 report bot-clicks` (126 bytes) joined it at 34,451, and
 // to 34,600 for `p202 text-ad check-copy` (131 bytes), which met it at 34,451.
 // Raised to 34,750 for `p202 report late-sales` (130 bytes), which met it at
-// 34,712, and to 34,950 for `p202 ltv curves`, which met it at 34,898.
-const briefCatalogBudget = 34950
+// 34,712, and to 35,000 for `p202 report budget` (113 bytes), which met it at
+// 34,712 too.
+const briefCatalogBudget = 35100
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

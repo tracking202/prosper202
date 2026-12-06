@@ -149,28 +149,28 @@ $chart = static function (array $curve) use ($e): string {
         }
         if ($p['observed'] !== null) {
             $dots .= '<circle cx="' . round($x($p['month']), 1) . '" cy="' . round($y($p['observed']), 1)
-                . '" r="3" class="p202-curve__dot"><title>' . $e('Month ' . $p['month'] . ': '
+                . '" r="3" class="p202-cohort-curve__dot"><title>' . $e('Month ' . $p['month'] . ': '
                 . number_format($p['observed'] * 100, 1) . '% still active') . '</title></circle>';
         }
     }
     $grid = '';
     foreach ([0, 0.25, 0.5, 0.75, 1] as $s) {
         $grid .= '<line x1="' . $left . '" x2="' . ($w - 10) . '" y1="' . round($y($s), 1) . '" y2="'
-            . round($y($s), 1) . '" class="p202-curve__grid" />'
+            . round($y($s), 1) . '" class="p202-cohort-curve__grid" />'
             . '<text x="' . ($left - 6) . '" y="' . round($y($s) + 4, 1) . '" text-anchor="end" font-size="11"'
-            . ' class="p202-curve__axis">' . (int) ($s * 100) . '%</text>';
+            . ' class="p202-cohort-curve__axis">' . (int) ($s * 100) . '%</text>';
     }
     foreach ([0, 6, 12, 18, 24, 30, 36] as $m) {
         $grid .= '<text x="' . round($x($m), 1) . '" y="' . ($h - 6) . '" text-anchor="middle" font-size="11"'
-            . ' class="p202-curve__axis">' . $m . '</text>';
+            . ' class="p202-cohort-curve__axis">' . $m . '</text>';
     }
     $band = $upper === [] ? '' : '<polygon points="' . implode(' ', array_merge($upper, array_reverse($lower)))
-        . '" class="p202-curve__band" />';
+        . '" class="p202-cohort-curve__band" />';
 
-    return '<svg viewBox="0 0 ' . $w . ' ' . $h . '" width="100%" class="p202-curve" role="img" aria-label="'
+    return '<svg viewBox="0 0 ' . $w . ' ' . $h . '" width="100%" class="p202-cohort-curve" role="img" aria-label="'
         . $e('Share of customers still active by months since first payment: fitted curve, likely range and what'
         . ' cohorts showed') . '">' . $grid . $band . '<polyline points="' . implode(' ', $line)
-        . '" class="p202-curve__line" />' . $dots . '</svg>';
+        . '" class="p202-cohort-curve__line" />' . $dots . '</svg>';
 };
 
 template_top('Cohort curves');

@@ -59,8 +59,10 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// about 410; report_summary's compare and report_timeseries' group_by
 	// about 360; autopilot_suggest (every traffic source account's moves for
 	// a user's own Claude to review, read-only, seed and step left out)
-	// about 1,450.
-	const budget = 102720
+	// about 1,450; report_budget_curves (scale, hold or cut each source,
+	// listed up front since budget is a common ask) about 2,340, which met
+	// the list at 105,061.
+	const budget = 105100
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
@@ -86,9 +88,10 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// 40,000 for the eight review_plan tools (6,759), which met the list at
 	// 35,811, to 45,900 for report_bot_clicks, which brought it to 45,856, and
 	// to 47,300 for text_ad_check_copy, which met it at 45,856.
-	// Raised to 49,600 for report_late_sales, which met it at 49,562, and to 51,000
-	// for ltv_cohort_curves, which met it at 50,922.
-	const budget = 51000
+	// Raised to 49,600 for report_late_sales, which met it at 49,562, and to
+	// 52,500 for report_budget_curves, which brought it to 52,158 (it moved
+	// to the always-loaded catalogue later).
+	const budget = 52500
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -412,6 +415,7 @@ var mcpDeferredAnswerSources = map[string]string{
 	"ppc-account":   "PpcAccountPixelsController.php",
 	"maxx":          "MaxxController.php",
 	"ltv curves":    "CohortCurvesController.php",
+	"report budget": "BudgetCurvesController.php",
 	"text-ad":       "TextAdsController.php",
 	"report":        "ReportsController.php",
 	"skill":         "SkillsController.php",
@@ -424,8 +428,7 @@ var mcpDeferredAnswerSources = map[string]string{
 func TestMCPDeferredNotesNameKeysTheAnswerCarries(t *testing.T) {
 	named := 0
 	for _, s := range mcpDeferredToolSpecs {
-		// A command group whose tools answer from different controllers lists each by its first two words.
-		file, ok := mcpDeferredAnswerSources[strings.Join(s.Command[:min(2, len(s.Command))], " ")]
+		file, ok := mcpDeferredAnswerSources[strings.Join(s.Command, " ")]
 		if !ok {
 			file, ok = mcpDeferredAnswerSources[s.Command[0]]
 		}
