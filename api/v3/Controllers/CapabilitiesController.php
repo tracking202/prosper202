@@ -232,6 +232,10 @@ class CapabilitiesController
                     // the target and the day its replacement should be live
                     // (access_to_campaign_data).
                     'report_fatigue' => true,
+                    // GET /reports/client: a report to hand a client, this
+                    // window against the one before, as fields, text and an
+                    // HTML document.
+                    'report_client' => true,
                     // POST /reports/account-health: a Google Ads export
                     // checked against the account health rules, its waste
                     // judged on a traffic source's tracked sales when one is

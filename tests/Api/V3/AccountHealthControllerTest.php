@@ -723,6 +723,23 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testLiteralQuoteAfterAnInactiveDelimiterDoesNotHideAReportSeparator(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $examples = [
+            ["Campaign\tCost (EUR)", "Oak,\"West\t117", "Campaign\tCost (EUR)", "Cedar\t48"],
+            ["Campaign,Cost (EUR)", "Oak;\"West,117", "Campaign,Cost (EUR)", "Cedar,48"],
+            ["Campaign;Cost (EUR)", "Oak,\"West;117", "Campaign\tCost (EUR)", "Cedar\t48"],
+        ];
+        foreach (["\n", "\r\n"] as $newline) {
+            foreach ($examples as [$firstHeader, $firstRow, $secondHeader, $secondRow]) {
+                $export = implode($newline, [$firstHeader, $firstRow, '', $secondHeader, $secondRow]);
+                $totals = $controller->check(['export' => $export])['data']['totals'];
+                self::assertSame(165.0, $totals['cost']);
+            }
+        }
+    }
+
     public function testADataRowCanUseNamesThatAlsoAppearInHeaders(): void
     {
         $export = "Campaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nCampaign,Desk,Clicks,23,28,1\n";

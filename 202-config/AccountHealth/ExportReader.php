@@ -517,12 +517,21 @@ final class ExportReader
     private static function chunks(string $text): \Generator
     {
         $start = 0;
+        $lineStart = 0;
         $field = 0;
         $canOpenQuote = true;
         $cursor = 0;
         $length = strlen($text);
+        $delimiter = ',';
         while ($cursor < $length) {
-            $cursor += strcspn($text, "\"\n\t,;", $cursor);
+            if ($cursor === $lineStart) {
+                $line = substr($text, $cursor, strcspn($text, "\n", $cursor));
+                if (self::mightContainReportHeader([$line], false)) {
+                    // A concatenated report may switch dialect even before separator validation.
+                    $delimiter = self::headerDelimiter($line) ?? $delimiter;
+                }
+            }
+            $cursor += strcspn($text, "\"\n" . $delimiter, $cursor);
             if ($cursor >= $length) {
                 break;
             }
@@ -549,8 +558,11 @@ final class ExportReader
                     }
                     $cursor += strlen($m[0]) - 1;
                     $start = $cursor + 1;
+                    $delimiter = ',';
                 }
-                // A pasted block can be followed by a header using another delimiter.
+                if ($character === "\n") {
+                    $lineStart = $cursor + 1;
+                }
                 $field = $cursor + 1;
                 $canOpenQuote = true;
             }
@@ -898,22 +910,32 @@ final class ExportReader
     {
         // A later report using another delimiter must not hide the first report's header from the reader.
         foreach (array_slice(preg_split('/\r?\n/', $text, 9) ?: [], 0, 8) as $line) {
-            $best = null;
-            $matches = 1;
-            foreach (self::DELIMITERS as $delimiter) {
-                $cells = self::csv($line, $delimiter)[0] ?? [];
-                $columns = array_unique(array_filter(array_map([self::class, 'columnOf'], $cells)));
-                if (count($columns) > $matches && array_intersect(self::REPORT_DIMENSIONS, $columns) !== []) {
-                    $best = $delimiter;
-                    $matches = count($columns);
-                }
-            }
-            if ($best !== null) {
-                return $best;
+            $delimiter = self::headerDelimiter($line);
+            if ($delimiter !== null) {
+                return $delimiter;
             }
         }
 
         return self::sniff($text);
+    }
+
+    private static function headerDelimiter(string $line): ?string
+    {
+        $best = null;
+        $matches = 1;
+        foreach (self::DELIMITERS as $delimiter) {
+            if (!str_contains($line, $delimiter)) {
+                continue;
+            }
+            $cells = self::csv($line, $delimiter)[0] ?? [];
+            $columns = array_unique(array_filter(array_map([self::class, 'columnOf'], $cells)));
+            if (count($columns) > $matches && array_intersect(self::REPORT_DIMENSIONS, $columns) !== []) {
+                $best = $delimiter;
+                $matches = count($columns);
+            }
+        }
+
+        return $best;
     }
 
     /** Tab, comma or semicolon: the one that gives the most lines the same, widest cell count. */
