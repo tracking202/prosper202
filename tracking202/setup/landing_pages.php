@@ -762,6 +762,17 @@ if ($error) {
 							<?php } ?>
 							<?php if ($priceResultsError) { ?>
 								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>
+							<?php } elseif ($priceResults !== null && $priceResults['analysis'] === null) { ?>
+							    <h3 class="h6 mt-4 mb-2" id="price-results">Observed average sale prices</h3>
+							    <ul class="list-unstyled mb-2">
+							        <?php foreach ($priceResults['versions'] as $priceVersion) {
+							            if (!$priceVersion['tested'] || $priceVersion['price'] === null) {
+							                continue;
+							            } ?>
+							            <li><?php echo p202_setup_e($priceVersion['name']); ?>: <?php echo p202_setup_e(dollar_format((float) $priceVersion['price'], $priceResults['currency'])); ?></li>
+							        <?php } ?>
+							    </ul>
+							    <p class="form-text">To compare fixed prices, use <code>p202 landing-page price-test <?php echo (int) $row['landing_page_id']; ?> --prices</code>.</p>
 							<?php } elseif ($priceResults !== null) {
 								$priceAnalysis = $priceResults['analysis'];
 								$priceMoney = static fn (int|float|null $x): string => $x === null ? '–' : p202_setup_e(dollar_format((float) $x, $priceResults['currency'], $x > 0 && $x < 0.01));
