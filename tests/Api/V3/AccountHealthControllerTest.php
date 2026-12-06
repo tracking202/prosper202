@@ -681,7 +681,16 @@ final class AccountHealthControllerTest extends TestCase
         $eur = "Campaign,Cost (EUR)\nMaple,100\n";
         $usd = "Campaign,Cost (USD)\nCedar,50\n";
         $usdTsv = "Campaign\tCost (USD)\nCedar\t50\n";
-        foreach ([[$eur, $usd], [$usd, $eur], [$eur, $usdTsv], [$usdTsv, $eur]] as [$first, $second]) {
+        $pairs = [[$eur, $usd], [$usd, $eur], [$eur, $usdTsv], [$usdTsv, $eur]];
+        foreach (['', '--', 'N/A'] as $missing) {
+            $pairs[] = [$eur, str_replace('Cedar,50', "Cedar,$missing\nBirch,50", $usd)];
+            $pairs[] = [$usd, str_replace('Maple,100', "Maple,$missing\nLinden,100", $eur)];
+            $pairs[] = [$eur, str_replace("Cedar\t50", "Cedar\t$missing\nBirch\t50", $usdTsv)];
+        }
+        $usdMultiline = "Campaign;Cost (USD)\n\"Cedar\nBirch\";50\n";
+        $pairs[] = [$eur, $usdMultiline];
+        $pairs[] = [$usdMultiline, $eur];
+        foreach ($pairs as [$first, $second]) {
             foreach (['' => 'Separate pasted reports', "\n" => 'multiple currencies'] as $separator => $message) {
                 try {
                     $controller->check(['export' => $first . $separator . $second]);

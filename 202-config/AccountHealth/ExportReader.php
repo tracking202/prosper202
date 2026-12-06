@@ -543,7 +543,8 @@ final class ExportReader
     }
 
     /**
-     * Require a data row corroborating the candidate layout unless a date preamble marks the boundary.
+     * Require a data row corroborating the candidate unless a date preamble marks the boundary.
+     * Missing metrics still corroborate a new layout when the header cannot be an active data row.
      * @param \Generator<int, list<string>> $rows
      * @param list<string> $current
      * @param list<?string> $activeColumns
@@ -580,16 +581,18 @@ final class ExportReader
                 continue;
             }
             // Headline, keyword and campaign text can equal header aliases in a valid active row.
-            if (self::fitsReportRow($current, $activeColumns) && self::fitsReportRow($next, $activeColumns)) {
+            $fitsActive = self::fitsReportRow($current, $activeColumns);
+            if ($fitsActive && self::fitsReportRow($next, $activeColumns)) {
                 continue;
             }
             $sample = $next;
             if (!$sameDelimiter) {
-                $end = strpos($chunk, "\n", $nextOffset);
-                $line = substr($chunk, $nextOffset, ($end === false ? strlen($chunk) : $end) - $nextOffset);
-                $sample = self::csv($line, $delimiter)[0] ?? [];
+                $candidateRows = self::rows($chunk, $delimiter, $offset);
+                $candidateRows->rewind();
+                $candidateRows->next();
+                $sample = $candidateRows->current() ?? [];
             }
-            if (self::fitsReportRow($sample, $columns, true)) {
+            if (self::fitsReportRow($sample, $columns, $fitsActive)) {
                 return true;
             }
         }
@@ -795,15 +798,14 @@ final class ExportReader
      *
      * @return \Generator<int, list<string>>
      */
-    private static function rows(string $text, string $d): \Generator
+    private static function rows(string $text, string $d, int $offset = 0): \Generator
     {
         $row = [];
         $cell = '';
         $filled = false;
         $q = false;
         $len = strlen($text);
-        $offset = 0;
-        for ($i = 0; $i < $len; $i++) {
+        for ($i = $offset; $i < $len; $i++) {
             $c = $text[$i];
             if ($q) {
                 if ($c === '"') {
