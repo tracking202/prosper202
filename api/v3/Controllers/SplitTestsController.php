@@ -11,6 +11,8 @@ use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\LandingPageSplitTest;
 use Prosper202\Stats\SplitTestAnalysis;
@@ -76,8 +78,11 @@ final class SplitTestsController
         if (is_array($answer['data']['analysis'] ?? null)) {
             $answer['data']['analysis'] = SplitTestAnalysis::masked($answer['data']['analysis']);
         }
+        if (array_key_exists('currency', $answer['data']) && !isset($answer['data']['analysis']['revenue_per_visitor'])) {
+            $answer['data']['currency'] = null;
+        }
         /** @var array{data: array<string, mixed>} */
-        return CampaignFigures::mask($answer, CampaignFigures::SPLIT_TEST);
+        return CampaignFigures::mask($answer, [...CampaignFigures::SPLIT_TEST, 'revenue_note']);
     }
 
     /**
@@ -276,14 +281,31 @@ final class SplitTestsController
      *
      * @param list<string> $where
      * @param list<int|string> $binds
-     * @return array<string, array{visitors: int, conversions: int, revenue: float, revenue_squares: float}>
+     * @return array<string, array{visitors: int, conversions: int, revenue: float, revenue_squares: float,
+     *     currency_min: ?string, currency_max: ?string}>
      */
     private function versionRows(string $key, string $from, array $where, array $binds, string $types, string $converted): array
     {
+        // Keep the per-click rollup grain. A nonzero amount without matching
+        // ledger evidence, or a click combining currencies, has no usable unit.
+        $counted = LedgerReportSql::countedPredicate('cl');
         $stmt = $this->prepare(
-            "SELECT $key AS version_key, COUNT(*) AS visitors, SUM($converted) AS conversions,
-                    COALESCE(SUM(de.income), 0) AS revenue, COALESCE(SUM(de.income * de.income), 0) AS revenue_squares
-               FROM $from WHERE " . implode(' AND ', $where) . " GROUP BY $key"
+            "SELECT version_key, COUNT(*) AS visitors, SUM(converted) AS conversions,
+                    SUM(income) AS revenue, SUM(income * income) AS revenue_squares,
+                    MIN(income_currency) AS currency_min, MAX(income_currency) AS currency_max
+               FROM (
+                    SELECT $key AS version_key, $converted AS converted, COALESCE(de.income, 0) AS income,
+                           (SELECT CASE
+                               WHEN COUNT(*) = 0 THEN IF(COALESCE(de.income, 0) = 0, NULL, '')
+                               WHEN SUM(cl.click_payout) <> COALESCE(de.income, 0)
+                                 OR MIN(COALESCE(cl.currency, '')) <> MAX(COALESCE(cl.currency, '')) THEN ''
+                               ELSE MIN(COALESCE(cl.currency, ''))
+                           END
+                           FROM 202_conversion_logs cl
+                           WHERE cl.user_id = de.user_id AND cl.click_id = de.click_id
+                             AND cl.click_payout <> 0 AND $counted) AS income_currency
+                    FROM $from WHERE " . implode(' AND ', $where) . "
+               ) click_figures GROUP BY version_key"
         );
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Split test query failed');
@@ -301,6 +323,8 @@ final class SplitTestsController
                 'conversions' => (int) $row['conversions'],
                 'revenue' => round((float) $row['revenue'], 5),
                 'revenue_squares' => (float) $row['revenue_squares'],
+                'currency_min' => $row['currency_min'],
+                'currency_max' => $row['currency_max'],
             ];
         }
         $stmt->close();
@@ -378,6 +402,13 @@ final class SplitTestsController
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days === null ? null : ($days >= 7 ? $recent / 7 : null);
 
+        $currencies = array_unique(array_filter(
+            [...array_column($versions, 'currency_min'), ...array_column($versions, 'currency_max')],
+            static fn (?string $code): bool => $code !== null,
+        ));
+        $currency = count($currencies) === 1 ? RowCurrency::forAnswer(reset($currencies)) : null;
+        $withholdRevenue = $currency === null && $currencies !== [];
+
         $answer = [
             'versions' => array_map(static fn (array $v): array => [
                 ...array_intersect_key($v, ['id' => 1]),
@@ -386,18 +417,21 @@ final class SplitTestsController
                 'tested' => $v['weight'] > 0,
                 'visitors' => $v['visitors'],
                 'conversions' => $v['conversions'],
-                'revenue' => $v['revenue'],
+                'revenue' => $withholdRevenue ? null : $v['revenue'],
             ], $versions),
             'first_click_at' => $first,
-            'currency' => (new ReportsController($this->db, $this->userId))->accountCurrency(),
+            'currency' => $currency,
+            'revenue_note' => $withholdRevenue
+                ? 'Revenue cannot be compared because a single recorded currency could not be verified for these clicks.'
+                : null,
         ];
         $result = SplitTestAnalysis::analyze(
             array_map(static fn (array $v): array => [
                 'name' => $v['name'],
                 'visitors' => $v['visitors'],
                 'conversions' => $v['conversions'],
-                'revenue' => $v['revenue'],
-                'revenue_squares' => $v['revenue_squares'],
+                'revenue' => $withholdRevenue ? null : $v['revenue'],
+                'revenue_squares' => $withholdRevenue ? null : $v['revenue_squares'],
             ], $tested),
             [
                 'confidence' => $settings['confidence'],
@@ -471,10 +505,12 @@ final class SplitTestsController
         return [$where, $binds, $types];
     }
 
-    /** @return array{visitors: int, conversions: int, revenue: float, revenue_squares: float} */
+    /** @return array{visitors: int, conversions: int, revenue: float, revenue_squares: float,
+     *      currency_min: null, currency_max: null} */
     private static function noClicks(): array
     {
-        return ['visitors' => 0, 'conversions' => 0, 'revenue' => 0.0, 'revenue_squares' => 0.0];
+        return ['visitors' => 0, 'conversions' => 0, 'revenue' => 0.0, 'revenue_squares' => 0.0,
+            'currency_min' => null, 'currency_max' => null];
     }
 
     /**

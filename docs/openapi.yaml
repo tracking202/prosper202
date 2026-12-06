@@ -22568,7 +22568,8 @@ components:
               conversions: {type: integer, nullable: true}
               revenue: {type: number, nullable: true}
         first_click_at: {type: integer, nullable: true, description: The test's first click in the window (unix time)}
-        currency: {type: string}
+        currency: {type: string, nullable: true, description: The verified common ledger currency of the variants}
+        revenue_note: {type: string, nullable: true, description: Why monetary comparisons are unavailable}
         problems:
           type: array
           items: {type: string}

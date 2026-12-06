@@ -86,7 +86,9 @@ What it counts:
 - Filtered clicks (bots, repeat visits, the click filter) are left out unless
   `show` says otherwise, as in the reports. The window, the filters and
   `show` are the reports' own.
-- Revenue per visitor is compared too, when a variant earned.
+- Revenue per visitor is compared when a variant earned and the ledger
+  verifies a common currency. For mixed or unverified units, the report
+  withholds revenue and still compares conversion rates.
 
 What it says:
 
