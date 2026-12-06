@@ -409,6 +409,10 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_app_postbacks | $trusted' => self::POSTBACK_FIRST_COPY,
         ],
         'api/v3/Controllers/ReportsController.php' => [
+            'subquery without a WHERE | 202_dataengine | 202_dataengine'
+                => 'The first-order CTE uses filtered(), which binds de.user_id before adding the report filters.',
+            'condition built at runtime | 202_conversion_logs | l.click_id = ld.click_id AND l.user_id = ld.user_id AND {$counted}'
+                => 'The first-order ledger join ties both account and click before checking counted rows.',
             'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND ( cl.click_payout <> 0 {$explicitZero} ) AND {$counted}'
                 => 'Pacing checks the counted ledger for the report row’s own click and account.',
             'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id'

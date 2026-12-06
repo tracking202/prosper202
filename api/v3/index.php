@@ -545,6 +545,15 @@ try {
             );
         }, [$setupSection]);
 
+        // A campaign's unit economics, which its target bids are worked out
+        // from (GET /reports/bids): Setup › Campaigns' record, held to its
+        // permission. PATCH changes the figures it names; null clears one.
+        $router->group('/campaigns', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\BidsController::class;
+            $r->get('/{id}/economics', fn($ctx) => $crud($cls)->economics(PathId::of($ctx)));
+            $r->patch('/{id}/economics', fn($ctx) => $crud($cls)->updateEconomics(PathId::of($ctx), $payload));
+        }, [$setupSection]);
+
         // Setup › Check Ad Copy: pasted copy or saved text ads checked against
         // the platforms' limits and rules. Stores nothing (a read scope suffices,
         // below), no preview and nothing to stage.
@@ -854,6 +863,13 @@ try {
             $r->get('/client', function () use ($crud, $cls, $queryParams, $auth, $db) {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->clientReport($queryParams);
+            });
+            // A campaign's target bids (BidReport): priced from its payout,
+            // income and customers, so a role that does not see the
+            // campaign's figures is refused rather than shown them masked.
+            $r->get('/bids', function () use ($crud, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\BidsController::class)->bids($queryParams);
             });
             // How big a split test has to be, from the figures given
             // (TestPlansController): a calculator, reading no account data
@@ -1864,7 +1880,7 @@ try {
             'endpoints' => [
                 'versions'      => '/versions',
                 'capabilities'  => '/capabilities',
-                'campaigns'     => '/campaigns',
+                'campaigns'     => '/campaigns[/{id}[/economics]]',
                 'aff_networks'  => '/aff-networks',
                 'ppc_networks'  => '/ppc-networks',
                 'ppc_accounts'  => '/ppc-accounts',
@@ -1877,7 +1893,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
-                    . 'client|bot-clicks|budget-curves|channel-mix|claims|hour-by-day|fatigue|skills[/{id}|/check]}',
+                    . 'client|bot-clicks|budget-curves|bids|channel-mix|claims|hour-by-day|fatigue|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',

@@ -17,6 +17,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/geo` | How sure each country's, region's or city's cost per sale or return is, and the bid change it earns (see [How sure each location's results are](#how-sure-each-locations-results-are)) |
 | `GET` | `/reports/test-plan` | How big a split test that does not exist yet has to be, from the figures given: `baseline` (the rate now, a percent) and `visitors_per_day` are required; `variants` (2–10), `weights` (`70,30`), `per_variant`, `mde`, `confidence`, `power`, `one_sided`, `correction`, `cost_per_visitor`, `upstream`, `start` and `end` are optional (see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)) |
 | `GET` | `/reports/fatigue` | Which ads are wearing out, how sure that is, and when to have a new one live (see [Ad fatigue](#ad-fatigue)) |
+| `GET` | `/reports/bids` | A campaign's target bids from what a customer is worth over their lifetime (see [Target bids](#target-bids)) |
 | `GET` | `/reports/cohort-curves` | Customer retention and lifetime value by the month of first payment, overall or per traffic source, from Customer LTV's customers (see [Retention and LTV curves by cohort](20-ltv.md#retention-and-ltv-curves-by-cohort-get-reportscohort-curves)) |
 | `GET` | `/reports/pacing` | Where this month's spend lands at today's pace, and the average daily budget that lands it on a budget or a target cost per sale (see [Monthly spend pacing](#monthly-spend-pacing)) |
 | `GET` | `/reports/client` | A window written up for a client against the one before: what happened, why, what to do next (see [Client report](#client-report)) |
@@ -815,6 +816,82 @@ otherwise, and ends with yesterday: today is left out while its sales come in
 starts today is a `422` naming `period` or `time_from`. At most 500 ads are
 read, the most exposed first (`truncated`). Servers that serve it list
 `features.report_fatigue` in `/capabilities` (1.9.81 and later).
+
+## Target bids
+
+`GET /reports/bids?aff_campaign_id=12&period=last30` works out what a new
+customer of the campaign is worth over a horizon, and the cost per click,
+per customer and per 1,000 views that keeps the profit you want. Analyze ›
+Target Bids and `p202 report bids` show the same answer.
+
+Every figure is filled in for you, and the answer's `inputs` says where
+each came from:
+
+| Source | Meaning |
+| ------ | ------- |
+| `override` | given in this request (`order_value=49`, `gross_margin_pct=70`, …) |
+| `saved` | the campaign's economics (`GET`/`PATCH /campaigns/{id}/economics`) |
+| `measured` | the campaign's own figures in the window (leads per click; income per lead, before refunds when a refund rate is applied and after them when none is; the share of that income refunded, a partial refund counted as its part), and from all of its customers, whatever the window (repeat orders, monthly churn over the last 90 days, and under the `subscription` model the average monthly price when enough subscriptions stand behind it) |
+| `payout` | the campaign's payout when no sale amount was recorded in the window. An explicitly recorded zero is measured. |
+| `default` | a stand-in, named in `assumptions` when it is something only you know (gross margin 100%, keep 30% of a customer's profit) |
+
+Measured churn uses paid active subscriptions and paid cancellations from
+active status in the past 90 days. A cancellation can count once service has
+started. For older paid cancellations without a recorded prior status, the
+cancellation counts from its effective date.
+The measured monthly price requires at least 20 active subscriptions with
+positive monthly recurring revenue in the account currency.
+
+The orders model measures the first counted sale and its refunds per lead.
+Later purchases on the same click still appear in the observed income totals
+and contribute to the repeat-order evidence when linked to a customer.
+Measured revenue and refund amounts require counted ledger entries in the
+account currency that reconcile with the scoped click totals. When they
+cannot be verified, the report can still use an order value you supply.
+Changing the account currency clears saved order values and fixed costs per
+customer. Other campaign economics are preserved.
+
+The figures: `model` (`orders` or `subscription`), `order_value`,
+`monthly_churn_pct`, `repeat_orders_per_year`, `horizon_months` (1 to 60),
+`gross_margin_pct`, `payment_fees_pct`, `refund_rate_pct`,
+`fixed_cost_per_customer`, `conv_rate_pct`, `close_rate_pct` and
+`keep_profit_pct` (0 to 95). `current_cpc` is the cost per click paid now,
+the window's average when not given. A figure the answer needs and finds
+nowhere (an order value, a conversion rate) is listed in `problems`, and
+`result` is `null`.
+
+```json
+{"data": {"aff_campaign_id": 1, "currency": "USD", "model": "subscription",
+  "inputs": {"order_value": {"value": 49, "source": "saved"}, "monthly_churn_pct": {"value": 6, "source": "saved"}, "conv_rate_pct": {"value": 2, "source": "measured"}, "…": {}},
+  "result": {"lifetime_profit": 342.398728, "target_cpa": 239.679109, "max_cpa": 342.398728, "target_cpc": 4.793582, "max_cpc": 6.847975, "payback_months_target": 6.394086, "…": 0},
+  "current": {"cpc": 0.5, "source": "measured", "verdict": "under_target", "…": 0},
+  "platforms": [{"name": "Google Search", "ctr_pct": 6, "converts_pct": 100, "target_cpc": 4.793582, "max_cpc": 6.847975, "target_cpm": 287.614931, "max_cpm": 410.878473}],
+  "traffic_sources": [{"ppc_network_id": 1, "name": "Search ads", "clicks": 600, "leads": 18, "conv_rate_pct": 3, "avg_cpc": 0.7, "target_cpc": 7.190373, "max_cpc": 10.271962, "verdict": "under_target"}],
+  "drivers": [{"input": "conv_rate_pct", "label": "Click conversion rate", "target_cpc_change_if_20pct_better": 0.958716, "target_cpc_change_if_20pct_worse": -0.958716}]}}
+```
+
+`platforms` turns the target into a cost per 1,000 views with each ad
+platform's click-through rate (five defaults, or the campaign's saved list;
+this route takes no list of its own, so save one to change them);
+`traffic_sources` prices each source's own conversion rate at the campaign's
+customer value. Both sets of bids cap the estimated click-to-lead rate at 100%
+before applying the close rate. `drivers` ranks the figures by how far a 20%
+change moves the target CPC. The route takes the reports' window and filters, needs
+`access_to_campaign_data` and the `reports` read scope, and a campaign that
+is not the account's is a `404`. Servers that serve it list
+`features.report_bids` in `/capabilities` (1.9.81 and later).
+
+### A campaign's economics
+
+`GET /campaigns/{id}/economics` is what you gave the campaign, each figure
+`null` when not given, with `updated_at`. `PATCH` changes the
+figures the body names and keeps the rest; `null` clears one, so the bids go
+back to measured or default. `platforms` is a list of up to 10
+`{"name", "ctr_pct", "converts_pct"}`, `converts_pct` being how well the
+platform's clicks convert against the campaign's (100 is the same). A number
+sent as text, a value out of range or an unknown key is a `422` naming it.
+Both are Setup's: they need `access_to_setup_section` and the `campaigns`
+scope.
 
 ## Monthly spend pacing
 

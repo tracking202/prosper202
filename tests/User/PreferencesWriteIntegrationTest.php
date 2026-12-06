@@ -9,6 +9,8 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\HttpException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Conversion\Ledger\ExchangeRateCache;
+use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 
 /**
@@ -73,7 +75,8 @@ final class PreferencesWriteIntegrationTest extends TestCase
         $u = self::USER;
         foreach (["DELETE FROM 202_users WHERE user_id = $u", "DELETE FROM 202_users_pref WHERE user_id = $u",
             "DELETE FROM 202_aff_campaigns WHERE user_id = $u", "DELETE FROM 202_charts WHERE user_id = $u",
-            'DELETE FROM 202_exchange_rates', "DELETE FROM 202_currency_changes WHERE user_id = $u"] as $sql) {
+            'DELETE FROM 202_exchange_rates', "DELETE FROM 202_currency_changes WHERE user_id = $u",
+            "DELETE FROM 202_campaign_economics WHERE user_id = $u"] as $sql) {
             self::$db->query($sql);
         }
         self::$db->query("INSERT INTO 202_users SET user_id = $u, user_name = 'prefs$u', user_pass = 'x', user_email = 'p$u@example.com',"
@@ -111,7 +114,17 @@ final class PreferencesWriteIntegrationTest extends TestCase
             $asked[] = "$from>$to:$payout";
             return ['exchange_payout' => number_format((float) $payout * 2, 2, '.', '')];
         };
+        $economics = new CampaignEconomics(new Connection(self::$db));
+        $saved = ['order_value' => 100.0, 'fixed_cost_per_customer' => 10.0, 'gross_margin_pct' => 75.0, 'platforms' => []];
+        self::assertNotNull($economics->update(self::USER, 9101, $saved));
         $answer = (new UsersController(self::$db))->updatePreferences(self::USER, ['user_account_currency' => 'EUR', 'user_pref_limit' => 100], $rate);
+
+        $after = $economics->load(self::USER, 9101);
+        self::assertNotNull($after);
+        self::assertNull($after['order_value']);
+        self::assertNull($after['fixed_cost_per_customer']);
+        self::assertSame(75.0, $after['gross_margin_pct']);
+        self::assertSame([], $after['platforms']);
 
         // The answer says what the change does to what is already recorded.
         self::assertSame(['USD', 'EUR'], [$answer['currency_change']['from'], $answer['currency_change']['to']]);
