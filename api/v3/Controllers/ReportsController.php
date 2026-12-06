@@ -520,6 +520,63 @@ class ReportsController
     }
 
     /**
+     * First counted sales of the window's leads and their refunds, with
+     * account-currency reconciliation of the reported click income.
+     *
+     * @param array<string, mixed> $params
+     * @return array{gross: float, refunded: float, sales: int, verified: bool, explicit_zero: bool}
+     */
+    public function firstOrderAmounts(array $params, string $currency): array
+    {
+        [$where, $binds, $types] = $this->filtered($params);
+        $whereClause = 'WHERE ' . implode(' AND ', $where);
+        $counted = LedgerReportSql::countedPredicate('l');
+        $purchase = 'l.reverses_conv_id IS NULL AND l.click_payout >= 0';
+        $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
+            ? 'l.explicit_zero_payout' : '0';
+        $stmt = $this->prepare(
+            "WITH window_clicks AS (
+                SELECT de.click_id, de.user_id, de.income, de.leads FROM 202_dataengine de $whereClause
+            ), parts AS (
+                SELECT ld.income, ld.leads, l.conv_id, l.reverses_conv_id, l.click_payout, l.currency,
+                    target.superseded_reason, $explicitZero AS explicit_zero,
+                    FIRST_VALUE(CASE WHEN $purchase THEN l.conv_id END) OVER sale_order AS first_id,
+                    FIRST_VALUE(l.source) OVER sale_order AS first_source,
+                    COALESCE(SUM(l.click_payout) OVER (PARTITION BY ld.click_id, ld.user_id), 0) AS ledger_total
+                FROM window_clicks ld
+                LEFT JOIN 202_conversion_logs l ON l.click_id = ld.click_id AND l.user_id = ld.user_id AND $counted
+                LEFT JOIN 202_conversion_logs target ON target.conv_id = l.reverses_conv_id
+                    AND target.click_id = ld.click_id AND target.user_id = ld.user_id
+                WINDOW sale_order AS (PARTITION BY ld.click_id, ld.user_id
+                    ORDER BY ($purchase) DESC, l.conv_time, l.conv_id)
+            )
+            SELECT COALESCE(SUM(CASE WHEN leads > 0 AND conv_id = first_id THEN click_payout ELSE 0 END), 0) AS gross,
+                COALESCE(-SUM(CASE WHEN leads > 0 AND (reverses_conv_id = first_id
+                        OR (first_id IS NOT NULL AND superseded_reason = 'pre_ledger' AND first_source = 'legacy_baseline'))
+                    THEN click_payout ELSE 0 END), 0) AS refunded,
+                COALESCE(SUM(leads > 0 AND conv_id = first_id), 0) AS sales,
+                COALESCE(MAX(leads > 0 AND conv_id = first_id AND click_payout = 0 AND explicit_zero = 1), 0)
+                    AS first_explicit_zero,
+                COALESCE(MAX(ledger_total <> COALESCE(income, 0)
+                    OR (COALESCE(click_payout, 0) <> 0 AND COALESCE(currency, '') <> ?)), 0) AS unverified
+            FROM parts"
+        );
+        $this->bind($stmt, $types . 's', ...[...$binds, $currency]);
+        $this->execute($stmt, 'First-order amounts query failed');
+        $row = $this->resultOf($stmt, 'First-order amounts query failed')->fetch_assoc();
+        $stmt->close();
+        if ($row === null) {
+            throw new DatabaseException('First-order amounts query answered no row');
+        }
+
+        return [
+            'gross' => (float) $row['gross'], 'refunded' => (float) $row['refunded'],
+            'sales' => (int) $row['sales'], 'verified' => (int) $row['unverified'] === 0,
+            'explicit_zero' => (int) $row['first_explicit_zero'] === 1,
+        ];
+    }
+
+    /**
      * The account's conversions the inbound log refused for naming no click
      * here (InboundLog::unmatched()), received in the summary's window:
      * `conversions`, and `complete`, false when the log's limits may have

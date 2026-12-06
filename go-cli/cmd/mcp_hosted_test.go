@@ -23,6 +23,7 @@ import (
 var mcpWriteToolInput = map[string]map[string]interface{}{
 	"campaign_create":              {"aff_campaign_name": "X", "aff_campaign_url": "https://example.com/o", "aff_campaign_payout": "1", "aff_network_id": "1"},
 	"campaign_update":              {"aff_campaign_name": "Y"},
+	"campaign_economics_set":       {"order_value": "49"},
 	"tracker_create_with_url":      {"aff_campaign_id": "1", "ppc_account_id": "1"},
 	"tracker_update":               {"click_cpc": "0.5"},
 	"landing_page_create":          {"aff_campaign_id": "1", "landing_page_nickname": "L", "landing_page_url": "https://example.com/l"},
