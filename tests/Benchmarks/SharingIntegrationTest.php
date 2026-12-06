@@ -794,6 +794,18 @@ final class SharingIntegrationTest extends TestCase
         $this->assertSame([], $this->store()->waitingOnTheInstall());
     }
 
+    public function testAKeylessAccountDoesNotContributeUnderAnInstallKey(): void
+    {
+        [$live] = $this->sharedThenKeyMoved();
+        $owner = self::OWNER;
+        self::$db->query("UPDATE 202_users SET p202_customer_api_key = '' WHERE user_id = $owner");
+        $before = $this->keysTo('contribute');
+
+        $this->assertSame(1, $this->sender($live)->run(time(), time() + 60)['queued']);
+        $this->assertSame($before, $this->keysTo('contribute'));
+        $this->assertSame(InstallRefusal::NEEDS_OWN_KEY, $this->latest(self::OWNER)['error']);
+    }
+
     public function testAKeyTheServiceDoesNotKnowIsFollowedByTheInstallsNextKeyForADeleteOnly(): void
     {
         [$live, $contributor] = $this->sharedThenKeyMoved();

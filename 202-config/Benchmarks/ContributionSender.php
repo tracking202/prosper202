@@ -151,9 +151,14 @@ final class ContributionSender
     /** @return 'sent'|'queued'|'refused' */
     private function post(BenchmarkStore $store, int $userId, string $tool, int $sendId, string $payloadJson, int $now): string
     {
-        $identity = BenchmarkIdentity::forUser($this->db, $userId);
+        $identity = BenchmarkIdentity::forUser($this->db, $userId, allowInstallKey: false);
         if ($identity === null) {
             $store->recordAttempt($userId, $sendId, BenchmarkStore::QUEUED, null, null, 'the account is not active', $now);
+
+            return 'queued';
+        }
+        if ($identity['api_key'] === '') {
+            $store->recordAttempt($userId, $sendId, BenchmarkStore::QUEUED, null, null, InstallRefusal::NEEDS_OWN_KEY, $now);
 
             return 'queued';
         }

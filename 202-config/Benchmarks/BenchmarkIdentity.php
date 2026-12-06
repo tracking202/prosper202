@@ -21,10 +21,10 @@ final class BenchmarkIdentity
      *
      * @return array{api_key: string, install_hash: string, p202_version: string}|null
      */
-    public static function forUser(\mysqli $db, int $userId): ?array
+    public static function forUser(\mysqli $db, int $userId, bool $allowInstallKey = true): ?array
     {
         require_once dirname(__DIR__) . '/Messaging/MessagingService.class.php';
-        $identity = \MessagingService::identityFor($db, $userId);
+        $identity = \MessagingService::identityFor($db, $userId, $allowInstallKey);
         if ($identity === null) {
             return null;
         }
