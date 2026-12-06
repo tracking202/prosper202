@@ -316,6 +316,9 @@ final class AccountScopedJoinTest extends TestCase
             'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_ym , COUNT ( * ) AS customers' => self::COHORT_MONTH,
             'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$occurred} )' => self::COHORT_MONTH,
             'subquery table built at runtime | $occurred | ( YEAR_MONTH FROM {$occurred} ) AS ym , COALESCE ( SUM ( CASE WHEN' => self::COHORT_MONTH,
+            'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS first_month , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
+            'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_month FROM ( {$paying} ) cu WHERE cu' => self::COHORT_MONTH,
+            'subquery table built at runtime | $occurred | ( YEAR_MONTH FROM {$occurred} ) AS ym , m.bucket , COALESCE (' => self::COHORT_MONTH,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,

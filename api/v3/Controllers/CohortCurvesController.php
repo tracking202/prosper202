@@ -102,17 +102,68 @@ class CohortCurvesController
             $measures = new CohortMeasures(new Connection($this->db));
             $from = $first->getTimestamp();
             $to = $thisMonth->getTimestamp();
-            if ($sourceRows) {
-                $measures->stageSources($this->userId, $by, $from, $to, $now);
-            }
             // Source rows must fit the page even when the account's total
             // includes revenue from thousands of sources.
-            $customers = $measures->customers($this->userId, null, $zone, $from, $to, $now);
-            $revenue = $sourceRows ? [] : $measures->revenue($this->userId, null, $currency, $zone, $from, $to, $now);
+            $customers = [];
+            $revenue = [];
             $page = [];
             $truncated = false;
             $built = [];
-            if ($sourceRows) {
+            $addCustomers = static function (array $row) use (&$built, $firstKey, $lastKey): void {
+                CohortReport::addCustomers($built[$row['id'] ?? 0]['cohorts'], $row, $firstKey, $lastKey);
+            };
+            $addRevenue = static function (array $row) use (&$built, $lastKey): void {
+                $built[$row['id'] ?? 0]['other'] += CohortReport::addRevenue(
+                    $built[$row['id'] ?? 0]['cohorts'],
+                    $row,
+                    $lastKey
+                );
+            };
+            if (!$sourceRows) {
+                $customers = $measures->customers($this->userId, null, $zone, $from, $to, $now);
+                $revenue = $measures->revenue($this->userId, null, $currency, $zone, $from, $to, $now);
+            } elseif (!$measures->stageSources($this->userId, $by, $from, $to, $now)) {
+                $measures->unstagedSourcePage(
+                    $this->userId,
+                    $by,
+                    $currency,
+                    $zone,
+                    $from,
+                    $to,
+                    $now,
+                    PageRows::fetchLimit($limit),
+                    $offset,
+                    static function (string $kind, array $row) use (
+                        &$page,
+                        &$built,
+                        &$customers,
+                        &$revenue,
+                        $addCustomers,
+                        $addRevenue
+                    ): void {
+                        switch ($kind) {
+                            case 'page':
+                                $page[] = $row;
+                                $built[$row['id'] ?? 0] = ['cohorts' => [], 'other' => 0];
+                                break;
+                            case 'customers':
+                                $customers[] = $row;
+                                break;
+                            case 'revenue':
+                                $revenue[] = $row;
+                                break;
+                            case 'sourceCustomers':
+                                $addCustomers($row);
+                                break;
+                            case 'sourceRevenue':
+                                $addRevenue($row);
+                                break;
+                        }
+                    }
+                );
+                [$page, $truncated] = PageRows::cut($page, $limit);
+            } else {
+                $customers = $measures->customers($this->userId, null, $zone, $from, $to, $now);
                 [$page, $truncated] = PageRows::cut(
                     $measures->sources($this->userId, $by, $from, $to, $now, PageRows::fetchLimit($limit), $offset),
                     $limit
@@ -130,9 +181,7 @@ class CohortCurvesController
                         $to,
                         $now,
                         $ids,
-                        static function (array $row) use (&$built, $firstKey, $lastKey): void {
-                            CohortReport::addCustomers($built[$row['id'] ?? 0]['cohorts'], $row, $firstKey, $lastKey);
-                        }
+                        $addCustomers
                     );
                 }
                 $measures->eachRevenue(
@@ -144,13 +193,7 @@ class CohortCurvesController
                     $to,
                     $now,
                     $ids,
-                    static function (array $row) use (&$built, $lastKey): void {
-                        $built[$row['id'] ?? 0]['other'] += CohortReport::addRevenue(
-                            $built[$row['id'] ?? 0]['cohorts'],
-                            $row,
-                            $lastKey
-                        );
-                    },
+                    $addRevenue,
                     static function (array $row) use (&$revenue): void {
                         $revenue[] = $row;
                     }

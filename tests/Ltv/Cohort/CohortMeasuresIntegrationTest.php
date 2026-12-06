@@ -285,6 +285,51 @@ final class CohortMeasuresIntegrationTest extends TestCase
         }
     }
 
+    public function testReadOnlySourcePageIncludesAccountTotalsOutsideThePage(): void
+    {
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        [$from, $to] = [self::local('2026-06-01'), self::local('2026-12-01')];
+        $by = 'ppc_network';
+        $removeNames = static fn (array $rows): array => self::sorted(array_map(
+            static fn (array $row): array => array_diff_key($row, ['name' => true]),
+            $rows
+        ));
+        $allCustomers = $removeNames($measures->customers(1, null, self::ZONE, $from, $to, $now));
+        $allRevenue = $removeNames($measures->revenue(1, null, 'USD', self::ZONE, $from, $to, $now));
+
+        foreach ([0, 1, 2] as $offset) {
+            $rows = [];
+            $measures->unstagedSourcePage(
+                1,
+                $by,
+                'USD',
+                self::ZONE,
+                $from,
+                $to,
+                $now,
+                1,
+                $offset,
+                static function (string $kind, array $row) use (&$rows): void {
+                    $rows[$kind][] = $row;
+                }
+            );
+            $page = $measures->sources(1, $by, $from, $to, $now, 1, $offset);
+            $ids = array_column($page, 'id');
+            self::assertSame($page, $rows['page'] ?? []);
+            self::assertSame($allCustomers, self::sorted($rows['customers']));
+            self::assertSame($allRevenue, self::sorted($rows['revenue']));
+            self::assertSame(
+                $removeNames($measures->customers(1, $by, self::ZONE, $from, $to, $now, $ids)),
+                self::sorted($rows['sourceCustomers'] ?? [])
+            );
+            self::assertSame(
+                $removeNames($measures->revenue(1, $by, 'USD', self::ZONE, $from, $to, $now, $ids)),
+                self::sorted($rows['sourceRevenue'] ?? [])
+            );
+        }
+    }
+
     public function testRevenueByMonthInTheAccountsCurrency(): void
     {
         $measures = new CohortMeasures(new Connection(self::$db));

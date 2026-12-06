@@ -506,6 +506,129 @@ final class CohortMeasures
     }
 
     /**
+     * The source page, its cohort measures and the account totals in one
+     * statement for connections that cannot create temporary tables.
+     *
+     * @param callable(string, array<string, mixed>): void $receive
+     */
+    public function unstagedSourcePage(
+        int $userId,
+        string $by,
+        string $currency,
+        string $timezone,
+        int $from,
+        int $to,
+        int $now,
+        int $limit,
+        int $offset,
+        callable $receive
+    ): void {
+        $dim = self::JOINS[$by] ?? throw new \InvalidArgumentException("No source dimension named $by");
+        $rank = self::SOURCE_VISIT_ORDER;
+        $first = LocalTime::datetimeSql('cu.first_paid', $timezone, $now);
+        $last = LocalTime::datetimeSql('cu.last_active', $timezone, $now);
+        $occurred = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
+        $paying = $this->paying();
+        // Keep the cohort rows and their source attribution materialized so
+        // MySQL can reuse them in the page, customer and revenue queries.
+        $stmt = $this->conn->prepareRead(
+            "WITH payers AS (
+                SELECT cu.*, EXTRACT(YEAR_MONTH FROM $first) AS first_month,
+                       EXTRACT(YEAR_MONTH FROM $last) AS last_month
+                FROM ($paying) cu WHERE cu.first_paid >= ? AND cu.first_paid < ?
+                LIMIT 18446744073709551615
+            ), first_clicks AS (
+                SELECT DISTINCT first_click_id, user_id FROM payers WHERE first_click_id IS NOT NULL
+            ), visits AS (
+                SELECT ck.click_id, ck.user_id, ck.aff_campaign_id, ck.ppc_account_id,
+                       ROW_NUMBER() OVER (PARTITION BY ck.click_id, ck.user_id ORDER BY $rank) AS visit_rank
+                FROM first_clicks fc
+                STRAIGHT_JOIN 202_clicks ck FORCE INDEX (click_id)
+                    ON ck.click_id = fc.first_click_id AND ck.user_id = fc.user_id
+                LEFT JOIN 202_click_latest_visits lv ON lv.click_id = ck.click_id
+                WHERE lv.click_id IS NULL OR ck.click_time = lv.click_time
+            ), members AS (
+                SELECT p.customer_id, p.user_id, p.first_month AS cohort_ym, p.last_month AS last_ym,
+                       {$dim['id']} AS id, {$dim['name']} AS name
+                FROM payers p
+                LEFT JOIN visits ck ON ck.click_id = p.first_click_id AND ck.user_id = p.user_id AND ck.visit_rank = 1
+                {$dim['join']}
+                LIMIT 18446744073709551615
+            ), source_page AS (
+                SELECT id, name, COUNT(*) AS customers
+                FROM members GROUP BY id, name
+                ORDER BY customers DESC, id IS NULL, id
+                LIMIT ? OFFSET ?
+            ), scoped AS (
+                SELECT m.customer_id, m.user_id, m.cohort_ym, m.last_ym,
+                       CASE WHEN sp.customers IS NULL THEN -1 ELSE COALESCE(sp.id, 0) END AS bucket
+                FROM members m LEFT JOIN source_page sp ON sp.id <=> m.id
+                LIMIT 18446744073709551615
+            ), counts AS (
+                SELECT cohort_ym, last_ym, bucket, COUNT(*) AS customers
+                FROM scoped GROUP BY cohort_ym, last_ym, bucket WITH ROLLUP
+            ), voids AS (
+                SELECT DISTINCT idempotency_key FROM 202_revenue_events
+                WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
+            ), income AS (
+                SELECT m.cohort_ym, EXTRACT(YEAR_MONTH FROM $occurred) AS ym, m.bucket,
+                       COALESCE(SUM(CASE WHEN re.currency = ? THEN re.amount END), 0) AS revenue,
+                       COALESCE(SUM(re.currency <> ?), 0) AS other_currency
+                FROM scoped m
+                STRAIGHT_JOIN 202_revenue_events re FORCE INDEX (user_customer_time)
+                    ON re.customer_id = m.customer_id AND re.user_id = m.user_id
+                LEFT JOIN voids vd ON vd.idempotency_key = CASE
+                    WHEN re.conv_id IS NOT NULL THEN CONCAT('void:conv:', re.conv_id)
+                    WHEN re.idempotency_key LIKE 'reinstate:conv:%'
+                        THEN CONCAT('void:', SUBSTRING(re.idempotency_key, 11))
+                END
+                WHERE re.occurred_at < ? AND " . self::EVENT_NOT_A_VOID . " AND vd.idempotency_key IS NULL
+                GROUP BY m.cohort_ym, ym, m.bucket WITH ROLLUP
+            )
+            SELECT 0 AS kind, id, name, NULL AS cohort_ym, NULL AS ym, customers, NULL AS revenue, NULL AS other_currency
+            FROM source_page
+            UNION ALL
+            SELECT 1, bucket, NULL, cohort_ym, last_ym, customers, NULL, NULL
+            FROM counts WHERE cohort_ym IS NOT NULL AND last_ym IS NOT NULL AND (bucket IS NULL OR bucket >= 0)
+            UNION ALL
+            SELECT 2, bucket, NULL, cohort_ym, ym, NULL, revenue, other_currency
+            FROM income WHERE cohort_ym IS NOT NULL AND ym IS NOT NULL AND (bucket IS NULL OR bucket >= 0)
+            ORDER BY kind, customers DESC, id IS NULL, id"
+        );
+        $this->conn->bind($stmt, 'iiiiiiiiiiiissi', [
+            $userId, $userId, $now, $now, $now, $userId, $userId, $from, $to, $limit, $offset,
+            $userId, $currency, $currency, $to,
+        ]);
+        $this->conn->eachRow($stmt, static function (array $row) use ($receive): void {
+            if ((int) $row['kind'] === 0) {
+                $receive('page', [
+                    'id' => self::idOf($row['id']),
+                    'name' => $row['name'] === null ? null : (string) $row['name'],
+                    'customers' => self::count($row['customers'], 'customers'),
+                ]);
+
+                return;
+            }
+            $account = $row['id'] === null;
+            $id = (string) $row['id'] === '0' ? null : self::idOf($row['id']);
+            $common = ['id' => $id, 'cohort' => self::monthKey($row['cohort_ym'])];
+            if ((int) $row['kind'] === 1) {
+                $receive($account ? 'customers' : 'sourceCustomers', $common + [
+                    'last' => self::monthKey($row['ym']),
+                    'customers' => self::count($row['customers'], 'customers'),
+                ]);
+
+                return;
+            }
+            $receive($account ? 'revenue' : 'sourceRevenue', $common + [
+                'month' => self::monthKey($row['ym']),
+                'revenue' => self::money($row['revenue'], 'revenue'),
+                'other_currency' => self::count($row['other_currency'], 'other_currency'),
+            ]);
+        });
+    }
+
+    /**
      * One row per paying customer of the account: first payment, the moment
      * they were last active (both unix seconds) and their first click. Binds,
      * in order: user (voids), user, now (payment cutoff), now, now, user, user.
