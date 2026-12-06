@@ -899,11 +899,11 @@ final class AccountHealthControllerTest extends TestCase
     public function testAThirdCampaignReportCannotHideTheSecondReportsCurrency(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
-        foreach ([["\n", 'Pine', 'Birch,Enabled,'], ["\r\n", 'Pine', 'Birch,Enabled,']] as [$ending, $bareRow, $blankMetricRow]) {
+        foreach ([["\n", ','], ["\n", ';'], ["\r\n", ','], ["\r\n", ';']] as [$ending, $middleDelimiter]) {
             $blocks = [
                 implode($ending, ['Campaign,Campaign type,Campaign status,Cost (EUR)', 'Maple,Search,Enabled,117']),
-                implode($ending, ['Campaign / Name,Campaign type,Conv. value (USD)', 'Cedar,Search,48']),
-                implode($ending, ['Campaign / Name,Campaign status,Clicks', $bareRow, $blankMetricRow, 'Oak,Enabled,9']),
+                implode($ending, [implode($middleDelimiter, ['Campaign / Name', 'Campaign type', 'Conv. value (USD)']), implode($middleDelimiter, ['Cedar', 'Search', '48'])]),
+                implode($ending, ['Campaign / Name,Campaign status,Clicks', 'Pine', 'Birch,Enabled,', 'Oak,Enabled,9']),
             ];
             foreach ([$ending => 'Separate pasted reports', $ending . $ending => 'multiple currencies'] as $separator => $error) {
                 try {
@@ -930,6 +930,26 @@ final class AccountHealthControllerTest extends TestCase
             $result = $controller->check(['export' => $report])['data'];
             self::assertSame(1, $result['read']['reports']);
             self::assertSame(4, $result['read']['ads']);
+        }
+    }
+
+    public function testNestedHeaderLikeAdsKeepTheirActiveLayout(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $ending) {
+            $report = implode($ending, [
+                'Campaign,Ad group,Headline 1,Headline 2,Cost (EUR)',
+                'Maple,Office,Work better,Shop desks,117',
+                'Campaign,Ad group,Cost (USD)',
+                'Cedar,Home,2026',
+                'Campaign,Ad group,Headline 1,Clicks',
+                'Pine,Office,Desk',
+                'Oak,Office,Shop desks,9',
+                'Elm,Office,Shop our desks,Ships today,21',
+            ]);
+            $result = $controller->check(['export' => $report])['data'];
+            self::assertSame(1, $result['read']['reports']);
+            self::assertSame(7, $result['read']['ads']);
         }
     }
 

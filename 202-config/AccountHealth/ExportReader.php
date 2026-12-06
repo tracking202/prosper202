@@ -547,7 +547,7 @@ final class ExportReader
                     if (
                         $activeColumns === null
                         || (
-                            !self::corroboratesReportLayout($text, $delimiter, $cursor, $activeColumns)
+                            !self::corroboratesReportLayout($text, $delimiter, $cursor, $activeColumns, stopAtHeader: true)
                             && self::corroboratesReportLayout($text, $candidate, $cursor, $columns)
                         )
                     ) {
@@ -648,7 +648,7 @@ final class ExportReader
             $fitsActive = self::fitsReportRow($current, $activeColumns);
             $activeContinues = $sameDelimiter
                 ? ($fitsActive && self::fitsReportRow($next, $activeColumns))
-                : self::corroboratesReportLayout($chunk, $activeDelimiter, $offset, $activeColumns);
+                : self::corroboratesReportLayout($chunk, $activeDelimiter, $offset, $activeColumns, stopAtHeader: true);
             if (
                 $activeContinues
                 && (!$sameDelimiter || !self::changesMoneyHeader($activeHeader, $activeColumns, $header, $columns))
@@ -701,42 +701,37 @@ final class ExportReader
         string $delimiter,
         int $offset,
         array $columns,
-        bool $needsMetric = false
+        bool $needsMetric = false,
+        bool $stopAtHeader = false
     ): bool {
         $rows = self::rows($text, $delimiter, $offset);
         $rows->rewind();
         $rows->next();
-        return self::reportRowsCorroborate($rows, $columns, $needsMetric, $needsMetric);
-    }
-
-    /**
-     * @param \Generator<int, list<string>> $rows
-     * @param list<?string> $columns
-     */
-    private static function reportRowsCorroborate(
-        \Generator $rows,
-        array $columns,
-        bool $needsMetric,
-        bool $requireEntireBlock
-    ): bool {
         $hasEvidence = false;
         for (; $rows->valid(); $rows->next()) {
             $row = $rows->current();
-            if (!self::fitsReportRow($row, $columns)) {
-                if (!$hasEvidence || !$requireEntireBlock) {
+            if ($stopAtHeader && self::mightContainReportHeader($row, false)) {
+                if (self::hasReportColumns(array_map([self::class, 'columnOf'], $row))) {
                     return false;
                 }
-                // A corroborated third header ends the candidate. An ordinary
-                // row that only fits the active layout still rules it out.
-                $followingColumns = array_map([self::class, 'columnOf'], $row);
-                $rows->next();
-
-                return self::hasReportColumns($followingColumns)
-                    && self::reportRowsCorroborate($rows, $followingColumns, true, false);
+            }
+            if (!self::fitsReportRow($row, $columns)) {
+                if (!$hasEvidence) {
+                    return false;
+                }
+                // A later header can end an already measured layout. Validate
+                // its own rows too, so an ordinary active-only row can still
+                // disprove a sequence of header-like ads or keywords.
+                $columns = array_map([self::class, 'columnOf'], $row);
+                if (!self::hasReportColumns($columns)) {
+                    return false;
+                }
+                $hasEvidence = false;
+                continue;
             }
             // A dimension-only row can precede the evidence in either layout.
             if (count($row) > 1 && (!$needsMetric || self::fitsReportRow($row, $columns, true))) {
-                if (!$requireEntireBlock) {
+                if (!$needsMetric) {
                     return true;
                 }
                 $hasEvidence = true;
