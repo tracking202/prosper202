@@ -706,11 +706,24 @@ final class ExportReader
         $rows = self::rows($text, $delimiter, $offset);
         $rows->rewind();
         $rows->next();
+        return self::reportRowsCorroborate($rows, $columns, $needsMetric, $needsMetric);
+    }
+
+    /**
+     * @param \Generator<int, list<string>> $rows
+     * @param list<?string> $columns
+     */
+    private static function reportRowsCorroborate(
+        \Generator $rows,
+        array $columns,
+        bool $needsMetric,
+        bool $requireEntireBlock
+    ): bool {
         $hasEvidence = false;
         for (; $rows->valid(); $rows->next()) {
             $row = $rows->current();
             if (!self::fitsReportRow($row, $columns)) {
-                if (!$hasEvidence) {
+                if (!$hasEvidence || !$requireEntireBlock) {
                     return false;
                 }
                 // A corroborated third header ends the candidate. An ordinary
@@ -719,14 +732,14 @@ final class ExportReader
                 $rows->next();
 
                 return self::hasReportColumns($followingColumns)
-                    && self::fitsReportRow($rows->current() ?? [], $followingColumns, true);
+                    && self::reportRowsCorroborate($rows, $followingColumns, true, false);
             }
             // A dimension-only row can precede the evidence in either layout.
-            if (count($row) > 1) {
-                if (!$needsMetric) {
+            if (count($row) > 1 && (!$needsMetric || self::fitsReportRow($row, $columns, true))) {
+                if (!$requireEntireBlock) {
                     return true;
                 }
-                $hasEvidence = $hasEvidence || self::fitsReportRow($row, $columns, true);
+                $hasEvidence = true;
             }
         }
 

@@ -899,11 +899,11 @@ final class AccountHealthControllerTest extends TestCase
     public function testAThirdCampaignReportCannotHideTheSecondReportsCurrency(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
-        foreach (["\n", "\r\n"] as $ending) {
+        foreach ([["\n", 'Pine', 'Birch,Enabled,'], ["\r\n", 'Pine', 'Birch,Enabled,']] as [$ending, $bareRow, $blankMetricRow]) {
             $blocks = [
                 implode($ending, ['Campaign,Campaign type,Campaign status,Cost (EUR)', 'Maple,Search,Enabled,117']),
                 implode($ending, ['Campaign / Name,Campaign type,Conv. value (USD)', 'Cedar,Search,48']),
-                implode($ending, ['Campaign / Name,Campaign status,Clicks', 'Oak,Enabled,9']),
+                implode($ending, ['Campaign / Name,Campaign status,Clicks', $bareRow, $blankMetricRow, 'Oak,Enabled,9']),
             ];
             foreach ([$ending => 'Separate pasted reports', $ending . $ending => 'multiple currencies'] as $separator => $error) {
                 try {
