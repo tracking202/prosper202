@@ -240,6 +240,20 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
             [self::sub($trial)[0], self::sub($pause)[0], self::sub($extended)[0], self::sub($converted)[0]]
         );
 
+        foreach (['trialing' => $trial, 'paused' => $pause] as $origin => $id) {
+            $period = self::row('SELECT current_period_start, current_period_end FROM 202_subscriptions WHERE subscription_id = ' . $id);
+            $api->upsertSubscription([
+                'external_sub_id' => self::externalId($id), 'customer_id' => $c, 'amount' => 10,
+                'status' => 'past_due', 'current_period_start' => (int) $period['current_period_start'],
+                'current_period_end' => (int) $period['current_period_end'],
+            ]);
+            $refreshed = self::row('SELECT status_before_cancel, mrr FROM 202_subscriptions WHERE subscription_id = ' . $id);
+            self::assertSame($origin, $refreshed['status_before_cancel']);
+            if ($origin === 'trialing') {
+                self::assertSame(0.0, (float) $refreshed['mrr']);
+            }
+        }
+
         // The lapsed trial's first charge, and the pause resumed by an upsert.
         $api->subscriptionEvent(self::externalId($trial), ['event_type' => 'renewal', 'transaction_id' => 'ch_2']);
         $api->upsertSubscription([
@@ -249,6 +263,9 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
         $report = self::sweep();
         self::assertSame([0, 0], [$report['past_due'], $report['canceled']], LtvMaintenance::summary($report));
         self::assertSame(['active', 'active'], [self::sub($trial)[0], self::sub($pause)[0]]);
+        foreach ([$trial, $pause] as $id) {
+            self::assertNull(self::row('SELECT status_before_cancel FROM 202_subscriptions WHERE subscription_id = ' . $id)['status_before_cancel']);
+        }
         $rollups = self::row('SELECT mrr, active_subscription_count FROM 202_customers WHERE customer_id = ' . $c);
         self::assertSame(['30.00000', '3'], [$rollups['mrr'], $rollups['active_subscription_count']]);
     }

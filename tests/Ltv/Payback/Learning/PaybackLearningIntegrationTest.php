@@ -427,6 +427,13 @@ final class PaybackLearningIntegrationTest extends TestCase
         self::assertCount(1, $intermediate->pendingTrials);
         self::assertSame($baselinePaid, $measures->subscriptions(1, 'ppc_network', 'USD', $now + 5));
 
+        $create('paused-staged', 'past_due', $soon);
+        $create('trial-staged', 'past_due', $soon);
+        $refreshed = $read();
+        self::assertSame($intermediate->pendingTrials, $refreshed->pendingTrials);
+        self::assertSame($baseline->subCustomer, $refreshed->subCustomer);
+        self::assertSame($baselinePaid, $measures->subscriptions(1, 'ppc_network', 'USD', $now + 5));
+
         $this->exec("UPDATE 202_subscriptions SET current_period_end = $lapsed WHERE user_id = 1 AND status = 'past_due'");
         $sweep = (new LtvMaintenance($this->conn()))->run($now + 60, [LtvMaintenance::SWEEP]);
         self::assertSame([0, 2, []], [$sweep['past_due'], $sweep['canceled'], $sweep['failed']]);
