@@ -178,6 +178,7 @@ final class TableRegistry
     public const string OFFER_RECOMMENDATIONS = '202_offer_recommendations';
     public const string ENGAGEMENT_EVENTS = '202_engagement_events';
     public const string COMPANIES = '202_companies';
+    public const string PAYBACK_LEARNING = '202_payback_learning';
 
     // Rotator tables
     public const string ROTATORS = '202_rotators';
@@ -233,6 +234,9 @@ final class TableRegistry
     public const string REVIEW_PLAN_CHECKS = '202_review_plan_checks';
     public const string REVIEW_PLAN_RUNS = '202_review_plan_runs';
 
+    // What each account's own fatigue history taught its fatigue report (Prosper202\Report\Fatigue\Learning)
+    public const string FATIGUE_LEARNING = '202_fatigue_learning';
+
     // App measurement (AppTables): the registry both platforms share, and
     // the Apple signal source's postbacks and SKAN encodings
     public const string APP_REGISTRATIONS = '202_app_registrations';
@@ -274,6 +278,13 @@ final class TableRegistry
     public const string BOT202_FACEBOOK_PIXEL_ASSISTANT = '202_bot202_facebook_pixel_assistant';
     public const string BOT202_FACEBOOK_PIXEL_CONTENT_TYPE = '202_bot202_facebook_pixel_content_type';
     public const string BOT202_FACEBOOK_PIXEL_CLICK_EVENTS = '202_bot202_facebook_pixel_click_events';
+
+    // Shared benchmarks (BenchmarkTables): each account's switches, group and what it sent
+    public const string BENCHMARK_SETTINGS = '202_benchmark_settings';
+    public const string BENCHMARK_TOOLS = '202_benchmark_tools';
+    public const string BENCHMARK_SENDS = '202_benchmark_sends';
+    public const string BENCHMARK_READS = '202_benchmark_reads';
+    public const string BENCHMARK_SOURCE_KINDS = '202_benchmark_source_kinds';
 
     // ChatGPT Ads pixel on a landing page
     public const string LANDING_PAGE_OPENAI_PIXEL = '202_landing_page_openai_pixel';

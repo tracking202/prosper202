@@ -32,7 +32,10 @@ $db = mysqli_connect(
 $db->query("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,"
     . "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
 $started = microtime(true);
-$report = (new Api\V3\Controllers\FatigueController($db, (int) $argv[1]))->fatigue([
+// Exercise more than one read batch at the memory ceiling. The report's
+// production ad-day cap is covered separately by the parent suite.
+$controller = new Api\V3\Controllers\FatigueController($db, (int) $argv[1], adDaysMax: 40000);
+$report = $controller->fatigue([
     'time_from' => $argv[2],
     'time_to' => $argv[3],
     'by' => 'utm_content',

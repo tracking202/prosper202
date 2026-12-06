@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\HttpException;
@@ -12,7 +13,12 @@ use Api\V3\Support\PageRows;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
+use Api\V3\Support\PayloadKeys;
 use Prosper202\Database\Connection;
+use Prosper202\Ltv\Payback\Learning\PaybackLearning;
+use Prosper202\Ltv\Payback\Learning\FitAlreadyRunning;
+use Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh;
+use Prosper202\Ltv\Payback\Learning\PaybackLearningStore;
 use Prosper202\Ltv\Payback\PaybackEngine;
 use Prosper202\Ltv\Payback\PaybackMargin;
 use Prosper202\Ltv\Payback\PaybackMeasures;
@@ -31,6 +37,10 @@ use Prosper202\Ltv\Payback\PaybackReport;
  * Analyze › Payback (PaybackMargin), and refused when neither is there. A
  * payback on revenue rather than gross profit is shorter than the real one
  * by the margin, and reads as the real one, so no margin is assumed.
+ *
+ * Where the account's payback model has been fitted (PaybackLearning), each
+ * row's figures are the model's and the measured ones are kept beside them;
+ * POST /reports/payback/learning fits it now.
  */
 class PaybackController
 {
@@ -38,12 +48,22 @@ class PaybackController
     use AccountTimezone;
 
     public const array PARAMS = [
-        'by', 'period', 'time_from', 'time_to', 'gross_margin_pct', 'other_spend', 'horizon_months', 'limit',
-        'offset',
+        'by', 'period', 'time_from', 'time_to', 'gross_margin_pct', 'other_spend', 'horizon_months',
+        'payback_window_months', 'target_ltv_cac', 'limit', 'offset',
     ];
+
+    /** The longest payback window a cost ceiling is worked out for. */
+    public const int MAX_PAYBACK_WINDOW_MONTHS = 60;
 
     /** The window when none is named: recent enough to be today's cost. */
     public const string DEFAULT_PERIOD = 'last90';
+
+    /** The reports' filter that names one source of each kind. */
+    private const array SOURCE_FILTERS = [
+        'ppc_network' => 'ppc_network_id',
+        'ppc_account' => 'ppc_account_id',
+        'campaign' => 'aff_campaign_id',
+    ];
 
     /** Pages of the reports' breakdown read for the spend: 10,000 sources. */
     private const int MAX_SPEND_PAGES = 20;
@@ -101,6 +121,23 @@ class PaybackController
             PaybackEngine::MAX_HORIZON_MONTHS,
             'months of gross profit lifetime value counts'
         );
+        $paybackWindow = QueryInt::param(
+            $params,
+            'payback_window_months',
+            PaybackLearning::DEFAULT_PAYBACK_WINDOW_MONTHS,
+            1,
+            self::MAX_PAYBACK_WINDOW_MONTHS,
+            'months a new customer has to pay back what it cost, for the cost ceiling'
+        );
+        $targetLtvCac = self::decimal(
+            $params,
+            'target_ltv_cac',
+            PaybackLearning::DEFAULT_TARGET_LTV_CAC,
+            0.0,
+            100.0,
+            false,
+            'the LTV:CAC a source has to reach, for the cost ceiling, for example 3'
+        );
         $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
         $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
 
@@ -141,6 +178,7 @@ class PaybackController
             $subscriptions = $measures->subscriptions($this->userId, $by, $currency, $now);
             $movement = $measures->revenueMovement($this->userId, $by, $currency, $zone, $now);
             $refunds = $measures->refunds($this->userId, $by, $currency, $zone, $now);
+            $stored = $this->storedLearning($currency);
         } catch (HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -154,6 +192,22 @@ class PaybackController
             'other_spend' => $otherSpend,
             'currency' => $currency,
         ], $offset, PageRows::fetchLimit($limit));
+        try {
+            $report = PaybackReport::withCostGaps($report, $this->costDays($reports, $by, $window['params'], $report));
+        } catch (HttpException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new DatabaseException('Payback read failed: ' . $e->getMessage(), $e);
+        }
+        $report = PaybackLearning::apply($report, $stored, [
+            'by' => $by,
+            'gross_margin' => $grossMargin / 100,
+            'horizon_months' => $horizon,
+            'payback_window_months' => $paybackWindow,
+            'target_ltv_cac' => (float) $targetLtvCac,
+            'currency' => $currency,
+            'now' => $now,
+        ]);
         // Only the page's rows are worked out (the total needs every source's
         // spend, not every source's model), one past its end so `truncated`
         // is a fact; the summary is of the rows answered.
@@ -171,6 +225,8 @@ class PaybackController
                 'gross_margin_source' => $marginSource,
                 'horizon_months' => $horizon,
                 'other_spend' => $otherSpend,
+                'payback_window_months' => $paybackWindow,
+                'target_ltv_cac' => $targetLtvCac,
                 'prior_subscription_months' => PaybackReport::PRIOR_SUBSCRIPTION_MONTHS,
                 'likely_range' => 0.8,
             ],
@@ -179,10 +235,69 @@ class PaybackController
                 'revenue_from' => $movement['from'],
                 'revenue_to' => $movement['to'],
             ],
+            'learning' => $report['learning'],
             'truncated' => $truncated,
             'limit' => $limit,
             'offset' => $offset,
         ];
+    }
+
+    /**
+     * POST /reports/payback/learning: fit the account's payback model from
+     * its own data now and store it. The body is empty; a failed fit is a 500
+     * naming why, and a model fitted before it is kept.
+     *
+     * @param array<string, mixed> $payload
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function refreshLearning(array $payload, array $params, ?int $now = null): array
+    {
+        PayloadKeys::refuseUnknown($payload, [], 'a payback model refresh (send an empty body)');
+        if ($params !== []) {
+            $unknown = array_map('strval', array_keys($params));
+            throw new ValidationException(
+                'Unknown parameter(s): ' . implode(', ', $unknown),
+                array_fill_keys($unknown, 'is not accepted here (this takes no parameters)')
+            );
+        }
+        $now ??= time();
+        try {
+            $fit = (new PaybackLearningRefresh(new Connection($this->db)))->refresh($this->userId, $now);
+        } catch (FitAlreadyRunning $e) {
+            throw new ConflictException($e->getMessage(), ['running_by' => $e->by, 'running_since' => $e->since], $e);
+        } catch (\Throwable $e) {
+            // The reason the account is shown is stored with the failure
+            // (the report's learning.last_failure); the rest goes to the log.
+            throw new DatabaseException('The payback model could not be fitted: ' . $e->getMessage(), $e);
+        }
+
+        return [
+            'data' => [
+                'status' => $fit['status'],
+                'currency' => $fit['currency'],
+                'fitted_at' => $fit['fitted_at'],
+                'fit_seconds' => $fit['fit_seconds'],
+            ] + PaybackLearning::described($fit['model']),
+        ];
+    }
+
+    /**
+     * The stored model for the account's currency. A row that cannot be
+     * decoded is answered as an unusable model naming why, so the measured
+     * figures still show; a read that fails is the caller's failure.
+     *
+     * @return ?array<string, mixed>
+     */
+    private function storedLearning(string $currency): ?array
+    {
+        try {
+            return (new PaybackLearningStore(new Connection($this->db)))->read($this->userId, $currency);
+        } catch (\UnexpectedValueException $e) {
+            return ['status' => PaybackLearningStore::FAILED, 'message' => $e->getMessage(), 'currency' => $currency,
+                'model_version' => 0, 'fitted_at' => null, 'data_through' => null, 'fit_seconds' => 0.0,
+                'model' => null, 'tried_at' => 0, 'failures' => 0, 'failure' => null];
+        }
     }
 
     /**
@@ -221,6 +336,39 @@ class PaybackController
             'bounds' => [$from, $to],
             'answer' => ['period' => $period, 'time_from' => $from, 'time_to' => $to],
         ];
+    }
+
+    /**
+     * Each costed row's days in the window with clicks and no cost
+     * (PaybackReport::costDays()), from the reports' day-by-day series: one
+     * read for every source, or one per row when that series is cut.
+     *
+     * @param array<string, mixed> $window
+     * @param array<string, mixed> $report PaybackReport::build()'s answer
+     * @return array<int, array<string, mixed>>
+     */
+    private function costDays(ReportsController $reports, string $by, array $window, array $report): array
+    {
+        $series = $reports->timeseries($window + ['interval' => 'day', 'group_by' => $by]);
+        if ($series['truncated'] !== true) {
+            return PaybackReport::costDays($series['data']);
+        }
+        $filter = self::SOURCE_FILTERS[$by];
+        $out = [];
+        foreach ($report['rows'] as $row) {
+            // Spend on no source (id 0) is no row's cost, as the whole series' null group is no row's.
+            if (!($row['spend'] > 0) || (int) $row['id'] < 1) {
+                continue;
+            }
+            $one = $reports->timeseries($window + ['interval' => 'day', 'group_by' => $by, $filter => (string) $row['id']]);
+            if ($one['truncated'] === true) {
+                throw new ValidationException('Range too long', ['time_from' => 'More than '
+                    . ReportsController::TIMESERIES_MAX_ROWS . ' days: payback reads each day\'s cost, pick a shorter range']);
+            }
+            $out += PaybackReport::costDays($one['data']);
+        }
+
+        return $out;
     }
 
     /**

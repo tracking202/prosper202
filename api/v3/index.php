@@ -839,7 +839,8 @@ try {
             $payoutFigures,
             $lateSalesFigures,
             $auth,
-            $db
+            $db,
+            $payload
         ) {
             $cls = \Api\V3\Controllers\ReportsController::class;
             $r->get('/summary',    fn() => $campaignFigures($crud($cls)->summary($queryParams), $summaryFigures));
@@ -889,6 +890,16 @@ try {
             $r->get('/fatigue', function () use ($crud, $queryParams, $auth, $db) {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud(\Api\V3\Controllers\FatigueController::class)->fatigue($queryParams);
+            });
+            // Learn the account's fatigue settings from its ledger now (the
+            // hourly cron does so weekly). It rewrites what the report reads
+            // with, as POST /spend-ledger and /clicks/cpc rewrite its figures,
+            // so it needs their permission ($updateSection's), and reads
+            // campaign data to learn.
+            $r->post('/fatigue/learn', function () use ($crud, $payload, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_update_section');
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\FatigueController::class)->learn($payload);
             });
             // Budget moves are drawn from spend and revenue, so there is no
             // masked version: the answer is the money (RolePermissionTest).
@@ -960,6 +971,13 @@ try {
         $router->get('/reports/payback', function () use ($crud, $queryParams, $auth, $db) {
             $auth->requirePermission($db, 'access_to_campaign_data');
             return $crud(\Api\V3\Controllers\PaybackController::class)->payback($queryParams);
+        });
+        // Fit the account's payback model from its own data now, as the
+        // hourly maintenance does once a day. It stores a model and changes
+        // no record, so it is a reports write.
+        $router->post('/reports/payback/learning', function () use ($crud, $queryParams, $payload, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PaybackController::class)->refreshLearning($payload, $queryParams);
         });
 
         // The media buyer skills: instructions for an AI assistant, written
@@ -1921,7 +1939,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
-                    . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|claims|cohort-curves|hour-by-day|fatigue|payback|account-health|skills[/{id}|/check]|'
+                    . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',

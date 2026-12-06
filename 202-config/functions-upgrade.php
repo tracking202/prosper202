@@ -5881,8 +5881,11 @@ class UPGRADE
                 // A rotated LTV webhook secret signs alongside the new one
                 // until it expires (previous_secret, previous_secret_expires_at).
                 \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
-                // Payback can read the previous billing state of a scheduled cancellation.
+                // Preserve the previous billing state of a scheduled cancellation.
                 \Prosper202\Database\Tables\LtvTables::subscriptions(),
+                // The payback model fitted from each account's customers
+                // (Prosper202\Ltv\Payback\Learning\PaybackLearningStore).
+                \Prosper202\Database\Tables\LtvTables::paybackLearning(),
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
@@ -5921,6 +5924,15 @@ class UPGRADE
                 \Prosper202\Database\Tables\MiscTables::reviewPlans(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanRuns(),
+                // Shared benchmarks: every tool off until the account switches
+                // it on (no switch row is off), and the record of what is sent.
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSettings(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkTools(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSends(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkReads(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSourceKinds(),
+                // What each account's own history taught its fatigue report.
+                \Prosper202\Database\Tables\MiscTables::fatigueLearning(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

@@ -17,6 +17,7 @@ use Prosper202\Database\Tables\IdentityTables;
 use Prosper202\Database\Tables\LtvTables;
 use Prosper202\Database\Tables\RotatorTables;
 use Prosper202\Database\Tables\AdNetworkTables;
+use Prosper202\Database\Tables\BenchmarkTables;
 use Prosper202\Database\Tables\MiscTables;
 use Prosper202\Database\Tables\AppTables;
 use Prosper202\Database\Tables\GoalTables;
@@ -68,6 +69,7 @@ final class SchemaInstaller
             $this->createGoalTables();
             $this->createSecretTables();
             $this->createMiscTables();
+            $this->createBenchmarkTables();
             $this->setCollations();
         } catch (SchemaInstallException $e) {
             $this->errors[] = $e->getMessage();
@@ -210,6 +212,12 @@ final class SchemaInstaller
     public function createMiscTables(): void
     {
         $this->createTablesFromDefinitions(MiscTables::getDefinitions());
+    }
+
+    /** Create the shared benchmarks' tables (BenchmarkTables). */
+    public function createBenchmarkTables(): void
+    {
+        $this->createTablesFromDefinitions(BenchmarkTables::getDefinitions());
     }
 
     /**

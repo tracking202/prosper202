@@ -102,6 +102,8 @@ final class FatigueModel
             : self::DEFAULT_LEAD;
         $settled = $opts['settled'] ?? null;
         $salesSettled = $opts['salesSettled'] ?? $settled;
+        $fall = self::fall($opts);
+        $prior = self::prior($opts);
         // Every input goes through FatigueInput: the days the model reads,
         // and the account's sums folded over every day.
         if (!isset($data['folded'])) {
@@ -114,42 +116,12 @@ final class FatigueModel
         if ($data['folded']['settled'] !== $settled || $data['folded']['salesSettled'] !== $salesSettled) {
             throw new \LogicException('The input was read for other settled days than the ones asked');
         }
-        // The account's sums; sold: over the ads whose sales are counted (all of them unless marked).
-        ['tot' => $tot, 'sold' => $sold] = $data['folded'];
-        $hasConv = $data['has_conv'];
-        $hasSpend = $data['has_spend'];
-        $pooledCvr = $hasConv && $sold['clicks'] > 0 ? $sold['conv'] / $sold['clicks'] : null;
-        // No cost at all is no cost per sale, not one of 0.
-        $avgCpa = $hasConv && $hasSpend && $sold['conv'] > 0 && $sold['spend'] > 0
-            ? $sold['spend'] / $sold['conv']
-            : null;
-        $targetIn = $opts['target'] ?? null;
-        $userTarget = $targetIn !== null && is_finite((float) $targetIn) && $targetIn > 0;
-        // Without a target of their own: what a sale brings in, the cost
-        // per sale past which an ad loses money; with no revenue recorded,
-        // 20% above the average cost per sale, so an ad that is merely
-        // average is not "over target".
-        $revenuePerSale = $hasConv && $sold['conv'] > 0 && $sold['hasRevenue'] && !$sold['unverifiedRevenue']
-            ? $sold['revenueUnits'] / (10 ** Amount::SCALE) / $sold['conv']
-            : null;
-        $target = null;
-        $targetBasis = null;
-        if ($hasConv && $hasSpend) {
-            if ($userTarget) {
-                [$target, $targetBasis] = [(float) $targetIn, 'yours'];
-            } elseif ($revenuePerSale !== null && $revenuePerSale > 0) {
-                [$target, $targetBasis] = [$revenuePerSale, 'break_even'];
-            } elseif ($sold['unverifiedRevenue']) {
-                $targetBasis = 'unverified_currency';
-            } elseif ($sold['hasRevenue'] && $sold['revenueUnits'] <= 0) {
-                $targetBasis = 'nonpositive_revenue';
-            } elseif (!$sold['hasRevenue'] && $avgCpa !== null) {
-                [$target, $targetBasis] = [$avgCpa * 1.2, 'above_average'];
-            }
-        }
+        ['tot' => $tot, 'hasConv' => $hasConv, 'hasSpend' => $hasSpend, 'pooledCvr' => $pooledCvr, 'avgCpa' => $avgCpa,
+            'userTarget' => $userTarget, 'revenuePerSale' => $revenuePerSale, 'target' => $target,
+            'targetBasis' => $targetBasis] = self::frame($data, $opts['target'] ?? null, $salesSettled);
 
         $events = $opts['events'] ?? 'clicks';
-        $now = self::judge($data, $hasSpend, $hasConv, $pooledCvr, $target, $events, $settled, $salesSettled);
+        $now = self::judge($data, $hasSpend, $hasConv, $pooledCvr, $target, $events, $settled, $salesSettled, $prior);
         // Yesterday's read: the same model on the days up to the day before
         // the ad's newest one. An ad is wearing out only when both reads
         // find it falling on its own, so one uneven day does not flag it;
@@ -179,11 +151,12 @@ final class FatigueModel
                     $target,
                     $events,
                     $settled === null ? null : $settled - $back,
-                    $salesSettled === null ? null : $salesSettled - $back
+                    $salesSettled === null ? null : $salesSettled - $back,
+                    $prior
                 );
                 foreach ($then['ads'] as $a) {
                     if (isset($a['own'])) {
-                        $reads[$day][$a['name']] = self::fallsOnItsOwn($a['own']);
+                        $reads[$day][$a['name']] = self::fallsOnItsOwn($a['own'], $fall);
                     }
                 }
             }
@@ -194,7 +167,7 @@ final class FatigueModel
         $drift = $now['drift'];
         $accountWeek = exp(7 * $now['account']['b']) - 1;
         foreach ($mature as $i) {
-            $ads[$i] = self::decide($ads[$i], $fellBefore[$ads[$i]['name']] ?? false, $accountWeek);
+            $ads[$i] = self::decide($ads[$i], $fellBefore[$ads[$i]['name']] ?? false, $accountWeek, $fall);
         }
 
         // The whole account's trend, to show beside the ads.
@@ -283,12 +256,153 @@ final class FatigueModel
     }
 
     /**
+     * The account's sums, sale rate and target, as analyze() reads them.
+     *
+     * @param array<string, mixed> $data
+     * @return array{tot: array<string, float>, hasConv: bool, hasSpend: bool, pooledCvr: ?float, avgCpa: ?float,
+     *   userTarget: bool, revenuePerSale: ?float, target: ?float, targetBasis: ?string}
+     */
+    private static function frame(array $data, mixed $targetIn, ?int $salesSettled): array
+    {
+        if (!isset($data['folded'])) {
+            $input = new FatigueInput(null, $salesSettled);
+            foreach ($data['ads'] as $ad) {
+                $input->add($ad);
+            }
+            $data = $input->data($data['has_spend'], $data['has_conv'], $data['first'], $data['last']);
+        }
+        // The account's sums; sold: over the ads whose sales are counted (all of them unless marked).
+        ['tot' => $tot, 'sold' => $sold] = $data['folded'];
+        $hasConv = $data['has_conv'];
+        $hasSpend = $data['has_spend'];
+        $pooledCvr = $hasConv && $sold['clicks'] > 0 ? $sold['conv'] / $sold['clicks'] : null;
+        // No cost at all is no cost per sale, not one of 0.
+        $avgCpa = $hasConv && $hasSpend && $sold['conv'] > 0 && $sold['spend'] > 0
+            ? $sold['spend'] / $sold['conv']
+            : null;
+        $userTarget = $targetIn !== null && is_finite((float) $targetIn) && $targetIn > 0;
+        // Without a target of their own: what a sale brings in, the cost
+        // per sale past which an ad loses money; with no revenue recorded,
+        // 20% above the average cost per sale, so an ad that is merely
+        // average is not "over target".
+        $revenuePerSale = $hasConv && $sold['conv'] > 0 && $sold['hasRevenue'] && !$sold['unverifiedRevenue']
+            ? $sold['revenueUnits'] / (10 ** Amount::SCALE) / $sold['conv']
+            : null;
+        $target = null;
+        $targetBasis = null;
+        if ($hasConv && $hasSpend) {
+            if ($userTarget) {
+                [$target, $targetBasis] = [(float) $targetIn, 'yours'];
+            } elseif ($revenuePerSale !== null && $revenuePerSale > 0) {
+                [$target, $targetBasis] = [$revenuePerSale, 'break_even'];
+            } elseif ($sold['unverifiedRevenue']) {
+                $targetBasis = 'unverified_currency';
+            } elseif ($sold['hasRevenue'] && $sold['revenueUnits'] <= 0) {
+                $targetBasis = 'nonpositive_revenue';
+            } elseif (!$sold['hasRevenue'] && $avgCpa !== null) {
+                [$target, $targetBasis] = [$avgCpa * 1.2, 'above_average'];
+            }
+        }
+        return [
+            'tot' => $tot, 'hasConv' => $hasConv, 'hasSpend' => $hasSpend, 'pooledCvr' => $pooledCvr,
+            'avgCpa' => $avgCpa, 'userTarget' => $userTarget, 'revenuePerSale' => $revenuePerSale,
+            'target' => $target, 'targetBasis' => $targetBasis,
+        ];
+    }
+
+    /**
+     * The bar an ad's own fall must pass: OWN_FALL_CHANCE and OWN_FALL_WEEK,
+     * or the `fall` option's chance (0.5 to 0.999) and week (-0.5 to 0)
+     * where it names them.
+     *
+     * @param array<string, mixed> $opts
+     * @return array{chance: float, week: float}
+     */
+    public static function fall(array $opts): array
+    {
+        $fall = $opts['fall'] ?? [];
+        $chance = $fall['chance'] ?? null;
+        $week = $fall['week'] ?? null;
+        $chance = is_int($chance) || is_float($chance) ? (float) $chance : null;
+        $week = is_int($week) || is_float($week) ? (float) $week : null;
+
+        return [
+            'chance' => $chance !== null && $chance >= 0.5 && $chance <= 0.999 ? $chance : self::OWN_FALL_CHANCE,
+            'week' => $week !== null && $week >= -0.5 && $week <= 0.0 ? $week : self::OWN_FALL_WEEK,
+        ];
+    }
+
+    /**
+     * What the model assumes before an ad's own days speak, as the `prior`
+     * option sets it for an account (a learner's, FatigueLearner): `tau`,
+     * the spread of an ad's own slope a day (0.005 to 0.2; 0.03 otherwise);
+     * `phi` and `phiWeight`, the account's dispersion above Poisson and how
+     * many days' worth of weight it carries in each ad's (1 to 50 and 0 to
+     * 60; 0, none, otherwise), so an ad of a few days is not read as surer
+     * than the account's ads ever are; and `weekday`, seven log offsets by
+     * weekday (day number + 4, mod 7; each -1 to 1), the account's weekly
+     * cycle taken out of every ad's days.
+     *
+     * @param array<string, mixed> $opts
+     * @return array{tau: float, phi: float, phiWeight: float, weekday: list<float>}
+     */
+    public static function prior(array $opts): array
+    {
+        $p = $opts['prior'] ?? [];
+        $num = static fn (mixed $v, float $lo, float $hi, float $else): float
+            => (is_int($v) || is_float($v)) && $v >= $lo && $v <= $hi ? (float) $v : $else;
+        $weekday = array_fill(0, 7, 0.0);
+        $given = $p['weekday'] ?? null;
+        if (is_array($given) && count($given) === 7) {
+            foreach (array_values($given) as $i => $v) {
+                $weekday[$i] = $num($v, -1.0, 1.0, 0.0);
+            }
+        }
+        $phiWeight = $num($p['phiWeight'] ?? null, 0.0, 60.0, 0.0);
+
+        return [
+            'tau' => $num($p['tau'] ?? null, 0.005, 0.2, 0.03),
+            'phi' => $num($p['phi'] ?? null, 1.0, 50.0, 1.0),
+            'phiWeight' => $phiWeight,
+            'weekday' => $weekday,
+        ];
+    }
+
+    /**
+     * Today's read alone, without yesterday's or a status: every ad as
+     * judge() reads it (its fit and its own wear, `own`), for a learner that
+     * replays the model day by day and decides on two days' reads itself.
+     *
+     * @param array<string, mixed> $data as analyze() takes it
+     * @param array{target?: ?float, prior?: array<string, mixed>} $opts
+     * @return array{ads: list<array<string, mixed>>, target: ?float, account: array{b: float, v: float}}
+     */
+    public static function reads(array $data, array $opts = []): array
+    {
+        $frame = self::frame($data, $opts['target'] ?? null, null);
+        $now = self::judge(
+            $data,
+            $frame['hasSpend'],
+            $frame['hasConv'],
+            $frame['pooledCvr'],
+            $frame['target'],
+            'clicks',
+            null,
+            null,
+            self::prior($opts)
+        );
+
+        return ['ads' => $now['ads'], 'target' => $frame['target'], 'account' => $now['account']];
+    }
+
+    /**
      * Every ad read, and each fitted one judged on its own wear (own): the
      * slope of its rate now once the days all ads shared (sharedDays()) and
      * the account's slope (accountSlope()) are taken out, averaged over the
      * shapes wear takes (shapeFit()).
      *
      * @param array<string, mixed> $data
+     * @param array{tau: float, phi: float, phiWeight: float, weekday: list<float>} $prior the account's (prior())
      * @return array{ads: list<array<string, mixed>>, drift: float, mature: list<int>,
      *   account: array{b: float, v: float}}
      */
@@ -300,7 +414,8 @@ final class FatigueModel
         ?float $target,
         string $events,
         ?int $settled,
-        ?int $salesSettled
+        ?int $salesSettled,
+        array $prior
     ): array {
         $read = static function (
             float $drift,
@@ -313,7 +428,8 @@ final class FatigueModel
             $target,
             $events,
             $settled,
-            $salesSettled
+            $salesSettled,
+            $prior
         ): array {
             $ads = [];
             foreach ($data['ads'] as $k => $ad) {
@@ -329,7 +445,8 @@ final class FatigueModel
                     $settled,
                     $salesSettled,
                     $drift,
-                    $offs[$k] ?? []
+                    $offs[$k] ?? [],
+                    $prior
                 );
             }
 
@@ -362,7 +479,7 @@ final class FatigueModel
         $account = self::accountSlope($ads, $mature);
         foreach ($mature as $i) {
             $f = $ads[$i]['fit'];
-            $own = self::shapeFit($ads[$i]['win'], $drift, $account['b'], $account['v']);
+            $own = self::shapeFit($ads[$i]['win'], $drift, $account['b'], $account['v'], $prior);
             if ($own === null) {
                 // No shape to average: its trend less the account's.
                 $b = $f['b'] - $account['b'];
@@ -395,10 +512,13 @@ final class FatigueModel
         return $data;
     }
 
-    /** @param array{b: float, se: float, pDown: float, week: float} $own */
-    private static function fallsOnItsOwn(array $own): bool
+    /**
+     * @param array{b: float, se: float, pDown: float, week: float} $own
+     * @param array{chance: float, week: float} $fall fall()'s bar
+     */
+    public static function fallsOnItsOwn(array $own, array $fall): bool
     {
-        return $own['pDown'] >= self::OWN_FALL_CHANCE && $own['week'] <= self::OWN_FALL_WEEK;
+        return $own['pDown'] >= $fall['chance'] && $own['week'] <= $fall['week'];
     }
 
     /**
@@ -413,9 +533,10 @@ final class FatigueModel
      * account is holding, and says so.
      *
      * @param array<string, mixed> $o readAd()'s answer, judged (own)
+     * @param array{chance: float, week: float} $fall fall()'s bar
      * @return array<string, mixed>
      */
-    private static function decide(array $o, bool $fellYesterday, float $accountWeek): array
+    private static function decide(array $o, bool $fellYesterday, float $accountWeek, array $fall): array
     {
         $own = $o['own'];
         $o['week'] = $own['week'];
@@ -424,7 +545,7 @@ final class FatigueModel
         $o['pDown'] = $own['pDown'];
         $o['pUp'] = 1 - $own['pDown'];
         $o['withAccount'] = false;
-        $fallsToday = self::fallsOnItsOwn($own);
+        $fallsToday = self::fallsOnItsOwn($own, $fall);
         $o['declining'] = $fallsToday && $fellYesterday;
         $worn = ($o['drop'] !== null && $o['drop'] >= 0.3) || $o['crossIn'] === 0;
         $past = $o['crossIn'] === 0 ? '; past the target' : '';
@@ -476,6 +597,8 @@ final class FatigueModel
      * @param ?int $salesSettled the last day whose sales are all in, or null for every day
      * @param float $drift the account's day-to-day carry-over (drift())
      * @param array<int, float> $off the swing all ads shared each day (sharedDays()), by day
+     * @param array{tau: float, phi: float, phiWeight: float, weekday: list<float>} $prior the account's (prior()):
+     *   its weekday offsets are known in each day's offset (`known`), its dispersion pooled into the fit
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
@@ -490,7 +613,8 @@ final class FatigueModel
         ?int $settled,
         ?int $salesSettled,
         float $drift,
-        array $off
+        array $off,
+        array $prior
     ): array {
         $act = [];
         foreach ($ad['days'] as $r) {
@@ -530,8 +654,9 @@ final class FatigueModel
         $mixed = $win !== [] && count($withHours) === count($win);
         $mixNow = $mixed ? self::mixOf($r7) : null;
         foreach ($win as $k => $r) {
+            $win[$k]['known'] = $prior['weekday'][($r['d'] + 4) % 7];
             $win[$k]['hour'] = $mixNow !== null ? log($r['mix'] / $mixNow) : 0.0;
-            $win[$k]['off'] = ($off[$r['d']] ?? 0.0) + $win[$k]['hour'];
+            $win[$k]['off'] = ($off[$r['d']] ?? 0.0) + $win[$k]['hour'] + $win[$k]['known'];
         }
         $mixThen = $mixNow !== null
             ? self::mixOf(array_filter($win, static fn (array $r): bool => $r['d'] < $win[0]['d'] + 7))
@@ -597,7 +722,7 @@ final class FatigueModel
 
             return $o;
         }
-        $f = self::fitDecay($win, self::HALF_LIFE, $drift);
+        $f = self::fitDecay($win, self::HALF_LIFE, $drift, $prior);
         if ($f === null) {
             $o['why'] = 'Nothing to read';
 
@@ -810,9 +935,11 @@ final class FatigueModel
      * draw a trend that independent ones would not.
      *
      * @param list<array<string, int|float>> $rows each with t, impr and clicks, and optionally off
+     * @param array{phi?: float, phiWeight?: float} $prior an account's dispersion, pooled in as phiWeight
+     *   days' worth of weight (which the degrees of freedom gain)
      * @return ?array{a: float, b: float, se: float, tc: float, phi: float, n: int, df: float}
      */
-    public static function fitDecay(array $rows, float $halfLife = 0.0, float $drift = 0.0): ?array
+    public static function fitDecay(array $rows, float $halfLife = 0.0, float $drift = 0.0, array $prior = []): ?array
     {
         $r = array_values(array_filter($rows, static fn (array $x): bool => $x['impr'] > 0));
         $n = count($r);
@@ -885,6 +1012,12 @@ final class FatigueModel
         $nEff = $sw * $sw / $sw2;
         $df = $nEff - 2;
         $disp = $df > 0 ? $chi / $sw * $nEff / $df : 1.0;
+        // The account's dispersion, as that many days' worth of weight.
+        $pw = $prior['phiWeight'] ?? 0.0;
+        if ($pw > 0) {
+            $disp = (max(0.0, $df) * $disp + $pw * $prior['phi']) / (max(0.0, $df) + $pw);
+            $df += $pw;
+        }
         $phi = max(1.0, $disp);
         $share = $disp > 1 ? 1 - 1 / $disp : 0.0;
         $widen = 1 + $share * ((1 + $drift) / (1 - $drift) - 1);
@@ -1326,10 +1459,18 @@ final class FatigueModel
      * $drift as fitDecay() widens it.
      *
      * @param list<array<string, int|float>> $win the ad's window: d, impr, clicks and off
+     * @param array{tau?: float, phi?: float, phiWeight?: float} $learned the account's prior (prior()):
+     *   the slope prior's sd a day in place of 0.03, and a dispersion pooled in as phiWeight days' worth
      * @return ?array{b: float, se: float, pDown: float} the slope's posterior mean, its sd,
      *   and its chance of being below 0
      */
-    public static function shapeFit(array $win, float $drift, float $slopeOff = 0.0, float $slopeVar = 0.0): ?array
+    public static function shapeFit(
+        array $win,
+        float $drift,
+        float $slopeOff = 0.0,
+        float $slopeVar = 0.0,
+        array $learned = []
+    ): ?array
     {
         $n = count($win);
         if ($n < 5) {
@@ -1385,7 +1526,10 @@ final class FatigueModel
                 $best = $m;
             }
         }
-        $phi = max(1.0, $best['chi'] / max(1, $n - 3));
+        $pw = $learned['phiWeight'] ?? 0.0;
+        $phi = $pw > 0
+            ? max(1.0, ($best['chi'] + $pw * $learned['phi']) / (max(1, $n - 3) + $pw))
+            : max(1.0, $best['chi'] / max(1, $n - 3));
         $share = 1 - 1 / $phi;
         $phiW = $phi * (1 + $share * ((1 + $drift) / (1 - $drift) - 1));
         $prior = ['flat' => 1.0, 'lin' => 4.0, 'hinge' => 1.0, 'decel' => 4.0];
@@ -1393,7 +1537,7 @@ final class FatigueModel
         foreach ($models as $m) {
             $count[$m['fam']] = ($count[$m['fam']] ?? 0) + 1;
         }
-        $tau2 = 0.03 ** 2;
+        $tau2 = ($learned['tau'] ?? 0.03) ** 2;
         $lw = [];
         $mx = -INF;
         foreach ($models as $i => $m) {

@@ -145,7 +145,7 @@ class MessagingService
      * @return array{install_hash: string, api_key: string, user_id: int, user_email: string, user_name: string, registered_at: int}|null
      * @throws \Prosper202\Database\Exceptions\QueryException
      */
-    public static function identityFor(mysqli $db, int $userId): ?array
+    public static function identityFor(mysqli $db, int $userId, bool $allowInstallKey = true): ?array
     {
         $conn = new Connection($db);
         $stmt = $conn->prepareRead(
@@ -162,7 +162,7 @@ class MessagingService
 
         $installHash = trim((string) $row['install_hash']);
         $apiKey = trim((string) ($row['p202_customer_api_key'] ?? ''));
-        if ($apiKey === '' && $installHash !== '') {
+        if ($allowInstallKey && $apiKey === '' && $installHash !== '') {
             $apiKey = self::installApiKey($conn, $installHash);
         }
 

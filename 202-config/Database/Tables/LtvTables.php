@@ -42,7 +42,45 @@ final class LtvTables
             self::offerRecommendations(),
             self::engagementEvents(),
             self::companies(),
+            self::paybackLearning(),
         ];
+    }
+
+    /**
+     * The payback model fitted from each account's own customers
+     * (Prosper202\Ltv\Payback\Learning\PaybackLearner): one row per account
+     * and currency, the fit as JSON with its backtests, refreshed by the
+     * hourly maintenance once a day and on demand, so a report reads it without fitting.
+     * status is 'fitted', 'failed' (message says why) or 'pending' (a first
+     * fit is running). tried_at is the last attempt, fitted or not, so an
+     * account whose fit keeps failing waits behind the others; failures
+     * counts the attempts that failed since the last fit, which the
+     * maintenance backs off by, and failure is the last one's reason.
+     * running_by and running_since name the fit running now, for the answer
+     * to a second one (the fit itself is held to one at a time by a lock).
+     */
+    public static function paybackLearning(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PAYBACK_LEARNING,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PAYBACK_LEARNING . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `currency` char(3) COLLATE utf8mb4_bin NOT NULL,
+                `model_version` smallint(5) unsigned NOT NULL,
+                `status` varchar(16) NOT NULL,
+                `message` varchar(500) DEFAULT NULL,
+                `fitted_at` int(10) unsigned NOT NULL,
+                `data_through` int(10) unsigned NOT NULL,
+                `tried_at` int(10) unsigned NOT NULL DEFAULT 0,
+                `failures` smallint(5) unsigned NOT NULL DEFAULT 0,
+                `failure` varchar(200) DEFAULT NULL,
+                `running_by` varchar(16) NOT NULL DEFAULT '',
+                `running_since` int(10) unsigned NOT NULL DEFAULT 0,
+                `fit_seconds` decimal(8,2) NOT NULL DEFAULT '0.00',
+                `model` mediumtext DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`currency`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
     }
 
     /**
