@@ -969,15 +969,21 @@ final class ExportReader
             if ($s('status') !== '' && $c->statusCol === '') {
                 $c->statusCol = $s('status');
             }
-            // Rows for one campaign in one report add up (a report
-            // split by day); a second report of it is not counted again.
-            $any = array_filter($stats, 'is_finite') !== [];
-            if ($any && ($c->statBlock === null || $c->statBlock === $bi)) {
+            // Each set of figures comes from one report. Rows within that
+            // report can add up, such as when they are split by day.
+            // Conversion value may come from its own campaign report.
+            $value = $stats['value'];
+            if (is_finite($value) && ($c->valueBlock === null || $c->valueBlock === $bi)) {
+                $c->valueBlock = $bi;
+                $c->value = (is_finite($c->value) ? $c->value : 0.0) + $value;
+            }
+            unset($stats['value']);
+            if (array_filter($stats, 'is_finite') !== [] && ($c->statBlock === null || $c->statBlock === $bi)) {
                 $c->statBlock = $bi;
                 $c->statRows++;
-                foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $k) {
-                    if (is_finite($stats[$k])) {
-                        $c->$k = (is_finite($c->$k) ? $c->$k : 0.0) + $stats[$k];
+                foreach ($stats as $k => $value) {
+                    if (is_finite($value)) {
+                        $c->$k = (is_finite($c->$k) ? $c->$k : 0.0) + $value;
                     }
                 }
             }

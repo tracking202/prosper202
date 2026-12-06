@@ -482,6 +482,42 @@ final class AccountHealthControllerTest extends TestCase
         ]);
     }
 
+    public function testValueAndCampaignPerformanceSurviveEitherReportOrder(): void
+    {
+        $reports = [
+            "Campaign,Bid strategy type,Conv. value (EUR)\nPine,Target ROAS,5\nPine,Target ROAS,8\n",
+            "Campaign,Cost (EUR),Clicks,Conversions\nPine,73,19,8\nOak,29,8,2\n",
+        ];
+        $selectedReports = [
+            "Campaign,Campaign type,Bid strategy type,Conv. value (EUR)\n"
+                . "Oak,Search,,9\nTotal: Search campaigns,Search,Target ROAS,13\nTotal: Campaigns,,,22\n",
+            "Campaign,Campaign ID,Cost (EUR),Clicks,Conversions\n"
+                . "Oak,110,29,8,2\nTotal: Search campaigns,111,73,19,8\n",
+        ];
+        foreach (['Pine' => $reports, 'Total: Search campaigns' => $selectedReports] as $name => [$first, $second]) {
+            foreach ([$first . "\n" . $second, $second . "\n" . $first] as $export) {
+                $campaigns = array_column(ExportReader::read($export)->campaigns, null, 'name');
+                self::assertSame(13.0, $campaigns[$name]->value);
+                self::assertSame(19.0, $campaigns[$name]->clicks);
+                $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export])['data'];
+                self::assertSame(102.0, $answer['totals']['cost']);
+                self::assertSame(10.0, $answer['totals']['conversions']);
+                self::assertSame('pass', array_column($answer['checks'], 'status', 'id')['value']);
+            }
+        }
+    }
+
+    public function testRepeatedCampaignReportsDoNotDoubleCountOverlappingMetrics(): void
+    {
+        $export = "Campaign,Cost (EUR),Clicks,Conversions,Conv. value\nPine,73,19,8,13\n"
+            . "\nCampaign,Cost (EUR),Clicks,Conversions,Conv. value\nPine,73,19,8,13\n";
+        $report = ExportReader::read($export);
+        self::assertSame(73.0, $report->cost);
+        self::assertSame(8.0, $report->conv);
+        self::assertSame(19.0, $report->campaigns[0]->clicks);
+        self::assertSame(13.0, $report->campaigns[0]->value);
+    }
+
     public function testAnExcludedSubtotalDoesNotSupplyAMissingZero(): void
     {
         $this->expectException(ValidationException::class);
