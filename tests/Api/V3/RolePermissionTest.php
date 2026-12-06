@@ -88,6 +88,7 @@ final class RolePermissionTest extends TestCase
         ['#^/capabilities$#', 'what the server offers; no account data'],
         ['#^/me$#', 'who the caller is and what it may do; every role may read its own'],
         ['#^/$#', 'the API root'],
+        ['#^/reports/test-plan$#', 'a calculator over the figures the request gives; reads no account data but its zone'],
         ['#^/users/roles$#', 'the role catalogue (names), not an account\'s data'],
         ['#^/reports/skills(/|$)#', 'instructions for an AI assistant, written for the settings sent and the account\'s currency; no figure from the account (SkillsController)'],
         ['#^/apps/\{id\}/install-token$#', 'tracking plumbing a landing page\'s server fetches (AppsRoutePermissionTest)'],
@@ -324,6 +325,30 @@ final class RolePermissionTest extends TestCase
             $route = $routes[($match['handler'])()];
             self::assertSame($middleware, $route['middleware'], "$method $path (line {$route['line']})");
         }
+    }
+
+    /**
+     * A test's own plan is its traffic put through settings the caller
+     * chooses (the lift, the window, the filters), so a masked plan would
+     * still give the traffic back: both routes ask for campaign data, as the
+     * Test Planner page does, and answer unmasked.
+     */
+    public function testATestsOwnPlanAsksForCampaignData(): void
+    {
+        $seen = 0;
+        foreach ($this->mainRoutes() as $route) {
+            if (!in_array($route['path'], ['/landing-pages/{id}/test-plan', '/rotators/{id}/rules/{ruleId}/test-plan'], true)) {
+                continue;
+            }
+            $seen++;
+            self::assertSame(
+                "\$auth->requirePermission(\$db,'access_to_campaign_data');",
+                ltrim($this->firstStatement($route['handler'])),
+                "{$route['path']} (line {$route['line']}) asks for campaign data first"
+            );
+            self::assertStringNotContainsString('$campaignFigures', $route['handler'], "{$route['path']} is refused, not masked");
+        }
+        self::assertSame(2, $seen, 'both test-plan routes are read');
     }
 
     /** The mask hides what the pages hide: CampaignDataMask's metrics, as the reports name them. */
