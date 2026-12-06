@@ -212,6 +212,18 @@ final class WasteScorerTest extends TestCase
         self::assertSame([3, 900.0], [$drains[0]['rows'], $drains[0]['overspend']]);
     }
 
+    public function testPhraseNegativesCannotSpanMatchingSignificantSymbols(): void
+    {
+        $rows = [
+            self::row('socks & shoes', 300.0, 0.0),
+            self::row('socks&shoes', 300.0, 0.0),
+            self::row('socks * shoes', 300.0, 0.0),
+            self::row('socks for snow', 5.0, 2.0),
+            self::row('shoes for snow', 5.0, 2.0),
+        ];
+        self::assertSame([], self::cpa()->wordDrains($rows));
+    }
+
     public function testAFigureThatIsNotANumberIsRefused(): void
     {
         $this->expectException(\InvalidArgumentException::class);

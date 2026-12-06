@@ -189,6 +189,20 @@ final class WasteFixesTest extends TestCase
         self::assertSame(WasteFixes::exactKeyOf('Fifth Ave'), WasteFixes::exactKeyOf('Fifth Ave.'));
     }
 
+    public function testGoogleOperatorTermsAreWithheldFromTheExactPasteList(): void
+    {
+        $rows = [
+            self::cut('site:www.example.com dark chocolate', 300.0),
+            self::cut('dark -chocolate', 280.0),
+            self::cut('free hats', 100.0),
+        ];
+        $drains = [['phrase' => 'dark -chocolate', 'overspend' => 280.0], ['phrase' => 'free hats', 'overspend' => 100.0]];
+        $fixes = WasteFixes::forPlatforms('keyword', $rows, $drains, ['google']);
+        self::assertSame('[free hats]', $fixes['google']['lists'][0]['text']);
+        self::assertSame(100.0, $fixes['google']['lists'][0]['saves']);
+        self::assertSame('"free hats"', $fixes['google']['lists'][1]['text']);
+    }
+
     public function testExactNegativesAreListedOnceWithEveryRowTheyCover(): void
     {
         $rows = [

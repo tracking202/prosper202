@@ -379,7 +379,9 @@ final class WasteScorer
      */
     public static function gramsOf(string $name): array
     {
-        $clean = preg_replace("/[^\\p{L}\\p{N}\\s'-]/u", ' ', mb_strtolower(str_replace('.', '', $name), 'UTF-8'));
+        // These characters distinguish Google Ads negatives, so a pair cannot span them.
+        $name = str_replace(['.', '&', '*'], ['', ' & ', ' * '], $name);
+        $clean = preg_replace("/[^\\p{L}\\p{N}\\s'&*-]/u", ' ', mb_strtolower($name, 'UTF-8'));
         if ($clean === null) {
             return []; // not valid UTF-8: no words to read
         }
@@ -387,7 +389,7 @@ final class WasteScorer
         $own = [];
         $previous = null;
         foreach (preg_split('/\s+/u', $clean, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $token) {
-            if (mb_strlen($token, 'UTF-8') <= 1 || isset($stop[$token])) {
+            if (mb_strlen($token, 'UTF-8') <= 1 || str_starts_with($token, '-') || isset($stop[$token])) {
                 $previous = null;
                 continue;
             }
