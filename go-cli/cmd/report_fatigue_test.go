@@ -10,8 +10,9 @@ import (
 
 const fatigueBody = `{"data":[
  {"name":"spring-video","id":3,"status":"worn","change_per_week":-0.21,"chance_falling":0.99,"rate_at_launch":0.031,"rate_7d":0.012,"cost_per_sale_now":61.5,"new_ad_live_by":"2026-11-28","spend_7d":312.4},
+ {"name":"pricey-carousel","id":5,"status":"over_target","change_per_week":0.0,"chance_falling":0.5,"rate_at_launch":0.01,"rate_7d":0.01,"cost_per_sale_now":95,"new_ad_live_by":"2026-11-28","spend_7d":200},
  {"name":"static-banner","id":4,"status":"holding","change_per_week":0.01,"chance_falling":0.41,"rate_at_launch":0.02,"rate_7d":0.02,"cost_per_sale_now":30,"new_ad_live_by":null,"spend_7d":120}],
- "summary":{"ads":2,"worn":1,"statuses":{"worn":1,"wearing":0,"holding":1,"rising":0,"thin":0,"off":0},"wear_cost_7d":187.25},
+ "summary":{"ads":3,"worn":1,"statuses":{"worn":1,"over_target":1,"wearing":0,"holding":1,"rising":0,"thin":0,"off":0},"wear_cost_7d":187.25},
  "by":"utm_content","currency":"USD","truncated":false,"today_left_out":true,
  "ads_without_sales":1,"ads_without_sales_note":"No click carries these ads in its ad_id variable.",
  "sales_settled_note":"Days after 2026-11-29 are left out of each ad's trend and 7-day figures while their sales come in."}`
@@ -51,10 +52,10 @@ func TestReportFatigueSendsItsFlagsAndNotesTheWear(t *testing.T) {
 			t.Errorf("query %s = %q, want %q (sent %v)", k, got[k], v, got)
 		}
 	}
-	if !strings.Contains(stdout, "spring-video") || !strings.Contains(stdout, "worn") {
+	if !strings.Contains(stdout, "spring-video") || !strings.Contains(stdout, "worn") || !strings.Contains(stdout, "over_target") {
 		t.Errorf("the table lists each ad and its status, got %s", stdout)
 	}
-	for _, want := range []string{"1 worn out, 0 wearing.", "187.25 USD", "No click carries these ads", "Days after 2026-11-29 are left out", "Today is left out"} {
+	for _, want := range []string{"1 worn out, 0 wearing, 1 over target.", "187.25 USD", "No click carries these ads", "Days after 2026-11-29 are left out", "Today is left out"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("the note under the table should say %q, got %q", want, stderr)
 		}
@@ -72,6 +73,17 @@ func TestReportFatigueSendsItsFlagsAndNotesTheWear(t *testing.T) {
 	}
 	if _, ok := got["by"]; ok {
 		t.Errorf("no --by sends no by, so the server picks: sent %v", got)
+	}
+}
+
+// A window that ended before today left nothing of today out, and the note
+// says nothing of it.
+func TestFatigueNoteSaysTodayIsLeftOutOnlyWhenItWas(t *testing.T) {
+	if note := fatigueNote(0, 0, 0, nil, "USD", false, false, ""); strings.Contains(note, "Today") {
+		t.Errorf("a window ending before today: %q", note)
+	}
+	if note := fatigueNote(0, 0, 0, nil, "USD", false, true, ""); !strings.Contains(note, "Today is left out") {
+		t.Errorf("a window reaching today: %q", note)
 	}
 }
 

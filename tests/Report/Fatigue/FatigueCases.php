@@ -111,6 +111,28 @@ final class FatigueCases
                 'data' => $lateWear = self::data(self::lateSales($wearing, 1), true, true),
                 'options' => ['salesSettled' => $lateWear['last'] - 1],
             ],
+            // A weekday cycle every ad shares, and an ad that stopped the day before the data ends.
+            ['data' => self::data(self::weekly($wearing, 0.35), true, true), 'options' => []],
+            ['data' => self::data(self::weekly($mixed, 0.2), true, true), 'options' => ['target' => 40.0]],
+            [
+                'data' => self::data([
+                    self::ad(
+                        new FatigueRandom(20261211),
+                        'Stopped yesterday',
+                        28,
+                        0,
+                        30000,
+                        0.02,
+                        -0.03,
+                        0.003,
+                        0.3,
+                        0.1,
+                        1
+                    ),
+                    ...$wearing,
+                ], true, true),
+                'options' => [],
+            ],
             // Hours read: one steady ad moved to hours that click 30% less, the others' hours wandering.
             [
                 'data' => self::data(self::hours(new FatigueRandom(20261208), $wearing, 1, 20, 0.7), true, true),
@@ -118,6 +140,23 @@ final class FatigueCases
             ],
             [
                 'data' => self::data(self::hours(new FatigueRandom(20261209), $mixed, 2, 12, 1.25), true, true),
+                'options' => [],
+            ],
+            // Rates that step down and stay down, and an ad past the target that is not falling.
+            ['data' => self::data(self::stepped(), true, true), 'options' => []],
+            ['data' => self::data(self::stepped(), true, true), 'options' => ['target' => 1000.0]],
+            ['data' => self::data(self::stepped(), false, false), 'options' => []],
+            ['data' => self::data(self::longer(), true, true), 'options' => []],
+            ['data' => self::data(self::longer(), true, true), 'options' => ['target' => 1000.0]],
+            // Long histories, most of whose days FatigueInput folds: gaps, a pause, an ad back for one day,
+            // days with cost and no exposures, hours read, and sales still to come.
+            [
+                'data' => $long = self::data(self::longHistory(new FatigueRandom(20261212), 400), true, true),
+                'options' => [],
+            ],
+            ['data' => $long, 'options' => ['salesSettled' => $long['last'] - 3, 'target' => 30.0, 'lead' => 8]],
+            [
+                'data' => self::data(self::longHistory(new FatigueRandom(20261213), 150), true, false),
                 'options' => [],
             ],
             // One day without its hours: that ad is read by its days alone.
@@ -139,6 +178,24 @@ final class FatigueCases
                 ],
             ],
         ];
+    }
+
+    /**
+     * The same ads with every day's events scaled by a weekday cycle of size $size (log), the same for every ad.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function weekly(array $ads, float $size): array
+    {
+        $cycle = [0.9, 0.4, 0.1, -0.2, -0.5, -1.1, 0.4];
+        foreach ($ads as $k => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                $ads[$k]['days'][$j]['clicks'] = (int) round($r['clicks'] * exp($size * $cycle[$r['d'] % 7]));
+            }
+        }
+
+        return $ads;
     }
 
     /**
@@ -207,6 +264,121 @@ final class FatigueCases
         foreach ($ads as $i => $ad) {
             foreach ($ad['days'] as $j => $day) {
                 $ads[$i]['days'][$j]['revenue'] = round(($day['conv'] ?? 0) * $perSale, 2);
+            }
+        }
+
+        return $ads;
+    }
+
+    /**
+     * Ads over 30 days whose sales step from 60 a day to a lower level and
+     * stay there (15, 6 and 3 days from the end, to 1, 1, 3 and 30 a day),
+     * one steady ad that costs more per sale than a sale brings in, and two
+     * steady ads, each sale bringing in 40.
+     *
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function stepped(): array
+    {
+        $rng = new FatigueRandom(20261204);
+        $ads = [
+            'Collapsed mid-window' => [15, 60, 1, 500.0],
+            'Collapsed 6 days ago' => [24, 60, 1, 500.0],
+            'Collapsed 3 days ago' => [27, 60, 3, 500.0],
+            'Halved' => [20, 60, 30, 500.0],
+            'Over the target, flat' => [30, 10, 10, 500.0],
+            'Steady one' => [30, 30, 30, 500.0],
+            'Steady two' => [30, 36, 36, 600.0],
+        ];
+        $out = [];
+        foreach ($ads as $name => [$at, $before, $after, $spend]) {
+            $days = [];
+            for ($t = 0; $t < 30; $t++) {
+                $n = (int) round(($t < $at ? $before : $after) * (0.85 + 0.3 * $rng->next()));
+                $days[] = [
+                    'd' => self::FIRST + $t, 'impr' => 1000, 'clicks' => $n, 'spend' => $spend, 'conv' => $n,
+                    'revenue' => 40.0 * $n,
+                ];
+            }
+            $out[] = ['name' => $name, 'days' => $days];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Ads over 40 days: one that fell from 60 sales a day to 2 on day 8,
+     * before its last 28 days; one up from 20 a day at launch to 60 and
+     * back to 22 from day 30 (a step from its high, not from its launch);
+     * two steady ones.
+     *
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function longer(): array
+    {
+        $rng = new FatigueRandom(20261205);
+        $levels = [
+            'Fell before the window' => static fn (int $t): int => $t < 8 ? 60 : 2,
+            'Back near launch' => static fn (int $t): int => $t < 3 ? 20 : ($t < 30 ? 60 : 22),
+            'Steady one' => static fn (int $t): int => 30,
+            'Steady two' => static fn (int $t): int => 34,
+        ];
+        $out = [];
+        foreach ($levels as $name => $level) {
+            $days = [];
+            for ($t = 0; $t < 40; $t++) {
+                $n = (int) round($level($t) * (0.85 + 0.3 * $rng->next()));
+                $days[] = [
+                    'd' => self::FIRST + $t, 'impr' => 1000, 'clicks' => $n, 'spend' => 300.0, 'conv' => $n,
+                    'revenue' => 40.0 * $n,
+                ];
+            }
+            $out[] = ['name' => $name, 'days' => $days];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Ads over $days days, in the shapes a long window holds: steady, fading,
+     * paused for a stretch in the middle, back for its last day only after
+     * months off, stopped a week before the end, launched late, fallen
+     * before the last month, with days that cost and showed nothing, hours
+     * read on some, and revenue that is no whole number.
+     *
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function longHistory(FatigueRandom $rng, int $days): array
+    {
+        $ads = [
+            self::ad($rng, 'Long steady', $days, 0, 30000, 0.02, 0.0, 0.003, 0.3, 0.1),
+            self::ad($rng, 'Long fade', $days, 0, 30000, 0.03, -0.004, 0.003, 0.3, 0.1),
+            self::ad($rng, 'Paused mid-way', $days, 0, 25000, 0.02, 0.0, 0.003, 0.3, 0.1),
+            self::ad($rng, 'Back for a day', $days, 0, 25000, 0.02, -0.002, 0.003, 0.3, 0.1),
+            self::ad($rng, 'Stopped a week ago', $days, 0, 25000, 0.02, 0.0, 0.003, 0.3, 0.1, 7),
+            self::ad($rng, 'Launched late', $days, $days - 40, 30000, 0.025, -0.02, 0.003, 0.3, 0.1),
+            self::ad($rng, 'Fell early', $days, 0, 30000, 0.02, 0.0, 0.003, 0.3, 0.1),
+            self::ad($rng, 'Days with cost alone', $days, 0, 30000, 0.02, -0.003, 0.003, 0.3, 0.1),
+        ];
+        $n = count($ads[0]['days']);
+        $ads[2]['days'] = array_values(array_filter(
+            $ads[2]['days'],
+            static fn (array $r): bool => $r['d'] < self::FIRST + intdiv($days, 3)
+                || $r['d'] >= self::FIRST + intdiv($days, 3) + 60
+        ));
+        $ads[3]['days'] = [...array_slice($ads[3]['days'], 0, 20), $ads[3]['days'][$n - 1]];
+        foreach ($ads[6]['days'] as $j => $r) {
+            $ads[6]['days'][$j]['clicks'] = $j < 10 ? 4 * $r['clicks'] : $r['clicks'];
+        }
+        foreach ($ads[7]['days'] as $j => $r) {
+            if ($j % 9 === 4) {
+                $ads[7]['days'][$j] = ['d' => $r['d'], 'impr' => 0, 'clicks' => 0, 'spend' => 12.34, 'conv' => 0];
+            }
+        }
+        foreach ([0, 1] as $i) {
+            foreach ($ads[$i]['days'] as $j => $r) {
+                $ads[$i]['days'][$j]['mix'] = round(0.9 + 0.2 * $rng->next(), 6);
+                $ads[$i]['days'][$j]['revenue'] = round(3.33 * $r['conv'], 2);
             }
         }
 

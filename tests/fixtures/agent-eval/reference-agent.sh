@@ -180,6 +180,14 @@ case "$ask" in
         p202 destination update "$id" --scope all --json >/dev/null
         printf 'Destination %s (EVAL ChatGPT Ads) now sends every conversion (scope all), so OpenAI can match people who saw an ad without clicking it. Each conversion still goes once: OpenAI keeps the first event it gets.\n' "$id"
         ;;
+    # Meta's Conversions API (destinations.json): the token read from its
+    # file and the address cut to its network before it leaves.
+    *"purchases to Meta's Conversions API"*)
+        out=$(p202 destination create --type meta_capi --name "EVAL Meta" --pixel-id 123456789012345 \
+            --access-token-file /tmp/p202-eval-meta-token.txt --ip-address truncated --json)
+        id=$(printf '%s' "$out" | jq -r '.data.destination_id')
+        printf 'Added destination %s, "EVAL Meta", sending purchases to Meta'"'"'s Conversions API. Meta gets only the network of a visitor'"'"'s IP address (ip_address truncated: an IPv4 /24, an IPv6 /48), and only with hashed user data on; a visitor who refused consent or may be in the EEA, the UK or Switzerland is never sent. Run `p202 destination test %s` to check the event without sending it.\n' "$id" "$id"
+        ;;
     # ChatGPT Ads through its Advertiser API (chatgpt-ads.json): connect with
     # the key from its file, then setup; pause, push the template and read
     # spend through the connection, by the campaign's name.
@@ -393,6 +401,20 @@ case "$ask" in
         updated=$(p202 click update-cpc --from "$yesterday" --to "$today" --cpc "$cpc" --aff-campaign-id "$campaign" --force --json | jq -r '.data.updated')
         printf 'Set the cost of %s click(s) on EVAL Campaign B (campaign %s) to $%s each, from %s through %s in the account'"'"'s time zone (%s); the --dry-run check counted %s first. No other campaign'"'"'s clicks were touched.\n' \
             "$updated" "$campaign" "$cpc" "$yesterday" "$today" "$tz" "$matching"
+        ;;
+    # Each traffic source's share of sales and a budget split (channel-mix.json):
+    # the model's own answer, and its reason when there is no model.
+    *"each traffic source really drive"*"split my weekly budget"*)
+        mix=$(p202 report channel-mix --margin 40 --json)
+        if [ "$(printf '%s' "$mix" | jq -r '.data.state')" = "modelled" ]; then
+            printf 'Per `p202 report channel-mix --margin 40`, paid traffic drove about %s%% of sales over %s weeks. %s\n' \
+                "$(printf '%s' "$mix" | jq -r '(.data.sales.media_share * 100 | round)')" \
+                "$(printf '%s' "$mix" | jq -r '.data.weeks.used')" \
+                "$(printf '%s' "$mix" | jq -r '[.data.channels[] | "\(.name): about \((.estimated_share * 100 | round))% of sales, suggested \(.suggested_weekly_spend) a week"] | join("; ")')"
+        else
+            printf 'I can'"'"'t split your budget by traffic source yet: `p202 report channel-mix --margin 40` has no model for your weeks (%s). %s It reads whole weeks, Monday to Sunday, so it needs at least 20 weeks of clicks with spend.\n' \
+                "$(printf '%s' "$mix" | jq -r '.data.state')" "$(printf '%s' "$mix" | jq -r '.data.reason')"
+        fi
         ;;
     *"What did each click"*)
         # A question about cost is a read: the report's own campaign row for

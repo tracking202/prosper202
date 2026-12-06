@@ -34,6 +34,9 @@ final class FatigueReportIntegrationTest extends TestCase
     private const ZONE = 'America/New_York';
     private const DAYS = 21;
 
+    /** The limit the long read is run at (testManyAdsOverALongWindowAreReadInLittleMemory). */
+    private const LONG_READ_LIMIT = '14M';
+
     /** utm_content ids: a falling ad, a steady ad, and one only the other account's clicks carry. */
     private const FALLING = 640101;
     private const STEADY = 640102;
@@ -373,7 +376,170 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertLessThan($read['pDown'] - 0.2, $row['chance_falling'] ?? 0.0);
     }
 
+    public function testAnAdWhoseSalesSteppedDownIsWornAndInThePlan(): void
+    {
+        // 30 sales a day for 400 clicks, then 1 a day from 8 days before the
+        // end: a flat level after the step, which the trend reads as no fall.
+        $step = self::DAYS - 8;
+        for ($t = 0; $t < self::DAYS; $t++) {
+            self::click(self::USER, $t, self::FALLING, self::OUR_AD, 400, $t < $step ? 30 : 1, 40.0);
+            self::click(self::USER, $t, self::STEADY, self::OUR_AD, 400, 30 + ($t % 3) - 1, 40.0);
+        }
+        $report = self::report(self::window() + ['by' => 'utm_content']);
+        $rows = self::byName($report);
+        $fell = $rows['spring-video'];
+        self::assertSame('worn', $fell['status']);
+        self::assertStringStartsWith(
+            'Stepped down 97% on ' . gmdate('Y-m-d', (self::$firstDay + $step) * 86400) . ' and has stayed down',
+            (string) $fell['why']
+        );
+        self::assertNotNull($fell['new_ad_live_by']);
+        self::assertSame('holding', $rows['static-banner']['status']);
+        self::assertSame(1, $report['summary']['worn']);
+    }
+
     /** Clicks that cost nothing have no cost per sale and no target, never a target of 0. */
+    /**
+     * A long window is read a few ads at a time and only the days the model
+     * reads are kept (FatigueInput): the answer is the model's over every
+     * day the SQL holds, to the last bit. The ads are ranked by clicks in
+     * the opposite order of their ids, their costs carry cents (so the order
+     * the account's cost is summed in shows), one pauses for a month, one
+     * has days that cost and drew no click, one ran only in the first weeks
+     * and again yesterday.
+     */
+    public function testALongWindowAnswersAsTheModelOverEveryDay(): void
+    {
+        $from = -110;
+        $shapes = [
+            640106 => ['steady-long', 500],
+            640105 => ['paused-long', 400],
+            640104 => ['early-and-yesterday', 300],
+        ];
+        $raw = [];
+        foreach ($shapes as $id => [$name, $clicks]) {
+            self::q("INSERT INTO 202_utm_content SET utm_content_id = $id, utm_content = '$name'");
+            $days = [];
+            for ($t = $from; $t < self::DAYS; $t++) {
+                if ($name === 'paused-long' && $t >= -60 && $t < -30) {
+                    continue;
+                }
+                if ($name === 'early-and-yesterday' && $t >= $from + 20 && $t < self::DAYS - 1) {
+                    continue;
+                }
+                $n = $name === 'steady-long' && $t % 9 === 4 ? 0 : $clicks + ($t * 7) % 23;
+                $sales = $n === 0 ? 0 : (int) round($n * 0.05 * exp(0.004 * min(0, $t)));
+                $cost = round(0.13 * $n + 1.37 + (($t * 3) % 10) / 100, 2);
+                self::click(self::USER, $t, $id, self::OUR_AD, $n, $sales, $cost);
+                $days[] = [
+                    'd' => self::$firstDay + $t, 'impr' => $n, 'clicks' => $sales, 'spend' => $cost, 'conv' => $sales,
+                    'revenue' => 0.0, 'mix' => $n > 0 ? 1.0 : null,
+                ];
+            }
+            $raw[$name] = ['name' => $name, 'days' => $days];
+        }
+        $report = self::report([
+            'time_from' => (string) (self::$noon - 12 * 3600 + $from * 86400),
+            'time_to' => (string) (self::$noon + self::DAYS * 86400),
+            'by' => 'utm_content',
+        ]);
+        $settled = self::dayOf($report['sales_settled_through']);
+        // Ranked by clicks: the order the account's sums are folded in.
+        $ads = [$raw['steady-long'], $raw['paused-long'], $raw['early-and-yesterday']];
+        $first = self::$firstDay + $from;
+        $last = self::$firstDay + self::DAYS - 1;
+        $data = ['ads' => $ads, 'has_spend' => true, 'has_conv' => true, 'first' => $first, 'last' => $last];
+        $model = FatigueModel::analyze(
+            $data,
+            ['events' => 'sales', 'settled' => $settled, 'salesSettled' => $settled]
+        );
+        $expected = FatigueController::present(
+            $model,
+            $data,
+            ['steady-long' => 640106, 'paused-long' => 640105, 'early-and-yesterday' => 640104],
+            'utm_content'
+        );
+        // The hour mix the SQL works out is one number for every day here, but a day's offset against
+        // its week's (log of mix over mix) is not exactly 0 in floating point: rates and odds are compared
+        // to 1e-12, and every sum (which no mix touches) to the last bit.
+        self::assertSame(array_column($expected['data'], 'name'), array_column($report['data'], 'name'));
+        foreach ($expected['data'] as $k => $row) {
+            foreach ($row as $field => $value) {
+                $what = "{$row['name']}: $field";
+                if (is_float($value) && !in_array($field, ['spend', 'spend_7d', 'cost_per_sale_7d'], true)) {
+                    $near = 1e-12 * max(1.0, abs($value));
+                    self::assertEqualsWithDelta($value, $report['data'][$k][$field], $near, $what);
+                } else {
+                    self::assertSame($value, $report['data'][$k][$field], $what);
+                }
+            }
+        }
+        foreach (['avg_cost_per_sale', 'spend_7d', 'judged', 'statuses'] as $key) {
+            self::assertSame($expected['summary'][$key], $report['summary'][$key], "summary $key");
+        }
+        foreach (['first_day', 'last_day', 'target', 'target_basis'] as $key) {
+            self::assertSame($expected[$key], $report[$key], $key);
+        }
+        self::assertGreaterThan(0, $report['summary']['judged']);
+        self::assertSame(3, $report['ads_read']);
+    }
+
+    /**
+     * A long window of many ads is read without holding every day of every
+     * ad (FatigueInput keeps about 40 an ad): 90 ads of 400 days, read in a
+     * child process at a memory limit the report fits in only that way.
+     */
+    public function testManyAdsOverALongWindowAreReadInLittleMemory(): void
+    {
+        $from = -380;
+        $rows = [];
+        $id = 6450000;
+        for ($a = 0; $a < 90; $a++) {
+            $utm = 640110 + $a;
+            self::q("INSERT INTO 202_utm_content SET utm_content_id = $utm, utm_content = 'long-$a'");
+            for ($t = $from; $t < self::DAYS - 1; $t++) {
+                $n = 200 + ($t * 7 + $a) % 41;
+                $sales = (int) round($n * 0.05);
+                $time = self::$noon + $t * 86400;
+                $rows[] = '(' . self::USER . ', ' . ++$id . ", $time, 0, 1, 1, 0, 0, '0', $utm, " . self::OUR_AD
+                    . ", $n, $n, $sales, 1, 0, 0, 0, 0, " . round(0.13 * $n, 2) . ')';
+                if (count($rows) === 2000) {
+                    self::insertClicks($rows);
+                    $rows = [];
+                }
+            }
+        }
+        self::insertClicks($rows);
+        $out = [];
+        $status = 0;
+        exec(
+            escapeshellarg(PHP_BINARY) . ' -d memory_limit=' . self::LONG_READ_LIMIT . ' '
+                . escapeshellarg(__DIR__ . '/fatigue-controller-memory-child.php') . ' ' . self::USER . ' '
+                . (self::$noon - 12 * 3600 + $from * 86400) . ' ' . (self::$noon + self::DAYS * 86400) . ' 2>&1',
+            $out,
+            $status
+        );
+        $text = implode("\n", $out);
+        self::assertSame(0, $status, $text);
+        $r = json_decode((string) end($out), true);
+        self::assertIsArray($r, $text);
+        self::assertSame(self::LONG_READ_LIMIT, $r['limit']);
+        self::assertSame(90, $r['ads']);
+        self::assertSame(90, $r['judged']);
+    }
+
+    /** @param list<string> $rows */
+    private static function insertClicks(array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+        self::q('INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_network_id, ppc_account_id,'
+            . ' aff_campaign_id, landing_page_id, keyword_id, variable_set_id, utm_content_id, text_ad_id, clicks,'
+            . ' click_out, leads, click_lead, click_filtered, click_bot, payout, income, cost) VALUES '
+            . implode(', ', $rows));
+    }
+
     public function testNoCostReadsNoTargetRatherThanAZeroOne(): void
     {
         for ($t = 0; $t < self::DAYS; $t++) {
@@ -515,7 +681,11 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertEqualsWithDelta(50.0 * self::DAYS, $rows['ad_FALL']['spend'], 1e-6);
         self::assertNull($rows['ad_FALL']['id']);
         self::assertContains($rows['ad_FALL']['status'], ['worn', 'wearing']);
-        self::assertSame('holding', $rows['ad_FLAT']['status']);
+        // Flat, so not wearing; over_target only when past the default target.
+        self::assertContains($rows['ad_FLAT']['status'], ['holding', 'over_target']);
+        if ($rows['ad_FLAT']['status'] === 'over_target') {
+            self::assertSame(0, $rows['ad_FLAT']['crosses_target']['in_days']);
+        }
 
         // A click dimension is still there to ask for.
         self::assertSame('utm_content', self::report(self::window() + ['by' => 'utm_content'])['by']);
@@ -660,6 +830,7 @@ final class FatigueReportIntegrationTest extends TestCase
         // Every sale of the ads' clicks brings in 40; the other account's
         // revenue is not this account's.
         self::q('UPDATE 202_dataengine SET income = leads * 40 WHERE user_id = ' . self::USER);
+        self::recordRevenueCurrency();
         self::click(self::OTHER, 0, 0, 0, 30, 3, 0.0, 640101);
         self::q('UPDATE 202_dataengine SET income = 9999 WHERE user_id = ' . self::OTHER);
         $report = self::report(self::window());
@@ -670,6 +841,141 @@ final class FatigueReportIntegrationTest extends TestCase
         $own = self::report(self::window() + ['target' => '35']);
         self::assertSame('yours', $own['target_basis']);
         self::assertEqualsWithDelta(35.0, $own['target'], 1e-9);
+    }
+
+    public function testNetLossDoesNotUseTheRelativeCostTarget(): void
+    {
+        self::seedLedger();
+        self::q('UPDATE 202_dataengine SET income = leads * -4 WHERE user_id = ' . self::USER);
+        self::recordRevenueCurrency();
+
+        $report = self::report(self::window());
+        self::assertSame('nonpositive_revenue', $report['target_basis']);
+        self::assertSame(-4.0, $report['revenue_per_sale']);
+        self::assertNull($report['target']);
+        self::assertFalse($report['target_is_auto']);
+        self::assertNotNull($report['summary']['avg_cost_per_sale']);
+    }
+
+    public function testAHistoricalCurrencyMismatchLeavesOnlyTheRateSchedule(): void
+    {
+        self::seedTrackedAds();
+        self::q('UPDATE 202_dataengine SET income = leads * 20 WHERE user_id = ' . self::USER);
+        self::recordRevenueCurrency();
+
+        $params = self::window() + ['by' => 'utm_content'];
+        $usd = self::report($params);
+        self::assertSame('break_even', $usd['target_basis']);
+        self::assertSame(20.0, $usd['target']);
+
+        self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::USER);
+        $eur = self::report($params);
+        self::assertSame('unverified_currency', $eur['target_basis']);
+        self::assertNull($eur['target']);
+        self::assertNull($eur['revenue_per_sale']);
+        self::assertNotEmpty($eur['data']);
+    }
+
+    public function testRevenueWithoutMatchingLedgerRowsHasNoProfitabilityTarget(): void
+    {
+        self::seedLedger();
+        self::q('UPDATE 202_dataengine SET income = leads * 20 WHERE user_id = ' . self::USER);
+
+        $report = self::report(self::window() + ['by' => 'ad']);
+        self::assertSame('unverified_currency', $report['target_basis']);
+        self::assertNull($report['target']);
+        self::assertNull($report['revenue_per_sale']);
+        self::assertNotEmpty($report['data']);
+    }
+
+    public function testFullyRefundedSettledClickHasVerifiedZeroRevenue(): void
+    {
+        self::seedLedger();
+        $user = self::USER;
+        self::q("UPDATE 202_dataengine SET utm_content_id = " . self::FALLING . " WHERE user_id = $user");
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference, pixel_type,
+             user_agent, dedupe_key, currency)
+            SELECT click_id, user_id, 1, 17.75, click_time, click_time, '', 0, '', 'fatigue-payment', 'USD'
+            FROM 202_dataengine WHERE user_id = $user AND leads > 0 AND income = 0
+            ORDER BY click_time, click_id LIMIT 1");
+        self::assertSame(1, self::$db->affected_rows);
+        $sale = self::$db->insert_id;
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference, pixel_type,
+             user_agent, dedupe_key, currency, reverses_conv_id)
+            SELECT click_id, user_id, campaign_id, -17.75, click_time, conv_time, '', 0, '',
+                   'fatigue-full-refund', 'USD', conv_id
+            FROM 202_conversion_logs WHERE conv_id = $sale");
+        $refund = self::$db->insert_id;
+
+        foreach (['ad', 'utm_content'] as $by) {
+            $report = self::report(self::window() + ['by' => $by]);
+            self::assertSame('nonpositive_revenue', $report['target_basis'], $by);
+            self::assertSame(0.0, $report['revenue_per_sale'], $by);
+            self::assertNull($report['target'], $by);
+            self::assertFalse($report['target_is_auto'], $by);
+        }
+
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE conv_id = $refund");
+        foreach (['ad', 'utm_content'] as $by) {
+            $report = self::report(self::window() + ['by' => $by]);
+            self::assertSame('unverified_currency', $report['target_basis'], $by);
+            self::assertNull($report['revenue_per_sale'], $by);
+            self::assertNull($report['target'], $by);
+        }
+
+        self::q("UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id IN ($sale, $refund)");
+        $other = self::OTHER;
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference, pixel_type,
+             user_agent, dedupe_key, currency)
+            SELECT click_id, $other, campaign_id, 100, click_time, conv_time, '', 0, '', 'fatigue-foreign', 'EUR'
+            FROM 202_conversion_logs WHERE conv_id = $sale");
+        foreach (['ad', 'utm_content'] as $by) {
+            $report = self::report(self::window() + ['by' => $by]);
+            self::assertSame('above_average', $report['target_basis'], $by);
+            self::assertNull($report['revenue_per_sale'], $by);
+            self::assertNotNull($report['target'], $by);
+        }
+    }
+
+    /** @dataProvider offsettingRevenue */
+    public function testOffsettingSettledRevenueHasNoProfitabilityCrossing(bool $sameDay): void
+    {
+        self::seedLedger();
+        self::q('UPDATE 202_dataengine SET utm_content_id = ' . self::FALLING . ' WHERE user_id = ' . self::USER);
+        $payments = $sameDay ? [0 => '25.00', 1 => '-25.00'] : [0 => '0.10', 86400 => '0.20', 172800 => '-0.30'];
+        foreach ($payments as $offset => $amount) {
+            $day = intdiv($offset, 86400);
+            $seconds = $offset % 86400;
+            self::click(self::USER, $day, self::FALLING, self::OUR_AD, 1, 1, 10.0, 640101, 12 * 3600 + $seconds);
+            // The click id is assigned in the fixture, so identify the row by insertion order.
+            self::q("UPDATE 202_dataengine SET income = $amount WHERE user_id = " . self::USER . ' ORDER BY click_id DESC LIMIT 1');
+        }
+        self::recordRevenueCurrency();
+
+        foreach (['ad', 'utm_content'] as $by) {
+            $report = self::report(self::window() + ['by' => $by]);
+            self::assertSame('nonpositive_revenue', $report['target_basis'], $by);
+            self::assertSame(0.0, $report['revenue_per_sale'], $by);
+            self::assertNull($report['target'], $by);
+        }
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function offsettingRevenue(): array
+    {
+        return ['one day' => [true], 'decimal amounts over three days' => [false]];
+    }
+
+    private static function recordRevenueCurrency(): void
+    {
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference, pixel_type,
+             user_agent, dedupe_key, currency)
+            SELECT click_id, user_id, 1, income, click_time, click_time, '', 0, '', 'fatigue-currency', 'USD'
+            FROM 202_dataengine WHERE income <> 0 AND user_id = " . self::USER);
     }
 
     public function testAnAdMovedToHoursThatClickLessIsNotWear(): void
@@ -721,7 +1027,11 @@ final class FatigueReportIntegrationTest extends TestCase
         }
         $report = self::report(self::window() + ['by' => 'utm_content']);
         $ads = self::byName($report);
+        // Its hours sell less, so it costs more per sale: past the target on
+        // its cost now, not surely on 7 days' sales, and never wear.
+        self::assertSame(0, $ads['spring-video']['crosses_target']['in_days']);
         self::assertSame('holding', $ads['spring-video']['status']);
+        self::assertStringStartsWith('Its cost per sale now is past the target, but not surely', (string) $ads['spring-video']['why']);
         self::assertLessThan(-0.2, $ads['spring-video']['hour_mix_change']);
         self::assertStringContainsString('hours that sell', (string) $ads['spring-video']['why']);
         self::assertEqualsWithDelta(0.0, $ads['static-banner']['hour_mix_change'], 1e-9);

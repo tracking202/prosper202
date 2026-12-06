@@ -84,7 +84,7 @@ final class FatigueModelParityTest extends TestCase
         }
         // The cases reach every status the JavaScript engine gives, so none is compared only by its absence.
         ksort($statuses);
-        self::assertSame(['holding', 'off', 'rising', 'thin', 'wearing', 'worn'], array_keys($statuses));
+        self::assertSame(['holding', 'off', 'over_target', 'rising', 'thin', 'wearing', 'worn'], array_keys($statuses));
     }
 
     private static function assertNear(mixed $js, mixed $ours, string $what): void

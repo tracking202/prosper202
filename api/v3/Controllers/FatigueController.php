@@ -14,7 +14,10 @@ use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
+use Prosper202\Report\Fatigue\FatigueInput;
 use Prosper202\Report\Fatigue\FatigueModel;
 use Prosper202\Report\Fatigue\Learning\FatigueLearner;
 use Prosper202\Report\Fatigue\Learning\FatigueLearning;
@@ -64,6 +67,9 @@ final class FatigueController
      * them all peaked at 46 MB, a learning at 42 MB.
      */
     public const int AD_DAYS_MAX = 20000;
+
+    /** Ads whose days are read in one statement, and held at once before FatigueInput keeps what the model reads. */
+    public const int ADS_PER_READ = 50;
 
     /** The window when none is asked: 30 days, room for the 28-day trend and the launch rate at its start. */
     public const string DEFAULT_PERIOD = 'last30';
@@ -179,13 +185,11 @@ final class FatigueController
                         . ' use a click dimension (by=utm_content, c1..c4, text_ad) to filter by it')
                 );
             }
-            $read = $this->ledgerAds($params, $timezone, $currency, $from, $to);
+            // Read first: the days kept of each ad hang on the last day whose sales are in.
+            $lag = $this->salesLag($todayStart, $timezone);
+            $read = $this->ledgerAds($params, $timezone, $currency, $from, $to, $lag['settled']);
             if ($read['data']['has_conv']) {
-                $read['meta'] += self::settledMeta(
-                    $this->salesLag($todayStart, $timezone),
-                    $read['data']['last'],
-                    false
-                );
+                $read['meta'] += self::settledMeta($lag, $read['data']['last'], false);
             }
         } else {
             $lag = $this->salesLag($todayStart, $timezone);
@@ -334,7 +338,7 @@ final class FatigueController
             ->modify('-' . self::LEARNING_DAYS . ' days')->getTimestamp();
         $params = ['time_from' => (string) $from, 'time_to' => (string) ($todayStart - 1)];
         $currency = (new ReportsController($this->db, $this->userId))->accountCurrency();
-        $read = $this->ledgerAds($params, $timezone, $currency, $from, $todayStart - 1);
+        $read = $this->ledgerAds($params, $timezone, $currency, $from, $todayStart - 1, null, keepEveryDay: true);
         $data = $read['data'];
         if ($data['ads'] === []) {
             return false;
@@ -395,9 +399,25 @@ final class FatigueController
             $row = $this->resultOf($stmt, 'Measuring the account\'s sale lag failed')->fetch_assoc();
             $stmt->close();
             if ($row === null) {
-                throw new DatabaseException('Measuring the account\'s sale lag answered no row');
+                // Sales deleted since the count: the row asked for is past
+                // the end, so the longest lag left is the nearest.
+                $stmt = $this->prepare('SELECT MAX(conv_time - click_time) AS lag_seconds FROM 202_conversion_logs'
+                    . ' WHERE user_id = ? AND deleted = 0 AND reverses_conv_id IS NULL'
+                    . ' AND conv_time >= ? AND conv_time < ? AND conv_time >= click_time');
+                $this->bind($stmt, 'iii', $this->userId, $since, $now);
+                $this->execute($stmt, 'Measuring the account\'s sale lag failed');
+                $row = $this->resultOf($stmt, 'Measuring the account\'s sale lag failed')->fetch_assoc();
+                $stmt->close();
+                if ($row === null) {
+                    throw new DatabaseException('Measuring the account\'s sale lag answered no row');
+                }
             }
-            $lag = (int) $row['lag_seconds'];
+            if ($row['lag_seconds'] === null) {
+                // Every sale counted was deleted before it was read: none left to measure.
+                $measured = false;
+            } else {
+                $lag = (int) $row['lag_seconds'];
+            }
         }
         $lag = min(self::MAX_LAG, max(0, $lag));
         // Today's day number; yesterday ends at $todayStart, each day before a day earlier.
@@ -522,8 +542,15 @@ final class FatigueController
      * @param array<string, mixed> $params
      * @return array{data: array<string, mixed>, ids: array<string, ?int>, truncated: bool, meta: array<string, mixed>}
      */
-    private function ledgerAds(array $params, string $timezone, string $currency, ?int $from, ?int $to): array
-    {
+    private function ledgerAds(
+        array $params,
+        string $timezone,
+        string $currency,
+        ?int $from,
+        ?int $to,
+        ?int $settled,
+        bool $keepEveryDay = false
+    ): array {
         [$lo, $hi] = LedgerCost::hours($from, $to);
         $day = LocalTime::secondsSql('l.hour_start', $timezone) . ' DIV 86400';
         $stmt = $this->prepare("SELECT l.ad_ref, SUM(l.impressions) AS n, COUNT(DISTINCT $day) AS days FROM 202_spend_ledger l"
@@ -556,44 +583,6 @@ final class FatigueController
             throw new DatabaseException('Counting the spend ledger\'s other currencies answered no row');
         }
 
-        $byAd = [];
-        $platform = [];
-        $hour = self::hourSql('l.hour_start', $timezone);
-        $profile = $refs === [] ? null : $this->ledgerHours($timezone, $currency, $lo, $hi);
-        foreach (array_chunk($refs, 500) as $chunk) {
-            $stmt = $this->prepare("SELECT l.ad_ref, MIN(l.platform) AS platform, $day AS d,"
-                . ' SUM(l.impressions) AS impr, SUM(l.platform_clicks) AS clicks, SUM(l.spend) AS spend,'
-                . " COUNT(DISTINCT CASE WHEN l.impressions > 0 THEN $hour END) AS hours_shown,"
-                . ' ' . ($profile === null ? 'NULL' : 'SUM(l.impressions * ' . self::shareSql($hour, $profile) . ')')
-                . ' AS mix_weight'
-                . ' FROM 202_spend_ledger l'
-                . ' WHERE l.user_id = ? AND l.currency = ? AND l.hour_start >= ? AND l.hour_start <= ?'
-                . ' AND l.ad_ref IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')'
-                . ' GROUP BY l.ad_ref, d ORDER BY l.ad_ref, d');
-            $this->bind($stmt, 'isii' . str_repeat('s', count($chunk)), $this->userId, $currency, $lo, $hi, ...$chunk);
-            $this->execute($stmt, 'Reading the spend ledger\'s days failed');
-            $result = $this->resultOf($stmt, 'Reading the spend ledger\'s days failed');
-            while ($row = $result->fetch_assoc()) {
-                $ref = (string) $row['ad_ref'];
-                $platform[$ref] = (string) $row['platform'];
-                $impr = self::count($row['impr'], 'impressions');
-                // A day reported as one row has no hours: its mix is unknown, and the ad is read by its days.
-                $hourly = self::count($row['hours_shown'], 'hours shown') > 1;
-                $byAd[$ref][(int) $row['d']] = [
-                    'd' => (int) $row['d'],
-                    'impr' => $impr,
-                    'clicks' => self::count($row['clicks'], 'clicks'),
-                    'spend' => self::amount($row['spend'], 'spend'),
-                    'conv' => 0,
-                    'revenue' => 0.0,
-                    'mix' => $hourly && $impr > 0 && $row['mix_weight'] !== null
-                        ? self::amount($row['mix_weight'], 'hour mix') / $impr
-                        : null,
-                ];
-            }
-            $stmt->close();
-        }
-
         // The sales of each ad's clicks: the variable sets that carry it.
         $conn = new Connection($this->db);
         $sets = $refs === [] ? [] : LedgerCost::sets($conn, $this->userId, $currency, $lo, $hi);
@@ -608,55 +597,82 @@ final class FatigueController
                 $adOfSet[$set['set_no'] . ':' . $set['network_id']] = $ref;
             }
         }
-        $sales = 0;
-        if ($adOfSet !== []) {
-            $where = ['de.user_id = ?'];
-            $binds = [$this->userId];
-            $types = 'i';
-            ReportFilter::apply($params, static fn (): string => $timezone, $where, $binds, $types);
-            $clickDay = LocalTime::secondsSql('de.click_time', $timezone) . ' DIV 86400';
-            foreach (array_chunk(array_keys($adOfSet), 500) as $chunk) {
-                // Whole numbers only, from sets(): the pairs are written in.
-                $pairs = implode(', ', array_map(static function (string $key): string {
-                    [$set, $network] = explode(':', $key);
-
-                    return '(' . (int) $set . ', ' . (int) $network . ')';
-                }, $chunk));
-                $stmt = $this->prepare('SELECT CAST(de.variable_set_id AS UNSIGNED) AS set_no,'
-                    . ' de.ppc_network_id AS network_id,'
-                    . " $clickDay AS d, SUM(de.leads) AS sales, SUM(de.income) AS revenue"
-                    . ' FROM 202_dataengine de WHERE ' . implode(' AND ', $where)
-                    . " AND (CAST(de.variable_set_id AS UNSIGNED), de.ppc_network_id) IN ($pairs)"
-                    . ' GROUP BY set_no, network_id, d');
-                $this->bind($stmt, $types, ...$binds);
-                $this->execute($stmt, 'Reading the ads\' sales failed');
-                $result = $this->resultOf($stmt, 'Reading the ads\' sales failed');
-                while ($row = $result->fetch_assoc()) {
-                    $ref = $adOfSet[$row['set_no'] . ':' . $row['network_id']] ?? null;
-                    $d = (int) $row['d'];
-                    // A sale on a day the ledger has no row for the ad has no rate to sit beside.
-                    if ($ref !== null && isset($byAd[$ref][$d])) {
-                        $byAd[$ref][$d]['conv'] += self::count($row['sales'], 'sales');
-                        $byAd[$ref][$d]['revenue'] += self::amount($row['revenue'], 'revenue');
-                        $sales += self::count($row['sales'], 'sales');
-                    }
-                }
-                $stmt->close();
-            }
-        }
-
         // An ad no set carries has no sales that can be counted: its zero is not a zero.
         $tied = array_flip(array_values($adOfSet));
-        $ads = [];
+        $setsOf = [];
+        foreach ($adOfSet as $key => $ref) {
+            $setsOf[$ref][] = $key;
+        }
+
+        $platform = [];
+        $hour = self::hourSql('l.hour_start', $timezone);
+        $profile = $refs === [] ? null : $this->ledgerHours($timezone, $currency, $lo, $hi);
+        $input = new FatigueInput(null, $adOfSet !== [] ? $settled : null, $keepEveryDay);
         $ids = [];
         $untied = 0;
-        foreach ($refs as $ref) {
-            if (!isset($byAd[$ref])) {
-                continue;
+        // A few ads at a time, each read whole and handed on (FatigueInput keeps the days the model reads).
+        foreach (array_chunk($refs, self::ADS_PER_READ) as $chunk) {
+            $sales = $this->ledgerSales(
+                $params,
+                $timezone,
+                $currency,
+                array_merge(...array_map(static fn (string $ref): array => $setsOf[$ref] ?? [], $chunk)),
+                $adOfSet
+            );
+            $marks = implode(', ', array_fill(0, count($chunk), '?'));
+            $stmt = $this->prepare("SELECT l.ad_ref, MIN(l.platform) AS platform, $day AS d,"
+                . ' SUM(l.impressions) AS impr, SUM(l.platform_clicks) AS clicks, SUM(l.spend) AS spend,'
+                . " COUNT(DISTINCT CASE WHEN l.impressions > 0 THEN $hour END) AS hours_shown,"
+                . ' ' . ($profile === null ? 'NULL' : 'SUM(l.impressions * ' . self::shareSql($hour, $profile) . ')')
+                . ' AS mix_weight'
+                . ' FROM 202_spend_ledger l'
+                . ' WHERE l.user_id = ? AND l.currency = ? AND l.hour_start >= ? AND l.hour_start <= ?'
+                . " AND l.ad_ref IN ($marks)"
+                . " GROUP BY l.ad_ref, d ORDER BY FIELD(l.ad_ref, $marks), d");
+            $types = 'isii' . str_repeat('s', 2 * count($chunk));
+            $this->bind($stmt, $types, $this->userId, $currency, $lo, $hi, ...$chunk, ...$chunk);
+            $this->execute($stmt, 'Reading the spend ledger\'s days failed');
+            $result = $this->resultOf($stmt, 'Reading the spend ledger\'s days failed');
+            $ref = null;
+            $days = [];
+            while ($row = $result->fetch_assoc()) {
+                if ($ref !== (string) $row['ad_ref']) {
+                    if ($ref !== null) {
+                        $input->add(['name' => $ref, 'has_conv' => isset($tied[$ref]), 'days' => $days]);
+                    }
+                    $ref = (string) $row['ad_ref'];
+                    $days = [];
+                }
+                $platform[$ref] = (string) $row['platform'];
+                $impr = self::count($row['impr'], 'impressions');
+                // A day reported as one row has no hours: its mix is unknown, and the ad is read by its days.
+                $hourly = self::count($row['hours_shown'], 'hours shown') > 1;
+                $d = (int) $row['d'];
+                // A sale on a day the ledger has no row for the ad has no rate to sit beside.
+                $days[] = [
+                    'd' => $d,
+                    'impr' => $impr,
+                    'clicks' => self::count($row['clicks'], 'clicks'),
+                    'spend' => self::amount($row['spend'], 'spend'),
+                    'conv' => $sales[$ref][$d][0] ?? 0,
+                    'revenue_units' => $sales[$ref][$d][1] ?? 0,
+                    'has_revenue' => $sales[$ref][$d][2] ?? false,
+                    'unverified_revenue' => $sales[$ref][$d][3] ?? false,
+                    'mix' => $hourly && $impr > 0 && $row['mix_weight'] !== null
+                        ? self::amount($row['mix_weight'], 'hour mix') / $impr
+                        : null,
+                ];
             }
-            $ads[] = ['name' => $ref, 'has_conv' => isset($tied[$ref]), 'days' => array_values($byAd[$ref])];
-            $ids[$ref] = null;
-            $untied += isset($tied[$ref]) ? 0 : 1;
+            $stmt->close();
+            if ($ref !== null) {
+                $input->add(['name' => $ref, 'has_conv' => isset($tied[$ref]), 'days' => $days]);
+            }
+        }
+        foreach ($refs as $ref) {
+            if (isset($platform[$ref])) {
+                $ids[$ref] = null;
+                $untied += isset($tied[$ref]) ? 0 : 1;
+            }
         }
         $meta = [
             'sales_tied' => $adOfSet !== [],
@@ -678,11 +694,65 @@ final class FatigueController
         }
 
         return [
-            'data' => self::data($ads, self::anySpend($ads), $adOfSet !== []),
+            'data' => $input->data($input->anySpend(), $adOfSet !== []),
             'ids' => $ids,
             'truncated' => $truncated,
             'meta' => $meta,
         ];
+    }
+
+    /**
+     * The sales and revenue of the clicks the given variable sets carry, by
+     * ad and day in the account's zone.
+     *
+     * @param array<string, mixed> $params
+     * @param list<string> $keys "set:network" keys of $adOfSet
+     * @param array<string, string> $adOfSet each key's ad
+     * @return array<string, array<int, array{0: int, 1: int, 2: bool, 3: bool}>> ad => day => [sales, revenue units, has revenue, unverified]
+     */
+    private function ledgerSales(array $params, string $timezone, string $currency, array $keys, array $adOfSet): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+        $where = ['de.user_id = ?'];
+        $binds = [$this->userId];
+        $types = 'i';
+        ReportFilter::apply($params, static fn (): string => $timezone, $where, $binds, $types);
+        $clickDay = LocalTime::secondsSql('de.click_time', $timezone) . ' DIV 86400';
+        $out = [];
+        foreach (array_chunk($keys, 500) as $chunk) {
+            // Whole numbers only, from sets(): the pairs are written in.
+            $pairs = implode(', ', array_map(static function (string $key): string {
+                [$set, $network] = explode(':', $key);
+
+                return '(' . (int) $set . ', ' . (int) $network . ')';
+            }, $chunk));
+            $stmt = $this->prepare('SELECT CAST(de.variable_set_id AS UNSIGNED) AS set_no,'
+                . ' de.ppc_network_id AS network_id,'
+                . " $clickDay AS d, SUM(de.leads) AS sales, " . self::revenueColumns()
+                . ' FROM 202_dataengine de WHERE ' . implode(' AND ', $where)
+                . " AND (CAST(de.variable_set_id AS UNSIGNED), de.ppc_network_id) IN ($pairs)"
+                . ' GROUP BY set_no, network_id, d');
+            $this->bind($stmt, 's' . $types, $currency, ...$binds);
+            $this->execute($stmt, 'Reading the ads\' sales failed');
+            $result = $this->resultOf($stmt, 'Reading the ads\' sales failed');
+            while ($row = $result->fetch_assoc()) {
+                $ref = $adOfSet[$row['set_no'] . ':' . $row['network_id']] ?? null;
+                if ($ref === null) {
+                    continue;
+                }
+                $d = (int) $row['d'];
+                $out[$ref][$d] ??= [0, 0, false, false];
+                $out[$ref][$d][0] += self::count($row['sales'], 'sales');
+                $out[$ref][$d][1] += Amount::toUnits($row['revenue'] ?? '0');
+                $out[$ref][$d][2] = $out[$ref][$d][2] || (bool) $row['has_revenue'];
+                $out[$ref][$d][3] = $out[$ref][$d][3] || (bool) $row['unverified_revenue'];
+            }
+            $stmt->close();
+        }
+
+        return $out;
     }
 
     /**
@@ -749,70 +819,93 @@ final class FatigueController
             $profile = FatigueModel::hourProfile($byHour);
         }
         $mix = $profile === null ? 'NULL' : 'SUM(de.clicks * ' . self::shareSql($hour, $profile) . ')';
-        $byId = [];
-        $names = [];
-        foreach (array_chunk($top, 500) as $chunk) {
+        $input = new FatigueInput($settled, $settled);
+        $ids = [];
+        $sanitize = in_array($by, self::VISITOR_AUTHORED, true);
+        // A few ads at a time, in the order they were ranked, each read whole
+        // and handed on (FatigueInput keeps the days the model reads).
+        foreach (array_chunk($top, self::ADS_PER_READ) as $chunk) {
+            $marks = implode(', ', array_fill(0, count($chunk), '?'));
             $stmt = $this->prepare("SELECT ref.{$dim['id']} AS id, ref.{$dim['name']} AS name, $day AS d,"
-                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, SUM(de.income) AS revenue,"
+                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, " . self::revenueColumns() . ','
                 . " $mix AS mix_weight"
                 . " FROM 202_dataengine de {$ledger?->join} $join"
-                . " WHERE $whereClause AND ref.{$dim['id']} IN ("
-                . implode(', ', array_fill(0, count($chunk), '?')) . ')'
-                . " GROUP BY ref.{$dim['id']}, ref.{$dim['name']}, d ORDER BY ref.{$dim['id']}, d");
+                . " WHERE $whereClause AND ref.{$dim['id']} IN ($marks)"
+                . " GROUP BY ref.{$dim['id']}, ref.{$dim['name']}, d ORDER BY FIELD(ref.{$dim['id']}, $marks), d");
             $this->bind(
                 $stmt,
-                ($ledger?->types ?? '') . $types . str_repeat('i', count($chunk)),
-                ...[...($ledger?->binds ?? []), ...$binds, ...$chunk]
+                's' . ($ledger?->types ?? '') . $types . str_repeat('i', 2 * count($chunk)),
+                ...[$currency, ...($ledger?->binds ?? []), ...$binds, ...$chunk, ...$chunk]
             );
             $this->execute($stmt, 'Reading the ads\' days failed');
             $result = $this->resultOf($stmt, 'Reading the ads\' days failed');
+            $id = null;
+            $name = '';
+            $days = [];
             while ($row = $result->fetch_assoc()) {
-                $id = (int) $row['id'];
-                $names[$id] = $row['name'] === null ? '' : (string) $row['name'];
+                if ($id !== (int) $row['id']) {
+                    if ($id !== null) {
+                        self::addClickAd($input, $ids, $id, $name, $days, $sanitize);
+                    }
+                    $id = (int) $row['id'];
+                    $days = [];
+                }
+                $name = $row['name'] === null ? '' : (string) $row['name'];
                 $sales = self::count($row['clicks'], 'sales');
                 $clicks = self::count($row['impr'], 'clicks');
-                $byId[$id][] = [
+                $days[] = [
                     'd' => (int) $row['d'],
                     'impr' => $clicks,
                     'clicks' => $sales,
                     'spend' => self::amount($row['spend'], 'cost'),
                     'conv' => $sales,
-                    'revenue' => self::amount($row['revenue'], 'revenue'),
+                    'revenue_units' => Amount::toUnits($row['revenue'] ?? '0'),
+                    'has_revenue' => (bool) $row['has_revenue'],
+                    'unverified_revenue' => (bool) $row['unverified_revenue'],
                     'mix' => $clicks > 0 && $row['mix_weight'] !== null
                         ? self::amount($row['mix_weight'], 'hour mix') / $clicks
                         : null,
                 ];
             }
             $stmt->close();
-        }
-
-        $ads = [];
-        $ids = [];
-        $sanitize = in_array($by, self::VISITOR_AUTHORED, true);
-        foreach ($top as $id) {
-            if (!isset($byId[$id])) {
-                continue;
+            if ($id !== null) {
+                self::addClickAd($input, $ids, $id, $name, $days, $sanitize);
             }
-            $name = $names[$id];
-            if ($sanitize) {
-                $name = (string) ResponseSanitizer::cleanVisitorString($name);
-            }
-            // Two values the sanitizer reads alike stay two ads: the name is
-            // the key the model sorts by, the id is kept beside it.
-            $key = $name;
-            for ($n = 2; isset($ids[$key]); $n++) {
-                $key = "$name ($n)";
-            }
-            $ads[] = ['name' => $key, 'days' => $byId[$id]];
-            $ids[$key] = $id;
         }
 
         return [
-            'data' => self::data($ads, self::anySpend($ads), true),
+            'data' => $input->data($input->anySpend(), true),
             'ids' => $ids,
             'truncated' => $truncated,
             'meta' => $ledger === null ? [] : ['spend_ledger' => $ledger->meta($timezone)],
         ];
+    }
+
+    /**
+     * One value of a click dimension, handed to the model under its name.
+     *
+     * @param array<string, ?int> $ids each ad's id by the name it is handed on under
+     * @param list<array<string, mixed>> $days
+     */
+    private static function addClickAd(
+        FatigueInput $input,
+        array &$ids,
+        int $id,
+        string $name,
+        array $days,
+        bool $sanitize
+    ): void {
+        if ($sanitize) {
+            $name = (string) ResponseSanitizer::cleanVisitorString($name);
+        }
+        // Two values the sanitizer reads alike stay two ads: the name is
+        // the key the model sorts by, the id is kept beside it.
+        $key = $name;
+        for ($n = 2; isset($ids[$key]); $n++) {
+            $key = "$name ($n)";
+        }
+        $input->add(['name' => $key, 'days' => $days]);
+        $ids[$key] = $id;
     }
 
     /** The hour of the day, 0 to 23, at which $column falls in $timezone. */
@@ -870,48 +963,6 @@ final class FatigueController
         return FatigueModel::hourProfile($byHour);
     }
 
-    /**
-     * The model's input: the ads, and the first and last day any of them has.
-     *
-     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
-     * @return array<string, mixed>
-     */
-    private static function data(array $ads, bool $hasSpend, bool $hasConv): array
-    {
-        $first = null;
-        $last = null;
-        foreach ($ads as $ad) {
-            foreach ($ad['days'] as $day) {
-                $first = $first === null ? $day['d'] : min($first, $day['d']);
-                $last = $last === null ? $day['d'] : max($last, $day['d']);
-            }
-        }
-
-        return [
-            'ads' => $ads, 'has_spend' => $hasSpend, 'has_conv' => $hasConv,
-            'first' => $first ?? 0, 'last' => $last ?? 0,
-        ];
-    }
-
-    /**
-     * Whether any day cost anything: with no cost read at all there is no
-     * cost per sale and no target, rather than costs of 0.
-     *
-     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
-     */
-    private static function anySpend(array $ads): bool
-    {
-        foreach ($ads as $ad) {
-            foreach ($ad['days'] as $day) {
-                if (($day['spend'] ?? 0) > 0) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     /** A SUM of counts, which is never anything but a whole number (CLAUDE.md #4). */
     private static function count(mixed $value, string $what): int
     {
@@ -925,6 +976,28 @@ final class FatigueController
             return (int) $value;
         }
         throw new DatabaseException("The ads' $what summed to something that is not a count");
+    }
+
+    /** Revenue evidence for grouped click rows. Bind the spend currency first. */
+    private static function revenueColumns(): string
+    {
+        $counted = LedgerReportSql::countedPredicate('cl');
+
+        $clickLedger = "FROM 202_conversion_logs cl
+                         WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                           AND cl.click_payout <> 0 AND $counted";
+
+        // A fully refunded sale still has revenue evidence when its retained
+        // lead has zero net income. Zero with no counted money still permits
+        // the cost-based fallback.
+        return "SUM(de.income) AS revenue,
+            MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger)) AS has_revenue,
+            MAX(COALESCE((SELECT CASE
+                    WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                     AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
+                     AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
+                 $clickLedger
+                 GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0)) AS unverified_revenue";
     }
 
     private static function amount(mixed $value, string $what): float
@@ -984,10 +1057,11 @@ final class FatigueController
             $why = $a['why'];
             $moved = $a['mixChange'] ?? null;
             // An ad holding while its hours moved to ones that do worse: say so, or its lower 7-day rate reads as wear.
-            $holds = in_array($a['status'], ['holding', 'rising'], true);
-            if ($why === null && $holds && is_float($moved) && $moved <= -0.1) {
-                $why = 'It now shows at hours that ' . ($by === 'ad' ? 'click' : 'sell') . ' '
+            $holds = in_array($a['status'], ['holding', 'rising', 'over_target'], true);
+            if ($holds && is_float($moved) && $moved <= -0.1) {
+                $hours = 'it now shows at hours that ' . ($by === 'ad' ? 'click' : 'sell') . ' '
                     . (int) round(-100 * $moved) . '% less than in the first week read; hour for hour it holds';
+                $why = $why === null ? ucfirst($hours) : $why . '; ' . $hours;
             }
             $rows[] = [
                 'name' => $a['name'],

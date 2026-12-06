@@ -132,11 +132,13 @@ $fieldLabels = [
 ];
 
 $statusLabels = [
-    'worn' => 'Worn out', 'wearing' => 'Wearing', 'holding' => 'Holding', 'rising' => 'Rising',
+    'worn' => 'Worn out', 'over_target' => 'Over target', 'wearing' => 'Wearing', 'holding' => 'Holding',
+    'rising' => 'Rising',
     'thin' => 'Too little data', 'off' => 'Stopped',
 ];
 $statusTone = [
-    'worn' => 'text-danger-emphasis', 'wearing' => 'text-warning-emphasis', 'holding' => 'text-secondary',
+    'worn' => 'text-danger-emphasis', 'over_target' => 'text-danger-emphasis',
+    'wearing' => 'text-warning-emphasis', 'holding' => 'text-secondary',
     'rising' => 'text-success-emphasis', 'thin' => 'text-secondary', 'off' => 'text-secondary',
 ];
 
@@ -250,6 +252,11 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
             <div class="p202-tile__value"><?php echo $money($s['wear_cost_7d']); ?></div>
             <div class="p202-tile__sub">against each ad's launch rate</div>
         </div>
+        <div class="p202-tile<?php echo $s['statuses']['over_target'] > 0 ? ' is-bad' : ''; ?>">
+            <div class="p202-tile__label">Over target</div>
+            <div class="p202-tile__value"><?php echo number_format((int) $s['statuses']['over_target']); ?></div>
+            <div class="p202-tile__sub">surely past the target, not falling</div>
+        </div>
         <div class="p202-tile is-muted">
             <div class="p202-tile__label">All ads, a week</div>
             <div class="p202-tile__value"><?php echo $signed($s['account_change_per_week']); ?></div>
@@ -343,7 +350,11 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
                     <?php echo (int) $report['lead_days']; ?> days before the old one <?php
                     echo $report['target'] === null
                         ? 'has lost another 20% of its ' . $e(strtolower($rateLabel))
-                            . ' (with no cost per sale to read, no target is judged)'
+                            . match ($report['target_basis']) {
+                                'nonpositive_revenue' => ' (net tracked revenue is zero or negative, so there is no break-even target)',
+                                'unverified_currency' => ' (the revenue currency could not be verified against the spend currency)',
+                                default => ' (with no cost per sale to read, no target is judged)',
+                            }
                         : 'costs more than ' . $money($report['target']) . ' a sale'
                             . match ($report['target_basis']) {
                                 'break_even' => ' (what a sale brings in: past it an ad loses money)',
@@ -361,9 +372,12 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
     <p class="form-text mt-3">Each ad's <?php echo $e(strtolower($rateLabel)); ?> is fitted over its last
         <?php echo FatigueModel::WINDOW; ?> days, each day counting half as much as the day a week after it,
         allowing for the day-to-day swings real traffic has, so a noisy ad is judged less surely than a steady
-        one. A week is the ad's own change, once the swings and the fall every ad shared are taken out, and Sure
+        one. A week is the ad's own change, once the weekday cycle, the swings and the fall every ad shared
+        are taken out, and Sure
         the odds that it is really falling on its own. An ad is wearing when that holds two days running, so
-        one uneven day does not flag it. Falling with the rest means its rate falls only as the other ads' do:
+        one uneven day does not flag it. One whose rate stepped down to half or less and has stayed there for
+        3 days read, or whose last 7 days are half its first 3 or less, is worn out, and one surely past the
+        target that is not falling is over target: each is in the refresh plan. Falling with the rest means its rate falls only as the other ads' do:
         the season or the audience is the likelier cause. An ad needs 5 days, 2,000
         <?php echo $byClicks ? 'clicks and 30 sales' : 'impressions and 30 clicks'; ?> in those
         <?php echo FatigueModel::WINDOW; ?> days to be judged. Today is left out while its sales come in. Times are in

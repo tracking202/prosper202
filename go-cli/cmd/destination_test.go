@@ -494,3 +494,188 @@ func TestChatGptAdsSettingsMergeOnAnUpdate(t *testing.T) {
 		t.Errorf("event_types %v", got["event_types"])
 	}
 }
+
+// A Meta, TikTok or LinkedIn destination is created with its access token
+// from a file and only its own settings; another type's flag, or a missing
+// id or token, is refused before anything reaches the install.
+func TestAConversionsAPIDestinationIsCreatedWithItsTokenFromAFile(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"data":{"destination_id":5,"type":"meta_capi","status":"ready"}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	resetAllFlags(destinationCreateCmd)
+	t.Cleanup(func() { resetAllFlags(destinationCreateCmd) })
+	tokenFile := filepath.Join(tmp, "token.txt")
+	if err := os.WriteFile(tokenFile, []byte(" EAAB-meta-token-0123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	created := map[string][]string{
+		"meta_capi":     {"--pixel-id", "123456789012", "--action-source", "system_generated", "--send-user-data", "--ip-address", "truncated"},
+		"tiktok_events": {"--event-source-id", "C4ABCDEF123", "--event-source", "web", "--test-event-code", "TEST123", "--ip-address", "none"},
+		"linkedin_capi": {"--conversion-rule-id", "1234567", "--ip-address", "full"},
+	}
+	wants := map[string][]string{
+		"meta_capi":     {`"pixel_id":"123456789012"`, `"action_source":"system_generated"`, `"send_user_data":true`, `"ip_address":"truncated"`},
+		"tiktok_events": {`"event_source_id":"C4ABCDEF123"`, `"event_source":"web"`, `"test_event_code":"TEST123"`, `"ip_address":"none"`},
+		"linkedin_capi": {`"conversion_rule_id":"1234567"`},
+	}
+	for typ, extra := range created {
+		bodies = nil
+		resetAllFlags(destinationCreateCmd)
+		args := append([]string{"destination", "create", "--type", typ, "--name", "Ads", "--access-token-file", tokenFile, "--json"}, extra...)
+		if _, _, err := executeCommand(args...); err != nil {
+			t.Fatalf("%s: %v", typ, err)
+		}
+		if len(bodies) != 1 {
+			t.Fatalf("%s sent %v", typ, bodies)
+		}
+		for _, want := range append(wants[typ], `"type":"`+typ+`"`, `"credentials":{"access_token":"EAAB-meta-token-0123456789"}`) {
+			if !strings.Contains(bodies[0], want) {
+				t.Errorf("%s: the body lacks %s: %s", typ, want, bodies[0])
+			}
+		}
+		if typ == "linkedin_capi" && strings.Contains(bodies[0], "ip_address") {
+			t.Errorf("full is the default and is not sent: %s", bodies[0])
+		}
+	}
+
+	refused := map[string][]string{
+		"no token":                {"--type", "meta_capi", "--pixel-id", "123456789012"},
+		"no pixel":                {"--type", "meta_capi", "--access-token-file", tokenFile},
+		"no conversion rule":      {"--type", "linkedin_capi", "--access-token-file", tokenFile},
+		"tiktok's id on meta":     {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--event-source-id", "C4"},
+		"meta's source on tiktok": {"--type", "tiktok_events", "--event-source-id", "C4", "--access-token-file", tokenFile, "--action-source", "website"},
+		"a consent flag":          {"--type", "linkedin_capi", "--conversion-rule-id", "1", "--access-token-file", tokenFile, "--ad-user-data", "granted"},
+		"an IP setting not known": {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--ip-address", "half"},
+		"another type's secret":   {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--api-secret-file", tokenFile},
+	}
+	for name, extra := range refused {
+		bodies = nil
+		resetAllFlags(destinationCreateCmd)
+		_, _, err := executeCommand(append([]string{"destination", "create", "--name", "Ads"}, extra...)...)
+		if err == nil || exitCodeForError(err) != 1 || hintFor(err) == "" {
+			t.Errorf("%s: err %v, hint %q", name, err, hintFor(err))
+		}
+		if len(bodies) != 0 {
+			t.Errorf("%s reached the server: %v", name, bodies)
+		}
+	}
+}
+
+// update reads the stored type before it reads a token, and refuses a token for a type that takes none.
+func TestAnAccessTokenIsUpdatedOnlyOnItsOwnType(t *testing.T) {
+	var sent []string
+	typ := "meta_capi"
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+string(body))
+		w.Write([]byte(`{"data":{"destination_id":5,"type":"` + typ + `","settings":{"pixel_id":"123456789012"}}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	resetAllFlags(destinationUpdateCmd)
+	t.Cleanup(func() { resetAllFlags(destinationUpdateCmd) })
+	tokenFile := filepath.Join(tmp, "token.txt")
+	if err := os.WriteFile(tokenFile, []byte("EAAB-new-token-0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeCommand("destination", "update", "5", "--access-token-file", tokenFile, "--json"); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	last := sent[len(sent)-1]
+	if !strings.HasPrefix(last, "PATCH /api/v3/destinations/5") || !strings.Contains(last, `"credentials":{"access_token":"EAAB-new-token-0123456789"}`) {
+		t.Errorf("sent %v", sent)
+	}
+
+	typ, sent = "ga4", nil
+	resetAllFlags(destinationUpdateCmd)
+	_, _, err := executeCommand("destination", "update", "5", "--access-token-file", tokenFile)
+	if err == nil || exitCodeForError(err) != 1 || !strings.Contains(err.Error(), "this one is ga4") {
+		t.Errorf("a token for a GA4 destination: %v", err)
+	}
+	for _, s := range sent {
+		if !strings.HasPrefix(s, "GET ") {
+			t.Errorf("a refused update wrote: %s", s)
+		}
+	}
+	resetAllFlags(destinationUpdateCmd)
+	if _, _, err := executeCommand("destination", "update", "5", "--access-token-file", tokenFile, "--api-secret-file", tokenFile); err == nil || !strings.Contains(err.Error(), "exclusive") {
+		t.Errorf("two credentials: %v", err)
+	}
+}
+
+// check-payload and hash-match send what was asked to the install and nothing to a platform.
+func TestPayloadCheckAndHashMatchAskTheInstall(t *testing.T) {
+	var sent []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+string(body))
+		w.Write([]byte(`{"data":{"verdict":"ok"}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	reset := func() {
+		resetAllFlags(destinationCheckPayloadCmd)
+		resetAllFlags(destinationHashMatchCmd)
+	}
+	reset()
+	t.Cleanup(reset)
+	file := filepath.Join(tmp, "body.json")
+	if err := os.WriteFile(file, []byte(`{"data":[{"event_name":"Purchase"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeCommand("destination", "check-payload", "--file", file, "--json"); err != nil {
+		t.Fatal(err)
+	}
+	reset()
+	if _, _, err := executeCommand("destination", "hash-match", "--value", "Jo@Example.com", "--hash", "abc", "--calling-code", "1", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 ||
+		sent[0] != `POST /api/v3/destinations/payload-check {"payload":"{\"data\":[{\"event_name\":\"Purchase\"}]}"}` ||
+		sent[1] != `POST /api/v3/destinations/hash-match {"calling_code":"1","hash":"abc","value":"Jo@Example.com"}` {
+		t.Errorf("sent %q", sent)
+	}
+
+	big := filepath.Join(tmp, "big.json")
+	if err := os.WriteFile(big, []byte(strings.Repeat("x", destinationPayloadMaxBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(tmp, "empty.json")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"neither":          {"destination", "check-payload"},
+		"both":             {"destination", "check-payload", "--file", file, "--payload", "{}"},
+		"too big":          {"destination", "check-payload", "--file", big},
+		"empty":            {"destination", "check-payload", "--file", empty},
+		"a missing file":   {"destination", "check-payload", "--file", filepath.Join(tmp, "nope.json")},
+		"no value":         {"destination", "hash-match", "--hash", "abc"},
+		"value and a file": {"destination", "hash-match", "--value", "a@b.co", "--value-file", file},
+	} {
+		sent = nil
+		reset()
+		_, _, err := executeCommand(args...)
+		if err == nil || exitCodeForError(err) != 1 || hintFor(err) == "" {
+			t.Errorf("%s: err %v, hint %q", name, err, hintFor(err))
+		}
+		for _, s := range sent {
+			if strings.HasPrefix(s, "POST ") {
+				t.Errorf("%s reached the install: %s", name, s)
+			}
+		}
+	}
+}

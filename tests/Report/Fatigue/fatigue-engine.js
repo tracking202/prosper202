@@ -197,7 +197,7 @@
       const f = ad.fit, n = ad.win.length;
       let ss = 0, cc = 0, prev = null;
       for (const r of ad.win) {
-        const mu = r.impr * Math.exp(r.hour + (r.known || 0) + f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
+        const mu = r.impr * Math.exp(r.off + f.a + f.b * (r.t - f.tc)), e = (r.clicks - mu) / Math.sqrt(Math.max(mu, 1e-9));
         ss += e * e; if (prev !== null) cc += e * prev; prev = e;
       }
       cov += cc + 2 / n * ss; excess += Math.max(0, ss - n);
@@ -233,6 +233,50 @@
     }
   }
 
+  // The account's weekday cycle, as an offset on every ad's log click rate by weekday (day number mod 7): each day's departure
+  // of the fitted ads from their trends (weighted by how little noise of its own each carries), averaged over the days of each
+  // weekday, and drawn toward none by how much the weekdays differ beyond what those days' spread explains. Empty with fewer
+  // than two ads read (one ad's own weekdays cannot be told from its noise) or fewer than two of each weekday.
+  function weekdays(ads) {
+    const num = new Map(), den = new Map();
+    let read = 0;
+    for (const ad of ads) {
+      if (!ad.fit) continue;
+      const f = ad.fit, r = new Map();
+      for (const row of ad.win) { const mu = row.impr * Math.exp(row.off + f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
+      const n = r.size;
+      if (n < 7) continue;
+      const m = [...r.values()].reduce((s, x) => s + x, 0) / n;
+      let v = 0; for (const x of r.values()) v += (x - m) ** 2;
+      const w = 1 / Math.max(v / (n - 1), 1e-4);
+      read++;
+      for (const [d, x] of r) { num.set(d, (num.get(d) || 0) + w * (x - m)); den.set(d, (den.get(d) || 0) + w); }
+    }
+    if (read < 2) return new Map();
+    const by = new Map();
+    for (const [d, x] of num) { const k = d % 7; if (!by.has(k)) by.set(k, []); by.get(k).push(x / den.get(d)); }
+    if (by.size < 7) return new Map();
+    const mean = new Map();
+    let ss = 0, df = 0;
+    for (const [k, xs] of by) {
+      if (xs.length < 2) return new Map();
+      const m = xs.reduce((s, x) => s + x, 0) / xs.length;
+      mean.set(k, m);
+      for (const x of xs) ss += (x - m) ** 2;
+      df += xs.length - 1;
+    }
+    const s2 = ss / df, grand = [...mean.values()].reduce((s, x) => s + x, 0) / 7;
+    let between = 0, noise = 0;
+    for (const [k, m] of mean) { between += (m - grand) ** 2; noise += s2 / by.get(k).length; }
+    const tau2 = Math.max(0, between / 6 - noise / 7);
+    if (tau2 <= 0) return new Map();
+    const out = new Map();
+    for (const [k, m] of mean) out.set(k, tau2 / (tau2 + s2 / by.get(k).length) * (m - grand));
+    const c = [...out.values()].reduce((s, x) => s + x, 0) / 7;
+    for (const [k, x] of out) out.set(k, x - c);
+    return out;
+  }
+
   // The swing all ads shared on each day (a weekend, a holiday, a slow day on the platform), as an offset on each ad's log
   // click rate: the other fitted ads' departures from their trends that day, each weighted by how little noise of its own it
   // carries, shrunk by how much of their swings the ads share (the average covariance of two ads' departures over the days
@@ -243,7 +287,7 @@
     ads.forEach((ad, i) => {
       if (!ad.fit) return;
       const f = ad.fit, r = new Map();
-      for (const row of ad.win) { const mu = row.impr * Math.exp(row.hour + (row.known || 0) + f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
+      for (const row of ad.win) { const mu = row.impr * Math.exp(row.off + f.a + f.b * (row.t - f.tc)); r.set(row.d, Math.log((row.clicks + 0.5) / (mu + 0.5))); }
       res.set(i, r);
     });
     if (res.size < 2) return new Map();
@@ -371,7 +415,7 @@
       w += wi;
       if (m.fam === 'flat') continue;
       const v = m.v * phiW, pm = m.cf * m.b * tau2 / (tau2 + v), pv = m.cf * m.cf * v * tau2 / (tau2 + v) + slopeVar;
-      mean += wi * pm; m2 += wi * (pv + pm * pm); pd += wi * normCdf((0 - pm) / Math.sqrt(pv));
+      mean += wi * pm; m2 += wi * (pv + pm * pm); pd += wi * tCdf((0 - pm) / Math.sqrt(pv), Math.max(1, n - 3));
     }
     mean /= w;
     return { b: mean, se: Math.sqrt(Math.max(0, m2 / w - mean * mean)), pDown: pd / w };
@@ -434,19 +478,57 @@
     const lead = isFinite(opts.lead) && opts.lead >= 0 ? Math.min(60, Math.round(opts.lead)) : 5;
     const fall = fallOf(opts), prior = priorOf(opts);
     const salesSettled = Number.isFinite(opts.salesSettled) ? opts.salesSettled : null;
-    const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 }, sold = { clicks: 0, spend: 0, conv: 0, revenue: 0 };
+    const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 }, sold = { clicks: 0, spend: 0, conv: 0, revenueUnits: 0, hasRevenue: false };
     D.ads.forEach(a => a.days.forEach(r => {
       tot.impr += r.impr; tot.clicks += r.clicks; tot.spend += r.spend || 0; tot.conv += r.conv || 0; tot.revenue += r.revenue || 0;
-      if (salesSettled == null || r.d <= salesSettled) { sold.clicks += r.clicks; sold.spend += r.spend || 0; sold.conv += r.conv || 0; sold.revenue += r.revenue || 0; }
+      if (salesSettled == null || r.d <= salesSettled) { sold.clicks += r.clicks; sold.spend += r.spend || 0; sold.conv += r.conv || 0; const revenue = r.revenue || 0; const units = Math.sign(revenue) * Math.round(Math.abs(revenue) * 100000); sold.revenueUnits += units; sold.hasRevenue ||= units !== 0; }
     }));
     const pooledCvr = D.hasConv && sold.clicks > 0 ? sold.conv / sold.clicks : null;
     const avgCpa = D.hasConv && D.hasSpend && sold.conv > 0 && sold.spend > 0 ? sold.spend / sold.conv : null;
     const userTarget = isFinite(opts.target) && opts.target > 0;
     // without a target of your own: what a sale brings in, the cost per sale past which an ad loses money; with no revenue,
     // 20% above your average cost per sale, so an ad that is merely average isn't 'over target'
-    const revenuePerSale = D.hasConv && sold.conv > 0 && sold.revenue > 0 ? sold.revenue / sold.conv : null;
-    const targetBasis = !(D.hasConv && D.hasSpend) ? null : userTarget ? 'yours' : revenuePerSale != null ? 'break_even' : avgCpa != null ? 'above_average' : null;
+    const revenuePerSale = D.hasConv && sold.conv > 0 && sold.hasRevenue ? sold.revenueUnits / 100000 / sold.conv : null;
+    const targetBasis = !(D.hasConv && D.hasSpend) ? null : userTarget ? 'yours' : revenuePerSale > 0 ? 'break_even' : sold.hasRevenue && sold.revenueUnits <= 0 ? 'nonpositive_revenue' : !sold.hasRevenue && avgCpa != null ? 'above_average' : null;
     const target = targetBasis === 'yours' ? opts.target : targetBasis === 'break_even' ? revenuePerSale : targetBasis === 'above_average' ? avgCpa * 1.2 : null;
+    // the window split where two flat levels fit it best (each at least 3 days, the days' shared offsets taken out), when the
+    // later level is surely (95%) at most half the earlier one and the launch rate: a decay fitted through a step reads the
+    // flat level after it as no trend, so the worse the drop, the less it would be flagged
+    const stepDown = (win, launchCtr) => {
+      const n = win.length, S = 3;
+      if (n < 2 * S) return null;
+      const e = win.map(r => r.clicks), x = win.map(r => r.impr * Math.exp(r.off || 0));
+      const pe = [0], px = [0], pi = [0];
+      win.forEach((r, k) => { pe.push(pe[k] + e[k]); px.push(px[k] + x[k]); pi.push(pi[k] + r.impr); });
+      const ll = (ev, ex) => ev > 0 ? ev * Math.log(ev / ex) : 0;
+      let best = null, bestLl = -Infinity;
+      for (let k = S; k <= n - S; k++) {
+        const eb = pe[k], xb = px[k], ea = pe[n] - eb, xa = px[n] - xb;
+        if (!(xb > 0 && xa > 0)) continue;
+        const l = ll(eb, xb) + ll(ea, xa);
+        if (l > bestLl) { bestLl = l; best = k; }
+      }
+      if (best == null || !(pe[best] > 0)) return null;
+      const eb = pe[best], xb = px[best], ea = pe[n] - eb, xa = px[n] - xb;
+      let chi = 0;
+      e.forEach((ev, k) => { const mu = x[k] * (k < best ? eb / xb : ea / xa); if (mu > 0) chi += (ev - mu) ** 2 / mu; });
+      const phi = Math.max(1, chi / (n - 2));
+      const ratio = ((ea + 0.5) / xa) / ((eb + 0.5) / xb), se = Math.sqrt(phi * (1 / (ea + 0.5) + 1 / (eb + 0.5)));
+      if (!(Math.log(ratio) + 1.6449 * se <= Math.log(0.5))) return null;
+      const after = ea / (pi[n] - pi[best]);
+      if (launchCtr != null && !(after <= 0.5 * launchCtr)) return null;
+      return { drop: 1 - (ea / xa) / (eb / xb), day: win[best].d };
+    };
+    // how far the last 7 days fell from the first 3 days the ad ran, when surely (95%) to half or less: a fall from a launch
+    // before the window, or one no single step inside it describes
+    const launchFall = (early, recent, phi) => {
+      if (!early.length || !recent.length || recent[0].d <= early[early.length - 1].d) return null;
+      const el = sum(early, 'clicks'), nl = sum(early, 'impr'), er = sum(recent, 'clicks'), nr = sum(recent, 'impr');
+      if (!(el > 0 && nl > 0 && nr > 0)) return null;
+      const ratio = ((er + 0.5) / nr) / ((el + 0.5) / nl), se = Math.sqrt(Math.max(1, phi) * (1 / (er + 0.5) + 1 / (el + 0.5)));
+      if (!(Math.log(ratio) + 1.6449 * se <= Math.log(0.5))) return null;
+      return 1 - (er / nr) / (el / nl);
+    };
     const readAd = (D, ad, drift, off, settledSales) => {
       const act = ad.days.filter(r => r.impr > 0).map(r => ({ ...r }));
       const t0 = act.length ? act[0].d : 0;
@@ -465,7 +547,7 @@
         stopped: last != null && last < D.last - 2,
         impr: sum(act, 'impr'), clicks: sum(act, 'clicks'), spend: sum(act, 'spend'), conv: sum(act, 'conv'),
         spend7: sum(r7, 'spend'), impr7: sum(r7, 'impr'), clicks7: sum(r7, 'clicks'), conv7: sum(r7, 'conv'),
-        mixChange: mixNow != null && mixThen != null ? mixNow / mixThen - 1 : null
+        mixChange: mixNow != null && mixThen != null ? mixNow / mixThen - 1 : null, overSure: false
       };
       const early = act.slice(0, 3), eI = sum(early, 'impr');
       o.launchCtr = eI > 0 ? sum(early, 'clicks') / eI : null;
@@ -496,12 +578,20 @@
       o.ratePDown = tCdf(-f.b / f.se, f.df);
       o.falling = o.ratePDown >= 0.9 && o.rateWeek <= -0.05;
       o.drop = o.launchCtr ? 1 - o.ctrNow / o.launchCtr : null;
+      const step = stepDown(win, o.launchCtr);
+      o.stepDrop = step ? step.drop : null; o.stepDay = step ? step.day : null;
+      o.launchFell = step ? null : launchFall(early, win.slice(-7), f.phi);
       // conversion rate per click, pulled toward the account's rate with 5 conversions' worth of weight
       o.cvr = pooledCvr ? (sum(sale, 'conv') + 5) / (sum(sale, 'clicks') + 5 / pooledCvr) : null;
       o.cpaNow = o.cpm7 != null && o.cvr ? o.cpm7 / (1000 * o.ctrNow * o.cvr) : null;
-      o.crossIn = null; o.crossLo = null; o.crossHi = null;
+      o.crossIn = null; o.crossLo = null; o.crossHi = null; o.overSure = false;
       if (o.cpaNow != null && target) {
-        if (o.cpaNow >= target) o.crossIn = 0;
+        if (o.cpaNow >= target) {
+          o.crossIn = 0;
+          // surely over: even its last 7 days' sales at their high end (95%) would cost more than the target
+          const sc = sum(s7, 'conv'), high = (sc + 0.5) * Math.exp(1.6449 * Math.sqrt(f.phi / (sc + 0.5)));
+          o.overSure = sum(s7, 'spend') > target * high;
+        }
         else if (o.falling) {
           const gap = Math.log(target / o.cpaNow), at = b => b < 0 ? gap / -b : Infinity, cap = x => x > 90 ? Infinity : Math.max(1, Math.ceil(x));
           o.crossIn = cap(at(f.b)); o.crossLo = cap(at(f.b - 1.2816 * f.se)); o.crossHi = cap(at(f.b + 1.2816 * f.se));
@@ -519,7 +609,18 @@
       // then both again with the days every ad shared taken out
       let drift_ = drift(read(0, new Map()));
       let ads = read(drift_, new Map());
-      const offs = sharedDays(ads);
+      // the account's weekday cycle first, read over the whole window; then what each day shared beyond it
+      const week = weekdays(ads), offs = new Map();
+      if (week.size) {
+        D.ads.forEach((ad, k) => offs.set(k, new Map(ad.days.map(r => [r.d, week.get(r.d % 7)]))));
+        drift_ = drift(read(0, offs));
+        ads = read(drift_, offs);
+      }
+      for (const [k, o] of sharedDays(ads)) {
+        if (!offs.has(k)) offs.set(k, new Map());
+        const m = offs.get(k);
+        for (const [d, v] of o) m.set(d, (m.get(d) || 0) + v);
+      }
       drift_ = drift(read(0, offs));
       ads = read(drift_, offs);
       const mature = ads.filter(a => a.fit);
@@ -536,15 +637,27 @@
     // the data as it stood on a day: every ad's days up to it
     const through = (D, day) => ({ ...D, ads: D.ads.map(a => ({ ...a, days: a.days.filter(r => r.d <= day) })), last: day });
     const now = judge(D, salesSettled);
-    // yesterday's read: the same model on the days up to the day before. An ad is wearing out only when both reads find it
-    // falling on its own, so one uneven day doesn't flag it.
-    const before = judge(through(D, D.last - 1), salesSettled == null ? null : salesSettled - 1);
-    const fellBefore = new Map();
-    for (const a of before.ads) if (a.own) fellBefore.set(a.name, fallsOnItsOwn(a.own, fall));
+    // yesterday's read: the same model on the days up to the day before the ad's newest one. An ad is wearing out only when
+    // both reads find it falling on its own, so one uneven day doesn't flag it; an ad with no impressions on the newest day is
+    // confirmed by the read before its own last day, not by the same days read twice.
+    const lastOf = new Map();
+    for (const ad of D.ads) for (const r of ad.days) if (r.impr > 0) lastOf.set(ad.name, Math.max(lastOf.has(ad.name) ? lastOf.get(ad.name) : r.d, r.d));
+    const reads = new Map(), fellBefore = new Map();
+    for (const a of now.mature) {
+      const back = 1 + D.last - (lastOf.has(a.name) ? lastOf.get(a.name) : D.last), day = D.last - back;
+      if (!reads.has(day)) {
+        const fell = new Map();
+        for (const b of judge(through(D, day), salesSettled == null ? null : salesSettled - back).ads) if (b.own) fell.set(b.name, fallsOnItsOwn(b.own, fall));
+        reads.set(day, fell);
+      }
+      fellBefore.set(a.name, reads.get(day).get(a.name) || false);
+    }
     const ads = now.ads, mature = now.mature, accountDrift = now.drift;
     const accountWeek = Math.exp(7 * now.account.b) - 1;
     // wearing when today's read and yesterday's both find it falling on its own, worn when it is also surely (95%) falling and
-    // down 30% from launch or over the target; one falling only with the account is holding, and says so
+    // down 30% from launch or over the target, or when its rate stepped down to half or less and stayed there (the slope after a
+    // step is flat, so it is never 'falling'); one past the target that is neither is over_target; one falling only with the
+    // account is holding, and says so
     for (const o of mature) {
       const own = o.own;
       o.week = own.week; // its own change in CTR per week, beyond the account's
@@ -554,13 +667,19 @@
       o.withAccount = false;
       const fallsToday = fallsOnItsOwn(own, fall);
       o.declining = fallsToday && (fellBefore.get(o.name) || false);
+      const past = o.crossIn === 0 ? '; past the target' : '';
+      const withAccount = !fallsToday && o.falling && accountWeek <= -0.05; // falls as the account's ads do, not on its own
       if (o.declining && o.pDown >= 0.95 && ((o.drop != null && o.drop >= 0.3) || o.crossIn === 0)) o.status = 'worn';
+      else if (o.stepDay != null) { o.status = 'worn'; o.why = `Stepped down ${Math.round(100 * o.stepDrop)}% on ${new Date(o.stepDay * DAY).toISOString().slice(0, 10)} and has stayed down${past}`; }
+      else if (o.launchFell != null) { o.status = 'worn'; o.why = `Its last 7 days are ${Math.round(100 * o.launchFell)}% below its first 3 days${past}`; }
       else if (o.declining) o.status = 'wearing';
+      else if (o.overSure && (fallsToday || !withAccount)) { o.status = 'over_target'; o.why = fallsToday ? 'Past the target, and falling on its own on today’s read; a second day in a row confirms it' : 'Past the target, though its click rate is not falling on its own: it costs too much, not wearing out'; }
       else if (o.pUp >= 0.9 && o.week >= 0.05) o.status = 'rising';
       else {
-        o.status = 'holding'; if (o.crossIn === 0) o.overNotTired = true;
+        o.status = 'holding';
         if (fallsToday) o.why = 'Falling on its own on today’s read; a second day in a row confirms it';
-        else if (o.falling && accountWeek <= -0.05) { o.withAccount = true; o.why = 'Its click rate falls with the whole account, not on its own'; }
+        else if (withAccount) { o.withAccount = true; o.why = `Its click rate falls with the whole account, not on its own${past}`; }
+        else if (o.crossIn === 0) o.why = 'Its cost per sale now is past the target, but not surely: its last 7 days’ sales could bring it under';
       }
     }
 
@@ -579,18 +698,18 @@
     const today = D.last;
     for (const a of ads) {
       a.startBy = null;
-      if ((a.status !== 'worn' && a.status !== 'wearing') || a.withAccount) continue;
+      if (!['worn', 'over_target', 'wearing'].includes(a.status) || a.withAccount) continue;
       let by;
-      if (a.status === 'worn' || a.crossIn === 0) by = today + 1;
+      if (a.status !== 'wearing' || a.crossIn === 0) by = today + 1;
       else if (a.crossDate != null) by = Math.max(today + 1, a.crossDate - lead);
       else { // no target to cross: have the new one ready before CTR falls another 20%
         const dt = a.fit.b < 0 ? Math.log(0.8) / a.fit.b : 60; by = Math.max(today + 1, Math.round(a.last + Math.min(60, dt) - lead));
       }
       a.startBy = by;
     }
-    const RANK = { worn: 0, wearing: 1, holding: 2, rising: 3, thin: 4, off: 5 };
+    const RANK = { worn: 0, over_target: 1, wearing: 2, holding: 3, rising: 4, thin: 5, off: 6 };
     ads.sort((x, y) => RANK[x.status] - RANK[y.status] || (x.withAccount ? 1 : 0) - (y.withAccount ? 1 : 0) || (x.startBy || 1e9) - (y.startBy || 1e9) || (y.spend7 || y.impr7) - (x.spend7 || x.impr7));
-    const queue = ads.filter(a => a.status === 'worn' || a.status === 'wearing');
+    const queue = ads.filter(a => a.startBy != null);
     const out = {
       ads, queue, target, targetAuto: !userTarget && target != null, targetBasis, revenuePerSale, avgCpa, pooledCvr, tot, lead, common, allFalling, drift: accountDrift, today,
       mature: mature.length, tired: tired.length, worn: tired.filter(a => a.status === 'worn').length,
