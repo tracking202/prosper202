@@ -97,7 +97,10 @@ final class AccountExport
         };
         $this->cost = $sum($costRows, 'cost');
         $this->conv = isset($this->has['conv']) ? $sum($conversionRows, 'conv') : NAN;
-        $this->cpa = is_finite($this->cost) && $this->conv > 0 ? $this->cost / $this->conv : NAN;
+        // With no campaign totals, keyword counts and search-term spending can
+        // be read from different populations even when both values are finite.
+        $sameScope = $campaignCoverage || $this->kwStats || !self::anyFinite($this->keywords, 'conv');
+        $this->cpa = $sameScope && is_finite($this->cost) && $this->conv > 0 ? $this->cost / $this->conv : NAN;
     }
 
     /** @param list<\stdClass> $rows */

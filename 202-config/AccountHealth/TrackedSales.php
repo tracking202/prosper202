@@ -164,7 +164,7 @@ final class TrackedSales
         // campaign they belong to, so no campaign reads every keyword.
         $own = [];
         foreach ($d->keywords as $k) {
-            if ($k->c !== null && is_finite($k->cost)) {
+            if ($k->c !== null) {
                 $own[spl_object_id($k->c)][] = $k;
             }
         }
@@ -184,13 +184,15 @@ final class TrackedSales
             }
             $spent = array_filter($mine, static fn (ExportKeyword $k): bool => $k->cost > 0);
             $allTracked = $spent !== [] && array_filter($spent, static fn (ExportKeyword $k): bool => !$k->tracked) === [];
+            $contributors = $c->fromKw ? $mine : array_filter($mine, static fn (ExportKeyword $k): bool => is_finite($k->cost));
             if ($allTracked || $c->fromKw) {
-                // As ExportReader sums a campaign from its keywords.
-                $c->trackedConv = array_sum(array_map(static fn (ExportKeyword $k): float => is_finite($k->trackedConv) ? $k->trackedConv : 0.0, $mine));
+                // The original keyword sum includes conversion-only rows. Unmatched
+                // rows retain their Google count in trackedConv.
+                $c->trackedConv = array_sum(array_map(static fn (ExportKeyword $k): float => is_finite($k->trackedConv) ? $k->trackedConv : 0.0, $contributors));
             }
             if ($allTracked) {
                 if ($hasValue) {
-                    $c->trackedValue = array_sum(array_map(static fn (ExportKeyword $k): float => is_finite($k->trackedValue) ? $k->trackedValue : 0.0, $mine));
+                    $c->trackedValue = array_sum(array_map(static fn (ExportKeyword $k): float => is_finite($k->trackedValue) ? $k->trackedValue : 0.0, $contributors));
                 }
                 $c->tracked = true;
                 $viaKeywords++;

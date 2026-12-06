@@ -1105,9 +1105,10 @@ final class ExportReader
             return;
         }
 
-        $cost = $conversions = $clicks = 0.0;
+        $cost = $conversions = $clicks = $impressions = 0.0;
         foreach ($keywords as $keyword) {
             $clicks += $keyword->clicks;
+            $impressions += $keyword->impr;
             $cost += $keyword->cost;
             $conversions += $keyword->conv;
         }
@@ -1115,6 +1116,8 @@ final class ExportReader
             && !$campaign->costColumn && !$campaign->convColumn
             && $campaign->clicksBlock === null && $campaign->imprBlock === null;
         $sameScope = is_finite($campaign->clicks) && $campaign->clicks === $clicks
+            && ($clicks > 0 || $impressions > 0)
+            && ($campaign->imprBlock === null || $campaign->impr === $impressions)
             && ($needCost || abs($campaign->cost - $cost) < 0.005)
             && ($needConversions || abs($campaign->conv - $conversions) < 0.000001);
         if (!$keywordOnly && !$sameScope) {
@@ -1176,7 +1179,8 @@ final class ExportReader
             $c->lostrv = Numbers::share($c->lostr);
             foreach ($c->incomplete as $metric => $blocksWithGaps) {
                 $block = $metric . 'Block';
-                if (isset($blocksWithGaps[$c->$block])) {
+                $owner = $c->$block;
+                if ($owner !== null && isset($blocksWithGaps[$owner])) {
                     $c->$metric = NAN;
                 }
             }

@@ -625,6 +625,19 @@ final class AccountHealthControllerTest extends TestCase
         yield 'reported conversions without spend or keywords' => [
             $header . "Maple,24,,4\nCedar,18,,3\n", $value, [null, 7.0, null],
         ];
+        $campaignImpressions = "Campaign,Impr.,Clicks,Cost (EUR),Conversions\nMaple,125,20,40,4\nCedar,600,0,,\n";
+        $keywordImpressions = "Campaign,Ad group,Keyword,Impr.,Clicks,Cost (EUR),Conversions\n";
+        yield 'zero clicks and contradictory impressions' => [
+            $campaignImpressions, $keywordImpressions . "Cedar,Shelving,oak shelving,100,0,0,0\n", [null, null, null],
+        ];
+        yield 'zero clicks and matching impressions' => [
+            $campaignImpressions, $keywordImpressions . "Cedar,Shelving,oak shelving,600,0,30,2\n", [70.0, 6.0, 11.67],
+        ];
+        yield 'spend and conversions cover different populations' => [
+            $keywordImpressions . "Maple,Desks,oak desk,400,100,,20\n",
+            "Campaign,Ad group,Search term,Impr.,Clicks,Cost (EUR),Conversions\nMaple,Desks,oak desk,70,20,10,2\n",
+            [10.0, 20.0, null],
+        ];
         yield 'impressions with blank spend and zero clicks' => [
             "Campaign,Impr.,Clicks,Cost (EUR),Conversions\nMaple,125,20,40,4\nCedar,600,0,,0\n",
             $value,
@@ -633,6 +646,32 @@ final class AccountHealthControllerTest extends TestCase
         yield 'signed spend adjustment with blank conversions' => [
             $header . "Maple,20,40,4\nCedar,0,-20,\n", $value, [20.0, null, null],
         ];
+    }
+
+    public function testUnmatchedConversionOnlyKeywordsRetainTheCampaignCount(): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows('FROM 202_ppc_networks', [['ppc_network_name' => 'Google Ads']]);
+        $db->whenQueryContainsReturnRows('as unidentified_clicks', [['unique_visitors' => 0, 'unidentified_clicks' => 0]]);
+        $db->whenQueryContainsReturnRows('as refund_rate', [[
+            'total_conversions' => 0, 'total_refunds' => 0, 'total_refund_amount' => 0, 'refund_rate' => 0,
+        ]]);
+        $db->whenQueryContainsReturnRows('AS last_hour FROM 202_spend_ledger', [['n' => 0]]);
+        $db->whenQueryContainsReturnRows('AND accepted = 0 AND outcome IN', [['n' => 0]]);
+        $db->whenQueryContainsReturnRows('MIN(received_at) AS oldest', [['n' => 0, 'oldest' => null]]);
+        $campaigns = "Campaign,Clicks,Cost (EUR),Conversions\nCedar,12,30,2\nMaple,24,,\n";
+        $keywords = "Campaign,Ad group,Keyword,Clicks,Conversions\nMaple,Desks,oak desk,24,4\n";
+        foreach ([$campaigns . "\n" . $keywords, $keywords . "\n" . $campaigns] as $export) {
+            $answer = (new AccountHealthController($db, 1))->check([
+                'export' => $export,
+                'ppc_network_id' => 3,
+                'time_from' => '2026-11-01',
+                'time_to' => '2026-11-30',
+            ])['data'];
+            self::assertSame(6.0, $answer['totals']['conversions']);
+            self::assertSame(6.0, $answer['tracked']['conversions']['google']);
+            self::assertSame(6.0, $answer['tracked']['conversions']['used']);
+        }
     }
 
     public function testAnExcludedSubtotalDoesNotSupplyAMissingZero(): void
