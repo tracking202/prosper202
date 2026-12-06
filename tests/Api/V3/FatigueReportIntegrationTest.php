@@ -738,6 +738,7 @@ final class FatigueReportIntegrationTest extends TestCase
         // Every sale of the ads' clicks brings in 40; the other account's
         // revenue is not this account's.
         self::q('UPDATE 202_dataengine SET income = leads * 40 WHERE user_id = ' . self::USER);
+        self::recordRevenueCurrency();
         self::click(self::OTHER, 0, 0, 0, 30, 3, 0.0, 640101);
         self::q('UPDATE 202_dataengine SET income = 9999 WHERE user_id = ' . self::OTHER);
         $report = self::report(self::window());
@@ -754,6 +755,7 @@ final class FatigueReportIntegrationTest extends TestCase
     {
         self::seedLedger();
         self::q('UPDATE 202_dataengine SET income = leads * -4 WHERE user_id = ' . self::USER);
+        self::recordRevenueCurrency();
 
         $report = self::report(self::window());
         self::assertSame('nonpositive_revenue', $report['target_basis']);
@@ -761,6 +763,63 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertNull($report['target']);
         self::assertFalse($report['target_is_auto']);
         self::assertNotNull($report['summary']['avg_cost_per_sale']);
+    }
+
+    public function testAHistoricalCurrencyMismatchLeavesOnlyTheRateSchedule(): void
+    {
+        self::seedTrackedAds();
+        self::q('UPDATE 202_dataengine SET income = leads * 20 WHERE user_id = ' . self::USER);
+        self::recordRevenueCurrency();
+
+        $params = self::window() + ['by' => 'utm_content'];
+        $usd = self::report($params);
+        self::assertSame('break_even', $usd['target_basis']);
+        self::assertSame(20.0, $usd['target']);
+
+        self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::USER);
+        $eur = self::report($params);
+        self::assertSame('unverified_currency', $eur['target_basis']);
+        self::assertNull($eur['target']);
+        self::assertNull($eur['revenue_per_sale']);
+        self::assertNotEmpty($eur['data']);
+    }
+
+    /** @dataProvider offsettingRevenue */
+    public function testOffsettingSettledRevenueHasNoProfitabilityCrossing(bool $sameDay): void
+    {
+        self::seedLedger();
+        self::q('UPDATE 202_dataengine SET utm_content_id = ' . self::FALLING . ' WHERE user_id = ' . self::USER);
+        $payments = $sameDay ? [0 => '25.00', 1 => '-25.00'] : [0 => '0.10', 86400 => '0.20', 172800 => '-0.30'];
+        foreach ($payments as $offset => $amount) {
+            $day = intdiv($offset, 86400);
+            $seconds = $offset % 86400;
+            self::click(self::USER, $day, self::FALLING, self::OUR_AD, 1, 1, 10.0, 640101, 12 * 3600 + $seconds);
+            // The click id is assigned in the fixture, so identify the row by insertion order.
+            self::q("UPDATE 202_dataengine SET income = $amount WHERE user_id = " . self::USER . ' ORDER BY click_id DESC LIMIT 1');
+        }
+        self::recordRevenueCurrency();
+
+        foreach (['ad', 'utm_content'] as $by) {
+            $report = self::report(self::window() + ['by' => $by]);
+            self::assertSame('nonpositive_revenue', $report['target_basis'], $by);
+            self::assertSame(0.0, $report['revenue_per_sale'], $by);
+            self::assertNull($report['target'], $by);
+        }
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function offsettingRevenue(): array
+    {
+        return ['one day' => [true], 'decimal amounts over three days' => [false]];
+    }
+
+    private static function recordRevenueCurrency(): void
+    {
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference, pixel_type,
+             user_agent, dedupe_key, currency)
+            SELECT click_id, user_id, 1, income, click_time, click_time, '', 0, '', 'fatigue-currency', 'USD'
+            FROM 202_dataengine WHERE income <> 0 AND user_id = " . self::USER);
     }
 
     public function testAnAdMovedToHoursThatClickLessIsNotWear(): void

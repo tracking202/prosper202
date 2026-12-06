@@ -438,8 +438,10 @@ money; `target_basis: break_even`), or with no revenue recorded the average
 cost per sale plus 20% (`above_average`); both are `target_is_auto: true`.
 If observed net revenue is zero or negative, the report keeps signed
 `revenue_per_sale` where there are sales and leaves `target` unset
-(`target_basis: nonpositive_revenue`). Scheduling then uses the observed
-rate trend. With no cost read at all there is no cost per sale, `target` and
+(`target_basis: nonpositive_revenue`). If the revenue currency cannot be
+verified against the spend currency, revenue per sale and the automatic
+target are withheld (`target_basis: unverified_currency`). Scheduling in
+these cases uses the observed rate trend. With no cost read at all there is no cost per sale, `target` and
 `target_basis` are `null`.
 `summary.wear_cost_7d` is the last 7 days' spend on tired ads times how far
 their rate fell from launch. For an ad that ran before the range

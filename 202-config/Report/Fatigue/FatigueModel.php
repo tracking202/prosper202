@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\Fatigue;
 
+use Prosper202\Conversion\Ledger\Amount;
+
 /**
  * Which ads are wearing out, how fast, and when each crosses a target cost
  * per sale: the JavaScript fatigue engine (analyze(), fitDecay(),
@@ -127,8 +129,8 @@ final class FatigueModel
         // per sale past which an ad loses money; with no revenue recorded,
         // 20% above the average cost per sale, so an ad that is merely
         // average is not "over target".
-        $revenuePerSale = $hasConv && $sold['conv'] > 0 && $sold['hasRevenue']
-            ? $sold['revenue'] / $sold['conv']
+        $revenuePerSale = $hasConv && $sold['conv'] > 0 && $sold['hasRevenue'] && !$sold['unverifiedRevenue']
+            ? $sold['revenueUnits'] / (10 ** Amount::SCALE) / $sold['conv']
             : null;
         $target = null;
         $targetBasis = null;
@@ -137,7 +139,9 @@ final class FatigueModel
                 [$target, $targetBasis] = [(float) $targetIn, 'yours'];
             } elseif ($revenuePerSale !== null && $revenuePerSale > 0) {
                 [$target, $targetBasis] = [$revenuePerSale, 'break_even'];
-            } elseif ($sold['hasRevenue'] && $sold['revenue'] <= 0) {
+            } elseif ($sold['unverifiedRevenue']) {
+                $targetBasis = 'unverified_currency';
+            } elseif ($sold['hasRevenue'] && $sold['revenueUnits'] <= 0) {
                 $targetBasis = 'nonpositive_revenue';
             } elseif (!$sold['hasRevenue'] && $avgCpa !== null) {
                 [$target, $targetBasis] = [$avgCpa * 1.2, 'above_average'];

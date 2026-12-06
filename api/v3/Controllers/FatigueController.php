@@ -11,6 +11,8 @@ use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
 use Prosper202\Report\Fatigue\FatigueInput;
 use Prosper202\Report\Fatigue\FatigueModel;
@@ -456,6 +458,7 @@ final class FatigueController
             $sales = $this->ledgerSales(
                 $params,
                 $timezone,
+                $currency,
                 array_merge(...array_map(static fn (string $ref): array => $setsOf[$ref] ?? [], $chunk)),
                 $adOfSet
             );
@@ -495,7 +498,9 @@ final class FatigueController
                     'clicks' => self::count($row['clicks'], 'clicks'),
                     'spend' => self::amount($row['spend'], 'spend'),
                     'conv' => $sales[$ref][$d][0] ?? 0,
-                    'revenue' => $sales[$ref][$d][1] ?? 0.0,
+                    'revenue_units' => $sales[$ref][$d][1] ?? 0,
+                    'has_revenue' => $sales[$ref][$d][2] ?? false,
+                    'unverified_revenue' => $sales[$ref][$d][3] ?? false,
                     'mix' => $hourly && $impr > 0 && $row['mix_weight'] !== null
                         ? self::amount($row['mix_weight'], 'hour mix') / $impr
                         : null,
@@ -546,9 +551,9 @@ final class FatigueController
      * @param array<string, mixed> $params
      * @param list<string> $keys "set:network" keys of $adOfSet
      * @param array<string, string> $adOfSet each key's ad
-     * @return array<string, array<int, array{0: int, 1: float}>> ad => day => [sales, revenue]
+     * @return array<string, array<int, array{0: int, 1: int, 2: bool, 3: bool}>> ad => day => [sales, revenue units, has revenue, unverified]
      */
-    private function ledgerSales(array $params, string $timezone, array $keys, array $adOfSet): array
+    private function ledgerSales(array $params, string $timezone, string $currency, array $keys, array $adOfSet): array
     {
         if ($keys === []) {
             return [];
@@ -568,11 +573,11 @@ final class FatigueController
             }, $chunk));
             $stmt = $this->prepare('SELECT CAST(de.variable_set_id AS UNSIGNED) AS set_no,'
                 . ' de.ppc_network_id AS network_id,'
-                . " $clickDay AS d, SUM(de.leads) AS sales, SUM(de.income) AS revenue"
+                . " $clickDay AS d, SUM(de.leads) AS sales, " . self::revenueColumns()
                 . ' FROM 202_dataengine de WHERE ' . implode(' AND ', $where)
                 . " AND (CAST(de.variable_set_id AS UNSIGNED), de.ppc_network_id) IN ($pairs)"
                 . ' GROUP BY set_no, network_id, d');
-            $this->bind($stmt, $types, ...$binds);
+            $this->bind($stmt, 's' . $types, $currency, ...$binds);
             $this->execute($stmt, 'Reading the ads\' sales failed');
             $result = $this->resultOf($stmt, 'Reading the ads\' sales failed');
             while ($row = $result->fetch_assoc()) {
@@ -581,9 +586,11 @@ final class FatigueController
                     continue;
                 }
                 $d = (int) $row['d'];
-                $out[$ref][$d] ??= [0, 0.0];
+                $out[$ref][$d] ??= [0, 0, false, false];
                 $out[$ref][$d][0] += self::count($row['sales'], 'sales');
-                $out[$ref][$d][1] += self::amount($row['revenue'], 'revenue');
+                $out[$ref][$d][1] += Amount::toUnits($row['revenue'] ?? '0');
+                $out[$ref][$d][2] = $out[$ref][$d][2] || (bool) $row['has_revenue'];
+                $out[$ref][$d][3] = $out[$ref][$d][3] || (bool) $row['unverified_revenue'];
             }
             $stmt->close();
         }
@@ -656,15 +663,15 @@ final class FatigueController
         foreach (array_chunk($top, self::ADS_PER_READ) as $chunk) {
             $marks = implode(', ', array_fill(0, count($chunk), '?'));
             $stmt = $this->prepare("SELECT ref.{$dim['id']} AS id, ref.{$dim['name']} AS name, $day AS d,"
-                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, SUM(de.income) AS revenue,"
+                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, " . self::revenueColumns() . ','
                 . " $mix AS mix_weight"
                 . " FROM 202_dataengine de {$ledger?->join} $join"
                 . " WHERE $whereClause AND ref.{$dim['id']} IN ($marks)"
                 . " GROUP BY ref.{$dim['id']}, ref.{$dim['name']}, d ORDER BY FIELD(ref.{$dim['id']}, $marks), d");
             $this->bind(
                 $stmt,
-                ($ledger?->types ?? '') . $types . str_repeat('i', 2 * count($chunk)),
-                ...[...($ledger?->binds ?? []), ...$binds, ...$chunk, ...$chunk]
+                's' . ($ledger?->types ?? '') . $types . str_repeat('i', 2 * count($chunk)),
+                ...[$currency, ...($ledger?->binds ?? []), ...$binds, ...$chunk, ...$chunk]
             );
             $this->execute($stmt, 'Reading the ads\' days failed');
             $result = $this->resultOf($stmt, 'Reading the ads\' days failed');
@@ -688,7 +695,9 @@ final class FatigueController
                     'clicks' => $sales,
                     'spend' => self::amount($row['spend'], 'cost'),
                     'conv' => $sales,
-                    'revenue' => self::amount($row['revenue'], 'revenue'),
+                    'revenue_units' => Amount::toUnits($row['revenue'] ?? '0'),
+                    'has_revenue' => (bool) $row['has_revenue'],
+                    'unverified_revenue' => (bool) $row['unverified_revenue'],
                     'mix' => $clicks > 0 && $row['mix_weight'] !== null
                         ? self::amount($row['mix_weight'], 'hour mix') / $clicks
                         : null,
@@ -803,6 +812,23 @@ final class FatigueController
             return (int) $value;
         }
         throw new DatabaseException("The ads' $what summed to something that is not a count");
+    }
+
+    /** Revenue evidence for grouped click rows. Bind the spend currency first. */
+    private static function revenueColumns(): string
+    {
+        $counted = LedgerReportSql::countedPredicate('cl');
+
+        return "SUM(de.income) AS revenue, MAX(de.income <> 0) AS has_revenue,
+            MAX(CASE WHEN COALESCE(de.income, 0) = 0 THEN 0 ELSE
+                (SELECT CASE
+                    WHEN SUM(cl.click_payout) = de.income
+                     AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
+                     AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
+                 FROM 202_conversion_logs cl
+                 WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                   AND cl.click_payout <> 0 AND $counted)
+            END) AS unverified_revenue";
     }
 
     private static function amount(mixed $value, string $what): float

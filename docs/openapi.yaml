@@ -6024,15 +6024,16 @@ paths:
                   target_basis:
                     type: string
                     nullable: true
-                    enum: [yours, break_even, above_average, nonpositive_revenue]
+                    enum: [yours, break_even, above_average, nonpositive_revenue, unverified_currency]
                     description: >-
                       Where the target came from: the one sent, the revenue
                       per sale, or the average cost per sale plus 20%.
-                      Nonpositive revenue leaves the target unset.
+                      Nonpositive revenue or unverifiable revenue currency
+                      leaves the target unset.
                   revenue_per_sale:
                     type: number
                     nullable: true
-                    description: Signed revenue per sale over settled days, null without recorded revenue or sales
+                    description: Signed revenue per sale over settled days, null without revenue or sales in a verified spend currency
                   lead_days:
                     type: integer
                   ads_read:

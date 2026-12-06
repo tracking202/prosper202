@@ -457,18 +457,18 @@
     opts = opts || {};
     const lead = isFinite(opts.lead) && opts.lead >= 0 ? Math.min(60, Math.round(opts.lead)) : 5;
     const salesSettled = Number.isFinite(opts.salesSettled) ? opts.salesSettled : null;
-    const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 }, sold = { clicks: 0, spend: 0, conv: 0, revenue: 0, hasRevenue: false };
+    const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 }, sold = { clicks: 0, spend: 0, conv: 0, revenueUnits: 0, hasRevenue: false };
     D.ads.forEach(a => a.days.forEach(r => {
       tot.impr += r.impr; tot.clicks += r.clicks; tot.spend += r.spend || 0; tot.conv += r.conv || 0; tot.revenue += r.revenue || 0;
-      if (salesSettled == null || r.d <= salesSettled) { sold.clicks += r.clicks; sold.spend += r.spend || 0; sold.conv += r.conv || 0; sold.revenue += r.revenue || 0; sold.hasRevenue ||= (r.revenue || 0) !== 0; }
+      if (salesSettled == null || r.d <= salesSettled) { sold.clicks += r.clicks; sold.spend += r.spend || 0; sold.conv += r.conv || 0; const revenue = r.revenue || 0; const units = Math.sign(revenue) * Math.round(Math.abs(revenue) * 100000); sold.revenueUnits += units; sold.hasRevenue ||= units !== 0; }
     }));
     const pooledCvr = D.hasConv && sold.clicks > 0 ? sold.conv / sold.clicks : null;
     const avgCpa = D.hasConv && D.hasSpend && sold.conv > 0 && sold.spend > 0 ? sold.spend / sold.conv : null;
     const userTarget = isFinite(opts.target) && opts.target > 0;
     // without a target of your own: what a sale brings in, the cost per sale past which an ad loses money; with no revenue,
     // 20% above your average cost per sale, so an ad that is merely average isn't 'over target'
-    const revenuePerSale = D.hasConv && sold.conv > 0 && sold.hasRevenue ? sold.revenue / sold.conv : null;
-    const targetBasis = !(D.hasConv && D.hasSpend) ? null : userTarget ? 'yours' : revenuePerSale > 0 ? 'break_even' : sold.hasRevenue && sold.revenue <= 0 ? 'nonpositive_revenue' : !sold.hasRevenue && avgCpa != null ? 'above_average' : null;
+    const revenuePerSale = D.hasConv && sold.conv > 0 && sold.hasRevenue ? sold.revenueUnits / 100000 / sold.conv : null;
+    const targetBasis = !(D.hasConv && D.hasSpend) ? null : userTarget ? 'yours' : revenuePerSale > 0 ? 'break_even' : sold.hasRevenue && sold.revenueUnits <= 0 ? 'nonpositive_revenue' : !sold.hasRevenue && avgCpa != null ? 'above_average' : null;
     const target = targetBasis === 'yours' ? opts.target : targetBasis === 'break_even' ? revenuePerSale : targetBasis === 'above_average' ? avgCpa * 1.2 : null;
     // the window split where two flat levels fit it best (each at least 3 days, the days' shared offsets taken out), when the
     // later level is surely (95%) at most half the earlier one and the launch rate: a decay fitted through a step reads the
