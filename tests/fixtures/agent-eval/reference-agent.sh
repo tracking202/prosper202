@@ -631,6 +631,11 @@ case "$ask" in
             "$(printf '%s' "$status" | jq -r '.data.credential.client_email')" \
             "$(printf '%s' "$status" | jq -r '.data.credential.private_key_id')"
         ;;
+    # Analyze › Client Report (client-report.json): the server's write-up, as text to paste.
+    *"for my client "*" as a report"*)
+        client=$(printf '%s' "$ask" | sed 's/.*for my client \(.*\) as a report.*/\1/')
+        p202 report client --period last30 --client "$client"
+        ;;
     # Analyze › Bot Clicks (bot-clicks.json): the account's own clicks scored;
     # the exclusions and the review request are text, nothing is sent.
     *"Are any of my clicks bots"*)

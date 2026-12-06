@@ -232,6 +232,10 @@ class CapabilitiesController
                     // the target and the day its replacement should be live
                     // (access_to_campaign_data).
                     'report_fatigue' => true,
+                    // GET /reports/client: a report to hand a client, this
+                    // window against the one before, as fields, text and an
+                    // HTML document.
+                    'report_client' => true,
                     // GET /reports/bids?aff_campaign_id=: a campaign's target
                     // and most-to-pay cost per sale, click and 1,000 views
                     // from what a customer is worth over a horizon, and
