@@ -154,6 +154,12 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 			"unallocated spend", "spend ledger"}},
 	{Name: "ad_spend_sync_status", Command: []string{"spend", "sync", "list"}, Title: "ChatGPT Ads spend sync status", Kind: mcpRead, NotHosted: true,
 		Words: []string{"spend sync", "is my spend sync working", "spend sync status", "last spend pull", "spend sync error", "chatgpt ads sync", "openai ads sync"}},
+	// Retention and lifetime value by cohort: GET /reports/cohort-curves, a reports read of counts and money that
+	// names no customer, so hosted keys reach it.
+	{Name: "ltv_cohort_curves", Command: []string{"ltv", "curves"}, Title: "Retention and lifetime value by monthly cohort", Kind: mcpRead,
+		Note: "Months active and lifetime value come with a likely range; quote the range, not only the expected value. Lifetime value is revenue unless gross_margin_pct is given: ask for the margin rather than guess it.",
+		Words: []string{"cohort retention", "retention curve", "retention by cohort", "cohort analysis", "lifetime value by cohort",
+			"ltv curve", "customer churn curve", "are newer customers sticking", "36 month ltv", "ltv by traffic source"}},
 
 	// Setup › Check Links: links checked as an ad platform is handed them, and held to the account's trackers.
 	{Name: "tracker_check_links", Command: []string{"tracker", "check-links"}, Title: "Check tracking links before they go into an ad platform", Kind: mcpRead,
