@@ -172,7 +172,7 @@ final class GeoConfidence
     public static function judge(array $locations, string $metric, ?float $target, float $maxIncrease): array
     {
         $paid = $noCost = [];
-        $sales = 0.0;
+        $sales = $observedIncome = 0.0;
         foreach ($locations as $l) {
             foreach (['cost', 'sales', 'income'] as $field) {
                 if (!is_finite((float) $l[$field])) {
@@ -184,6 +184,7 @@ final class GeoConfidence
                 $noCost[] = $l;
                 continue;
             }
+            $observedIncome += (float) $l['income'];
             $paid[] = ['income' => max(0.0, (float) $l['income'])] + $l;
         }
         if ($paid !== [] && $sales > 0.0 && array_sum(array_column($paid, 'sales')) <= 0.0) {
@@ -239,6 +240,7 @@ final class GeoConfidence
             ($order[$rows[$p]['class']] <=> $order[$rows[$q]['class']])
             ?: ($costs[$q] <=> $costs[$p])
             ?: strcmp((string) $p, (string) $q));
+        $judged['model']['account_roas'] = $observedIncome / array_sum(array_column($paid, 'cost'));
         $judged['rows'] = $rows;
         $judged['totals']['no_cost'] = ['locations' => count($noCost), 'sales' => $noCostSales];
 

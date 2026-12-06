@@ -337,6 +337,9 @@ own cost per sale is shrunk toward the account's by how much it has seen
 (empirical-Bayes gamma-Poisson: the prior's strength, `model.prior_sales`, is
 fitted to the account's own locations), so ten sales in Ireland count for
 less than two hundred in the United States.
+The reported `model.account_roas` includes signed net income for the
+locations with usable cost. The default ROAS target is regularized for
+the model, so it can differ from the reported return.
 
 | Parameter | Default | |
 | --------- | ------- | - |

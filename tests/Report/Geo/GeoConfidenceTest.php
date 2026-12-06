@@ -200,10 +200,14 @@ final class GeoConfidenceTest extends TestCase
         self::assertEqualsWithDelta(-20.0 / 300.0, $roas['rows']['GB']['seen'], 1e-12);
         self::assertSame($none['rows']['GB']['chance_beats_target'], $roas['rows']['GB']['chance_beats_target']);
 
-        self::assertEquals(
-            GeoConfidence::judge($asNone, 'cpa', null, 0.5),
-            GeoConfidence::judge($locations, 'cpa', null, 0.5)
-        );
+        self::assertEqualsWithDelta(4980.0 / 1300.0, $roas['model']['account_roas'], 1e-12);
+        self::assertSame($none['model']['target'], $roas['model']['target'], 'the default model target is regularized');
+
+        $cpa = GeoConfidence::judge($locations, 'cpa', null, 0.5);
+        $cpaWithoutRefund = GeoConfidence::judge($asNone, 'cpa', null, 0.5);
+        self::assertEqualsWithDelta(4980.0 / 1300.0, $cpa['model']['account_roas'], 1e-12);
+        self::assertSame($cpaWithoutRefund['rows'], $cpa['rows']);
+        self::assertSame($cpaWithoutRefund['model']['target'], $cpa['model']['target']);
     }
 
     /**
