@@ -160,6 +160,13 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/Alerts/ClickIdsMissingDetector.php' => [
+            'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? AND c.click_time < ?'
+                . ' AND c.click_filtered = 0 AND {LatestVisit::isLatest(\'c\')}' =>
+                'the driving table, scoped `c.user_id = ?` to the account; the runtime part is'
+                . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in'
+                . ' 202_click_latest_visits, and the traffic source join is tied `a.user_id = c.user_id`',
+        ],
         'api/v3/Controllers/SplitTestsController.php' => [
             'condition built at runtime | 202_conversion_logs | cl.user_id = de.user_id AND cl.click_id = de.click_id AND cl.click_payout <> 0 AND {$counted}' =>
                 'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',

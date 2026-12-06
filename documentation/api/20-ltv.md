@@ -462,16 +462,18 @@ logged `blocked: …` and nothing is sent. A receiver on the operator's own
 network is admitted by `P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php`, the
 export webhooks' setting; link-local and metadata addresses never are.
 
-`alert.conversions_stopped`, `alert.spend_without_conversions` and
-`alert.postback_refusals_spiked` are the money-loss alerts (Account ›
+`alert.conversions_stopped`, `alert.spend_without_conversions`,
+`alert.postback_refusals_spiked` and `alert.click_ids_missing` are the
+money-loss alerts (Account ›
 Personal settings › Money-loss alerts). The cron job's hourly run queues
 them for webhooks subscribed to them, or to every event, unless the account
 turned the alerts or their webhook channel off. All carry `{alert,
 campaign_id, campaign_name, message, url}`; `url` is the page of this
-install that shows the problem (the Inbound Log, or the campaign), `null`
+install that shows the problem (the Inbound Log, the campaign, or Check
+Links), `null`
 when the run does not know the install's address.
 `alert.test` is the settings card's "Send a test alert": it goes to every
-webhook subscribed to any of the three alerts (or to every event), carries
+webhook subscribed to any of the four alerts (or to every event), carries
 `test: 1` and `campaign_id` 0, and reports no problem.
 `conversions_stopped` adds `last_conversion_at`,
 `seconds_without_conversion`, `usual_gap_seconds` (between converting
@@ -484,7 +486,13 @@ hours), `clicks_since_last_conversion`, `usual_clicks_per_converting_hour`,
 (`campaign_id` 0, `campaign_name` `all campaigns`), and adds
 `refused_last_hour`, `usual_refused_per_hour`, `baseline_hours`,
 `top_refusals` (a JSON object of the hour's most frequent refusal outcomes
-and their counts) and `inbound_log_kept_per_account`. See [Money-loss
+and their counts) and `inbound_log_kept_per_account`.
+`click_ids_missing` is about the account too, and adds `recent_hours`,
+`baseline_hours` and `sources`: a JSON list with one object per traffic
+source and ad platform whose click IDs stopped, carrying `ppc_network_id`,
+`traffic_source`, `platform`, `click_ids` (the parameters that platform
+adds), `clicks`, `clicks_with_id`, `share_with_id` and
+`usual_share_with_id` (shares from 0 to 1). See [Money-loss
 alerts](../features/money-loss-alerts.md).
 
 `subscription.changed` carries `{subscription_id, customer_id, action}`:
@@ -498,7 +506,8 @@ its status.
 `events` is a list of the events this install sends — `customer.updated`,
 `revenue.recorded`, `subscription.changed`, `conversion.recorded`,
 `engagement.recorded`, `alert.conversions_stopped`,
-`alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.test` — or `["*"]` alone, which also takes the events later
+`alert.spend_without_conversions`, `alert.postback_refusals_spiked`,
+`alert.click_ids_missing`, `alert.test` — or `["*"]` alone, which also takes the events later
 versions add. Left out (or `[]`) it is every event this version sends. Any
 other name is a `422` naming it by position (`events.0`) with the list: a
 misspelled `revenue.recoded` used to make a webhook that received nothing,

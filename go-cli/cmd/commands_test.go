@@ -154,8 +154,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 35,550 for the split-test commands, bringing it to 35,493.
 // Raised to 35,650 for ad fatigue, bringing it to 35,601.
 // Budget for the combined Ad Fatigue and test-plan commands.
-// Channel Mix and Geo Confidence use 36125 bytes together.
-const briefCatalogBudget = 36200
+// Budget for the combined CLI command catalog, including tracker link checking.
+const briefCatalogBudget = 36400
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
