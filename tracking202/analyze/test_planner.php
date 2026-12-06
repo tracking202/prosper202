@@ -241,7 +241,7 @@ template_top('Test Planner');
                     <div class="p202-panel__body">
                         <p class="mb-0"><?php echo $progress['more_visitors_per_variant'] === 0
                             ? 'Every version has the visitors it needs: the test can be read now.'
-                            : 'The version furthest behind has ' . $count($progress['visitors_per_variant']) . ' of its ' . $count($plan['visitors_needed_per_variant']) . ' visitors (' . $pct($progress['share_of_needed'], 1) . '). At this pace it has them in ' . $count($progress['more_days']) . ' more day' . ($progress['more_days'] === 1 ? '' : 's') . (isset($progress['enough_visitors_on']) ? ', on ' . $day($progress['enough_visitors_on']) : '') . '.'; ?></p>
+                            : 'The version with the fewest visitors has ' . $count($progress['visitors_per_variant']) . ' of its ' . $count($plan['visitors_needed_per_variant']) . ' visitors (' . $pct($progress['share_of_needed'], 1) . '). At this pace, all versions will have enough visitors in ' . $count($progress['more_days']) . ' more day' . ($progress['more_days'] === 1 ? '' : 's') . (isset($progress['enough_visitors_on']) ? ', on ' . $day($progress['enough_visitors_on']) : '') . '.'; ?></p>
                     </div>
                 </div>
             <?php } ?>

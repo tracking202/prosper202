@@ -236,6 +236,7 @@ final class TestPlannerPageIntegrationTest extends TestCase
         self::assertStringContainsString('So far', $text);
         self::assertStringContainsString('<option value="lp:' . self::$ids['lp'] . '" selected>', $html, 'the test asked for stays selected');
         self::assertArrayHasKey('Visitors each version needs', self::tiles($html));
+        self::assertStringContainsString('At this pace, all versions will have enough visitors in', $html);
     }
 
     public function testWhatCannotBePlannedIsSaid(): void

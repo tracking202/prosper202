@@ -178,19 +178,18 @@ final class TestSizing
             );
         }
         $weights = $in['weights'] ?? null;
-        $shares = null;
+        $weightSum = 0;
         $minShare = null;
         if ($problems === [] && $weights !== null) {
-            $sum = array_sum($weights);
-            if (count($weights) !== $k || $sum <= 0 || min($weights) < 0) {
+            $weightSum = array_sum($weights);
+            if (count($weights) !== $k || $weightSum <= 0 || min($weights) < 0) {
                 $problems[] = 'Give one weight per variant, none below 0 and not all 0.';
             } elseif (($in['per_variant'] ?? false) === true) {
                 $problems[] = 'Give the visitors a day for the whole test when the variants have weights.';
             } elseif (min($weights) == 0) {
                 $problems[] = 'A variant with weight 0 gets no visitors, so the test never finishes. Give it a weight or leave it out.';
             } else {
-                $shares = array_map(static fn (int|float $weight): float => $weight / $sum, $weights);
-                $minShare = min($shares);
+                $minShare = min($weights) / $weightSum;
             }
         }
         $dates = [];
@@ -322,8 +321,17 @@ final class TestSizing
             $more = (int) max(0, $n - $least);
             $moreDays = 0;
             foreach ($in['visitors_so_far'] as $i => $seen) {
-                $armDaily = isset($shares[$i]) ? $totalDay * $shares[$i] : $perDay;
-                $moreDays = max($moreDays, (int) ceil(max(0, $n - $seen) / $armDaily));
+                $deficit = $n - $seen;
+                if ($deficit <= 0) {
+                    continue;
+                }
+                $daysForArm = isset($weights[$i])
+                    ? ($deficit * $weightSum) / ($totalDay * $weights[$i])
+                    : $deficit / $perDay;
+
+                // Round up partial days, allowing for floating-point error at whole days.
+                $tolerance = 4 * PHP_FLOAT_EPSILON * max(1.0, $daysForArm);
+                $moreDays = max($moreDays, 1, (int) ceil($daysForArm - $tolerance));
             }
             $progress = [
                 'visitors_per_variant' => $least,

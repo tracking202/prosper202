@@ -87,6 +87,22 @@ final class TestSizingTest extends TestCase
         self::assertSame('2026-12-05', $complete['progress']['enough_visitors_on']);
     }
 
+    public function testWeightedProgressRoundsOnlyActualPartialDaysUp(): void
+    {
+        // The 29% version needs 29 visitors. A fractional daily rate can occur
+        // when pace is measured from the test's clicks rather than entered.
+        $inputs = [
+            'weights' => [71, 29], 'visitors_so_far' => [3841, 3812], 'today' => '2026-12-05',
+        ] + self::TEXTBOOK;
+        $exact = TestSizing::plan(['daily' => 100] + $inputs);
+        self::assertSame(1, $exact['progress']['more_days']);
+        self::assertSame('2026-12-06', $exact['progress']['enough_visitors_on']);
+
+        $short = TestSizing::plan(['daily' => 99.999999] + $inputs);
+        self::assertSame(2, $short['progress']['more_days']);
+        self::assertSame('2026-12-07', $short['progress']['enough_visitors_on']);
+    }
+
     public function testADoneTestNeedsNoMoreDays(): void
     {
         $plan = TestSizing::plan(self::TEXTBOOK + ['visitors_so_far' => [5000, 4000], 'today' => '2026-12-05']);

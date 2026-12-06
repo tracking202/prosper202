@@ -278,6 +278,34 @@ final class TestPlanIntegrationTest extends TestCase
         self::assertSame(1, $data['plan']['progress']['more_days']);
     }
 
+    public function testWholeDayAtAnUnevenScheduledRateDoesNotNeedAnExtraDay(): void
+    {
+        $i = self::$ids;
+        self::q("UPDATE 202_rotator_rules_redirects SET weight = '47' WHERE id = {$i['dA']}");
+        self::q("UPDATE 202_rotator_rules_redirects SET weight = '2' WHERE id = {$i['dB']}");
+        $options = ['baseline' => '40', 'mde' => '40', 'confidence' => '55', 'power' => '60', 'one_sided' => '1'];
+        try {
+            $exact = $this->controller()->rotatorRule(
+                $i['rot'],
+                $i['rule'],
+                self::window($options + ['visitors_per_day' => '49'])
+            )['data']['plan'];
+            $short = $this->controller()->rotatorRule(
+                $i['rot'],
+                $i['rule'],
+                self::window($options + ['visitors_per_day' => '48'])
+            )['data']['plan'];
+        } finally {
+            self::q("UPDATE 202_rotator_rules_redirects SET weight = '70' WHERE id = {$i['dA']}");
+            self::q("UPDATE 202_rotator_rules_redirects SET weight = '30' WHERE id = {$i['dB']}");
+        }
+
+        self::assertSame(3, $exact['visitors_needed_per_variant']);
+        self::assertSame(2, $exact['progress']['more_visitors_per_variant']);
+        self::assertSame(1, $exact['progress']['more_days']);
+        self::assertSame(2, $short['progress']['more_days']);
+    }
+
     public function testATestThatCannotBePlannedSaysWhy(): void
     {
         $i = self::$ids;
