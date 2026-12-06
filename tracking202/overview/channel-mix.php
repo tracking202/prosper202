@@ -157,7 +157,7 @@ template_top('Channel Mix');
 </form>
 
 <?php
-// The weeks' revenue recorded in other currencies than the account's: the sales the model reads add it unconverted.
+// Account-wide currency disclosure for these weeks. The model verifies its own scoped clicks.
 $otherCurrencies = is_array($report) ? RevenueCurrencies::sentence(array_map(
     static fn (array $o): array => ['currency' => $o['currency'], 'conversions' => $o['conversions'],
         'amount' => (string) $o['amount']],

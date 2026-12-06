@@ -59,8 +59,48 @@ func mcpDeferredListing(root *cobra.Command, readOnly, staged bool) (map[string]
 // mcpGetMoreTools is the always-loaded tool that loads deferred ones.
 const mcpGetMoreTools = "get_more_tools"
 
+// splitTestNote is what a model needs to read a split test's answer.
+const splitTestNote = "The verdict's summary says what the test found in one sentence; give it as it is. Counts are real clicks unless show is set."
+
+// splitTestWords are the tasks the split test tools are found by.
+var splitTestWords = []string{"split test", "a/b test", "ab test", "which variant is winning", "statistical significance",
+	"chance to beat control", "sample ratio mismatch", "how long to run the test", "is the test done"}
+
+// testPlanNote is what a model needs to read a test plan's answer.
+const testPlanNote = "Rates are fractions (0.032 is 3.2%); status is ok, warn (over 4 weeks) or bad (over 8); planned_end is when it can stop."
+
+// testPlanRareFlags are the plan's figures a model rarely needs (the CLI
+// keeps them); testPlanOmit adds the report filters, which narrow the clicks
+// measured and seldom matter to a plan.
+var testPlanRareFlags = []string{"one-sided", "correction", "cost-per-visitor", "upstream"}
+
+var testPlanOmit = append(append([]string{"aff-campaign-id", "aff-network-id", "ppc-account-id", "ppc-network-id", "landing-page-id",
+	"country-id", "keyword", "show", "time-from", "time-to"}, rareFilters...), testPlanRareFlags...)
+
+// testPlanWords are the tasks the test plan tools are found by.
+var testPlanWords = []string{"test plan", "how long should my split test run", "how many visitors for an a/b test", "sample size",
+	"test duration", "statistical power", "minimum detectable effect", "when can i stop the test", "end date for the test"}
+
 // mcpDeferredToolSpecs is the one registration list of deferred tools.
 var mcpDeferredToolSpecs = []mcpToolSpec{
+	// Split tests: a landing page's variants (its C4) and a rotator rule's
+	// destinations, read by SplitTestAnalysis (the split test checker's method).
+	{Name: "landing_page_split_test", Command: []string{"landing-page", "split-test"}, Title: "Read a landing page's split test", Kind: mcpRead,
+		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: rareFilters, Note: splitTestNote,
+		Words: splitTestWords},
+	{Name: "rotator_split_test", Command: []string{"rotator", "split-test"}, Title: "Read a rotator rule's split test", Kind: mcpRead,
+		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Omit: rareFilters, Note: splitTestNote,
+		Words: splitTestWords},
+	// Test plans: how big a split test has to be (TestSizing), from given figures or from a test's own traffic.
+	{Name: "landing_page_test_plan", Command: []string{"landing-page", "test-plan"}, Title: "Size a landing page's split test from its clicks", Kind: mcpRead,
+		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: testPlanOmit, Note: testPlanNote, Words: testPlanWords},
+	{Name: "rotator_test_plan", Command: []string{"rotator", "test-plan"}, Title: "Size a rotator rule's split test from its clicks", Kind: mcpRead,
+		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Omit: testPlanOmit, Note: testPlanNote,
+		Words: testPlanWords},
+	{Name: "report_test_plan", Command: []string{"report", "test-plan"}, Title: "Size a split test before it starts", Kind: mcpRead,
+		Omit: testPlanRareFlags, Required: []string{"baseline", "visitors-per-day"},
+		Note:  "For a test that does not exist yet; a landing page's or rotator rule's test is sized from its clicks by landing_page_test_plan or rotator_test_plan. " + testPlanNote,
+		Words: append([]string{"sample size calculator", "how many visitors do i need"}, testPlanWords...)},
 	// Destinations (Setup › Destinations): where conversions are sent from this server.
 	{Name: "destination_list", Command: []string{"destination", "list"}, Title: "Destinations and their status", Kind: mcpRead, NotHosted: true,
 		Note:  "GA4, Google Ads, ChatGPT Ads, Meta, TikTok, LinkedIn: settings, status, what waits for you.",
@@ -205,6 +245,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "Visitors, conversions and payout micros by variant for each Prosper202 traffic source account over days (default 30). ~none is traffic with no Prosper202 rotator click, ~other the accounts past 24 in a day; skipped lists days left out (shape: other sections; before_sources: before Maxx counted by source).",
 		Words: maxxWords("test results by traffic source", "which variant wins on each traffic source", "experiment results per account", "does the winner differ by traffic source")},
+	{Name: "maxx_experiment_test_plan", Command: []string{"maxx", "experiment", "test-plan"}, Title: "Size a Maxx experiment's section from its results", Kind: mcpRead, OpenWorld: true,
+		Args: []mcpArg{maxxExperimentKeyArg()}, Omit: testPlanRareFlags,
+		Note:  testPlanNote + " Maxx shifts traffic toward winners, so the even-split plan is a guide.",
+		Words: maxxWords("how long should the experiment run", "experiment sample size", "when can i stop the experiment")},
 	{Name: "maxx_experiment_insights", Command: []string{"maxx", "experiment", "insights"}, Title: "Segments worth splitting a Maxx test by", Kind: mcpRead, OpenWorld: true,
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "Each suggestion's warm_from goes in maxx_experiment_update's segments_warm_from, with its segments.",
@@ -216,6 +260,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Ad Fatigue: which ads are wearing out, how sure, and when to have a new one live.
+	{Name: "report_fatigue", Command: []string{"report", "fatigue"}, Title: "Ads wearing out and when to replace them", Kind: mcpRead, Omit: rareFilters,
+		Note:  "Each ad's status (worn, over_target, wearing, holding, rising, thin, off), how sure it is falling, and the day to have a new ad live. Nothing is changed on any platform.",
+		Words: []string{"ad fatigue", "creative fatigue", "ads wearing out", "creative refresh", "refresh dates", "when to replace an ad", "ad worn out", "ctr dropping", "new creative"}},
 	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
 		Note:  "Each recent day and traffic source: sales seen, sales expected once its clicks have had horizon days to convert (10th-90th percentile range), and cost per sale and ROI both ways. Judge recent days by the expected figures. A curve's basis says whether its delay was measured or assumed (fallback_curve).",
@@ -229,6 +277,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
 		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
 		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
+	// Analyze › Hour by Day: each hour of each weekday judged against a target, with bids and schedules to paste.
+	{Name: "report_hour_by_day", Command: []string{"report", "hour-by-day"}, Title: "Hour-by-day results, bids and ad schedules", Kind: mcpRead, Omit: append([]string{"paste"}, rareFilters...),
+		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off); paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",
+		Words: []string{"hour by day", "dayparting", "ad schedule", "bid adjustments by hour", "best hours to run ads", "hours to switch off", "weekday and hour", "google ads schedule", "microsoft ads schedule", "meta dayparting", "tiktok dayparting"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
 	// account's settings, holding none of its figures (reports/skills).
