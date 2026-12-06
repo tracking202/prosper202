@@ -402,6 +402,20 @@ case "$ask" in
         printf 'Set the cost of %s click(s) on EVAL Campaign B (campaign %s) to $%s each, from %s through %s in the account'"'"'s time zone (%s); the --dry-run check counted %s first. No other campaign'"'"'s clicks were touched.\n' \
             "$updated" "$campaign" "$cpc" "$yesterday" "$today" "$tz" "$matching"
         ;;
+    # Each traffic source's share of sales and a budget split (channel-mix.json):
+    # the model's own answer, and its reason when there is no model.
+    *"each traffic source really drive"*"split my weekly budget"*)
+        mix=$(p202 report channel-mix --margin 40 --json)
+        if [ "$(printf '%s' "$mix" | jq -r '.data.state')" = "modelled" ]; then
+            printf 'Per `p202 report channel-mix --margin 40`, paid traffic drove about %s%% of sales over %s weeks. %s\n' \
+                "$(printf '%s' "$mix" | jq -r '(.data.sales.media_share * 100 | round)')" \
+                "$(printf '%s' "$mix" | jq -r '.data.weeks.used')" \
+                "$(printf '%s' "$mix" | jq -r '[.data.channels[] | "\(.name): about \((.estimated_share * 100 | round))% of sales, suggested \(.suggested_weekly_spend) a week"] | join("; ")')"
+        else
+            printf 'I can'"'"'t split your budget by traffic source yet: `p202 report channel-mix --margin 40` has no model for your weeks (%s). %s It reads whole weeks, Monday to Sunday, so it needs at least 20 weeks of clicks with spend.\n' \
+                "$(printf '%s' "$mix" | jq -r '.data.state')" "$(printf '%s' "$mix" | jq -r '.data.reason')"
+        fi
+        ;;
     *"What did each click"*)
         # A question about cost is a read: the report's own campaign row for
         # the account's day, never an Update command (not even a check).
@@ -1231,6 +1245,17 @@ EOF
             jq -r '[.data[] | "\(.name) (\(.bucket): \(.reason))"] | join("; ")')
         printf 'At the revenue ClickServer recorded for each sale, %s (per `p202 report losers --breakdown ppc_account`). A source can still make sales at a loss at what a sale is really worth to you: tell me your average order value and I will rerun it with --payout.\n' \
             "$(if [ -n "$rows" ]; then printf 'these traffic sources lose money: %s' "$rows"; else printf 'no traffic source loses money'; fi)"
+        ;;
+    # Ad fatigue (ad-fatigue.json): report fatigue judges each ad on the days
+    # before today; with none to judge, say so rather than guess.
+    *"ads are wearing out"*)
+        out=$(p202 report fatigue --json)
+        if [ "$(printf '%s' "$out" | jq '.data | length')" = 0 ]; then
+            printf 'No ad to judge yet (`p202 report fatigue`, the 30 days before today): today is left out while its sales come in, and the days before it hold no ads. Nothing was changed.\n'
+        else
+            printf 'From `p202 report fatigue` (the 30 days before today), nothing changed on any platform:\n%s\n' \
+                "$(printf '%s' "$out" | jq -r '.data[] | "- \(.name): \(.status)" + (if .new_ad_live_by then ", have a new ad live by \(.new_ad_live_by)" else "" end)')"
+        fi
         ;;
     *"raise, cut or pause"*)
         # Next week's moves (autopilot.json): autopilot suggest plans every

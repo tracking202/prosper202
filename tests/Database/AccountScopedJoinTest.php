@@ -157,6 +157,12 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        'api/v3/Controllers/SplitTestsController.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.user_id = de.user_id AND cl.click_id = de.click_id AND cl.click_payout <> 0 AND {$counted}' =>
+                'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',
+            'subquery table built at runtime | $from | AS income_currency FROM {$from} WHERE {implode(\' AND \', $where)} ) click_figures GROUP BY version_key' =>
+                'versionRows() receives only the click rollup on its own or with the shared C4 names, and both callers bind the click owner through filtered()',
+        ],
         '202-config/Click/AdClickIdIndex.php' => [
             'no user_id tie | 202_clicks | v.click_id = x.click_id AND v.click_time >= ?' =>
                 'clicksWith(): asks only whether the click an index row names was visited in the window, before'
@@ -288,6 +294,12 @@ final class AccountScopedJoinTest extends TestCase
                 => self::ENGAGEMENT_LATEST,
         ],
         '202-config/Ltv/Cohort/CohortMeasures.php' => [
+            'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ? {{$dimension[\'join\']}}'
+                => 'The staged customer and click match by account and click ID before the source dimension is joined.',
+            'table built at runtime | $population | 202_clicks ck STRAIGHT_JOIN {$population} p ON p.first_click_id = ck.click_id AND'
+                => 'The request-local paying population is joined by click ID and user_id; the click read also binds the account.',
+            'table built at runtime | {$this->sourceMap} | LEFT JOIN {{$this->sourceMap}} sm ON sm.customer_id = cu.customer_id AND sm'
+                => 'The request-local source map is joined by customer ID and user_id.',
             'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
             'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_ym , COUNT ( * ) AS customers' => self::COHORT_MONTH,
             'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$occurred} )' => self::COHORT_MONTH,

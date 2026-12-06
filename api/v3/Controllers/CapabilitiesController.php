@@ -199,6 +199,11 @@ class CapabilitiesController
                     // together. A sync writes a redirector this way when
                     // the target advertises it.
                     'rotator_with_rules' => true,
+                    // GET /reports/channel-mix: what each traffic source's
+                    // spend adds to total sales, from the account's weeks
+                    // (`p202 report channel-mix`, the connector's
+                    // report_channel_mix).
+                    'report_channel_mix' => true,
                     // GET /reports/skills[/{id}] and POST /reports/skills/check:
                     // the media buyer skills (SKILL.md for an AI assistant)
                     // written for the settings sent, and the format check
@@ -210,6 +215,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/fatigue: each ad's trend, the odds it is
+                    // wearing out, the day it will cost more per sale than
+                    // the target and the day its replacement should be live
+                    // (access_to_campaign_data).
+                    'report_fatigue' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).
@@ -225,6 +235,11 @@ class CapabilitiesController
                     // for one ad platform and the addresses and placements
                     // to exclude there.
                     'report_bot_clicks' => true,
+                    // GET /reports/hour-by-day: each weekday hour's odds
+                    // against a target (the hour-by-day model), bid adjustments,
+                    // hours to switch off, and the schedule as text for
+                    // Google Ads, Microsoft Advertising, Meta and TikTok.
+                    'report_hour_by_day' => true,
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,

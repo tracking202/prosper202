@@ -11,13 +11,17 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/timeseries` | Performance over time |
 | `GET` | `/reports/daypart` | Performance by hour of day |
 | `GET` | `/reports/weekpart` | Performance by day of week |
+| `GET` | `/reports/hour-by-day` | Every hour of every weekday judged against a target, with bid adjustments, hours to switch off and schedules to paste (see [Hour by day](#hour-by-day)) |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/test-plan` | How big a split test that does not exist yet has to be, from the figures given: `baseline` (the rate now, a percent) and `visitors_per_day` are required; `variants` (2–10), `weights` (`70,30`), `per_variant`, `mde`, `confidence`, `power`, `one_sided`, `correction`, `cost_per_visitor`, `upstream`, `start` and `end` are optional (see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)) |
+| `GET` | `/reports/fatigue` | Which ads are wearing out, how sure that is, and when to have a new one live (see [Ad fatigue](#ad-fatigue)) |
 | `GET` | `/reports/cohort-curves` | Customer retention and lifetime value by the month of first payment, overall or per traffic source, from Customer LTV's customers (see [Retention and LTV curves by cohort](20-ltv.md#retention-and-ltv-curves-by-cohort-get-reportscohort-curves)) |
 | `GET` | `/reports/late-sales` | The recent days' sales still to come, by traffic source, and cost per sale and ROI as expected once they arrive (see [Sales still to come](#sales-still-to-come)) |
 | `GET` | `/reports/bot-clicks` | Every click scored for bot likelihood, with what the likely ones cost, the addresses and placements to exclude, and a review request for the ad platform (see [Bot clicks](#bot-clicks)) |
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
+| `GET` | `/reports/channel-mix` | What each traffic source's spend adds to total sales beyond its own clicks' credit, what its next dollar returns, and the budget move the model can stand behind (see [Channel mix](#channel-mix)) |
 
 ## Common Query Parameters
 
@@ -241,6 +245,93 @@ changed on any platform. The route needs `access_to_campaign_data`; servers
 that serve it list `features.report_bot_clicks` in `/capabilities` (1.9.81
 and later).
 
+## Hour by day
+
+`GET /reports/hour-by-day` is Analyze › Hour by Day: the 168 hours of the
+week (or 24 with `same_every_day=1`) in the account's timezone, a sale
+counted in the hour of its click, each judged against a target on the
+install's own conversions and revenue. It takes the window and filters
+above and these:
+
+| Parameter | Type | Default | Description |
+| --------- | ---- | ------- | ----------- |
+| `metric` | string | `cpa` with cost, else `conv_rate` | What an hour is judged on: `cpa` (cost per conversion), `roas` (revenue per unit of cost), `conv_rate` (conversions per click-through, percent) or `epc` (revenue per click) |
+| `target` | number | the account's average | In the metric's unit; needs `metric`, since 25 is a cost, a percent or a multiple depending on it |
+| `max_increase` | integer | `50` | The largest bid increase, in percent, 0 to 900 |
+| `same_every_day` | boolean | `false` | Read the hours across the week together (for a thin account) |
+
+```json
+{
+  "data": [
+    {"day_of_week": 0, "day_name": "Mon", "hour_of_day": 3, "total_cost": 41.2, "total_leads": 0, "...": "...",
+     "raw": null, "estimate": 58.9, "estimate_low": 39.1, "estimate_high": 91.4,
+     "chance_worse": 96, "chance_better": 1, "verdict": "losing", "lost": 33.7, "bid_adjust": null, "off": true}
+  ],
+  "metric": "cpa", "target": 22.4, "target_set": false, "average": 22.4, "fitted": true, "not_scheduled_reason": null,
+  "summary": {"losing_hours": 31, "losing_exposure": 912.5, "lost": 402.1, "winning_hours": 18, "thin_hours": 40, "hours_off": 24, "hours_not_judged": 8, "exposure_off": 610.2},
+  "schedule": [{"day_of_week": 0, "day_name": "Monday", "blocks": [{"from_hour": 0, "to_hour": 6, "off": true, "not_judged": false, "bid_adjust": null}, "..."]}],
+  "paste": {"google_ads": "Day\tFrom\tTo\tBid adjustment\n...", "microsoft_ads": "...", "meta_tiktok": "..."},
+  "timezone": "America/New_York"
+}
+```
+
+Each hour's rate is an empirical Bayes gamma-Poisson estimate: its own
+conversions and exposure (cost, clicks or click-throughs) pulled toward what
+its hour of the day and its day of the week do, as far as its traffic is
+thin. `chance_worse` is the chance, in percent, that its true figure misses
+the target, `chance_better` that it beats the average; `verdict` is `losing`
+at 80 or more, `winning` at 20 or less and `unsure` between.
+
+An hour with no exposure in the window (no cost for `cpa` and `roas`, no
+click-throughs for `conv_rate`, no clicks for `epc`) is not judged: its
+`verdict` is `no_traffic` when it had no clicks and `not_judged` when it
+had clicks (free traffic, say), `chance_worse` and `chance_better` are
+null, `bid_adjust` is null unless the hour is run with the blocks either side
+(below), and its conversions do not count toward any other
+hour's estimate, since a sale that cost nothing would make its hour and day
+look cheap. The schedule marks such hours `not_judged` and leaves them out of
+every paste, so pasting it never turns on an hour nothing was spent in;
+`summary.hours_not_judged` counts them.
+
+`bid_adjust` is in percent, rounded to 5: a bid goes up only where the hour
+is 8 in 10 likely to beat the average. Any increase uses a five-point step
+at or below `max_increase`, including after schedule blocks are merged.
+Changes under 10% are left at 0. `off` switches an hour off at 90% sure and
+twice as bad as the target. Each day is then merged into at most six
+running blocks, the most Google Ads takes, so an hour carries its block's
+setting: an hour less than 8 in 10 likely to beat the average can take a
+raised bid from its block. Only when a day cannot be brought to six
+otherwise is a stretch of hours not judged run with the blocks either side
+of it, at their setting. `lost` is the cost beyond what the hour's
+sales were worth at the target, for `cpa` and `roas` only.
+
+`paste` holds the schedule as text: Google Ads' ad schedule rows (hours
+left out do not run), Microsoft Advertising's bulk rows, and the hours to
+run for Meta and TikTok, which take no bid adjustments. Nothing is changed
+on any platform.
+
+A schedule is the whole week, and an hour it leaves out does not run. An
+hour with no exposure inside the window is evidence the campaign does not
+run then; an hour the window never reached is none (Monday and Tuesday say
+nothing about Wednesday). The window is counted from its start to
+its end or now; but when its first click with exposure comes after its start
+and the same clicks had none in the 7 days before it (a campaign that began
+inside the window), from that click instead; and when the clicks with
+exposure end before the window does, with none after the window and some in
+the same hours a week earlier (a campaign that stopped inside it, rather than
+one whose nights are off), only to its last such click. When that does not reach every
+hour of the week (every hour of the day with `same_every_day`), the hours are
+still judged but `schedule` and `paste` are null and `not_scheduled_reason`
+names the hours it missed and why. An hour counts as reached when a real
+instant of it is in the window, so the hour a spring-forward change skips
+needs another week's: a week of window reaches every hour, two across a
+spring-forward change. A window that cannot be judged (no cost for `cpa` or
+`roas`, no conversions, no revenue for `roas` or `epc`) answers every hour's
+figures with the judging fields null, `fitted: false` and a
+`not_fitted_reason`. The route needs `access_to_campaign_data`; servers that
+serve it list `features.report_hour_by_day` in `/capabilities` (1.9.81 and
+later).
+
 ## Group Overview
 
 `GET /reports/groups?by=ppc_network,campaign,keyword` is the Overview's Group
@@ -309,6 +400,110 @@ it missed the clicks a landing page's offer rotator routes. A rotator the
 account does not own is a `404`. The key needs read scope on `rotators` and
 on `reports`.
 
+## Channel mix
+
+`GET /reports/channel-mix?margin=40` fits a weekly channel-mix model to the
+account's own complete weeks (Monday to Sunday, in its timezone) before this
+one, the last 104 unless `weeks` (20 to 156) says otherwise. Each week's total
+sales are modelled as base demand, a trend, a yearly season (from 52 weeks)
+and each traffic source's spend, carried over into later weeks and levelling
+off as it grows, with a return that is never below zero; the fit is ridge
+regression. The ranges come from reruns on resampled 4-week blocks, and each
+`low` to `high` holds in 8 of 10 of them.
+
+A week's spend is its clicks' cost by traffic source, and its sales the
+revenue (or, with `sales=conversions` or no nonzero click revenue, the
+conversions) on that week's clicks, as `GET /reports/timeseries` with
+`interval=week` and `group_by=ppc_network` answers them under the same
+filters. So a source's `tracked_sales` is what its own clicks are credited
+with, and its `contribution` is what its spend adds to the total through
+whichever clicks: the gap between the two is what last-click credit misses.
+If click revenue is present but the exact net total is zero or negative, the report
+keeps the signed total and returns `unfitted` without a budget plan.
+When the selected clicks' revenue cannot be reconciled to the account
+currency, the report returns `unfitted` with a null revenue total and
+no plan. `sales=conversions` remains available.
+
+```json
+{
+  "data": {
+    "state": "modelled", "reason": null,
+    "sales": {"measure": "revenue", "total": 1775305.28, "from_media": 1147178.66, "base": 628126.62, "media_share": 0.6462},
+    "weeks": {"asked": 104, "used": 104, "from": "2024-12-02", "to": "2026-11-29"},
+    "margin": 0.5, "break_even": 2,
+    "channels": [
+      {"ppc_network_id": 3, "name": "Google Ads", "kind": "source", "spend": 315366.69, "weekly_spend": 4752.65,
+       "average_weekly_spend": 3032.37,
+       "tracked_sales": 543028.98, "tracked_share": 0.3059,
+       "contribution": {"low": 794248.81, "mid": 954291.9, "high": 1068901.54}, "estimated_share": 0.5375,
+       "return": {"low": 2.5185, "mid": 3.026, "high": 3.3894}, "next_return": {"low": 2.0105, "mid": 2.1942, "high": 2.3418},
+       "half_life_weeks": 0.6, "saturation": "some", "clear": true, "verdict": "pays_back",
+       "suggested_weekly_spend": 5099.26, "...": "..."},
+      {"ppc_network_id": 5, "name": "Meta", "verdict": "below_break_even", "suggested_weekly_spend": 1964.12, "...": "..."}
+    ],
+    "plan": {"kind": "move", "from": {"name": "Meta", "ppc_network_id": 5, "kind": "source"},
+             "to": {"name": "Google Ads", "ppc_network_id": 3, "kind": "source"}, "weekly_amount": 346.61, "ranking": {"...": "..."}},
+    "fit": {"r2": 0.8967, "holdout_error": 0.0341, "holdout_weeks": 8, "seasonal": true, "reruns": 300},
+    "warnings": [],
+    "notes": ["Sales are counted in the week of the click that led to them, and only the sales Prosper202 tracked are counted."],
+    "weekly": [{"week": "2024-W49", "start": "2024-12-02", "sales": 10769.93, "fitted": 13250.46, "base": 4424.35, "media": 8826.11}, "..."],
+    "timezone": "America/New_York", "currency": "USD"
+  },
+  "other_currencies": []
+}
+```
+
+- `return` is sales per $1 of spend on average, and `next_return` what the
+  next 10% of spend returns at the spend of the weeks read. With `sales=conversions`,
+  `cost_per_extra_sale` and `next_sale_cost` say the same as spend per
+  conversion.
+- `verdict`: `no_effect` when the model finds none, `unclear` when the range
+  reaches zero or the source spent in under 8 weeks or under 2% of all spend
+  (a `little_spend` warning names it), `clear` otherwise. With a `margin` and revenue,
+  `break_even` is 1 / margin, and a clear source is `pays_back`,
+  `below_break_even` or `near_break_even` by where its `next_return` range
+  sits against it.
+- `weekly_spend` is a source's spend a week now: the median of its last 4
+  weeks, and 0 when it spent nothing last week. `average_weekly_spend` is its
+  spend over all the weeks read, per week.
+- `plan`: with a margin, `move` from a source whose next $1 clearly falls short
+  of break-even to one whose next $1 clearly clears it, or `cut` or `grow` when
+  only one side holds. Without a margin, `move` only when 8 of 10 reruns rank
+  two sources' next $1 the same way and the better is at least 1.25 times the
+  other. Otherwise `none`. Money leaves only a source that spends a week now,
+  and goes only to one that spends a week now, spent in at least 8 weeks and at
+  least 2% of all spend, and has a return clearly above zero
+  (`may_receive_budget`, which is eligibility, not advice); `plan.ranking` compares those sources. A cut
+  or a growth is 15% of the source's `weekly_spend`, and a move 15% of the
+  smaller of the two. `suggested_weekly_spend` is each source's `weekly_spend`
+  after the move.
+- `warnings` say what limits trust: few weeks, under a year (season and spend
+  can't be told apart), many sources for the weeks, a source that spent too
+  little to measure, two sources whose spend
+  moves together, spend that barely changes, a low fit, or spend that tracks
+  sales closely with no season to tell them apart.
+- `other_currencies` (beside `data`) lists the weeks' revenue recorded in
+  other currencies than the account's. The sales the model reads add those
+  amounts as recorded, unconverted; Overview › Channel Mix and
+  `p202 report channel-mix` say so above and under their figures.
+- At most 12 sources are told apart: past that the largest 11 by spend are
+  kept and the rest modelled as one (`kind: "other"`, `ppc_network_id: null`).
+  Clicks with no traffic source are a source of their own (`kind: "none"`)
+  when they have spend; sources with sales but no spend count toward the base.
+- `state` other than `modelled` (`no_clicks`, `no_spend`, `no_sales`,
+  `too_few_weeks` under 20 weeks from the first with clicks, `too_few_sales`
+  under one conversion a week on average, `unfitted` when no fit can be made or
+  the fit credits the spend with more sales than there were) comes
+  with a `reason`, and the model's fields empty or null.
+
+It takes the report filters but no window and no `ppc_network_id` (each is a
+`422` naming it): it reads every traffic source. Nothing is read from an ad
+platform, and the answer holds totals only, no customer records. It asks for
+`access_to_campaign_data` (a `403` without it) and reports scope. Servers that
+serve it list `features.report_channel_mix` in `/capabilities` (1.9.81 and
+later). A mix model shows what moved with sales over time; pausing a source in
+some places and comparing is how to prove it caused them.
+
 ## A campaign's payout
 
 `GET /reports/payout?aff_campaign_id=12` is the default payout of one of the
@@ -328,6 +523,140 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
+
+## Ad fatigue
+
+`GET /reports/fatigue` is Analyze › Ad Fatigue: each ad's rate over its last
+28 days, against its launch and against every other ad, on the install's own
+data. Nothing is changed on any platform, and no model outside the install is
+asked.
+
+Each day counts half as much as the day a week after it, so the trend is the
+ad's recent one and a long run still steadies it. How far real days scatter,
+and how far a good or bad day carries into the next, are measured over the
+account's ads and widen each range to match.
+
+An ad is judged on its own wear: its rate's trend once two things every ad
+shares are taken out. The first is the days: the account's weekday cycle,
+read over every ad's days in the window when two or more ads ran, and each
+day's swing all the ads made beyond it (a holiday, an auction, a slow day). The second is the slope
+the account's ads share, read so that a few ads wearing at once in a steady
+account are not taken for the whole account sliding. The trend is averaged
+over the shapes wear takes (a steady fall, a fall that starts partway, a
+fall that slows). `change_per_week`, its range and `chance_falling` are that
+own trend; `crosses_target` follows the whole rate, which the cost per sale
+follows.
+
+An ad is `wearing` when it is 93% sure to be falling at least 7% a week on
+its own on today's read and on yesterday's (the same model on the days up to
+the day before the ad's newest one, so an ad with no traffic on the last day
+is not confirmed by the same days read twice), so one uneven day does not
+flag it; `worn` when it is also
+95% sure to be falling and is 30% below its launch rate or over the target.
+An ad whose rate stepped down and stayed down is `worn` too, and `why` gives
+the step's size and first day: the window split into two flat levels (each
+at least 3 days) where they fit best, the later one 95% sure to be at most
+half the earlier one and at most half the launch rate. The rate after a step
+is flat, so the trend alone reads no fall and would leave it `holding`. The
+days after the step are the days read, so for a click dimension it needs 3
+days whose sales are in (`sales_settled_through`). One whose last 7 days read
+are 95% sure to be at most half its first 3 days (a fall before the window,
+or one no single step describes) is `worn` too, and `why` says how far. An
+ad surely past the target (`crosses_target.in_days` 0, and even the high end
+of its last 7 days' sales, 95%, would cost more than the target) that is
+neither worn nor wearing is `over_target` and says so in `why`: it costs too
+much rather than wearing out. Past the target but not surely, it stays
+`holding` and `why` says so. One past the target whose rate falls only as the account's does
+stays `holding` with `falling_with_account`, says "past the target" in
+`why`, and is left out of the plan, since a new ad may fall the same way.
+Worn, `over_target` and wearing ads get `new_ad_live_by`, worn and
+`over_target` ones the day after the data's last day.
+An ad falling on its own on today's read only stays `holding` and says so in
+`why` until a second day confirms it. One whose whole rate is falling (90%
+sure, at least 5% a week) while the account's ads are falling too, and not
+on its own, is `holding` with `falling_with_account: true` and says so in
+`why`: the season or the audience is the likelier cause, and a new ad may
+fall the same way. `all_falling` says most judged ads (60%) are falling and
+the account is too. Beside these, `vs_account_per_week` is an ad's change
+beside the other judged ads' on the same days and
+`chance_faster_than_account` the odds it falls faster (at least 3 judged
+ads).
+
+The hours of the day an ad shows at are read too, so a move to hours that
+click or sell less is not read as wear. The account's rate by hour (in its
+own time zone, drawn toward its average where an hour has little traffic)
+gives each of an ad's days the rate its hours predict, and the trend reads
+each day against the hours it shows at now; `rate_now` is its rate at those
+hours. `hour_mix_change` is how much better or worse its hours now do than
+in its first 7 days read (-0.3: hours that do 30% worse), and a holding ad
+whose hours do 10% worse or more says so in `why`. It is null when the ad's
+days were read without their hours: `by=ad` reads the hours of the ad days
+the ledger holds by the hour, and an ad with a day sent as one row is read
+by its days alone. The click dimensions read each click's hour, with sales
+per click by hour taken from the days whose sales are all in. A change of
+placement or audience within the same hours is not taken out.
+
+- `by=ad` reads the spend ledger: impressions, the platform's clicks and
+  spend per ad and day, in the account's currency (rows in another currency
+  are counted in `other_currency_rows`, not read). The rate is clicks per
+  impression. Sales are those of clicks tied to the ad by their ad set and
+  traffic source (send `ad_id={ad_id}` on the tracking link; `sales_tied`
+  says whether any were). An ad no click is tied to has `sales`,
+  `cost_per_sale_now` and `crosses_target` null and is left out of the
+  average cost per sale and the default target (`ads_without_sales` counts
+  them). The clicks are all in on their day and the trend reads every day;
+  the sales of the newest days are still arriving, so each ad's sales per
+  click, cost per sale and the default target stop at
+  `sales_settled_through`, as below. It takes the window and `show`, and
+  refuses any other filter by name.
+- `by=utm_content`, `c1` to `c4` or `text_ad` names an ad by what the click
+  carried. The rate is sales per click, and cost comes from the clicks or the
+  spend ledger, as the other reports read it. Every report filter applies.
+  A sale sits on its click's day and arrives later, so each ad's trend,
+  7-day figures and sale rate stop at `sales_settled_through`: the last day
+  whose end plus the time nine in ten of the account's sales took to arrive
+  (`sales_lag_hours`, two days when fewer than 20 sales measure it, a week at
+  most) has passed. `sales_settled_note` says when days were left out.
+- Without `by`: `ad` when the ledger has impressions in the window and no
+  click filter is given, else `utm_content` (`by_is_default`).
+
+Each row has a `status` (`worn`, `over_target`, `wearing`, `holding`, `rising`, `thin`
+when there is too little to judge, `off` when it stopped more than two days
+before the data's last day), `change_per_week` with its range and
+`chance_falling`, `crosses_target` (in how many days, and on which day, its
+cost per sale crosses `target`; `in_days` is `null` beyond 90 days) and
+`new_ad_live_by` (`lead` days before; default 5, at most 60). `target` is a
+cost per sale in the account's currency (`target_basis: yours` when sent).
+Without one it is what a sale brings in, the account's revenue per sale
+over the days whose sales are in (`revenue_per_sale`; past it an ad loses
+money; `target_basis: break_even`), or with no revenue recorded the average
+cost per sale plus 20% (`above_average`); both are `target_is_auto: true`.
+If observed net revenue is zero or negative, the report keeps signed
+`revenue_per_sale` where there are sales and leaves `target` unset
+(`target_basis: nonpositive_revenue`). If the revenue currency cannot be
+verified against the spend currency, revenue per sale and the automatic
+target are withheld (`target_basis: unverified_currency`). Scheduling in
+these cases uses the observed rate trend. With no cost read at all there is no cost per sale, `target` and
+`target_basis` are `null`.
+`summary.wear_cost_7d` is the last 7 days' spend on tired ads times how far
+their rate fell from launch. For an ad that ran before the range
+(`launched_in_window: false`), "launch" is its first 3 days in the range, so
+`rate_at_launch` and `drop_since_launch` move with the range.
+An ad whose days no trend describes is `thin` with its reason (`why`): one
+day holding most of its events at five times the rest's rate, or a rate
+fitted as climbing more than tenfold. On simulated accounts (7,496 ads, a
+set kept aside until the model was final) about 95 in 100 ads clearly
+wearing on their own (10% a week or more) were flagged, 94 in 100 flagged ads were wearing, and 2 in 100
+steady ads were flagged. With the fewest days and events judged (5 days,
+about 30 events) the odds are wider: read `chance_falling` beside the
+status.
+
+The window is the 30 days before today unless `period` or `time_from` says
+otherwise, and ends with yesterday: today is left out while its sales come in
+(`today_left_out: true` when the window reached today), and a window that
+starts today is a `422` naming `period` or `time_from`. At most 500 ads are
+read, the most exposed first (`truncated`). Servers that serve it list
+`features.report_fatigue` in `/capabilities` (1.9.81 and later).
 
 ## Sales still to come
 
