@@ -1715,9 +1715,10 @@ final class DestinationsIntegrationTest extends TestCase
     /** @var list<array{url: string, body: array<string, mixed>, headers: list<string>}> requests the conversions-API transport was handed */
     private array $capi = [];
 
-    private function capiStore(): DestinationStore
+    /** @param (callable(string): list<string>)|null $resolver */
+    private function capiStore(?callable $resolver = null): DestinationStore
     {
-        $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.20'], '203.0.113.0/24');
+        $guard = new WebhookGuard($resolver ?? static fn (string $host): array => ['203.0.113.20'], '203.0.113.0/24');
         $transport = function (array $options): array {
             $this->capi[] = ['url' => (string) $options[CURLOPT_URL], 'body' => json_decode((string) $options[CURLOPT_POSTFIELDS], true), 'headers' => $options[CURLOPT_HTTPHEADER] ?? []];
 
@@ -2022,6 +2023,73 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['S-1' => 15, 'S-3' => 12], $sent, 'net of the 4.90 refund; the positive control at its own amount');
         $held = array_values(array_filter(self::deliveries($meta), static fn (array $d): bool => $d['status'] === 'withheld'));
         self::assertStringContainsString('refunded in full', (string) $held[0]['last_error']);
+    }
+
+    /** @dataProvider refundsDuringResolution */
+    public function testARefundCommittedDuringResolutionPreventsSendingTheStaleSale(
+        string $refund,
+        ?int $outboundValue,
+    ): void {
+        $other = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        try {
+            $recorded = false;
+            $store = $this->capiStore(static function (string $host) use ($other, $refund, &$recorded): array {
+                if (!$recorded) {
+                    (new MysqlConversionRepository(new Connection($other)))->record(1, [
+                        'click_id' => 128, 'transaction_id' => 'REFUND-AT-HANDOFF', 'payout' => $refund, 'source' => 'api',
+                    ], MatchMethod::CLICK_ID);
+                    $recorded = true;
+                }
+
+                return ['203.0.113.20'];
+            });
+            $meta = $this->meta($this->capiStore(), '100000000089');
+            $this->fbClick(128);
+            $sale = $this->sale(128, 'REFUND-AT-HANDOFF', '19.90');
+
+            $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+            $now = time() + 1;
+            $first = $queue->sendDue(20, 5, $now);
+            self::assertTrue($recorded, 'the second connection committed the refund during resolution');
+            self::assertSame(1, (int) self::$db->query(
+                "SELECT COUNT(*) FROM 202_conversion_logs WHERE reverses_conv_id = $sale AND click_payout = $refund"
+            )->fetch_row()[0]);
+            self::assertSame([0, 1], [$first['sent'], $first['retrying']], json_encode($first));
+            self::assertSame([], $this->metaEvents());
+            $delivery = self::deliveries($meta)[0];
+            self::assertSame(['pending', 0], [$delivery['status'], (int) $delivery['attempts']]);
+
+            $second = $queue->sendDue(20, 5, $now + 1);
+            $events = $this->metaEvents();
+            if ($outboundValue === null) {
+                self::assertSame(1, $second['withheld'], json_encode($second));
+                self::assertSame([], $events);
+                self::assertStringContainsString('refunded in full', (string) self::deliveries($meta)[0]['last_error']);
+            } else {
+                self::assertSame(1, $second['sent'], json_encode($second));
+                self::assertSame([['REFUND-AT-HANDOFF', $outboundValue]], array_map(
+                    static fn (array $event): array => [$event['event_id'], $event['custom_data']['value']],
+                    $events
+                ));
+            }
+        } finally {
+            $other->close();
+        }
+    }
+
+    /** @return array<string, array{string, int|null}> */
+    public static function refundsDuringResolution(): array
+    {
+        return [
+            'full refund' => ['-19.90', null],
+            'partial refund' => ['-4.90', 15],
+        ];
     }
 
     /**

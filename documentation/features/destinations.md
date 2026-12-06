@@ -575,9 +575,11 @@ signal, so there is nothing to state on their behalf.
 
 **One event a sale, at what it is worth when it goes.** None of the three
 changes a sent event's value or takes a refund afterwards, so a sale goes
-net of the refunds recorded before it is sent, and one refunded in full is
-withheld. A conversion that replaces an earlier one (a campaign that pays
-the latest conversion) goes under the earlier one's event id: before the
+net of the refunds committed by the final check at the outbound request
+handoff. If the ledger changed while the request was being prepared, the
+worker rebuilds it on the next pass. A sale refunded in full is withheld.
+A conversion that replaces an earlier one (a campaign that pays the latest
+conversion) goes under the earlier one's event id: before the
 earlier one was sent, it goes at its own amount; after, it is withheld
 with a reason naming the conversion it replaces, because Meta and TikTok
 drop a repeat of an id only within 48 hours and would count a second event

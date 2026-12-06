@@ -10,6 +10,7 @@ use Prosper202\Click\LatestVisit;
 use Prosper202\Click\OpenAiBrowserRef;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\DataEngine\IpAddressSql;
@@ -544,10 +545,18 @@ final class DestinationQueue
     private function dispatch(array $destination, ConversionFacts $facts, int $now): array
     {
         try {
-            $facts->beforeTransport?->__invoke();
+            $this->conn->transaction(fn () => $this->assertConsentForDispatch($facts->clickId));
             $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
         } catch (DestinationConsentWithdrawn) {
             return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
+        } catch (DestinationSaleChanged) {
+            return ['pending', new SendResult(
+                false,
+                false,
+                null,
+                'waiting to rebuild the event because the sale changed before it was sent',
+                waitUntil: $now + 1,
+            )];
         }
 
         return [match (true) {
@@ -709,15 +718,43 @@ final class DestinationQueue
             $userData && $destination['adapter'] instanceof OpenAiAdsDestination && self::visitorMayBeIdentified($conv)
                 ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null,
             $address !== null && $ipSetting === VisitorIp::TRUNCATED,
-            beforeTransport: function () use ($clickId): void {
-                $refused = $this->conn->transaction(fn (): bool =>
-                    ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
-                );
-                if ($refused) {
-                    throw new DestinationConsentWithdrawn();
-                }
-            },
+            beforeTransport: $destination['adapter'] instanceof ConversionsApiDestination
+                ? fn () => $this->assertSaleForDispatch($userId, $clickId, $convId, $value, $currency)
+                : fn () => $this->conn->transaction(fn () => $this->assertConsentForDispatch($clickId)),
         );
+    }
+
+    private function assertConsentForDispatch(int $clickId): void
+    {
+        if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
+            throw new DestinationConsentWithdrawn();
+        }
+    }
+
+    /**
+     * Order the handoff check against ledger writers on the same click. Lock
+     * before the primary snapshot, and release before calling the transport.
+     */
+    private function assertSaleForDispatch(int $userId, int $clickId, int $convId, string $value, string $currency): void
+    {
+        $ledger = new MysqlConversionLedger($this->conn);
+        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $convId, $value, $currency): void {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, currency
+                 FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? AND click_id = ?'
+            );
+            $this->conn->bind($stmt, 'iii', [$convId, $userId, $clickId]);
+            $sale = $this->conn->fetchOne($stmt);
+            $net = $sale !== null && $sale['superseded_by'] === null
+                ? CountedAmount::of($this->conn, $sale, true)
+                : null;
+            $this->assertConsentForDispatch($clickId);
+            if ($click === null || $net === null || $net !== Amount::toUnits($value)
+                || RowCurrency::read($sale['currency'] ?? null) !== $currency
+            ) {
+                throw new DestinationSaleChanged();
+            }
+        });
     }
 
     /**
