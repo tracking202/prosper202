@@ -837,6 +837,13 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // Each location's chance of beating the target and the bid change
+            // it earns name every location's results: asked for, not masked,
+            // as Analyze › Geo Confidence is.
+            $r->get('/geo', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->geo($queryParams);
+            });
             // How big a split test has to be, from the figures given
             // (TestPlansController): a calculator, reading no account data
             // but the account's zone for today's date.
@@ -1869,7 +1876,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|'
                     . 'bot-clicks|budget-curves|channel-mix|claims|hour-by-day|fatigue[/learn]|payback[/learning]|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
