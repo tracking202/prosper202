@@ -257,6 +257,27 @@ final class TestPlanIntegrationTest extends TestCase
         self::assertSame([true, true, false], array_column($data['versions'], 'tested'));
     }
 
+    public function testOnlyTheUnfinishedDestinationDeterminesRemainingDays(): void
+    {
+        $i = self::$ids;
+        self::q("UPDATE 202_rotator_rules_redirects SET weight = '10' WHERE id = {$i['dA']}");
+        self::q("UPDATE 202_rotator_rules_redirects SET weight = '90' WHERE id = {$i['dB']}");
+        try {
+            $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window([
+                'baseline' => '40', 'mde' => '40', 'confidence' => '55', 'power' => '60', 'one_sided' => '1',
+                'visitors_per_day' => '3',
+            ]))['data'];
+        } finally {
+            self::q("UPDATE 202_rotator_rules_redirects SET weight = '70' WHERE id = {$i['dA']}");
+            self::q("UPDATE 202_rotator_rules_redirects SET weight = '30' WHERE id = {$i['dB']}");
+        }
+
+        self::assertSame([10, 90], array_column(array_filter($data['versions'], fn (array $v): bool => $v['tested']), 'weight'));
+        self::assertSame(3, $data['plan']['visitors_needed_per_variant']);
+        self::assertSame(2, $data['plan']['progress']['more_visitors_per_variant']);
+        self::assertSame(1, $data['plan']['progress']['more_days']);
+    }
+
     public function testATestThatCannotBePlannedSaysWhy(): void
     {
         $i = self::$ids;

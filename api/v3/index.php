@@ -848,6 +848,14 @@ try {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->botClicks($queryParams);
             });
+            // Each hour's odds against the target and the schedule to paste
+            // are campaign data through and through (masked figures would
+            // still say which hours lose): asked for, not masked, as
+            // Analyze › Hour by Day is.
+            $r->get('/hour-by-day', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->hourByDay($queryParams);
+            });
         });
 
         // The media buyer skills: instructions for an AI assistant, written
@@ -980,6 +988,14 @@ try {
         // ── Destinations: the ad platforms conversions are sent to ───────
         // Setup's, like the traffic sources; the delivery log carries
         // conversion values, so it asks for campaign data too.
+        // A payload someone sends a platform themselves, checked, and which
+        // clean-up made a hash: computed over the body, nothing stored or
+        // sent, so a read (scope below) that arrives as POST.
+        $router->group('/destinations', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\DestinationsController::class;
+            $r->post('/payload-check', fn() => $crud($cls)->payloadCheck($payload, time()));
+            $r->post('/hash-match',    fn() => $crud($cls)->hashMatch($payload));
+        }, [$setupSection]);
         $router->group('/destinations', function (Router $r) use ($crud) {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('',      fn() => $crud($cls)->list());
@@ -1801,7 +1817,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
-                    . 'bot-clicks|budget-curves|skills[/{id}|/check]}',
+                    . 'bot-clicks|budget-curves|hour-by-day|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
@@ -1809,7 +1825,7 @@ try {
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
-                'destinations'  => '/destinations[/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
+                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
@@ -2211,6 +2227,11 @@ try {
             // override: verify?staged=1 stays a read, so a read-scoped key
             // reaches the staging branch's "staged is not supported here"
             // 422 instead of a baffling 403 about stage scope.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && ($path === '/destinations/payload-check' || $path === '/destinations/hash-match')) {
+            // Checking a payload or a hash computes over the body and stores
+            // and sends nothing: reads that arrive as POST, as below.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && $path === '/reports/skills/check') {

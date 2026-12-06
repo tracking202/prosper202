@@ -178,6 +178,7 @@ final class TestSizing
             );
         }
         $weights = $in['weights'] ?? null;
+        $shares = null;
         $minShare = null;
         if ($problems === [] && $weights !== null) {
             $sum = array_sum($weights);
@@ -188,7 +189,8 @@ final class TestSizing
             } elseif (min($weights) == 0) {
                 $problems[] = 'A variant with weight 0 gets no visitors, so the test never finishes. Give it a weight or leave it out.';
             } else {
-                $minShare = min($weights) / $sum;
+                $shares = array_map(static fn (int|float $weight): float => $weight / $sum, $weights);
+                $minShare = min($shares);
             }
         }
         $dates = [];
@@ -318,7 +320,11 @@ final class TestSizing
         if (isset($in['visitors_so_far']) && $in['visitors_so_far'] !== []) {
             $least = (int) min($in['visitors_so_far']);
             $more = (int) max(0, $n - $least);
-            $moreDays = $more > 0 ? (int) ceil($more / $perDay) : 0;
+            $moreDays = 0;
+            foreach ($in['visitors_so_far'] as $i => $seen) {
+                $armDaily = isset($shares[$i]) ? $totalDay * $shares[$i] : $perDay;
+                $moreDays = max($moreDays, (int) ceil(max(0, $n - $seen) / $armDaily));
+            }
             $progress = [
                 'visitors_per_variant' => $least,
                 'share_of_needed' => min(1.0, $least / $n),

@@ -103,8 +103,8 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: append([]string{"sample size calculator", "how many visitors do i need"}, testPlanWords...)},
 	// Destinations (Setup › Destinations): where conversions are sent from this server.
 	{Name: "destination_list", Command: []string{"destination", "list"}, Title: "Destinations and their status", Kind: mcpRead, NotHosted: true,
-		Note:  "GA4, Google Ads, ChatGPT Ads: settings, status, what waits for you.",
-		Words: []string{"destinations", "conversions api", "server-side conversions", "ga4", "google ads", "chatgpt ads", "openai"}},
+		Note:  "GA4, Google Ads, ChatGPT Ads, Meta, TikTok, LinkedIn: settings, status, what waits for you.",
+		Words: []string{"destinations", "conversions api", "server-side conversions", "ga4", "google ads", "chatgpt ads", "openai", "meta", "tiktok", "linkedin"}},
 	{Name: "destination_deliveries", Command: []string{"destination", "deliveries"}, Title: "A destination's delivery log", Kind: mcpRead, NotHosted: true,
 		Args: []mcpArg{idArg("id", "Destination id (from destination_list).", true)}, Omit: []string{"conv-id"},
 		Note:  destinationDeliveriesNote,
@@ -114,6 +114,14 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		// --real sends an event the platform saves and counts; the page asks before it, a tool call cannot.
 		Omit:  []string{"real"},
 		Words: []string{"test destination", "test fire", "validate destination", "destinations"}},
+	// Checks the install answers alone: nothing is stored or sent to a platform.
+	{Name: "destination_check_payload", Command: []string{"destination", "check-payload"}, Title: "Check a conversions API payload", Kind: mcpRead, NotHosted: true,
+		Omit: []string{"file"}, Required: []string{"payload"},
+		Note:  "Pass the request body (JSON text, or the curl command that sends it). verdict ok, warnings, rejected or unreadable; findings name each field.",
+		Words: []string{"check conversions api payload", "why did meta reject my event", "capi payload", "events api request", "destinations"}},
+	{Name: "destination_hash_match", Command: []string{"destination", "hash-match"}, Title: "Which clean-up gives a hash", Kind: mcpRead, NotHosted: true,
+		Omit: []string{"value-file"}, Required: []string{"value"},
+		Words: []string{"hashed email", "which hash does meta expect", "sha256 normalization", "hashed phone", "destinations"}},
 	// ChatGPT Ads connections (Setup › Destinations › ChatGPT Ads): an ad account reached with its Advertiser API key.
 	// Hosted too (the owner, 2026-11-12): the campaign tools need its connection_id. It never shows a key.
 	{Name: "ad_connection_list", Command: []string{"ad-connection", "list"}, Title: "ChatGPT Ads connections", Kind: mcpRead,
@@ -265,6 +273,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
 		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
 		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
+	// Analyze › Hour by Day: each hour of each weekday judged against a target, with bids and schedules to paste.
+	{Name: "report_hour_by_day", Command: []string{"report", "hour-by-day"}, Title: "Hour-by-day results, bids and ad schedules", Kind: mcpRead, Omit: append([]string{"paste"}, rareFilters...),
+		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off); paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",
+		Words: []string{"hour by day", "dayparting", "ad schedule", "bid adjustments by hour", "best hours to run ads", "hours to switch off", "weekday and hour", "google ads schedule", "microsoft ads schedule", "meta dayparting", "tiktok dayparting"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
 	// account's settings, holding none of its figures (reports/skills).

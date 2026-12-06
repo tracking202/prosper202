@@ -11,7 +11,8 @@ use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
-use Api\V3\Support\TestPlanParams;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\LandingPageSplitTest;
 use Prosper202\Stats\SplitTestAnalysis;
@@ -77,8 +78,11 @@ final class SplitTestsController
         if (is_array($answer['data']['analysis'] ?? null)) {
             $answer['data']['analysis'] = SplitTestAnalysis::masked($answer['data']['analysis']);
         }
+        if (array_key_exists('currency', $answer['data']) && !isset($answer['data']['analysis']['revenue_per_visitor'])) {
+            $answer['data']['currency'] = null;
+        }
         /** @var array{data: array<string, mixed>} */
-        return CampaignFigures::mask($answer, CampaignFigures::SPLIT_TEST);
+        return CampaignFigures::mask($answer, [...CampaignFigures::SPLIT_TEST, 'revenue_note']);
     }
 
     /**
@@ -116,15 +120,24 @@ final class SplitTestsController
         return ['data' => [
             'test' => $read['test'],
             'clicks_outside_test' => $read['outside'],
-        ] + $this->analysis($read['versions'], $params, $settings, ...$read['tested_scope'])];
+        ] + $this->analysis($read['versions'], $params, $settings, $read['clicks_of'])];
     }
 
     /**
-     * A landing page's test and each variant's clicks in the window, with
-     * the scope of its tested variants' clicks (for span()).
+     * Choose which click event counts toward a landing page test.
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}}
+     */
+    public static function metric(array $params): string
+    {
+        return self::choice($params, 'metric', self::METRICS, 'conversions');
+    }
+
+    /**
+     * Read a page's test and variant counts with the scope for its tested clicks.
+     *
+     * @param array<string, mixed> $params
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, clicks_of: callable}
      */
     public function landingPageVersions(int $landingPageId, array $params, string $metric): array
     {
@@ -180,15 +193,12 @@ final class SplitTestsController
             ],
             'versions' => $versions,
             'outside' => $outside,
-            'tested_scope' => self::testedScope(
+            'clicks_of' => static fn (array $tested): array => [
                 '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
-                'LOWER(c4.c4)',
-                array_map(static fn (array $v): string => strtolower($v['name']), self::tested($versions)),
-                's',
-                $where,
-                $binds,
-                $types
-            ),
+                [...$where, 'LOWER(c4.c4) IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
+                [...$binds, ...array_map(static fn (array $v): string => strtolower($v['name']), $tested)],
+                $types . str_repeat('s', count($tested)),
+            ],
         ];
     }
 
@@ -205,15 +215,15 @@ final class SplitTestsController
         $settings = self::settings($params);
         $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params);
 
-        return ['data' => ['test' => $read['test']] + $this->analysis($read['versions'], $params, $settings, ...$read['tested_scope'])];
+        return ['data' => ['test' => $read['test']]
+            + $this->analysis($read['versions'], $params, $settings, $read['clicks_of'])];
     }
 
     /**
-     * A redirector rule's destinations and each one's clicks in the window,
-     * with the scope of its tested destinations' clicks (for span()).
+     * Read a rule's test and destination counts with the scope for its tested clicks.
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, clicks_of: callable}
      */
     public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params): array
     {
@@ -298,15 +308,12 @@ final class SplitTestsController
                 'metric' => 'conversions',
             ],
             'versions' => $versions,
-            'tested_scope' => self::testedScope(
+            'clicks_of' => static fn (array $tested): array => [
                 '202_dataengine de',
-                'de.rule_redirect_id',
-                array_map(static fn (array $v): int => $v['id'], self::tested($versions)),
-                'i',
-                $where,
-                $binds,
-                $types
-            ),
+                [...$where, 'de.rule_redirect_id IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
+                [...$binds, ...array_map(static fn (array $v): int => $v['id'], $tested)],
+                $types . str_repeat('i', count($tested)),
+            ],
         ];
     }
 
@@ -316,14 +323,31 @@ final class SplitTestsController
      *
      * @param list<string> $where
      * @param list<int|string> $binds
-     * @return array<string, array{visitors: int, conversions: int, revenue: float, revenue_squares: float}>
+     * @return array<string, array{visitors: int, conversions: int, revenue: float, revenue_squares: float,
+     *     currency_min: ?string, currency_max: ?string}>
      */
     private function versionRows(string $key, string $from, array $where, array $binds, string $types, string $converted): array
     {
+        // Keep the per-click rollup grain. A nonzero amount without matching
+        // ledger evidence, or a click combining currencies, has no usable unit.
+        $counted = LedgerReportSql::countedPredicate('cl');
         $stmt = $this->prepare(
-            "SELECT $key AS version_key, COUNT(*) AS visitors, SUM($converted) AS conversions,
-                    COALESCE(SUM(de.income), 0) AS revenue, COALESCE(SUM(de.income * de.income), 0) AS revenue_squares
-               FROM $from WHERE " . implode(' AND ', $where) . " GROUP BY $key"
+            "SELECT version_key, COUNT(*) AS visitors, SUM(converted) AS conversions,
+                    SUM(income) AS revenue, SUM(income * income) AS revenue_squares,
+                    MIN(income_currency) AS currency_min, MAX(income_currency) AS currency_max
+               FROM (
+                    SELECT $key AS version_key, $converted AS converted, COALESCE(de.income, 0) AS income,
+                           (SELECT CASE
+                               WHEN COUNT(*) = 0 THEN IF(COALESCE(de.income, 0) = 0, NULL, '')
+                               WHEN SUM(cl.click_payout) <> COALESCE(de.income, 0)
+                                 OR MIN(COALESCE(cl.currency, '')) <> MAX(COALESCE(cl.currency, '')) THEN ''
+                               ELSE MIN(COALESCE(cl.currency, ''))
+                           END
+                           FROM 202_conversion_logs cl
+                           WHERE cl.user_id = de.user_id AND cl.click_id = de.click_id
+                             AND cl.click_payout <> 0 AND $counted) AS income_currency
+                    FROM $from WHERE " . implode(' AND ', $where) . "
+               ) click_figures GROUP BY version_key"
         );
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Split test query failed');
@@ -341,6 +365,8 @@ final class SplitTestsController
                 'conversions' => (int) $row['conversions'],
                 'revenue' => round((float) $row['revenue'], 5),
                 'revenue_squares' => (float) $row['revenue_squares'],
+                'currency_min' => $row['currency_min'],
+                'currency_max' => $row['currency_max'],
             ];
         }
         $stmt->close();
@@ -373,12 +399,11 @@ final class SplitTestsController
      * @param list<array<string, mixed>> $versions
      * @param array<string, mixed> $params
      * @param array{confidence: float, mde: float} $settings
-     * @param list<string> $where
-     * @param list<int|string> $binds
-     * @param string $from the tables span() reads, joined for the WHERE
+     * @param callable(list<array<string, mixed>>): array{0: string, 1: list<string>, 2: list<int|string>, 3: string} $clicksOf
+     *        the FROM, WHERE, binds and types of the clicks on the versions given, which are never none
      * @return array<string, mixed>
      */
-    private function analysis(array $versions, array $params, array $settings, array $where, array $binds, string $types, string $from): array
+    private function analysis(array $versions, array $params, array $settings, callable $clicksOf): array
     {
         $tested = array_values(array_filter($versions, static fn (array $v): bool => $v['weight'] > 0));
         $control = $params['control'] ?? '';
@@ -413,9 +438,18 @@ final class SplitTestsController
             array_unshift($tested, ...array_splice($tested, $at, 1));
         }
 
-        [$first, $end, $recent] = $this->span($where, $binds, $types, $params, $from);
+        // The pace is the tested versions' own: clicks outside the test or on a
+        // version at weight 0 are no visitors the test still needs.
+        [$first, $end, $recent] = $this->span($tested === [] ? null : $clicksOf($tested), $params);
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days === null ? null : ($days >= 7 ? $recent / 7 : null);
+
+        $currencies = array_unique(array_filter(
+            [...array_column($versions, 'currency_min'), ...array_column($versions, 'currency_max')],
+            static fn (?string $code): bool => $code !== null,
+        ));
+        $currency = count($currencies) === 1 ? RowCurrency::forAnswer(reset($currencies)) : null;
+        $withholdRevenue = $currency === null && $currencies !== [];
 
         $answer = [
             'versions' => array_map(static fn (array $v): array => [
@@ -425,18 +459,21 @@ final class SplitTestsController
                 'tested' => $v['weight'] > 0,
                 'visitors' => $v['visitors'],
                 'conversions' => $v['conversions'],
-                'revenue' => $v['revenue'],
+                'revenue' => $withholdRevenue ? null : $v['revenue'],
             ], $versions),
             'first_click_at' => $first,
-            'currency' => (new ReportsController($this->db, $this->userId))->accountCurrency(),
+            'currency' => $currency,
+            'revenue_note' => $withholdRevenue
+                ? 'Revenue cannot be compared because a single recorded currency could not be verified for these clicks.'
+                : null,
         ];
         $result = SplitTestAnalysis::analyze(
             array_map(static fn (array $v): array => [
                 'name' => $v['name'],
                 'visitors' => $v['visitors'],
                 'conversions' => $v['conversions'],
-                'revenue' => $v['revenue'],
-                'revenue_squares' => $v['revenue_squares'],
+                'revenue' => $withholdRevenue ? null : $v['revenue'],
+                'revenue_squares' => $withholdRevenue ? null : $v['revenue_squares'],
             ], $tested),
             [
                 'confidence' => $settings['confidence'],
@@ -460,20 +497,23 @@ final class SplitTestsController
     /**
      * When the tested versions' first click in the window came, when the
      * window ends (now, at the latest), and how many of their clicks came in
-     * its last 7 days. The caller narrows the scope (testedScope()).
+     * its last 7 days.
      *
-     * @param list<string> $where
-     * @param list<int|string> $binds
+     * @param array{0: string, 1: list<string>, 2: list<int|string>, 3: string}|null $clicks none when no version is tested
      * @param array<string, mixed> $params
      * @return array{0: ?int, 1: int, 2: int}
      */
-    public function span(array $where, array $binds, string $types, array $params, string $from = '202_dataengine de'): array
+    public function span(?array $clicks, array $params): array
     {
         [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
         $end = min(time(), $to ?? PHP_INT_MAX);
+        if ($clicks === null) {
+            return [null, $end, 0];
+        }
+        [$from, $where, $binds, $types] = $clicks;
         $stmt = $this->prepare(
-            'SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
-               FROM ' . $from . ' WHERE ' . implode(' AND ', $where)
+            "SELECT MIN(de.click_time) AS first_click, COALESCE(SUM(de.click_time >= ?), 0) AS recent
+               FROM $from WHERE " . implode(' AND ', $where)
         );
         $this->bind($stmt, 'i' . $types, $end - 7 * 86400, ...$binds);
         $this->execute($stmt, 'Split test query failed');
@@ -495,7 +535,7 @@ final class SplitTestsController
      */
     private function filtered(array $params): array
     {
-        $params = array_diff_key($params, array_flip([...self::OWN_PARAMS, 'metric', ...TestPlanParams::PARAMS]));
+        $params = array_diff_key($params, array_flip([...self::OWN_PARAMS, 'metric']));
         if (!array_key_exists('show', $params)) {
             $params['show'] = 'real';
         }
@@ -507,45 +547,12 @@ final class SplitTestsController
         return [$where, $binds, $types];
     }
 
-    /**
-     * The versions a test sends visitors to (a weight above 0).
-     *
-     * @param list<array<string, mixed>> $versions
-     * @return list<array<string, mixed>>
-     */
-    private static function tested(array $versions): array
-    {
-        return array_values(array_filter($versions, static fn (array $v): bool => $v['weight'] > 0));
-    }
-
-    /**
-     * The test's scope narrowed to its tested versions' clicks, for span():
-     * a click on the page or rule that went to no tested version (an unknown
-     * variant, a destination weighted 0) is not the test's traffic.
-     *
-     * @param list<int|string> $keys
-     * @param list<string> $where
-     * @param list<int|string> $binds
-     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: string}
-     */
-    private static function testedScope(string $from, string $column, array $keys, string $keyType, array $where, array $binds, string $types): array
-    {
-        if ($keys === []) {
-            return [[...$where, '0 = 1'], $binds, $types, $from];
-        }
-
-        return [
-            [...$where, $column . ' IN (' . implode(', ', array_fill(0, count($keys), '?')) . ')'],
-            [...$binds, ...$keys],
-            $types . str_repeat($keyType, count($keys)),
-            $from,
-        ];
-    }
-
-    /** @return array{visitors: int, conversions: int, revenue: float, revenue_squares: float} */
+    /** @return array{visitors: int, conversions: int, revenue: float, revenue_squares: float,
+     *      currency_min: null, currency_max: null} */
     private static function noClicks(): array
     {
-        return ['visitors' => 0, 'conversions' => 0, 'revenue' => 0.0, 'revenue_squares' => 0.0];
+        return ['visitors' => 0, 'conversions' => 0, 'revenue' => 0.0, 'revenue_squares' => 0.0,
+            'currency_min' => null, 'currency_max' => null];
     }
 
     /**
@@ -583,16 +590,6 @@ final class SplitTestsController
         }
 
         return (float) $text;
-    }
-
-    /**
-     * What counts as a landing page's conversion: `conversions` unless asked.
-     *
-     * @param array<string, mixed> $params
-     */
-    public static function metric(array $params): string
-    {
-        return self::choice($params, 'metric', self::METRICS, 'conversions');
     }
 
     /**

@@ -136,7 +136,7 @@ final class TestPlansController
                JOIN 202_rotator_rules AS ru ON ru.rotator_id = ro.id
                JOIN 202_rotator_rules_redirects AS rr ON rr.rule_id = ru.id
               WHERE ro.user_id = ?
-              GROUP BY ro.id, ro.name, ru.id, ru.rule_name
+              GROUP BY ro.id, ro.name, ru.id, ru.rule_name, ru.position
              HAVING COUNT(rr.id) >= 2
               ORDER BY ro.name, ro.id, ru.position, ru.id'
         );
@@ -158,7 +158,7 @@ final class TestPlansController
     }
 
     /**
-     * @param array{test: array<string, mixed>, versions: list<array<string, mixed>>, tested_scope: array{0: list<string>, 1: list<int|string>, 2: string, 3: string}} $read
+     * @param array{test: array<string, mixed>, versions: list<array<string, mixed>>, clicks_of: callable} $read
      * @param array<string, mixed> $in
      * @param array<string, mixed> $params
      * @return array<string, mixed>
@@ -175,8 +175,7 @@ final class TestPlansController
         if (count($tested) > 10) {
             throw new ConflictException('The test sends visitors to ' . count($tested) . ' versions: a plan covers 2 to 10.');
         }
-        [$where, $binds, $types, $from] = $read['tested_scope'];
-        [$first, $end, $recent] = $tests->span($where, $binds, $types, $params, $from);
+        [$first, $end, $recent] = $tests->span($read['clicks_of']($tested), $params);
         $visitors = array_sum(array_column($tested, 'visitors'));
         $conversions = array_sum(array_column($tested, 'conversions'));
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);

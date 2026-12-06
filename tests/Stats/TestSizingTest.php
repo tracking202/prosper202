@@ -71,6 +71,22 @@ final class TestSizingTest extends TestCase
         self::assertTrue($long['power_check']['enough']);
     }
 
+    public function testRunningVersionsEachUseTheirOwnScheduledTraffic(): void
+    {
+        $inputs = self::TEXTBOOK + ['weights' => [90, 10], 'today' => '2026-12-05'];
+        $fastArmOnly = TestSizing::plan($inputs + ['visitors_so_far' => [2941, 3841]]);
+        self::assertSame(900, $fastArmOnly['progress']['more_visitors_per_variant']);
+        self::assertSame(1, $fastArmOnly['progress']['more_days']);
+        self::assertSame('2026-12-06', $fastArmOnly['progress']['enough_visitors_on']);
+
+        $both = TestSizing::plan($inputs + ['visitors_so_far' => [2941, 3641]]);
+        self::assertSame(2, $both['progress']['more_days'], 'the smaller deficit takes longer on the slower arm');
+
+        $complete = TestSizing::plan($inputs + ['visitors_so_far' => [3841, 4000]]);
+        self::assertSame(0, $complete['progress']['more_days']);
+        self::assertSame('2026-12-05', $complete['progress']['enough_visitors_on']);
+    }
+
     public function testADoneTestNeedsNoMoreDays(): void
     {
         $plan = TestSizing::plan(self::TEXTBOOK + ['visitors_so_far' => [5000, 4000], 'today' => '2026-12-05']);

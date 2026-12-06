@@ -86,7 +86,9 @@ What it counts:
 - Filtered clicks (bots, repeat visits, the click filter) are left out unless
   `show` says otherwise, as in the reports. The window, the filters and
   `show` are the reports' own.
-- Revenue per visitor is compared too, when a variant earned.
+- Revenue per visitor is compared when a variant earned and the ledger
+  verifies a common currency. For mixed or unverified units, the report
+  withholds revenue and still compares conversion rates.
 
 What it says:
 
@@ -161,7 +163,7 @@ What it says:
 | `curve` | The smallest lift it can catch if it stops after each day |
 | `faster` | What it can catch in 2 or 4 weeks, the traffic that finishes it in 4, and how long it takes with only two versions, from a rate further up the funnel (`upstream`), or looking only for a lift |
 | `power_check` | Given an `end`: its chance of catching the lift by then, the smallest lift it can catch by then, and whether that is enough |
-| `progress` | For a test that has run: the visitors the version furthest behind has, its chance of catching the lift now, and how many more days it needs |
+| `progress` | For a test that has run: the visitors the version furthest behind has, its chance of catching the lift now, and how many days all versions need at their scheduled traffic shares |
 
 A test that would need more than 10 years (520 weeks) at its traffic is not
 planned: the answer says so, and that a larger lift or more traffic is the
