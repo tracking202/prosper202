@@ -973,7 +973,12 @@ final class ExportReader
             // The first report to supply each metric owns it. Day rows in
             // that report add up, while overlapping totals elsewhere do not.
             $performance = false;
+            $active = Numbers::hasActivity($stats['impr'], $stats['clicks'], $stats['cost'], $stats['conv']);
+            $c->hasActivity = $c->hasActivity || $active;
             foreach ($stats as $metric => $value) {
+                if ($active && !is_finite($value) && array_key_exists($metric, $r)) {
+                    $c->incomplete[$metric][$bi] = true;
+                }
                 $block = $metric . 'Block';
                 if (is_finite($value) && ($c->$block === null || $c->$block === $bi)) {
                     $c->$block = $bi;
@@ -1091,6 +1096,41 @@ final class ExportReader
         }
     }
 
+    /** @param list<ExportKeyword> $keywords */
+    private function fillCampaignMetrics(ExportCampaign $campaign, array $keywords): void
+    {
+        $needCost = $campaign->costBlock === null;
+        $needConversions = $campaign->convBlock === null;
+        if ((!$needCost && !$needConversions) || $keywords === []) {
+            return;
+        }
+
+        $cost = $conversions = $clicks = 0.0;
+        foreach ($keywords as $keyword) {
+            $clicks += $keyword->clicks;
+            $cost += $keyword->cost;
+            $conversions += $keyword->conv;
+        }
+        $keywordOnly = $needCost && $needConversions
+            && !$campaign->costColumn && !$campaign->convColumn
+            && $campaign->clicksBlock === null && $campaign->imprBlock === null;
+        $sameScope = is_finite($campaign->clicks) && $campaign->clicks === $clicks
+            && ($needCost || abs($campaign->cost - $cost) < 0.005)
+            && ($needConversions || abs($campaign->conv - $conversions) < 0.000001);
+        if (!$keywordOnly && !$sameScope) {
+            return;
+        }
+
+        $bothMissing = $needCost && $needConversions;
+        if ($needCost && ($bothMissing || $campaign->costColumn)) {
+            $campaign->cost = $cost;
+        }
+        if ($needConversions && ($bothMissing || $campaign->convColumn) && is_finite($conversions)) {
+            $campaign->conv = $conversions;
+            $campaign->fromKw = true;
+        }
+    }
+
     /**
      * @param array<string, int> $skipped
      * @param array{from: string, to: string, days: int}|null $range
@@ -1134,31 +1174,13 @@ final class ExportReader
             $c->isv = Numbers::share($c->is);
             $c->lostbv = Numbers::share($c->lostb);
             $c->lostrv = Numbers::share($c->lostr);
-            if ($c->costBlock === null || $c->convBlock === null) {
-                $cost = $conv = $clicks = 0.0;
-                $found = false;
-                foreach ($kwsOf[$c->name] ?? [] as $k) {
-                    $found = $found || is_finite($k->cost);
-                    $clicks += $k->clicks;
-                    $cost += $k->cost;
-                    $conv += $k->conv;
-                }
-                $bothMissing = $c->costBlock === null && $c->convBlock === null;
-                // A keyword breakdown can fill part of a campaign report
-                // only when clicks and the supplied metric reconcile.
-                $sameScope = $c->clicksBlock !== null && $c->clicks === $clicks
-                    && ($c->costBlock === null || abs($c->cost - $cost) < 0.005)
-                    && ($c->convBlock === null || abs($c->conv - $conv) < 0.000001);
-                if ($found && ($bothMissing || $sameScope)) {
-                    if ($c->costBlock === null && ($bothMissing || $c->costColumn)) {
-                        $c->cost = $cost;
-                    }
-                    if ($c->convBlock === null && ($bothMissing || $c->convColumn) && is_finite($conv)) {
-                        $c->conv = $conv;
-                        $c->fromKw = true;
-                    }
+            foreach ($c->incomplete as $metric => $blocksWithGaps) {
+                $block = $metric . 'Block';
+                if (isset($blocksWithGaps[$c->$block])) {
+                    $c->$metric = NAN;
                 }
             }
+            $this->fillCampaignMetrics($c, $kwsOf[$c->name] ?? []);
         }
         unset($kwsOf);
         $campOf = static fn (string $name): ?ExportCampaign => $camps[$name !== '' ? $name : self::NO_CAMPAIGN] ?? null;

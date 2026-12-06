@@ -9,8 +9,8 @@ namespace Prosper202\AccountHealth;
  * keywords, negatives, ads and search terms, each a \stdClass with the
  * export's values (a missing number is NAN), and the account's totals.
  *
- * Totals come from the campaigns when the export has campaign stats, else
- * from the keywords, else from the search terms (costFrom says which).
+ * Campaign performance defines the account scope when supplied. Otherwise
+ * keyword or search-term reports can supply each total (costFrom names the spend source).
  * total() works them out again after TrackedSales changes conversions.
  */
 final class AccountExport
@@ -61,7 +61,7 @@ final class AccountExport
                 if (is_finite($r->$field)) {
                     $t += $r->$field;
                     $seen = true;
-                } elseif ($r->clicks > 0 || $r->cost > 0 || $r->conv > 0) {
+                } elseif (($r->hasActivity ?? false) || Numbers::hasActivity($r->impr, $r->clicks, $r->cost, $r->conv)) {
                     // A row with known activity and an unavailable metric
                     // cannot silently reduce an account total.
                     return NAN;
@@ -71,24 +71,32 @@ final class AccountExport
             return $seen ? $t : NAN;
         };
         $this->campStats = false;
+        $campaignCoverage = false;
         foreach ($this->campaigns as $c) {
-            if ($c->costBlock !== null) {
-                $this->campStats = true;
-                break;
-            }
+            $this->campStats = $this->campStats || $c->costColumn;
+            $campaignCoverage = $campaignCoverage || $c->costColumn || $c->convColumn
+                || $c->clicksBlock !== null || $c->imprBlock !== null;
         }
         $this->kwStats = self::anyFinite($this->keywords, 'cost');
         $this->termStats = self::anyFinite($this->terms, 'cost');
-        $hasConv = isset($this->has['conv']);
-        [$rows, $from] = match (true) {
-            $this->campStats => [$this->campaigns, 'campaigns'],
-            $this->kwStats => [$this->keywords, 'keywords'],
-            $this->termStats => [$this->terms, 'search terms'],
-            default => [null, ''],
+        $this->costFrom = match (true) {
+            $this->campStats => 'campaigns',
+            $this->kwStats => 'keywords',
+            $this->termStats => 'search terms',
+            default => '',
         };
-        $this->costFrom = $from;
-        $this->cost = $rows === null ? NAN : $sum($rows, 'cost');
-        $this->conv = $rows === null || !$hasConv ? NAN : $sum($rows, 'conv');
+        $costRows = match (true) {
+            $campaignCoverage => $this->campaigns,
+            $this->kwStats => $this->keywords,
+            default => $this->terms,
+        };
+        $conversionRows = match (true) {
+            $campaignCoverage => $this->campaigns,
+            $this->kwStats || self::anyFinite($this->keywords, 'conv') => $this->keywords,
+            default => $this->terms,
+        };
+        $this->cost = $sum($costRows, 'cost');
+        $this->conv = isset($this->has['conv']) ? $sum($conversionRows, 'conv') : NAN;
         $this->cpa = is_finite($this->cost) && $this->conv > 0 ? $this->cost / $this->conv : NAN;
     }
 

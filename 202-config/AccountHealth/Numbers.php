@@ -48,6 +48,18 @@ final class Numbers
         return is_finite($x) ? ($neg ? -$x : $x) : NAN;
     }
 
+    /** Nonzero finite measurements, including signed adjustments, show activity. */
+    public static function hasActivity(float ...$measurements): bool
+    {
+        foreach ($measurements as $value) {
+            if (is_finite($value) && $value !== 0.0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** A share: "38%", "< 10%" (5%), "> 90%" (95%), "0.38", "38.2". */
     public static function share(string|float|null $v): float
     {

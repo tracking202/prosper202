@@ -585,6 +585,56 @@ final class AccountHealthControllerTest extends TestCase
         self::assertNull($answer['totals']['cost_per_conversion']);
     }
 
+    /** @dataProvider incompleteCampaignReports */
+    public function testCampaignTotalsPreserveMissingMetrics(string $campaigns, string $detail, array $expected): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach ([$campaigns . "\n" . $detail, $detail . "\n" . $campaigns] as $export) {
+            $totals = $controller->check(['export' => $export])['data']['totals'];
+            self::assertSame($expected, [$totals['cost'], $totals['conversions'], $totals['cost_per_conversion']]);
+        }
+    }
+
+    /** @return iterable<string, array{string, string, list<float|null>}> */
+    public static function incompleteCampaignReports(): iterable
+    {
+        $daily = "Campaign,Day,Clicks,Cost (EUR),Conversions\nMaple,2026-11-01,12,30,2\n";
+        $value = "Campaign,Conv. value (EUR)\nMaple,80\n";
+        $header = "Campaign,Clicks,Cost (EUR),Conversions\n";
+        $keywords = "Campaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nMaple,Desks,oak desk,24,60,4\n";
+
+        yield 'daily spend gap' => [$daily . "Maple,2026-11-02,24,,4\n", $value, [null, 6.0, null]];
+        yield 'daily conversions gap' => [$daily . "Maple,2026-11-02,24,60,\n", $value, [90.0, null, null]];
+        yield 'daily reported zero' => [$daily . "Maple,2026-11-02,24,0,0\n", $value, [30.0, 2.0, 15.0]];
+        yield 'gap before first reported value' => [
+            "Campaign,Day,Clicks,Cost (EUR),Conversions\nMaple,2026-11-01,12,,2\nMaple,2026-11-02,24,60,4\n",
+            $value,
+            [null, 6.0, null],
+        ];
+        yield 'mismatched clicks with two missing fields' => [
+            $header . "Cedar,12,30,2\nMaple,29,,\n", $keywords, [null, null, null],
+        ];
+        yield 'matched clicks with two missing fields' => [
+            $header . "Cedar,12,30,2\nMaple,24,,\n", $keywords, [90.0, 6.0, 15.0],
+        ];
+        yield 'keyword report omits active campaign' => [
+            "Campaign,Campaign type,Clicks,Cost (EUR),Conversions\nMaple,Search,24,,4\nCedar,Performance Max,18,,3\n",
+            $keywords,
+            [null, 7.0, null],
+        ];
+        yield 'reported conversions without spend or keywords' => [
+            $header . "Maple,24,,4\nCedar,18,,3\n", $value, [null, 7.0, null],
+        ];
+        yield 'impressions with blank spend and zero clicks' => [
+            "Campaign,Impr.,Clicks,Cost (EUR),Conversions\nMaple,125,20,40,4\nCedar,600,0,,0\n",
+            $value,
+            [null, 4.0, null],
+        ];
+        yield 'signed spend adjustment with blank conversions' => [
+            $header . "Maple,20,40,4\nCedar,0,-20,\n", $value, [20.0, null, null],
+        ];
+    }
+
     public function testAnExcludedSubtotalDoesNotSupplyAMissingZero(): void
     {
         $this->expectException(ValidationException::class);
