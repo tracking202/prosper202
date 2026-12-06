@@ -105,11 +105,10 @@ class CohortCurvesController
             if ($sourceRows) {
                 $measures->stageSources($this->userId, $by, $from, $to, $now);
             }
-            // The account's cohorts are read without a source; a source page
-            // reads the page's sources and only their rows (#35: the rows of
-            // every source of a large account do not fit in a request).
+            // Source rows must fit the page even when the account's total
+            // includes revenue from thousands of sources.
             $customers = $measures->customers($this->userId, null, $zone, $from, $to, $now);
-            $revenue = $measures->revenue($this->userId, null, $currency, $zone, $from, $to, $now);
+            $revenue = $sourceRows ? [] : $measures->revenue($this->userId, null, $currency, $zone, $from, $to, $now);
             $page = [];
             $truncated = false;
             $built = [];
@@ -135,24 +134,27 @@ class CohortCurvesController
                             CohortReport::addCustomers($built[$row['id'] ?? 0]['cohorts'], $row, $firstKey, $lastKey);
                         }
                     );
-                    $measures->eachRevenue(
-                        $this->userId,
-                        $by,
-                        $currency,
-                        $zone,
-                        $from,
-                        $to,
-                        $now,
-                        $ids,
-                        static function (array $row) use (&$built, $lastKey): void {
-                            $built[$row['id'] ?? 0]['other'] += CohortReport::addRevenue(
-                                $built[$row['id'] ?? 0]['cohorts'],
-                                $row,
-                                $lastKey
-                            );
-                        }
-                    );
                 }
+                $measures->eachRevenue(
+                    $this->userId,
+                    $by,
+                    $currency,
+                    $zone,
+                    $from,
+                    $to,
+                    $now,
+                    $ids,
+                    static function (array $row) use (&$built, $lastKey): void {
+                        $built[$row['id'] ?? 0]['other'] += CohortReport::addRevenue(
+                            $built[$row['id'] ?? 0]['cohorts'],
+                            $row,
+                            $lastKey
+                        );
+                    },
+                    static function (array $row) use (&$revenue): void {
+                        $revenue[] = $row;
+                    }
+                );
             }
         } catch (HttpException $e) {
             throw $e;

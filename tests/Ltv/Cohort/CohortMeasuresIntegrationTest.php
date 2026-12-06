@@ -510,11 +510,13 @@ final class CohortMeasuresIntegrationTest extends TestCase
         );
 
         $controller = new CohortCurvesController(self::$db, 1);
+        $account = $controller->curves(['months' => '6'], $now);
         $whole = $controller->curves(['months' => '6', 'by' => 'ppc_network'], $now);
         $first = $controller->curves(['months' => '6', 'by' => 'ppc_network', 'limit' => '1'], $now);
         self::assertSame([20], array_column($first['data'], 'id'));
         self::assertTrue($first['truncated']);
         self::assertSame($whole['data'][0], $first['data'][0], 'a source reads the same on any page');
+        self::assertSame($account['total'], $first['total'], 'off-page source revenue contributes to the account');
         $second = $controller->curves(['months' => '6', 'by' => 'ppc_network', 'limit' => '1', 'offset' => '1'], $now);
         self::assertSame([null], array_column($second['data'], 'id'));
         self::assertFalse($second['truncated']);

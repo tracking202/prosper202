@@ -65,23 +65,6 @@ final class CohortMeasures
         ],
     ];
 
-    /**
-     * The revenue event (`re`) was not taken back by a
-     * deleted conversion. A deletion keeps the conversion's event and adds an
-     * offsetting adjustment keyed void:conv:<id> (void:conv:<id>:<n> for the
-     * event a revival posted again as reinstate:conv:<id>:<n>), dated at the
-     * deletion; a payment taken back was never made, so neither counts.
-     * paying() asks the same of each payment (`pr`), written out there so
-     * AccountScopedJoinTest can read its account tie.
-     */
-    private const string EVENT_NOT_VOIDED = "NOT EXISTS (SELECT 1 FROM 202_revenue_events vd
-            WHERE vd.user_id = re.user_id
-              AND vd.idempotency_key = CASE
-                  WHEN re.conv_id IS NOT NULL THEN CONCAT('void:conv:', re.conv_id)
-                  WHEN re.idempotency_key LIKE 'reinstate:conv:%'
-                      THEN CONCAT('void:', SUBSTRING(re.idempotency_key, 11))
-              END)";
-
     /** The revenue event (`re`) is not the offsetting adjustment of a deleted conversion. */
     private const string EVENT_NOT_A_VOID = "(re.idempotency_key IS NULL OR re.idempotency_key NOT LIKE 'void:conv:%')";
 
@@ -125,8 +108,8 @@ final class CohortMeasures
              FROM (" . $this->paying() . ") cu
              LEFT JOIN 202_click_latest_visits lv ON lv.click_id = cu.first_click_id
              WHERE cu.first_paid >= ? AND cu.first_paid < ?",
-            'iiiiiiii',
-            [$userId, $now, $now, $now, $userId, $userId, $from, $to],
+            'iiiiiiiii',
+            [$userId, $userId, $now, $now, $now, $userId, $userId, $from, $to],
             'INSERT INTO p202_cohort_people VALUES ',
             'ssssss'
         );
@@ -224,7 +207,7 @@ final class CohortMeasures
     {
         return $this->populationCreated
             ? ['p202_cohort_people', []]
-            : ['(' . $this->paying() . ')', [$userId, $now, $now, $now, $userId, $userId]];
+            : ['(' . $this->paying() . ')', [$userId, $userId, $now, $now, $now, $userId, $userId]];
     }
 
     /**
@@ -376,11 +359,14 @@ final class CohortMeasures
     }
 
     /**
-     * revenue(), handed to $fn a row at a time as the server sends them.
+     * Stream revenue buckets. A source page can receive account totals from
+     * the same ledger pass through $accountFn, including sources off the page.
      *
      * @param ?list<?int> $sourceIds
      * @param callable(array{id: ?int, name: ?string, cohort: int, month: int, revenue: float,
      *     other_currency: int}): void $fn
+     * @param ?callable(array{id: ?int, name: ?string, cohort: int, month: int, revenue: float,
+     *     other_currency: int}): void $accountFn
      */
     public function eachRevenue(
         int $userId,
@@ -391,32 +377,70 @@ final class CohortMeasures
         int $to,
         int $now,
         ?array $sourceIds,
-        callable $fn
+        callable $fn,
+        ?callable $accountFn = null
     ): void {
         [$sourceJoin, $id, $name, $sourceBinds] = $this->source($by, $userId);
         [$population, $populationBinds] = $this->population($userId, $now);
-        [$only, $onlyTypes, $onlyValues] = self::only($id, $sourceIds);
+        [$only, $sourceTypes, $sourceValues] = self::only($id, $sourceIds);
+        if ($accountFn !== null) {
+            if ($by === null || $sourceIds === null) {
+                throw new \InvalidArgumentException('Revenue totals with a source page require source IDs');
+            }
+            // Source IDs are positive. Keep a bucket for selected unassigned
+            // customers (0), and one combined bucket for sources off-page (-1).
+            // ROLLUP then sums every source in SQL decimal precision.
+            $selected = substr($only, strlen('AND '));
+            $sourceColumns = "CASE WHEN $selected THEN COALESCE($id, 0) ELSE -1 END AS id, NULL AS name";
+            $groupBy = 'cohort_ym, ym, id WITH ROLLUP';
+            $only = '';
+            $selectTypes = $sourceTypes;
+            $selectValues = $sourceValues;
+            $sourceTypes = '';
+            $sourceValues = [];
+        } else {
+            $sourceColumns = "$id AS id, $name AS name";
+            $groupBy = "$id, $name, cohort_ym, ym";
+            $selectTypes = '';
+            $selectValues = [];
+        }
         $first = LocalTime::datetimeSql('cu.first_paid', $timezone, $now);
         $occurred = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
         $stmt = $this->conn->prepareRead(
-            "SELECT $id AS id, $name AS name,
+            "WITH voids AS (
+                 SELECT DISTINCT user_id, idempotency_key FROM 202_revenue_events
+                 WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
+             )
+             SELECT $sourceColumns,
                     EXTRACT(YEAR_MONTH FROM $first) AS cohort_ym,
                     EXTRACT(YEAR_MONTH FROM $occurred) AS ym,
                     COALESCE(SUM(CASE WHEN re.currency = ? THEN re.amount END), 0) AS revenue,
                     COALESCE(SUM(re.currency <> ?), 0) AS other_currency
              FROM $population cu
              INNER JOIN 202_revenue_events re ON re.customer_id = cu.customer_id AND re.user_id = cu.user_id
+             LEFT JOIN voids vd ON vd.user_id = re.user_id AND vd.idempotency_key = CASE
+                 WHEN re.conv_id IS NOT NULL THEN CONCAT('void:conv:', re.conv_id)
+                 WHEN re.idempotency_key LIKE 'reinstate:conv:%'
+                     THEN CONCAT('void:', SUBSTRING(re.idempotency_key, 11))
+             END
              $sourceJoin
              WHERE cu.first_paid >= ? AND cu.first_paid < ? AND re.occurred_at < ?
-               AND " . self::EVENT_NOT_A_VOID . ' AND ' . self::EVENT_NOT_VOIDED . " $only
-             GROUP BY $id, $name, cohort_ym, ym"
+               AND " . self::EVENT_NOT_A_VOID . " AND vd.idempotency_key IS NULL $only
+             GROUP BY $groupBy"
         );
-        $this->conn->bind($stmt, 'ss' . str_repeat('i', count($populationBinds) + count($sourceBinds) + 3) . $onlyTypes, [
-            $currency, $currency, ...$populationBinds, ...$sourceBinds, $from, $to, $to, ...$onlyValues,
-        ]);
-        $this->conn->eachRow($stmt, static function (array $row) use ($fn): void {
-            $fn([
-                'id' => self::idOf($row['id']),
+        $this->conn->bind(
+            $stmt,
+            'i' . $selectTypes . 'ss' . str_repeat('i', count($populationBinds) + count($sourceBinds) + 3) . $sourceTypes,
+            [$userId, ...$selectValues, $currency, $currency, ...$populationBinds, ...$sourceBinds, $from, $to, $to, ...$sourceValues]
+        );
+        $this->conn->eachRow($stmt, static function (array $row) use ($fn, $accountFn): void {
+            if ($row['cohort_ym'] === null || $row['ym'] === null || (string) $row['id'] === '-1') {
+                return;
+            }
+            $isAccountTotal = $accountFn !== null && $row['id'] === null;
+            $receive = $isAccountTotal ? $accountFn : $fn;
+            $receive([
+                'id' => $accountFn !== null && (string) $row['id'] === '0' ? null : self::idOf($row['id']),
                 'name' => $row['name'] === null ? null : (string) $row['name'],
                 'cohort' => self::monthKey($row['cohort_ym']),
                 'month' => self::monthKey($row['ym']),
@@ -479,14 +503,16 @@ final class CohortMeasures
                 INNER JOIN (
                     SELECT pr.customer_id, MIN(pr.occurred_at) AS first_paid, MAX(pr.occurred_at) AS last_paid
                     FROM 202_revenue_events pr
-                    WHERE pr.user_id = ? AND pr.occurred_at <= ? AND pr.amount > 0 AND pr.event_type IN ('purchase', 'renewal', 'one_time')
-                      AND NOT EXISTS (SELECT 1 FROM 202_revenue_events vd
-                          WHERE vd.user_id = pr.user_id
-                            AND vd.idempotency_key = CASE
-                                WHEN pr.conv_id IS NOT NULL THEN CONCAT('void:conv:', pr.conv_id)
-                                WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
-                                    THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
-                            END)
+                    LEFT JOIN (
+                        SELECT DISTINCT user_id, idempotency_key FROM 202_revenue_events
+                        WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
+                    ) vd ON vd.user_id = pr.user_id AND vd.idempotency_key = CASE
+                        WHEN pr.conv_id IS NOT NULL THEN CONCAT('void:conv:', pr.conv_id)
+                        WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
+                            THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
+                    END
+                    WHERE pr.user_id = ? AND pr.occurred_at <= ? AND pr.amount > 0
+                      AND pr.event_type IN ('purchase', 'renewal', 'one_time') AND vd.idempotency_key IS NULL
                     GROUP BY pr.customer_id
                 ) p ON p.customer_id = c.customer_id
                 LEFT JOIN (
@@ -556,12 +582,19 @@ final class CohortMeasures
         }
         $dim = self::JOINS[$by];
         $rank = self::SOURCE_VISIT_ORDER;
+        // Without a staged source map, rank visits only for first clicks
+        // referenced by the account's customers, even with sparse click IDs.
         $join = "LEFT JOIN (
                     SELECT ck.click_id, ck.user_id, ck.aff_campaign_id, ck.ppc_account_id,
                         ROW_NUMBER() OVER (PARTITION BY ck.click_id ORDER BY $rank) AS visit_rank
-                    FROM 202_clicks ck
+                    FROM (
+                        SELECT DISTINCT c.first_click_id, c.user_id FROM 202_customers c
+                        WHERE c.user_id = ? AND c.merged_into_customer_id IS NULL AND c.first_click_id IS NOT NULL
+                    ) first_clicks
+                    STRAIGHT_JOIN 202_clicks ck FORCE INDEX (click_id)
+                        ON ck.click_id = first_clicks.first_click_id AND ck.user_id = first_clicks.user_id
                     LEFT JOIN 202_click_latest_visits lv ON lv.click_id = ck.click_id
-                    WHERE ck.user_id = ? AND (lv.click_id IS NULL OR ck.click_time = lv.click_time)
+                    WHERE lv.click_id IS NULL OR ck.click_time = lv.click_time
                  ) ck ON ck.click_id = cu.first_click_id AND ck.user_id = cu.user_id AND ck.visit_rank = 1
                  {$dim['join']}";
 
