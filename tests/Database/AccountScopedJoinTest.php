@@ -155,6 +155,10 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        'api/v3/Controllers/FatigueController.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND cl.click_payout <> 0 AND {$counted}' =>
+                'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',
+        ],
         '202-config/Click/AdClickIdIndex.php' => [
             'no user_id tie | 202_clicks | v.click_id = x.click_id AND v.click_time >= ?' =>
                 'clicksWith(): asks only whether the click an index row names was visited in the window, before'
