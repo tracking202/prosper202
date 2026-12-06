@@ -322,6 +322,19 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame(3, $answer['read']['campaigns']);
     }
 
+    public function testAnExplicitSubtotalStatusTakesPriorityOverTheCampaignColumn(): void
+    {
+        $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign,Campaign status,Campaign type,Cost,Currency code\n"
+                . "Pine,Enabled,Search,51,EUR\n"
+                . "Total: Search campaigns,Total: Search campaigns,Search,51,CHF\n",
+        ])['data'];
+
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(51.0, $answer['totals']['cost']);
+        self::assertSame(1, $answer['read']['campaigns']);
+    }
+
     public function testOtherSearchTermsSubtotalIsNotAnIndividualSearchTerm(): void
     {
         $export = \Prosper202\AccountHealth\ExportReader::read(
@@ -418,6 +431,24 @@ final class AccountHealthControllerTest extends TestCase
             'export' => "Campaign,Campaign type,Cost (EUR)\nOak,Search,31\nPine,Shopping,(31)\n"
                 . "Total: Search campaigns,Search,31\nTotal: Shopping campaigns,Shopping,(31)\nTotal: Account,,0\n",
         ]);
+    }
+
+    /** @dataProvider unreconciledCampaignClicks */
+    public function testUnreliableClickMetricsCannotResolveCampaignTotals(array $clicks): void
+    {
+        $this->expectException(ValidationException::class);
+        (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign,Campaign type,Cost (EUR),Clicks\nOak,Search,51,{$clicks[0]}\n"
+                . "Total: Search campaigns,Search,23,{$clicks[1]}\nTotal: Account,,74,{$clicks[2]}\n",
+        ]);
+    }
+
+    /** @return iterable<string, array{array{string, string, string}}> */
+    public static function unreconciledCampaignClicks(): iterable
+    {
+        yield 'malformed campaign clicks' => [['9', '2x5', '34']];
+        yield 'malformed overall clicks' => [['9', '25', '3x4']];
+        yield 'missing campaign clicks' => [['', '', '999']];
     }
 
     public function testATotalsLabelInAMonetaryColumnIsRejected(): void

@@ -216,6 +216,7 @@ final class ExportReader
             $metricColumns = $report === 'campaign'
                 ? array_intersect_key($idx, array_fill_keys(self::ADDITIVE_METRICS, true)) : [];
             $detailTotals = [];
+            $invalidDetailMetrics = false;
             $reportedTotals = [];
             $ambiguousRows = [];
             foreach (array_keys($idx) as $k) {
@@ -259,14 +260,21 @@ final class ExportReader
                     $o[$k] = $r[$i] ?? '';
                 }
                 if ($metricColumns !== [] && ($o['campaign'] ?? '') !== '') {
-                    foreach (self::totalMetrics($r, $metricColumns, []) as $key => $amount) {
-                        $detailTotals[$key] = ($detailTotals[$key] ?? 0.0) + $amount;
+                    try {
+                        foreach (self::totalMetrics($r, $metricColumns, $moneyColumns) as $key => $amount) {
+                            $detailTotals[$key] = ($detailTotals[$key] ?? 0.0) + $amount;
+                        }
+                    } catch (\InvalidArgumentException) {
+                        $invalidDetailMetrics = true;
                     }
                 }
                 $o['neg'] = $neg || preg_match('/negative/i', $o['match'] ?? '') === 1;
                 $b->add($blocks, $o);
             }
             if ($ambiguousRows !== []) {
+                if ($invalidDetailMetrics) {
+                    throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
+                }
                 $metrics = static fn (array $row): array => self::totalMetrics($row, $metricColumns, $moneyColumns);
                 $detailMask = self::reconcileTotals(
                     $detailTotals,
@@ -336,7 +344,8 @@ final class ExportReader
             $markers[$key] = $value;
         }
 
-        foreach ($markers as $key => $value) {
+        $structural = array_fill_keys(['label', 'cstatus', 'gstatus', 'status'], true);
+        foreach (array_intersect_key($markers, $structural) + $markers as $key => $value) {
             if (preg_match(self::TOTAL_LABEL, $value, $match) !== 1) {
                 continue;
             }
@@ -351,7 +360,7 @@ final class ExportReader
                 continue;
             }
             if (in_array($report, ['campaign', 'keyword'], true)
-                && in_array($key, ['label', 'cstatus', 'gstatus', 'status'], true)
+                && isset($structural[$key])
             ) {
                 return 'subtotal';
             }
@@ -374,13 +383,18 @@ final class ExportReader
         $metrics = [];
         foreach ($columns as $key => $i) {
             $cell = $row[$i] ?? '';
-            if (array_key_exists($i, $moneyColumns)) {
-                self::parseMoneyCell($cell);
+            if (in_array(strtolower($cell), self::EMPTY_DIMENSIONS, true)) {
+                continue;
             }
+            if (!array_key_exists($i, $moneyColumns) && preg_match('/[\p{L}\p{Sc}]/u', $cell) === 1) {
+                throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
+            }
+            self::parseMoneyCell($cell);
             $number = Numbers::num($cell);
-            if (is_finite($number)) {
-                $metrics[$key] = $number;
+            if (!is_finite($number) || preg_match('/[0-9]/', $cell) !== 1) {
+                throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
             }
+            $metrics[$key] = $number;
         }
 
         return $metrics;
@@ -396,6 +410,9 @@ final class ExportReader
             return false;
         }
         foreach ($reported as $candidate) {
+            if (array_diff_key($candidate, $detail) !== []) {
+                continue;
+            }
             foreach ($detail as $key => $amount) {
                 if (!isset($candidate[$key]) || abs($candidate[$key] - $amount) > 0.00001) {
                     continue 2;
