@@ -543,13 +543,12 @@ final class DestinationQueue
     /** @param array<string, mixed> $destination */
     private function dispatch(array $destination, ConversionFacts $facts, int $now): array
     {
-        $refused = $this->conn->transaction(fn (): bool =>
-            ConsentRefusal::hasRefusalForDispatch($this->conn, $facts->clickId)
-        );
-        if ($refused) {
+        try {
+            $facts->beforeTransport?->__invoke();
+            $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
+        } catch (DestinationConsentWithdrawn) {
             return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
         }
-        $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
 
         return [match (true) {
             $result->delivered => 'sent',
@@ -709,7 +708,15 @@ final class DestinationQueue
             $eventId !== DestinationEventId::from($ownTransactionId, $convId),
             $userData && $destination['adapter'] instanceof OpenAiAdsDestination && self::visitorMayBeIdentified($conv)
                 ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null,
-            $address !== null && $ipSetting === VisitorIp::TRUNCATED
+            $address !== null && $ipSetting === VisitorIp::TRUNCATED,
+            beforeTransport: function () use ($clickId): void {
+                $refused = $this->conn->transaction(fn (): bool =>
+                    ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
+                );
+                if ($refused) {
+                    throw new DestinationConsentWithdrawn();
+                }
+            },
         );
     }
 

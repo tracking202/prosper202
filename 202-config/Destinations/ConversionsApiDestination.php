@@ -131,7 +131,7 @@ abstract class ConversionsApiDestination implements DestinationType
                 . ($this->checkKind() === 'linkedin' ? ' (it has no test mode)' : '; set a test event code to send test events'), $summary + ['sent' => false], $warnings);
         }
         $this->sender ??= new WebhookSender();
-        $sent = $this->sender->post($this->url($settings, $token), $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1', ...$this->headers($token)], [443]);
+        $sent = $this->sender->post($this->url($settings, $token), $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1', ...$this->headers($token)], [443], beforeTransport: $facts->beforeTransport);
         $redact = static fn (string $text): string => $token === '' ? $text : str_replace([$token, rawurlencode($token)], '…', $text);
 
         if ($sent['refused'] !== null) {

@@ -56,6 +56,7 @@ final class ConversionFacts
         public readonly bool $restates = false,
         public readonly ?string $obref = null,
         public readonly bool $ipIsNetworkOnly = false,
+        public readonly ?\Closure $beforeTransport = null,
     ) {
     }
 
