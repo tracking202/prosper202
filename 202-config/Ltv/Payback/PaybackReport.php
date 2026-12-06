@@ -55,8 +55,18 @@ final class PaybackReport
      */
     public const float MAX_NET_RETENTION_12M = 1.2;
 
-    /** The most a staying customer's revenue is taken to move in a month, up or down (startingRevenue()). */
+    /** The most a staying customer's revenue is taken to have grown in a month (startingRevenue()). */
     public const float MAX_SURVIVOR_GROWTH = 0.05;
+
+    /**
+     * Customer-months of history at no growth that the account's growth is
+     * weighed against before it takes back starting revenue (growthUsed()):
+     * a few customers' plan changes are mostly noise, a steady rate over
+     * hundreds of customers is not. Simulated books with steady, compounding
+     * and randomly changing plans, large and small, read closest to their
+     * true lifetime value between about 60 and 300; 150 is the middle.
+     */
+    public const float GROWTH_PRIOR_MONTHS = 150.0;
 
     /**
      * Events added to a count the account's churn is measured on: the
@@ -185,7 +195,8 @@ final class PaybackReport
      * @param ?int $take how many rows to work out from $offset (null: every one). Only these get a
      *     model: the total needs every source's spend and customers, not every source's model, and an
      *     account with tens of thousands of sources would not fit a request's memory otherwise.
-     * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>, summary: array<string, mixed>}
+     * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>} no summary: the caller cuts
+     *     the rows to the page it answers and summarises those (summary())
      */
     public static function build(
         array $spend,
@@ -233,7 +244,12 @@ final class PaybackReport
             $sources[$row['id']] = $counts + $sources[$row['id']];
         }
 
-        $account = self::accountRates(self::summed($subscriptions), self::summed($movement), self::summed($refunds));
+        $account = self::accountRates(
+            self::summed($subscriptions),
+            self::summed($movement),
+            self::summed($refunds),
+            (int) $settings['horizon_months']
+        );
         $currency = $settings['currency'] ?? null;
 
         $paid = ['new_customers' => 0, 'new_on_trial' => 0];
@@ -259,7 +275,8 @@ final class PaybackReport
                 $subsById[$id] ?? null,
                 $moveById[$id] ?? null,
                 $refundsById[$id] ?? null,
-                $account
+                $account,
+                (int) $settings['horizon_months']
             );
             $in = self::inputs($measured, $settings) + [
                 'paid_spend' => $source['spend'],
@@ -308,7 +325,7 @@ final class PaybackReport
             }
         }
 
-        return ['rows' => $rows, 'total' => $total, 'summary' => self::summary($rows)];
+        return ['rows' => $rows, 'total' => $total];
     }
 
     /**
@@ -320,7 +337,12 @@ final class PaybackReport
      * @param array<string, int|float> $refunds
      * @return array<string, mixed>
      */
-    public static function accountRates(array $subs, array $move, array $refunds): array
+    public static function accountRates(
+        array $subs,
+        array $move,
+        array $refunds,
+        int $horizon = PaybackEngine::DEFAULT_HORIZON_MONTHS
+    ): array
     {
         $raw = self::raw($subs, $move, $refunds);
         $arpa = $raw['paying'] > 0 ? $raw['mrr'] / $raw['paying'] : null;
@@ -330,14 +352,31 @@ final class PaybackReport
             $unseen = $arpa === null ? 0.0 : self::UNSEEN_EVENTS * $arpa;
             $revenueChurn = min(1.0, ($raw['lost_and_contraction'] + $unseen) / $raw['starting']);
         }
+        $logoChurn = $raw['exposure'] > 0 ? ($raw['canceled'] + self::UNSEEN_EVENTS) / $raw['exposure'] : null;
+        $expansion = $raw['starting'] > 0 ? $raw['expansion'] / $raw['starting'] : null;
+        $contraction = $raw['starting'] > 0 ? $raw['contraction'] / $raw['starting'] : null;
+        $customerMonths = $arpa !== null && $arpa > 0 ? max(0.0, $raw['kept_starting']) / $arpa : 0.0;
+        $weight = $customerMonths / ($customerMonths + self::GROWTH_PRIOR_MONTHS);
+        [$taken, $modelExpansion, $capped, $weighed] = self::growthUsed(
+            $expansion,
+            $contraction,
+            $revenueChurn ?? $logoChurn,
+            $raw['mrr_by_age'] === [] ? 0.0 : $weight
+        );
         $measured = self::finished([
             'arpa' => $arpa,
-            'arpa_start' => $raw['paying'] > 0 ? self::startingRevenue($raw, $growth) / $raw['paying'] : null,
+            'arpa_start' => $raw['paying'] > 0 ? self::startingRevenue($raw, $taken, $horizon) / $raw['paying'] : null,
             'survivor_growth' => $growth,
+            'survivor_growth_used' => $taken,
             'refund_rate' => $raw['billed'] > 0 ? min(1.0, $raw['refunded'] / $raw['billed']) : null,
-            'logo_churn' => $raw['exposure'] > 0 ? ($raw['canceled'] + self::UNSEEN_EVENTS) / $raw['exposure'] : null,
+            'logo_churn' => $logoChurn,
             'revenue_churn' => $revenueChurn,
-            'expansion' => $raw['starting'] > 0 ? $raw['expansion'] / $raw['starting'] : null,
+            'expansion' => $expansion,
+            'expansion_model' => $modelExpansion,
+            'expansion_capped' => $capped,
+            'expansion_weighed' => $weighed,
+            'contraction' => $contraction,
+            'growth_weight' => $weight,
             'annual_share' => $raw['active'] > 0 ? $raw['annual'] / $raw['active'] : null,
             'churn_events' => $raw['canceled'] + PaybackUncertainty::MIN_EVENTS,
             'own_share' => 1.0,
@@ -366,7 +405,13 @@ final class PaybackReport
      * @param array<string, mixed> $account accountRates()
      * @return array<string, mixed>
      */
-    public static function sourceRates(?array $subs, ?array $move, ?array $refunds, array $account): array
+    public static function sourceRates(
+        ?array $subs,
+        ?array $move,
+        ?array $refunds,
+        array $account,
+        int $horizon = PaybackEngine::DEFAULT_HORIZON_MONTHS
+    ): array
     {
         $raw = self::raw($subs ?? [], $move ?? [], $refunds ?? []);
         $k = self::PRIOR_SUBSCRIPTION_MONTHS;
@@ -385,24 +430,37 @@ final class PaybackReport
             : $raw['exposure'] / ($raw['exposure'] + $k);
         $basis = $ownShare >= 0.5 ? 'source' : ($ownShare > 0 ? 'blended' : 'account');
         $growth = $blend($raw['kept_change'], $raw['kept_starting'], $account['survivor_growth'], $revenueWeight);
+        $logoChurn = $blend($raw['canceled'], $raw['exposure'], $accountLogo, $k);
+        $revenueChurn = $blend($raw['lost_and_contraction'], $raw['starting'], $account['revenue_churn'], $revenueWeight);
+        $expansion = $blend($raw['expansion'], $raw['starting'], $account['expansion_measured'], $revenueWeight);
+        $contraction = $blend($raw['contraction'], $raw['starting'], $account['contraction'], $revenueWeight);
+        // Weighed as the account's growth is: a source's history is part of it.
+        $weight = (float) $account['growth_weight'];
+        [$taken, $modelExpansion, $capped, $weighed] = self::growthUsed(
+            $expansion,
+            $contraction,
+            $revenueChurn ?? $logoChurn,
+            $raw['mrr_by_age'] === [] ? 0.0 : $weight
+        );
         $measured = self::finished([
             'arpa' => $blend($raw['mrr'], $raw['paying'], $account['arpa'], $prior),
             'arpa_start' => $blend(
-                self::startingRevenue($raw, $growth),
+                self::startingRevenue($raw, $taken, $horizon),
                 $raw['paying'],
                 $account['arpa_start'],
                 $prior
             ),
             'survivor_growth' => $growth,
+            'survivor_growth_used' => $taken,
             'refund_rate' => $blend($raw['refunded'], $raw['billed'], $account['refund_rate'], $revenueWeight),
-            'logo_churn' => $blend($raw['canceled'], $raw['exposure'], $accountLogo, $k),
-            'revenue_churn' => $blend(
-                $raw['lost_and_contraction'],
-                $raw['starting'],
-                $account['revenue_churn'],
-                $revenueWeight
-            ),
-            'expansion' => $blend($raw['expansion'], $raw['starting'], $account['expansion_measured'], $revenueWeight),
+            'logo_churn' => $logoChurn,
+            'revenue_churn' => $revenueChurn,
+            'expansion' => $expansion,
+            'expansion_model' => $modelExpansion,
+            'expansion_capped' => $capped,
+            'expansion_weighed' => $weighed,
+            'contraction' => $contraction,
+            'growth_weight' => $weight,
             'annual_share' => $blend($raw['annual'], $raw['active'], $account['annual_share'], $prior),
             'churn_events' => $raw['canceled'] + ($accountLogo === null ? 0.0 : $accountLogo * $k),
             'own_share' => $ownShare,
@@ -447,6 +505,7 @@ final class PaybackReport
             'other_currency_active' => (int) ($subs['other_currency_active'] ?? 0),
             'starting' => (float) ($move['starting'] ?? 0.0),
             'lost_and_contraction' => (float) ($move['lost'] ?? 0.0) + (float) ($move['contraction'] ?? 0.0),
+            'contraction' => (float) ($move['contraction'] ?? 0.0),
             // How the revenue of customers who stayed moved: what they started
             // the month with, and what expansion less contraction made of it.
             'kept_starting' => (float) ($move['starting'] ?? 0.0) - (float) ($move['lost'] ?? 0.0),
@@ -459,24 +518,52 @@ final class PaybackReport
     }
 
     /**
-     * Rates made into what the report answers: revenue per account after
-     * refunds (`arpa_kept`, what the model is given), and expansion cut back
-     * where it would retain more than MAX_NET_RETENTION_12M of a year's
-     * revenue (`expansion_measured` is the figure before).
+     * The growth a staying customer's revenue is taken back by to its start,
+     * and the expansion the model grows a new customer's revenue by, kept to
+     * one rate so the two cancel: expansion is first cut back where it would
+     * retain more than MAX_NET_RETENTION_12M of a year's revenue; what it
+     * leaves over contraction (at most MAX_SURVIVOR_GROWTH) is weighed by
+     * $weight, how much history the account's growth rests on, and the part
+     * not believed comes off both. A rate below 0 takes nothing back: revenue
+     * churn already charges the contraction, and starting higher would let
+     * one downgrade make a source look better. With no ages to take back by
+     * ($weight 0) expansion is only cut back.
      *
-     * @param array<string, ?float> $rates
+     * @return array{0: float, 1: ?float, 2: bool, 3: bool} the rate taken back by, the expansion the
+     *     model is given, whether the retention cut applied and whether the weighing did
+     */
+    private static function growthUsed(?float $expansion, ?float $contraction, ?float $gross, float $weight): array
+    {
+        if ($expansion === null) {
+            return [0.0, null, false, false];
+        }
+        $used = $expansion;
+        if ($gross !== null) {
+            $used = min($expansion, max(0.0, self::MAX_NET_RETENTION_12M ** (1 / 12) - 1 + $gross));
+        }
+        $capped = $used < $expansion;
+        if (!($weight > 0)) {
+            return [0.0, $used, $capped, false];
+        }
+        $grows = min(self::MAX_SURVIVOR_GROWTH, max(0.0, $used - ($contraction ?? 0.0)));
+        $taken = $weight * $grows;
+
+        return [$taken, $used - ($grows - $taken), $capped, $grows > $taken];
+    }
+
+    /**
+     * Rates made into what the report answers: revenue per account after
+     * refunds (`arpa_kept`, what the model is given), and the expansion the
+     * model is given (growthUsed(); `expansion_measured` is the figure before).
+     *
+     * @param array<string, float|bool|null> $rates
      * @param array<string, float|int> $raw
      * @return array<string, mixed>
      */
     private static function finished(array $rates, array $raw, string $basis): array
     {
         $expansion = $rates['expansion'];
-        $used = $expansion;
-        $gross = $rates['revenue_churn'] ?? $rates['logo_churn'];
-        if ($expansion !== null && $gross !== null) {
-            $most = max(0.0, self::MAX_NET_RETENTION_12M ** (1 / 12) - 1 + $gross);
-            $used = min($expansion, $most);
-        }
+        $used = $rates['expansion_model'];
         $start = $rates['arpa_start'];
 
         return [
@@ -484,13 +571,17 @@ final class PaybackReport
             'arpa' => $rates['arpa'],
             'arpa_start' => $start,
             'survivor_growth' => $rates['survivor_growth'],
+            'survivor_growth_used' => $rates['survivor_growth_used'],
+            'contraction' => $rates['contraction'],
+            'growth_weight' => $rates['growth_weight'],
             'refund_rate' => $rates['refund_rate'],
             'arpa_kept' => $start === null ? null : $start * (1 - ($rates['refund_rate'] ?? 0.0)),
             'logo_churn' => $rates['logo_churn'],
             'revenue_churn' => $rates['revenue_churn'],
             'expansion' => $used,
             'expansion_measured' => $expansion,
-            'expansion_capped' => $used !== $expansion,
+            'expansion_capped' => $rates['expansion_capped'],
+            'expansion_weighed' => $rates['expansion_weighed'],
             'annual_share' => $rates['annual_share'],
             'canceled_in_window' => (int) $raw['canceled'],
             'exposure_months' => (float) $raw['exposure'],
@@ -510,21 +601,25 @@ final class PaybackReport
      * by expansion from their first month, so it starts from this, not from
      * today's average: customers who have stayed for years have already
      * expanded, and counting it again would overstate lifetime value by about
-     * churn over net churn. The rate is held within MAX_SURVIVOR_GROWTH either
-     * way, so a few months of noise cannot rescale years of age.
+     * churn over net churn.
+     *
+     * $growth is growthUsed()'s: weighed by the history it rests on, and the
+     * same rate the model grows by, so a rate that is wrong moves the start
+     * and the growth after it the opposite ways. A subscription is taken back
+     * over at most $horizon months, as the model grows a new one over no more.
      *
      * @param array<string, mixed> $raw
      */
-    private static function startingRevenue(array $raw, ?float $growth): float
+    private static function startingRevenue(array $raw, ?float $growth, int $horizon): float
     {
         $byAge = $raw['mrr_by_age'];
-        if ($byAge === [] || $growth === null) {
+        if ($byAge === [] || $growth === null || !($growth > 0)) {
             return (float) $raw['mrr'];
         }
-        $step = 1 + max(-self::MAX_SURVIVOR_GROWTH, min(self::MAX_SURVIVOR_GROWTH, $growth));
+        $step = 1 + min(self::MAX_SURVIVOR_GROWTH, $growth);
         $sum = 0.0;
         foreach ($byAge as $age => $mrr) {
-            $sum += $mrr / $step ** (int) $age;
+            $sum += $mrr / $step ** min((int) $age, $horizon);
         }
 
         return $sum;
@@ -770,10 +865,10 @@ final class PaybackReport
 
     /**
      * The rows' verdicts counted, with the spend each holds, and the rows
-     * that return the most and the least: over the rows worked out (a page),
-     * which come most spend first.
+     * that return the most and the least: over the rows of the page answered,
+     * never the one past it a page is read with to say whether more remain.
      *
-     * @param list<array<string, mixed>> $rows
+     * @param list<array<string, mixed>> $rows build()'s rows, cut to the page
      * @return array<string, mixed>
      */
     public static function summary(array $rows): array

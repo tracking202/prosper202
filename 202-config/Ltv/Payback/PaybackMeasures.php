@@ -69,6 +69,25 @@ final class PaybackMeasures
     {
     }
 
+    /** Whether an older cancellation lacks the billing state needed for this report. */
+    public function hasUnknownScheduledCancellation(int $userId, int $asOf): bool
+    {
+        $stmt = $this->conn->prepareRead(
+            "SELECT 1 FROM 202_subscriptions
+             WHERE user_id = ? AND status = 'canceled' AND canceled_at > ?
+               AND status_before_cancel IS NULL LIMIT 1"
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $asOf]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    private static function statusAt(string $alias): string
+    {
+        return "CASE WHEN $alias.status = 'canceled' AND $alias.canceled_at > ?
+                    THEN COALESCE($alias.status_before_cancel, 'canceled') ELSE $alias.status END";
+    }
+
     /**
      * Customers first seen in the window, by source: everyone identified
      * (`new_customers`, sign-ups and leads included), those of them who have
@@ -80,12 +99,14 @@ final class PaybackMeasures
      *
      * @return list<array{id: ?int, name: ?string, new_customers: int, new_paying: int, new_on_trial: int}>
      */
-    public function newCustomers(int $userId, string $by, ?int $from, ?int $to): array
+    public function newCustomers(int $userId, string $by, ?int $from, ?int $to, ?int $asOf = null): array
     {
         [$sourceJoin, $id, $name] = $this->source($by);
         $where = 'c.user_id = ? AND c.merged_into_customer_id IS NULL';
-        $types = 'i';
-        $binds = [$userId];
+        $asOf ??= time();
+        // The expression appears twice, followed by the trial and account predicates.
+        $types = 'iiii';
+        $binds = [$asOf, $asOf, $asOf, $userId];
         if ($from !== null) {
             $where .= ' AND c.first_seen_time >= ?';
             $types .= 'i';
@@ -96,17 +117,19 @@ final class PaybackMeasures
             $types .= 'i';
             $binds[] = $to;
         }
+        $payerStatus = self::statusAt('ps');
+        $trialStatus = self::statusAt('ts');
         $paying = "(c.total_revenue > 0 OR EXISTS (
                         SELECT 1 FROM 202_subscriptions ps
                         WHERE ps.customer_id = c.customer_id AND ps.user_id = c.user_id
-                          AND ps.status IN ('active', 'past_due') AND ps.mrr > 0))";
+                          AND ($payerStatus) IN ('active', 'past_due') AND ps.mrr > 0))";
         $stmt = $this->conn->prepareRead(
             "SELECT $id AS id, $name AS name, COUNT(*) AS new_customers,
                     COALESCE(SUM($paying), 0) AS new_paying,
                     COALESCE(SUM(NOT $paying AND EXISTS (
                         SELECT 1 FROM 202_subscriptions ts
                         WHERE ts.customer_id = c.customer_id AND ts.user_id = c.user_id
-                          AND ts.status = 'trialing')), 0) AS new_on_trial
+                          AND ($trialStatus) = 'trialing')), 0) AS new_on_trial
              FROM 202_customers c
              $sourceJoin
              WHERE $where
@@ -174,7 +197,8 @@ final class PaybackMeasures
 
     /**
      * Subscriptions in $currency by source as they stand: customers with one
-     * billing (`paying_customers`: active or past due with positive MRR), their
+     * billing (`paying_customers`: active, past due or scheduled to cancel,
+     * with positive MRR), their
      * MRR, how many bill yearly, the subscriptions in another currency (left out, for the
      * report to say so), and churn's two counts over the last
      * CHURN_WINDOW_DAYS: cancellations, and `exposure_months`, the months
@@ -210,14 +234,19 @@ final class PaybackMeasures
         // payments recorded on the account, its start for a non-trial paid plan.
         $billsFrom = $recordsPayments
             ? 'paid.first_paid'
-            : "CASE WHEN s.status <> 'trialing' AND s.mrr > 0 THEN s.started_at END";
+            : "CASE WHEN s.status <> 'trialing' AND s.mrr > 0
+                    AND COALESCE(s.status_before_cancel, 'active') IN ('active', 'past_due')
+                    THEN s.started_at END";
         $paidJoin = $recordsPayments
             ? 'LEFT JOIN (SELECT subscription_id, MIN(occurred_at) AS first_paid FROM 202_revenue_events
                           WHERE user_id = ? AND subscription_id IS NOT NULL AND amount > 0
                           GROUP BY subscription_id) paid ON paid.subscription_id = s.subscription_id'
             : '';
         $live = "s.status IN ('active', 'past_due')";
-        $billing = "($live AND s.mrr > 0)";
+        $statusAt = self::statusAt('s');
+        $billing = "(($statusAt) IN ('active', 'past_due') AND s.mrr > 0)";
+        $exposed = "($live OR (s.status = 'canceled'
+            AND COALESCE(s.status_before_cancel, 'active') IN ('active', 'past_due')))";
         $stmt = $this->conn->prepareRead(
             "SELECT $id AS id, $name AS name,
                     COUNT(DISTINCT CASE WHEN $billing AND s.currency = ? THEN s.customer_id END)
@@ -226,9 +255,10 @@ final class PaybackMeasures
                     COALESCE(SUM($billing AND s.currency = ?), 0) AS active,
                     COALESCE(SUM($billing AND s.currency = ? AND s.billing_interval = 'year'), 0)
                         AS active_annual,
-                    COALESCE(SUM(s.status = 'canceled' AND s.currency = ? AND s.canceled_at >= ?
-                        AND $billsFrom IS NOT NULL AND $billsFrom <= s.canceled_at), 0) AS canceled_in_window,
-                    COALESCE(SUM(CASE WHEN s.currency = ? AND ($live OR s.status = 'canceled')
+                    COALESCE(SUM(s.status = 'canceled' AND $exposed AND s.currency = ? AND s.canceled_at > ?
+                        AND s.canceled_at <= ? AND $billsFrom IS NOT NULL AND $billsFrom < s.canceled_at), 0)
+                        AS canceled_in_window,
+                    COALESCE(SUM(CASE WHEN s.currency = ? AND $exposed
                         AND $billsFrom IS NOT NULL
                         THEN GREATEST(0, CAST(LEAST(COALESCE(s.canceled_at, ?), ?) AS SIGNED)
                             - CAST(GREATEST($billsFrom, ?) AS SIGNED)) END), 0) AS exposure_seconds,
@@ -242,10 +272,11 @@ final class PaybackMeasures
         );
         // The select's placeholders, then the payments join's, then the WHERE's.
         $values = [
-            $currency, $currency, $currency, $currency, $currency, $windowStart,
-            $currency, $now, $now, $windowStart, $currency,
+            $now, $currency, $now, $currency, $now, $currency, $now, $currency,
+            $currency, $windowStart, $now, $currency, $now, $now, $windowStart,
+            $now, $currency,
         ];
-        $types = 'sssssisiiis';
+        $types = 'isisisis' . 'siisiii' . 'is';
         if ($recordsPayments) {
             $values[] = $userId;
             $types .= 'i';
@@ -275,8 +306,8 @@ final class PaybackMeasures
             $ageValues[] = $userId;
             $ageTypes .= 'i';
         }
-        array_push($ageValues, $userId, $currency);
-        $this->conn->bind($ages, $ageTypes . 'is', $ageValues);
+        array_push($ageValues, $userId, $now, $currency);
+        $this->conn->bind($ages, $ageTypes . 'iis', $ageValues);
         $byAge = [];
         foreach ($this->conn->fetchAll($ages) as $row) {
             $key = self::idOf($row['id']) ?? 'none';
@@ -327,7 +358,19 @@ final class PaybackMeasures
      * and nothing in the month after it either (this month so far, for the
      * last pair), and the month after the gap, which follows a month with
      * nothing, moves neither contraction nor expansion. A customer who
-     * stopped for a month and came back is not counted as lost.
+     * stopped for a month and came back is not counted as lost, and the
+     * month with nothing counts in `starting` at the month before's revenue:
+     * they were a customer who could have left in it, and leaving it out
+     * would make every late renewal raise revenue churn.
+     *
+     * A month's revenue is each subscription's largest payment in it, summed
+     * over the customer's subscriptions: monthly recurring revenue, not cash.
+     * Two renewals of one subscription in a month (two late in a row, or a
+     * customer's last month holding a late one) are one month's price, so
+     * neither reads as contraction or as twice the revenue lost, and a
+     * prorated upgrade charge beside the new price reads as the new price.
+     * Refunds are left out: the report takes them off revenue per account
+     * (refunds()), and counting them here too would charge them twice.
      *
      * @return array{rows: list<array{id: ?int, name: ?string, starting: float, lost: float,
      *     contraction: float, expansion: float}>, from: int, to: int}
@@ -339,13 +382,20 @@ final class PaybackMeasures
         $lastMonth = $thisMonth->modify('-1 month');
         $local = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
         $stmt = $this->conn->prepareRead(
-            "WITH everything AS (
-                 SELECT re.customer_id, EXTRACT(YEAR_MONTH FROM $local) AS ym, SUM(re.amount) AS rev
+            "WITH by_subscription AS (
+                 SELECT re.customer_id, re.subscription_id, EXTRACT(YEAR_MONTH FROM $local) AS ym,
+                        MAX(re.amount) AS rev
                  FROM 202_revenue_events re
                  INNER JOIN 202_subscriptions s ON s.subscription_id = re.subscription_id AND s.user_id = re.user_id
                  WHERE re.user_id = ? AND re.occurred_at >= ? AND re.occurred_at <= ? AND re.currency = ?
+                   AND re.amount > 0 AND re.event_type IN ('purchase', 'renewal', 'one_time')
                    AND s.billing_interval = 'month' AND s.billing_interval_count = 1
-                 GROUP BY re.customer_id, ym
+                 GROUP BY re.customer_id, re.subscription_id, ym
+             ),
+             everything AS (
+                 SELECT customer_id, ym, SUM(rev) AS rev
+                 FROM by_subscription
+                 GROUP BY customer_id, ym
              ),
              paid AS (
                  SELECT customer_id, ym, rev,
@@ -360,12 +410,14 @@ final class PaybackMeasures
                  SELECT customer_id, rev, COALESCE(before_ym = PERIOD_ADD(ym, -1), 0) AS settled,
                         CASE WHEN next_ym = PERIOD_ADD(ym, 1) THEN next_rev END AS next_rev,
                         COALESCE(next_ym = PERIOD_ADD(ym, 2), 0) OR COALESCE(after_ym = PERIOD_ADD(ym, 2), 0)
-                            AS paid_after
+                            AS paid_after,
+                        CASE WHEN next_ym = PERIOD_ADD(ym, 2) AND PERIOD_ADD(ym, 1) < ? THEN rev ELSE 0 END
+                            AS carried
                  FROM paid
                  WHERE ym >= ? AND ym < ?
              )
              SELECT $id AS id, $name AS name,
-                    COALESCE(SUM(p.rev), 0) AS opening_revenue,
+                    COALESCE(SUM(p.rev + p.carried), 0) AS opening_revenue,
                     COALESCE(SUM(CASE WHEN p.next_rev IS NULL AND NOT p.paid_after THEN p.rev ELSE 0 END), 0) AS lost,
                     COALESCE(SUM(CASE WHEN p.settled AND p.next_rev < p.rev THEN p.rev - p.next_rev ELSE 0 END), 0)
                         AS contraction,
@@ -376,11 +428,12 @@ final class PaybackMeasures
              $sourceJoin
              GROUP BY $id, $name"
         );
-        $this->conn->bind($stmt, 'iiisiii', [
+        $this->conn->bind($stmt, 'iiisiiii', [
             $userId,
             $first->modify('-1 month')->getTimestamp(),
             $now,
             $currency,
+            (int) $lastMonth->format('Ym'),
             (int) $first->format('Ym'),
             (int) $lastMonth->format('Ym'),
             $userId,

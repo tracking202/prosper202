@@ -9,6 +9,8 @@ use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\MysqlCustomerRepository;
+use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\Payback\PaybackMargin;
 use Prosper202\Ltv\Payback\PaybackMeasures;
 
@@ -336,6 +338,128 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         ], $rows);
     }
 
+    public function testSubscriptionCancellationIsCountedOnlyOnceItsEffectiveTimeIsReached(): void
+    {
+        $this->addChurnCases();
+        $asOf = self::utc('2026-12-15 12:00');
+        $effectiveAt = $asOf + 1;
+        $this->exec("UPDATE 202_subscriptions SET canceled_at = $effectiveAt WHERE subscription_id = 4");
+
+        $measures = new PaybackMeasures(new Connection(self::$db));
+        $before = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $asOf));
+        $at = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $effectiveAt));
+
+        self::assertSame(0, $before['20']['canceled_in_window']);
+        self::assertSame(1, $at['20']['canceled_in_window']);
+        self::assertSame(35 * 86400 / PaybackMeasures::MONTH_SECONDS, $before['20']['exposure_months']);
+    }
+
+    public function testCancellationNeedsPositivePaidExposureWithinTheWindow(): void
+    {
+        $this->exec('DELETE FROM 202_revenue_events WHERE subscription_id = 6 AND user_id = 1');
+        $effectiveAt = self::utc('2026-12-15 12:00');
+        $conn = new Connection(self::$db);
+        $repository = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
+        $repository->recordEvent(1, 's6', 'renewal', [
+            'occurred_at' => $effectiveAt, 'amount' => 40, 'currency' => 'USD', 'idempotency_key' => 'first-payment',
+        ]);
+        $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $effectiveAt, 'currency' => 'USD']);
+        $measures = new PaybackMeasures($conn);
+        foreach ([$effectiveAt - 1, $effectiveAt, $effectiveAt + 1] as $time) {
+            $rows = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $time));
+            self::assertSame(0, $rows['none']['canceled_in_window']);
+            self::assertSame(0.0, $rows['none']['exposure_months']);
+        }
+
+        $this->exec('UPDATE 202_revenue_events SET occurred_at = ' . ($effectiveAt - 1)
+            . ' WHERE subscription_id = 6 AND user_id = 1');
+        $at = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $effectiveAt));
+        self::assertSame(1, $at['none']['canceled_in_window']);
+        self::assertSame(1 / PaybackMeasures::MONTH_SECONDS, $at['none']['exposure_months']);
+
+        $windowAfter = $effectiveAt + PaybackMeasures::CHURN_WINDOW_DAYS * 86400;
+        $expired = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $windowAfter));
+        self::assertSame(0, $expired['none']['canceled_in_window']);
+        self::assertSame(0.0, $expired['none']['exposure_months']);
+    }
+
+    /** @dataProvider paymentTrackingModes */
+    public function testScheduledCancellationKeepsPayingMetricsUntilItTakesEffect(bool $recordsPayments): void
+    {
+        if (!$recordsPayments) {
+            $this->exec('DELETE FROM 202_revenue_events WHERE user_id = 1');
+        } else {
+            $this->exec('UPDATE 202_customers SET total_revenue = 40 WHERE customer_id = 3');
+        }
+        $asOf = self::utc('2026-12-15 12:00');
+        $effectiveAt = $asOf + 1;
+        $conn = new Connection(self::$db);
+        $repository = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
+        $controller = new PaybackController(self::$db, 1);
+        $measures = new PaybackMeasures($conn);
+        $params = ['by' => 'ppc_network', 'gross_margin_pct' => '80', 'period' => 'alltime', 'other_spend' => '300'];
+        $baseline = $controller->payback($params, $asOf)['total'];
+        $beforeCancel = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $asOf));
+
+        $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $effectiveAt, 'currency' => 'USD']);
+
+        $scheduled = $controller->payback($params, $asOf)['total'];
+        $atCancel = $controller->payback($params, $effectiveAt)['total'];
+        self::assertSame($baseline, $scheduled);
+        self::assertSame(2, $scheduled['measured']['paying_customers']);
+        self::assertSame(55.0, $scheduled['measured']['arpa']);
+        self::assertSame(1, $atCancel['measured']['paying_customers']);
+        self::assertSame(70.0, $atCancel['measured']['arpa']);
+        self::assertSame($baseline['new_customers'] - ($recordsPayments ? 0 : 1), $atCancel['new_customers']);
+        self::assertSame(300.0 / $atCancel['new_customers'], $atCancel['blended']['cac']);
+        self::assertSame($beforeCancel, self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $asOf)));
+
+        $effective = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $effectiveAt));
+        self::assertSame(0.0, $effective['none']['mrr']);
+        self::assertSame([], $effective['none']['mrr_by_age']);
+        self::assertSame(1, $effective['none']['canceled_in_window']);
+    }
+
+    /** @dataProvider paymentTrackingModes */
+    public function testPausedCancellationDoesNotChangePayingCustomersOrChurn(bool $recordsPayments): void
+    {
+        $this->exec("UPDATE 202_subscriptions SET status = 'paused' WHERE subscription_id = 6");
+        if (!$recordsPayments) {
+            $this->exec('DELETE FROM 202_revenue_events WHERE user_id = 1');
+        }
+        $asOf = self::utc('2026-12-15 12:00');
+        $conn = new Connection(self::$db);
+        $repository = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
+        $measures = new PaybackMeasures($conn);
+        $controller = new PaybackController(self::$db, 1);
+        $params = ['gross_margin_pct' => '80', 'period' => 'alltime', 'other_spend' => '300'];
+        $effectiveAt = $asOf + 1;
+        $snapshots = [$asOf, $effectiveAt, $effectiveAt + 1];
+        $baseline = [];
+        foreach ($snapshots as $time) {
+            $baseline[$time] = [
+                $controller->payback($params, $time)['total'],
+                $measures->subscriptions(1, 'ppc_network', 'USD', $time),
+            ];
+        }
+
+        $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $effectiveAt, 'currency' => 'USD']);
+
+        foreach ($snapshots as $time) {
+            self::assertSame($baseline[$time][0], $controller->payback($params, $time)['total']);
+            self::assertSame($baseline[$time][1], $measures->subscriptions(1, 'ppc_network', 'USD', $time));
+        }
+    }
+
+    public function testUnknownHistoricalScheduledCancellationIsReported(): void
+    {
+        $asOf = self::utc('2026-12-15 12:00');
+        $effectiveAt = $asOf + 1;
+        $this->exec("UPDATE 202_subscriptions SET status = 'canceled', canceled_at = $effectiveAt WHERE subscription_id = 6");
+        $this->expectException(ValidationException::class);
+        (new PaybackController(self::$db, 1))->payback(['gross_margin_pct' => '80', 'period' => 'alltime'], $asOf);
+    }
+
     public function testAnAccountRecordingNoPaymentsBillsEachSubscriptionFromItsStart(): void
     {
         $this->addChurnCases();
@@ -399,8 +523,9 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         self::assertSame((new \DateTimeImmutable('2026-12-01 00:00', $zone))->getTimestamp() - 1, $move['to']);
         self::assertSame([
             // May->Jun 50, Jun->Jul 50 (+10), Jul->Aug 60 (-20), Aug->Sep 40
-            // (nothing in September, but back in October: not lost), Oct->Nov 50.
-            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 0.0, 'contraction' => 20.0,
+            // (nothing in September, but back in October: not lost, and
+            // September counts at August's 40), Oct->Nov 50.
+            '10' => ['name' => 'Search', 'starting' => 290.0, 'lost' => 0.0, 'contraction' => 20.0,
                 'expansion' => 10.0],
             'none' => ['name' => null, 'starting' => 40.0, 'lost' => 0.0, 'contraction' => 0.0, 'expansion' => 0.0],
         ], self::byId($move['rows']));
@@ -415,7 +540,10 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             (9, 1, NULL, 'c9', $t, $t, NULL, $t, $t),
             (10, 1, NULL, 'c10', $t, $t, NULL, $t, $t),
             (11, 1, NULL, 'c11', $t, $t, NULL, $t, $t),
-            (12, 1, NULL, 'c12', $t, $t, NULL, $t, $t)");
+            (12, 1, NULL, 'c12', $t, $t, NULL, $t, $t),
+            (13, 1, NULL, 'c13', $t, $t, NULL, $t, $t),
+            (14, 1, NULL, 'c14', $t, $t, NULL, $t, $t),
+            (15, 1, NULL, 'c15', $t, $t, NULL, $t, $t)");
         $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
                 billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
                 current_period_end, canceled_at, created_at, updated_at) VALUES
@@ -423,14 +551,22 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             (9, 1, 9, 's9', 'USD', 'month', 1, 'canceled', 20, $t, $t, $t, $t, $t, $t),
             (10, 1, 10, 's10', 'USD', 'month', 1, 'active', 30, $t, $t, $t, NULL, $t, $t),
             (11, 1, 11, 's11', 'USD', 'month', 1, 'canceled', 10, $t, $t, $t, $t, $t, $t),
-            (12, 1, 12, 's12', 'USD', 'month', 1, 'past_due', 10, $t, $t, $t, NULL, $t, $t)");
+            (12, 1, 12, 's12', 'USD', 'month', 1, 'past_due', 10, $t, $t, $t, NULL, $t, $t),
+            (13, 1, 13, 's13', 'USD', 'month', 1, 'active', 10, $t, $t, $t, NULL, $t, $t),
+            (14, 1, 14, 's14', 'USD', 'month', 1, 'active', 10, $t, $t, $t, NULL, $t, $t),
+            (15, 1, 15, 's15', 'USD', 'month', 1, 'active', 30, $t, $t, $t, NULL, $t, $t)");
         // 8: a $1 first month, then the $49 plan. 9: paid once and left.
         // 10: first paid in April, before the months compared, so its May
         // is not its first month and May -> June is expansion. 11: July's
         // renewal paid late in August beside August's own, then September's,
         // then nothing: only September is lost, and August -> September is
         // no contraction. 12: October, then November's paid late in
-        // December before now: not lost.
+        // December before now: not lost. 13: July's and August's renewals
+        // both paid late, so September holds two: one month's price, no
+        // contraction after it. 14: $10 every month and $4 of September's
+        // refunded: no contraction (refunds are taken off apart). 15: $10,
+        // then a $7 prorated charge on August 1 and the $30 plan: August is
+        // $30, so July -> August is $20 of expansion and nothing contracts.
         $events = [
             [20, 8, 8, 1, '2026-09-15 12:00'],
             [21, 8, 8, 49, '2026-10-15 12:00'],
@@ -445,11 +581,35 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             [30, 11, 11, 10, '2026-09-28 12:00'],
             [31, 12, 12, 10, '2026-10-29 12:00'],
             [32, 12, 12, 10, '2026-12-04 12:00'],
+            [33, 13, 13, 10, '2026-06-28 12:00'],
+            [34, 13, 13, 10, '2026-08-03 12:00'],
+            [35, 13, 13, 10, '2026-09-02 12:00'],
+            [36, 13, 13, 10, '2026-09-28 12:00'],
+            [37, 13, 13, 10, '2026-10-28 12:00'],
+            [38, 13, 13, 10, '2026-11-28 12:00'],
+            [39, 14, 14, 10, '2026-05-15 12:00'],
+            [40, 14, 14, 10, '2026-06-15 12:00'],
+            [41, 14, 14, 10, '2026-07-15 12:00'],
+            [42, 14, 14, 10, '2026-08-15 12:00'],
+            [43, 14, 14, 10, '2026-09-15 12:00'],
+            [44, 14, 14, -4, '2026-09-20 12:00', 'refund'],
+            [45, 14, 14, 10, '2026-10-15 12:00'],
+            [46, 14, 14, 10, '2026-11-15 12:00'],
+            [47, 15, 15, 10, '2026-05-15 12:00'],
+            [48, 15, 15, 10, '2026-06-15 12:00'],
+            [49, 15, 15, 10, '2026-07-15 12:00'],
+            [50, 15, 15, 7, '2026-08-01 12:00'],
+            [51, 15, 15, 30, '2026-08-15 12:00'],
+            [52, 15, 15, 30, '2026-09-15 12:00'],
+            [53, 15, 15, 30, '2026-10-15 12:00'],
+            [54, 15, 15, 30, '2026-11-15 12:00'],
         ];
         $rows = [];
-        foreach ($events as [$id, $customer, $sub, $amount, $when]) {
+        foreach ($events as $event) {
+            [$id, $customer, $sub, $amount, $when] = $event;
+            $type = $event[5] ?? 'renewal';
             $at = self::utc($when);
-            $rows[] = "($id, 1, $customer, 'renewal', $amount, 'USD', $at, 'subscription', $sub, $at)";
+            $rows[] = "($id, 1, $customer, '$type', $amount, 'USD', $at, 'subscription', $sub, $at)";
         }
         $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
                 occurred_at, source, subscription_id, created_at) VALUES ' . implode(', ', $rows));
@@ -457,13 +617,16 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         $measures = new PaybackMeasures(new Connection(self::$db));
         $move = $measures->revenueMovement(1, 'ppc_network', 'USD', 'Asia/Kolkata', self::utc('2026-12-15 12:00'));
         self::assertSame([
-            '10' => ['name' => 'Search', 'starting' => 250.0, 'lost' => 0.0, 'contraction' => 20.0,
+            '10' => ['name' => 'Search', 'starting' => 290.0, 'lost' => 0.0, 'contraction' => 20.0,
                 'expansion' => 10.0],
             // 40 (customer 3) + 1 and 49 (8) + 20 (9) + 10 and 30 (10) + 10,
-            // 20 and 10 (11) + 10 (12); lost: 9's 20, 10's June 30 and 11's
-            // September 10; expansion: 10's May -> June only.
-            'none' => ['name' => null, 'starting' => 200.0, 'lost' => 60.0, 'contraction' => 0.0,
-                'expansion' => 20.0],
+            // 10 and 10 (11) + 10 (12) + 40 (13) + 60 (14) + 120 (15), and
+            // 11's and 13's empty Julys at June's 10 each (12's empty November
+            // is the last month, which starts no pair);
+            // lost: 9's 20, 10's June 30 and 11's September 10; expansion:
+            // 10's May -> June and 15's July -> August.
+            'none' => ['name' => null, 'starting' => 430.0, 'lost' => 60.0, 'contraction' => 0.0,
+                'expansion' => 40.0],
         ], self::byId($move['rows']));
     }
 
@@ -476,7 +639,7 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         $this->exec("INSERT INTO 202_users (user_id, user_name, user_pass, user_email, user_dash_email, user_time_register,
                 install_hash, user_hash, user_timezone) VALUES (1, 'u1', '', '', '', 0, '', '', 'UTC')");
         $this->exec("INSERT INTO 202_users_pref (user_id, user_account_currency) VALUES (1, 'USD')");
-        $now = self::utc('2026-12-01 00:00');
+        $now = self::utc('2026-12-15 12:00');
         $days = 2100;
         $from = $now - $days * self::DAY;
         $rows = [];
@@ -501,6 +664,52 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         } finally {
             $this->exec('DELETE FROM 202_dataengine WHERE user_id = 1');
             $this->exec('DELETE FROM 202_users_pref WHERE user_id = 1');
+        }
+    }
+
+    /**
+     * A page is summarised on the rows it answers: the read takes one row
+     * past the page so `truncated` is a fact, and that row is in no count,
+     * verdict or best and worst source (GET /reports/payback, Analyze ›
+     * Payback and `p202 ltv payback` all answer through the controller).
+     */
+    public function testAPageIsSummarisedOnTheRowsItAnswers(): void
+    {
+        // Spend on both of account 1's accounts its new customers came through.
+        $this->exec('TRUNCATE TABLE 202_dataengine');
+        $click = self::utc('2026-11-05 12:00');
+        $this->exec("INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_account_id, clicks, cost) VALUES
+            (1, 901, $click, 2, 1, 900), (1, 902, $click, 3, 1, 10)");
+        try {
+            $controller = new PaybackController(self::$db, 1);
+            $params = ['by' => 'ppc_account', 'gross_margin_pct' => '80',
+                'time_from' => (string) self::utc('2026-11-01 00:00'),
+                'time_to' => (string) self::utc('2026-11-30 23:59')];
+            $now = self::utc('2026-12-15 12:00');
+            $whole = $controller->payback($params, $now);
+            self::assertFalse($whole['truncated']);
+            self::assertGreaterThanOrEqual(2, count($whole['data']), 'two sources, so a page of one leaves one out');
+
+            $page = $controller->payback($params + ['limit' => '1'], $now);
+            self::assertTrue($page['truncated']);
+            self::assertCount(1, $page['data']);
+            self::assertSame($whole['data'][0]['id'], $page['data'][0]['id']);
+            $summary = $page['summary'];
+            self::assertSame(1, $summary['sources'], 'the row past the page is not counted');
+            self::assertSame(1, array_sum($summary['verdicts']));
+            self::assertNotNull($whole['summary']['best'], 'the whole answer names a best source');
+            self::assertNotSame($whole['summary']['best']['id'], $whole['summary']['worst']['id']);
+            self::assertEqualsWithDelta($page['data'][0]['spend'], $summary['spend'], 1e-9);
+            foreach (['best', 'worst'] as $end) {
+                self::assertSame($page['data'][0]['id'], $summary[$end]['id'] ?? null, "$end names the page's row");
+            }
+            self::assertSame($whole['total'], $page['total'], 'the total is the account\'s on every page');
+
+            $next = $controller->payback($params + ['limit' => '1', 'offset' => '1'], $now);
+            self::assertSame(1, $next['summary']['sources']);
+            self::assertSame($whole['data'][1]['id'], $next['data'][0]['id']);
+        } finally {
+            $this->exec('TRUNCATE TABLE 202_dataengine');
         }
     }
 }

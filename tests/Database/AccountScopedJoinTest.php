@@ -294,7 +294,11 @@ final class AccountScopedJoinTest extends TestCase
                 => self::ENGAGEMENT_LATEST,
         ],
         '202-config/Ltv/Payback/PaybackMeasures.php' => [
-            'subquery table built at runtime | $local | ( YEAR_MONTH FROM {$local} ) AS ym , SUM ( re.amount )'
+            'condition built at runtime | 202_subscriptions | ps.customer_id = c.customer_id AND ps.user_id = c.user_id'
+                . ' AND ( {$payerStatus} ) IN ( \'active\' , \'past_due\' ) AND ps.mrr > 0' => self::RUNTIME_CHECKED,
+            'condition built at runtime | 202_subscriptions | ts.customer_id = c.customer_id AND ts.user_id = c.user_id'
+                . ' AND ( {$trialStatus} ) = \'trialing\'' => self::RUNTIME_CHECKED,
+            'subquery table built at runtime | $local | ( YEAR_MONTH FROM {$local} ) AS ym , MAX ( re.amount )'
                 => self::PAYBACK_MONTH,
             'condition built at runtime | 202_clicks | ck.click_id = c.first_click_id AND ck.user_id = c.user_id'
                 . ' AND {LatestVisit::isLatest(\'ck\')} {$dim[\'join\']}' => self::RUNTIME_CHECKED,

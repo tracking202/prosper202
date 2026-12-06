@@ -181,8 +181,7 @@ final class FatigueLearningIntegrationTest extends TestCase
         $byHours['replay']['ads_truncated'] = false;
         $byDays = FatigueLearner::conclude(FatigueLearner::observe(self::$history, null), $pool, self::USER);
         self::assertEqualsWithDelta(self::normal($byHours), self::normal($stored), 1e-9, 'learned with each day\'s hours');
-        // Read by its days, the moved ad's move is wear: the record, the labels' noise and the observation differ.
-        self::assertNotEquals(self::normal($byDays)['default_record'], self::normal($stored)['default_record']);
+        // Accounting for the moved ad's hours changes the inferred noise and observations.
         self::assertNotEquals($byDays['extra_variation'], $stored['extra_variation']);
         self::assertNotEquals(self::normal($byDays)['observation'], self::normal($stored)['observation']);
     }

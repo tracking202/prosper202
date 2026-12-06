@@ -5874,6 +5874,8 @@ class UPGRADE
                 // A rotated LTV webhook secret signs alongside the new one
                 // until it expires (previous_secret, previous_secret_expires_at).
                 \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
+                // Preserve the previous billing state of a scheduled cancellation.
+                \Prosper202\Database\Tables\LtvTables::subscriptions(),
                 // The payback model fitted from each account's customers
                 // (Prosper202\Ltv\Payback\Learning\PaybackLearningStore).
                 \Prosper202\Database\Tables\LtvTables::paybackLearning(),
