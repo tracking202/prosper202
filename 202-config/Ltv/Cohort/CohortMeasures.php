@@ -83,8 +83,8 @@ final class CohortMeasures
     /** The revenue event (`re`) is not the offsetting adjustment of a deleted conversion. */
     private const string EVENT_NOT_A_VOID = "(re.idempotency_key IS NULL OR re.idempotency_key NOT LIKE 'void:conv:%')";
 
-    private ?string $population = null;
-    private ?string $sourceMap = null;
+    private bool $populationCreated = false;
+    private bool $sourceMapCreated = false;
 
     public function __construct(private readonly Connection $conn)
     {
@@ -97,23 +97,20 @@ final class CohortMeasures
     public function stageSources(int $userId, string $by, int $from, int $to, int $now): bool
     {
         $dimension = self::JOINS[$by] ?? throw new \InvalidArgumentException("No source dimension named $by");
-        $suffix = bin2hex(random_bytes(8));
-        $population = 'p202_cohort_people_' . $suffix;
-        $sources = 'p202_cohort_sources_' . $suffix;
         try {
-            $this->run("CREATE TEMPORARY TABLE $population (
+            $this->run("CREATE TEMPORARY TABLE p202_cohort_people (
                 customer_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL,
                 first_click_id BIGINT UNSIGNED NULL, first_paid BIGINT UNSIGNED NOT NULL,
                 last_active BIGINT UNSIGNED NOT NULL, latest_time BIGINT UNSIGNED NULL,
                 INDEX by_latest (latest_time), INDEX by_click (first_click_id, user_id, latest_time)
             ) ENGINE=InnoDB");
-            $this->population = $population;
-            $this->run("CREATE TEMPORARY TABLE $sources (
+            $this->populationCreated = true;
+            $this->run("CREATE TEMPORARY TABLE p202_cohort_sources (
                 customer_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
                 source_id BIGINT UNSIGNED NULL, source_name TEXT CHARACTER SET utf8mb4 NULL,
                 INDEX by_customer (customer_id, user_id), INDEX by_source (source_id)
             ) ENGINE=InnoDB");
-            $this->sourceMap = $sources;
+            $this->sourceMapCreated = true;
         } catch (\Throwable $error) {
             $this->clearStaging();
             error_log('Cohort temporary tables unavailable: ' . $error->getMessage());
@@ -128,14 +125,14 @@ final class CohortMeasures
              WHERE cu.first_paid >= ? AND cu.first_paid < ?",
             'iiiiiiii',
             [$userId, $now, $now, $now, $userId, $userId, $from, $to],
-            $population,
+            'INSERT INTO p202_cohort_people VALUES ',
             'ssssss'
         );
 
         $select = "SELECT p.customer_id, p.user_id, {$dimension['id']}, {$dimension['name']}";
         $stmt = $this->conn->prepareRead(
-            "SELECT MIN(latest_time) AS lo, MAX(latest_time) AS hi FROM $population
-             WHERE latest_time IS NOT NULL GROUP BY latest_time DIV 604800"
+            'SELECT MIN(latest_time) AS lo, MAX(latest_time) AS hi FROM p202_cohort_people
+             WHERE latest_time IS NOT NULL GROUP BY latest_time DIV 604800'
         );
         foreach ($this->conn->fetchAll($stmt) as $week) {
             $lo = (int) $week['lo'];
@@ -143,13 +140,13 @@ final class CohortMeasures
             // Constant time bounds let both engines prune the click partitions
             // before probing the primary key for the tracked latest visit.
             $this->copyRows(
-                "$select FROM $population p
+                "$select FROM p202_cohort_people p
                  INNER JOIN 202_clicks ck ON ck.click_id = p.first_click_id AND ck.user_id = p.user_id
                     AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ?
                  {$dimension['join']} WHERE p.latest_time BETWEEN ? AND ?",
                 'iiii',
                 [$lo, $hi, $lo, $hi],
-                $sources,
+                'INSERT INTO p202_cohort_sources VALUES ',
                 'ssss'
             );
         }
@@ -157,17 +154,17 @@ final class CohortMeasures
         // Ordinary clicks and old data need not have a latest-visit entry.
         // Scan the account's clicks once and probe the indexed staged rows.
         $missing = $this->conn->fetchOne($this->conn->prepareRead(
-            "SELECT 1 FROM $population WHERE latest_time IS NULL AND first_click_id IS NOT NULL LIMIT 1"
+            'SELECT 1 FROM p202_cohort_people WHERE latest_time IS NULL AND first_click_id IS NOT NULL LIMIT 1'
         ));
         if ($missing !== null) {
             $this->copyRows(
                 "$select FROM 202_clicks ck
-                 STRAIGHT_JOIN $population p ON p.first_click_id = ck.click_id AND p.user_id = ck.user_id
+                 STRAIGHT_JOIN p202_cohort_people p ON p.first_click_id = ck.click_id AND p.user_id = ck.user_id
                     AND p.latest_time IS NULL
                  {$dimension['join']} WHERE ck.user_id = ?",
                 'i',
                 [$userId],
-                $sources,
+                'INSERT INTO p202_cohort_sources VALUES ',
                 'ssss'
             );
         }
@@ -178,24 +175,29 @@ final class CohortMeasures
     /** Drop the request's connection-local tables. */
     public function clearStaging(): void
     {
-        foreach ([$this->sourceMap, $this->population] as $table) {
-            if ($table !== null) {
-                try {
-                    $this->run("DROP TEMPORARY TABLE IF EXISTS $table");
-                } catch (\Throwable $error) {
-                    error_log('Cohort temporary table cleanup failed: ' . $error->getMessage());
-                }
+        try {
+            if ($this->sourceMapCreated) {
+                $this->run('DROP TEMPORARY TABLE IF EXISTS p202_cohort_sources');
             }
+        } catch (\Throwable $error) {
+            error_log('Cohort source staging cleanup failed: ' . $error->getMessage());
         }
-        $this->sourceMap = $this->population = null;
+        try {
+            if ($this->populationCreated) {
+                $this->run('DROP TEMPORARY TABLE IF EXISTS p202_cohort_people');
+            }
+        } catch (\Throwable $error) {
+            error_log('Cohort population staging cleanup failed: ' . $error->getMessage());
+        }
+        $this->sourceMapCreated = $this->populationCreated = false;
     }
 
     /** @return array{string, list<int>} */
     private function population(int $userId, int $now): array
     {
-        return $this->population === null
-            ? ['(' . $this->paying() . ')', [$userId, $now, $now, $now, $userId, $userId]]
-            : [$this->population, []];
+        return $this->populationCreated
+            ? ['p202_cohort_people', []]
+            : ['(' . $this->paying() . ')', [$userId, $now, $now, $now, $userId, $userId]];
     }
 
     /**
@@ -205,7 +207,7 @@ final class CohortMeasures
      *
      * @param list<int> $values
      */
-    private function copyRows(string $query, string $types, array $values, string $table, string $rowTypes): void
+    private function copyRows(string $query, string $types, array $values, string $insert, string $rowTypes): void
     {
         $stream = tmpfile();
         if ($stream === false) {
@@ -228,8 +230,7 @@ final class CohortMeasures
                     array_push($batch, ...json_decode($line, true, 512, JSON_THROW_ON_ERROR));
                 }
                 if ($count > 0) {
-                    $query = "INSERT INTO $table VALUES " . implode(',', array_fill(0, $count, $placeholders));
-                    $this->run($query, str_repeat($rowTypes, $count), $batch);
+                    $this->run($insert . implode(',', array_fill(0, $count, $placeholders)), str_repeat($rowTypes, $count), $batch);
                 }
             }
         } finally {
@@ -518,9 +519,9 @@ final class CohortMeasures
         if (!isset(self::JOINS[$by])) {
             throw new \InvalidArgumentException("No source dimension named $by");
         }
-        if ($this->sourceMap !== null) {
+        if ($this->sourceMapCreated) {
             return [
-                "LEFT JOIN {$this->sourceMap} sm ON sm.customer_id = cu.customer_id AND sm.user_id = cu.user_id",
+                'LEFT JOIN p202_cohort_sources sm ON sm.customer_id = cu.customer_id AND sm.user_id = cu.user_id',
                 'sm.source_id',
                 'sm.source_name',
             ];
