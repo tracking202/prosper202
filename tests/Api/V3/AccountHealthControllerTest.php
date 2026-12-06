@@ -921,6 +921,67 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testAdjacentCurrencyReportsNeedASeparatorWhenBothLayoutsFit(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $pairs = [
+            [
+                ['Campaign,Campaign type,Campaign status,Bid strategy type,Cost (EUR)', 'Maple,Search,Enabled,Target ROAS,117'],
+                ['Campaign,Conv. value,Currency code,Clicks', 'Maple,48,USD,9'],
+            ],
+            [
+                ['Campaign,Cost (EUR),Campaign status', 'Maple,117,Enabled'],
+                ['Campaign;Campaign type;Conv. value (USD)', 'Spring, 2026, US;Search;48'],
+            ],
+        ];
+        foreach (["\n", "\r\n"] as $newline) {
+            foreach ($pairs as [$spend, $value]) {
+                $first = implode($newline, $spend);
+                $second = implode($newline, $value);
+                foreach ([1 => 'Separate pasted reports', 2 => 'multiple currencies'] as $lines => $message) {
+                    try {
+                        $controller->check(['export' => $first . str_repeat($newline, $lines) . $second]);
+                        self::fail('accepted a paste that could drop the second report and its currency');
+                    } catch (ValidationException $e) {
+                        self::assertStringContainsString($message, $e->getFieldErrors()['export'] ?? '');
+                    }
+                }
+                $compatible = $controller->check([
+                    'export' => $first . $newline . $newline . str_replace('USD', 'EUR', $second),
+                ])['data'];
+                self::assertSame(2, $compatible['read']['reports']);
+                self::assertSame(117.0, $compatible['totals']['cost']);
+            }
+        }
+    }
+
+    public function testAdjacentNegativeKeywordReportNeedsASeparatorInEveryDialect(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $newline) {
+            $first = implode($newline, [
+                'Campaign,Ad group,Keyword,Match type,Clicks,Cost (EUR),Conversions',
+                'Maple,Home,oak desk,Exact,23,28,1',
+            ]);
+            foreach ([',', ';', "\t"] as $delimiter) {
+                $second = implode($newline, [
+                    implode($delimiter, ['Campaign', 'Ad group', 'Negative keyword', 'Match type']),
+                    implode($delimiter, ['Maple', 'Home', 'oak desk', 'Exact']),
+                ]);
+                try {
+                    $controller->check(['export' => $first . $newline . $second]);
+                    self::fail('accepted a paste that drops negative keywords');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
+                }
+                $separated = $controller->check(['export' => $first . $newline . $newline . $second])['data'];
+                self::assertSame(2, $separated['read']['reports']);
+                self::assertSame(1, $separated['read']['keywords']);
+                self::assertSame(1, $separated['read']['negatives']);
+            }
+        }
+    }
+
     public function testShortAdsWithCurrencyLikeHeadlinesRemainAdRows(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);

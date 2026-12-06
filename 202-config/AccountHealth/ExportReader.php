@@ -649,13 +649,15 @@ final class ExportReader
             $activeContinues = $sameDelimiter
                 ? ($fitsActive && self::fitsReportRow($next, $activeColumns))
                 : self::corroboratesReportLayout($chunk, $activeDelimiter, $offset, $activeColumns, stopAtHeader: true);
+            $newNegativeReport = self::hasNegativeReportColumns($columns) && !in_array('negkw', $activeColumns, true);
             if (
                 $activeContinues
-                && (!$sameDelimiter || !self::changesMoneyHeader($activeHeader, $activeColumns, $header, $columns))
+                && !$newNegativeReport
+                && !self::changesMoneyHeader($activeHeader, $activeColumns, $header, $columns)
             ) {
                 continue;
             }
-            if (self::corroboratesReportLayout($chunk, $delimiter, $offset, $columns, $activeContinues)) {
+            if (self::corroboratesReportLayout($chunk, $delimiter, $offset, $columns, $activeContinues && !$newNegativeReport)) {
                 return true;
             }
         }
@@ -671,6 +673,13 @@ final class ExportReader
      */
     private static function changesMoneyHeader(array $activeHeader, array $activeColumns, array $header, array $columns): bool
     {
+        if (
+            array_intersect(['currency_code', 'currency'], $columns) !== []
+            && array_intersect(['currency_code', 'currency'], $activeColumns) === []
+            && array_intersect(self::MONEY_KEYS, $columns) !== []
+        ) {
+            return true;
+        }
         $activeUnits = [];
         foreach ($activeColumns as $i => $key) {
             if (in_array($key, self::MONEY_KEYS, true) && ($unit = self::currencyOf($activeHeader[$i])) !== null) {
@@ -691,8 +700,17 @@ final class ExportReader
     /** @param list<?string> $columns */
     private static function hasReportColumns(array $columns): bool
     {
-        return array_intersect(self::REPORT_DIMENSIONS, $columns) !== []
-            && array_intersect(self::ADDITIVE_METRICS, $columns) !== [];
+        return self::hasNegativeReportColumns($columns)
+            || (array_intersect(self::REPORT_DIMENSIONS, $columns) !== []
+                && array_intersect(self::ADDITIVE_METRICS, $columns) !== []);
+    }
+
+    /** @param list<?string> $columns */
+    private static function hasNegativeReportColumns(array $columns): bool
+    {
+        return in_array('negkw', $columns, true)
+            && in_array('match', $columns, true)
+            && array_intersect(['campaign', 'adgroup'], $columns) !== [];
     }
 
     /** @param list<?string> $columns */
@@ -731,6 +749,18 @@ final class ExportReader
                 }
                 $hasEvidence = false;
                 continue;
+            }
+            // A negative-keyword layout needs an actual keyword and match
+            // type even when it has no performance figures.
+            if (self::hasNegativeReportColumns($columns)) {
+                $keyword = $row[array_search('negkw', $columns, true)] ?? '';
+                $match = $row[array_search('match', $columns, true)] ?? '';
+                if (
+                    in_array(strtolower($keyword), self::EMPTY_DIMENSIONS, true)
+                    || preg_match('/\b(?:exact|phrase|broad)\b/i', $match) !== 1
+                ) {
+                    continue;
+                }
             }
             // A dimension-only row can precede the evidence in either layout.
             if (count($row) > 1 && (!$needsObservedValue || self::fitsReportRow($row, $columns, true))) {
