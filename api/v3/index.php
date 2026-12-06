@@ -832,6 +832,10 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // How big a split test has to be, from the figures given
+            // (TestPlansController): a calculator, reading no account data
+            // but the account's zone for today's date.
+            $r->get('/test-plan',  fn() => $crud(\Api\V3\Controllers\TestPlansController::class)->calculator($queryParams));
             // Which ads are wearing out and when to have the next one live:
             // spend and cost per sale throughout, so campaign data.
             $r->get('/fatigue', function () use ($crud, $queryParams, $auth, $db) {
@@ -1134,6 +1138,7 @@ try {
             $r->get('/experiments/{key}/changes', fn($ctx) => $crud($cls)->changes((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/stats', fn($ctx) => $crud($cls)->stats((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/sources', fn($ctx) => $crud($cls)->sources((string) $ctx['key'], $queryParams));
+            $r->get('/experiments/{key}/test-plan', fn($ctx) => $crud($cls)->testPlan((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/insights', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'insights'));
             $r->get('/experiments/{key}/live', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'live'));
             $r->post('/experiments/{key}/edit-link', fn($ctx) => $crud($cls)->editLink((string) $ctx['key'], $payload));
@@ -1284,6 +1289,22 @@ try {
             $auth->requireScope('reports:read');
             $split = \Api\V3\Controllers\SplitTestsController::class;
             return $campaignFigures($split::asSeenBy($crud($split)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures);
+        });
+        // How big that split test has to be, sized from its own clicks
+        // (TestPlansController). A plan is the test's traffic put through
+        // settings the caller chooses (the lift, the window, the filters), so
+        // no masked form of it keeps the traffic hidden: it is asked for, as
+        // Analyze › Test Planner is. GET /reports/test-plan plans from the
+        // figures a caller sends, for any role.
+        $router->get('/landing-pages/{id}/test-plan', function ($ctx) use ($crud, $auth, $db, $queryParams) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            $auth->requireScope('reports:read');
+            return $crud(\Api\V3\Controllers\TestPlansController::class)->landingPage(PathId::of($ctx), $queryParams);
+        });
+        $router->get('/rotators/{id}/rules/{ruleId}/test-plan', function ($ctx) use ($crud, $auth, $db, $queryParams) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            $auth->requireScope('reports:read');
+            return $crud(\Api\V3\Controllers\TestPlansController::class)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams);
         });
 
         // ── Multi-touch attribution ──────────────────────────────────────
@@ -1811,18 +1832,18 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|'
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
                     . 'bot-clicks|budget-curves|hour-by-day|fatigue|account-health|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
-                'split_tests'   => '/landing-pages/{id}/split-test, /rotators/{id}/rules/{ruleId}/split-test',
+                'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
                 'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
-                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/insights|/live|/edit-link]]}',
+                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
                 'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',

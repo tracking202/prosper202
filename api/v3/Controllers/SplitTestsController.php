@@ -113,9 +113,34 @@ final class SplitTestsController
     public function landingPage(int $landingPageId, array $params): array
     {
         ReportFilter::rejectUnknown($params, self::params(true));
-        $metric = self::choice($params, 'metric', self::METRICS, 'conversions');
+        $metric = self::metric($params);
         $settings = self::settings($params);
+        $read = $this->landingPageVersions($landingPageId, $params, $metric);
 
+        return ['data' => [
+            'test' => $read['test'],
+            'clicks_outside_test' => $read['outside'],
+        ] + $this->analysis($read['versions'], $params, $settings, $read['clicks_of'])];
+    }
+
+    /**
+     * Choose which click event counts toward a landing page test.
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function metric(array $params): string
+    {
+        return self::choice($params, 'metric', self::METRICS, 'conversions');
+    }
+
+    /**
+     * Read a page's test and variant counts with the scope for its tested clicks.
+     *
+     * @param array<string, mixed> $params
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, clicks_of: callable}
+     */
+    public function landingPageVersions(int $landingPageId, array $params, string $metric): array
+    {
         $stmt = $this->prepare(
             'SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages
               WHERE landing_page_id = ? AND user_id = ? AND landing_page_deleted = 0 LIMIT 1'
@@ -158,7 +183,7 @@ final class SplitTestsController
                 + ($rows[strtolower($variant['name'])] ?? self::noClicks());
         }
 
-        return ['data' => [
+        return [
             'test' => [
                 'kind' => 'landing_page',
                 'landing_page_id' => $landingPageId,
@@ -166,13 +191,15 @@ final class SplitTestsController
                 'running' => $test['status'] === 1,
                 'metric' => $metric,
             ],
-            'clicks_outside_test' => $outside,
-        ] + $this->analysis($versions, $params, $settings, static fn (array $tested): array => [
-            '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
-            [...$where, 'LOWER(c4.c4) IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
-            [...$binds, ...array_map(static fn (array $v): string => strtolower($v['name']), $tested)],
-            $types . str_repeat('s', count($tested)),
-        ])];
+            'versions' => $versions,
+            'outside' => $outside,
+            'clicks_of' => static fn (array $tested): array => [
+                '202_dataengine de JOIN 202_tracking_c4 c4 ON c4.c4_id = de.c4_id',
+                [...$where, 'LOWER(c4.c4) IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
+                [...$binds, ...array_map(static fn (array $v): string => strtolower($v['name']), $tested)],
+                $types . str_repeat('s', count($tested)),
+            ],
+        ];
     }
 
     /**
@@ -186,7 +213,20 @@ final class SplitTestsController
     {
         ReportFilter::rejectUnknown($params, self::params(false));
         $settings = self::settings($params);
+        $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params);
 
+        return ['data' => ['test' => $read['test']]
+            + $this->analysis($read['versions'], $params, $settings, $read['clicks_of'])];
+    }
+
+    /**
+     * Read a rule's test and destination counts with the scope for its tested clicks.
+     *
+     * @param array<string, mixed> $params
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, clicks_of: callable}
+     */
+    public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params): array
+    {
         $stmt = $this->prepare(
             'SELECT ro.id, ro.name, ru.rule_name FROM 202_rotators AS ro
                JOIN 202_rotator_rules AS ru ON ru.rotator_id = ro.id
@@ -259,7 +299,7 @@ final class SplitTestsController
             $versions[] = ['id' => $id, 'name' => $name, 'weight' => max(0, $weight)] + ($rows[(string) $id] ?? self::noClicks());
         }
 
-        return ['data' => [
+        return [
             'test' => [
                 'kind' => 'rotator_rule',
                 'rotator_id' => $rotatorId,
@@ -267,12 +307,14 @@ final class SplitTestsController
                 'name' => (string) $rule['name'] . ' › ' . (string) $rule['rule_name'],
                 'metric' => 'conversions',
             ],
-        ] + $this->analysis($versions, $params, $settings, static fn (array $tested): array => [
-            '202_dataengine de',
-            [...$where, 'de.rule_redirect_id IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
-            [...$binds, ...array_map(static fn (array $v): int => $v['id'], $tested)],
-            $types . str_repeat('i', count($tested)),
-        ])];
+            'versions' => $versions,
+            'clicks_of' => static fn (array $tested): array => [
+                '202_dataengine de',
+                [...$where, 'de.rule_redirect_id IN (' . implode(', ', array_fill(0, count($tested), '?')) . ')'],
+                [...$binds, ...array_map(static fn (array $v): int => $v['id'], $tested)],
+                $types . str_repeat('i', count($tested)),
+            ],
+        ];
     }
 
     /**
@@ -461,7 +503,7 @@ final class SplitTestsController
      * @param array<string, mixed> $params
      * @return array{0: ?int, 1: int, 2: int}
      */
-    private function span(?array $clicks, array $params): array
+    public function span(?array $clicks, array $params): array
     {
         [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
         $end = min(time(), $to ?? PHP_INT_MAX);
