@@ -904,6 +904,14 @@ try {
             $auth->requirePermission($db, 'access_to_campaign_data');
             return $crud(\Api\V3\Controllers\ChannelMixController::class)->channelMix($queryParams);
         });
+        // Retention and lifetime value by first-payment month, per cohort or
+        // traffic source: counts and money, no customer's details, so it is
+        // the reports'. Revenue a role without access_to_campaign_data would
+        // see masked is refused, not masked.
+        $router->get('/reports/cohort-curves', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\CohortCurvesController::class)->curves($queryParams);
+        });
 
         // Payback months and LTV:CAC per traffic source: the reports' cost
         // beside per-source revenue, churn and expansion, and no customer's
