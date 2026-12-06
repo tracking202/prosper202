@@ -84,9 +84,9 @@ final class AccountHealthControllerTest extends TestCase
             'export',
             'invalid currency amount',
         ];
-        foreach (['EUR 12.34.56', 'EUR 17 23', 'EUR 12€34'] as $amount) {
+        foreach (['EUR 12.34.56', 'EUR 17 23', 'EUR 12€34', 'EUR 0.123.456', 'EUR 01.234,56'] as $amount) {
             yield "invalid grouping in $amount" => [
-                ['export' => "Campaign,Cost\nRoof,$amount\n"],
+                ['export' => "Campaign\tCost\nRoof\t$amount\n"],
                 'export',
                 'invalid currency amount',
             ];
@@ -98,6 +98,11 @@ final class AccountHealthControllerTest extends TestCase
         ];
         yield 'viewable CPM declares a contradictory currency' => [
             ['export' => "Campaign,Cost (CAD),Avg. viewable CPM (EUR)\nRoof,100,0.50\n"],
+            'export',
+            'multiple currencies (CAD, EUR)',
+        ];
+        yield 'value per conversion declares a contradictory currency' => [
+            ['export' => "Campaign,Cost (CAD),Value / conv. (EUR)\nRoof,100,1.25\n"],
             'export',
             'multiple currencies (CAD, EUR)',
         ];
@@ -191,6 +196,10 @@ final class AccountHealthControllerTest extends TestCase
         yield 'amount provided' => ['Avg. CPC (EUR)', '1.25'];
         yield 'amount omitted' => ['Avg. CPC (EUR)', ''];
         yield 'viewable CPM' => ['Avg. viewable CPM (EUR)', '0.50'];
+        yield 'value per conversion' => ['Value / conv. (EUR)', '2.50'];
+        yield 'all conversion value' => ['All conv. value (EUR)', '2.50'];
+        yield 'cost per all conversions' => ['Cost / all conversions (EUR)', '0.50'];
+        yield 'measurable cost' => ['Measurable cost (EUR)', '10'];
     }
 
     public function testACurrencyPrefixPreservesTheSignOfAnAmount(): void
@@ -215,6 +224,17 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame([], $db->preparedSql);
         self::assertSame('EUR', $answer['currency']);
         self::assertSame(34.25, $answer['totals']['cost']);
+    }
+
+    public function testAZeroPrefixedDecimalIsNotTreatedAsThousandsGrouping(): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,Cost\nRoof,EUR 0.123\n",
+        ])['data'];
+
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(0.12, $answer['totals']['cost']);
     }
 
     /** @dataProvider spendHeaders */

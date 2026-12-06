@@ -60,8 +60,10 @@ final class ExportReader
             'avg cpm', 'average cpm', 'cost per thousand impressions', 'cost per 1000 impressions',
             'avg viewable cpm', 'average viewable cpm', 'avg vcpm', 'cost per thousand viewable impressions',
             'avg cpv', 'average cpv', 'cost per view', 'avg cpe', 'average cpe', 'cost per engagement',
-            'cost per interaction', 'cost conv', 'cost all conv', 'cost per conv', 'cost per conversion',
-            'avg cpa', 'average cpa', 'avg cost', 'average cost'],
+            'cost per interaction', 'cost conv', 'cost all conv', 'cost all conversions', 'cost per all conversions',
+            'cost per conv', 'cost per conversion', 'avg cpa', 'average cpa', 'avg cost', 'average cost',
+            'measurable cost', 'value conv', 'value per conv', 'value per conversion',
+            'all conv value', 'all conversion value', 'all conversions value'],
         'currency_code' => ['currency code'],
         'currency' => ['currency'],
         'price_asset' => ['price 1', 'price 2', 'price 3', 'price 4', 'price 5', 'price 6', 'price 7', 'price 8'],
@@ -367,7 +369,7 @@ final class ExportReader
                [0-9]+(?:\.[0-9]+|,[0-9]{1,2})?
               |\.[0-9]+
               |[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?
-              |[0-9]{1,3}(?:\.[0-9]{3})+(?:,[0-9]+)?
+              |[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?
               |[0-9]{1,3}(?:[\x20\x{00A0}\x{202F}][0-9]{3})+(?:\.[0-9]+|,[0-9]{1,2})?
             )\z/ux', $unsigned) !== 1) {
             throw new \InvalidArgumentException('The export has an invalid currency amount; use a value such as EUR 12.50.');
