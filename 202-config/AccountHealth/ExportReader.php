@@ -629,7 +629,10 @@ final class ExportReader
             }
             $header = $sameDelimiter ? $current : (self::csv($rawHeader, $delimiter)[0] ?? []);
             $columns = array_map([self::class, 'columnOf'], $header);
-            if (!self::hasReportColumns($columns)) {
+            $monetarySettings = self::hasCampaignSettingsColumns($columns)
+                && array_intersect(self::MONEY_KEYS, $columns) !== []
+                && $columns !== $activeColumns;
+            if (!self::hasReportColumns($columns) && !$monetarySettings) {
                 continue;
             }
             if ($followsReportDates) {
@@ -649,7 +652,7 @@ final class ExportReader
             $movesCurrency = $currencyColumns !== []
                 && $currencyColumns !== array_intersect($activeColumns, ['currency_code', 'currency'])
                 && array_intersect(self::MONEY_KEYS, $columns) !== [];
-            if ($activeContinues && !$newNegativeReport && !$changesHeaderUnit && !$movesCurrency) {
+            if ($activeContinues && !$newNegativeReport && !$changesHeaderUnit && !$movesCurrency && !$monetarySettings) {
                 continue;
             }
             $candidateContinues = self::corroboratesReportLayout(
@@ -658,7 +661,8 @@ final class ExportReader
                 $offset,
                 $columns,
                 $activeContinues,
-                requireRowCurrency: $activeContinues && $movesCurrency && !$changesHeaderUnit
+                requireRowCurrency: $activeContinues && $movesCurrency && !$changesHeaderUnit,
+                requireSettingsMoney: $monetarySettings
             );
             if (!$candidateContinues) {
                 continue;
@@ -768,7 +772,8 @@ final class ExportReader
         array $columns,
         bool $needsCoverage = false,
         bool $stopAtHeader = false,
-        bool $requireRowCurrency = false
+        bool $requireRowCurrency = false,
+        bool $requireSettingsMoney = false
     ): bool {
         $rows = self::rows($text, $delimiter, $offset);
         $rows->rewind();
@@ -797,6 +802,7 @@ final class ExportReader
                 }
                 $hasEvidence = false;
                 $requireRowCurrency = false;
+                $requireSettingsMoney = false;
                 continue;
             }
             if (self::hasNegativeReportColumns($columns)) {
@@ -808,7 +814,8 @@ final class ExportReader
                 }
                 $rowHasEvidence = !in_array(strtolower($keyword), self::EMPTY_DIMENSIONS, true) && $match !== '';
             } elseif (self::hasCampaignSettingsColumns($columns)) {
-                $rowHasEvidence = self::corroboratesCampaignSettings($columns, $row);
+                $rowHasEvidence = self::corroboratesCampaignSettings($columns, $row)
+                    && (!$requireSettingsMoney || self::fitsReportRow($row, $columns, true, $requireRowCurrency));
             } else {
                 // A dimension-only row can precede measured evidence.
                 $rowHasEvidence = count($row) > 1 && (
@@ -843,6 +850,7 @@ final class ExportReader
         $hasMetric = false;
         $hasMoney = false;
         $hasCurrency = false;
+        $measureMoney = $requireRowCurrency || ($needsMetric && self::hasCampaignSettingsColumns($columns));
         foreach ($columns as $i => $key) {
             $cell = $row[$i] ?? '';
             if (in_array(strtolower($cell), self::EMPTY_DIMENSIONS, true)) {
@@ -853,7 +861,7 @@ final class ExportReader
                 $hasCurrency = $hasCurrency || MinorUnits::supports(strtoupper($cell));
             }
             $isMoney = in_array($key, self::MONEY_KEYS, true);
-            if (!in_array($key, self::ADDITIVE_METRICS, true) && !($requireRowCurrency && $isMoney)) {
+            if (!in_array($key, self::ADDITIVE_METRICS, true) && !($measureMoney && $isMoney)) {
                 continue;
             }
             if (!$isMoney && preg_match('/[\p{L}\p{Sc}]/u', $cell) === 1) {

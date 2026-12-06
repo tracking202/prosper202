@@ -998,6 +998,44 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testAdjacentMonetaryCampaignSettingsNeedABlankSeparator(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $settings = [
+            ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,37,USD'],
+            ['Campaign,Campaign type,Target CPA,Currency', 'Maple,Search,27,USD'],
+        ];
+        foreach (["\n", "\r\n"] as $newline) {
+            $performance = implode($newline, [
+                'Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
+                'Maple,Search,Enabled,Target ROAS,117,EUR',
+            ]);
+            foreach ($settings as $report) {
+                $second = implode($newline, $report);
+                $sameCurrency = str_replace('USD', 'EUR', $second);
+                $standalone = $controller->check(['export' => $second])['data'];
+                self::assertSame(1, $standalone['read']['reports']);
+                self::assertSame('USD', $standalone['currency']);
+                $cases = [
+                    [$newline . $second, 'Separate pasted reports'],
+                    [$newline . $sameCurrency, 'Separate pasted reports'],
+                    [$newline . $newline . $second, 'multiple currencies'],
+                ];
+                foreach ($cases as [$suffix, $message]) {
+                    try {
+                        $controller->check(['export' => $performance . $suffix]);
+                        self::fail('accepted adjacent monetary settings without an explicit separator');
+                    } catch (ValidationException $e) {
+                        self::assertStringContainsString($message, $e->getFieldErrors()['export'] ?? '');
+                    }
+                }
+                $combined = $controller->check(['export' => $performance . $newline . $newline . $sameCurrency])['data'];
+                self::assertSame(2, $combined['read']['reports']);
+                self::assertSame(117.0, $combined['totals']['cost']);
+            }
+        }
+    }
+
     public function testAdHeadlinesCannotSupplyTheCurrencyOfACandidateReport(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
