@@ -168,23 +168,23 @@ final class WasteFixes
                 if (!$searchPlatform) {
                     return [[], self::PLATFORM_NAMES[$platform] . ' has no keyword targeting to paste these into: they are for Google Ads and Microsoft Advertising.'];
                 }
-                $exact = [];
+                $pasteTerms = [];
+                $coveredSpend = [];
                 foreach ($unchecked ? [] : $cuts as $row) {
-                    $term = self::exactTerm($row);
-                    if ($google && !self::canPasteGoogleNegative($term)) {
-                        continue;
-                    }
                     $key = self::exactKey($row);
                     if ($key === '' || isset($kept[$key])) {
                         continue;
                     }
-                    // One line per negative, saving what every row it covers overspent.
-                    $exact[$key] = [
-                        $exact[$key][0] ?? '[' . $term . ']',
-                        ($exact[$key][1] ?? 0.0) + (float) $row['overspend'],
-                    ];
+                    $coveredSpend[$key] = ($coveredSpend[$key] ?? 0.0) + (float) $row['overspend'];
+                    $term = self::exactTerm($row);
+                    if (!$google || self::canPasteGoogleNegative($term)) {
+                        $pasteTerms[$key] ??= $term;
+                    }
                 }
-                $exact = array_values($exact);
+                $exact = [];
+                foreach ($pasteTerms as $key => $term) {
+                    $exact[] = ['[' . $term . ']', $coveredSpend[$key]];
+                }
                 $lists[] = self::listOf(
                     'Negative keywords, exact match',
                     $google

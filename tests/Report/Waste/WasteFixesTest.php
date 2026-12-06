@@ -225,6 +225,23 @@ final class WasteFixesTest extends TestCase
         self::assertSame([2, 70.0], [$phrase['count'], $phrase['saves']]);
     }
 
+    public function testGoogleEquivalentTermsUseAnEligibleFormAndCountEveryCoveredRow(): void
+    {
+        $term = str_repeat('a', 70) . ' fifth ave';
+        $valid = self::cut($term, 40.0);
+        $covered = self::cut($term . '.', 90.0);
+        $unlisted = self::cut(str_repeat('b', 81), 100.0);
+        foreach ([[$valid, $covered, $unlisted], [$covered, $unlisted, $valid]] as $rows) {
+            $exact = WasteFixes::forPlatforms('keyword', $rows, [], ['google'])['google']['lists'][0];
+            self::assertSame("[{$term}]", $exact['text']);
+            self::assertSame([1, 130.0], [$exact['count'], $exact['saves']]);
+            $vetoed = WasteFixes::forPlatforms(
+                'keyword', $rows, [], ['google'], keptKeys: [WasteFixes::exactKeyOf($term) => true]
+            )['google']['lists'];
+            self::assertNotContains('Negative keywords, exact match', array_column($vetoed, 'title'));
+        }
+    }
+
     public function testExactNegativesAreListedOnceWithEveryRowTheyCover(): void
     {
         $rows = [
