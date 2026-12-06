@@ -165,7 +165,7 @@ final class Pacing
                 'date' => PaceEngine::dateOf($d['date']),
                 'spend' => $d['spend'],
                 'conversions' => $d['conv'],
-                'revenue' => $d['gap'] && !$hasMtdRevenue ? null : $d['rev'],
+                'revenue' => $d['gap'] ? null : $d['rev'],
             ], array_filter($r['all'], static fn (array $d): bool => $d['date'] >= $r['month']['start']))),
             'notes' => $notes,
         ];

@@ -249,12 +249,14 @@ final class PacingIntegrationTest extends TestCase
         $source = self::$networks['search'];
         $user = self::USER;
         $november = self::localTime('2026-11-30 12:00:00');
+        $missing = self::localTime('2026-12-03 12:00:00');
         $december = self::localTime('2026-12-04 12:00:00');
         $read = fn (): array => $this->pacing(['ppc_network_id' => (string) $source]);
         self::$db->begin_transaction();
         try {
             $this->stampPacingRevenue($source, $november, 0);
             self::q("UPDATE 202_conversion_logs SET explicit_zero_payout = 1 WHERE user_id = $user AND click_time = $november");
+            self::q("DELETE FROM 202_dataengine WHERE user_id = $user AND ppc_network_id = $source AND click_time = $missing");
 
             $priorZero = $read();
             self::assertNull($priorZero['so_far']['revenue']);
@@ -265,6 +267,12 @@ final class PacingIntegrationTest extends TestCase
             self::q("UPDATE 202_conversion_logs SET explicit_zero_payout = 1 WHERE user_id = $user AND click_time = $december");
             $currentZero = $read();
             self::assertSame(0.0, $currentZero['so_far']['revenue']);
+            self::assertSame([
+                'date' => '2026-12-03',
+                'spend' => 0.0,
+                'conversions' => 0.0,
+                'revenue' => null,
+            ], $currentZero['days'][2]);
             self::assertSame(0.0, $currentZero['days'][3]['revenue']);
             self::assertNull($currentZero['days'][4]['revenue']);
             self::assertNull($currentZero['forecast']['roas']);
