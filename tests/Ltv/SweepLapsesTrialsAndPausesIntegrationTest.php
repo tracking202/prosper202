@@ -11,6 +11,7 @@ use Prosper202\Database\SchemaInstaller;
 use Prosper202\Ltv\LtvMaintenance;
 use Prosper202\Ltv\MysqlLtvRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
+use Prosper202\Ltv\Payback\PaybackMeasures;
 
 /**
  * A trial whose period ended with no renewal, and a pause past its period
@@ -188,8 +189,18 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
         self::assertSame([2, 2], [$first['past_due'], $first['canceled']], LtvMaintenance::summary($first));
         foreach ($ids as $status => [$before, $after]) {
             self::assertSame('past_due', self::sub($before)[0], $status);
+            foreach ([$before, $after] as $id) {
+                self::assertSame($status, self::row('SELECT status_before_cancel FROM 202_subscriptions WHERE subscription_id = ' . $id)['status_before_cancel']);
+            }
             self::assertSame(['canceled', (string) ($now - 1)], array_slice(self::sub($after), 0, 2), $status);
         }
+
+        $measures = new PaybackMeasures(new Connection(self::db()));
+        $beforeCancel = $measures->subscriptions(self::USER, 'ppc_network', 'USD', $now);
+        self::assertCount(1, $beforeCancel);
+        self::assertSame([0, 0, 0.0], [
+            $beforeCancel[0]['paying_customers'], $beforeCancel[0]['canceled_in_window'], $beforeCancel[0]['exposure_months'],
+        ]);
 
         // Its cancel point is two seconds on: the past_due phase cancels it then.
         sleep(2);
@@ -197,7 +208,12 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
         self::assertSame([0, 2], [$later['past_due'], $later['canceled']], LtvMaintenance::summary($later));
         foreach ($ids as $status => [$before]) {
             self::assertSame(['canceled', (string) ($now + 1)], array_slice(self::sub($before), 0, 2), $status);
+            self::assertSame($status, self::row('SELECT status_before_cancel FROM 202_subscriptions WHERE subscription_id = ' . $before)['status_before_cancel']);
         }
+        $afterCancel = $measures->subscriptions(self::USER, 'ppc_network', 'USD', $now + 4);
+        self::assertSame([0, 0, 0.0], [
+            $afterCancel[0]['paying_customers'], $afterCancel[0]['canceled_in_window'], $afterCancel[0]['exposure_months'],
+        ]);
     }
 
     public function testTheBillingSystemsLaterWordDecides(): void
