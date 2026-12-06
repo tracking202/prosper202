@@ -286,6 +286,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 	"report_crosstab":           {"rows": "country", "cols": "ppc_account"},
 	"report_breakeven":          {"aff_campaign_id": "1"},
 	"report_client":             {"period": "last30"},
+	"report_account_health":     {"export": "Campaign,Cost\nBrand,10"},
 	"report_bids":               {"aff_campaign_id": "1"},
 	"forecast":                  {"metric": "clicks"},
 	"click_filter_test":         {"ip": "203.0.113.7"},
@@ -315,6 +316,9 @@ var mcpReadToolPosts = map[string]string{
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",
 	// A check logs the decision it answers; it asks a read scope and changes no setup.
 	"POST /api/v3/agent-guard/check": "agent_guard_check",
+	// The server checks the export it is sent and keeps nothing; it asks a
+	// read scope.
+	"POST /api/v3/reports/account-health": "report_account_health",
 	// The install reads the body or the value it is sent, answers, and keeps nothing.
 	"POST /api/v3/destinations/payload-check": "destination_check_payload",
 	"POST /api/v3/destinations/hash-match":    "destination_hash_match",

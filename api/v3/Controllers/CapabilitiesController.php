@@ -251,6 +251,12 @@ class CapabilitiesController
                     // window against the one before, as fields, text and an
                     // HTML document.
                     'report_client' => true,
+                    // POST /reports/account-health: a Google Ads export
+                    // checked against the account health rules, its waste
+                    // judged on a traffic source's tracked sales when one is
+                    // named. Stores nothing (reports:read), behind
+                    // access_to_campaign_data. Not stageable.
+                    'account_health' => true,
                     // GET /reports/bids?aff_campaign_id=: a campaign's target
                     // and most-to-pay cost per sale, click and 1,000 views
                     // from what a customer is worth over a horizon, and
