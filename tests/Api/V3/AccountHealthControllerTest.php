@@ -294,12 +294,13 @@ final class AccountHealthControllerTest extends TestCase
     {
         $db = new FakeMysqliConnection();
         $answer = (new AccountHealthController($db, 1))->check([
-            'export' => "Campaign,Cost (EUR)\nRoof,10\nTotal Home Spring,83\nTotal: Campaigns,93\n",
+            'export' => "Campaign,Cost (EUR)\nRoof,10\nTotal Home Spring,83\nTotal: Kitchen Renovations,17\n"
+                . "Grand Total: Home Spring,13\nTotal: Campaigns,123\n",
         ])['data'];
 
         self::assertSame('EUR', $answer['currency']);
-        self::assertSame(93.0, $answer['totals']['cost']);
-        self::assertSame(2, $answer['read']['campaigns']);
+        self::assertSame(123.0, $answer['totals']['cost']);
+        self::assertSame(4, $answer['read']['campaigns']);
     }
 
     /** @dataProvider spendHeaders */

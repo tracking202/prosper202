@@ -102,7 +102,10 @@ func wantValuesRefusal(t *testing.T, tool string, err error, stdout string) {
 // the decode would. A native call decodes and prints the same answer.
 func TestHostedCallRefusesAnAnswerPastTheValueBound(t *testing.T) {
 	rows := 130000 // 1 MiB of {"a":0}, the relay's whole read budget
-	f := &valuesInstall{answer: func(string) []byte { return tinyRows(rows) }}
+	// TotalAlloc includes the fake server's goroutine. Build its fixture before
+	// measuring either client call so the test measures reading and decoding.
+	answer := tinyRows(rows)
+	f := &valuesInstall{answer: func(string) []byte { return answer }}
 	f.server(t)
 
 	withHostedRun(t, true)

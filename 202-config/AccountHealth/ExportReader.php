@@ -83,6 +83,9 @@ final class ExportReader
     public const string SKIP_TOTALS = 'totals row';
     public const string SKIP_NO_HEADER = 'a block with no column headers';
 
+    private const string TOTAL_LABEL = '/\A(?:grand\s+)?totals?(?:\s*:\s*(?:(?:filtered|selected|all)\s+)?'
+        . '(?:account|campaigns?|ad groups?|ads?|(?:negative |search )?keywords?|search terms?))?\z/i';
+
     /** @var array<string, string>|null */
     private static ?array $lookup = null;
 
@@ -190,7 +193,7 @@ final class ExportReader
                 if ($first === '') {
                     continue;
                 }
-                if (preg_match('/\A(?:grand\s+)?totals?(?:\s*:|\z)/i', $first) === 1) {
+                if (preg_match(self::TOTAL_LABEL, $first) === 1) {
                     $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
                     continue;
                 }
