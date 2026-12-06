@@ -157,21 +157,43 @@ final class CohortMeasures
         }
 
         // Ordinary clicks and old data need not have a latest-visit entry.
-        // Scan the account's clicks once and probe the indexed staged rows.
         $missing = $this->conn->fetchOne($this->conn->prepareRead(
-            'SELECT 1 FROM p202_cohort_people WHERE latest_time IS NULL AND first_click_id IS NOT NULL LIMIT 1'
+            'SELECT MIN(first_click_id) AS lo, MAX(first_click_id) AS hi, COUNT(DISTINCT first_click_id) AS clicks
+             FROM p202_cohort_people WHERE latest_time IS NULL AND first_click_id IS NOT NULL'
         ));
-        if ($missing !== null) {
-            $this->copyRows(
-                "$sourceRows ($select FROM 202_clicks ck
-                 STRAIGHT_JOIN p202_cohort_people p ON p.first_click_id = ck.click_id AND p.user_id = ck.user_id
-                    AND p.latest_time IS NULL
-                 {$dimension['join']} WHERE ck.user_id = ?) visits WHERE visit_rank = 1",
-                'i',
-                [$userId],
-                'INSERT INTO p202_cohort_sources VALUES ',
-                'ssss'
-            );
+        if ($missing === null) {
+            throw new \UnexpectedValueException('The unindexed first-click range query answered no row');
+        }
+        $clicks = self::count($missing['clicks'], 'unindexed first clicks');
+        if ($clicks > 0) {
+            $lo = (int) $missing['lo'];
+            $hi = (int) $missing['hi'];
+            // A compact span can be scanned once without reading unrelated history.
+            // For sparse IDs, probe only the customers' first clicks.
+            if ($hi - $lo < 4 * $clicks) {
+                $this->copyRows(
+                    "$sourceRows ($select FROM 202_clicks ck FORCE INDEX (click_id)
+                     STRAIGHT_JOIN p202_cohort_people p ON p.first_click_id = ck.click_id AND p.user_id = ck.user_id
+                     {$dimension['join']} WHERE ck.click_id BETWEEN ? AND ? AND ck.user_id = ?
+                        AND p.latest_time IS NULL) visits WHERE visit_rank = 1",
+                    'iii',
+                    [$lo, $hi, $userId],
+                    'INSERT INTO p202_cohort_sources VALUES ',
+                    'ssss'
+                );
+            } else {
+                $this->copyRows(
+                    "$sourceRows ($select FROM p202_cohort_people p
+                     STRAIGHT_JOIN 202_clicks ck FORCE INDEX (click_id)
+                        ON ck.click_id = p.first_click_id AND ck.user_id = p.user_id
+                     {$dimension['join']} WHERE p.latest_time IS NULL AND p.first_click_id IS NOT NULL) visits
+                     WHERE visit_rank = 1",
+                    '',
+                    [],
+                    'INSERT INTO p202_cohort_sources VALUES ',
+                    'ssss'
+                );
+            }
         }
 
         return true;

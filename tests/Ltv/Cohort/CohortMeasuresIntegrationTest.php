@@ -333,6 +333,16 @@ final class CohortMeasuresIntegrationTest extends TestCase
         } finally {
             $measures->clearStaging();
         }
+
+        // Now the unindexed first-click IDs are far apart, so staging probes the IDs.
+        $this->exec("INSERT INTO 202_clicks (click_id, user_id, ppc_account_id, click_time) VALUES (50000, 1, 3, $t)");
+        $this->exec('UPDATE 202_customers SET first_click_id = 50000 WHERE customer_id = 3 AND user_id = 1');
+        try {
+            self::assertTrue($measures->stageSources(1, 'ppc_network', $from, $to, $now));
+            self::assertSame($control, $read());
+        } finally {
+            $measures->clearStaging();
+        }
     }
 
     public function testTheEndpointAnswersCohortsAndSources(): void

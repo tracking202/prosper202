@@ -303,8 +303,10 @@ final class AccountScopedJoinTest extends TestCase
         '202-config/Ltv/Cohort/CohortMeasures.php' => [
             'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ? {{$dimension[\'join\']}}'
                 => 'The staged customer and click match by account and click ID before the source dimension is joined.',
+            'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id {{$dimension[\'join\']}}'
+                => 'The legacy source read probes the staged first click and ties it to the staged account.',
             'subquery with runtime text before its WHERE | 202_clicks | {$dimension[\'join\']}'
-                => 'The legacy source read binds ck.user_id and joins customers and source dimensions on that same account.',
+                => 'The compact first-click range also binds the account and joins each staged customer to a click of that account.',
             'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
             'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_ym , COUNT ( * ) AS customers' => self::COHORT_MONTH,
             'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$occurred} )' => self::COHORT_MONTH,
