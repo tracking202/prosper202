@@ -203,6 +203,11 @@ class CapabilitiesController
                     // together. A sync writes a redirector this way when
                     // the target advertises it.
                     'rotator_with_rules' => true,
+                    // GET /reports/channel-mix: what each traffic source's
+                    // spend adds to total sales, from the account's weeks
+                    // (`p202 report channel-mix`, the connector's
+                    // report_channel_mix).
+                    'report_channel_mix' => true,
                     // GET /reports/skills[/{id}] and POST /reports/skills/check:
                     // the media buyer skills (SKILL.md for an AI assistant)
                     // written for the settings sent, and the format check

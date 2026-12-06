@@ -181,6 +181,25 @@ final class LedgerCurrencyPagesIntegrationTest extends TestCase
         self::assertStringNotContainsString('Not all revenue', self::text($page['output']));
     }
 
+    /** Overview › Channel mix models the weeks' sales, so it says when they add revenue in other currencies. */
+    public function testChannelMixSaysItsWeeksAddOtherCurrencies(): void
+    {
+        // Two weeks back: the channel mix reads whole weeks before this one.
+        $then = time() - 14 * 86400;
+        self::q("UPDATE 202_conversion_logs SET click_time = $then, conv_time = $then WHERE user_id = " . self::USER);
+        self::q("UPDATE 202_clicks SET click_time = $then WHERE user_id = " . self::USER);
+        $page = self::request('tracking202/overview/channel-mix.php');
+
+        self::assertNull($page['result']['error'] ?? null, $page['output']);
+        $text = self::text($page['output']);
+        self::assertStringContainsString('Not all revenue in this period is in EUR', $text);
+        self::assertStringContainsString('USD 12.50 (1 conversion)', $text);
+
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE user_id = " . self::USER);
+        $page = self::request('tracking202/overview/channel-mix.php');
+        self::assertStringNotContainsString('Not all revenue', self::text($page['output']));
+    }
+
     /**
      * A download and a chart are read without the page around them, so each
      * says in itself what its money adds: every row of a report download
