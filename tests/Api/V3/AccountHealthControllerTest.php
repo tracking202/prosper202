@@ -44,6 +44,21 @@ final class AccountHealthControllerTest extends TestCase
         yield 'source with no conversions column' => [['export' => "Keyword report\nCampaign,Keyword,Cost\nRoof,leak,5\n", 'ppc_network_id' => 3], 'export', 'no Conversions column'];
         yield 'source with no clicks column' => [['export' => "Keyword report\nCampaign,Keyword,Cost,Conversions\nRoof,leak,5,1\n", 'ppc_network_id' => 3], 'export', 'no Clicks column'];
         yield 'source with no dates anywhere' => [['export' => "Keyword report\nCampaign,Keyword,Clicks,Cost,Conversions\nRoof,leak,2,5,1\n", 'ppc_network_id' => 3], 'time_from', 'names no date range'];
+        yield 'mixed currencies across reports' => [
+            ['export' => "Campaign,Cost (EUR)\nRoof,100\n\nCampaign,Cost (USD)\nSiding,100\n"],
+            'export',
+            'multiple currencies (EUR, USD)',
+        ];
+        yield 'conflicting currency declarations' => [
+            ['export' => "Campaign,Cost (USD),Currency code\nRoof,100,EUR\n"],
+            'export',
+            'multiple currencies (USD, EUR)',
+        ];
+        yield 'invalid currency code' => [
+            ['export' => "Campaign,Cost,Currency code\nRoof,100,euros\n"],
+            'export',
+            'invalid Currency code',
+        ];
         yield 'export over the row cap' => [['export' => "Campaign,Keyword,Cost\n" . str_repeat("Roof,leak,1\n", ExportReader::MAX_ROWS + 1)], 'export', 'more than 25,000 rows'];
     }
 
@@ -86,6 +101,33 @@ final class AccountHealthControllerTest extends TestCase
             self::assertContains($check['judged_on'], [null, 'google'], 'with no source named, a check reads Google\'s count or none');
             self::assertIsBool($check['threshold_is_rule_of_thumb']);
         }
+    }
+
+    public function testTheExportCurrencyColumnLabelsMoneyWithoutAnAccountLookup(): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,Cost,Currency code\nRoof,100,eur\n",
+        ])['data'];
+
+        self::assertSame([], $db->preparedSql);
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame('export', $answer['currency_from']);
+        self::assertSame(100.0, $answer['totals']['cost']);
+    }
+
+    public function testAnExportWithoutCurrencyUsesTheAccountCurrency(): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows('SELECT user_account_currency', [['user_account_currency' => 'GBP']]);
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,Cost\nRoof,100\n",
+        ])['data'];
+
+        self::assertCount(1, $db->preparedSql);
+        self::assertSame('GBP', $answer['currency']);
+        self::assertSame('account', $answer['currency_from']);
+        self::assertSame(100.0, $answer['totals']['cost']);
     }
 
     /** A source that is not the account's is refused naming it, after the one lookup. */

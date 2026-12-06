@@ -46,7 +46,7 @@ final class HealthCheck
     }
 
     /**
-     * @param string $currencyFrom 'export' when the export's headers named it, else 'account'
+     * @param string $currencyFrom 'export' when the export named the currency, else 'account'
      * @param array<string, mixed>|null $tracked what TrackedSales matched, with the
      *     source and window it read; null when the export's own counts were used
      * @param array<string, mixed>|null $gap TrackedSales::gapCheck()'s result, scored with the checks

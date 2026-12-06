@@ -22,7 +22,7 @@ final class AccountExport
     public bool $campStats = false;
     public bool $kwStats = false;
     public bool $termStats = false;
-    /** @var list<string> the currencies headers named in brackets, "Cost (EUR)" */
+    /** @var list<string> the currency codes named by monetary headers or rows */
     public array $currencies = [];
 
     /**

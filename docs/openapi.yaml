@@ -6629,8 +6629,10 @@ paths:
         dates, or `time_from` and `time_to` (or `period`). `tracked` says
         what was matched, and each scored check's `judged_on` whose count it
         used. An export of more than 25,000 rows is a 422.
-        Money is in `currency`: the one the export's headers name, else the
-        account's. Present when `features.account_health` is in
+        Export money is in `currency`: the one named by monetary column headers or
+        the Currency code column. If the export names none, the account currency
+        is used. Mixed or contradictory currency declarations return a 422.
+        Present when `features.account_health` is in
         /capabilities (1.9.81 and later).
       operationId: checkAccountHealth
       requestBody:

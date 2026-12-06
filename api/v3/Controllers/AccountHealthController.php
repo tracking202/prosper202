@@ -102,6 +102,12 @@ final class AccountHealthController
             throw new ValidationException('Invalid export', ['export' => $e->getMessage()]);
         }
 
+        if (count($d->currencies) > 1) {
+            throw new ValidationException('Invalid export', [
+                'export' => 'contains multiple currencies (' . implode(', ', $d->currencies)
+                    . '); check reports in one currency at a time',
+            ]);
+        }
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
         $gap = null;
         $tracked = $network === null ? null : $this->tracked($d, $reports, $network, $account, $payload, $gap);

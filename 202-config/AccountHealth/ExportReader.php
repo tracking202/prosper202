@@ -56,6 +56,7 @@ final class ExportReader
         'impr' => ['impr', 'impressions', 'impr '],
         'clicks' => ['clicks'],
         'cost' => ['cost', 'spend', 'amount spent'],
+        'currency' => ['currency code', 'currency'],
         'conv' => ['conversions', 'conv'],
         'value' => ['conv value', 'conversion value', 'conversions value', 'total conv value'],
         'is' => ['search impr share', 'search impression share', 'search imp share', 'impr share', 'impression share'],
@@ -140,11 +141,16 @@ final class ExportReader
             $header = $head[$hi];
             unset($head);
             $idx = [];
+            $currencyColumns = [];
             foreach ($cols as $i => $k) {
+                if ($k === 'currency') {
+                    $currencyColumns[] = $i;
+                    continue;
+                }
                 if ($k !== null && !isset($idx[$k])) {
                     $idx[$k] = $i;
                 }
-                $currency = $k !== null ? self::currencyOf($header[$i]) : null;
+                $currency = in_array($k, ['budget', 'tcpa', 'cost', 'value'], true) ? self::currencyOf($header[$i]) : null;
                 if ($currency !== null) {
                     $currencies[$currency] = true;
                 }
@@ -178,6 +184,16 @@ final class ExportReader
                 }
                 if (++$rowCount > self::MAX_ROWS) {
                     throw new \InvalidArgumentException('The export has more than ' . number_format(self::MAX_ROWS) . ' rows, more than one check reads. Export fewer reports, or fewer campaigns at a time, and check the rest separately.');
+                }
+                foreach ($currencyColumns as $i) {
+                    $code = strtoupper(Numbers::trim($r[$i] ?? ''));
+                    if ($code === '') {
+                        continue;
+                    }
+                    if (preg_match('/\A[A-Z]{3}\z/', $code) !== 1) {
+                        throw new \InvalidArgumentException('The export has an invalid Currency code; use three-letter codes such as EUR.');
+                    }
+                    $currencies[$code] = true;
                 }
                 $o = [];
                 foreach ($idx as $k => $i) {
