@@ -354,6 +354,40 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         ], $rows);
     }
 
+    /** @dataProvider paymentTrackingModes */
+    public function testFreePlansDoNotChangePayingSubscriptionMetrics(bool $recordsPayments): void
+    {
+        if (!$recordsPayments) {
+            $this->exec('DELETE FROM 202_revenue_events WHERE user_id = 1');
+        }
+        $now = self::utc('2026-12-15 12:00');
+        $started = $now - 30 * self::DAY;
+        $canceled = $now - self::DAY;
+        $measures = new PaybackMeasures(new Connection(self::$db));
+        $before = $measures->subscriptions(1, 'ppc_network', 'USD', $now);
+        $controller = new PaybackController(self::$db, 1);
+        $params = ['by' => 'ppc_network', 'gross_margin_pct' => '80', 'period' => 'alltime'];
+        $arpa = $controller->payback($params, $now)['total']['measured']['arpa'];
+        self::assertGreaterThan(0, $arpa);
+
+        $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
+                billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
+                current_period_end, canceled_at, created_at, updated_at) VALUES
+            (8, 1, 4, 'free-year', 'USD', 'year', 1, 'active', 0, $started, $started, $now, NULL, $started, $started),
+            (9, 1, 4, 'free-past-due', 'USD', 'month', 1, 'past_due', 0, $started, $started, $now, NULL, $started, $started),
+            (10, 1, 4, 'free-foreign', 'EUR', 'month', 1, 'active', 0, $started, $started, $now, NULL, $started, $started),
+            (11, 1, 4, 'free-canceled', 'USD', 'month', 1, 'canceled', 0, $started, $started, $now, $canceled, $started, $canceled)");
+
+        self::assertSame(self::byId($before), self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $now)));
+        self::assertSame($arpa, $controller->payback($params, $now)['total']['measured']['arpa']);
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function paymentTrackingModes(): array
+    {
+        return ['payment history' => [true], 'no payment history' => [false]];
+    }
+
     public function testRevenueMovesMonthOnMonthInTheAccountsZone(): void
     {
         $measures = new PaybackMeasures(new Connection(self::$db));
