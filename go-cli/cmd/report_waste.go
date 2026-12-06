@@ -154,6 +154,7 @@ func wasteRequestError(c *api.Client, err error) error {
 
 // wasteAnswer is the part of GET /reports/waste the command reads for people; --json passes the whole answer on.
 type wasteAnswer struct {
+	Currency  string `json:"currency"`
 	Breakdown string `json:"breakdown"`
 	Totals    struct {
 		Wasted     json.Number `json:"wasted"`
@@ -210,23 +211,14 @@ func wasteTableRows(data []byte) ([]byte, error) {
 	return b, nil
 }
 
-// wasteDollars is an amount the server sent, as a reason shows one; the server's own text when it isn't a number.
-func wasteDollars(n json.Number) string {
-	f, err := n.Float64()
-	if err != nil {
-		return n.String()
-	}
-	return reasonDollars(f)
-}
-
 // wasteSummaryNote is the line under the table: the money wasted, and where the rest is.
 func wasteSummaryNote(a wasteAnswer, params map[string]string) string {
 	if a.Model == nil {
 		return "No spend in this window, so nothing was judged."
 	}
-	note := fmt.Sprintf("Wasted: $%s of $%s spend, on %d row(s) 90%% sure or more (cuts $%s, lower bids $%s). Watching $%s on %d row(s).",
-		wasteDollars(a.Totals.Wasted), wasteDollars(a.Totals.Spend), a.Totals.WastedRows,
-		wasteDollars(a.Totals.Cut), wasteDollars(a.Totals.BidDown), wasteDollars(a.Totals.Watch), a.Totals.WatchRows)
+	note := fmt.Sprintf("Wasted: %s of %s spend, on %d row(s) 90%% sure or more (cuts %s, lower bids %s). Watching %s on %d row(s).",
+		botClickMoney(a.Totals.Wasted, a.Currency), botClickMoney(a.Totals.Spend, a.Currency), a.Totals.WastedRows,
+		botClickMoney(a.Totals.Cut, a.Currency), botClickMoney(a.Totals.BidDown, a.Currency), botClickMoney(a.Totals.Watch, a.Currency), a.Totals.WatchRows)
 	if a.Matching > a.Offset+a.Listed {
 		note += fmt.Sprintf(" %d of %d listed: --offset %d reads on.", a.Listed, a.Matching, a.Offset+a.Listed)
 	}
@@ -256,7 +248,7 @@ func printWasteFixes(w io.Writer, a wasteAnswer) error {
 			fmt.Fprintf(&b, "%s\n", *fix.Note)
 		}
 		for _, l := range fix.Lists {
-			saves := "saves $" + wasteDollars(l.Saves)
+			saves := "saves " + botClickMoney(l.Saves, a.Currency)
 			if l.Overlaps {
 				saves += ", overlapping the lists above"
 			}

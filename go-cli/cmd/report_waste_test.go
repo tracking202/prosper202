@@ -450,3 +450,16 @@ func TestWasteRowKeyIsOneStringPerId(t *testing.T) {
 		}
 	}
 }
+
+func TestReportWasteUsesAccountCurrency(t *testing.T) {
+	wasteServer(t, true, wasteAnswers(strings.Replace(wasteBody, `"currency":"USD"`, `"currency":"EUR"`, 1)))
+	_, stderr, err := executeCommand("report", "waste", "--table")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"182.50 EUR of 242.00 EUR spend", "cuts 150.00 EUR", "lower bids 32.50 EUR", "Watching 20.00 EUR"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+}
