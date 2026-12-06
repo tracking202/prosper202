@@ -24,7 +24,7 @@ use PHPUnit\Framework\TestCase;
 final class ReportMetricsAreOneFormulaTest extends TestCase
 {
     /** Methods that compute metrics through metricsSelect() rather than inline. */
-    private const BUILDERS = ['summary', 'breakdown', 'timeseries', 'daypart', 'weekpart', 'groups', 'rotatorStats', 'metricsSelect'];
+    private const BUILDERS = ['summary', 'breakdown', 'timeseries', 'daypart', 'weekpart', 'hourByDay', 'groups', 'rotatorStats', 'metricsSelect'];
 
     private static function squash(string $s): string
     {

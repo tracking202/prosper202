@@ -1488,6 +1488,8 @@ func init() {
 		case "landing-page":
 			cmd.AddCommand(newLandingPageCodeCmd(e))
 			cmd.AddCommand(newLandingPageCheckCmd(e))
+			cmd.AddCommand(newLandingPageSplitTestCmd(e))
+			cmd.AddCommand(newLandingPageTestPlanCmd(e))
 		case "ppc-network":
 			cmd.AddCommand(newPpcNetworkVariableCmd())
 			cmd.AddCommand(newPpcNetworkChatGptAdsCmd())

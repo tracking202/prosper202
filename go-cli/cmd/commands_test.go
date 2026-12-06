@@ -148,8 +148,14 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // to 34,600 for `p202 text-ad check-copy` (131 bytes), which met it at 34,451.
 // Raised to 34,750 for `p202 report late-sales` (130 bytes), which met it at
 // 34,712, and to 35,000 for `p202 report budget` (113 bytes), which met it at
-// 34,712 too.
-const briefCatalogBudget = 35000
+// 34,712 too. Raised to 35,150 for `p202 destination check-payload` and
+// `hash-match`, which with the 1.9.81 merge met it at 35,099.
+// Raised to 35,300 for hour-by-day, bringing it to 35,234.
+// Raised to 35,550 for the split-test commands, bringing it to 35,493.
+// Raised to 35,650 for ad fatigue, bringing it to 35,601.
+// Budget for the combined Ad Fatigue and test-plan commands.
+// Includes tracker link checking.
+const briefCatalogBudget = 36100
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
