@@ -216,6 +216,42 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
         ]);
     }
 
+    public function testADirectFailedFirstChargeKeepsTheSubscriptionUnpaidInPayback(): void
+    {
+        $now = time();
+        $api = new LtvController(self::db(), self::USER);
+        $measures = new PaybackMeasures(new Connection(self::db()));
+        foreach (['cancel-after-trial', 'renew-after-trial'] as $externalId) {
+            $update = [
+                'external_sub_id' => $externalId, 'customer_id' => self::customer(), 'amount' => 29.0,
+                'currency' => 'USD', 'current_period_start' => $now - 30 * self::DAY,
+                'current_period_end' => $now - self::DAY,
+            ];
+            $trial = $api->upsertSubscription($update + ['status' => 'trialing'])['data'];
+            $id = (int) $trial['subscriptionId'];
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $api->upsertSubscription($update + ['status' => 'past_due']);
+                $sub = self::row('SELECT status, status_before_cancel, mrr FROM 202_subscriptions WHERE subscription_id = ' . $id);
+                self::assertSame(['past_due', 'trialing', 0.0], [$sub['status'], $sub['status_before_cancel'], (float) $sub['mrr']]);
+                $snapshot = $measures->subscriptions(self::USER, 'ppc_network', 'USD', time() + 1);
+                $customers = $measures->newCustomers(self::USER, 'ppc_network', null, null, time() + 1);
+                self::assertSame([0, 0.0, 0], [$snapshot[0]['paying_customers'], $snapshot[0]['mrr'], $customers[0]['new_paying']]);
+            }
+        }
+
+        $api->subscriptionEvent('cancel-after-trial', ['event_type' => 'cancel']);
+        $canceled = self::row("SELECT status_before_cancel FROM 202_subscriptions WHERE external_sub_id = 'cancel-after-trial'");
+        self::assertSame('trialing', $canceled['status_before_cancel']);
+        $afterCancel = $measures->subscriptions(self::USER, 'ppc_network', 'USD', time() + 1)[0];
+        self::assertSame([0, 0.0], [$afterCancel['canceled_in_window'], $afterCancel['exposure_months']]);
+
+        $api->subscriptionEvent('renew-after-trial', ['event_type' => 'renewal', 'transaction_id' => 'first-charge']);
+        $renewed = self::row("SELECT status, status_before_cancel, mrr FROM 202_subscriptions WHERE external_sub_id = 'renew-after-trial'");
+        self::assertSame(['active', null, 29.0], [$renewed['status'], $renewed['status_before_cancel'], (float) $renewed['mrr']]);
+        $afterRenewal = $measures->subscriptions(self::USER, 'ppc_network', 'USD', time() + 1)[0];
+        self::assertSame([1, 29.0, 0], [$afterRenewal['paying_customers'], $afterRenewal['mrr'], $afterRenewal['canceled_in_window']]);
+    }
+
     public function testTheBillingSystemsLaterWordDecides(): void
     {
         $now = time();
