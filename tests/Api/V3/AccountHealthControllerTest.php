@@ -779,20 +779,21 @@ final class AccountHealthControllerTest extends TestCase
     public function testActiveRowMayOmitTrailingMetricsWithoutChangingDialect(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
-        foreach (["\n", "\r\n"] as $ending) {
+        foreach ([["\n", true], ["\r\n", true], ["\n", false], ["\r\n", false]] as [$ending, $hasSpend]) {
+            $cost = $hasSpend ? 186.0 : 69.0;
             $report = implode($ending, [
                 "Campaign\tCost (EUR)\tConversions",
-                "Campaign;Clicks;North\t117",
+                $hasSpend ? "Campaign;Clicks;North\t117" : 'Campaign;Clicks;North',
                 "Cedar;5;West\t48\t1",
                 "Birch;\"Outlet\t21\t2",
             ]);
             $standalone = $controller->check(['export' => $report])['data'];
-            self::assertSame(186.0, $standalone['totals']['cost']);
+            self::assertSame($cost, $standalone['totals']['cost']);
             self::assertSame(3, $standalone['read']['campaigns']);
             $combined = $controller->check([
                 'export' => $report . $ending . $ending . "Campaign\tCost (EUR)" . $ending . "Maple\t14",
             ])['data'];
-            self::assertSame(200.0, $combined['totals']['cost']);
+            self::assertSame($cost + 14.0, $combined['totals']['cost']);
             self::assertSame(4, $combined['read']['campaigns']);
         }
     }
@@ -812,6 +813,44 @@ final class AccountHealthControllerTest extends TestCase
             $report = $controller->check(['export' => $export])['data'];
             self::assertSame(186.0, $report['totals']['cost']);
             self::assertSame(3, $report['read']['campaigns']);
+        }
+    }
+
+    public function testAdjacentReportCanStartWithAnEmptyMetricOrAShorterHeader(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $ending) {
+            $pairs = [
+                [
+                    ['Campaign,Cost (EUR)', 'Maple,117'],
+                    ['Campaign–Name;Cost (USD)', 'Pine', 'Cedar;48'],
+                    'multiple currencies',
+                ],
+                [
+                    ['Campaign,Ad group,Headline 1,Headline 2,Cost (EUR)', 'Maple,Office,Work better,Shop desks,117'],
+                    ['Campaign / Name,Ad group,Headline 1,Cost (USD)', 'Cedar,Home,Find your new desk,48'],
+                    'multiple currencies',
+                ],
+                [
+                    ['Campaign,Cost (EUR)', 'Maple,117'],
+                    ["Campaign\tConversions", 'Pine', "Maple\t5"],
+                    null,
+                ],
+            ];
+            foreach ($pairs as [$first, $second, $separatedError]) {
+                $base = implode($ending, [...$first, '']);
+                $other = implode($ending, $second);
+                foreach (['' => 'Separate pasted reports', $ending => $separatedError] as $separator => $expectedError) {
+                    try {
+                        $result = $controller->check(['export' => $base . $separator . $other])['data'];
+                        self::assertNull($expectedError, 'accepted an invalid pair of reports');
+                        self::assertSame(5.0, $result['totals']['conversions']);
+                    } catch (ValidationException $e) {
+                        self::assertNotNull($expectedError);
+                        self::assertStringContainsString($expectedError, $e->getFieldErrors()['export'] ?? '');
+                    }
+                }
+            }
         }
     }
 

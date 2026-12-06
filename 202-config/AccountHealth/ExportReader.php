@@ -241,7 +241,16 @@ final class ExportReader
                 }
                 if (
                     self::mightContainReportHeader($r, $followsReportDates)
-                    && self::startsNewReport($chunk, $offset, $rows, $r, $cols, $delimiter, $followsReportDates)
+                    && self::startsNewReport(
+                        $chunk,
+                        $offset,
+                        $rows,
+                        $r,
+                        $header,
+                        $cols,
+                        $delimiter,
+                        $followsReportDates
+                    )
                 ) {
                     throw new \InvalidArgumentException('Separate pasted reports with a blank line before each new report.');
                 }
@@ -538,9 +547,8 @@ final class ExportReader
                     if (
                         $activeColumns === null
                         || (
-                            !self::fitsReportRow(self::csv($line, $delimiter)[0] ?? [], $activeColumns)
-                            && !self::fitsReportRow(self::rowAfterHeader($text, $delimiter, $cursor), $activeColumns)
-                            && self::fitsReportRow(self::rowAfterHeader($text, $candidate, $cursor), $columns)
+                            !self::corroboratesReportLayout($text, $delimiter, $cursor, $activeColumns)
+                            && self::corroboratesReportLayout($text, $candidate, $cursor, $columns)
                         )
                     ) {
                         // A confirmed adjacent header can switch dialect before separator validation.
@@ -604,6 +612,7 @@ final class ExportReader
      * Missing metrics still corroborate a new layout when the header cannot be an active data row.
      * @param \Generator<int, list<string>> $rows
      * @param list<string> $current
+     * @param list<string> $activeHeader
      * @param list<?string> $activeColumns
      */
     private static function startsNewReport(
@@ -611,6 +620,7 @@ final class ExportReader
         int $offset,
         \Generator $rows,
         array $current,
+        array $activeHeader,
         array $activeColumns,
         string $activeDelimiter,
         bool $followsReportDates
@@ -639,11 +649,16 @@ final class ExportReader
             }
             // Headline, keyword and campaign text can equal header aliases in a valid active row.
             $fitsActive = self::fitsReportRow($current, $activeColumns);
-            if ($fitsActive && self::fitsReportRow($next, $activeColumns)) {
+            $activeContinues = $sameDelimiter
+                ? ($fitsActive && self::fitsReportRow($next, $activeColumns))
+                : self::corroboratesReportLayout($chunk, $activeDelimiter, $offset, $activeColumns);
+            if (
+                $activeContinues
+                && (!$sameDelimiter || !self::changesMoneyHeader($activeHeader, $activeColumns, $header, $columns))
+            ) {
                 continue;
             }
-            $sample = $sameDelimiter ? $next : self::rowAfterHeader($chunk, $delimiter, $offset);
-            if (self::fitsReportRow($sample, $columns, $fitsActive)) {
+            if (self::corroboratesReportLayout($chunk, $delimiter, $offset, $columns, $activeContinues)) {
                 return true;
             }
         }
@@ -651,22 +666,58 @@ final class ExportReader
         return false;
     }
 
-    /** @return list<string> */
-    private static function rowAfterHeader(string $text, string $delimiter, int $offset): array
+    /**
+     * @param list<string> $activeHeader
+     * @param list<?string> $activeColumns
+     * @param list<string> $header
+     * @param list<?string> $columns
+     */
+    private static function changesMoneyHeader(array $activeHeader, array $activeColumns, array $header, array $columns): bool
     {
+        foreach ($columns as $i => $key) {
+            if (!in_array($key, ['cost', 'value'], true)) {
+                continue;
+            }
+            $j = array_search($key, $activeColumns, true);
+            $unit = self::currencyOf($header[$i]);
+            if ($j !== false && $unit !== null && $unit !== self::currencyOf($activeHeader[$j])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param list<?string> $columns */
+    private static function corroboratesReportLayout(
+        string $text,
+        string $delimiter,
+        int $offset,
+        array $columns,
+        bool $needsMetric = false
+    ): bool {
         $rows = self::rows($text, $delimiter, $offset);
         $rows->rewind();
         $rows->next();
+        for ($seen = 0; $rows->valid() && $seen < 8; $seen++, $rows->next()) {
+            $row = $rows->current();
+            if (!self::fitsReportRow($row, $columns)) {
+                break;
+            }
+            // A dimension-only row can precede the evidence in either layout.
+            if (count($row) > 1 && (!$needsMetric || self::fitsReportRow($row, $columns, true))) {
+                return true;
+            }
+        }
 
-        return $rows->current() ?? [];
+        return false;
     }
 
     /** @param list<string> $row @param list<?string> $columns */
     private static function fitsReportRow(array $row, array $columns, bool $needsMetric = false): bool
     {
-        // Exports may omit trailing empty cells. One opaque cell from a foreign
-        // dialect is not evidence of a row in a multicolumn layout.
-        if (count($row) < min(2, count($columns)) || count($row) > count($columns)) {
+        // Exports may omit trailing empty cells.
+        if (count($row) > count($columns)) {
             return false;
         }
         $hasDimension = false;
