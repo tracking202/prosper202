@@ -200,6 +200,9 @@ final class UserDataPurge
         'DELETE FROM 202_alert_settings WHERE user_id = ?',
         'DELETE FROM 202_alert_state WHERE user_id = ?',
         'DELETE FROM 202_alert_log WHERE user_id = ?',
+        // The AI agent limits and the log of what they decided.
+        'DELETE FROM 202_agent_guard WHERE user_id = ?',
+        'DELETE FROM 202_agent_guard_log WHERE user_id = ?',
         // Review plans: the checks that would otherwise run on the account's
         // behalf every hour, and what they found.
         'DELETE FROM 202_review_plan_runs WHERE user_id = ?',

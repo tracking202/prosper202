@@ -320,6 +320,9 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if ($can('access_to_vip_perks')) {
 		$menu[] = ['id' => 'VIPPerksPage', 'href' => '202-account/vip-perks.php', 'label' => 'VIP Perks Profile', 'active' => $nav2 === 'vip-perks.php', 'badge' => $hasPerksBadge ? 'notification-perks' : null];
 	}
+	if ($can('access_to_personal_settings')) {
+		$menu[] = ['id' => 'AgentLimitsPage', 'href' => '202-account/agent-limits.php', 'label' => 'AI agent limits', 'active' => $nav2 === 'agent-limits.php'];
+	}
 	if ($can('access_to_api_integrations')) {
 		$menu[] = ['id' => '3rdPartyAPIPage', 'href' => '202-account/api-integrations.php', 'label' => '3rd Party API Integrations', 'active' => $nav2 === 'api-integrations.php'];
 	}

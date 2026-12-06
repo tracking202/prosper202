@@ -5914,6 +5914,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\UserTables::usersPref(),
                 \Prosper202\Database\Tables\ClickTables::consentRecords(),
                 \Prosper202\Database\Tables\ClickTables::consentNotices(),
+                // The spend guard on AI agents and its decisions (Prosper202\AgentGuard\GuardStore).
+                \Prosper202\Database\Tables\MiscTables::agentGuard(),
+                \Prosper202\Database\Tables\MiscTables::agentGuardLog(),
                 // Review plans: saved checks of chosen reports, run on a schedule.
                 \Prosper202\Database\Tables\MiscTables::reviewPlans(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),

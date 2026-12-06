@@ -43,6 +43,8 @@ final class AiConnect
         'reports', 'attribution', 'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts',
         'aff-networks', 'text-ads', 'rotators', 'clicks', 'conversions', 'staged-changes', 'ad-connections',
         'maxx',
+        // The account's AI agent limits: what they are, and POST /agent-guard/check before a write made elsewhere.
+        'agent-guard',
     ];
     public const WRITE_AREAS = [
         'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts', 'aff-networks', 'text-ads', 'rotators',

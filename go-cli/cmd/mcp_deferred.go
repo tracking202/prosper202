@@ -278,6 +278,22 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Account › AI agent limits: the caps, step limits and kill switch an agent's writes are held to, and the check
+	// an agent asks before a change it makes on an ad platform itself. Changing the limits is a person's, so no tool does.
+	{Name: "agent_guard_show", Command: []string{"agent-guard", "show"}, Title: "AI agent limits and spend against them", Kind: mcpRead,
+		Note:  "Whether the limits are on, in their dry run or enforcing, the caps and step limits, the kill switch, and spend today and this month against the caps. A person changes them on Account › AI agent limits.",
+		Words: []string{"ai agent limits", "spend caps", "agent spend limit", "kill switch", "budget guardrails", "how much may the agent spend", "agent guard"}},
+	{Name: "agent_guard_check", Command: []string{"agent-guard", "check"}, Title: "Check a change against the AI agent limits", Kind: mcpRead,
+		Required: []string{"tool"},
+		JSON: map[string]mcpProperty{
+			"args":           {Type: "object", Description: "The tool's arguments, as it would be called."},
+			"budgets":        {Type: "object", Description: "Current daily budget by campaign id, in the limits' currency: the campaign the change touches, and under a daily, monthly or per-campaign cap every running campaign."},
+			"bids":           {Type: "object", Description: "Current bid of each campaign the change touches, by campaign id."},
+			"paused-budgets": {Type: "object", Description: "Daily budget of each paused campaign, by id: under a cap, every paused campaign, for turning one on."},
+		},
+		Note:  "Ask before changing a budget, bid or status on an ad platform yourself: go ahead only when may_run is true; on ask, show the user the reasons and wait for their yes. Every check is logged; will_run true logs an allowed change as made.",
+		Words: []string{"check spend limit", "may i raise the budget", "before changing a budget", "agent guardrail check", "approval rule", "spend cap check", "ai agent limits"}},
+
 	// Overview › Pacing: where this month's spend lands, and the daily budget that lands it on budget or on target.
 	{Name: "report_pacing", Command: []string{"report", "pacing"}, Title: "Monthly spend pacing", Kind: mcpRead, Omit: append([]string{"schedule"}, rareFilters...),
 		Note:  "This month's spend, conversions and cost per sale so far and at month end if nothing changes (low to high holds 8 times in 10), from the account's own last 63 days. With budget: verdict, the chance of passing it, and plan, whose daily_budget is the average daily budget to set for the days left (today included) and whose flags warn about it. With target_cpa: target, whose state says whether it binds. The caller gives the budget, the target, the daily budget set now and the platform; nothing is read from an ad platform.",
