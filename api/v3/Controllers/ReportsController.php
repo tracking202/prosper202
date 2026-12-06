@@ -19,6 +19,7 @@ use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
 use Prosper202\Click\Filter\ClickFilterVerdict;
+use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
@@ -1427,6 +1428,17 @@ class ReportsController
     }
 
     /**
+     * Pacing also needs to know if the period has observed revenue that nets to zero.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function pacingDays(array $params): array
+    {
+        return $this->readTimeseries($params, includeRevenueEvidence: true);
+    }
+
+    /**
      * Channel Mix also needs the window's exact net income, whether it has
      * revenue evidence, and whether that evidence reconciles in the account currency.
      *
@@ -1442,8 +1454,11 @@ class ReportsController
      * @param array<string, mixed> $params
      * @return array<string, mixed>
      */
-    private function readTimeseries(array $params, bool $trackRevenue = false): array
-    {
+    private function readTimeseries(
+        array $params,
+        bool $trackRevenue = false,
+        bool $includeRevenueEvidence = false
+    ): array {
         ReportFilter::rejectUnknown($params, self::reportParams('timeseries'));
         $validIntervals = ['hour', 'day', 'week', 'month'];
         $interval = $params['interval'] ?? '';
@@ -1503,13 +1518,36 @@ class ReportsController
 
         $trackedRevenue = '';
         $currency = null;
+        $clickLedger = '';
         if ($trackRevenue) {
-            $currency = $this->accountCurrency();
             $counted = LedgerReportSql::countedPredicate('cl');
             $clickLedger = "FROM 202_conversion_logs cl
                              WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
                                AND cl.click_payout <> 0 AND $counted";
-            $trackedRevenue = "SUM(SUM(de.income)) OVER () AS window_revenue,
+        }
+        if ($includeRevenueEvidence) {
+            // A committed ledger change can precede the dataengine refresh. Verify the
+            // subtotal and currency per click before different rows can offset each other.
+            $counted = LedgerReportSql::countedPredicate('cl');
+            $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
+                ? ' OR cl.explicit_zero_payout = 1'
+                : '';
+            $currency = $this->accountCurrency();
+            $trackedRevenue = "MAX(COALESCE((
+                SELECT CASE WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                    AND SUM(cl.click_payout <> 0 AND COALESCE(cl.currency, '') <> ?) = 0
+                    THEN 1 ELSE 2 END
+                FROM 202_conversion_logs cl
+                WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                  AND (cl.click_payout <> 0 $explicitZero) AND $counted
+                GROUP BY cl.click_id, cl.user_id
+            ), CASE WHEN COALESCE(de.income, 0) = 0 THEN 0 ELSE 2 END)) AS revenue_status,";
+            $binds = [$currency, ...$binds];
+            $types = 's' . $types;
+        }
+        if ($trackRevenue) {
+            $currency = $this->accountCurrency();
+            $trackedRevenue .= "SUM(SUM(de.income)) OVER () AS window_revenue,
                MAX(MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger))) OVER () AS window_has_revenue,
                MAX(MAX(COALESCE((SELECT CASE
                    WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
