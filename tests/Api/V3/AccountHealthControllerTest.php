@@ -1004,6 +1004,8 @@ final class AccountHealthControllerTest extends TestCase
         $settings = [
             ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,37,USD'],
             ['Campaign,Campaign type,Target CPA,Currency', 'Maple,Search,27,USD'],
+            ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,USD 37,'],
+            ['Campaign,Campaign type,Target CPA,Currency code', 'Maple,Search,USD 27,'],
         ];
         foreach (["\n", "\r\n"] as $newline) {
             $performance = implode($newline, [
@@ -1032,6 +1034,44 @@ final class AccountHealthControllerTest extends TestCase
                 $combined = $controller->check(['export' => $performance . $newline . $newline . $sameCurrency])['data'];
                 self::assertSame(2, $combined['read']['reports']);
                 self::assertSame(117.0, $combined['totals']['cost']);
+            }
+        }
+    }
+
+    public function testAdjacentSettingsWithAnOptionalBlankCurrencyStillNeedASeparator(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $newline) {
+            $first = implode($newline, [
+                'Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
+                'Maple,Search,Enabled,Target ROAS,117,EUR',
+            ]);
+            $second = implode($newline, ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,37,']);
+            try {
+                $controller->check(['export' => $first . $newline . $second]);
+                self::fail('accepted adjacent settings with a blank optional currency cell');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
+            }
+            $separated = $controller->check(['export' => $first . $newline . $newline . $second])['data'];
+            self::assertSame(2, $separated['read']['reports']);
+            self::assertSame(117.0, $separated['totals']['cost']);
+        }
+    }
+
+    public function testIdenticalSettingsColumnsWithDifferentHeaderCurrenciesNeedASeparator(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $newline) {
+            $first = implode($newline, ['Campaign,Campaign status,Daily budget (EUR)', 'Cedar,Enabled,117']);
+            $second = implode($newline, ['Campaign,Campaign status,Daily budget (USD)', 'Maple,Enabled,37']);
+            foreach ([1 => 'Separate pasted reports', 2 => 'multiple currencies'] as $lines => $message) {
+                try {
+                    $controller->check(['export' => $first . str_repeat($newline, $lines) . $second]);
+                    self::fail('accepted adjacent settings with different currency labels');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString($message, $e->getFieldErrors()['export'] ?? '');
+                }
             }
         }
     }

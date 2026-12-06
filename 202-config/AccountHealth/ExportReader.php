@@ -629,10 +629,15 @@ final class ExportReader
             }
             $header = $sameDelimiter ? $current : (self::csv($rawHeader, $delimiter)[0] ?? []);
             $columns = array_map([self::class, 'columnOf'], $header);
-            $monetarySettings = self::hasCampaignSettingsColumns($columns)
-                && array_intersect(self::MONEY_KEYS, $columns) !== []
-                && $columns !== $activeColumns;
-            if (!self::hasReportColumns($columns) && !$monetarySettings) {
+            $hasReportColumns = self::hasReportColumns($columns);
+            $settingsWithMoney = self::hasCampaignSettingsColumns($columns)
+                && array_intersect(self::MONEY_KEYS, $columns) !== [];
+            if (!$hasReportColumns && !$settingsWithMoney) {
+                continue;
+            }
+            $changesHeaderUnit = self::changesHeaderUnit($activeHeader, $activeColumns, $header, $columns);
+            $monetarySettings = $settingsWithMoney && ($columns !== $activeColumns || $changesHeaderUnit);
+            if (!$hasReportColumns && !$monetarySettings) {
                 continue;
             }
             if ($followsReportDates) {
@@ -647,7 +652,6 @@ final class ExportReader
                 ? ($fitsActive && self::fitsReportRow($next, $activeColumns))
                 : self::corroboratesReportLayout($chunk, $activeDelimiter, $offset, $activeColumns, stopAtHeader: true);
             $newNegativeReport = self::hasNegativeReportColumns($columns) && !in_array('negkw', $activeColumns, true);
-            $changesHeaderUnit = self::changesHeaderUnit($activeHeader, $activeColumns, $header, $columns);
             $currencyColumns = array_intersect($columns, ['currency_code', 'currency']);
             $movesCurrency = $currencyColumns !== []
                 && $currencyColumns !== array_intersect($activeColumns, ['currency_code', 'currency'])
@@ -655,13 +659,14 @@ final class ExportReader
             if ($activeContinues && !$newNegativeReport && !$changesHeaderUnit && !$movesCurrency && !$monetarySettings) {
                 continue;
             }
+            $activeIsAd = self::hasAdReportColumns($activeColumns);
             $candidateContinues = self::corroboratesReportLayout(
                 $chunk,
                 $delimiter,
                 $offset,
                 $columns,
                 $activeContinues,
-                requireRowCurrency: $activeContinues && $movesCurrency && !$changesHeaderUnit,
+                requireRowCurrency: $activeContinues && $movesCurrency && !$changesHeaderUnit && (!$monetarySettings || $activeIsAd),
                 requireSettingsMoney: $monetarySettings
             );
             if (!$candidateContinues) {
@@ -669,7 +674,7 @@ final class ExportReader
             }
             if (
                 $activeContinues && $movesCurrency && !$changesHeaderUnit
-                && self::hasAdReportColumns($activeColumns)
+                && $activeIsAd
             ) {
                 $adIdColumn = array_search('ad id', array_map([self::class, 'normalize'], $activeHeader), true);
                 if (
@@ -868,7 +873,10 @@ final class ExportReader
                 return false;
             }
             try {
-                self::parseMoneyCell($cell);
+                $codes = self::parseMoneyCell($cell);
+                if ($requireRowCurrency && $isMoney && $codes !== []) {
+                    $hasCurrency = $hasCurrency || array_any($codes, [MinorUnits::class, 'supports']);
+                }
             } catch (\InvalidArgumentException) {
                 return false;
             }
