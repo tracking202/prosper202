@@ -84,6 +84,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         $p202StripItems[] = ['Hour by Day', 'tracking202/analyze/hour_by_day.php', ['hour_by_day.php']];
         $p202StripItems[] = ['Budget Curves', 'tracking202/analyze/budget_curves.php', ['budget_curves.php']];
         $p202StripItems[] = ['Review Plans', 'tracking202/analyze/review_plans.php', ['review_plans.php']];
+        $p202StripItems[] = ['Test Planner', 'tracking202/analyze/test_planner.php', ['test_planner.php']];
     }
     // Gated like every other attribution link (202-config/template.php) and
     // like Delete Subids below: the page itself redirects anyone without the

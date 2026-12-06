@@ -66,6 +66,21 @@ const splitTestNote = "The verdict's summary says what the test found in one sen
 var splitTestWords = []string{"split test", "a/b test", "ab test", "which variant is winning", "statistical significance",
 	"chance to beat control", "sample ratio mismatch", "how long to run the test", "is the test done"}
 
+// testPlanNote is what a model needs to read a test plan's answer.
+const testPlanNote = "Rates are fractions (0.032 is 3.2%); status is ok, warn (over 4 weeks) or bad (over 8); planned_end is when it can stop."
+
+// testPlanRareFlags are the plan's figures a model rarely needs (the CLI
+// keeps them); testPlanOmit adds the report filters, which narrow the clicks
+// measured and seldom matter to a plan.
+var testPlanRareFlags = []string{"one-sided", "correction", "cost-per-visitor", "upstream"}
+
+var testPlanOmit = append(append([]string{"aff-campaign-id", "aff-network-id", "ppc-account-id", "ppc-network-id", "landing-page-id",
+	"country-id", "keyword", "show", "time-from", "time-to"}, rareFilters...), testPlanRareFlags...)
+
+// testPlanWords are the tasks the test plan tools are found by.
+var testPlanWords = []string{"test plan", "how long should my split test run", "how many visitors for an a/b test", "sample size",
+	"test duration", "statistical power", "minimum detectable effect", "when can i stop the test", "end date for the test"}
+
 // mcpDeferredToolSpecs is the one registration list of deferred tools.
 var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Split tests: a landing page's variants (its C4) and a rotator rule's
@@ -76,6 +91,16 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "rotator_split_test", Command: []string{"rotator", "split-test"}, Title: "Read a rotator rule's split test", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Omit: rareFilters, Note: splitTestNote,
 		Words: splitTestWords},
+	// Test plans: how big a split test has to be (TestSizing), from given figures or from a test's own traffic.
+	{Name: "landing_page_test_plan", Command: []string{"landing-page", "test-plan"}, Title: "Size a landing page's split test from its clicks", Kind: mcpRead,
+		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: testPlanOmit, Note: testPlanNote, Words: testPlanWords},
+	{Name: "rotator_test_plan", Command: []string{"rotator", "test-plan"}, Title: "Size a rotator rule's split test from its clicks", Kind: mcpRead,
+		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Omit: testPlanOmit, Note: testPlanNote,
+		Words: testPlanWords},
+	{Name: "report_test_plan", Command: []string{"report", "test-plan"}, Title: "Size a split test before it starts", Kind: mcpRead,
+		Omit: testPlanRareFlags, Required: []string{"baseline", "visitors-per-day"},
+		Note:  "For a test that does not exist yet; a landing page's or rotator rule's test is sized from its clicks by landing_page_test_plan or rotator_test_plan. " + testPlanNote,
+		Words: append([]string{"sample size calculator", "how many visitors do i need"}, testPlanWords...)},
 	// Destinations (Setup › Destinations): where conversions are sent from this server.
 	{Name: "destination_list", Command: []string{"destination", "list"}, Title: "Destinations and their status", Kind: mcpRead, NotHosted: true,
 		Note:  "GA4, Google Ads, ChatGPT Ads, Meta, TikTok, LinkedIn: settings, status, what waits for you.",
@@ -220,6 +245,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "Visitors, conversions and payout micros by variant for each Prosper202 traffic source account over days (default 30). ~none is traffic with no Prosper202 click, ~other the accounts past 24 in a day; skipped lists days left out (shape: other sections; before_sources: before Maxx counted by source).",
 		Words: maxxWords("test results by traffic source", "which variant wins on each traffic source", "experiment results per account", "does the winner differ by traffic source")},
+	{Name: "maxx_experiment_test_plan", Command: []string{"maxx", "experiment", "test-plan"}, Title: "Size a Maxx experiment's section from its results", Kind: mcpRead, OpenWorld: true,
+		Args: []mcpArg{maxxExperimentKeyArg()}, Omit: testPlanRareFlags,
+		Note:  testPlanNote + " Maxx shifts traffic toward winners, so the even-split plan is a guide.",
+		Words: maxxWords("how long should the experiment run", "experiment sample size", "when can i stop the experiment")},
 	{Name: "maxx_experiment_insights", Command: []string{"maxx", "experiment", "insights"}, Title: "Segments worth splitting a Maxx test by", Kind: mcpRead, OpenWorld: true,
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "Each suggestion's warm_from goes in maxx_experiment_update's segments_warm_from, with its segments.",

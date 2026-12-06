@@ -153,7 +153,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 35,300 for hour-by-day, bringing it to 35,234.
 // Raised to 35,550 for the split-test commands, bringing it to 35,493.
 // Raised to 35,650 for ad fatigue, bringing it to 35,601.
-const briefCatalogBudget = 35650
+// Budget for the combined Ad Fatigue and test-plan commands.
+const briefCatalogBudget = 35900
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
