@@ -59,7 +59,7 @@ final class MeasuredCustomers
         $this->conn->bind($stmt, 'iii', [$now, $userId, $campaignId]);
         $orders = $this->conn->fetchOne($stmt);
 
-        $active = "(s.status = 'active' OR (s.status = 'canceled' AND s.canceled_from_status = 'active'
+        $active = "(s.status = 'active' OR (s.status = 'canceled' AND s.status_before_cancel = 'active'
             AND s.canceled_at > observation.at_time))";
         $stmt = $this->conn->prepareRead(
             "SELECT COALESCE(SUM($active), 0) AS active,

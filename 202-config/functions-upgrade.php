@@ -5874,6 +5874,8 @@ class UPGRADE
                 // A rotated LTV webhook secret signs alongside the new one
                 // until it expires (previous_secret, previous_secret_expires_at).
                 \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
+                // Payback can read the previous billing state of a scheduled cancellation.
+                \Prosper202\Database\Tables\LtvTables::subscriptions(),
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
@@ -5897,8 +5899,6 @@ class UPGRADE
                 // Each campaign's unit economics, which the target bids are
                 // worked out from (Prosper202\Bids\CampaignEconomics).
                 \Prosper202\Database\Tables\CampaignTables::campaignEconomics(),
-                // Target Bids measures scheduled cancellations as of the report time.
-                \Prosper202\Database\Tables\LtvTables::subscriptions(),
                 // Consent: the banner's settings, off for the accounts already
                 // here (_upgrade_consent_banner()), and the record of each
                 // visitor's choice with the wording it was made under

@@ -448,7 +448,7 @@ final class LtvTables
                 `current_period_end` int(10) unsigned NOT NULL,
                 `grace_days` int(10) unsigned NOT NULL DEFAULT '3',
                 `canceled_at` int(10) unsigned DEFAULT NULL,
-                `canceled_from_status` enum('trialing','active','past_due','paused') DEFAULT NULL,
+                `status_before_cancel` enum('trialing','active','past_due','paused') DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`subscription_id`),

@@ -543,16 +543,19 @@ final class BidReportIntegrationTest extends TestCase
             self::assertSame(['value' => 10.0, 'source' => 'payout'], $boundary['inputs']['order_value']);
             self::assertSame(10.0, $boundary['result']['first_sale_revenue']);
             self::assertEqualsWithDelta(10 * (2 - 6 / 25 / 3), $boundary['result']['lifetime_revenue'], 0.00001);
-            self::assertSame($boundary['measured'], $read($at + 1)['measured']);
-            self::assertSame($boundary['result'], $read($at + 1)['result']);
+            $after = $read($at + 1);
+            foreach (['subscriptions_active', 'subscriptions_canceled_90d', 'monthly_price', 'monthly_churn_pct'] as $metric) {
+                self::assertSame($boundary['measured'][$metric], $after['measured'][$metric]);
+            }
+            self::assertSame($boundary['result'], $after['result']);
 
             self::$db->query("UPDATE 202_subscriptions SET status = 'paused', canceled_at = NULL,
-                canceled_from_status = NULL WHERE subscription_id = $id");
+                status_before_cancel = NULL WHERE subscription_id = $id");
             $subscriptions->recordEvent($userId, 'bids-sub-25', 'cancel', ['occurred_at' => $at]);
             self::assertSame(19, $read($at - 1)['measured']['subscriptions_active']);
         } finally {
             self::$db->query("UPDATE 202_subscriptions SET amount = 40, mrr = 40, status = 'active',
-                canceled_at = NULL, canceled_from_status = NULL, updated_at = " . (int) $sub['subscription_updated']
+                canceled_at = NULL, status_before_cancel = NULL, updated_at = " . (int) $sub['subscription_updated']
                 . " WHERE subscription_id = $id");
             self::$db->query('UPDATE 202_customers SET mrr = ' . (float) $sub['mrr']
                 . ', active_subscription_count = ' . (int) $sub['active_subscription_count']

@@ -879,6 +879,13 @@ try {
                 return $crud($cls)->hourByDay($queryParams);
             });
         });
+        // What each traffic source's spend adds to total sales, from the
+        // account's own weeks: campaign data, so asked for and not masked, as
+        // Overview › Channel mix is.
+        $router->get('/reports/channel-mix', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\ChannelMixController::class)->channelMix($queryParams);
+        });
 
         // The media buyer skills: instructions for an AI assistant, written
         // for the settings sent and the account's currency. They hold no
@@ -1839,7 +1846,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
-                    . 'bot-clicks|budget-curves|bids|hour-by-day|fatigue|skills[/{id}|/check]}',
+                    . 'bot-clicks|budget-curves|bids|channel-mix|hour-by-day|fatigue|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
