@@ -90,6 +90,25 @@ final class HourByDayModelTest extends TestCase
         self::assertStringContainsString("Monday: 6:00 AM to 12:00 AM", HourByDaySchedule::onHours($fit['schedule']));
     }
 
+    public function testTheBidIncreaseCapSurvivesRoundingAndScheduleGrouping(): void
+    {
+        $grid = self::grid(fn (int $d, int $h) => [100, $h < 6 ? 0 : ($h >= 18 && $h <= 21 ? 10 : 5)]);
+        foreach (['0.13' => 0.10, '0.08' => 0.0] as $limit => $expected) {
+            $cap = (float) $limit;
+            $fit = HourByDayModel::fit($grid, HourByDayMetric::Cpa, null, $cap);
+            self::assertTrue($fit['fitted']);
+            self::assertSame($cap, $fit['cap']);
+            self::assertSame($expected, $fit['grid'][0][19]['adj']);
+            foreach ($fit['schedule'] as $blocks) {
+                foreach ($blocks as $block) {
+                    if ($block['adj'] !== null) {
+                        self::assertLessThanOrEqual($cap, $block['adj']);
+                    }
+                }
+            }
+        }
+    }
+
     public function testAThinGridLeansOnTheAverage(): void
     {
         // three sales in the week, in three different hours: nothing to

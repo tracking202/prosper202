@@ -69,8 +69,9 @@ function model(P, opt) {
     }
   }
   const round5 = x => Math.round(x * 20) / 20;
+  const capStep = Math.floor(cap * 20) / 20;
   for (const row of grid) for (const c of row) {
-    let adj = round5(Math.max(-0.9, Math.min(cap, c.rel - 1)));
+    let adj = round5(Math.max(-0.9, Math.min(capStep, c.rel - 1)));
     if (Math.abs(adj) < 0.1) adj = 0;
     if (adj > 0 && c.pWin < 0.8) adj = 0;
     const deep = metric === 'cpa' ? c.est >= 2 * target : c.est <= target / 2;

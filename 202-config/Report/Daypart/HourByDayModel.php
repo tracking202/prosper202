@@ -157,6 +157,9 @@ final class HourByDayModel
         }
         $aC = GammaRate::priorStrength($items, 2, 200);
 
+        // Use the largest whole five-point step within the requested cap.
+        // Weighted block averages and their rounded steps stay within it.
+        $capStep = floor($cap * 20) / 20;
         $grid = [];
         for ($d = 0; $d < $n; $d++) {
             for ($h = 0; $h < 24; $h++) {
@@ -199,7 +202,7 @@ final class HourByDayModel
                         $pWin = $aov > 0 ? 1 - GammaRate::lowerP($a, $b * $R * $AOV / $aov) : 0.0;
                         $deep = $est <= $target / 2;
                 }
-                $adj = self::round5(max(-0.9, min($cap, $rel - 1)));
+                $adj = self::round5(max(-0.9, min($capStep, $rel - 1)));
                 if (abs($adj) < 0.1) {
                     $adj = 0.0;
                 }
