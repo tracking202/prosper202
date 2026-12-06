@@ -174,10 +174,12 @@ final class TrackedSalesTest extends TestCase
     {
         $activity = "Campaign,Impr.,Clicks\nMaple,70,20\n";
         $keywords = "Campaign,Ad group,Keyword,Impr.,Clicks,Cost,Conversions\nMaple,Desks,oak desk,70,20,10,2\n";
-        foreach ([
+        foreach (
+            [
             "Campaign,Impr.,Clicks,Cost,Conversions\nMaple,400,100,100,20\n",
             "Campaign,Impr.,Cost,Conversions\nMaple,400,100,20\n",
-        ] as $money) {
+            ] as $money
+        ) {
             foreach ([$activity . "\n" . $money, $money . "\n" . $activity] as $campaigns) {
                 foreach ([$campaigns, $campaigns . "\n" . $keywords] as $export) {
                     $d = ExportReader::read($export);

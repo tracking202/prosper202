@@ -179,7 +179,8 @@ final class ExportReader
             $moneyColumns = [];
             $priceColumns = array_keys($cols, 'price_asset', true);
             foreach ($cols as $i => $k) {
-                if (in_array($k, self::TOTAL_CONTEXT, true)
+                if (
+                    in_array($k, self::TOTAL_CONTEXT, true)
                     || ($k !== null && preg_match('/\A[hd][0-9]+\z/', $k) === 1)
                 ) {
                     $totalContext[$i] = $k;
@@ -355,7 +356,8 @@ final class ExportReader
                 $campaignType = $value;
                 continue;
             }
-            if (!in_array($key, self::TOTAL_LABEL_COLUMNS, true)
+            if (
+                !in_array($key, self::TOTAL_LABEL_COLUMNS, true)
                 || preg_match(self::TOTAL_LABEL, $value) !== 1
             ) {
                 return null;
@@ -380,12 +382,14 @@ final class ExportReader
 
                 return 'report';
             }
-            if (preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')(?: campaigns?)?\z/', $label) !== 1
+            if (
+                preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')(?: campaigns?)?\z/', $label) !== 1
                 || ($campaignType !== '' && preg_replace('/ campaigns?\z/', '', $label) !== $campaignType)
             ) {
                 continue;
             }
-            if (in_array($report, ['campaign', 'keyword'], true)
+            if (
+                in_array($report, ['campaign', 'keyword'], true)
                 && isset($structural[$key])
             ) {
                 return 'subtotal';
@@ -659,14 +663,16 @@ final class ExportReader
         );
         // Match the whole amount before Numbers::num reads it. Preserve the
         // thousands separators seen in existing CSV and spreadsheet exports.
-        if (preg_match('/\A(?:
+        if (
+            preg_match('/\A(?:
                [0-9]+(?:\.[0-9]+|,[0-9]{1,2})?
               |\.[0-9]+
               |[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?
               |[0-9]{1,3}(?:;[0-9]{3})+(?:\.[0-9]+)?
               |[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?
               |[0-9]{1,3}(?:[\x20\x{00A0}\x{202F}][0-9]{3})+(?:\.[0-9]+|,[0-9]{1,2})?
-            )\z/ux', $unsigned) !== 1) {
+            )\z/ux', $unsigned) !== 1
+        ) {
             throw new \InvalidArgumentException('The export has an invalid currency amount; use a value such as EUR 12.50.');
         }
         $cell = $number;
@@ -1189,7 +1195,8 @@ final class ExportReader
         $comparison = $campaign->reportCoverage[$second] ?? [];
         $shared = array_intersect_key($campaign->reportCoverage[$first] ?? [], $comparison);
         foreach ($shared as $metric => $amount) {
-            if (isset($campaign->incomplete[$metric][$first]) || isset($campaign->incomplete[$metric][$second])
+            if (
+                isset($campaign->incomplete[$metric][$first]) || isset($campaign->incomplete[$metric][$second])
                 || $amount !== $comparison[$metric]
             ) {
                 return false;

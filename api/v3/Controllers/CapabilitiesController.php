@@ -203,6 +203,10 @@ class CapabilitiesController
                     // together. A sync writes a redirector this way when
                     // the target advertises it.
                     'rotator_with_rules' => true,
+                    // GET /reports/claims: each ad platform's claimed
+                    // conversions beside the traffic source's own count
+                    // (`p202 report claims`, the connector's report_claims).
+                    'report_claims' => true,
                     // GET /reports/channel-mix: what each traffic source's
                     // spend adds to total sales, from the account's weeks
                     // (`p202 report channel-mix`, the connector's

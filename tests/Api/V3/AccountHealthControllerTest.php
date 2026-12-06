@@ -459,14 +459,16 @@ final class AccountHealthControllerTest extends TestCase
 
     public function testValueOnlyCampaignRowsAreIncludedInTheValueBiddingCheck(): void
     {
-        foreach ([
+        foreach (
+            [
             "Campaign,Campaign type,Bid strategy type,Cost (EUR),Clicks,Conversions,Conv. value\n"
                 . "Oak,Search,Manual CPC,48,2,2,12\nPine,Search,Target ROAS,,,,3\n"
                 . "Total: Search campaigns,Search,,19,7,1,3\nTotal: Campaigns,,,48,2,2,15\n",
             "Campaign,Campaign type,Cost (EUR),Clicks,Conversions,Conv. value\n"
                 . "Oak,Search,48,2,2,12\nTotal: Search campaigns,Search,,,,3\nTotal: Campaigns,,48,2,2,15\n"
                 . "\nCampaign,Bid strategy type\nTotal: Search campaigns,Target ROAS\n",
-        ] as $export) {
+            ] as $export
+        ) {
             $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export])['data'];
             $checks = array_column($answer['checks'], 'status', 'id');
             self::assertSame('pass', $checks['value']);
@@ -525,12 +527,14 @@ final class AccountHealthControllerTest extends TestCase
     public function testKeywordFallbackSuppliesSpendAndConversionsWhenNeitherIsReported(): void
     {
         $keywords = "Campaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nPine,Trees,pine,19,43,3\n";
-        foreach ([
+        foreach (
+            [
             ["Campaign,Bid strategy type,Clicks,Conv. value (EUR)\nPine,Target ROAS,19,13\n", 43.0, 3.0, 'keywords'],
             ["Campaign,Clicks,Cost (EUR),Conversions\nPine,19,0,0\n", 0.0, 0.0, 'campaigns'],
             ["Campaign,Clicks,Conversions\nPine,19,0\n", null, 0.0, 'keywords'],
             ["Campaign,Clicks,Cost (EUR)\nPine,19,0\n", 0.0, null, 'campaigns'],
-        ] as [$campaign, $cost, $conversions, $source]) {
+            ] as [$campaign, $cost, $conversions, $source]
+        ) {
             foreach ([$campaign . "\n" . $keywords, $keywords . "\n" . $campaign] as $export) {
                 $report = ExportReader::read($export);
                 self::assertSame($cost, is_finite($report->campaigns[0]->cost) ? $report->campaigns[0]->cost : null);
@@ -558,11 +562,13 @@ final class AccountHealthControllerTest extends TestCase
             . "Juniper Lamps,Desk lamps,task lamp,47,20,3\nJuniper Lamps,Floor lamps,reading lamp,35,11,2\n";
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
 
-        foreach ([
+        foreach (
+            [
             ["Juniper Lamps,,31,5\n", ['cost' => 100.0, 'conversions' => 7.0, 'cost_per_conversion' => 14.29]],
             ["Juniper Lamps,82,31,\n", ['cost' => 100.0, 'conversions' => 7.0, 'cost_per_conversion' => 14.29]],
             ["Juniper Lamps,82,31,0\n", ['cost' => 100.0, 'conversions' => 2.0, 'cost_per_conversion' => 50.0]],
-        ] as [$row, $expected]) {
+            ] as [$row, $expected]
+        ) {
             $campaigns = $header . $row;
             foreach ([$campaigns . "\n" . $keywords, $keywords . "\n" . $campaigns] as $export) {
                 $answer = $controller->check(['export' => $export])['data'];

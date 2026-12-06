@@ -272,17 +272,27 @@ template_top('Account Health');
                             <td><?php echo $pill($check['status']); ?></td>
                             <td>
                                 <strong><?php echo $e($check['title']); ?></strong>
-                                <?php if ($check['evidence'] !== null) { ?><div><?php echo $e($check['evidence']); ?></div><?php } ?>
+                                <?php if ($check['evidence'] !== null) {
+                                    ?><div><?php echo $e($check['evidence']); ?></div><?php
+                                } ?>
                                 <?php if ($check['items'] !== []) {
                                     $shown = array_slice($check['items'], 0, 10); ?>
-                                    <ul class="mb-1"><?php foreach ($shown as $item) { ?><li><?php echo $e($item); ?></li><?php } ?></ul>
-                                    <?php if (count($check['items']) > count($shown)) { ?><div class="form-text">and <?php echo $count(count($check['items']) - count($shown)); ?> more</div><?php }
+                                    <ul class="mb-1"><?php foreach ($shown as $item) {
+                                        ?><li><?php echo $e($item); ?></li><?php
+                                                     } ?></ul>
+                                    <?php if (count($check['items']) > count($shown)) {
+                                        ?><div class="form-text">and <?php echo $count(count($check['items']) - count($shown)); ?> more</div><?php
+                                    }
                                 } ?>
-                                <?php if ($check['status'] !== 'pass' && $check['fix'] !== null) { ?><div class="form-text">Fix: <?php echo $e($check['fix']); ?></div><?php } ?>
+                                <?php if ($check['status'] !== 'pass' && $check['fix'] !== null) {
+                                    ?><div class="form-text">Fix: <?php echo $e($check['fix']); ?></div><?php
+                                } ?>
                                 <?php if ($check['copy'] !== null) { ?>
                                     <details class="p202-disclosure"><summary><?php echo $e($check['copy_label'] ?? 'Copy'); ?></summary><div class="p202-disclosure__body"><pre class="p202-code mb-0"><?php echo $e($check['copy']); ?></pre></div></details>
                                 <?php } ?>
-                                <?php if ($check['judged_on'] !== null && is_array($tracked)) { ?><div class="form-text">Conversions: <?php echo $e(['prosper202' => 'Prosper202\'s', 'google' => 'Google\'s', 'mixed' => 'Prosper202\'s where matched, Google\'s elsewhere'][$check['judged_on']] ?? $check['judged_on']); ?></div><?php } ?>
+                                <?php if ($check['judged_on'] !== null && is_array($tracked)) {
+                                    ?><div class="form-text">Conversions: <?php echo $e(['prosper202' => 'Prosper202\'s', 'google' => 'Google\'s', 'mixed' => 'Prosper202\'s where matched, Google\'s elsewhere'][$check['judged_on']] ?? $check['judged_on']); ?></div><?php
+                                } ?>
                             </td>
                             <td class="num"><?php echo $check['money'] === null || $check['money'] <= 0 ? '&ndash;' : $money($check['money']); ?></td>
                         </tr>
