@@ -272,6 +272,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  "This month's spend, conversions and cost per sale so far and at month end if nothing changes (low to high holds 8 times in 10), from the account's own last 63 days. With budget: verdict, the chance of passing it, and plan, whose daily_budget is the average daily budget to set for the days left (today included) and whose flags warn about it. With target_cpa: target, whose state says whether it binds. The caller gives the budget, the target, the daily budget set now and the platform; nothing is read from an ad platform.",
 		Words: []string{"spend pacing", "budget pacing", "monthly budget", "month end spend", "spend forecast", "on track for budget", "over budget", "underspend", "daily budget to set", "target cost per sale"}},
 
+	// Analyze › Geo Confidence: how sure each country's, region's or city's results are, and the bid change each earns.
+	{Name: "report_geo", Command: []string{"report", "geo"}, Title: "How sure each location's results are", Kind: mcpRead, Omit: append([]string{"export"}, rareFilters...),
+		Note:  "Each location's class (scale, keep, early, pull, exclude), bid_adjustment (0.25 = +25%), chance_beats_target and estimate range. exports holds the lists to paste, for the person to paste: nothing is changed on any platform. unplaced is the spend GeoIP could not place.",
+		Words: []string{"geo bid adjustments", "location bid adjustments", "which countries to scale", "country performance", "region performance", "city performance", "exclude countries", "geo targeting", "how sure", "location exclusions"}},
 	// Analyze › Ad Fatigue: which ads are wearing out, how sure, and when to have a new one live.
 	{Name: "report_fatigue", Command: []string{"report", "fatigue"}, Title: "Ads wearing out and when to replace them", Kind: mcpRead, Omit: rareFilters,
 		Note:  "Each ad's status (worn, over_target, wearing, holding, rising, thin, off), how sure it is falling, and the day to have a new ad live. Nothing is changed on any platform.",

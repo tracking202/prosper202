@@ -154,8 +154,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 35,550 for the split-test commands, bringing it to 35,493.
 // Raised to 35,650 for ad fatigue, bringing it to 35,601.
 // Budget for the combined Ad Fatigue and test-plan commands.
-// Monthly Spend Pacing and Platform Claims bring the catalog to 36,531 bytes.
-const briefCatalogBudget = 36600
+// Monthly Spend Pacing and Geo Confidence bring the catalog to 36,641 bytes.
+const briefCatalogBudget = 36800
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
