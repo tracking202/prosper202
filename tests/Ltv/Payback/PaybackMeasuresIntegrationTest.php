@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Ltv\Payback;
 
 use Api\V3\Controllers\PaybackController;
+use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
@@ -358,6 +359,8 @@ final class PaybackMeasuresIntegrationTest extends TestCase
     {
         if (!$recordsPayments) {
             $this->exec('DELETE FROM 202_revenue_events WHERE user_id = 1');
+        } else {
+            $this->exec('UPDATE 202_customers SET total_revenue = 40 WHERE customer_id = 3');
         }
         $asOf = self::utc('2026-12-15 12:00');
         $effectiveAt = $asOf + 1;
@@ -365,25 +368,58 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         $repository = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
         $controller = new PaybackController(self::$db, 1);
         $measures = new PaybackMeasures($conn);
-        $params = ['by' => 'ppc_network', 'gross_margin_pct' => '80', 'period' => 'alltime'];
-        $baseline = $controller->payback($params, $asOf)['total']['measured'];
+        $params = ['by' => 'ppc_network', 'gross_margin_pct' => '80', 'period' => 'alltime', 'other_spend' => '300'];
+        $baseline = $controller->payback($params, $asOf)['total'];
         $beforeCancel = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $asOf));
 
         $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $effectiveAt, 'currency' => 'USD']);
 
-        $scheduled = $controller->payback($params, $asOf)['total']['measured'];
-        $atCancel = $controller->payback($params, $effectiveAt)['total']['measured'];
+        $scheduled = $controller->payback($params, $asOf)['total'];
+        $atCancel = $controller->payback($params, $effectiveAt)['total'];
         self::assertSame($baseline, $scheduled);
-        self::assertSame(2, $scheduled['paying_customers']);
-        self::assertSame(55.0, $scheduled['arpa']);
-        self::assertSame(1, $atCancel['paying_customers']);
-        self::assertSame(70.0, $atCancel['arpa']);
+        self::assertSame(2, $scheduled['measured']['paying_customers']);
+        self::assertSame(55.0, $scheduled['measured']['arpa']);
+        self::assertSame(1, $atCancel['measured']['paying_customers']);
+        self::assertSame(70.0, $atCancel['measured']['arpa']);
+        self::assertSame($baseline['new_customers'] - ($recordsPayments ? 0 : 1), $atCancel['new_customers']);
+        self::assertSame(300.0 / $atCancel['new_customers'], $atCancel['blended']['cac']);
         self::assertSame($beforeCancel, self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $asOf)));
 
         $effective = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $effectiveAt));
         self::assertSame(0.0, $effective['none']['mrr']);
         self::assertSame([], $effective['none']['mrr_by_age']);
         self::assertSame(1, $effective['none']['canceled_in_window']);
+    }
+
+    /** @dataProvider paymentTrackingModes */
+    public function testSchedulingAPausedPlanDoesNotAddPayingCustomersOrExposure(bool $recordsPayments): void
+    {
+        $this->exec("UPDATE 202_subscriptions SET status = 'paused' WHERE subscription_id = 6");
+        if (!$recordsPayments) {
+            $this->exec('DELETE FROM 202_revenue_events WHERE user_id = 1');
+        }
+        $asOf = self::utc('2026-12-15 12:00');
+        $conn = new Connection(self::$db);
+        $repository = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
+        $measures = new PaybackMeasures($conn);
+        $controller = new PaybackController(self::$db, 1);
+        $params = ['gross_margin_pct' => '80', 'period' => 'alltime', 'other_spend' => '300'];
+        $baseline = $controller->payback($params, $asOf)['total'];
+        $before = $measures->subscriptions(1, 'ppc_network', 'USD', $asOf);
+
+        $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $asOf + 1, 'currency' => 'USD']);
+
+        self::assertSame($baseline, $controller->payback($params, $asOf)['total']);
+        self::assertSame($before, $measures->subscriptions(1, 'ppc_network', 'USD', $asOf));
+    }
+
+    public function testUnknownHistoricalScheduledCancellationIsReported(): void
+    {
+        $asOf = self::utc('2026-12-15 12:00');
+        $effectiveAt = $asOf + 1;
+        $this->exec("UPDATE 202_subscriptions SET status = 'canceled', canceled_at = $effectiveAt WHERE subscription_id = 6");
+        $this->expectException(ValidationException::class);
+        (new PaybackController(self::$db, 1))->payback(['gross_margin_pct' => '80', 'period' => 'alltime'], $asOf);
     }
 
     public function testAnAccountRecordingNoPaymentsBillsEachSubscriptionFromItsStart(): void

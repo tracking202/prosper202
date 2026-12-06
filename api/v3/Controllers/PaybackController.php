@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Api\V3\Exception\DatabaseException;
-use Api\V3\Exception\HttpException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\HttpException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\QueryInt;
@@ -127,12 +127,17 @@ class PaybackController
         $now ??= time();
 
         try {
+            $measures = new PaybackMeasures(new Connection($this->db));
+            if ($measures->hasUnknownScheduledCancellation($this->userId, $now)) {
+                throw new ValidationException('Payback cannot verify a scheduled cancellation', [
+                    'subscription_status' => 'A scheduled cancellation has no previous billing status. Sync the subscription state before cancellation and record the cancellation again, or rerun Payback after it takes effect.',
+                ]);
+            }
             $reports = new ReportsController($this->db, $this->userId);
             $currency = $reports->accountCurrency();
             [$spend, $totalSpend] = $this->spend($reports, $by, $window['params']);
             $zone = $this->accountTimezone();
-            $measures = new PaybackMeasures(new Connection($this->db));
-            $newCustomers = $measures->newCustomers($this->userId, $by, $from, $to);
+            $newCustomers = $measures->newCustomers($this->userId, $by, $from, $to, $now);
             $subscriptions = $measures->subscriptions($this->userId, $by, $currency, $now);
             $movement = $measures->revenueMovement($this->userId, $by, $currency, $zone, $now);
             $refunds = $measures->refunds($this->userId, $by, $currency, $zone, $now);

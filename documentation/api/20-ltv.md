@@ -160,7 +160,9 @@ figure is, and what to do about the source. It is served under `/reports`, so
 it needs `reports:read` and the access_to_campaign_data permission, not
 `ltv:read`: it answers per source and names no customer, so an AI connection
 reads it without being given customers' records. Analyze › Payback in the app
-and `p202 ltv payback` answer the same.
+and `p202 ltv payback` answer the same. A scheduled cancellation uses the
+subscription's prior billing status until its effective time. If an older
+cancellation lacks that status, the report returns `422` while it is pending.
 
 - **Cost per paying customer** (`cac`): the source's `total_cost` in the
   window, as `GET /reports/breakdown` states it, over the new customers first

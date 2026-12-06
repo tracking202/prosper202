@@ -69,6 +69,25 @@ final class PaybackMeasures
     {
     }
 
+    /** Whether an older cancellation lacks the billing state needed for this report. */
+    public function hasUnknownScheduledCancellation(int $userId, int $asOf): bool
+    {
+        $stmt = $this->conn->prepareRead(
+            "SELECT 1 FROM 202_subscriptions
+             WHERE user_id = ? AND status = 'canceled' AND canceled_at > ?
+               AND status_before_cancel IS NULL LIMIT 1"
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $asOf]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    private static function statusAt(string $alias): string
+    {
+        return "CASE WHEN $alias.status = 'canceled' AND $alias.canceled_at > ?
+                    THEN COALESCE($alias.status_before_cancel, 'canceled') ELSE $alias.status END";
+    }
+
     /**
      * Customers first seen in the window, by source: everyone identified
      * (`new_customers`, sign-ups and leads included), those of them who have
@@ -80,12 +99,14 @@ final class PaybackMeasures
      *
      * @return list<array{id: ?int, name: ?string, new_customers: int, new_paying: int, new_on_trial: int}>
      */
-    public function newCustomers(int $userId, string $by, ?int $from, ?int $to): array
+    public function newCustomers(int $userId, string $by, ?int $from, ?int $to, ?int $asOf = null): array
     {
         [$sourceJoin, $id, $name] = $this->source($by);
         $where = 'c.user_id = ? AND c.merged_into_customer_id IS NULL';
-        $types = 'i';
-        $binds = [$userId];
+        $asOf ??= time();
+        // The expression appears twice, followed by the trial and account predicates.
+        $types = 'iiii';
+        $binds = [$asOf, $asOf, $asOf, $userId];
         if ($from !== null) {
             $where .= ' AND c.first_seen_time >= ?';
             $types .= 'i';
@@ -96,17 +117,19 @@ final class PaybackMeasures
             $types .= 'i';
             $binds[] = $to;
         }
+        $payerStatus = self::statusAt('ps');
+        $trialStatus = self::statusAt('ts');
         $paying = "(c.total_revenue > 0 OR EXISTS (
                         SELECT 1 FROM 202_subscriptions ps
                         WHERE ps.customer_id = c.customer_id AND ps.user_id = c.user_id
-                          AND ps.status IN ('active', 'past_due') AND ps.mrr > 0))";
+                          AND ($payerStatus) IN ('active', 'past_due') AND ps.mrr > 0))";
         $stmt = $this->conn->prepareRead(
             "SELECT $id AS id, $name AS name, COUNT(*) AS new_customers,
                     COALESCE(SUM($paying), 0) AS new_paying,
                     COALESCE(SUM(NOT $paying AND EXISTS (
                         SELECT 1 FROM 202_subscriptions ts
                         WHERE ts.customer_id = c.customer_id AND ts.user_id = c.user_id
-                          AND ts.status = 'trialing')), 0) AS new_on_trial
+                          AND ($trialStatus) = 'trialing')), 0) AS new_on_trial
              FROM 202_customers c
              $sourceJoin
              WHERE $where
@@ -211,15 +234,19 @@ final class PaybackMeasures
         // payments recorded on the account, its start for a non-trial paid plan.
         $billsFrom = $recordsPayments
             ? 'paid.first_paid'
-            : "CASE WHEN s.status <> 'trialing' AND s.mrr > 0 THEN s.started_at END";
+            : "CASE WHEN s.status <> 'trialing' AND s.mrr > 0
+                    AND COALESCE(s.status_before_cancel, 'active') IN ('active', 'past_due')
+                    THEN s.started_at END";
         $paidJoin = $recordsPayments
             ? 'LEFT JOIN (SELECT subscription_id, MIN(occurred_at) AS first_paid FROM 202_revenue_events
                           WHERE user_id = ? AND subscription_id IS NOT NULL AND amount > 0
                           GROUP BY subscription_id) paid ON paid.subscription_id = s.subscription_id'
             : '';
         $live = "s.status IN ('active', 'past_due')";
-        // A cancel event can arrive before its effective time.
-        $billing = "(($live OR (s.status = 'canceled' AND s.canceled_at > ?)) AND s.mrr > 0)";
+        $statusAt = self::statusAt('s');
+        $billing = "(($statusAt) IN ('active', 'past_due') AND s.mrr > 0)";
+        $exposed = "($live OR (s.status = 'canceled'
+            AND COALESCE(s.status_before_cancel, 'active') IN ('active', 'past_due')))";
         $stmt = $this->conn->prepareRead(
             "SELECT $id AS id, $name AS name,
                     COUNT(DISTINCT CASE WHEN $billing AND s.currency = ? THEN s.customer_id END)
@@ -231,7 +258,7 @@ final class PaybackMeasures
                     COALESCE(SUM(s.status = 'canceled' AND s.currency = ? AND s.canceled_at >= ?
                         AND s.canceled_at <= ? AND $billsFrom IS NOT NULL AND $billsFrom <= s.canceled_at), 0)
                         AS canceled_in_window,
-                    COALESCE(SUM(CASE WHEN s.currency = ? AND ($live OR s.status = 'canceled')
+                    COALESCE(SUM(CASE WHEN s.currency = ? AND $exposed
                         AND $billsFrom IS NOT NULL
                         THEN GREATEST(0, CAST(LEAST(COALESCE(s.canceled_at, ?), ?) AS SIGNED)
                             - CAST(GREATEST($billsFrom, ?) AS SIGNED)) END), 0) AS exposure_seconds,

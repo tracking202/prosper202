@@ -148,6 +148,11 @@ final class MysqlSubscriptionRepository
                     amount = VALUES(amount),
                     billing_interval = VALUES(billing_interval),
                     billing_interval_count = VALUES(billing_interval_count),
+                    status_before_cancel = CASE
+                        WHEN VALUES(status) <> 'canceled' THEN NULL
+                        WHEN status = 'canceled' THEN status_before_cancel
+                        ELSE status
+                    END,
                     status = VALUES(status),
                     mrr = VALUES(mrr),
                     current_period_start = VALUES(current_period_start),
@@ -264,7 +269,8 @@ final class MysqlSubscriptionRepository
                 $changed = ((string) $sub['status']) !== 'canceled';
                 $upd = $this->conn->prepareWrite(
                     "UPDATE 202_subscriptions
-                     SET status = 'canceled', canceled_at = COALESCE(canceled_at, ?), updated_at = ?
+                     SET status_before_cancel = IF(status = 'canceled', status_before_cancel, status),
+                         status = 'canceled', canceled_at = COALESCE(canceled_at, ?), updated_at = ?
                      WHERE subscription_id = ?"
                 );
                 $this->conn->bind($upd, 'iii', [$occurredAt, $now, $subscriptionId]);
@@ -384,7 +390,7 @@ final class MysqlSubscriptionRepository
                         $upd = $this->conn->prepareWrite(
                             "UPDATE 202_subscriptions
                              SET status = 'active', mrr = ?, current_period_start = ?, current_period_end = ?,
-                                 canceled_at = NULL, updated_at = ?
+                                 canceled_at = NULL, status_before_cancel = NULL, updated_at = ?
                              WHERE subscription_id = ?"
                         );
                         $this->conn->bind($upd, 'diiii', [$mrr, $occurredAt, $newPeriodEnd, $now, $subscriptionId]);
