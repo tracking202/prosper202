@@ -63,6 +63,8 @@ final class SplitTestResultsIntegrationTest extends TestCase
             }
             self::$db->query("DELETE FROM 202_clicks WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_conversion_logs WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_users_pref WHERE user_id = $u");
             self::$db->query("DELETE rr FROM 202_rotator_rules_redirects rr INNER JOIN 202_rotator_rules ru ON ru.id = rr.rule_id"
                 . " INNER JOIN 202_rotators ro ON ro.id = ru.rotator_id WHERE ro.user_id = $u");
             self::$db->query("DELETE ru FROM 202_rotator_rules ru INNER JOIN 202_rotators ro ON ro.id = ru.rotator_id WHERE ro.user_id = $u");
@@ -148,6 +150,15 @@ final class SplitTestResultsIntegrationTest extends TestCase
                 'click_filtered' => 0, 'click_bot' => 0, 'click_alp' => 0, 'click_time' => self::$now,
                 'rotator_id' => 0, 'rule_id' => 0,
             ]);
+            if (($c['click_payout'] ?? 0) !== 0) {
+                self::row('202_conversion_logs', [
+                    'click_id' => $id, 'user_id' => $c['user_id'] ?? self::USER,
+                    'campaign_id' => 0, 'click_payout' => $c['click_payout'],
+                    'click_time' => $c['click_time'] ?? self::$now, 'conv_time' => self::$now,
+                    'time_difference' => '', 'pixel_type' => 0, 'user_agent' => '',
+                    'dedupe_key' => 'split-currency-fixture', 'currency' => 'USD',
+                ]);
+            }
             self::row('202_clicks_record', ['click_id' => $id, 'click_id_public' => $id, 'click_out' => $out]);
             if ($c4 !== null) {
                 self::row('202_clicks_tracking', ['click_id' => $id, 'c1_id' => 0, 'c2_id' => 0, 'c3_id' => 0, 'c4_id' => $c4]);
@@ -246,6 +257,33 @@ final class SplitTestResultsIntegrationTest extends TestCase
         self::assertSame(self::$now, $data['first_click_at']);
         self::assertSame('USD', $data['currency']);
         self::assertArrayHasKey('revenue_per_visitor', $data['analysis']);
+    }
+
+    public function testHistoricalCurrencyStaysOnTheMoneyAndMixedOrUnknownUnitsWithholdIt(): void
+    {
+        $user = self::USER;
+        self::q("INSERT INTO 202_users_pref SET user_id = $user, user_account_currency = 'EUR'");
+        try {
+            $read = fn (): array => $this->controller()->landingPage(self::$ids['lp'], self::window())['data'];
+            $historical = $read();
+            self::assertSame('USD', $historical['currency']);
+            self::assertSame([20.0, 5.0, 0.0], array_column($historical['versions'], 'revenue'));
+            self::assertArrayHasKey('revenue_per_visitor', $historical['analysis']);
+
+            foreach (['EUR', ''] as $currency) {
+                self::q("UPDATE 202_conversion_logs SET currency = '$currency' WHERE user_id = $user AND click_id = 572106");
+                $unsafe = $read();
+                self::assertNull($unsafe['currency']);
+                self::assertSame([null, null, null], array_column($unsafe['versions'], 'revenue'));
+                self::assertStringContainsString('a single recorded currency', $unsafe['revenue_note']);
+                self::assertArrayNotHasKey('revenue_per_visitor', $unsafe['analysis']);
+                self::assertSame([2, 1, 0], array_column($unsafe['versions'], 'conversions'));
+                self::assertSame($historical['analysis']['versions'], $unsafe['analysis']['versions']);
+            }
+        } finally {
+            self::q("UPDATE 202_conversion_logs SET currency = 'USD' WHERE user_id = $user AND click_id = 572106");
+            self::q("DELETE FROM 202_users_pref WHERE user_id = $user");
+        }
     }
 
     public function testClickThroughsAreTheOtherMetric(): void
