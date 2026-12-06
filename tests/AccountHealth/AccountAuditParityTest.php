@@ -17,7 +17,9 @@ use Prosper202\AccountHealth\Numbers;
  * export beside what the JavaScript answered, and the port has to give the
  * same answer word for word: what was read and skipped, the totals, every
  * check's status, evidence, items, money and fix, the score, and the fix
- * list. The reference checker is not in this repository.
+ * list. The reference checker is not in this repository. Two fixture
+ * overrides cover incomplete totals that the reference silently summed.
+ * The original answers are retained beside those corrections.
  */
 final class AccountAuditParityTest extends TestCase
 {
@@ -40,7 +42,14 @@ final class AccountAuditParityTest extends TestCase
         self::assertIsArray($cases);
         $out = [];
         foreach ($cases as $case) {
-            $out[$case['name']] = [$case['export'], $case['answer']];
+            $corrections = $case['port_corrections'] ?? [];
+            $answer = array_replace($case['answer'], $corrections['answer'] ?? []);
+            foreach ($corrections['checks'] ?? [] as $id => $fields) {
+                $index = array_search($id, array_column($answer['results'], 'id'), true);
+                self::assertNotFalse($index, "Correction names a reference check in {$case['name']}");
+                $answer['results'][$index] = array_replace($answer['results'][$index], $fields);
+            }
+            $out[$case['name']] = [$case['export'], $answer];
         }
 
         return $out;

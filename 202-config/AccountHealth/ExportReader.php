@@ -962,6 +962,8 @@ final class ExportReader
         }
         if ($kind === 'camp') {
             $c->rows++;
+            $c->costColumn = $c->costColumn || array_key_exists('cost', $r);
+            $c->convColumn = $c->convColumn || array_key_exists('conv', $r);
             if ($s('status') !== '' && $c->cstatus === '') {
                 $c->cstatus = $s('status');
             }
@@ -1132,22 +1134,29 @@ final class ExportReader
             $c->isv = Numbers::share($c->is);
             $c->lostbv = Numbers::share($c->lostb);
             $c->lostrv = Numbers::share($c->lostr);
-            if ($c->costBlock === null && $c->convBlock === null) {
-                // With neither campaign figure, use both from its keywords.
-                $cost = 0.0;
-                $conv = 0.0;
+            if ($c->costBlock === null || $c->convBlock === null) {
+                $cost = $conv = $clicks = 0.0;
                 $found = false;
                 foreach ($kwsOf[$c->name] ?? [] as $k) {
-                    if (is_finite($k->cost)) {
-                        $found = true;
-                        $cost += $k->cost;
-                        $conv += is_finite($k->conv) ? $k->conv : 0.0;
-                    }
+                    $found = $found || is_finite($k->cost);
+                    $clicks += $k->clicks;
+                    $cost += $k->cost;
+                    $conv += $k->conv;
                 }
-                if ($found) {
-                    $c->cost = $cost;
-                    $c->conv = $conv;
-                    $c->fromKw = true;
+                $bothMissing = $c->costBlock === null && $c->convBlock === null;
+                // A keyword breakdown can fill part of a campaign report
+                // only when clicks and the supplied metric reconcile.
+                $sameScope = $c->clicksBlock !== null && $c->clicks === $clicks
+                    && ($c->costBlock === null || abs($c->cost - $cost) < 0.005)
+                    && ($c->convBlock === null || abs($c->conv - $conv) < 0.000001);
+                if ($found && ($bothMissing || $sameScope)) {
+                    if ($c->costBlock === null && ($bothMissing || $c->costColumn)) {
+                        $c->cost = $cost;
+                    }
+                    if ($c->convBlock === null && ($bothMissing || $c->convColumn) && is_finite($conv)) {
+                        $c->conv = $conv;
+                        $c->fromKw = true;
+                    }
                 }
             }
         }

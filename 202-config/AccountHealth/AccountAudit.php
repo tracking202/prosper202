@@ -879,6 +879,9 @@ final class AccountAudit
                 if ($d->cost <= 0) {
                     return self::skip('No spend in this export.');
                 }
+                if (!is_finite($d->conv)) {
+                    return self::na('Conversion counts are unavailable for some of the reported traffic.');
+                }
                 if ($d->conv > 0) {
                     return self::s('pass', ['ev' => self::pl(Numbers::round($d->conv), 'conversion', 'conversions') . ' on ' . $this->money($d->cost) . ' of spend, ' . $this->money($d->cpa) . ' each.']);
                 }
@@ -896,7 +899,10 @@ final class AccountAudit
                 if (!is_finite($d->cpa)) {
                     return self::skip('No conversions in the account to compare against (see the first check).');
                 }
-                $bad = self::byCostDesc(self::filter($d->campaigns, static fn ($c): bool => $c->cost >= 2 * $d->cpa && !($c->conv > 0)));
+                $bad = self::byCostDesc(self::filter(
+                    $d->campaigns,
+                    static fn ($c): bool => $c->cost >= 2 * $d->cpa && is_finite($c->conv) && $c->conv <= 0
+                ));
                 if ($bad === []) {
                     return self::s('pass', ['ev' => 'Every campaign that spent more than two average conversions’ worth has at least one conversion.']);
                 }
@@ -1234,7 +1240,10 @@ final class AccountAudit
                 if (!is_finite($d->cpa)) {
                     return self::skip('No conversions in the account to compare against.');
                 }
-                $bad = self::byCostDesc(self::filter($d->keywords, static fn ($k): bool => $k->live && $k->cost >= 2 * $d->cpa && !($k->conv > 0)));
+                $bad = self::byCostDesc(self::filter(
+                    $d->keywords,
+                    static fn ($k): bool => $k->live && $k->cost >= 2 * $d->cpa && is_finite($k->conv) && $k->conv <= 0
+                ));
                 if ($bad === []) {
                     return self::s('pass', ['ev' => 'No live keyword has spent twice your average cost per conversion (' . $this->money($d->cpa) . ') without one.']);
                 }
@@ -1401,7 +1410,11 @@ final class AccountAudit
                 if (!is_finite($d->cpa)) {
                     return self::skip('No conversions to compare against.');
                 }
-                $bad = self::byCostDesc(self::filter($d->terms, static fn ($t): bool => stripos($t->added, 'excluded') === false && $t->cost >= $d->cpa && !($t->conv > 0)));
+                $bad = self::byCostDesc(self::filter(
+                    $d->terms,
+                    static fn ($t): bool => stripos($t->added, 'excluded') === false && $t->cost >= $d->cpa
+                        && is_finite($t->conv) && $t->conv <= 0
+                ));
                 if ($bad === []) {
                     return self::s('pass', ['ev' => 'No search term cost more than one average conversion (' . $this->money($d->cpa) . ') without converting.']);
                 }

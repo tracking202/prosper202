@@ -681,6 +681,12 @@ codes on amounts. Price asset currencies are ignored. With no reporting
 currency, the check uses the account's currency. Conflicting codes return a
 422 error.
 
+When several campaign reports overlap, the first reported amount for each
+campaign metric supplies that metric. A keyword breakdown can fill a blank
+campaign cost or conversion count when the clicks and the other amount
+match. Explicit zeros count as reported figures. Incomplete account totals
+and any cost per conversion that depends on them are returned as `null`.
+
 With `ppc_network_id`, the waste checks (keywords and campaigns spending
 with no conversions, and campaigns paying far above the average) judge spend
 on the sales Prosper202 tracked from that source, not on Google's count. A

@@ -20,6 +20,8 @@ final class ExportCampaign extends \stdClass
     public ?int $costBlock = null;
     public ?int $convBlock = null;
     public ?int $valueBlock = null;
+    public bool $costColumn = false;
+    public bool $convColumn = false;
     public mixed $statRows = null;
     public mixed $impr = null;
     public mixed $clicks = null;

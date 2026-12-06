@@ -551,6 +551,40 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame(13.0, $report->campaigns[0]->value);
     }
 
+    public function testIncompleteCampaignTotalsRequireMatchingKeywordCoverage(): void
+    {
+        $header = "Campaign,Cost (EUR),Clicks,Conversions\nWillow Tables,18,6,2\n";
+        $keywords = "Campaign,Ad group,Keyword,Cost (EUR),Clicks,Conversions\n"
+            . "Juniper Lamps,Desk lamps,task lamp,47,20,3\nJuniper Lamps,Floor lamps,reading lamp,35,11,2\n";
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+
+        foreach ([
+            ["Juniper Lamps,,31,5\n", ['cost' => 100.0, 'conversions' => 7.0, 'cost_per_conversion' => 14.29]],
+            ["Juniper Lamps,82,31,\n", ['cost' => 100.0, 'conversions' => 7.0, 'cost_per_conversion' => 14.29]],
+            ["Juniper Lamps,82,31,0\n", ['cost' => 100.0, 'conversions' => 2.0, 'cost_per_conversion' => 50.0]],
+        ] as [$row, $expected]) {
+            $campaigns = $header . $row;
+            foreach ([$campaigns . "\n" . $keywords, $keywords . "\n" . $campaigns] as $export) {
+                $answer = $controller->check(['export' => $export])['data'];
+                self::assertEquals($expected, array_intersect_key($answer['totals'], $expected));
+            }
+        }
+
+        $missingConversions = $header . "Juniper Lamps,82,31,\n";
+        $wrongCoverage = str_replace(',35,11,2', ',35,9,2', $keywords);
+        foreach ([$missingConversions, $missingConversions . "\n" . $wrongCoverage] as $export) {
+            $answer = $controller->check(['export' => $export])['data'];
+            self::assertSame(100.0, $answer['totals']['cost']);
+            self::assertNull($answer['totals']['conversions']);
+            self::assertNull($answer['totals']['cost_per_conversion']);
+            self::assertSame('not_checked', array_column($answer['checks'], 'status', 'id')['conv-any']);
+        }
+        $answer = $controller->check(['export' => $header . "Juniper Lamps,,31,5\n"])['data'];
+        self::assertNull($answer['totals']['cost']);
+        self::assertSame(7.0, $answer['totals']['conversions']);
+        self::assertNull($answer['totals']['cost_per_conversion']);
+    }
+
     public function testAnExcludedSubtotalDoesNotSupplyAMissingZero(): void
     {
         $this->expectException(ValidationException::class);

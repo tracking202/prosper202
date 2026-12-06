@@ -56,13 +56,19 @@ final class AccountExport
     {
         $sum = static function (array $rows, string $field): float {
             $t = 0.0;
+            $seen = false;
             foreach ($rows as $r) {
                 if (is_finite($r->$field)) {
                     $t += $r->$field;
+                    $seen = true;
+                } elseif ($r->clicks > 0 || $r->cost > 0 || $r->conv > 0) {
+                    // A row with known activity and an unavailable metric
+                    // cannot silently reduce an account total.
+                    return NAN;
                 }
             }
 
-            return $t;
+            return $seen ? $t : NAN;
         };
         $this->campStats = false;
         foreach ($this->campaigns as $c) {
