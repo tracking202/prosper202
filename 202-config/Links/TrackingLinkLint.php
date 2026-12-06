@@ -1046,7 +1046,9 @@ final class TrackingLinkLint
         // against the trackers wherever they are.
         $params = [];
         foreach ($keep as $i => $p) {
-            if ($i < self::MAX_PARAMS || in_array(self::parameterIdentity($p['k']), self::PARAMS_ALWAYS_LISTED, true)) {
+            if ($i < self::MAX_PARAMS
+                || in_array(strtolower(self::parameterIdentity($p['k'])), self::PARAMS_ALWAYS_LISTED, true)
+            ) {
                 $params[] = ['key' => $p['k'], 'value' => self::decode($p['v'])];
             }
         }
@@ -1214,9 +1216,9 @@ final class TrackingLinkLint
     /** The tracker reads its decoded key, while the displayed key retains its spelling. */
     private static function parameterIdentity(string $key): string
     {
-        $lower = strtolower($key);
+        $decoded = str_contains($key, '%') ? self::decode($key) : $key;
 
-        return str_contains($lower, '%') && strtolower(self::decode($lower)) === 't202id' ? 't202id' : $lower;
+        return strtolower($decoded) === 't202id' ? $decoded : strtolower($key);
     }
 
     public static function isMacro(string $value): bool

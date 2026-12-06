@@ -160,9 +160,27 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         self::assertSame(self::LIVE, $valid['tracker']['tracker_id_public']);
         self::assertSame($encoded, $valid['params'][0]['key']);
         self::assertSame(['notrackerid'], self::codes($missing));
-        self::assertSame(['dup'], self::codes($duplicate));
+        self::assertContains('dup', self::codes($duplicate));
+        self::assertContains('notracker', self::codes($duplicate), 'PHP retains the last conflicting value');
         self::assertSame(['trackercase'], self::codes($wrongCase));
         self::assertStringContainsString('%54202id', $wrongCase['issues'][0]['text']);
+    }
+
+    public function testCaseVariantsDoNotHideTheTrackerPHPReads(): void
+    {
+        $upper = '%54202id=' . self::THEIRS;
+        $lower = '%74202id=' . self::LIVE;
+        $suffix = '&t202kw={keyword}&c1={adgroupid}';
+        $links = [
+            self::REDIRECT . "$upper&$lower" . $suffix,
+            self::REDIRECT . "$lower&$upper" . $suffix,
+            self::REDIRECT . "$lower&t202id=" . self::LIVE . $suffix,
+        ];
+        foreach (self::check($links) as $index => $result) {
+            self::assertSame($links[$index], $result['link']);
+            self::assertSame(self::LIVE, $result['tracker']['tracker_id_public']);
+            self::assertSame($index === 2 ? ['dupsame'] : [], self::codes($result));
+        }
     }
 
     public function testAVariableItsSourcePassesAndTheKeywordAreAskedFor(): void
@@ -410,17 +428,17 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         );
     }
 
-    public function testATrackerIsReadTheSameWhenItsParametersComeLastOfAThousand(): void
+    public function testTrackerParametersPastTheDisplayCapStillResolveWithinTheInputLimit(): void
     {
-        $filler = implode('&', array_map(static fn (int $j): string => 'a' . $j . '=1', range(1, 1000)));
+        $filler = implode('&', array_map(static fn (int $j): string => 'a' . $j . '=1', range(1, 997)));
         [$first, $last, $missing] = self::check([
             self::REDIRECT . 't202id=' . self::LIVE . '&t202kw={keyword}&c1={adgroupid}&' . $filler,
             self::REDIRECT . $filler . '&%74202id=' . self::LIVE . '&t202kw={keyword}&c1={adgroupid}',
             self::REDIRECT . $filler . '&t202id=' . self::LIVE . '&t202kw={keyword}',
         ]);
 
-        self::assertSame(1003, $last['params_total']);
-        self::assertLessThan(1003, count($last['params']), 'the list is cut');
+        self::assertSame(1000, $last['params_total']);
+        self::assertLessThan(1000, count($last['params']), 'the list is cut');
         self::assertSame(self::codes($first), self::codes($last));
         self::assertSame(['long'], self::codes($last), 'c1 and t202kw are found past the cut');
         self::assertSame(self::LIVE, $last['tracker']['tracker_id_public']);
@@ -429,6 +447,18 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
             self::assertArrayNotHasKey('_keys', $result);
             self::assertArrayNotHasKey('_utm', $result);
         }
+    }
+
+    public function testTheCheckerDoesNotResolveATrackerPastPhpInputLimit(): void
+    {
+        $limit = (int) ini_get('max_input_vars');
+        self::assertGreaterThan(0, $limit);
+        $filler = implode('&', array_map(static fn (int $j): string => 'a' . $j . '=1', range(1, $limit)));
+        [$dropped] = self::check([self::REDIRECT . $filler . '&%74202id=' . self::LIVE]);
+
+        self::assertNull($dropped['tracker']);
+        self::assertContains('trackerinput', self::codes($dropped));
+        self::assertSame('break', $dropped['status']);
     }
 
     public function testTheTrackersIssuesAreListedWhenTheLinkHasMoreThanTheBound(): void

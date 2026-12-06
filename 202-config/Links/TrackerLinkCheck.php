@@ -48,10 +48,11 @@ final class TrackerLinkCheck
      */
     public function apply(array $checked): array
     {
-        $this->loadTrackers($checked['links']);
+        $trackerInputs = array_map(self::trackerInput(...), $checked['links']);
+        $this->loadTrackers($trackerInputs);
         $counts = ['break' => 0, 'warn' => 0, 'ok' => 0];
         foreach ($checked['links'] as $i => $result) {
-            $result = $this->checkOne($result);
+            $result = $this->checkOne($result, $trackerInputs[$i]);
             $checked['links'][$i] = $result;
             $counts[$result['status']]++;
         }
@@ -64,7 +65,7 @@ final class TrackerLinkCheck
      * @param array<string, mixed> $result one link's TrackingLinkLint::check() answer
      * @return array<string, mixed>
      */
-    private function checkOne(array $result): array
+    private function checkOne(array $result, mixed $t202id): array
     {
         // Every parameter name, when the lint cut `params`: what the link
         // lacks is read from it, never from the cut list.
@@ -79,13 +80,13 @@ final class TrackerLinkCheck
         /** @var list<array{key: string, value: string}> $params */
         $params = $result['params'];
         $present = [];
-        $t202id = null;
+        $hasTrackerKey = false;
         $caseOnly = null;
         foreach ($params as $param) {
             $present[$param['key']] = $param['value'];
             $key = TrackingLinkLint::decode($param['key']);
             if ($key === 't202id') {
-                $t202id = $param['value'];
+                $hasTrackerKey = true;
             } elseif (strtolower($key) === 't202id') {
                 $caseOnly = $param['key'];
             }
@@ -110,7 +111,14 @@ final class TrackerLinkCheck
         $readsTracker = $dirServed && in_array($script, self::TRACKER_SCRIPTS, true);
 
         if ($t202id === null) {
-            if ($caseOnly !== null) {
+            if ($hasTrackerKey) {
+                $issues[] = self::issue(
+                    'break',
+                    'trackerinput',
+                    'PHP did not read t202id from this query. Check that it appears before the server’s input limit '
+                    . 'and before any fragment. Copy a shorter link from Setup › Get Links.'
+                );
+            } elseif ($caseOnly !== null) {
                 $issues[] = self::issue('break', 'trackercase', sprintf(
                     '“%s” isn’t read: Prosper202 reads t202id in lowercase, so this link names no tracker.',
                     $caseOnly
@@ -132,7 +140,7 @@ final class TrackerLinkCheck
             $issues[] = self::issue('break', 'trackerid', sprintf(
                 'Its t202id, “%s”, isn’t a tracker id (a whole number), so Prosper202 refuses these clicks. Copy the '
                 . 'link again from Setup › Get Links.',
-                TrackingLinkLint::quote($t202id)
+                is_string($t202id) ? TrackingLinkLint::quote($t202id) : 'list of values'
             ));
 
             return self::withIssues($result, $issues);
@@ -295,27 +303,36 @@ final class TrackerLinkCheck
         return self::withIssues($result, $issues);
     }
 
+    /** @param array<string, mixed> $result */
+    private static function trackerInput(array $result): mixed
+    {
+        if ($result['kind'] === 'bad') {
+            return null;
+        }
+
+        $link = trim((string) $result['link']);
+        $query = $result['kind'] === 'params'
+            ? explode('#', ltrim($link, '?'), 2)[0]
+            : parse_url($link, PHP_URL_QUERY);
+        // PHP still returns the accepted fields when max_input_vars is exceeded.
+        @parse_str(is_string($query) ? $query : '', $accepted);
+
+        return $accepted['t202id'] ?? null;
+    }
+
     /**
-     * Reads every tracker the links name in one query, so a paste of many
-     * links is not one lookup a link. The first row of a public id is its
-     * tracker, as tracker() reads it.
+     * Reads all named trackers in one query. The first row of a public ID
+     * is its tracker, as tracker() reads it.
      *
-     * @param list<array<string, mixed>> $results
+     * @param list<mixed> $trackerInputs
      */
-    private function loadTrackers(array $results): void
+    private function loadTrackers(array $trackerInputs): void
     {
         $ids = [];
-        foreach ($results as $result) {
-            if ($result['kind'] === 'bad') {
-                continue;
-            }
-            /** @var list<array{key: string, value: string}> $params */
-            $params = $result['params'];
-            foreach ($params as $param) {
-                $publicId = TrackingLinkLint::decode($param['key']) === 't202id' ? PublicId::parse($param['value']) : null;
-                if ($publicId !== null && !array_key_exists($publicId, $this->trackers)) {
-                    $ids[$publicId] = $publicId;
-                }
+        foreach ($trackerInputs as $t202id) {
+            $publicId = PublicId::parse($t202id);
+            if ($publicId !== null && !array_key_exists($publicId, $this->trackers)) {
+                $ids[$publicId] = $publicId;
             }
         }
         if ($ids === []) {
