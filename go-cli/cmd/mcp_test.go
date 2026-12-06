@@ -289,6 +289,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 	"click_filter_test":         {"ip": "203.0.113.7"},
 	"destination_check_payload": {"payload": `{"data":[{"event_name":"Purchase"}]}`},
 	"destination_hash_match":    {"value": "jo@example.com"},
+	"report_claims":             {"claimed_conversions": "3:480"},
 	// Maxx's keys go into the request path, so "1" is refused before any request.
 	"maxx_site_seen":            {"site_key": "p202_abcdefgh1234"},
 	"maxx_experiment_get":       {"key": "exp_abcdefgh1234"},
