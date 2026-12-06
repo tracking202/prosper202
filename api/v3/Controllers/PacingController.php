@@ -95,7 +95,7 @@ final class PacingController
             'interval' => 'day',
             'time_from' => (string) $timeFrom,
             'time_to' => (string) $timeTo,
-        ]);
+        ], includeRevenueEvidence: true);
         if ($series['truncated'] ?? true) {
             throw new DatabaseException('The daily timeseries was cut short');
         }
@@ -119,6 +119,7 @@ final class PacingController
                 'cost' => (float) $row['total_cost'],
                 'conversions' => (float) $row['total_leads'],
                 'revenue' => (float) $row['total_income'],
+                'revenue_recorded' => (bool) ($row['revenue_recorded'] ?? false),
             ];
         }
 

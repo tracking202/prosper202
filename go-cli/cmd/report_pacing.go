@@ -236,7 +236,9 @@ func (a pacingAnswer) figureRows() []map[string]interface{} {
 			"range": a.count("forecast", "conversions", "low") + " to " + a.count("forecast", "conversions", "high")},
 		{"figure": "Cost per sale", "so_far": a.money("so_far", "cpa"), "month_end": a.money("forecast", "cpa"), "range": ""},
 	}
-	if _, ok := a.num("forecast", "revenue"); ok {
+	_, observedRevenue := a.num("so_far", "revenue")
+	_, forecastRevenue := a.num("forecast", "revenue")
+	if observedRevenue || forecastRevenue {
 		rows = append(rows, map[string]interface{}{"figure": "Revenue", "so_far": a.money("so_far", "revenue"), "month_end": a.money("forecast", "revenue"), "range": ""})
 	}
 	if _, ok := a.num("budget"); ok {

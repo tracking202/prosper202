@@ -5067,7 +5067,7 @@ paths:
                         properties:
                           spend: {type: number}
                           conversions: {type: number}
-                          revenue: {type: number, nullable: true}
+                          revenue: {type: number, nullable: true, description: Signed observed net revenue through yesterday. Null when the history contains no revenue evidence.}
                           cpa: {type: number, nullable: true}
                       forecast:
                         type: object
@@ -5087,8 +5087,8 @@ paths:
                               mid: {type: number}
                               high: {type: number}
                           cpa: {type: number, nullable: true}
-                          revenue: {type: number, nullable: true}
-                          roas: {type: number, nullable: true}
+                          revenue: {type: number, nullable: true, description: Month-end estimate when recent net revenue and spend support a positive return.}
+                          roas: {type: number, nullable: true, description: Positive estimated revenue per unit of spend used in the forecast.}
                           chance_over_budget: {type: number, nullable: true}
                           capped_share: {type: number, description: "The share of simulated months the platform's caps on daily_budget held down"}
                           day_cap: {type: number, nullable: true}

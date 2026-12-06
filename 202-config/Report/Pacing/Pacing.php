@@ -28,7 +28,7 @@ final class Pacing
     }
 
     /**
-     * @param list<array{date: string, cost: float, conversions: float, revenue: float}> $days the
+     * @param list<array{date: string, cost: float, conversions: float, revenue: float, revenue_recorded?: bool}> $days the
      *        account's days with clicks, oldest first, every one before $today
      * @param string $today the account's today, Y-m-d
      * @param array{budget?: ?float, target_cpa?: ?float, daily_budget?: ?float, platform?: string} $asked
@@ -55,7 +55,7 @@ final class Pacing
                 'conv' => $day['conversions'],
                 'rev' => $day['revenue'],
             ];
-            $hasRev = $hasRev || $day['revenue'] > 0;
+            $hasRev = $hasRev || $day['revenue'] != 0.0 || ($day['revenue_recorded'] ?? false);
         }
         if (!$hasRev) {
             foreach ($rows as $i => $row) {

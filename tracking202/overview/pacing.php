@@ -238,7 +238,7 @@ template_top('Pacing');
                     <td class="num"><?php echo $money($f['cpa']); ?></td>
                     <td class="num"></td>
                 </tr>
-                <?php if ($f['revenue'] !== null) { ?>
+                <?php if ($report['so_far']['revenue'] !== null || $f['revenue'] !== null) { ?>
                     <tr>
                         <th scope="row">Revenue</th>
                         <td class="num"><?php echo $money($report['so_far']['revenue']); ?></td>

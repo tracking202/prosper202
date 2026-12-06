@@ -921,7 +921,7 @@ class ReportsController
         return $out;
     }
 
-    public function timeseries(array $params): array
+    public function timeseries(array $params, bool $includeRevenueEvidence = false): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('timeseries'));
         $validIntervals = ['hour', 'day', 'week', 'month'];
@@ -980,9 +980,12 @@ class ReportsController
             $groupOrder = ", ref.{$bd['id']} IS NULL, ref.{$bd['id']} ASC";
         }
 
+        // Pacing distinguishes missing revenue from signed amounts that cancel within a bucket.
+        $revenueSelect = $includeRevenueEvidence ? 'MAX(de.income <> 0) as revenue_recorded,' : '';
         $sql = "SELECT
                 $groupExpr as period,
                 $groupSelect
+                $revenueSelect
                 " . self::metricsSelect($sum) . "
             FROM 202_dataengine de
             {$ledger?->join}

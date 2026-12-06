@@ -183,6 +183,45 @@ final class PacingIntegrationTest extends TestCase
         self::assertGreaterThan(0.0, $a['forecast']['spend']['mid']);
     }
 
+    public function testObservedRevenueIsReportedWithoutANonpositiveForecast(): void
+    {
+        $search = self::$networks['search'];
+        $social = self::$networks['social'];
+        $user = self::USER;
+        $time = self::localTime('2026-12-04 12:00:00');
+        $socialTime = self::localTime('2026-12-04 21:00:00');
+        self::$db->begin_transaction();
+        try {
+            $missing = $this->pacing([]);
+            self::assertNull($missing['so_far']['revenue']);
+            self::assertNull($missing['days'][3]['revenue']);
+
+            self::q("UPDATE 202_dataengine SET income = -30 WHERE user_id = $user
+                AND ppc_network_id = $search AND click_time = $time");
+            self::assertSame(1, self::$db->affected_rows);
+            $refund = $this->pacing([]);
+            self::assertSame(-30.0, $refund['so_far']['revenue']);
+            self::assertSame(-30.0, $refund['days'][3]['revenue']);
+            self::assertNull($refund['forecast']['revenue']);
+            self::assertNull($refund['forecast']['roas']);
+
+            self::q("UPDATE 202_dataengine SET income = 30 WHERE user_id = $user
+                AND ppc_network_id = $social AND click_time = $socialTime");
+            self::assertSame(1, self::$db->affected_rows);
+            $offset = $this->pacing([]);
+            self::assertSame(0.0, $offset['so_far']['revenue']);
+            self::assertSame(0.0, $offset['days'][3]['revenue']);
+            self::assertNull($offset['forecast']['revenue']);
+            self::assertNull($offset['forecast']['roas']);
+
+            $positive = $this->pacing(['ppc_network_id' => (string) $social]);
+            self::assertSame(30.0, $positive['so_far']['revenue']);
+            self::assertGreaterThan(0, $positive['forecast']['roas']);
+        } finally {
+            self::$db->rollback();
+        }
+    }
+
     public function testAReportFilterNarrowsTheDays(): void
     {
         $a = $this->pacing(['ppc_network_id' => (string) self::$networks['search']]);

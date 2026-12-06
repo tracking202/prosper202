@@ -72,7 +72,7 @@ final class PaceEngine
      *
      * @param list<array{date: int, spend: float, conv: float, rev: ?float}> $rows one per day, oldest
      *        first, every one before $today
-     * @param bool $hasRev whether revenue counts (the reference: some day has some)
+     * @param bool $hasRev whether the history contains recorded revenue
      * @param int $today today, as a day number
      * @param array{budget?: ?float, target?: ?float, dailyBudget?: ?float, platform?: string} $o
      * @return array<string, mixed> the reference's answer, its names kept; an uncapped limit is null
@@ -210,7 +210,9 @@ final class PaceEngine
             foreach ($cw as $x) {
                 $earned += $x['w'] * ($x['r']['rev'] ?? 0.0);
             }
-            $roas = $earned / $B;
+            if ($earned > 0) {
+                $roas = $earned / $B;
+            }
         }
 
         $fut = [];

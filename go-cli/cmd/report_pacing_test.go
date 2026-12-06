@@ -202,6 +202,18 @@ func TestPacingTablesAndWords(t *testing.T) {
 	}
 }
 
+func TestPacingShowsObservedRevenueWithoutAForecast(t *testing.T) {
+	fake := &pacingFake{feature: true, body: `{"data":{"currency":"USD","tracked":true,"so_far":{"revenue":-30},"forecast":{"revenue":null}}}`}
+	fake.start(t)
+	stdout, stderr, err := executeCommand("report", "pacing", "--csv")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if !strings.Contains(stdout, "Revenue,-30.00 USD,-,") {
+		t.Errorf("the revenue row should show the refund and no forecast:\n%s", stdout)
+	}
+}
+
 // With no clicks in the window the table is empty and the server's note says why.
 func TestPacingWithNothingTrackedSaysSo(t *testing.T) {
 	fake := &pacingFake{feature: true, body: `{"data":{"month":{"month":"2026-12","start":"2026-12-01","end":"2026-12-31","days":31,"days_done":9,"days_left":22,"through":"2026-12-09"},` +
