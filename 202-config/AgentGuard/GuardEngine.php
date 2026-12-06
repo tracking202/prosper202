@@ -223,10 +223,12 @@ final class GuardEngine
             }
             $today = self::numOr0($state['spend_today'] ?? null);
             $month = self::numOr0($state['spend_month'] ?? null);
+            // Platform budgets and ledger spend are recorded to six decimal places.
+            // Compare derived amounts at that precision, without binary float rounding noise.
             $daily = $C['daily_spend'] ?? null;
             if (self::gt0($daily) && $today >= self::num($daily)) {
                 $deny[] = ['code' => 'daily_cap_spent', 'text' => 'Today’s spend (' . self::js(self::r1($today)) . ') has reached the ' . self::js($daily) . ' daily cap.'];
-            } elseif (self::gt0($daily) && $kind !== 'bid' && $total > self::num($daily)) {
+            } elseif (self::gt0($daily) && $kind !== 'bid' && round($total, 6) > self::num($daily)) {
                 $deny[] = ['code' => 'daily_cap', 'text' => 'Daily budgets would add up to ' . self::js(self::r1($total)) . ', over the ' . self::js($daily) . ' daily cap.'];
             }
             $monthly = $C['monthly_spend'] ?? null;
@@ -234,7 +236,7 @@ final class GuardEngine
                 $sec = (int) floor($now / 1000);
                 $left = (int) gmdate('t', $sec) - (int) gmdate('j', $sec);
                 $proj = $month + max(0.0, $total - $today) + $total * $left;
-                if ($kind !== 'bid' && $proj > self::num($monthly)) {
+                if ($kind !== 'bid' && round($proj, 6) > self::num($monthly)) {
                     $deny[] = ['code' => 'monthly_cap', 'text' => 'At these budgets the month would end near ' . self::js(self::r1($proj)) . ', over the ' . self::js($monthly) . ' monthly cap.'];
                 }
             }

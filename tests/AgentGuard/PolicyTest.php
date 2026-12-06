@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\AgentGuard;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\AgentGuard\GuardEngine;
 use Prosper202\AgentGuard\Policy;
 use Prosper202\AgentGuard\RouteTool;
 
@@ -51,6 +52,22 @@ final class PolicyTest extends TestCase
         self::assertSame(['spend_multiple' => 3, 'baseline_hours' => 24], $n['anomaly'], 'a limit left out is the starting one, never 0 (off)');
         self::assertSame(['max_budget_change_pct' => 20, 'max_bid_change_pct' => 15, 'max_changes_per_24h' => 12, 'cooldown_hours' => 0], $n['steps'], 'one given as 0 stays off');
         self::assertSame([], Policy::errors($n));
+    }
+
+    public function testABudgetTotalAtTheDailyCapIsAllowed(): void
+    {
+        $policy = Policy::starting('USD');
+        $policy['mode'] = 'enforce';
+        $policy['caps']['daily_spend'] = 75.30;
+        $policy['approval']['new_spend'] = false;
+        $call = ['tool' => 'ad_campaign_activate', 'args' => ['object_id' => 'new']];
+        foreach ([[50.199999, 'allow'], [50.20, 'allow'], [50.200001, 'deny']] as [$budget, $decision]) {
+            $result = GuardEngine::evaluate($policy, $call, [
+                'budgets' => ['running' => 25.10],
+                'paused_budgets' => ['new' => $budget],
+            ]);
+            self::assertSame($decision, $result['decision'], 'New budget: ' . $budget);
+        }
     }
 
     public function testEachWriteIsCheckedAsItsTool(): void
