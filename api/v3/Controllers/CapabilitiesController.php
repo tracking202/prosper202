@@ -210,6 +210,11 @@ class CapabilitiesController
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // GET /reports/fatigue: each ad's trend, the odds it is
+                    // wearing out, the day it will cost more per sale than
+                    // the target and the day its replacement should be live
+                    // (access_to_campaign_data).
+                    'report_fatigue' => true,
                     // POST /reports/account-health: a Google Ads export
                     // checked against the account health rules, its waste
                     // judged on a traffic source's tracked sales when one is

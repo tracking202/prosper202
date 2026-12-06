@@ -832,6 +832,12 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // Which ads are wearing out and when to have the next one live:
+            // spend and cost per sale throughout, so campaign data.
+            $r->get('/fatigue', function () use ($crud, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\FatigueController::class)->fatigue($queryParams);
+            });
             // Budget moves are drawn from spend and revenue, so there is no
             // masked version: the answer is the money (RolePermissionTest).
             $r->get('/budget-curves', function () use ($auth, $db, $crud, $queryParams) {
@@ -1806,7 +1812,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|'
-                    . 'bot-clicks|budget-curves|hour-by-day|account-health|skills[/{id}|/check]}',
+                    . 'bot-clicks|budget-curves|hour-by-day|fatigue|account-health|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',

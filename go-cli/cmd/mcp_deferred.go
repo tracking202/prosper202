@@ -231,6 +231,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Analyze › Ad Fatigue: which ads are wearing out, how sure, and when to have a new one live.
+	{Name: "report_fatigue", Command: []string{"report", "fatigue"}, Title: "Ads wearing out and when to replace them", Kind: mcpRead, Omit: rareFilters,
+		Note:  "Each ad's status (worn, over_target, wearing, holding, rising, thin, off), how sure it is falling, and the day to have a new ad live. Nothing is changed on any platform.",
+		Words: []string{"ad fatigue", "creative fatigue", "ads wearing out", "creative refresh", "refresh dates", "when to replace an ad", "ad worn out", "ctr dropping", "new creative"}},
 	// Analyze › Account Health: rules only, nothing stored. --file is the CLI's: a tool call passes the export itself.
 	{Name: "report_account_health", Command: []string{"report", "account-health"}, Title: "Check a Google Ads account export for waste and setup problems", Kind: mcpRead,
 		Omit:     []string{"file"},

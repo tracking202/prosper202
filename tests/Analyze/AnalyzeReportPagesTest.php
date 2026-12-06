@@ -55,7 +55,7 @@ final class AnalyzeReportPagesTest extends TestCase
         foreach ($m[1] as $page) {
             $ownPages = [
                 'bot_clicks.php', 'ltv.php', 'mobile_apps.php',
-                'publishers.php', 'budget_curves.php', 'hour_by_day.php', 'review_plans.php',
+                'publishers.php', 'budget_curves.php', 'hour_by_day.php', 'ad_fatigue.php', 'review_plans.php',
                 'account_health.php',
             ];
             if (in_array($page, $ownPages, true)) {

@@ -152,8 +152,9 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // `hash-match`, which with the 1.9.81 merge met it at 35,099.
 // Raised to 35,300 for hour-by-day, bringing it to 35,234.
 // Raised to 35,550 for the split-test commands, bringing it to 35,493.
-// With Account Health too, the catalog is 35,659 bytes.
-const briefCatalogBudget = 35700
+// Raised to 35,650 for ad fatigue, bringing it to 35,601.
+// Account Health brings it to 35,767.
+const briefCatalogBudget = 35800
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
