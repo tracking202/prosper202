@@ -433,7 +433,7 @@ var mcpDeferredAnswerSources = map[string][]string{
 	"skill":                 {"SkillsController.php"},
 	"review-plan":           {"ReviewPlansController.php"},
 	"report account-health": {"AccountHealthController.php"},
-	"ltv":           {"PaybackController.php"},
+	"ltv":                   {"PaybackController.php"},
 }
 
 // mcpDeferredAnswerSourcesByTool names the controller for a tool whose
