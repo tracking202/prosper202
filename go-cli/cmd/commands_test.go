@@ -154,7 +154,7 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 35,550 for the split-test commands, bringing it to 35,493.
 // Raised to 35,650 for ad fatigue, bringing it to 35,601.
 // Budget for the combined Ad Fatigue and test-plan commands.
-// Budget for the combined report catalog with Platform Claims and Account Health.
+// Budget for the combined report catalog with Platform Claims, Account Health and Geo Confidence.
 const briefCatalogBudget = 36800
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {

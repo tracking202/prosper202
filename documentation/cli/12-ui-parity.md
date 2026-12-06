@@ -68,6 +68,7 @@ record links only to the caller's own records
 | Keywords, Text Ads, Countries, Cities, Regions, ISP/Carrier, Landing Pages, Devices, Browsers, Platforms | `/reports/breakdown?breakdown=…` | `p202 report breakdown --breakdown …`, `p202 analytics --group-by …` | ✅ |
 | Referers, IPs, Custom Variables (`c1`–`c4`, UTM), device type, rotator and rule | `/reports/breakdown?breakdown=referer\|referer_url\|ip\|c1…c4\|utm_*\|device_type\|rotator\|rotator_rule` | `p202 report breakdown --breakdown …` | ✅ |
 | Analyze › Publishers (what each publisher's links did) | `/reports/breakdown?breakdown=publisher`, `/reports/groups?by=publisher,publisher_link,campaign`, `publisher_id` on every `/reports/*` | `p202 report breakdown --breakdown publisher`, `p202 report groups --by publisher,publisher_link,campaign`, `--publisher-id` | ✅ |
+| Analyze › Geo Confidence (how sure each country's, region's or city's results are, and what to scale, pull back or exclude) | `/reports/geo` | `p202 report geo`, connector `report_geo` | ✅ |
 | Analyze › Ad Fatigue (which ads are wearing out, how sure, and when to have a new one live) | `/reports/fatigue` | `p202 report fatigue` | ✅ |
 | Analyze › Account Health (a Google Ads export checked for waste and setup problems) | `POST /reports/account-health` | `p202 report account-health --file export.csv [--ppc-network-id 3]` | ✅ |
 | The pages' filters (text ad, region, ISP, browser, platform, device type, keyword, IP, referer, "show") and periods | every `/reports/*` | every `p202 report …` command | ✅ |
