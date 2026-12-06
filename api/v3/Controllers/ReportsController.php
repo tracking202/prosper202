@@ -946,6 +946,27 @@ class ReportsController
 
     public function timeseries(array $params): array
     {
+        return $this->readTimeseries($params);
+    }
+
+    /**
+     * Channel Mix also needs the window's exact net income, whether it has
+     * revenue evidence, and whether that evidence reconciles in the account currency.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function channelMixTotals(array $params): array
+    {
+        return $this->readTimeseries($params, true);
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    private function readTimeseries(array $params, bool $trackRevenue = false): array
+    {
         ReportFilter::rejectUnknown($params, self::reportParams('timeseries'));
         $validIntervals = ['hour', 'day', 'week', 'month'];
         $interval = $params['interval'] ?? '';
@@ -1003,9 +1024,29 @@ class ReportsController
             $groupOrder = ", ref.{$bd['id']} IS NULL, ref.{$bd['id']} ASC";
         }
 
+        $trackedRevenue = '';
+        $currency = null;
+        if ($trackRevenue) {
+            $currency = $this->accountCurrency();
+            $counted = LedgerReportSql::countedPredicate('cl');
+            $clickLedger = "FROM 202_conversion_logs cl
+                             WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                               AND cl.click_payout <> 0 AND $counted";
+            $trackedRevenue = "SUM(SUM(de.income)) OVER () AS window_revenue,
+               MAX(MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger))) OVER () AS window_has_revenue,
+               MAX(MAX(COALESCE((SELECT CASE
+                   WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                    AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
+                    AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
+                   $clickLedger GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0))) OVER ()
+                   AS window_unverified_revenue,";
+            $binds = [$currency, ...$binds];
+            $types = 's' . $types;
+        }
         $sql = "SELECT
                 $groupExpr as period,
                 $groupSelect
+                $trackedRevenue
                 " . self::metricsSelect($sum) . "
             FROM 202_dataengine de
             {$ledger?->join}
@@ -1057,7 +1098,7 @@ class ReportsController
             'timezone' => $timezone,
             'truncated' => $truncated,
             'limit' => self::TIMESERIES_MAX_ROWS,
-        ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**
@@ -1999,7 +2040,7 @@ class ReportsController
         [$where, $binds, $types] = $this->filtered($filters);
         $ledger = $this->ledger($filters);
         $currency = $this->accountCurrency();
-        $rows = $this->geoRows($level, $where, $binds, $types, $ledger, $metric === 'roas' ? $currency : null);
+        $rows = $this->geoRows($level, $where, $binds, $types, $ledger, $currency);
 
         $placed = [];
         $unverifiedRevenue = false;
@@ -2020,7 +2061,7 @@ class ReportsController
         $judged = null;
         $because = null;
         try {
-            if ($unverifiedRevenue) {
+            if ($metric === 'roas' && $unverifiedRevenue) {
                 $because = "The locations' recorded income could not be verified in $currency. "
                     . 'Income is listed as recorded. Choose CPA for a judgement based on costs and sale counts.';
             } else {
@@ -2035,6 +2076,10 @@ class ReportsController
                     $target,
                     GeoConfidence::fraction($maxIncrease)
                 );
+                if ($unverifiedRevenue) {
+                    $judged['model']['account_roas'] = null;
+                    $judged['model']['average_sale_value'] = null;
+                }
             }
         } catch (GeoConfidenceException $e) {
             if ($e->getPrevious() !== null) {
@@ -2177,7 +2222,7 @@ class ReportsController
         array $binds,
         string $types,
         ?LedgerCost $ledger,
-        ?string $revenueCurrency
+        string $revenueCurrency
     ): array {
         $lv = self::GEO_LEVELS[$level];
         $sum = self::summed($ledger);
@@ -2199,12 +2244,10 @@ class ReportsController
             ['cost', 'leads', 'income']
         );
 
-        $revenueEvidence = '0 AS unverified_revenue,';
-        if ($revenueCurrency !== null) {
-            $counted = LedgerReportSql::countedPredicate('cl');
-            // A zero net payment can still include counted sales and refunds.
-            // Compare each click's complete counted money to the reported income.
-            $revenueEvidence = "MAX(COALESCE((SELECT CASE
+        $counted = LedgerReportSql::countedPredicate('cl');
+        // A zero net payment can still include counted sales and refunds.
+        // Compare each click's complete counted money to the reported income.
+        $revenueEvidence = "MAX(COALESCE((SELECT CASE
                 WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
                  AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
                  AND MIN(COALESCE(cl.currency, '')) = ?
@@ -2213,9 +2256,8 @@ class ReportsController
                 WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
                   AND cl.click_payout <> 0 AND $counted
                 GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0)) AS unverified_revenue,";
-            $binds = [$revenueCurrency, ...$binds];
-            $types = 's' . $types;
-        }
+        $binds = [$revenueCurrency, ...$binds];
+        $types = 's' . $types;
 
         $sql = "SELECT
                 ref.{$lv['id']} AS id,

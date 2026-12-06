@@ -290,6 +290,10 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertTrue($original['judged']);
         self::assertNotNull($original['exports']['google_ads']);
         $cpa = $this->geo([]);
+        self::assertNotNull($cpa['model']['account_roas']);
+        self::assertNotNull($cpa['model']['average_sale_value']);
+        $cpaWithoutRevenue = $cpa['model'];
+        $cpaWithoutRevenue['account_roas'] = $cpaWithoutRevenue['average_sale_value'] = null;
 
         $where = 'WHERE user_id = ' . self::USER . ' AND click_id = 613101';
         try {
@@ -307,13 +311,18 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 self::assertNull($answer['model']);
                 self::assertSame([null, null, null, null], array_values($answer['exports']));
                 self::assertTrue($this->geo($ask + ['ppc_account_id' => '1'])['judged']);
-                self::assertSame($cpa['exports'], $this->geo([])['exports']);
+                $currencyLimitedCpa = $this->geo([]);
+                self::assertTrue($currencyLimitedCpa['judged']);
+                self::assertSame($cpaWithoutRevenue, $currencyLimitedCpa['model']);
+                self::assertSame($cpa['data'], $currencyLimitedCpa['data']);
+                self::assertSame($cpa['exports'], $currencyLimitedCpa['exports']);
             }
         } finally {
             self::q("UPDATE 202_conversion_logs SET currency = 'USD', click_payout = 2000, payable = 1 $where");
             self::q("UPDATE 202_dataengine SET ppc_account_id = 1 $where");
         }
         self::assertSame($original, $this->geo($ask));
+        self::assertSame($cpa, $this->geo([]));
     }
 
     /**
