@@ -260,7 +260,8 @@ final class GoogleAdsDestination implements DestinationType, AuthorisedDestinati
             'https://' . self::HOST . '/' . self::API_VERSION . '/customers/' . $settings['customer_id'] . ':uploadClickConversions',
             json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
             $headers,
-            [443]
+            [443],
+            beforeTransport: $facts->beforeTransport,
         );
         if ($sent['refused'] !== null) {
             return self::redacted(new SendResult(false, false, null, 'not sent: ' . $sent['refused']), $secrets, $summary);

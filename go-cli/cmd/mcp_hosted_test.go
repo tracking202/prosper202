@@ -690,11 +690,13 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 
 // mcpNotHostedInput: the arguments a NotHosted tool needs before it sends.
 var mcpNotHostedInput = map[string]string{
-	"click_filter_update":   `{"repeat_visits":"1"}`,
-	"click_filter_test":     `{"ip":"203.0.113.7"}`,
-	"click_filter_list_add": `{"action":"count","address":"203.0.113.7"}`,
-	"review_plan_create":    `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
-	"review_plan_update":    `{"id":"4","target":"35"}`,
+	"click_filter_update":       `{"repeat_visits":"1"}`,
+	"click_filter_test":         `{"ip":"203.0.113.7"}`,
+	"click_filter_list_add":     `{"action":"count","address":"203.0.113.7"}`,
+	"destination_check_payload": `{"payload":"{}"}`,
+	"destination_hash_match":    `{"value":"jo@example.com"}`,
+	"review_plan_create":        `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
+	"review_plan_update":        `{"id":"4","target":"35"}`,
 }
 
 // mcpHitPrefix counts the requests to a path under prefix, past the version

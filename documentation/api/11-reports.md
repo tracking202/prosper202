@@ -290,8 +290,9 @@ every paste, so pasting it never turns on an hour nothing was spent in;
 `summary.hours_not_judged` counts them.
 
 `bid_adjust` is in percent, rounded to 5: a bid goes up only where the hour
-is 8 in 10 likely to beat the average, and by at most `max_increase`;
-changes under 10% are left at 0. `off` switches an hour off at 90% sure and
+is 8 in 10 likely to beat the average. Any increase uses a five-point step
+at or below `max_increase`, including after schedule blocks are merged.
+Changes under 10% are left at 0. `off` switches an hour off at 90% sure and
 twice as bad as the target. Each day is then merged into at most six
 running blocks, the most Google Ads takes, so an hour carries its block's
 setting: an hour less than 8 in 10 likely to beat the average can take a
