@@ -5862,7 +5862,14 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             $grants_ok = _upgrade_publisher_grants();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok;
+            $ledger_columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_conversion_logs`', 'Field', 'Null');
+            $explicit_zero_ok = $ledger_columns !== null && (array_key_exists('explicit_zero_payout', $ledger_columns)
+                || _upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `explicit_zero_payout`"
+                    . " tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `consent_withheld`") !== false);
+            if (!$explicit_zero_ok) {
+                _upgrade_note('could not add explicit zero payout provenance; the 1.9.81 upgrade will retry.');
+            }
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
