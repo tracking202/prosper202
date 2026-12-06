@@ -82,6 +82,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Customer LTV', 'tracking202/analyze/ltv.php', ['ltv.php']];
         $p202StripItems[] = ['Publishers', 'tracking202/analyze/publishers.php', ['publishers.php']];
+        $p202StripItems[] = ['Platform Claims', 'tracking202/analyze/platform_claims.php', ['platform_claims.php']];
         $p202StripItems[] = ['Ad Fatigue', 'tracking202/analyze/ad_fatigue.php', ['ad_fatigue.php']];
         $p202StripItems[] = ['Payback', 'tracking202/analyze/payback.php', ['payback.php']];
         $p202StripItems[] = ['Bot Clicks', 'tracking202/analyze/bot_clicks.php', ['bot_clicks.php']];
