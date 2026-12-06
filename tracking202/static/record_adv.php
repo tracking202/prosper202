@@ -442,7 +442,9 @@ if ($raParallelClick !== null) {
 
 
 //set the cookie
-setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+if (p202MayRecogniseVisitor($_GET, true)) {
+    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+}
 $clickIdentity->sendCookie($_SERVER);
 //set the PCI Cookie
 setPCIdCookie($mysql['click_id_public']);
@@ -465,7 +467,6 @@ var pci = <?php echo json_encode((string) $click_id_public); ?>;
 // privacy setting holds back (p202ClickCookieJs()). The variables above are
 // what the script has always answered with (the live passes read the click
 // id from them); they set nothing.
-echo p202ClickCookieJs(['tracking202subid' => (string) $click_id, 'tracking202pci' => (string) $click_id_public]);
 // The click's signed traffic source for the Landing Page Optimizer, beside
 // its subid: a visit straight to the page has no rotator link to carry it.
 echo p202ClickContextCookieJs($db, $_GET, (int) $mysql['user_id'], (string) $click_id, [
@@ -476,6 +477,10 @@ echo p202ClickContextCookieJs($db, $_GET, (int) $mysql['user_id'], (string) $cli
     'c1' => (string) $c1, 'c2' => (string) $c2, 'c3' => (string) $c3, 'c4' => (string) $c4,
     'cc' => (string) $countryCode,
 ]);
+echo p202ClickCookieJs([
+    'tracking202subid' => (string) $click_id,
+    'tracking202pci' => (string) $click_id_public,
+], $_GET);
 $p13nOwner = (int) ($tracker_row['user_id'] ?? 0);
 echo p202MintPersonalizationCookieJs($db, $p13nOwner, $_GET, (int) $click_id, trackingEnabled());
 echo p202DcsClickJs(

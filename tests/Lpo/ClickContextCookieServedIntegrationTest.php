@@ -37,6 +37,7 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
     private const PRIVATE_TRACKER = 4642;
     private const PUBLIC = 100000;
     private const KEY_HEX = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
+    private const REQUEST = '0123456789abcdef0123456789abcdef';
     private const SET = '~createCookie\("tracking202ctx","([^"]+)",0\);~';
     private const EXPIRE = 'createCookie("tracking202ctx","",-1);';
 
@@ -210,15 +211,38 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
         return "\nserver log:\n" . (string) @file_get_contents(self::$log);
     }
 
+    private static function contextFrom(string $body): array
+    {
+        self::assertSame(1, preg_match(
+            '~window\.p202ClickContextReady\((\{[^}]*\}),"' . self::REQUEST . '"\);~',
+            $body,
+            $match
+        ), $body);
+
+        return json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    }
+
     /** @dataProvider pages */
     public function testAVisitorWhoHasNotRefusedIsSetTheClicksContext(string $script, int $page): void
     {
-        [$status, $body] = self::get("/tracking202/static/$script?lpip=" . ($page + self::PUBLIC));
+        [$status, $body] = self::get("/tracking202/static/$script?lpip=" . ($page + self::PUBLIC)
+            . '&p202_context_request=' . self::REQUEST);
 
         self::assertSame(200, $status, $body . $this->serverLog());
         self::assertStringContainsString('createCookie("tracking202subid"', $body, 'the click was recorded');
         self::assertMatchesRegularExpression(self::SET, $body, 'the positive control: a paired account sets it');
         self::assertStringNotContainsString(self::EXPIRE, $body);
+        $context = self::contextFrom($body);
+        self::assertSame(1, preg_match(self::SET, $body, $cookie));
+        self::assertSame($cookie[1], $context['t202ctx']);
+        self::assertSame(1, preg_match('~var subid\s*=\s*("[^"]+"|[0-9]+);~', $body, $click));
+        self::assertSame((string) json_decode($click[1], true, 512, JSON_THROW_ON_ERROR), $context['subid']);
+        $encoded = explode('.', $context['t202ctx'])[0];
+        $json = base64_decode(strtr($encoded, '-_', '+/'), true);
+        self::assertIsString($json);
+        $claims = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($context['subid'], $claims['sid']);
+        self::assertLessThan(strpos($body, $cookie[0]), strpos($body, 'window.p202ClickContextReady('));
     }
 
     /** @return iterable<string, array{string, int, string, list<string>}> */
@@ -240,22 +264,29 @@ final class ClickContextCookieServedIntegrationTest extends TestCase
         string $query,
         array $headers
     ): void {
-        [$status, $body] = self::get("/tracking202/static/$script?lpip=" . ($page + self::PUBLIC) . $query, $headers);
+        [$status, $body] = self::get("/tracking202/static/$script?lpip=" . ($page + self::PUBLIC)
+            . '&p202_context_request=' . self::REQUEST . $query, $headers);
 
         self::assertSame(200, $status, $body . $this->serverLog());
         self::assertStringContainsString('subid', $body, 'the script answered for a recorded click');
+        self::assertStringNotContainsString('createCookie("tracking202subid",', $body);
         self::assertDoesNotMatchRegularExpression(self::SET, $body);
         self::assertStringContainsString(self::EXPIRE, $body);
+        self::assertSame(['subid' => '', 't202ctx' => ''], self::contextFrom($body));
     }
 
     public function testAnAccountThatMintsNoTokenExpiresAnEarlierContext(): void
     {
-        [$status, $body] = self::get('/tracking202/static/record_simple.php?lpip=' . (self::UNPAIRED_LP + self::PUBLIC));
+        [$status, $body] = self::get('/tracking202/static/record_simple.php?lpip=' . (self::UNPAIRED_LP + self::PUBLIC)
+            . '&p202_context_request=' . self::REQUEST);
 
         self::assertSame(200, $status, $body . $this->serverLog());
         self::assertStringContainsString('createCookie("tracking202subid"', $body, 'the click was recorded');
         self::assertDoesNotMatchRegularExpression(self::SET, $body);
         self::assertStringContainsString(self::EXPIRE, $body);
+        $context = self::contextFrom($body);
+        self::assertMatchesRegularExpression('/^[1-9][0-9]*$/D', $context['subid']);
+        self::assertSame('', $context['t202ctx']);
     }
 
     public function testARotatorSendsAVisitorWhoHasNotRefusedTheClicksContext(): void

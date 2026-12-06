@@ -70,6 +70,18 @@ final class ConsentWithheld
             . ' OR ' . self::visitRefusedSql() . ')';
     }
 
+    public static function ofConversion(Connection $conn, int $userId, int $clickId, int $convId): bool
+    {
+        $stmt = $conn->prepareWrite(
+            'SELECT ' . self::refusedSql() . ' AS withheld FROM 202_conversion_logs AS cl'
+                . ' WHERE cl.conv_id = ? AND cl.user_id = ? AND cl.click_id = ?'
+        );
+        $conn->bind($stmt, 'iii', [$convId, $userId, $clickId]);
+        $row = $conn->fetchOne($stmt);
+
+        return $row === null || (string) ($row['withheld'] ?? '1') !== '0';
+    }
+
     /** The first of refusedSql()'s three, alone. */
     public static function requestRefusedSql(): string
     {
@@ -188,3 +200,4 @@ final class ConsentWithheld
         return true;
     }
 }
+

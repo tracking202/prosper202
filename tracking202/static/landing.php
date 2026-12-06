@@ -232,8 +232,17 @@ function t202Enc(e) {
 
 function createCookie(name, value, days) {
 	// A recording response can arrive after the visitor withdraws consent.
-	if (name === 'tracking202ctx' && value !== '' && (p202PurLinkRevoked || !p202ConsentGiven())) {
-		return;
+	var clickCookie = name === 'tracking202ctx' || name === 'tracking202subid'
+        || name === 'tracking202subid-legacy' || name.indexOf('tracking202subid_a_') === 0
+        || name.indexOf('_t202SubidOrig') === 0;
+	if (clickCookie && value !== '') {
+		if (p202PurLinkRevoked || !p202ConsentGiven()) { return; }
+		if (window.p202 && typeof window.p202.clickContext === 'function') {
+			var context = window.p202.clickContext();
+			if (context.status !== 'ready') { return; }
+            if (name === 'tracking202ctx' && context.t202ctx !== value) { return; }
+            if (name === 'tracking202subid' && context.subid !== value) { return; }
+		}
 	}
 	var expires = "";
 	if (days) {
@@ -500,7 +509,7 @@ if (p202Refused || p202ConsentPreset === false) {
     p202Store('del', P202_CONSENT_AT_KEY);
     p202Store('del', P202_LPID_KEY);
     p202SubidOrigForget();
-    p202ClickContextForget();
+    p202ClickContextForget(true);
 }
 
 window.p202 = (window.p202 && typeof window.p202 === 'object') ? window.p202 : {};
@@ -519,7 +528,7 @@ window.p202.consent = function(given) {
         p202PurLinkRevoked = true;
         p202PurLinkPending = null;
         p202SubidOrigForget();
-        p202ClickContextForget();
+        p202ClickContextForget(true);
         p202ConfigurePurLinks(null);
     } else if (given === true && !p202Gpc && before !== 'granted') {
         p202Store('set', P202_CONSENT_KEY, '1');
@@ -892,7 +901,68 @@ var p202PurLinkPollerProof = null;
 // Revoked is refused; a visitor not yet asked is held back by p202ConsentGiven().
 var p202PurLinkRevoked = !!p202PurLinkInitialRefusal || p202ConsentState() === 'refused';
 if (p202PurLinkRevoked || !p202ConsentGiven()) {
-    p202ClickContextForget();
+    p202ClickContextForget(true);
+}
+var p202ClickContextRequest = '';
+var p202ClickContextFinish = function() {};
+if (typeof window.p202.clickContext === 'function' && typeof window.p202.clickContext.requestId === 'string'
+    && (document.getElementById('recjs') || window.p202.clickContext().status === 'pending')) {
+    p202ClickContextRequest = window.p202.clickContext.requestId;
+} else {
+    (function() {
+        var ownsRecorder = !<?php echo $p202BeaconFinishedJs; ?> && !document.getElementById('recjs');
+        var requestId = ownsRecorder ? p202NewEventId().slice(3) : '';
+        p202ClickContextRequest = /^[0-9a-f]{32}$/.test(requestId) ? requestId : '';
+        var deadline = Date.now() + 10000;
+        var value = {status: 'pending', subid: '', t202ctx: ''};
+        function snapshot() {
+            return {status: value.status, subid: value.subid, t202ctx: value.t202ctx};
+        }
+        function publish(status, subid, token) {
+            value = {status: status, subid: subid || '', t202ctx: token || ''};
+            try {
+                document.dispatchEvent(new CustomEvent('p202:clickcontext', {detail: snapshot()}));
+            } catch (e) {}
+        }
+        function consent() {
+            if (!p202PurLinkRevoked && p202ConsentGiven()) { return true; }
+            if (value.status !== 'denied') {
+                p202ClickContextForget(true);
+                publish('denied');
+            }
+            return false;
+        }
+        window.p202.clickContext = function() {
+            if (consent() && value.status === 'pending' && Date.now() >= deadline) {
+                publish('unavailable');
+            }
+            return snapshot();
+        };
+        window.p202.clickContext.requestId = p202ClickContextRequest;
+        window.p202ClickContextReady = function(recorded, request) {
+            if (request !== p202ClickContextRequest || value.status !== 'pending' || !consent()) { return; }
+            if (Date.now() >= deadline) { publish('unavailable'); return; }
+            if (!recorded || typeof recorded.subid !== 'string' || typeof recorded.t202ctx !== 'string') {
+                publish('unavailable');
+                return;
+            }
+            if (recorded.subid === '' && recorded.t202ctx === '') {
+                p202ClickContextForget(true);
+                publish('denied');
+                return;
+            }
+            if (!/^[1-9][0-9]{0,18}$/.test(recorded.subid)) { publish('unavailable'); return; }
+            publish('ready', recorded.subid, recorded.t202ctx);
+        };
+        p202ClickContextFinish = function() {
+            if (consent() && value.status === 'pending') { publish('unavailable'); }
+        };
+        document.addEventListener('p202:consent', consent);
+        if (consent()) {
+            if (!ownsRecorder || p202ClickContextRequest === '') { publish('unavailable'); }
+            else { setTimeout(p202ClickContextFinish, 10000); }
+        }
+    })();
 }
 // The redirect that stands in for a PurLink carries the link's own URL, so
 // a link with a deep link of its own keeps it (PurLinkDestination).
@@ -961,8 +1031,18 @@ function p202SubidOrigForget() {
 }
 // The click's signed context (tracking202ctx, set by record.php's answer for
 // the Landing Page Optimizer): a refusal leaves none for the loader to send.
-function p202ClickContextForget() {
+function p202ClickContextForget(identifiers) {
     eraseCookie('tracking202ctx');
+    if (!identifiers) { return; }
+    p202SubidOrigForget();
+    var all = document.cookie ? document.cookie.split(';') : [];
+    for (var i = 0; i < all.length; i++) {
+        var name = all[i].replace(/^ +/, '').split('=')[0];
+        if (name === 'tracking202subid' || name === 'tracking202subid-legacy'
+            || name.indexOf('tracking202subid_a_') === 0) {
+            eraseCookie(name);
+        }
+    }
 }
 function p202ConfigurePurLinks(pageview) {
     if (!p202PurLinkEnabled || !window.p202PurLink) { return; }
@@ -1263,6 +1343,7 @@ function p202SendBeacon() {
     // this site's visitor id when the campaign captures identity.
     var p202State = p202PurLinkRevoked ? 'refused' : p202ConsentState();
     p202BeaconState = p202State;
+    if (p202ClickContextRequest !== '') { parts.push('p202_context_request=' + t202Enc(p202ClickContextRequest)); }
     if (p202State === 'refused') {
 		parts.push("p202_consent=0");
     } else if (p202State === 'pending') {
@@ -1304,6 +1385,7 @@ var p202EventUrl = "<?php echo $baseUrl; ?>tracking202/static/event.php";
 var p202BeaconFinished = <?php echo $p202BeaconFinishedJs; ?>;
 var p202EventQueue = [];
 function p202BeaconDone() {
+	p202ClickContextFinish();
 	if (p202BeaconFinished) { return; }
 	p202BeaconFinished = true;
 	var queued = p202EventQueue;

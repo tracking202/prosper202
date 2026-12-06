@@ -477,9 +477,9 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
  *
  * @param array<string, string> $cookies name => value
  */
-function p202ClickCookieJs(array $cookies): string
+function p202ClickCookieJs(array $cookies, array $get = []): string
 {
-    if (!trackingEnabled()) {
+    if (!p202MayRecogniseVisitor($get, true)) {
         return '';
     }
     $js = '';
@@ -507,11 +507,25 @@ function p202ClickCookieJs(array $cookies): string
  */
 function p202ClickContextCookieJs(\mysqli $db, array $get, int $userId, string $clickId, array $click): string
 {
-    $set = p202MayRecogniseVisitor($get, true)
-        ? p202ClickCookieJs(\Prosper202\Lpo\ClickContext::cookieFor($db, $userId, $clickId, $click))
-        : '';
+    $recognised = p202MayRecogniseVisitor($get, true);
+    $token = $recognised ? \Prosper202\Lpo\ClickContext::tokenFor($db, $userId, $clickId, $click) : '';
+    $set = $token !== '' ? p202ClickCookieJs([\Prosper202\Lpo\ClickContext::COOKIE => $token], $get) : '';
+    $script = '';
+    $request = $get['p202_context_request'] ?? null;
+    if (is_string($request) && preg_match('/\A[0-9a-f]{32}\z/', $request) === 1) {
+        $arguments = json_encode([
+            ['subid' => $recognised ? $clickId : '', 't202ctx' => $token],
+            $request,
+        ]);
+        if ($arguments === false) {
+            error_log('p202 click context: the recorder response could not be encoded');
+        } else {
+            $script = 'if(typeof window.p202ClickContextReady==="function"){window.p202ClickContextReady('
+                . substr($arguments, 1, -1) . ');}' . "\n";
+        }
+    }
 
-    return $set !== '' ? $set : 'createCookie("' . \Prosper202\Lpo\ClickContext::COOKIE . '","",-1);' . "\n";
+    return $script . ($set !== '' ? $set : 'createCookie("' . \Prosper202\Lpo\ClickContext::COOKIE . '","",-1);' . "\n");
 }
 
 /**

@@ -35,7 +35,7 @@ function page(settings, advanced) {
     });
     const warned = [];
     const context = {window: {t202Settings: settings, console: {warn: (m) => warned.push(m)}}, document, Date, Math, Number, String, isFinite,
-        consent: true, encodeURIComponent};
+        consent: true, encodeURIComponent, p202ClickContextFinish() {}};
     vm.createContext(context);
     vm.runInContext(cookies + `
         function t202Enc(e) { return encodeURIComponent(e); }

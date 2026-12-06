@@ -590,7 +590,7 @@ final class MysqlWebhookRepository
                     w.webhook_url, w.webhook_secret, w.previous_secret, w.previous_secret_expires_at,
                     w.status AS webhook_status
              FROM 202_ltv_webhook_deliveries d
-             JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id
+             JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id
              WHERE d.status = 'pending' AND d.next_attempt_at <= ?
                AND (d.next_attempt_at > ? OR (d.next_attempt_at = ? AND d.delivery_id > ?))
              ORDER BY d.next_attempt_at ASC, d.delivery_id ASC
@@ -685,6 +685,17 @@ final class MysqlWebhookRepository
             $this->conn->bind($kill, 'ii', [$now, $webhookId]);
             $this->conn->executeUpdate($kill);
         }
+    }
+
+    public function suppressDelivery(int $deliveryId, int $userId, int $now, string $reason): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            "UPDATE 202_ltv_webhook_deliveries
+             SET status = 'failed', last_status_code = NULL, last_response_body = ?, updated_at = ?
+             WHERE delivery_id = ? AND user_id = ? AND status = 'pending'"
+        );
+        $this->conn->bind($stmt, 'siii', [$reason, $now, $deliveryId, $userId]);
+        $this->conn->executeUpdate($stmt);
     }
 
     /**

@@ -199,6 +199,9 @@ const tcfYes = {eventStatus: 'tcloaded', gdprApplies: true, purpose: {consents: 
         p.run('document.cookie = "other=1"');
         p.run('createCookie("tracking202ctx", "delayed-context", 0)');
         assert.strictEqual(p.run('document.cookie'), 'other=1', 'a completed response cannot restore withdrawn context');
+        p.run('createCookie("tracking202subid", "1042", 0)');
+        p.run('createCookie("_t202SubidOrig", "1042", 0)');
+        assert.strictEqual(p.run('document.cookie'), 'other=1', 'a completed response cannot restore withdrawn click identity');
     }
 
     // A refusal on the banner, then a yes from the page and its withdrawal,

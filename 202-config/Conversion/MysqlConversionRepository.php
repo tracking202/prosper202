@@ -1012,6 +1012,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // missing clicks never emit). EventBridge swallows its own failures, so a
         // bridge hiccup never breaks recording.
         if ($result['clickFound'] && !$result['duplicate'] && empty($data['skip_bridge'])) {
+            $consentWithheld = true;
+            try {
+                $consentWithheld = ConsentWithheld::ofConversion($this->conn, $userId, $clickId, (int) $result['convId']);
+            } catch (Throwable $e) {
+                error_log('p202 conversion bridge: consent could not be confirmed for conversion '
+                    . (int) $result['convId'] . ': ' . $e->getMessage());
+            }
             EventBridge::emit($this->conn, $userId, 'conversion.recorded', [
                 'idempotency_key' => $clickId . ':' . ($transactionId !== null
                     ? $transactionId
@@ -1029,6 +1036,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 'click_time'      => (int) ($result['clickTime'] ?? 0),
                 'pixel_type'      => (int) ($data['pixel_type'] ?? 0),
                 'ip'              => (string) ($data['ip'] ?? ''),
+                'consent_withheld' => $consentWithheld,
             ]);
         }
     }

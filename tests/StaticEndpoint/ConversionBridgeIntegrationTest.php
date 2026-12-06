@@ -8,7 +8,9 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Bridge\EventBridge;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Ltv\MysqlWebhookRepository;
+use Prosper202\Ltv\WebhookDispatcher;
 
 /**
  * End-to-end verification of the conversion.recorded bridge emit (E.3)
@@ -88,6 +90,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
             '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
             '202_customers', '202_revenue_events', '202_revenue_line_items',
             '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_users',
+            '202_users_pref', '202_click_consent_refusals',
         ] as $table) {
             self::$db->query('TRUNCATE TABLE ' . $table);
         }
@@ -178,6 +181,260 @@ final class ConversionBridgeIntegrationTest extends TestCase
         self::assertSame(1700000000, $payload['click_time']);
         self::assertSame(3, $payload['pixel_type']);
         self::assertSame('203.0.113.9', $payload['ip']);
+        self::assertFalse($payload['consent_withheld']);
+    }
+
+    private function pairWebhook(int $webhookId): void
+    {
+        $config = self::$db->real_escape_string(json_encode(['webhook_id' => $webhookId], JSON_THROW_ON_ERROR));
+        self::assertTrue(self::$db->query(
+            "INSERT INTO 202_users_pref SET user_id = 1, lpo_status = 'active', lpo_bridge_config = '$config'"
+        ));
+    }
+
+    public function testAConsentedConversionReachesThePairedDispatcherWithItsExactEnvelope(): void
+    {
+        $webhook = $this->subscribeWildcard();
+        $this->pairWebhook($webhook);
+        $this->insertClick(9500);
+        $result = p202RecordConversion(
+            self::$db, $this->log(9500), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-CONSENTED'
+        );
+        $queued = $this->deliveries();
+        self::assertCount(1, $queued);
+        $sent = [];
+        $report = WebhookDispatcher::runExclusive(self::$conn, time() + 10, static function (array $delivery) use (&$sent): array {
+            $sent[] = $delivery;
+
+            return [true, 204, ''];
+        });
+        self::assertNotNull($report);
+        self::assertSame(1, $report['delivered']);
+        self::assertCount(1, $sent);
+        self::assertSame($queued[0]['payload'], $sent[0]['payload']);
+        $payload = json_decode($sent[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+        self::assertSame((int) $result['conv_id'], $payload['conv_id']);
+        self::assertSame(9500, $payload['click_id']);
+        self::assertFalse($payload['consent_withheld']);
+        self::assertSame('delivered', $this->deliveries()[0]['status']);
+    }
+
+    public function testARefusedConversionKeepsItsLedgerRowAndSuppressesOnlyThePairedWebhook(): void
+    {
+        $paired = $this->subscribeWildcard();
+        $generic = $this->subscribeWildcard();
+        $this->pairWebhook($paired);
+        $this->insertClick(9501);
+        $data = $this->log(9501);
+        $data['consent_withheld'] = true;
+        $result = p202RecordConversion(
+            self::$db, $data, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-REFUSED'
+        );
+        self::assertGreaterThan(0, $result['conv_id']);
+        $queued = $this->deliveries();
+        self::assertCount(2, $queued);
+        self::assertTrue(json_decode($queued[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['consent_withheld']);
+        $sent = [];
+        WebhookDispatcher::runExclusive(self::$conn, time() + 10, static function (array $delivery) use (&$sent): array {
+            $sent[] = (int) $delivery['webhook_id'];
+
+            return [true, 204, ''];
+        });
+        self::assertSame([$generic], $sent);
+        $deliveries = [];
+        foreach ($this->deliveries() as $delivery) {
+            $deliveries[(int) $delivery['webhook_id']] = $delivery;
+        }
+        self::assertSame('failed', $deliveries[$paired]['status']);
+        self::assertSame(0, (int) $deliveries[$paired]['attempts']);
+        self::assertNull($deliveries[$paired]['last_status_code']);
+        self::assertStringStartsWith('consent withheld:', $deliveries[$paired]['last_response_body']);
+        self::assertSame('delivered', $deliveries[$generic]['status']);
+        $row = self::$db->query('SELECT consent_withheld FROM 202_conversion_logs WHERE conv_id=' . (int) $result['conv_id']);
+        self::assertInstanceOf(\mysqli_result::class, $row);
+        self::assertSame(1, (int) $row->fetch_assoc()['consent_withheld']);
+        $hook = self::$db->query('SELECT status FROM 202_ltv_webhooks WHERE webhook_id=' . $paired);
+        self::assertInstanceOf(\mysqli_result::class, $hook);
+        self::assertSame('active', $hook->fetch_assoc()['status']);
+    }
+
+    public function testARefusedReplaySuppressesTheAlreadyQueuedConsentedConversion(): void
+    {
+        $this->pairWebhook($this->subscribeWildcard());
+        $this->insertClick(9502);
+        $first = p202RecordConversion(
+            self::$db, $this->log(9502), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-WITHDRAWN'
+        );
+        $original = $this->deliveries();
+        self::assertFalse(json_decode($original[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['consent_withheld']);
+        $data = $this->log(9502);
+        $data['consent_withheld'] = true;
+        $replay = p202RecordConversion(
+            self::$db, $data, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-WITHDRAWN'
+        );
+        self::assertTrue($replay['duplicate']);
+        self::assertSame($first['conv_id'], $replay['conv_id']);
+        self::assertCount(1, $this->deliveries());
+        $sent = 0;
+        $report = WebhookDispatcher::runExclusive(self::$conn, time() + 10, static function (array $delivery) use (&$sent): array {
+            $sent++;
+
+            return [true, 204, ''];
+        });
+        self::assertNotNull($report);
+        self::assertSame(0, $report['delivered']);
+        self::assertSame(0, $sent);
+        $delivery = $this->deliveries()[0];
+        self::assertSame($original[0]['payload'], $delivery['payload']);
+        self::assertSame('failed', $delivery['status']);
+        self::assertSame(0, (int) $delivery['attempts']);
+        self::assertStringStartsWith('consent withheld:', $delivery['last_response_body']);
+    }
+
+    public function testAnEarlierVisitRefusalIsCarriedIntoTheConversionEnvelope(): void
+    {
+        $this->subscribeWildcard();
+        $this->insertClick(9503);
+        ConsentRefusal::record(self::$conn, 9503, time());
+        p202RecordConversion(
+            self::$db, $this->log(9503), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-REFUSED-VISIT'
+        );
+
+        self::assertTrue(json_decode($this->deliveries()[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['consent_withheld']);
+    }
+
+    public function testALaterVisitRefusalSuppressesAnOldEnvelopeWithoutAConsentMarker(): void
+    {
+        $this->pairWebhook($this->subscribeWildcard());
+        $this->insertClick(9504);
+        p202RecordConversion(
+            self::$db, $this->log(9504), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-OLD-ENVELOPE'
+        );
+        $queued = $this->deliveries()[0];
+        $body = json_decode($queued['payload'], true, 512, JSON_THROW_ON_ERROR);
+        unset($body['data']['payload']['consent_withheld']);
+        $json = self::$db->real_escape_string(json_encode($body, JSON_THROW_ON_ERROR));
+        self::assertTrue(self::$db->query("UPDATE 202_ltv_webhook_deliveries SET payload = '$json'"
+            . ' WHERE user_id = 1 AND delivery_id = ' . (int) $queued['delivery_id']));
+        ConsentRefusal::record(self::$conn, 9504, time());
+        $sent = 0;
+        WebhookDispatcher::runExclusive(self::$conn, time() + 10, static function (array $delivery) use (&$sent): array {
+            $sent++;
+
+            return [true, 204, ''];
+        });
+
+        self::assertSame(0, $sent);
+        self::assertSame('failed', $this->deliveries()[0]['status']);
+        self::assertSame(0, (int) $this->deliveries()[0]['attempts']);
+    }
+
+    public function testDisconnectAndRepairAfterClaimDoesNotRemoveThePairedConsentGuard(): void
+    {
+        $paired = $this->subscribeWildcard();
+        $this->pairWebhook($paired);
+        $this->insertClick(9505);
+        p202RecordConversion(
+            self::$db, $this->log(9505), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-PAIRING-CHANGED'
+        );
+        ConsentRefusal::record(self::$conn, 9505, time());
+        $changed = false;
+        $sent = 0;
+        $clock = function () use ($paired, &$changed): int {
+            if (!$changed) {
+                $changed = true;
+                $claimed = $this->deliveries()[0];
+                self::assertSame('pending', $claimed['status']);
+                self::assertGreaterThan(time(), (int) $claimed['next_attempt_at']);
+                (new MysqlWebhookRepository(self::$conn))->delete(1, $paired);
+                $replacement = $this->subscribeWildcard();
+                $config = self::$db->real_escape_string(json_encode(['webhook_id' => $replacement], JSON_THROW_ON_ERROR));
+                self::assertTrue(self::$db->query("UPDATE 202_users_pref SET lpo_bridge_config = '$config' WHERE user_id = 1"));
+            }
+
+            return time();
+        };
+        WebhookDispatcher::runExclusive(self::$conn, time() + 10, static function (array $delivery) use (&$sent): array {
+            $sent++;
+
+            return [true, 204, ''];
+        }, $clock);
+
+        self::assertTrue($changed);
+        self::assertSame(0, $sent);
+        self::assertCount(0, $this->deliveries());
+    }
+
+    public function testAnUnreadablePairingLeavesTheDeliveryUnclaimedForRetry(): void
+    {
+        $this->pairWebhook($this->subscribeWildcard());
+        $this->insertClick(9506);
+        p202RecordConversion(
+            self::$db, $this->log(9506), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-PAIRING-UNREADABLE'
+        );
+        self::assertTrue(self::$db->query("UPDATE 202_users_pref SET lpo_bridge_config = 'not-json' WHERE user_id = 1"));
+        $before = $this->deliveries()[0];
+        $sent = 0;
+        WebhookDispatcher::runExclusive(self::$conn, time() + 10, static function (array $delivery) use (&$sent): array {
+            $sent++;
+
+            return [true, 204, ''];
+        });
+
+        self::assertSame(0, $sent);
+        $after = $this->deliveries()[0];
+        self::assertSame('pending', $after['status']);
+        self::assertSame(0, (int) $after['attempts']);
+        self::assertSame($before['next_attempt_at'], $after['next_attempt_at']);
+    }
+
+    public function testAConsentReadFailureDoesNotConsumeAnAttemptOrDisableTheWebhook(): void
+    {
+        $webhook = $this->subscribeWildcard();
+        $this->pairWebhook($webhook);
+        $this->insertClick(9507);
+        p202RecordConversion(
+            self::$db, $this->log(9507), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            '', true, '10.0', 'TX-CONSENT-READ-FAILED'
+        );
+        $before = $this->deliveries()[0];
+        $sent = 0;
+        $failure = null;
+        self::assertTrue(self::$db->query(
+            'RENAME TABLE 202_click_consent_refusals TO 202_click_consent_refusals_dispatch_test'
+        ));
+        try {
+            WebhookDispatcher::runExclusive(self::$conn, time() + 10, static function (array $delivery) use (&$sent): array {
+                $sent++;
+
+                return [true, 204, ''];
+            });
+        } catch (\Throwable $e) {
+            $failure = $e;
+        } finally {
+            self::assertTrue(self::$db->query(
+                'RENAME TABLE 202_click_consent_refusals_dispatch_test TO 202_click_consent_refusals'
+            ));
+        }
+
+        self::assertNotNull($failure);
+        self::assertStringContainsString('202_click_consent_refusals', $failure->getMessage());
+        self::assertSame(0, $sent);
+        $after = $this->deliveries()[0];
+        self::assertSame('pending', $after['status']);
+        self::assertSame(0, (int) $after['attempts']);
+        self::assertGreaterThan((int) $before['next_attempt_at'], (int) $after['next_attempt_at']);
+        $hook = self::$db->query('SELECT status FROM 202_ltv_webhooks WHERE webhook_id = ' . $webhook);
+        self::assertInstanceOf(\mysqli_result::class, $hook);
+        self::assertSame('active', $hook->fetch_assoc()['status']);
     }
 
     public function testDuplicateReplayDoesNotQueueASecondDelivery(): void
