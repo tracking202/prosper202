@@ -51,6 +51,12 @@ final class WasteScorer
     public const string ACTION_CUT = 'cut';
     public const string ACTION_BID_DOWN = 'bid_down';
 
+    private const string QUERY_WRAPPERS = '\[\]"“”()';
+
+    /** A Google site operator and its operand, including an attached search wrapper. */
+    public const string SITE_OPERATOR_PATTERN = '/(?:\A|(?<=[\s' . self::QUERY_WRAPPERS . ']))\x27?-?site:'
+        . '[\["“(]*[^\s' . self::QUERY_WRAPPERS . ']*/iu';
+
     /** Words a phrase negative never stands on alone. */
     private const array STOP_WORDS = [
         'a', 'an', 'and', 'the', 'of', 'for', 'to', 'in', 'on', 'at', 'by', 'with', 'from', 'or', 'is', 'are', 'be',
@@ -379,12 +385,15 @@ final class WasteScorer
      */
     public static function gramsOf(string $name): array
     {
-        // Mask the operand before splitting wrappers around either the operator or its operand.
-        $name = preg_replace('/(?:\A|(?<=[\s\["“(]))\x27?-?site:[\["“(]*[^\s\[\]"“”()]*/iu', ' & ', $name);
+        // Mask the operand before splitting any wrappers that also delimit the operator.
+        $name = preg_replace(
+            [self::SITE_OPERATOR_PATTERN, '/[' . self::QUERY_WRAPPERS . ']/u'],
+            [' & ', ' '],
+            $name
+        );
         if ($name === null) {
             return [];
         }
-        $name = str_replace(['[', ']', '"', '“', '”', '(', ')'], ' ', $name);
         // These characters distinguish Google Ads negatives, so a pair cannot span them.
         $name = str_replace(['.', '&', '*'], ['', ' & ', ' * '], $name);
         // Isolate those significant symbols before dropping plus tokens, including from conversion vetoes.

@@ -377,7 +377,8 @@ final class WasteFixes
     private static function canPasteGoogleNegative(string $term): bool
     {
         return strpbrk($term, ',!@%^()={};~`<>?\\|') === false
-            && preg_match('/(?:^|\s)(?:site:|-|OR(?:\s|$))|\+/iu', $term) === 0;
+            && preg_match(WasteScorer::SITE_OPERATOR_PATTERN, $term) === 0
+            && preg_match('/(?:^|\s)(?:-|OR(?:\s|$))|\+/iu', $term) === 0;
     }
 
     /** Match terms conservatively across platforms, including periods Google Ads ignores. */

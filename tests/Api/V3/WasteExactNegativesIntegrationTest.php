@@ -155,6 +155,16 @@ final class WasteExactNegativesIntegrationTest extends TestCase
             'wxn site:(operandparen.example.net) dark chocolate east' => [self::USER, 30.0, 0],
             'wxn site:(operandparen.example.net) dark chocolate west' => [self::USER, 31.0, 0],
             'wxn site:(operandparen.example.net) dark chocolate north' => [self::USER, 32.0, 0],
+            'wxn [curtains]site:attachedbracket.example.net dark chocolate east' => [self::USER, 30.0, 0],
+            'wxn [curtains]site:attachedbracket.example.net dark chocolate west' => [self::USER, 31.0, 0],
+            'wxn [curtains]site:attachedbracket.example.net dark chocolate north' => [self::USER, 32.0, 0],
+            'wxn (curtains)site:[attachedparen.example.net] dark chocolate east' => [self::USER, 30.0, 0],
+            'wxn (curtains)site:[attachedparen.example.net] dark chocolate west' => [self::USER, 31.0, 0],
+            'wxn (curtains)site:[attachedparen.example.net] dark chocolate north' => [self::USER, 32.0, 0],
+            'wxn “curtains”site:"attachedquote.example.net" dark chocolate east' => [self::USER, 30.0, 0],
+            'wxn “curtains”site:"attachedquote.example.net" dark chocolate west' => [self::USER, 31.0, 0],
+            'wxn “curtains”site:"attachedquote.example.net" dark chocolate north' => [self::USER, 32.0, 0],
+            'wxn curtains site service' => [self::USER, 6.0, 1],
             'wxn blue+car today' => [self::USER, 30.0, 0],
             'wxn blue+car tomorrow' => [self::USER, 31.0, 0],
             'wxn blue+car later' => [self::USER, 32.0, 0],
@@ -175,6 +185,8 @@ final class WasteExactNegativesIntegrationTest extends TestCase
             self::assertSame([4, 196.0], [$exact['count'], $exact['saves']]);
             self::assertStringContainsString('"flowers delivery"', $phrases['text']);
             self::assertDoesNotMatchRegularExpression('/\b(?:site|wwwexamplecom|wrappedexamplecom|quotedexamplecom|negatedexamplecom|operand(?:bracket|quote|curly|paren)examplenet|blue|car)\b/', $phrases['text']);
+            self::assertDoesNotMatchRegularExpression('/attached(?:bracket|paren|quote)examplenet/', $phrases['text']);
+            self::assertStringContainsString('"dark chocolate"', $phrases['text']);
             $drains = array_column($answer['word_drains'], null, 'phrase');
             self::assertArrayNotHasKey('flowers', $drains);
             self::assertArrayNotHasKey('delivery', $drains);
