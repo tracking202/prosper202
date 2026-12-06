@@ -141,7 +141,8 @@ final class ExportReader
             $hi = -1;
             $cols = [];
             $head = [];
-            $rows = self::rows($chunk, self::reportDelimiter($chunk));
+            $delimiter = self::reportDelimiter($chunk);
+            $rows = self::rows($chunk, $delimiter);
             foreach ($rows as $row) {
                 $head[] = $row;
                 $c = array_map([self::class, 'columnOf'], $row);
@@ -230,11 +231,15 @@ final class ExportReader
             $followsReportDates = false;
             while ($rows->valid()) {
                 $r = $rows->current();
+                $offset = $rows->key();
                 $rows->next();
                 if (count(array_diff($r, [''])) === 0) {
                     continue;
                 }
-                if (self::looksLikeReportHeader($r, $followsReportDates)) {
+                if (
+                    self::mightContainReportHeader($r, $followsReportDates)
+                    && self::startsNewReport($chunk, $offset, $rows, $r, $cols, $delimiter, $followsReportDates)
+                ) {
                     throw new \InvalidArgumentException('Separate pasted reports with a blank line before each new report.');
                 }
                 $followsReportDates = count($r) === 1 && self::rangeIn($r) !== null;
@@ -528,37 +533,92 @@ final class ExportReader
     }
 
     /** @param list<string> $cells */
-    private static function looksLikeReportHeader(array $cells, bool $followsReportDates): bool
+    private static function mightContainReportHeader(array $cells, bool $followsReportDates): bool
     {
-        if ($followsReportDates && count($cells) === 1) {
-            // A report concatenated after an export may use another delimiter.
-            $line = $cells[0];
-            foreach (self::DELIMITERS as $delimiter) {
-                if (!str_contains($line, $delimiter)) {
-                    continue;
-                }
-                $columns = str_getcsv($line, $delimiter, '"', '');
-                if (count($columns) > 1 && self::looksLikeReportHeader($columns, true)) {
-                    return true;
-                }
+        // Ordinary data rarely contains a dimension label as a whole field in any supported format.
+        return $followsReportDates || preg_grep(
+            '/(?:\A|[,;\t])\h*"?\h*(?:campaign(?:\h+name)?|ad\h+group(?:\h+name)?|(?:search\h+|negative\h+)?keywords?(?:\h+text)?|criterion|search\h+(?:term|query)|ad\h+type)\h*"?\h*(?:\z|[,;\t])/iu',
+            $cells
+        ) !== [];
+    }
+
+    /**
+     * Require a data row corroborating the candidate layout unless a date preamble marks the boundary.
+     * @param \Generator<int, list<string>> $rows
+     * @param list<string> $current
+     * @param list<?string> $activeColumns
+     */
+    private static function startsNewReport(
+        string $chunk,
+        int $offset,
+        \Generator $rows,
+        array $current,
+        array $activeColumns,
+        string $activeDelimiter,
+        bool $followsReportDates
+    ): bool {
+        $next = $rows->current() ?? [];
+        $nextOffset = $rows->key() ?? strlen($chunk);
+        $rawHeader = substr($chunk, $offset, $nextOffset - $offset);
+        foreach (self::DELIMITERS as $delimiter) {
+            $sameDelimiter = $delimiter === $activeDelimiter;
+            if (!$sameDelimiter && !str_contains($rawHeader, $delimiter)) {
+                continue;
             }
+            $header = $sameDelimiter ? $current : (self::csv($rawHeader, $delimiter)[0] ?? []);
+            $columns = array_map([self::class, 'columnOf'], $header);
+            $metrics = array_unique(array_intersect(self::ADDITIVE_METRICS, $columns));
+            if (array_intersect(self::REPORT_DIMENSIONS, $columns) === [] || $metrics === []) {
+                continue;
+            }
+            if ($followsReportDates) {
+                return true;
+            }
+            if (count($metrics) < 2 || $next === []) {
+                continue;
+            }
+            // Headline, keyword and campaign text can equal header aliases in a valid active row.
+            if (self::fitsReportRow($current, $activeColumns) && self::fitsReportRow($next, $activeColumns)) {
+                continue;
+            }
+            $sample = $next;
+            if (!$sameDelimiter) {
+                $end = strpos($chunk, "\n", $nextOffset);
+                $line = substr($chunk, $nextOffset, ($end === false ? strlen($chunk) : $end) - $nextOffset);
+                $sample = self::csv($line, $delimiter)[0] ?? [];
+            }
+            if (self::fitsReportRow($sample, $columns, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param list<string> $row @param list<?string> $columns */
+    private static function fitsReportRow(array $row, array $columns, bool $needsMetric = false): bool
+    {
+        if (count($row) !== count($columns)) {
             return false;
         }
-        // Fast prefilter for ordinary rows. With a date preamble, use the same normalization as the main header parser.
-        if (
-            !$followsReportDates
-            && !preg_grep('/\A\s*(?:campaign(?:\h+name)?|ad\h+group(?:\h+name)?|(?:search\h+|negative\h+)?keywords?(?:\h+text)?|criterion|search\h+(?:term|query)|ad\h+type)\s*\z/iu', $cells)
-        ) {
-            return false;
+        $hasDimension = false;
+        $hasMetric = false;
+        foreach ($columns as $i => $key) {
+            $cell = $row[$i];
+            if (in_array(strtolower($cell), self::EMPTY_DIMENSIONS, true)) {
+                continue;
+            }
+            $hasDimension = $hasDimension || in_array($key, self::REPORT_DIMENSIONS, true);
+            if (!in_array($key, self::ADDITIVE_METRICS, true)) {
+                continue;
+            }
+            if (!is_finite(Numbers::num($cell)) || self::columnOf($cell) !== null) {
+                return false;
+            }
+            $hasMetric = true;
         }
-        $cells = array_filter($cells, static fn (string $cell): bool => $cell !== '');
-        $keys = array_filter(array_map([self::class, 'columnOf'], $cells));
-        if (array_intersect(self::REPORT_DIMENSIONS, $keys) === []) {
-            return false;
-        }
-        $metrics = array_unique(array_intersect(self::ADDITIVE_METRICS, $keys));
-        // Without boundary evidence, aliases in free-text cells are insufficient to identify a new header.
-        return $followsReportDates ? $metrics !== [] : count($metrics) >= 2 && count($keys) === count($cells);
+
+        return $hasDimension && (!$needsMetric || $hasMetric);
     }
 
     /** The column a header names, or null: headlines and descriptions are h1…h15, d1…d4, their pins hp1, dp1. */
@@ -740,6 +800,7 @@ final class ExportReader
         $filled = false;
         $q = false;
         $len = strlen($text);
+        $offset = 0;
         for ($i = 0; $i < $len; $i++) {
             $c = $text[$i];
             if ($q) {
@@ -774,7 +835,8 @@ final class ExportReader
             }
             if ($c === "\n") {
                 $row[] = Numbers::trim($cell);
-                yield $row;
+                yield $offset => $row;
+                $offset = $i + 1;
                 $row = [];
                 $cell = '';
                 $filled = false;
@@ -784,7 +846,7 @@ final class ExportReader
         }
         if ($cell !== '' || $row !== []) {
             $row[] = Numbers::trim($cell);
-            yield $row;
+            yield $offset => $row;
         }
     }
 

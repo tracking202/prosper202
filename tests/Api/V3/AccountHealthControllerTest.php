@@ -649,6 +649,32 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testHeaderOnlyCampaignReportsWithNewLayoutsNeedASeparator(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $spend = "Campaign,Impr.,Clicks,Cost (EUR)\nMaple,600,100,100\n";
+        $layouts = [
+            "Impr.,Campaign,Clicks,Conversions,Video played to 25%\n600,Maple,100,5,10%\n",
+            "Impr.\tCampaign\tClicks\tConversions\n600\tMaple\t100\t5\n",
+            "Impr.;Campaign;Clicks;Conversions;Video played to 25%\n600;Maple;100;5;10%\n",
+        ];
+        foreach ($layouts as $conversions) {
+            foreach ([[$spend, $conversions], [$conversions, $spend]] as [$first, $second]) {
+                try {
+                    $controller->check(['export' => $first . $second]);
+                    self::fail('accepted campaign reports without a blank separator');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
+                }
+
+                $data = $controller->check(['export' => $first . "\n" . $second])['data'];
+                self::assertSame(100.0, $data['totals']['cost']);
+                self::assertSame(5.0, $data['totals']['conversions']);
+                self::assertSame(20.0, $data['totals']['cost_per_conversion']);
+            }
+        }
+    }
+
     public function testADataRowCanUseNamesThatAlsoAppearInHeaders(): void
     {
         $export = "Campaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nCampaign,Desk,Clicks,23,28,1\n";
@@ -664,6 +690,11 @@ final class AccountHealthControllerTest extends TestCase
             'export' => "Campaign,Ad group,Headline 1,Final URL\nMaple,Ad group,Clicks,https://example.com/desk\n",
         ])['data'];
         self::assertSame(1, $ad['read']['ads']);
+
+        $aliasHeadlines = $controller->check([
+            'export' => "Campaign,Ad group,Headline 1,Headline 2\nCampaign,Ad group,Clicks,Cost\n",
+        ])['data'];
+        self::assertSame(1, $aliasHeadlines['read']['ads']);
 
         $exports = [
             "Campaign,Ad group,Keyword,Match type,Status\nMaple,Ad group,Clicks,Exact,Enabled\n",
