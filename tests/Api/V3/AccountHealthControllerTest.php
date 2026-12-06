@@ -106,6 +106,11 @@ final class AccountHealthControllerTest extends TestCase
             'export',
             'multiple currencies (CAD, EUR)',
         ];
+        yield 'a blank value per all conversions cell still declares currency' => [
+            ['export' => "Campaign,Cost (CAD),Value / all conv. (by conv. time) (EUR)\nRoof,100,\n"],
+            'export',
+            'multiple currencies (CAD, EUR)',
+        ];
         yield 'export over the row cap' => [['export' => "Campaign,Keyword,Cost\n" . str_repeat("Roof,leak,1\n", ExportReader::MAX_ROWS + 1)], 'export', 'more than 25,000 rows'];
     }
 
@@ -200,6 +205,25 @@ final class AccountHealthControllerTest extends TestCase
         yield 'all conversion value' => ['All conv. value (EUR)', '2.50'];
         yield 'cost per all conversions' => ['Cost / all conversions (EUR)', '0.50'];
         yield 'measurable cost' => ['Measurable cost (EUR)', '10'];
+        yield 'value per all conversions' => ['Value / all conv. (EUR)', '0.77'];
+        yield 'expanded value per all conversions' => ['Value / all conversions (EUR)', '0.77'];
+        yield 'conversion value per click' => ['Conv. value / click (EUR)', '0.50'];
+        yield 'all conversion value per click' => ['All conv. value / click (EUR)', '0.50'];
+        yield 'conversion value by conversion time' => ['Conv. value (by conv. time) (EUR)', '0.50'];
+        yield 'value per all conversions by conversion time' => ['Value / all conv. (by conv. time) (EUR)', '0.50'];
+        yield 'cross-device conversion value' => ['Cross-device conv. value (EUR)', '10'];
+    }
+
+    public function testTheValueToCostRatioDoesNotDeclareCurrency(): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,Cost (USD),Conv. value / cost (EUR)\nRoof,100,1.25\n",
+        ])['data'];
+
+        self::assertSame([], $db->preparedSql);
+        self::assertSame('USD', $answer['currency']);
+        self::assertSame(100.0, $answer['totals']['cost']);
     }
 
     public function testACurrencyPrefixPreservesTheSignOfAnAmount(): void

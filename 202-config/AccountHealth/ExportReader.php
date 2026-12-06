@@ -62,8 +62,7 @@ final class ExportReader
             'avg cpv', 'average cpv', 'cost per view', 'avg cpe', 'average cpe', 'cost per engagement',
             'cost per interaction', 'cost conv', 'cost all conv', 'cost all conversions', 'cost per all conversions',
             'cost per conv', 'cost per conversion', 'avg cpa', 'average cpa', 'avg cost', 'average cost',
-            'measurable cost', 'value conv', 'value per conv', 'value per conversion',
-            'all conv value', 'all conversion value', 'all conversions value'],
+            'measurable cost'],
         'currency_code' => ['currency code'],
         'currency' => ['currency'],
         'price_asset' => ['price 1', 'price 2', 'price 3', 'price 4', 'price 5', 'price 6', 'price 7', 'price 8'],
@@ -256,6 +255,20 @@ final class ExportReader
         $n = self::normalize($header);
         if (isset(self::$lookup[$n])) {
             return self::$lookup[$n];
+        }
+        // Related conversion metrics supply currency evidence without replacing
+        // the primary Cost or Conv. value columns used by the audit.
+        $metric = (string) preg_replace('/ by (?:conv|conversions?) time\z/', '', $n);
+        if (
+            ($metric !== $n && in_array(self::$lookup[$metric] ?? null, self::MONEY_KEYS, true))
+            || preg_match('/\A(?:
+                  (?:(?:all|total|cross\x20device|view\x20through|engaged\x20view)\x20)?
+                  (?:(?:conv|conversions?)\x20)?value
+                  (?:\x20(?:per\x20)?(?:all\x20)?(?:conv|conversions?|clicks?|interactions?))?
+                | cost\x20(?:per\x20)?(?:all\x20)?(?:conv|conversions?|clicks?|interactions?)
+            )\z/x', $metric) === 1
+        ) {
+            return 'rate';
         }
         if (preg_match('/^headline ([0-9]{1,2})$/D', $n, $m) === 1) {
             return 'h' . $m[1];
