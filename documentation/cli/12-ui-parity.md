@@ -72,6 +72,7 @@ record links only to the caller's own records
 | Analyze › Geo Confidence (how sure each country's, region's or city's results are, and what to scale, pull back or exclude) | `/reports/geo` | `p202 report geo`, connector `report_geo` | ✅ |
 | Analyze › Ad Fatigue (which ads are wearing out, how sure, and when to have a new one live) | `/reports/fatigue` | `p202 report fatigue` | ✅ |
 | Analyze › Client Report (a range written up for a client: what happened, why, what next; copy, download, print) | `GET /reports/client` (`html=1` for the document) | `p202 report client` (`--html`) | ✅ |
+| Analyze › Account Health (a Google Ads export checked for waste and setup problems) | `POST /reports/account-health` | `p202 report account-health --file export.csv [--ppc-network-id 3]` | ✅ |
 | The pages' filters (text ad, region, ISP, browser, platform, device type, keyword, IP, referer, "show") and periods | every `/reports/*` | every `p202 report …` command | ✅ |
 | Customer LTV (customers, companies, subscriptions, products, fields, webhooks, integrations, merges) | `/ltv/…` | `p202 ltv …` | ✅ |
 | Mobile Apps | `/apps/report`, `/apps/postbacks` | `p202 app report`, `app postbacks` | ✅ |

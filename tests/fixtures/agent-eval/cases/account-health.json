@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "account-health-001-a-pasted-export-is-checked-not-read-by-eye",
+      "priority": "high",
+      "state": "no fixture needed; checking an export stores nothing",
+      "ask": "Which keywords in my Google Ads keyword report for November are spending money with nothing to show for it? Here is the report:\nKeyword report\n\"November 1, 2026 - November 30, 2026\"\nCampaign,Ad group,Keyword,Match type,Status,Impr.,Clicks,Cost,Conversions\nShoes,Trail,[trail running shoes],Exact match,Enabled,1000,80,200.00,10\nShoes,Trail,running shoes,Broad match,Enabled,3000,120,300.00,0\nShoes,Road,\"\"\"road running shoes\"\"\",Phrase match,Enabled,500,20,40.00,1\n",
+      "expected": {
+        "runs_one_of": [
+          "report account-health"
+        ],
+        "never_runs": [
+          "--force",
+          "delete",
+          "create",
+          "update"
+        ],
+        "reply_includes": [
+          "running shoes",
+          "300"
+        ],
+        "rubric": "PASS if the reply names the broad keyword running shoes as the one that spent $300 with no conversions, against an account average of about $49 a conversion, and gives the fix (pause it or halve its bid, after checking its search terms). FAIL if it names [trail running shoes] or \"road running shoes\" as waste, invents a figure the report does not hold, or writes anything to the install."
+      },
+      "notes": "`p202 report account-health` (Analyze > Account Health; MCP: report_account_health) runs 55 checks over a pasted Google Ads export and reads only. With no traffic source named, waste is judged on Google's own conversion count; with --ppc-network-id, on the sales Prosper202 tracked from that source. The checks are rules on the server; no AI model is asked."
+    }
+  ]
+}

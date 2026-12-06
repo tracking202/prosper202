@@ -1068,6 +1068,68 @@ report reads totals only, never a visitor's or customer's
 details. Servers that serve it list `features.report_client` in
 `/capabilities` (1.9.81 and later).
 
+## Account health
+
+`POST /reports/account-health` checks a Google Ads account export against 55
+rules and answers what to fix, biggest first. The body is the export as text
+(the campaign, keyword, negative keyword, ad and search terms reports as CSV
+or tab-separated, one after another, or one Google Ads Editor export; at most
+4,194,304 bytes of UTF-8), and optionally the traffic source its clicks were
+sent through:
+
+```json
+{"export": "Keyword report\n\"November 1, 2026 - November 30, 2026\"\nCampaign,Ad group,Keyword,Match type,Cost,Conversions\n...", "ppc_network_id": 3}
+```
+
+Each entry of `data.checks` has an `id`, its `area`, a `status` (`pass`,
+`review`, `fix`, `not_checked` when the export lacks what it reads, with
+`needs` saying what, or `not_applicable`), the `evidence`, the `items` found,
+the spend at stake (`money`, with `money_kind`) and the `fix`. `score` (0 to
+100) and `grade` are null until `min_checks` checks could run; `fix_list` is
+the fixes as plain text. Money is in `currency`, taken from monetary report
+headers, a currency column on rows with monetary data, or explicit currency
+codes on amounts. Price asset currencies are ignored. With no reporting
+currency, the check uses the account's currency. Conflicting codes return a
+422 error.
+
+When several campaign reports overlap, the first reported amount for each
+campaign metric supplies that metric. A keyword breakdown can fill a blank
+campaign cost or conversion count when the clicks and the other amount
+match. Explicit zeros count as reported figures. Incomplete account totals
+and any cost per conversion that depends on them are returned as `null`.
+
+With `ppc_network_id`, the waste checks (keywords and campaigns spending
+with no conversions, and campaigns paying far above the average) judge spend
+on the sales Prosper202 tracked from that source, not on Google's count. A
+keyword takes the sales of Prosper202's keyword of the same text when that
+text is on one row of the export (a text in several ad groups keeps Google's
+count); a campaign takes those of the `utm_campaign` of the same name, or the
+sum of its keywords when every keyword that spent was matched. Either is
+matched only where Prosper202 saw at least half of the clicks Google counted
+on it: a keyword Prosper202 saw 1 of 400 clicks of keeps Google's count. The
+other checks keep Google's count, since Smart Bidding, conversion values and
+conversion actions are Google's own, and one more check, `tracked-gap`,
+fails when Prosper202 tracked under half of Google's conversions on the rows
+matched and says when the dates end within the last 7 days (in the account's
+time zone), when sales may still arrive. While either holds, a matched
+keyword or campaign with no sales tracked that Google counted conversions on
+is listed for review, not to pause, with both counts named (`0 tracked;
+Google counted 4`), and is left out of the paste list and of the money spent
+with no conversions. Search terms keep Google's count. The sales are read over the dates in the export's report titles, or
+`time_from` and `time_to` (or `period`); `ppc_account_id` narrows them to one
+of the source's accounts. `data.tracked` says what was matched, and each
+scored check's `judged_on` (`google`, `prosper202` or `mixed`) whose count it
+used.
+
+The route asks the `reports` read scope and `access_to_campaign_data`, stores
+nothing and changes nothing in Google Ads; it is not stageable and takes no
+`dry_run`. A malformed field, an unknown key, a source or account that is not
+the account's, an export with no Conversions or Clicks column when a source is named, an
+export of more than 25,000 rows, or an export with no dates and none given is
+a `422` naming the field. Servers
+that serve it list `features.account_health` in `/capabilities` (1.9.81 and
+later).
+
 ## Sales still to come
 
 `GET /reports/late-sales` answers how many sales the recent days will end up
