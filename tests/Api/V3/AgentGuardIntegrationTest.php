@@ -657,10 +657,11 @@ final class AgentGuardIntegrationTest extends TestCase
     public function testRefundDoesNotPersistARoasTripUntilThereIsSpend(): void
     {
         self::syncSpend();
-        self::api()->put(self::settings([
+        $policy = [
             'mode' => 'enforce',
             'kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 2],
-        ]));
+        ];
+        self::api()->put(self::settings($policy));
         $hour = intdiv(self::NOW_MS, 3600000) * 3600;
         $saleAt = $hour - 10 * 3600;
         $refundAt = $hour - 1800;
@@ -678,8 +679,24 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertIsInt($write());
         self::assertFalse(self::api()->get()['data']['killed']);
 
-        self::q('INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
-            . " VALUES ($user, 'chatgpt_ads', 'acct', 'cmp', 'refund-ad', $hour, 6, 'USD', $hour, $hour)");
+        $spend = 'INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
+            . " VALUES ($user, 'chatgpt_ads', 'acct', 'cmp', 'refund-ad', $hour, 6, 'USD', $hour, $hour)";
+        self::q($spend);
+        self::api()->put(self::settings($policy, enabled: false));
+        $advice = self::api()->check(['tool' => 'ppc-networks'])['data'];
+        self::assertSame([false, true, false], [$advice['enabled'], $advice['may_run'], $advice['logged_as_run']]);
+        self::assertContains('kill_roas', array_column($advice['reasons'], 'code'));
+        $off = self::api()->get()['data'];
+        self::assertSame([false, null, null], [$off['killed'], $off['killed_at'], $off['killed_by']]);
+        self::assertSame($advice['log_id'], self::log()[0]['id']);
+
+        self::q("DELETE FROM 202_spend_ledger WHERE user_id = $user");
+        $on = self::api()->put(self::settings($policy))['data'];
+        self::assertFalse($on['status']['kill_switch']['tripped']);
+        self::assertFalse($on['killed']);
+        self::assertIsInt($write());
+
+        self::q($spend);
         self::assertSame('kill_roas', self::api()->get()['data']['status']['kill_switch']['code']);
         self::assertSame('kill_roas', self::guardRefusal($write)->getDetails()['reasons'][0]['code']);
         self::assertTrue(self::api()->get()['data']['killed']);

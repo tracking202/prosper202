@@ -327,8 +327,14 @@ final class AgentGuardGate
             $res['decision'] = 'deny';
             array_unshift($res['reasons'], ['code' => (string) $kill['code'], 'text' => $kill['text'] . ' Only pausing is allowed until a person resets it.']);
         }
-        if ($kill['tripped'] && !$guard['killed'] && $res['mode'] === 'enforce') {
-            (new GuardStore($conn))->setKilled($accountId, true, 'guard: ' . (string) $kill['code'], intdiv($nowMs, 1000));
+        if ($guard['enabled'] && $kill['tripped'] && !$guard['killed'] && $res['mode'] === 'enforce') {
+            (new GuardStore($conn))->setKilled(
+                $accountId,
+                true,
+                'guard: ' . (string) $kill['code'],
+                intdiv($nowMs, 1000),
+                automatic: true,
+            );
         }
 
         return $res;

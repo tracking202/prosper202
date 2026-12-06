@@ -90,10 +90,14 @@ final class GuardStore
     }
 
     /** Turns the kill switch on or off; false when the account has no guard to switch. */
-    public function setKilled(int $userId, bool $killed, string $by, int $now): bool
+    public function setKilled(int $userId, bool $killed, string $by, int $now, bool $automatic = false): bool
     {
+        // The saved policy can change between evaluation and the write.
+        $eligible = $automatic
+            ? " AND enabled = 1 AND killed = 0 AND JSON_UNQUOTE(JSON_EXTRACT(policy, '$.mode')) = 'enforce'"
+            : '';
         $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
-            . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ? WHERE user_id = ?');
+            . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ? WHERE user_id = ?' . $eligible);
         $by = mb_substr($by, 0, 64);
         $this->conn->bind($stmt, 'iisisi', [$killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by, $userId]);
         $this->conn->executeUpdate($stmt);
