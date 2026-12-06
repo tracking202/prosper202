@@ -201,9 +201,6 @@ template_top('Client Report');
 <?php } elseif ($failed) { ?>
     <?php echo p202_flash('bad', 'The report could not be made. Try again in a moment; if it keeps happening, the server log says why.'); ?>
 <?php } elseif ($answer !== null) { ?>
-    <?php if ($answer['campaigns_truncated']) {
-        echo p202_flash('info', 'More than 500 campaigns had traffic, so the campaign lines cover the 500 with the most spend. The totals cover all of them.');
-    } ?>
     <iframe class="w-100 border rounded bg-white" height="1100" sandbox title="<?php echo $e(ClientReportHtml::title($answer['data'], ['client' => (string) $answer['client']])); ?>"
         srcdoc="<?php echo $e($answer['html']); ?>"></iframe>
     <p class="form-text">The report reads only totals: no visitor or customer details are in it. A change marked &ldquo;could be chance&rdquo; is too small for the traffic behind it to call.</p>

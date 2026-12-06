@@ -1500,6 +1500,7 @@ class ReportsController
             'current' => ['from' => $localDay($windows['window']['time_from']), 'to' => $localDay($windows['window']['time_to'])],
             'previous' => ['from' => $localDay($windows['previous_window']['time_from']), 'to' => $localDay($windows['previous_window']['time_to'])],
             'to_date' => $windows['window']['time_to'] >= $now,
+            'campaigns_truncated' => ['current' => $currentCut, 'previous' => $previousCut],
             'other_currencies' => $otherCurrencies,
             'goal' => $options['goal'],
             'target' => $options['target'],

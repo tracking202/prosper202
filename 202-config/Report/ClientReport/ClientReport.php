@@ -61,6 +61,7 @@ final class ClientReport
      * @param array{
      *   currency: string, current: array{from: string, to: string}, previous?: ?array{from: string, to: string},
      *   to_date?: bool, goal?: string, target?: ?float, conversion_word?: string,
+     *   campaigns_truncated?: array{current: bool, previous: bool},
      *   other_currencies?: list<array{currency: ?string, conversions: int, amount: float|string}>
      * } $options to_date: the window ends after now, so its last day is not over
      * @return array<string, mixed>
@@ -500,9 +501,11 @@ final class ClientReport
             }
         }
 
-        // Campaigns behind the change.
+        // An absent row is only zero when its window's breakdown is complete.
+        $previousCampaignsCut = $o['campaigns_truncated']['previous'] ?? false;
+        $campaignsCut = $previousCampaignsCut || ($o['campaigns_truncated']['current'] ?? false);
         $withBefore = array_filter($camps, static fn (array $cp): bool => $cp['p'] !== null);
-        if ($ok && count($camps) >= 2 && $withBefore !== []) {
+        if ($ok && !$campaignsCut && count($camps) >= 2 && $withBefore !== []) {
             $dConv = $c['conv'] - $p['conv'];
             if ($conv['real'] && abs($dConv) >= 2) {
                 $top = null;
@@ -652,6 +655,10 @@ final class ClientReport
             $warn[] = $currencyNote;
         }
 
+        if ($campaignsCut) {
+            $warn[] = 'The totals include all campaigns. The campaign breakdown is incomplete, so changes are compared across the account only.';
+        }
+
         $next = $this->nextSteps($c, $p, $ok, $M, $camps, $gap, $trend, $goal, $cur);
 
         $figures = [];
@@ -684,8 +691,8 @@ final class ClientReport
             'total_income' => $cp['c']['value'],
             'cpa' => $cp['c']['cpa'],
             'roas' => $cp['c']['roas'],
-            'previous_cost' => $ok ? ($cp['p']['cost'] ?? 0.0) : null,
-            'previous_leads' => $ok ? (int) round($cp['p']['conv'] ?? 0.0) : null,
+            'previous_cost' => !$ok ? null : ($cp['p']['cost'] ?? ($previousCampaignsCut ? null : 0.0)),
+            'previous_leads' => !$ok ? null : (isset($cp['p']) ? (int) round($cp['p']['conv']) : ($previousCampaignsCut ? null : 0)),
             'text' => $cp['name'] . ': ' . $money($cp['c']['cost']) . ' spent, ' . $this->counted($cp['c']['conv'])
                 . ($roasGoal ? ', ' . $x($cp['c']['roas']) . ' return' : ($cp['c']['cpa'] !== null ? ', ' . $money($cp['c']['cpa']) . ' each' : '')),
         ], array_slice($listed, 0, self::CAMPAIGN_ROWS));

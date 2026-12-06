@@ -16,7 +16,7 @@ use Tests\Report\ScratchReportDatabase;
  * said as this report's own.
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_*); writes
- * users 8730 and 8731.
+ * users 8730 through 8732.
  *
  * @group integration
  */
@@ -190,6 +190,67 @@ final class ClientReportIntegrationTest extends TestCase
             self::assertSame([], $this->report(['period' => 'lastmonth', 'aff_campaign_id' => '999999'])['other_currencies']);
         } finally {
             self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
+        }
+    }
+
+    public function testTruncatedCampaignBreakdownsKeepAccountTotalsWithoutGuessingCampaignChanges(): void
+    {
+        $user = 8732;
+        self::user($user, 'UTC');
+        $previousDay = strtotime('2026-10-15 UTC');
+        $currentDay = strtotime('2026-11-15 UTC');
+        $click = 87320001;
+        $rows = [];
+        try {
+            // The unchanged campaign was outside October's top 500 by spend.
+            // The actual growth came from a campaign omitted from both lists.
+            for ($i = 0; $i < 502; ++$i) {
+                $name = match ($i) {
+                    500 => 'Unchanged',
+                    501 => 'Actual growth',
+                    default => "Campaign $i",
+                };
+                $campaign = self::insert('INSERT INTO 202_aff_campaigns SET'
+                    . " user_id = $user, aff_network_id = 0, aff_campaign_name = " . self::str($name) . ','
+                    . " aff_campaign_url = 'https://x.example', aff_campaign_payout = 1, aff_campaign_foreign_payout = 0,"
+                    . ' aff_campaign_time = 0');
+                $periods = [
+                    [$previousDay, $i < 500 ? 10 : 1, $i === 500 ? 100 : 0],
+                    [$currentDay, $i === 500 ? 1200 : ($i < 500 ? 10 : 1), $i >= 500 ? 100 : 0],
+                ];
+                foreach ($periods as [$time, $cost, $leads]) {
+                    $rows[] = "($user," . $click++ . ",$time,$campaign,0,0,0,0,0,0,0,0,0,1,1,$leads,0,0,$cost)";
+                }
+            }
+            self::q('INSERT INTO 202_dataengine (user_id, click_id, click_time, aff_campaign_id, ppc_account_id, ppc_network_id,'
+                . ' landing_page_id, keyword_id, ip_id, click_referer_site_url_id, device_id, click_filtered, click_bot,'
+                . ' clicks, click_out, leads, payout, income, cost) VALUES ' . implode(',', $rows));
+
+            $answer = (new ReportsController(self::$db, $user))->clientReport(['period' => 'lastmonth', 'html' => '1'], self::NOW);
+            $report = $answer['data'];
+            self::assertTrue($answer['campaigns_truncated']);
+            self::assertTrue($report['compared']);
+            $figures = array_column($report['figures'], null, 'metric');
+            self::assertSame(200.0, $figures['conv']['value']);
+            self::assertSame(100.0, $figures['conv']['previous']);
+            $campaigns = $report['campaigns'];
+            self::assertSame('Unchanged', $campaigns[0]['name']);
+            self::assertSame(100, $campaigns[0]['total_leads']);
+            self::assertNull($campaigns[0]['previous_cost']);
+            self::assertNull($campaigns[0]['previous_leads']);
+            self::assertSame(10.0, $campaigns[1]['previous_cost']);
+            self::assertSame(0, $campaigns[1]['previous_leads']);
+            $why = implode(' ', $report['why']);
+            self::assertStringNotContainsString('accounts for', $why);
+            self::assertStringNotContainsString('Spend moved toward', $why);
+            self::assertStringNotContainsString('New this period', $why);
+            self::assertStringNotContainsString('No longer running', $why);
+            self::assertStringContainsString('The campaign breakdown is incomplete', $answer['text']);
+            self::assertStringContainsString('The campaign breakdown is incomplete', $answer['html']);
+        } finally {
+            foreach (['202_dataengine', '202_aff_campaigns', '202_users'] as $table) {
+                self::q("DELETE FROM $table WHERE user_id = $user");
+            }
         }
     }
 

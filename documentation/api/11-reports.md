@@ -382,7 +382,10 @@ conversion is called. `target` is in the goal's unit (money per conversion for
 The figures are `/reports/summary`'s, `/reports/breakdown?breakdown=campaign`'s
 and `/reports/timeseries?interval=day`'s, so they match those reports.
 `campaigns_truncated` is true when more than 500 campaigns had traffic in a
-window. The report reads totals only, never a visitor's or customer's
+window. The account-wide comparison still includes all campaigns. The report
+omits campaign-level explanations for changes and leaves a campaign's prior
+figures null if its row is missing from the truncated previous window. The
+report reads totals only, never a visitor's or customer's
 details. Servers that serve it list `features.report_client` in
 `/capabilities` (1.9.81 and later).
 

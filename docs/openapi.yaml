@@ -5063,7 +5063,7 @@ paths:
                     additionalProperties: true
                   campaigns_truncated:
                     type: boolean
-                    description: More than 500 campaigns had traffic in a window; the campaign lines cover the 500 with the most spend
+                    description: More than 500 campaigns had traffic in a window. Account totals remain complete and the report omits campaign-level explanations for changes.
                   timezone:
                     type: string
                   currency:
