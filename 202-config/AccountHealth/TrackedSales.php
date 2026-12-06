@@ -341,7 +341,7 @@ final class TrackedSales
     }
 
     /**
-     * A campaign's clicks: its own report's, else its keywords'.
+     * A campaign's clicks: its own report's, else its corroborated keyword total.
      *
      * @param list<ExportKeyword> $keywords
      */
@@ -349,6 +349,9 @@ final class TrackedSales
     {
         if (is_finite($c->clicks)) {
             return $c->clicks;
+        }
+        if (!$c->keywordScopeMatches) {
+            return NAN;
         }
         $sum = NAN;
         foreach ($keywords as $k) {

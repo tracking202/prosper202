@@ -420,7 +420,7 @@ var mcpDeferredAnswerSources = map[string][]string{
 	"ad-campaign":           {"AdCampaignsController.php"},
 	"spend":                 {"SpendLedgerController.php"},
 	"ppc-account":           {"PpcAccountPixelsController.php"},
-	"tracker":       {"TrackersController.php"},
+	"tracker":               {"TrackersController.php"},
 	"maxx":                  {"MaxxController.php"},
 	"report budget":         {"BudgetCurvesController.php"},
 	"landing-page":          {"SplitTestsController.php"},

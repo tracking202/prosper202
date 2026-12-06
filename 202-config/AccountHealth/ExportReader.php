@@ -155,23 +155,21 @@ final class ExportReader
             if ($hi < 0) {
                 // No header: every line may still carry the report's dates.
                 $any = $head !== [];
-                if ($range === null) {
-                    $range = self::rangeIn(array_map(static fn (array $r): string => implode(' ', $r), $head));
-                }
+                $chunkRange = self::rangeIn(array_map(static fn (array $r): string => implode(' ', $r), $head));
                 $rows->next();
                 while ($rows->valid()) {
                     $any = true;
-                    if ($range === null) {
-                        $range = self::rangeIn([implode(' ', $rows->current())]);
-                    }
+                    $chunkRange ??= self::rangeIn([implode(' ', $rows->current())]);
                     $rows->next();
                 }
                 if ($any) {
                     $skipped[self::SKIP_NO_HEADER] = ($skipped[self::SKIP_NO_HEADER] ?? 0) + 1;
                 }
+                $range = self::combineRanges($range, $chunkRange);
                 continue;
             }
-            $range ??= self::rangeIn(array_map(static fn (array $r): string => implode(' ', $r), array_slice($head, 0, $hi)));
+            $chunkRange = self::rangeIn(array_map(static fn (array $r): string => implode(' ', $r), array_slice($head, 0, $hi)));
+            $range = self::combineRanges($range, $chunkRange);
             $header = $head[$hi];
             unset($head);
             $idx = [];
@@ -1101,6 +1099,20 @@ final class ExportReader
         }
     }
 
+    /**
+     * @param array{from: string, to: string, days: int}|null $range
+     * @param array{from: string, to: string, days: int}|null $chunkRange
+     * @return array{from: string, to: string, days: int}|null
+     */
+    private static function combineRanges(?array $range, ?array $chunkRange): ?array
+    {
+        if ($range !== null && $chunkRange !== null && $range !== $chunkRange) {
+            throw new \InvalidArgumentException('The pasted reports cover different dates. Export each report for the same date range and paste them again.');
+        }
+
+        return $range ?? $chunkRange;
+    }
+
     /** @param list<ExportKeyword> $keywords */
     private function fillCampaignMetrics(ExportCampaign $campaign, array $keywords): void
     {
@@ -1122,9 +1134,7 @@ final class ExportReader
         $keywordOnly = $needCost && $needConversions
             && !$campaign->costColumn && !$campaign->convColumn
             && $campaign->clicksBlock === null && $campaign->imprBlock === null;
-        $sameScope = is_finite($campaign->clicks) && $campaign->clicks === $clicks
-            && ($clicks > 0 || ($campaign->impr > 0 && $campaign->impr === $impressions))
-            && ($campaign->imprBlock === null || $campaign->impr === $impressions)
+        $sameScope = $this->keywordCoverageMatches($campaign, ['impr' => $impressions, 'clicks' => $clicks])
             && ($needCost || abs($campaign->cost - $cost) < 0.005)
             && ($needConversions || abs($campaign->conv - $conversions) < 0.000001);
         $campaign->keywordScopeMatches = $keywordOnly || ($sameScope && $campaign->moneyScopesMatch);
@@ -1140,6 +1150,27 @@ final class ExportReader
             $campaign->conv = $conversions;
             $campaign->fromKw = true;
         }
+    }
+
+    /** @param array{impr: float, clicks: float} $keywordCoverage */
+    private function keywordCoverageMatches(ExportCampaign $campaign, array $keywordCoverage): bool
+    {
+        $corroborated = [];
+        foreach ($campaign->reportCoverage as $block => $coverage) {
+            foreach ($coverage as $field => $amount) {
+                if (isset($campaign->incomplete[$field][$block]) || $keywordCoverage[$field] !== $amount) {
+                    return false;
+                }
+                if ($amount > 0) {
+                    $corroborated[$block] = true;
+                }
+            }
+        }
+
+        // A different report's matching activity cannot certify the scope of retained totals.
+        return $corroborated !== []
+            && ($campaign->costBlock === null || isset($corroborated[$campaign->costBlock]))
+            && ($campaign->convBlock === null || isset($corroborated[$campaign->convBlock]));
     }
 
     /**

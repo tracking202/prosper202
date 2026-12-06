@@ -156,6 +156,20 @@ final class TrackedSalesTest extends TestCase
         }
     }
 
+    public function testAUtmMatchCannotUseClicksFromANarrowerKeywordReport(): void
+    {
+        $campaign = "Campaign,Impr.,Cost,Conversions\nMaple,400,100,20\n";
+        $keywords = "Campaign,Ad group,Keyword,Impr.,Clicks,Cost,Conversions\nMaple,Desks,oak desk,70,20,10,2\n";
+        $tracked = [['name' => 'Maple', 'clicks' => 20, 'conversions' => 3, 'revenue' => 0.0]];
+        foreach ([$campaign . "\n" . $keywords, $keywords . "\n" . $campaign] as $export) {
+            $d = ExportReader::read($export);
+            $result = TrackedSales::apply($d, [], $tracked, self::same(...));
+            self::assertSame(0, $result['campaigns']['matched_by_utm_campaign']);
+            TrackedSales::counts($d, true);
+            self::assertSame(20.0, $d->conv);
+        }
+    }
+
     public function testAUtmCampaignOfTheSameNameGivesTheCampaignItsSales(): void
     {
         $d = self::export();

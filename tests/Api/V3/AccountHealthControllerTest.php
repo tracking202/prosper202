@@ -595,6 +595,36 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testKeywordFallbackMustMatchTheCampaignSpendReport(): void
+    {
+        $activity = "Campaign,Impr.,Clicks\nMaple,70,20\n";
+        $spend = "Campaign,Impr.,Clicks,Cost (EUR),Conversions\nMaple,400,100,100,\n";
+        $keywords = "Campaign,Ad group,Keyword,Impr.,Clicks,Cost (EUR),Conversions\nMaple,Desks,oak desk,70,20,100,3\n";
+        foreach ([[$activity, $spend, $keywords], [$spend, $activity, $keywords], [$keywords, $activity, $spend]] as $reports) {
+            $totals = (new AccountHealthController(new FakeMysqliConnection(), 1))
+                ->check(['export' => implode("\n", $reports)])['data']['totals'];
+            self::assertSame(100.0, $totals['cost']);
+            self::assertNull($totals['conversions']);
+            self::assertNull($totals['cost_per_conversion']);
+        }
+    }
+
+    public function testCampaignReportsWithDifferentDatesAreRejectedInEitherOrder(): void
+    {
+        $spend = "Campaign report\n\"November 1, 2026 - November 30, 2026\"\n"
+            . "Campaign,Impr.,Clicks,Cost (EUR)\nMaple,600,100,100\n";
+        $conversions = "Campaign report\n\"October 1, 2026 - October 31, 2026\"\n"
+            . "Campaign,Impr.,Clicks,Conversions\nMaple,600,100,5\n";
+        foreach ([$spend . "\n" . $conversions, $conversions . "\n" . $spend] as $export) {
+            try {
+                (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export]);
+                self::fail('accepted campaign reports covering different dates');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('cover different dates', $e->getFieldErrors()['export'] ?? '');
+            }
+        }
+    }
+
     /** @return iterable<string, array{string, string, list<float|null>}> */
     public static function incompleteCampaignReports(): iterable
     {
