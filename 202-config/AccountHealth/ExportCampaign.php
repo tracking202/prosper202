@@ -22,6 +22,10 @@ final class ExportCampaign extends \stdClass
     public ?int $valueBlock = null;
     /** @var array<string, array<int, true>> */
     public array $incomplete = [];
+    /** @var array<int, array{impr?: float, clicks?: float}> */
+    public array $reportCoverage = [];
+    public bool $moneyScopesMatch = true;
+    public bool $keywordScopeMatches = false;
     public bool $hasActivity = false;
     public bool $costColumn = false;
     public bool $convColumn = false;

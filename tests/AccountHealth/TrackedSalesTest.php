@@ -140,6 +140,22 @@ final class TrackedSalesTest extends TestCase
         self::assertSame(['account' => 'mixed', 'campaigns' => 'mixed', 'keywords' => 'mixed', 'search_terms' => 'google'], $m['judged_on']);
     }
 
+    public function testCampaignTotalsDoNotUseTrackedSalesFromANarrowerKeywordExport(): void
+    {
+        $campaign = "Campaign,Impr.,Clicks,Cost,Conversions\nMaple,400,100,100,20\n";
+        $keyword = "Campaign,Ad group,Keyword,Impr.,Clicks,Cost,Conversions\nMaple,Desks,oak desk,70,20,10,2\n";
+        $tracked = [['name' => 'oak desk', 'clicks' => 20, 'conversions' => 3, 'revenue' => 50.0]];
+        foreach ([$campaign . "\n" . $keyword, $keyword . "\n" . $campaign] as $csv) {
+            $d = ExportReader::read($csv);
+            $out = TrackedSales::apply($d, $tracked, [], self::same(...));
+            self::assertSame(20.0, $out['google_conversions']);
+            self::assertSame(20.0, $out['conversions_used']);
+            self::assertSame(0, $out['campaigns']['matched_by_keywords']);
+            self::assertSame('google', $out['judged_on']['campaigns']);
+            self::assertSame('prosper202', $out['judged_on']['keywords']);
+        }
+    }
+
     public function testAUtmCampaignOfTheSameNameGivesTheCampaignItsSales(): void
     {
         $d = self::export();

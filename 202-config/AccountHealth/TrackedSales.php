@@ -183,7 +183,8 @@ final class TrackedSales
                 continue;
             }
             $spent = array_filter($mine, static fn (ExportKeyword $k): bool => $k->cost > 0);
-            $allTracked = $spent !== [] && array_filter($spent, static fn (ExportKeyword $k): bool => !$k->tracked) === [];
+            $allTracked = $c->keywordScopeMatches && $spent !== []
+                && array_filter($spent, static fn (ExportKeyword $k): bool => !$k->tracked) === [];
             $contributors = $c->fromKw ? $mine : array_filter($mine, static fn (ExportKeyword $k): bool => is_finite($k->cost));
             if ($allTracked || $c->fromKw) {
                 // The original keyword sum includes conversion-only rows. Unmatched

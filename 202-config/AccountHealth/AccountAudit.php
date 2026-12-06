@@ -882,6 +882,9 @@ final class AccountAudit
                 if (!is_finite($d->conv)) {
                     return self::na('Conversion counts are unavailable for some of the reported traffic.');
                 }
+                if (!$d->moneyScopesMatch) {
+                    return self::na('Cost and conversions must describe the same reported traffic.');
+                }
                 if ($d->conv > 0) {
                     return self::s('pass', ['ev' => self::pl(Numbers::round($d->conv), 'conversion', 'conversions') . ' on ' . $this->money($d->cost) . ' of spend, ' . $this->money($d->cpa) . ' each.']);
                 }
@@ -1073,6 +1076,9 @@ final class AccountAudit
             case 'tcpa-tight':
                 if (!self::has($d, 'tcpa') && !self::has($d, 'troas')) {
                     return self::na('Target CPA or Target ROAS by campaign (Google Ads Editor includes it).');
+                }
+                if (self::filter($d->campaigns, static fn ($c): bool => !$c->moneyScopesMatch && Numbers::num($c->tcpa) > 0) !== []) {
+                    return self::na('The campaign cost and conversions must describe the same reported traffic.');
                 }
                 $t = self::filter($d->campaigns, static fn ($c): bool => $c->live && Numbers::num($c->tcpa) > 0 && $c->conv > 0 && Numbers::num($c->tcpa) < 0.6 * $c->cost / $c->conv);
                 if (self::filter($d->campaigns, static fn ($c): bool => Numbers::num($c->tcpa) > 0 || Numbers::num($c->troas) > 0) === []) {

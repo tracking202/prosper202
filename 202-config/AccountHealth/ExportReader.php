@@ -975,6 +975,11 @@ final class ExportReader
             $performance = false;
             $active = Numbers::hasActivity($stats['impr'], $stats['clicks'], $stats['cost'], $stats['conv']);
             $c->hasActivity = $c->hasActivity || $active;
+            foreach (['impr', 'clicks'] as $field) {
+                if (is_finite($stats[$field])) {
+                    $c->reportCoverage[$bi][$field] = ($c->reportCoverage[$bi][$field] ?? 0.0) + $stats[$field];
+                }
+            }
             foreach ($stats as $metric => $value) {
                 if ($active && !is_finite($value) && array_key_exists($metric, $r)) {
                     $c->incomplete[$metric][$bi] = true;
@@ -1101,7 +1106,7 @@ final class ExportReader
     {
         $needCost = $campaign->costBlock === null;
         $needConversions = $campaign->convBlock === null;
-        if ((!$needCost && !$needConversions) || $keywords === []) {
+        if ($keywords === []) {
             return;
         }
 
@@ -1111,16 +1116,19 @@ final class ExportReader
             $impressions += $keyword->impr;
             $cost += $keyword->cost;
             $conversions += $keyword->conv;
+            $campaign->hasActivity = $campaign->hasActivity
+                || Numbers::hasActivity($keyword->impr, $keyword->clicks, $keyword->cost, $keyword->conv);
         }
         $keywordOnly = $needCost && $needConversions
             && !$campaign->costColumn && !$campaign->convColumn
             && $campaign->clicksBlock === null && $campaign->imprBlock === null;
         $sameScope = is_finite($campaign->clicks) && $campaign->clicks === $clicks
-            && ($clicks > 0 || $impressions > 0)
+            && ($clicks > 0 || ($campaign->impr > 0 && $campaign->impr === $impressions))
             && ($campaign->imprBlock === null || $campaign->impr === $impressions)
             && ($needCost || abs($campaign->cost - $cost) < 0.005)
             && ($needConversions || abs($campaign->conv - $conversions) < 0.000001);
-        if (!$keywordOnly && !$sameScope) {
+        $campaign->keywordScopeMatches = $keywordOnly || ($sameScope && $campaign->moneyScopesMatch);
+        if (!$campaign->keywordScopeMatches) {
             return;
         }
 
@@ -1182,6 +1190,21 @@ final class ExportReader
                 $owner = $c->$block;
                 if ($owner !== null && isset($blocksWithGaps[$owner])) {
                     $c->$metric = NAN;
+                }
+            }
+            if ($c->costBlock !== null && $c->convBlock !== null && $c->costBlock !== $c->convBlock) {
+                $spend = $c->reportCoverage[$c->costBlock] ?? [];
+                $conversions = $c->reportCoverage[$c->convBlock] ?? [];
+                $common = array_intersect_key($spend, $conversions);
+                $c->moneyScopesMatch = Numbers::hasActivity(...array_values($common));
+                foreach ($common as $field => $amount) {
+                    if (isset($c->incomplete[$field][$c->costBlock])
+                        || isset($c->incomplete[$field][$c->convBlock])
+                        || $amount !== $conversions[$field]
+                    ) {
+                        $c->moneyScopesMatch = false;
+                        break;
+                    }
                 }
             }
             $this->fillCampaignMetrics($c, $kwsOf[$c->name] ?? []);

@@ -18,6 +18,7 @@ final class AccountExport
     public float $cost = NAN;
     public float $conv = NAN;
     public float $cpa = NAN;
+    public bool $moneyScopesMatch = true;
     public string $costFrom = '';
     public bool $campStats = false;
     public bool $kwStats = false;
@@ -72,8 +73,10 @@ final class AccountExport
         };
         $this->campStats = false;
         $campaignCoverage = false;
+        $campaignScopesMatch = true;
         foreach ($this->campaigns as $c) {
             $this->campStats = $this->campStats || $c->costColumn;
+            $campaignScopesMatch = $campaignScopesMatch && $c->moneyScopesMatch;
             $campaignCoverage = $campaignCoverage || $c->costColumn || $c->convColumn
                 || $c->clicksBlock !== null || $c->imprBlock !== null;
         }
@@ -99,8 +102,9 @@ final class AccountExport
         $this->conv = isset($this->has['conv']) ? $sum($conversionRows, 'conv') : NAN;
         // With no campaign totals, keyword counts and search-term spending can
         // be read from different populations even when both values are finite.
-        $sameScope = $campaignCoverage || $this->kwStats || !self::anyFinite($this->keywords, 'conv');
-        $this->cpa = $sameScope && is_finite($this->cost) && $this->conv > 0 ? $this->cost / $this->conv : NAN;
+        $this->moneyScopesMatch = $campaignCoverage ? $campaignScopesMatch
+            : ($this->kwStats || !self::anyFinite($this->keywords, 'conv'));
+        $this->cpa = $this->moneyScopesMatch && is_finite($this->cost) && $this->conv > 0 ? $this->cost / $this->conv : NAN;
     }
 
     /** @param list<\stdClass> $rows */

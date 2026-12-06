@@ -630,6 +630,21 @@ final class AccountHealthControllerTest extends TestCase
         yield 'zero clicks and contradictory impressions' => [
             $campaignImpressions, $keywordImpressions . "Cedar,Shelving,oak shelving,100,0,0,0\n", [null, null, null],
         ];
+        yield 'zero campaign clicks with impressions only in the keyword report' => [
+            "Campaign,Clicks,Cost (EUR),Conversions\nMaple,20,40,4\nCedar,0,,\n",
+            $keywordImpressions . "Cedar,Shelving,oak shelving,600,0,30,2\n",
+            [null, null, null],
+        ];
+        yield 'campaign totals from contradictory reports' => [
+            "Campaign,Impr.,Clicks,Cost (EUR)\nMaple,600,100,100\n",
+            "Campaign,Impr.,Clicks,Conversions\nMaple,60,10,5\n",
+            [100.0, 5.0, null],
+        ];
+        yield 'campaign totals with corroborated cross-report coverage' => [
+            "Campaign,Impr.,Clicks,Cost (EUR)\nMaple,600,100,100\n",
+            "Campaign,Impr.,Clicks,Conversions\nMaple,600,100,5\n",
+            [100.0, 5.0, 20.0],
+        ];
         yield 'zero clicks and matching impressions' => [
             $campaignImpressions, $keywordImpressions . "Cedar,Shelving,oak shelving,600,0,30,2\n", [70.0, 6.0, 11.67],
         ];
