@@ -1,0 +1,32 @@
+{"cases":[
+ {"metric":"cpa","target":null,"cap":0.5,"locs":[
+  {"key":"US","cost":5200,"sales":130,"income":9100},
+  {"key":"GB","cost":1800,"sales":62,"income":4300},
+  {"key":"CA","cost":1500,"sales":30,"income":2000},
+  {"key":"AU","cost":900,"sales":9,"income":700},
+  {"key":"DE","cost":800,"sales":2,"income":150},
+  {"key":"IN","cost":650,"sales":0,"income":0},
+  {"key":"BR","cost":300,"sales":1,"income":60},
+  {"key":"FR","cost":120,"sales":0,"income":0},
+  {"key":"NZ","cost":35,"sales":1,"income":90},
+  {"key":"IE","cost":0,"sales":1,"income":80},
+  {"key":"MX","cost":20,"sales":0,"income":0}]},
+ {"metric":"cpa","target":30,"cap":1,"locs":[
+  {"key":"Texas, United States","cost":2400,"sales":110,"income":0},
+  {"key":"Ohio, United States","cost":700,"sales":12,"income":0},
+  {"key":"Iowa, United States","cost":1100,"sales":8,"income":0},
+  {"key":"Utah, United States","cost":60,"sales":0,"income":0},
+  {"key":"Maine, United States","cost":410,"sales":21,"income":0}]},
+ {"metric":"roas","target":null,"cap":0.2,"locs":[
+  {"key":"US","cost":5200,"sales":130,"income":9100},
+  {"key":"GB","cost":1800,"sales":62,"income":7300},
+  {"key":"CA","cost":1500,"sales":30,"income":1200},
+  {"key":"AU","cost":900,"sales":9,"income":300},
+  {"key":"DE","cost":800,"sales":2,"income":150},
+  {"key":"IN","cost":650,"sales":0,"income":0},
+  {"key":"NZ","cost":35,"sales":1,"income":90}]},
+ {"metric":"roas","target":2.5,"cap":0.5,"locs":[
+  {"key":"A","cost":100,"sales":4,"income":500},
+  {"key":"B","cost":100,"sales":1,"income":50},
+  {"key":"C","cost":1000,"sales":3,"income":120}]}
+]}
