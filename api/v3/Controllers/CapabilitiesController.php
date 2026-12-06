@@ -212,6 +212,10 @@ class CapabilitiesController
                     // (`p202 report channel-mix`, the connector's
                     // report_channel_mix).
                     'report_channel_mix' => true,
+                    // GET /reports/pacing: this month's spend forecast and
+                    // the daily budget that lands it on budget or target
+                    // (`p202 report pacing`, the connector's report_pacing).
+                    'report_pacing' => true,
                     // GET /reports/skills[/{id}] and POST /reports/skills/check:
                     // the media buyer skills (SKILL.md for an AI assistant)
                     // written for the settings sent, and the format check
