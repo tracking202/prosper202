@@ -56,7 +56,7 @@ final class ChannelMix
      *        and the gross margin as a share (0.6 for 60%)
      * @param ?int $reruns the model's reruns, for tests; null sizes them from the data
      * @param bool $sparse whether missing source/week values represent zero
-     * @param array{total: float, present: bool}|null $trackedRevenue the scoped report window's
+     * @param array{total: float, present: bool, currencyVerified?: bool}|null $trackedRevenue the scoped report window's
      *        decimal sum and whether any underlying click had nonzero revenue before netting
      * @return array<string, mixed>
      */
@@ -96,10 +96,11 @@ final class ChannelMix
         } elseif (!in_array($measure, self::MEASURES, true)) {
             throw new \InvalidArgumentException("No sales measure named $measure");
         }
+        $unverifiedRevenue = $measure === 'revenue' && !($trackedRevenue['currencyVerified'] ?? true);
         $breakEven = null;
         if ($margin !== null) {
             if ($measure === 'revenue') {
-                $breakEven = 1 / $margin;
+                $breakEven = $unverifiedRevenue ? null : 1 / $margin;
             } else {
                 $notes[] = 'The margin is not used: sales are counted as conversions, so there is no revenue'
                     . ' to set against spend.';
@@ -128,7 +129,7 @@ final class ChannelMix
             'reason' => null,
             'sales' => [
                 'measure' => $measure,
-                'total' => self::money($totalSales),
+                'total' => $unverifiedRevenue ? null : self::money($totalSales),
                 'from_media' => null,
                 'base' => null,
                 'media_share' => null,
@@ -148,6 +149,15 @@ final class ChannelMix
             'notes' => [],
             'weekly' => [],
         ];
+
+        if ($unverifiedRevenue) {
+            $answer['state'] = 'unfitted';
+            $answer['reason'] = 'Tracked revenue could not be verified in the report currency for these clicks. '
+                . 'Count sales as conversions to model this report without monetary revenue.';
+            $answer['notes'] = $notes;
+
+            return $answer;
+        }
 
         // The channels are the sources with spend; the others' sales are part of the base.
         $spending = [];

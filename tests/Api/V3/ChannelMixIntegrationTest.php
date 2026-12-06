@@ -101,6 +101,8 @@ final class ChannelMixIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::USER, self::OTHER] as $u) {
+            self::$db->query("DELETE FROM 202_conversion_logs WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_users_pref WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_ppc_networks WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
@@ -180,6 +182,17 @@ final class ChannelMixIntegrationTest extends TestCase
         // This week's, and the week before the window's, are not read.
         $row(self::USER, self::$networks['search'], 1, self::local('2026-11-30 00:30:00'), 9999.0, 9999.0);
         $row(self::USER, self::$networks['search'], 1, self::local('2026-05-03 12:00:00'), 7777.0, 7777.0);
+        self::recordRevenue();
+    }
+
+    private static function recordRevenue(): void
+    {
+        $accounts = self::USER . ', ' . self::OTHER;
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference,
+             pixel_type, user_agent, dedupe_key, currency)
+            SELECT click_id, user_id, 0, income, click_time, click_time, '', 0, '', 'channel-mix-revenue', 'USD'
+              FROM 202_dataengine WHERE user_id IN ($accounts) AND income <> 0");
     }
 
     /** @return array<string, mixed> */
@@ -295,6 +308,8 @@ final class ChannelMixIntegrationTest extends TestCase
                 self::q("UPDATE 202_dataengine SET income = $amount WHERE click_id = $clickId");
             }
 
+            self::q('DELETE FROM 202_conversion_logs WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
+            self::recordRevenue();
             foreach ([[], ['sales' => 'revenue']] as $options) {
                 $report = $this->mix($options);
                 self::assertSame('revenue', $report['sales']['measure']);
@@ -316,6 +331,41 @@ final class ChannelMixIntegrationTest extends TestCase
             'same week, one source' => [[650101 => '25.25', 650102 => '-25.25'], true],
             'cent amounts across three weeks' => [[650101 => '0.10', 650105 => '0.20', 650109 => '-0.30'], false],
         ];
+    }
+
+    public function testMixedRevenueWithholdsMoneyButKeepsScopedVerifiedRevenueAndConversions(): void
+    {
+        $user = self::USER;
+        self::$db->begin_transaction();
+        try {
+            self::q("INSERT INTO 202_users_pref SET user_id = $user, user_account_currency = 'EUR'");
+            self::q("UPDATE 202_conversion_logs SET currency = 'EUR'
+                     WHERE user_id = $user AND click_id IN (
+                        SELECT click_id FROM 202_dataengine WHERE user_id = $user AND ppc_account_id <> 1
+                     )");
+
+            foreach ([[], ['sales' => 'revenue']] as $options) {
+                $mixed = $this->mix($options + ['margin' => '50']);
+                self::assertSame('EUR', $mixed['currency']);
+                self::assertSame('revenue', $mixed['sales']['measure']);
+                self::assertNull($mixed['sales']['total']);
+                self::assertSame('unfitted', $mixed['state']);
+                self::assertStringContainsString('could not be verified', $mixed['reason']);
+                self::assertNull($mixed['fit']);
+                self::assertNull($mixed['plan']);
+                self::assertNull($mixed['break_even']);
+            }
+
+            $scoped = $this->mix(['ppc_account_id' => '2']);
+            self::assertSame('revenue', $scoped['sales']['measure']);
+            self::assertEqualsWithDelta(self::$sums['social_income'], $scoped['sales']['total'], 0.01);
+
+            $conversions = $this->mix(['sales' => 'conversions']);
+            self::assertSame('conversions', $conversions['sales']['measure']);
+            self::assertSame(91.0, $conversions['sales']['total']);
+        } finally {
+            self::$db->rollback();
+        }
     }
 
     public function testATrafficSourceFilterIsRefusedNotIgnored(): void

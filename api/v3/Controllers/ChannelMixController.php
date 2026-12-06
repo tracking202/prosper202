@@ -168,6 +168,7 @@ final class ChannelMixController
         $trackedRevenue = [
             'total' => (float) ($totals['data'][0]['window_revenue'] ?? 0.0),
             'present' => (bool) ($totals['data'][0]['window_has_revenue'] ?? false),
+            'currencyVerified' => !(bool) ($totals['data'][0]['window_unverified_revenue'] ?? false),
         ];
 
         return [

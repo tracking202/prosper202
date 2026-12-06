@@ -6610,7 +6610,7 @@ paths:
                         required: [measure, total, from_media, base, media_share]
                         properties:
                           measure: {type: string, enum: [revenue, conversions]}
-                          total: {type: number}
+                          total: {type: number, nullable: true, description: Withheld when scoped revenue cannot be verified in the report currency}
                           from_media: {type: number, nullable: true, description: What the traffic sources' spend added}
                           base: {type: number, nullable: true, description: What the model puts down to base demand, trend and season}
                           media_share: {type: number, nullable: true, description: from_media over total}

@@ -927,8 +927,8 @@ class ReportsController
     }
 
     /**
-     * Channel Mix also needs the window's exact net income and whether
-     * any click carried income before amounts could cancel in aggregation.
+     * Channel Mix also needs the window's exact net income, whether it has
+     * revenue evidence, and whether that evidence reconciles in the account currency.
      *
      * @param array<string, mixed> $params
      * @return array<string, mixed>
@@ -1001,10 +1001,25 @@ class ReportsController
             $groupOrder = ", ref.{$bd['id']} IS NULL, ref.{$bd['id']} ASC";
         }
 
-        $trackedRevenue = $trackRevenue
-            ? 'SUM(SUM(de.income)) OVER () AS window_revenue,
-               MAX(MAX(de.income <> 0)) OVER () AS window_has_revenue,'
-            : '';
+        $trackedRevenue = '';
+        $currency = null;
+        if ($trackRevenue) {
+            $currency = $this->accountCurrency();
+            $counted = LedgerReportSql::countedPredicate('cl');
+            $clickLedger = "FROM 202_conversion_logs cl
+                             WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                               AND cl.click_payout <> 0 AND $counted";
+            $trackedRevenue = "SUM(SUM(de.income)) OVER () AS window_revenue,
+               MAX(MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger))) OVER () AS window_has_revenue,
+               MAX(MAX(COALESCE((SELECT CASE
+                   WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                    AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
+                    AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
+                   $clickLedger GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0))) OVER ()
+                   AS window_unverified_revenue,";
+            $binds = [$currency, ...$binds];
+            $types = 's' . $types;
+        }
         $sql = "SELECT
                 $groupExpr as period,
                 $groupSelect
@@ -1060,7 +1075,7 @@ class ReportsController
             'timezone' => $timezone,
             'truncated' => $truncated,
             'limit' => self::TIMESERIES_MAX_ROWS,
-        ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**
