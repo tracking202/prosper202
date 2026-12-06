@@ -104,6 +104,8 @@ final class ExportReader
     private const array ID_HEADERS = ['campaign id', 'ad group id', 'ad id', 'keyword id', 'criterion id'];
     private const array EMPTY_DIMENSIONS = ['', '--', '-', '—', '–', 'n/a'];
     private const array ADDITIVE_METRICS = ['impr', 'clicks', 'cost', 'conv', 'value'];
+    private const array DELIMITERS = [TsvCell::SEPARATOR, ',', ';'];
+    private const array REPORT_DIMENSIONS = ['campaign', 'adgroup', 'keyword', 'negkw', 'term', 'adtype'];
     private const string AMBIGUOUS_TOTALS = 'The export has campaign names that could be campaign-type totals. Include campaign status and campaign IDs when you export it.';
 
     /** @var array<string, string>|null */
@@ -139,7 +141,7 @@ final class ExportReader
             $hi = -1;
             $cols = [];
             $head = [];
-            $rows = self::rows($chunk, self::sniff($chunk));
+            $rows = self::rows($chunk, self::reportDelimiter($chunk));
             foreach ($rows as $row) {
                 $head[] = $row;
                 $c = array_map([self::class, 'columnOf'], $row);
@@ -225,15 +227,17 @@ final class ExportReader
                 }
             }
             $rows->next();
+            $followsReportDates = false;
             while ($rows->valid()) {
                 $r = $rows->current();
                 $rows->next();
                 if (count(array_diff($r, [''])) === 0) {
                     continue;
                 }
-                if (self::looksLikeReportHeader($r)) {
+                if (self::looksLikeReportHeader($r, $followsReportDates)) {
                     throw new \InvalidArgumentException('Separate pasted reports with a blank line before each new report.');
                 }
+                $followsReportDates = count($r) === 1 && self::rangeIn($r) !== null;
                 foreach ($moneyColumns as $i => $_currency) {
                     if (preg_match(self::TOTAL_LABEL, $r[$i] ?? '') === 1) {
                         throw new \InvalidArgumentException('The export has a totals label in a monetary column. Include the report name and status columns when you export it.');
@@ -524,23 +528,37 @@ final class ExportReader
     }
 
     /** @param list<string> $cells */
-    private static function looksLikeReportHeader(array $cells): bool
+    private static function looksLikeReportHeader(array $cells, bool $followsReportDates): bool
     {
-        // Check both the usual columns and differently ordered reports, without normalizing every regular data row.
-        if (preg_grep('/\A\s*(?:campaign(?: name)?|ad group(?: name)?|(?:search |negative )?keywords?(?: text)?|criterion|search term|search query|ad type)\s*\z/iu', $cells) === []) {
-            return false;
-        }
-        $keys = array_map([self::class, 'columnOf'], $cells);
-        if (array_intersect(self::ADDITIVE_METRICS, $keys) === []) {
-            return false;
-        }
-        foreach ($cells as $i => $cell) {
-            if ($keys[$i] === null && is_finite(Numbers::num($cell))) {
-                return false;
+        if ($followsReportDates && count($cells) === 1) {
+            // A report concatenated after an export may use another delimiter.
+            $line = $cells[0];
+            foreach (self::DELIMITERS as $delimiter) {
+                if (!str_contains($line, $delimiter)) {
+                    continue;
+                }
+                $columns = str_getcsv($line, $delimiter, '"', '');
+                if (count($columns) > 1 && self::looksLikeReportHeader($columns, true)) {
+                    return true;
+                }
             }
+            return false;
         }
-
-        return true;
+        // Fast prefilter for ordinary rows. With a date preamble, use the same normalization as the main header parser.
+        if (
+            !$followsReportDates
+            && !preg_grep('/\A\s*(?:campaign(?:\h+name)?|ad\h+group(?:\h+name)?|(?:search\h+|negative\h+)?keywords?(?:\h+text)?|criterion|search\h+(?:term|query)|ad\h+type)\s*\z/iu', $cells)
+        ) {
+            return false;
+        }
+        $cells = array_filter($cells, static fn (string $cell): bool => $cell !== '');
+        $keys = array_filter(array_map([self::class, 'columnOf'], $cells));
+        if (array_intersect(self::REPORT_DIMENSIONS, $keys) === []) {
+            return false;
+        }
+        $metrics = array_unique(array_intersect(self::ADDITIVE_METRICS, $keys));
+        // Without boundary evidence, aliases in free-text cells are insufficient to identify a new header.
+        return $followsReportDates ? $metrics !== [] : count($metrics) >= 2 && count($keys) === count($cells);
     }
 
     /** The column a header names, or null: headlines and descriptions are h1…h15, d1…d4, their pins hp1, dp1. */
@@ -780,6 +798,28 @@ final class ExportReader
         return iterator_to_array(self::rows($text, $d), false);
     }
 
+    private static function reportDelimiter(string $text): string
+    {
+        // A later report using another delimiter must not hide the first report's header from the reader.
+        foreach (array_slice(preg_split('/\r?\n/', $text, 9) ?: [], 0, 8) as $line) {
+            $best = null;
+            $matches = 1;
+            foreach (self::DELIMITERS as $delimiter) {
+                $cells = self::csv($line, $delimiter)[0] ?? [];
+                $columns = array_unique(array_filter(array_map([self::class, 'columnOf'], $cells)));
+                if (count($columns) > $matches && array_intersect(self::REPORT_DIMENSIONS, $columns) !== []) {
+                    $best = $delimiter;
+                    $matches = count($columns);
+                }
+            }
+            if ($best !== null) {
+                return $best;
+            }
+        }
+
+        return self::sniff($text);
+    }
+
     /** Tab, comma or semicolon: the one that gives the most lines the same, widest cell count. */
     public static function sniff(string $text): string
     {
@@ -789,7 +829,7 @@ final class ExportReader
         ));
         $best = ',';
         $score = -1.0;
-        foreach ([TsvCell::SEPARATOR, ',', ';'] as $d) {
+        foreach (self::DELIMITERS as $d) {
             $n = array_map(static fn (string $l): int => count(self::csv($l, $d)[0] ?? []), $lines);
             $top = max([0, ...$n]);
             $s = $top > 1 ? count(array_filter($n, static fn (int $x): bool => $x === $top)) * log($top) : 0.0;

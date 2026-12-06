@@ -634,12 +634,14 @@ final class AccountHealthControllerTest extends TestCase
             $conversions,
             str_replace(["Campaign,Impr.,Clicks,Conversions", "Maple,600,100,5"], ["Impr.,Campaign,Clicks,Conversions", "600,Maple,100,5"], $conversions),
             str_replace(["Campaign,Impr.,Clicks,Conversions", "Maple,600,100,5"], ["Campaign status,Campaign,Clicks,Conversions", "Enabled,Maple,100,5"], $conversions),
-            ] as $second
+            str_replace(["Campaign,Impr.,Clicks,Conversions", "Maple,600,100,5"], ["Impr.,Campaign  Name,Clicks,Conversions,Video played to 25%", "600,Maple,100,5,10%"], $conversions),
+            str_replace(["Campaign,Impr.,Clicks,Conversions", "Maple,600,100,5"], ["Impr.\tCampaign\tClicks\tConversions", "600\tMaple\t100\t5"], $conversions),
+            ] as $layout => $second
         ) {
-            foreach ([$spend . $second, $second . $spend] as $export) {
+            foreach ([$spend . $second, $second . $spend] as $order => $export) {
                 try {
                     (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export]);
-                    self::fail('accepted campaign reports without a blank separator');
+                    self::fail("accepted campaign reports without a blank separator (layout $layout, order $order)");
                 } catch (ValidationException $e) {
                     self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
                 }
@@ -653,6 +655,25 @@ final class AccountHealthControllerTest extends TestCase
         $data = (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export])['data'];
         self::assertSame(28.0, $data['totals']['cost']);
         self::assertSame(1, $data['read']['keywords']);
+    }
+
+    public function testFreeTextMatchingColumnNamesWithNoPerformanceDataStillImports(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $ad = $controller->check([
+            'export' => "Campaign,Ad group,Headline 1,Final URL\nMaple,Ad group,Clicks,https://example.com/desk\n",
+        ])['data'];
+        self::assertSame(1, $ad['read']['ads']);
+
+        $exports = [
+            "Campaign,Ad group,Keyword,Match type,Status\nMaple,Ad group,Clicks,Exact,Enabled\n",
+            "Campaign,Ad group,Keyword,Match type,Clicks,Cost (EUR),Conversions\nMaple,Ad group,Clicks,Exact,,,\n",
+            "Campaign,Ad group,Keyword,Match type\nMaple,Campaign,Clicks,Exact\nMaple,Desk,oak desk,Exact\n",
+        ];
+        foreach ($exports as $i => $export) {
+            $data = $controller->check(['export' => $export])['data'];
+            self::assertSame($i === 2 ? 2 : 1, $data['read']['keywords']);
+        }
     }
 
     /** @return iterable<string, array{string, string, list<float|null>}> */
