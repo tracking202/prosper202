@@ -314,6 +314,7 @@ final class PurLinkExit
                     && empty($data['reversal'])
                 ) {
                     $data['payout'] = $payout;
+                    $data['payout_defaulted'] = true;
                 }
 
                 return $writer->recordInTransaction($user, $data, $matchedBy, $clickSideUpdate);

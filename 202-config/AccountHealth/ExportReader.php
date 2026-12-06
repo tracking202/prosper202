@@ -635,10 +635,7 @@ final class ExportReader
             }
             $header = $sameDelimiter ? $current : (self::csv($rawHeader, $delimiter)[0] ?? []);
             $columns = array_map([self::class, 'columnOf'], $header);
-            if (
-                array_intersect(self::REPORT_DIMENSIONS, $columns) === []
-                || array_intersect(self::ADDITIVE_METRICS, $columns) === []
-            ) {
+            if (!self::hasReportColumns($columns)) {
                 continue;
             }
             if ($followsReportDates) {
@@ -692,6 +689,13 @@ final class ExportReader
     }
 
     /** @param list<?string> $columns */
+    private static function hasReportColumns(array $columns): bool
+    {
+        return array_intersect(self::REPORT_DIMENSIONS, $columns) !== []
+            && array_intersect(self::ADDITIVE_METRICS, $columns) !== [];
+    }
+
+    /** @param list<?string> $columns */
     private static function corroboratesReportLayout(
         string $text,
         string $delimiter,
@@ -706,7 +710,16 @@ final class ExportReader
         for (; $rows->valid(); $rows->next()) {
             $row = $rows->current();
             if (!self::fitsReportRow($row, $columns)) {
-                return false;
+                if (!$hasEvidence) {
+                    return false;
+                }
+                // A corroborated third header ends the candidate. An ordinary
+                // row that only fits the active layout still rules it out.
+                $followingColumns = array_map([self::class, 'columnOf'], $row);
+                $rows->next();
+
+                return self::hasReportColumns($followingColumns)
+                    && self::fitsReportRow($rows->current() ?? [], $followingColumns, true);
             }
             // A dimension-only row can precede the evidence in either layout.
             if (count($row) > 1) {

@@ -892,6 +892,13 @@ try {
             $auth->requirePermission($db, 'access_to_campaign_data');
             return $crud(\Api\V3\Controllers\PlatformClaimsController::class)->claims($queryParams);
         });
+        // This month's spend pace against a budget and a target, from the
+        // account's own days: campaign data, so asked for and not masked, as
+        // Overview › Pacing is.
+        $router->get('/reports/pacing', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PacingController::class)->pacing($queryParams);
+        });
 
         // Analyze › Account Health: a Google Ads export checked against the
         // health rules, its waste judged on a traffic source's tracked sales
@@ -1867,7 +1874,7 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|'
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
                     . 'client|bot-clicks|budget-curves|channel-mix|claims|hour-by-day|fatigue|account-health|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',

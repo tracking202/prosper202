@@ -896,6 +896,26 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testAThirdCampaignReportCannotHideTheSecondReportsCurrency(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $ending) {
+            $blocks = [
+                implode($ending, ['Campaign,Campaign type,Campaign status,Cost (EUR)', 'Maple,Search,Enabled,117']),
+                implode($ending, ['Campaign / Name,Campaign type,Conv. value (USD)', 'Cedar,Search,48']),
+                implode($ending, ['Campaign / Name,Campaign status,Clicks', 'Oak,Enabled,9']),
+            ];
+            foreach ([$ending => 'Separate pasted reports', $ending . $ending => 'multiple currencies'] as $separator => $error) {
+                try {
+                    $controller->check(['export' => implode($separator, $blocks)]);
+                    self::fail('accepted a mixed-currency paste of three reports');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString($error, $e->getFieldErrors()['export'] ?? '');
+                }
+            }
+        }
+    }
+
     public function testShortAdsWithCurrencyLikeHeadlinesRemainAdRows(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);

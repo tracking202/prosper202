@@ -260,11 +260,8 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
 
         $reconciler = new SchemaReconciler(static fn (string $sql) => _upgrade_query($sql));
         $this->assertTrue($reconciler->reconcile(ConversionTables::conversionLogs()));
-        // Every column and key the installer declares but what the 1.9.80
-        // step adds: each row's currency with what was stated, whether its
-        // request withheld consent, and two keys.
-        // The reconciler declares the columns as the step adds them itself
-        // (_upgrade_ledger_currency_backfill()), so either leaves the same table.
+        // Reconcile the columns and keys the installer adds after the ledger
+        // step, including the 1.9.81 explicit-zero provenance field.
         $this->assertSame(
             [
                 "ALTER TABLE `202_conversion_logs` ADD COLUMN `currency` char(3) NOT NULL DEFAULT '' AFTER `match_method`",
@@ -273,6 +270,8 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
                 "ALTER TABLE `202_conversion_logs` ADD COLUMN `currency_basis` tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `stated_currency`",
                 "ALTER TABLE `202_conversion_logs` ADD COLUMN `consent_withheld` tinyint(1) unsigned NOT NULL DEFAULT '0'"
                     . ' AFTER `currency_basis`',
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `explicit_zero_payout` tinyint(1) unsigned NOT NULL DEFAULT '0'"
+                    . ' AFTER `consent_withheld`',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`)',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `superseded_by` (`superseded_by`)',

@@ -386,6 +386,38 @@ final class ClickExitIntegrationTest extends TestCase
         self::assertSame('2.50000', self::state($clickId)['click_payout']);
     }
 
+    public function testSignedOfferDistinguishesInheritedAndExplicitZeroPayouts(): void
+    {
+        $clickId = self::FIRST_CLICK + 74;
+        self::click($clickId);
+        $campaign = self::campaign(self::OWNER);
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_id_public = 11998, aff_campaign_payout = 0,
+            payout_mode = 'accumulate' WHERE aff_campaign_id = $campaign");
+        $page = self::insert('INSERT INTO 202_landing_pages SET user_id = ' . self::OWNER
+            . ", aff_campaign_id = 0, landing_page_type = 1, landing_page_nickname = 'zero offer',"
+            . " landing_page_url = 'https://example.test/', landing_page_time = 1");
+        self::q("UPDATE 202_clicks SET landing_page_id = $page WHERE click_id = $clickId");
+        RecordedClicks::note($clickId);
+        $key = str_repeat('x', 32);
+        $now = time();
+        $proof = PurLinkProof::issue(PurLinkProof::EXIT, $clickId, $page, self::OWNER, $now, 60, $key);
+        $exit = new PurLinkExit(new Connection(self::requireScratch()));
+        $token = $exit->subid($proof, '11998', $now, $key);
+        self::assertIsString($token);
+
+        foreach ([['offer-inherited-zero', [], '0'], ['offer-explicit-zero', ['payout' => '0'], '1']] as [$id, $amount, $explicit]) {
+            $result = $exit->recordConversion($token, $key, $amount + [
+                'transaction_id' => $id, 'skip_bridge' => true, 'skip_ltv' => true,
+            ], MatchMethod::CLICK_ID);
+            self::assertIsArray($result);
+            self::assertSame(
+                ['campaign_id' => (string) $campaign, 'payable' => '1', 'click_payout' => '0.00000', 'explicit_zero_payout' => $explicit],
+                self::one('SELECT campaign_id, payable, click_payout, explicit_zero_payout
+                    FROM 202_conversion_logs WHERE conv_id = ' . (int) $result['convId'])
+            );
+        }
+    }
+
     /** @dataProvider offerPayoutModes */
     public function testTwoAdvancedOffersRecordTheirOwnCampaignAndPayout(
         string $mode,
