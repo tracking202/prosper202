@@ -796,6 +796,58 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertNotEmpty($report['data']);
     }
 
+    public function testFullyRefundedSettledClickHasVerifiedZeroRevenue(): void
+    {
+        self::seedLedger();
+        $user = self::USER;
+        self::q("UPDATE 202_dataengine SET utm_content_id = " . self::FALLING . " WHERE user_id = $user");
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference, pixel_type,
+             user_agent, dedupe_key, currency)
+            SELECT click_id, user_id, 1, 17.75, click_time, click_time, '', 0, '', 'fatigue-payment', 'USD'
+            FROM 202_dataengine WHERE user_id = $user AND leads > 0 AND income = 0
+            ORDER BY click_time, click_id LIMIT 1");
+        self::assertSame(1, self::$db->affected_rows);
+        $sale = self::$db->insert_id;
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference, pixel_type,
+             user_agent, dedupe_key, currency, reverses_conv_id)
+            SELECT click_id, user_id, campaign_id, -17.75, click_time, conv_time, '', 0, '',
+                   'fatigue-full-refund', 'USD', conv_id
+            FROM 202_conversion_logs WHERE conv_id = $sale");
+        $refund = self::$db->insert_id;
+
+        foreach (['ad', 'utm_content'] as $by) {
+            $report = self::report(self::window() + ['by' => $by]);
+            self::assertSame('nonpositive_revenue', $report['target_basis'], $by);
+            self::assertSame(0.0, $report['revenue_per_sale'], $by);
+            self::assertNull($report['target'], $by);
+            self::assertFalse($report['target_is_auto'], $by);
+        }
+
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE conv_id = $refund");
+        foreach (['ad', 'utm_content'] as $by) {
+            $report = self::report(self::window() + ['by' => $by]);
+            self::assertSame('unverified_currency', $report['target_basis'], $by);
+            self::assertNull($report['revenue_per_sale'], $by);
+            self::assertNull($report['target'], $by);
+        }
+
+        self::q("UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id IN ($sale, $refund)");
+        $other = self::OTHER;
+        self::q("INSERT INTO 202_conversion_logs
+            (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference, pixel_type,
+             user_agent, dedupe_key, currency)
+            SELECT click_id, $other, campaign_id, 100, click_time, conv_time, '', 0, '', 'fatigue-foreign', 'EUR'
+            FROM 202_conversion_logs WHERE conv_id = $sale");
+        foreach (['ad', 'utm_content'] as $by) {
+            $report = self::report(self::window() + ['by' => $by]);
+            self::assertSame('above_average', $report['target_basis'], $by);
+            self::assertNull($report['revenue_per_sale'], $by);
+            self::assertNotNull($report['target'], $by);
+        }
+    }
+
     /** @dataProvider offsettingRevenue */
     public function testOffsettingSettledRevenueHasNoProfitabilityCrossing(bool $sameDay): void
     {

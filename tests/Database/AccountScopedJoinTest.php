@@ -155,10 +155,6 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
-        'api/v3/Controllers/FatigueController.php' => [
-            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND cl.click_payout <> 0 AND {$counted}' =>
-                'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',
-        ],
         'api/v3/Controllers/SplitTestsController.php' => [
             'condition built at runtime | 202_conversion_logs | cl.user_id = de.user_id AND cl.click_id = de.click_id AND cl.click_payout <> 0 AND {$counted}' =>
                 'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',

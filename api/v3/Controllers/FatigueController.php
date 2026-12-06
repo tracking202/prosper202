@@ -819,17 +819,21 @@ final class FatigueController
     {
         $counted = LedgerReportSql::countedPredicate('cl');
 
-        return "SUM(de.income) AS revenue, MAX(de.income <> 0) AS has_revenue,
-            MAX(CASE WHEN COALESCE(de.income, 0) = 0 THEN 0 ELSE
-                COALESCE((SELECT CASE
-                    WHEN SUM(cl.click_payout) = de.income
+        $clickLedger = "FROM 202_conversion_logs cl
+                         WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                           AND cl.click_payout <> 0 AND $counted";
+
+        // A fully refunded sale still has revenue evidence when its retained
+        // lead has zero net income. Zero with no counted money still permits
+        // the cost-based fallback.
+        return "SUM(de.income) AS revenue,
+            MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger)) AS has_revenue,
+            MAX(COALESCE((SELECT CASE
+                    WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
                      AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
                      AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
-                 FROM 202_conversion_logs cl
-                 WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
-                   AND cl.click_payout <> 0 AND $counted
-                 GROUP BY cl.click_id, cl.user_id), 1)
-            END) AS unverified_revenue";
+                 $clickLedger
+                 GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0)) AS unverified_revenue";
     }
 
     private static function amount(mixed $value, string $what): float
