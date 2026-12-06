@@ -5,6 +5,9 @@ header('P3P: CP="Prosper202 does not have a P3P policy"');
 include_once(substr(__DIR__, 0,-19) . '/202-config/connect2.php');
 include_once(substr(__DIR__, 0,-19) . '/202-config/class-dataengine-slim.php');
 include_once(substr(__DIR__, 0,-19) . '/202-config/static-endpoint-helpers.php');
+// Global Privacy Control is the visitor's refusal, as p202_consent=0 is:
+// every reader below, the inbound log and its replay included, reads it so.
+$_GET = \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($_GET, $_SERVER);
 p202InboundLogWatch($db, 'upx');
 include_once(substr(__DIR__, 0,-19) . '/202-config/functions-tracking202api.php');
 

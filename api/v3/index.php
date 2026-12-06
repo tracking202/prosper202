@@ -642,6 +642,7 @@ try {
         $recordMoney = \Api\V3\Support\CampaignFigures::RECORD;
         $otherCurrencies = \Api\V3\Support\CampaignFigures::OTHER_CURRENCIES;
         $reportFigures = [...\Api\V3\Support\CampaignFigures::REPORT, ...$otherCurrencies];
+        $splitTestFigures = \Api\V3\Support\CampaignFigures::SPLIT_TEST;
         $matchFigures = [...\Api\V3\Support\CampaignFigures::MATCH_METHODS, ...$otherCurrencies];
         // The summary's own counts (people, refunds, unmatched conversions) are campaign figures too.
         $summaryFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::SUMMARY];
@@ -843,7 +844,16 @@ try {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->botClicks($queryParams);
             });
+            // Each hour's odds against the target and the schedule to paste
+            // are campaign data through and through (masked figures would
+            // still say which hours lose): asked for, not masked, as
+            // Analyze › Hour by Day is.
+            $r->get('/hour-by-day', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->hourByDay($queryParams);
+            });
         });
+
         // Payback months and LTV:CAC per traffic source: the reports' cost
         // beside per-source revenue, churn and expansion, and no customer's
         // details, so it is the reports' (an AI connection reads it without
@@ -984,6 +994,14 @@ try {
         // ── Destinations: the ad platforms conversions are sent to ───────
         // Setup's, like the traffic sources; the delivery log carries
         // conversion values, so it asks for campaign data too.
+        // A payload someone sends a platform themselves, checked, and which
+        // clean-up made a hash: computed over the body, nothing stored or
+        // sent, so a read (scope below) that arrives as POST.
+        $router->group('/destinations', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\DestinationsController::class;
+            $r->post('/payload-check', fn() => $crud($cls)->payloadCheck($payload, time()));
+            $r->post('/hash-match',    fn() => $crud($cls)->hashMatch($payload));
+        }, [$setupSection]);
         $router->group('/destinations', function (Router $r) use ($crud) {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('',      fn() => $crud($cls)->list());
@@ -1244,6 +1262,22 @@ try {
         $router->get('/rotators/{id}/stats', function ($ctx) use ($crud, $auth, $queryParams, $campaignFigures, $reportFigures) {
             $auth->requireScope('reports:read');
             return $campaignFigures($crud(\Api\V3\Controllers\ReportsController::class)->rotatorStats(PathId::of($ctx), $queryParams), $reportFigures);
+        });
+        // A split test read from its clicks (SplitTestsController): which
+        // version is ahead and how sure that is, whether traffic split as its
+        // weights say, and how much longer it needs. Report data under the
+        // landing pages' and the rotators' paths, asked and masked as
+        // /rotators/{id}/stats is.
+        // asSeenBy() leaves out of the analysis what the counts can be read back from.
+        $router->get('/landing-pages/{id}/split-test', function ($ctx) use ($crud, $auth, $db, $queryParams, $campaignFigures, $splitTestFigures) {
+            $auth->requireScope('reports:read');
+            $split = \Api\V3\Controllers\SplitTestsController::class;
+            return $campaignFigures($split::asSeenBy($crud($split)->landingPage(PathId::of($ctx), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures);
+        });
+        $router->get('/rotators/{id}/rules/{ruleId}/split-test', function ($ctx) use ($crud, $auth, $db, $queryParams, $campaignFigures, $splitTestFigures) {
+            $auth->requireScope('reports:read');
+            $split = \Api\V3\Controllers\SplitTestsController::class;
+            return $campaignFigures($split::asSeenBy($crud($split)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures);
         });
 
         // ── Multi-touch attribution ──────────────────────────────────────
@@ -1771,14 +1805,17 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|payback|bot-clicks|budget-curves|skills[/{id}|/check]|review-plans[/suggest|/{id}[/run|/runs]]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|'
+                    . 'bot-clicks|budget-curves|hour-by-day|payback|skills[/{id}|/check]|'
+                    . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
+                'split_tests'   => '/landing-pages/{id}/split-test, /rotators/{id}/rules/{ruleId}/split-test',
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
-                'destinations'  => '/destinations[/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
+                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
@@ -2180,6 +2217,11 @@ try {
             // override: verify?staged=1 stays a read, so a read-scoped key
             // reaches the staging branch's "staged is not supported here"
             // 422 instead of a baffling 403 about stage scope.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && ($path === '/destinations/payload-check' || $path === '/destinations/hash-match')) {
+            // Checking a payload or a hash computes over the body and stores
+            // and sends nothing: reads that arrive as POST, as below.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && $path === '/reports/skills/check') {
