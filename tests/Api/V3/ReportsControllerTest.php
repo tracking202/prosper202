@@ -1067,10 +1067,12 @@ final class ReportsControllerTest extends TestCase
         [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
         $db = $this->createMysqliMock([
             'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'as cost_prior_grid' => [],
             'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, $monday - 60 * 86400, $tuesday3pm - 1800),
             'as cost_before' => self::spentBefore(false),
             // and it went on after the window
             'as cost_after' => self::lookAround('after', true),
+            'as cost_existed' => self::lookAround('existed', false, false),
         ]);
         $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2026-05-04', 'time_to' => '2026-06-02'], $tuesday3pm + 30 * 86400);
         self::assertSame('cpa', $result['metric']);
@@ -1085,10 +1087,12 @@ final class ReportsControllerTest extends TestCase
         // On clicks, the clicks reach the whole window.
         $db = $this->createMysqliMock([
             'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'as cost_prior_grid' => [],
             'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, $monday - 60 * 86400, $tuesday3pm - 1800),
             'as cost_before' => self::spentBefore(false),
             // and it went on after the window
             'as cost_after' => self::lookAround('after', true),
+            'as cost_existed' => self::lookAround('existed', false, false),
         ]);
         $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2026-05-04', 'time_to' => '2026-06-02', 'metric' => 'conv_rate'], $tuesday3pm + 30 * 86400);
         self::assertNull($result['not_scheduled_reason']);
@@ -1112,6 +1116,7 @@ final class ReportsControllerTest extends TestCase
         $start = (new \DateTimeImmutable('2026-05-04 07:00', new \DateTimeZone('America/New_York')))->getTimestamp();
         $db = $this->createMysqliMock([
             'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'as cost_prior_grid' => [],
             'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $start, $start - 7 * 3600),
             // begun inside the window, which still reaches the week from then
             'as cost_before' => self::spentBefore(false, false),
@@ -1190,6 +1195,7 @@ final class ReportsControllerTest extends TestCase
         foreach ($cases as $name => [$cells, $firstCost, $params, $now, $lastCost]) {
             $db = $this->createMysqliMock([
                 'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'as cost_prior_grid' => [],
                 'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $firstCost, null, $lastCost),
                 'as cost_before' => self::spentBefore(true),
             ] + $nightsAsBefore);
@@ -1204,6 +1210,7 @@ final class ReportsControllerTest extends TestCase
             // Nothing in the week before: it began inside the window.
             $db = $this->createMysqliMock([
                 'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'as cost_prior_grid' => [],
                 'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $firstCost, null, $lastCost),
                 'as cost_before' => self::spentBefore(false, false),
             ] + $nightsAsBefore);
@@ -1243,6 +1250,7 @@ final class ReportsControllerTest extends TestCase
         $answer = function (array $cells, int $lastCost, array $after) use ($day, $week, $ranBefore): array {
             $db = $this->createMysqliMock([
                 'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'as cost_prior_grid' => [],
                 'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $day('2026-06-01 00:30'), null, $lastCost),
                 'as cost_after' => $after,
             ] + $ranBefore);
@@ -1261,11 +1269,11 @@ final class ReportsControllerTest extends TestCase
         );
         self::assertStringNotContainsString('first cost', (string) $stopped['not_scheduled_reason'], 'it ran before the window');
 
-        // The same days with spend after the window: it was not stopped
-        // (the hours are still not judged, and the schedule leaves them out).
+        // Resumed spend does not make a pause into a recurring schedule
+        // when we saw activity in those hours the previous week.
         $control = $answer($through(4, 0), $day('2026-06-04 23:30'), self::lookAround('after', true));
-        self::assertNull($control['not_scheduled_reason']);
-        self::assertNotNull($control['paste']);
+        self::assertStringContainsString('72 of its 168 hours', (string) $control['not_scheduled_reason']);
+        self::assertNull($control['paste']);
 
         // A campaign that kept running all week.
         $running = $answer($through(7, 0), $day('2026-06-07 23:30'), self::lookAround('after', false, false));
@@ -1278,6 +1286,7 @@ final class ReportsControllerTest extends TestCase
         [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
         $db = $this->createMysqliMock([
             'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'as cost_prior_grid' => [],
             'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, null, $tuesday3pm - 1800),
             'as cost_before' => self::lookAround('before', false, false),
             'as cost_after' => self::lookAround('after', false, false),

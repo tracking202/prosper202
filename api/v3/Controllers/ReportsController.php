@@ -1757,8 +1757,8 @@ class ReportsController
         if ($from !== null && $from > 0) {
             $prior = $this->hourByDayExposureIn($params, 'prior_grid', $shiftWeek($from, -1), $from - 1, $timezone, $options['same_every_day']);
             foreach ($prior as $cell) {
-                $d = (int) $cell['day_of_week'];
-                $h = (int) $cell['hour_of_day'];
+                $d = (int) $cell['prior_day'];
+                $h = (int) $cell['prior_hour'];
                 foreach (['total_cost' => 'cost', 'total_click_throughs' => 'click_through', 'total_clicks' => 'click'] as $field => $prefix) {
                     if ((int) $cell[$prefix . '_prior_grid'] === 1 && (float) $cells[$d][$h][$field] <= 0.0) {
                         $gaps[$field][] = [$d, $h];
@@ -1803,8 +1803,8 @@ class ReportsController
         if ($everyDay !== null) {
             $local = LocalTime::datetimeSql('de.click_time', $timezone);
             $day = $everyDay ? '0' : "WEEKDAY($local)";
-            $select = "$day AS day_of_week, HOUR($local) AS hour_of_day, ";
-            $group = ' GROUP BY day_of_week, hour_of_day';
+            $select = "$day AS prior_day, HOUR($local) AS prior_hour, ";
+            $group = ' GROUP BY prior_day, prior_hour';
         }
         $stmt = $this->prepare("SELECT $select
                 MAX(CASE WHEN $cost > 0 THEN 1 ELSE 0 END) as cost_$purpose,
