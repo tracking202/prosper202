@@ -160,6 +160,12 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        'api/v3/Controllers/SplitTestsController.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.user_id = de.user_id AND cl.click_id = de.click_id AND cl.click_payout <> 0 AND {$counted}' =>
+                'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',
+            'subquery table built at runtime | $from | AS income_currency FROM {$from} WHERE {implode(\' AND \', $where)} ) click_figures GROUP BY version_key' =>
+                'versionRows() receives only the click rollup on its own or with the shared C4 names, and both callers bind the click owner through filtered()',
+        ],
         '202-config/Click/AdClickIdIndex.php' => [
             'no user_id tie | 202_clicks | v.click_id = x.click_id AND v.click_time >= ?' =>
                 'clicksWith(): asks only whether the click an index row names was visited in the window, before'
@@ -379,6 +385,8 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_app_postbacks | $trusted' => self::POSTBACK_FIRST_COPY,
         ],
         'api/v3/Controllers/ReportsController.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id'
+                . ' AND cl.click_payout <> 0 AND {$counted}' => self::RUNTIME_CHECKED,
             'no table after JOIN | ? | INNER JOIN' => self::JOIN_REWRITE,
             'subquery with runtime text before its WHERE | 202_dataengine'
                 . ' | implode("\n ", $joins)' => self::GROUP_LEAVES,

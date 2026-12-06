@@ -112,6 +112,7 @@ final class GeoConfidenceIntegrationTest extends TestCase
             self::$db->query("DELETE FROM 202_locations_city WHERE city_id = $id");
         }
         foreach (self::USERS as $u) {
+            self::$db->query("DELETE FROM 202_conversion_logs WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
         }
@@ -147,13 +148,19 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $placedAt = static function (int $user, int $countryId, int $regionId, int $cityId, float $cost, int $leads, float $income)
             use (&$click, $now): void {
             $click++;
-            self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = " . (613100 + $click)
+            $clickId = 613100 + $click;
+            self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = $clickId"
                 . ", click_time = $now, ppc_account_id = 1, keyword_id = 0, clicks = 10,"
                 . " country_id = $countryId, region_id = $regionId, city_id = $cityId,"
                 . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0,'
                 . ' utm_source_id = 0, rotator_id = 0, rule_id = 0,'
                 . " click_out = 1, leads = $leads, click_lead = 0, click_filtered = 0, click_bot = 0,"
                 . " payout = 0, income = $income, cost = $cost");
+            if ($income !== 0.0) {
+                self::q("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $clickId, campaign_id = 1,"
+                    . " click_payout = $income, click_time = $now, conv_time = $now, currency = 'USD', payable = 1,"
+                    . " time_difference = '', pixel_type = 0, user_agent = '', dedupe_key = 'geo-$clickId'");
+            }
         };
         $row = static function (int $user, string $code, string $region, float $cost, int $leads, float $income)
             use ($placedAt): void {
@@ -274,6 +281,39 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertSame('roas', $answer['model']['metric']);
         self::assertSame(2.5, $answer['model']['target']);
         self::assertSame(100, $answer['model']['max_increase'], 'the cap as asked, in percent');
+    }
+
+    public function testRoasWithholdsRecommendationsForIncomparableRevenueInScope(): void
+    {
+        $ask = ['metric' => 'roas', 'target' => '2.5'];
+        $original = $this->geo($ask);
+        self::assertTrue($original['judged']);
+        self::assertNotNull($original['exports']['google_ads']);
+        $cpa = $this->geo([]);
+
+        $where = 'WHERE user_id = ' . self::USER . ' AND click_id = 613101';
+        try {
+            self::q("UPDATE 202_dataengine SET ppc_account_id = 2 $where");
+            foreach (["currency = 'EUR'", "currency = ''", "currency = 'USD', click_payout = 1999",
+                "click_payout = 2000, payable = 0"] as $change) {
+                self::q("UPDATE 202_conversion_logs SET $change $where");
+                $answer = $this->geo($ask);
+                $rows = self::byLocation($answer);
+                self::assertFalse($answer['judged'], $change);
+                self::assertStringContainsString('could not be verified in USD', $answer['not_judged_because']);
+                self::assertSame(3000.0, $rows['Geoland']['total_income']);
+                self::assertNull($rows['Geoland']['class']);
+                self::assertNull($rows['Geoland']['bid_adjustment']);
+                self::assertNull($answer['model']);
+                self::assertSame([null, null, null, null], array_values($answer['exports']));
+                self::assertTrue($this->geo($ask + ['ppc_account_id' => '1'])['judged']);
+                self::assertSame($cpa['exports'], $this->geo([])['exports']);
+            }
+        } finally {
+            self::q("UPDATE 202_conversion_logs SET currency = 'USD', click_payout = 2000, payable = 1 $where");
+            self::q("UPDATE 202_dataengine SET ppc_account_id = 1 $where");
+        }
+        self::assertSame($original, $this->geo($ask));
     }
 
     /**
