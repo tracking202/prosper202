@@ -229,6 +229,10 @@ class CapabilitiesController
                     // sends is refused with 403 guard_ask, guard_denied or
                     // guard_dry_run when they do not allow it. Not stageable.
                     'agent_guard' => true,
+                    // GET /reports/geo: each country's, region's or city's
+                    // chance of beating the CPA or ROAS target and the bid
+                    // change it earns (`p202 report geo`).
+                    'report_geo' => true,
                     // GET /reports/fatigue: each ad's trend, the odds it is
                     // wearing out, the day it will cost more per sale than
                     // the target and the day its replacement should be live
