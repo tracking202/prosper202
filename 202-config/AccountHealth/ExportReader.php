@@ -674,14 +674,17 @@ final class ExportReader
      */
     private static function changesMoneyHeader(array $activeHeader, array $activeColumns, array $header, array $columns): bool
     {
-        foreach ($columns as $i => $key) {
-            if (!in_array($key, ['cost', 'value'], true)) {
-                continue;
+        $activeUnits = [];
+        foreach ($activeColumns as $i => $key) {
+            if (in_array($key, self::MONEY_KEYS, true) && ($unit = self::currencyOf($activeHeader[$i])) !== null) {
+                $activeUnits[$unit] = true;
             }
-            $j = array_search($key, $activeColumns, true);
-            $unit = self::currencyOf($header[$i]);
-            if ($j !== false && $unit !== null && $unit !== self::currencyOf($activeHeader[$j])) {
-                return true;
+        }
+        foreach ($columns as $i => $key) {
+            if (in_array($key, ['cost', 'value'], true) && ($unit = self::currencyOf($header[$i])) !== null) {
+                if (!isset($activeUnits[$unit])) {
+                    return true;
+                }
             }
         }
 
@@ -699,18 +702,24 @@ final class ExportReader
         $rows = self::rows($text, $delimiter, $offset);
         $rows->rewind();
         $rows->next();
-        for ($seen = 0; $rows->valid() && $seen < 8; $seen++, $rows->next()) {
+        $hasEvidence = false;
+        for (; $rows->valid(); $rows->next()) {
             $row = $rows->current();
             if (!self::fitsReportRow($row, $columns)) {
-                break;
+                return false;
             }
             // A dimension-only row can precede the evidence in either layout.
-            if (count($row) > 1 && (!$needsMetric || self::fitsReportRow($row, $columns, true))) {
-                return true;
+            if (count($row) > 1) {
+                if (!$needsMetric) {
+                    return true;
+                }
+                $hasEvidence = $hasEvidence || self::fitsReportRow($row, $columns, true);
             }
         }
 
-        return false;
+        // If the active layout also fits, the candidate must explain the rest
+        // of the block as well as supplying an actual metric.
+        return $hasEvidence;
     }
 
     /** @param list<string> $row @param list<?string> $columns */

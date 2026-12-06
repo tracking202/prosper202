@@ -832,8 +832,23 @@ final class AccountHealthControllerTest extends TestCase
                     'multiple currencies',
                 ],
                 [
+                    ['Campaign,Ad group,Headline 1,Headline 2,Cost (EUR)', 'Maple,Office,Work better,Shop desks,117'],
+                    ['Campaign / Name,Ad group,Headline 1,Conv. value (USD)', 'Cedar,Home,Find your new desk,48'],
+                    'multiple currencies',
+                ],
+                [
+                    ['Campaign,Cost (EUR)', 'Maple,117'],
+                    ['Campaign;Cost (USD)', 'Pine', 'Ash', 'Birch', 'Spruce', 'Fir', 'Elm', 'Linden', 'Oak', 'Cedar;48'],
+                    'multiple currencies',
+                ],
+                [
                     ['Campaign,Cost (EUR)', 'Maple,117'],
                     ["Campaign\tConversions", 'Pine', "Maple\t5"],
+                    null,
+                ],
+                [
+                    ['Campaign,Cost (EUR)', 'Maple,117'],
+                    ["Campaign\tConversions", 'Pine', 'Cedar', 'Birch', 'Oak', 'Ash', 'Willow', 'Spruce', 'Elm', "Maple\t5"],
                     null,
                 ],
             ];
@@ -851,6 +866,23 @@ final class AccountHealthControllerTest extends TestCase
                     }
                 }
             }
+        }
+    }
+
+    public function testShortAdsWithCurrencyLikeHeadlinesRemainAdRows(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $ending) {
+            $report = implode($ending, [
+                'Campaign,Ad group,Headline 1,Headline 2,Cost (EUR)',
+                'Maple,Office,Work better,Shop desks,117',
+                'Campaign,Ad group,Headline 1,Cost (USD)',
+                'Cedar,Home,Find your new desk,2026',
+                'Elm,Office,Shop our desks,Ships today,21',
+            ]);
+            $result = $controller->check(['export' => $report])['data'];
+            self::assertSame(1, $result['read']['reports']);
+            self::assertSame(4, $result['read']['ads']);
         }
     }
 
