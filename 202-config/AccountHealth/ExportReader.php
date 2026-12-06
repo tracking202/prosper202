@@ -106,6 +106,9 @@ final class ExportReader
     private const array ADDITIVE_METRICS = ['impr', 'clicks', 'cost', 'conv', 'value'];
     private const array DELIMITERS = [TsvCell::SEPARATOR, ',', ';'];
     private const array REPORT_DIMENSIONS = ['campaign', 'adgroup', 'keyword', 'negkw', 'term', 'adtype'];
+
+    // Match only a dimension word here. columnOf() validates the full normalized header.
+    private const string REPORT_DIMENSION_TOKEN = '/(?<![a-z0-9])(?:campaign|ad|keywords?|criterion|search)(?![a-z0-9])/i';
     private const string AMBIGUOUS_TOTALS = 'The export has campaign names that could be campaign-type totals. Include campaign status and campaign IDs when you export it.';
 
     /** @var array<string, string>|null */
@@ -527,7 +530,7 @@ final class ExportReader
         while ($cursor < $length) {
             if ($cursor === $lineStart) {
                 $line = rtrim(substr($text, $cursor, strcspn($text, "\n", $cursor)), "\r");
-                $candidate = preg_match('/(?<![a-z0-9])(?:campaign|ad|keywords?|criterion|search)(?![a-z0-9])/i', $line) === 1
+                $candidate = preg_match(self::REPORT_DIMENSION_TOKEN, $line) === 1
                     ? self::headerDelimiter($line)
                     : null;
                 if ($candidate !== null && ($activeColumns === null || $candidate !== $delimiter)) {
@@ -536,6 +539,7 @@ final class ExportReader
                         $activeColumns === null
                         || (
                             !self::fitsReportRow(self::csv($line, $delimiter)[0] ?? [], $activeColumns)
+                            && !self::fitsReportRow(self::rowAfterHeader($text, $delimiter, $cursor), $activeColumns)
                             && self::fitsReportRow(self::rowAfterHeader($text, $candidate, $cursor), $columns)
                         )
                     ) {
@@ -592,11 +596,7 @@ final class ExportReader
     /** @param list<string> $cells */
     private static function mightContainReportHeader(array $cells, bool $followsReportDates): bool
     {
-        // Ordinary data rarely contains a dimension label as a whole field in any supported format.
-        return $followsReportDates || preg_grep(
-            '/(?:\A|[,;\t])\h*"?\h*(?:campaign(?:[\h_.-]+name)?|ad[\h_.-]+group(?:[\h_.-]+name)?|(?:search[\h_.-]+|negative[\h_.-]+)?keywords?(?:[\h_.-]+text)?|criterion|search[\h_.-]+(?:term|query)|ad[\h_.-]+type)\h*"?\h*(?:\z|[,;\t])/iu',
-            $cells
-        ) !== [];
+        return $followsReportDates || preg_grep(self::REPORT_DIMENSION_TOKEN, $cells) !== [];
     }
 
     /**
@@ -664,13 +664,15 @@ final class ExportReader
     /** @param list<string> $row @param list<?string> $columns */
     private static function fitsReportRow(array $row, array $columns, bool $needsMetric = false): bool
     {
-        if (count($row) !== count($columns)) {
+        // Exports may omit trailing empty cells. One opaque cell from a foreign
+        // dialect is not evidence of a row in a multicolumn layout.
+        if (count($row) < min(2, count($columns)) || count($row) > count($columns)) {
             return false;
         }
         $hasDimension = false;
         $hasMetric = false;
         foreach ($columns as $i => $key) {
-            $cell = $row[$i];
+            $cell = $row[$i] ?? '';
             if (in_array(strtolower($cell), self::EMPTY_DIMENSIONS, true)) {
                 continue;
             }

@@ -756,6 +756,47 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testNormalizedDimensionAliasesCannotHideAnAdjacentReport(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $ending) {
+            $spend = implode($ending, ['Campaign,Cost (EUR)', 'Maple,117', '']);
+            foreach (['Campaign / Name', 'Campaign: Name', 'Campaign–Name'] as $alias) {
+                $conversions = implode($ending, ['Conversions;' . $alias, '5;Maple', '']);
+                try {
+                    $controller->check(['export' => $spend . $conversions]);
+                    self::fail('accepted adjacent reports with a normalized header alias');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
+                }
+                $totals = $controller->check(['export' => $spend . $ending . $conversions])['data']['totals'];
+                self::assertSame(117.0, $totals['cost']);
+                self::assertSame(5.0, $totals['conversions']);
+            }
+        }
+    }
+
+    public function testActiveRowMayOmitTrailingMetricsWithoutChangingDialect(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $ending) {
+            $report = implode($ending, [
+                "Campaign\tCost (EUR)\tConversions",
+                "Campaign;Clicks;North\t117",
+                "Cedar;5;West\t48\t1",
+                "Birch;\"Outlet\t21\t2",
+            ]);
+            $standalone = $controller->check(['export' => $report])['data'];
+            self::assertSame(186.0, $standalone['totals']['cost']);
+            self::assertSame(3, $standalone['read']['campaigns']);
+            $combined = $controller->check([
+                'export' => $report . $ending . $ending . "Campaign\tCost (EUR)" . $ending . "Maple\t14",
+            ])['data'];
+            self::assertSame(200.0, $combined['totals']['cost']);
+            self::assertSame(4, $combined['read']['campaigns']);
+        }
+    }
+
     public function testActiveDataWithForeignHeaderAliasesKeepsItsDelimiter(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
