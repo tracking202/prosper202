@@ -76,9 +76,9 @@ final class ChannelMix
         }
 
         $measure = $asked['sales'] ?? null;
+        $hasRevenue = array_filter(array_column($weeks, 'revenue')) !== [];
         if ($measure === null) {
-            $revenue = array_sum(array_column($weeks, 'revenue'));
-            $measure = $revenue > 0 ? 'revenue' : 'conversions';
+            $measure = $hasRevenue ? 'revenue' : 'conversions';
             if ($measure === 'conversions' && $count > 0) {
                 $notes[] = 'No revenue was tracked in these weeks, so sales are counted as conversions.';
             }
@@ -155,6 +155,8 @@ final class ChannelMix
             $n === 0 => ['no_clicks', 'No clicks in these weeks.'],
             $spending === [] => ['no_spend', 'No spend was tracked in these weeks, so there is nothing to split'
                 . ' sales across. Add costs to your traffic sources to model them.'],
+            $measure === 'revenue' && $hasRevenue && $totalSales <= 0 => ['unfitted',
+                'Net tracked revenue is zero or negative in these weeks, so the revenue model cannot estimate a budget plan.'],
             $totalSales <= 0 => ['no_sales', 'No ' . ($measure === 'revenue' ? 'revenue' : 'conversions')
                 . ' were tracked in these weeks.'],
             $n < MixModel::MIN_WEEKS => ['too_few_weeks', 'The model needs at least ' . MixModel::MIN_WEEKS

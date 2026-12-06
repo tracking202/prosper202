@@ -186,9 +186,10 @@ final class WebhookSender
         string $body,
         array $headers,
         array $ports = [],
-        int $timeout = self::TIMEOUT
+        int $timeout = self::TIMEOUT,
+        ?\Closure $beforeTransport = null,
     ): array {
-        return $this->request($url, $body, $headers, $ports, $timeout, null);
+        return $this->request($url, $body, $headers, $ports, $timeout, null, $beforeTransport);
     }
 
     /**
@@ -212,7 +213,7 @@ final class WebhookSender
      * @param int|null $keep answer bytes read and kept (read()); null keeps post()'s caps
      * @return Posted
      */
-    private function request(string $url, ?string $body, array $headers, array $ports, int $timeout, ?int $keep): array
+    private function request(string $url, ?string $body, array $headers, array $ports, int $timeout, ?int $keep, ?\Closure $beforeTransport = null): array
     {
         $none = [
             'refused' => null, 'retryable' => false, 'strayed' => null, 'pinned' => '', 'status' => 0,
@@ -249,6 +250,7 @@ final class WebhookSender
             unset($options[CURLOPT_POST], $options[CURLOPT_POSTFIELDS]);
             $options[CURLOPT_HTTPGET] = true;
         }
+        $beforeTransport?->__invoke();
         $answer = $keep !== null && $this->ownTransport
             ? self::curlTransport($options, $keep, $keep)
             : ($this->transport)($options);

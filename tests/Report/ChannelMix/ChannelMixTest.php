@@ -91,6 +91,40 @@ final class ChannelMixTest extends TestCase
         self::assertStringContainsString('No revenue was tracked', implode(' ', $a['notes']));
     }
 
+    /** @dataProvider nonPositiveRevenue */
+    public function testObservedRevenueWithNoPositiveNetTotalLeavesTheRevenueModelUnfitted(float $secondWeek): void
+    {
+        $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 40);
+        foreach ($made['weeks'] as $i => $week) {
+            $made['weeks'][$i]['revenue'] = match ($i) {
+                0 => -100.0,
+                1 => $secondWeek,
+                default => 0.0,
+            };
+        }
+
+        foreach ([[], ['sales' => 'revenue']] as $asked) {
+            $answer = self::answer($made, $asked);
+            self::assertSame('revenue', $answer['sales']['measure']);
+            self::assertSame($secondWeek - 100.0, $answer['sales']['total']);
+            self::assertSame('unfitted', $answer['state']);
+            self::assertStringContainsString('Net tracked revenue is zero or negative', $answer['reason']);
+            self::assertNull($answer['fit']);
+            self::assertNull($answer['plan']);
+            self::assertStringNotContainsString('No revenue was tracked', implode(' ', $answer['notes']));
+        }
+        self::assertSame('conversions', self::answer($made, ['sales' => 'conversions'])['sales']['measure']);
+    }
+
+    /** @return array<string, array{float}> */
+    public static function nonPositiveRevenue(): array
+    {
+        return [
+            'refunds exceed sales' => [60.0],
+            'refunds offset sales' => [100.0],
+        ];
+    }
+
     public function testTheWeeksStartAtTheFirstWithClicks(): void
     {
         $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 40);

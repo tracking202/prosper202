@@ -139,8 +139,10 @@ last 30 days' counts. Records are deleted with their click.
   answered are sent as before; only a refusal stops them.
 - Records live as long as their click (the click retention setting).
 - The default banner wording, and any wording you set.
-- Global Privacy Control is honoured on the landing page and on links into
-  the tracker; server-to-server postbacks carry no browser signal to read.
+- Global Privacy Control is honoured on the landing page, on links into
+  the tracker and on the conversion pixels a browser loads (`px.php`,
+  `upx.php`, `gpx.php`); server-to-server postbacks carry no browser signal
+  to read.
 - A `p202_consent=1` on a direct tracking link (not a landing page) is
   taken as the yes it has always been.
 - Which TCF purposes and Consent Mode signals count as a yes, above.
