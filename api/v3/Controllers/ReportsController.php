@@ -924,8 +924,43 @@ class ReportsController
         return $out;
     }
 
-    public function timeseries(array $params, bool $includeRevenueEvidence = false): array
+    public function timeseries(array $params): array
     {
+        return $this->readTimeseries($params);
+    }
+
+    /**
+     * Pacing also needs to know if the period has observed revenue that nets to zero.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function pacingDays(array $params): array
+    {
+        return $this->readTimeseries($params, includeRevenueEvidence: true);
+    }
+
+    /**
+     * Channel Mix also needs the window's exact net income, whether it has
+     * revenue evidence, and whether that evidence reconciles in the account currency.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function channelMixTotals(array $params): array
+    {
+        return $this->readTimeseries($params, true);
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    private function readTimeseries(
+        array $params,
+        bool $trackRevenue = false,
+        bool $includeRevenueEvidence = false
+    ): array {
         ReportFilter::rejectUnknown($params, self::reportParams('timeseries'));
         $validIntervals = ['hour', 'day', 'week', 'month'];
         $interval = $params['interval'] ?? '';
@@ -983,21 +1018,38 @@ class ReportsController
             $groupOrder = ", ref.{$bd['id']} IS NULL, ref.{$bd['id']} ASC";
         }
 
-        // The rollup can net a sale and its full refund to zero while keeping
-        // the lead. Check the counted ledger only where that evidence matters.
-        $revenueSelect = '';
+        $trackedRevenue = '';
+        $currency = null;
+        $clickLedger = '';
+        if ($trackRevenue || $includeRevenueEvidence) {
+            $counted = LedgerReportSql::countedPredicate('cl');
+            $clickLedger = "FROM 202_conversion_logs cl
+                             WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                               AND cl.click_payout <> 0 AND $counted";
+        }
         if ($includeRevenueEvidence) {
-            $counted = LedgerReportSql::countedPredicate('pacing_value');
-            $revenueSelect = "MAX(de.income <> 0 OR (de.leads > 0 AND EXISTS (
-                SELECT 1 FROM 202_conversion_logs pacing_value
-                WHERE pacing_value.user_id = de.user_id AND pacing_value.click_id = de.click_id
-                  AND pacing_value.click_payout <> 0 AND $counted
+            // A full refund can net a click to zero before it is rolled up.
+            $trackedRevenue = "MAX(de.income <> 0 OR (de.leads > 0 AND EXISTS (
+                SELECT 1 $clickLedger
             ))) AS revenue_recorded,";
+        }
+        if ($trackRevenue) {
+            $currency = $this->accountCurrency();
+            $trackedRevenue .= "SUM(SUM(de.income)) OVER () AS window_revenue,
+               MAX(MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger))) OVER () AS window_has_revenue,
+               MAX(MAX(COALESCE((SELECT CASE
+                   WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                    AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
+                    AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
+                   $clickLedger GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0))) OVER ()
+                   AS window_unverified_revenue,";
+            $binds = [$currency, ...$binds];
+            $types = 's' . $types;
         }
         $sql = "SELECT
                 $groupExpr as period,
                 $groupSelect
-                $revenueSelect
+                $trackedRevenue
                 " . self::metricsSelect($sum) . "
             FROM 202_dataengine de
             {$ledger?->join}
@@ -1049,7 +1101,7 @@ class ReportsController
             'timezone' => $timezone,
             'truncated' => $truncated,
             'limit' => self::TIMESERIES_MAX_ROWS,
-        ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
     }
 
     /**

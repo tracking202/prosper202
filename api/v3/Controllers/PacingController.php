@@ -91,11 +91,11 @@ final class PacingController
 
         $filters = array_diff_key($params, array_flip(self::OWN_PARAMS));
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
-        $series = $reports->timeseries($filters + [
+        $series = $reports->pacingDays($filters + [
             'interval' => 'day',
             'time_from' => (string) $timeFrom,
             'time_to' => (string) $timeTo,
-        ], includeRevenueEvidence: true);
+        ]);
         if ($series['truncated'] ?? true) {
             throw new DatabaseException('The daily timeseries was cut short');
         }

@@ -234,14 +234,16 @@ final class PacingIntegrationTest extends TestCase
                 WHERE user_id = $user AND ppc_network_id = $network AND click_time = $time")->fetch_row()[0];
             self::q("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $click, campaign_id = 1,
                 click_time = $time, conv_time = $time, click_payout = 30, deleted = 1,
-                time_difference = '', user_agent = '', payable = 1, currency = 'USD'");
+                time_difference = '', pixel_type = 0, user_agent = '', payable = 1, currency = 'USD',
+                dedupe_key = 'pacing-sale'");
             $sale = self::$db->insert_id;
             self::assertNull($this->pacing($params)['so_far']['revenue'], 'a deleted sale is not evidence');
 
             self::q("UPDATE 202_conversion_logs SET deleted = 0 WHERE conv_id = $sale AND user_id = $user");
             self::q("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $click, campaign_id = 1,
                 click_time = $time, conv_time = $time, click_payout = -30, reverses_conv_id = $sale,
-                time_difference = '', user_agent = '', payable = 1, currency = 'USD'");
+                time_difference = '', pixel_type = 0, user_agent = '', payable = 1, currency = 'USD',
+                dedupe_key = 'pacing-refund'");
             // The production rollup keeps the seeded lead and nets the two amounts to zero.
             $refund = $this->pacing($params);
             self::assertSame(0.0, $refund['days'][3]['revenue']);
