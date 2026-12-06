@@ -23,7 +23,7 @@ const priceTestLong = "The price test verdict: which price wins on revenue per v
 	"with refunds and --cost-per-sale taken off every sale. verdict.kind is clear (the pick is best with the\n" +
 	"confidence asked), safe (what it risks is under 1% of what it earns) or open, and verdict.summary says\n" +
 	"it in one sentence; an open test says how much more traffic should settle it (more).\n\n" +
-	"A version's price is what its buyers paid on average before refunds, unless --prices states them, one\n" +
+	"Without --prices the report shows observed average sales only. For a verdict, state fixed prices, one\n" +
 	"per version the test sends visitors to, in order. --segment judges the biggest groups of the test's\n" +
 	"clicks by that breakdown at the same prices, and says where the pick differs. Counts are real clicks\n" +
 	"(not filtered) unless --show says otherwise. Takes the window and the filters every report takes."
@@ -36,7 +36,7 @@ func addPriceTestFlags(cmd *cobra.Command) {
 	}
 	cmd.Flags().String("confidence", "", "How sure a clear verdict must be, a percent (default 95)")
 	cmd.Flags().String("cost-per-sale", "", "What each sale costs you, in the account's currency (default 0)")
-	cmd.Flags().String("prices", "", "Each version's price, comma-separated in order (default its average sale)")
+	cmd.Flags().String("prices", "", "Each version's price, comma-separated in order (required for a winner)")
 	cmd.Flags().String("segment", "", "Also judge each group of: {values}")
 	enumFlag(cmd, "segment", newEnum(priceTestSegments))
 	cmd.Flags().String("segment-limit", "", "Groups --segment judges, biggest first (1 to 25, default 10)")

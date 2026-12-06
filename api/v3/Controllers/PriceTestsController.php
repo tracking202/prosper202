@@ -47,6 +47,8 @@ final class PriceTestsController
     use StatementHelpers;
 
     /** The test's own parameters, beside the reports' window and filters. */
+    private const OBSERVED_PRICES = 'State the fixed price for each version with prices before comparing winners. Observed average sale values are descriptive and can vary between orders.';
+
     public const OWN_PARAMS = ['confidence', 'cost_per_sale', 'prices', 'segment', 'segment_limit'];
 
     /** The breakdowns a price test can be read by. */
@@ -240,6 +242,9 @@ final class PriceTestsController
             'refunds_tracked' => $refundsTracked,
         ];
         $problems = self::unpriced($testedRows);
+        if ($problems === [] && $settings['prices'] === null) {
+            $problems[] = self::OBSERVED_PRICES;
+        }
         $result = $problems === []
             ? PriceTestAnalysis::analyze(self::prices($testedRows, $figures, $refundsTracked), $options)
             : ['problems' => $problems];
@@ -368,6 +373,11 @@ final class PriceTestsController
                 'differs' => false,
                 'problems' => [],
             ];
+            if ($settings['prices'] === null) {
+                $row['problems'] = [self::OBSERVED_PRICES];
+                $rows[] = $row;
+                continue;
+            }
             $result = PriceTestAnalysis::analyze(self::prices($judged, $g['figures'], $refundsTracked), [
                 'confidence' => $settings['confidence'],
                 'cost_per_sale' => $settings['cost'],

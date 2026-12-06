@@ -511,7 +511,7 @@ if ($splitResults !== null) {
 				$pricesSeen[number_format((float) $priceVersion['price'], 2, '.', '')] = true;
 			}
 		}
-		if ($priceAnswer['analysis'] !== null && count($pricesSeen) > 1) {
+		if (count($pricesSeen) > 1) {
 			$priceResults = $priceAnswer;
 		}
 	} catch (\Throwable $priceResultsFailure) {

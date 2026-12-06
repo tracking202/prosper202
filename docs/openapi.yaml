@@ -17944,7 +17944,8 @@ components:
       description: >-
         One price above 0 per version the test sends visitors to,
         comma-separated in the test's order, such as `29,39,49`; each
-        version's average sale before refunds when absent.
+        version's observed average sale before refunds when absent. A winner
+        is computed only when fixed prices are provided.
       schema:
         type: string
     priceTestSegment:

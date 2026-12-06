@@ -217,13 +217,15 @@ final class PriceTestResultsIntegrationTest extends TestCase
             'ptOff' => [false, 2, 0, 0.0, 0, 0.0, null, null],
         ], $seen);
         self::assertTrue($data['refunds_tracked']);
-        self::assertSame([], $data['problems']);
+        self::assertNull($data['analysis']);
+        self::assertStringContainsString('Observed average sale values', $data['problems'][0]);
         self::assertSame('USD', $data['currency']);
         self::assertSame([], $data['other_currencies'], 'every row is in the account\'s currency');
         self::assertSame(self::$now, $data['first_click_at']);
         self::assertSame(['kind' => 'landing_page', 'landing_page_id' => self::$ids['lp'], 'name' => 'pt page', 'running' => true], $data['test']);
 
-        $a = $data['analysis'];
+        $stated = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,49']))['data'];
+        $a = $stated['analysis'];
         self::assertSame(['ptCheap', 'ptDear'], array_column($a['prices'], 'name'), 'only tested versions are compared');
         self::assertSame([1, 1], array_column($a['prices'], 'refunds'));
         self::assertSame([29.0, 10.0], array_column($a['prices'], 'refund_each'), 'a refund costs what it gave back');
@@ -258,7 +260,7 @@ final class PriceTestResultsIntegrationTest extends TestCase
 
     public function testSegmentsJudgeEachGroupAtTheTestsPrices(): void
     {
-        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['segment' => 'country']))['data'];
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['segment' => 'country', 'prices' => '29,49']))['data'];
         $s = $data['segments'];
         self::assertSame('country', $s['by']);
         self::assertSame(0, $s['more']);
@@ -288,7 +290,9 @@ final class PriceTestResultsIntegrationTest extends TestCase
         self::assertSame([4, 3], array_column($data['versions'], 'buyers'));
         self::assertSame([19.0, 24.0], array_column($data['versions'], 'price'));
         self::assertFalse($data['refunds_tracked']);
-        self::assertSame([null, null], array_column($data['analysis']['prices'], 'refunds'));
+        $prices = implode(',', array_column(array_filter($data['versions'], static fn (array $v): bool => $v['tested']), 'price'));
+        $stated = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window(['prices' => $prices]))['data'];
+        self::assertSame([null, null], array_column($stated['analysis']['prices'], 'refunds'));
         self::assertSame('pt rotator › pt prices', $data['test']['name']);
     }
 
@@ -318,7 +322,9 @@ final class PriceTestResultsIntegrationTest extends TestCase
         }
         self::assertFalse($data['refunds_tracked']);
         self::assertSame([0, 0], array_column($data['versions'], 'refunds'));
-        self::assertSame([null, null], array_column($data['analysis']['prices'], 'refunds'));
+        $prices = implode(',', array_column(array_filter($data['versions'], static fn (array $v): bool => $v['tested']), 'price'));
+        $stated = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window(['prices' => $prices]))['data'];
+        self::assertSame([null, null], array_column($stated['analysis']['prices'], 'refunds'));
     }
 
     /**
@@ -351,9 +357,9 @@ final class PriceTestResultsIntegrationTest extends TestCase
         try {
             $answers = [
                 // ptCheap 40 and ptDear 40 in the last 7 days.
-                'landing page' => [$this->controller()->landingPage($i['lp'], $month)['data'], 80],
+                'landing page' => [$this->controller()->landingPage($i['lp'], ['prices' => '29,49'] + $month)['data'], 80],
                 // Nineteen 20 and Twenty-four 20.
-                'rotator rule' => [$this->controller()->rotatorRule($i['rot'], $i['rule'], $month)['data'], 40],
+                'rotator rule' => [$this->controller()->rotatorRule($i['rot'], $i['rule'], ['prices' => '29,49'] + $month)['data'], 40],
             ];
         } finally {
             self::q('DELETE FROM 202_dataengine WHERE user_id = ' . self::USER . ' AND click_id BETWEEN '
