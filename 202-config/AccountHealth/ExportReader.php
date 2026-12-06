@@ -56,7 +56,12 @@ final class ExportReader
         'impr' => ['impr', 'impressions', 'impr '],
         'clicks' => ['clicks'],
         'cost' => ['cost', 'spend', 'amount spent'],
-        'currency' => ['currency code', 'currency'],
+        'rate' => ['avg cpc', 'average cpc', 'cost per click', 'max cpc', 'max cpc bid', 'default max cpc',
+            'avg cpm', 'average cpm', 'cost per thousand impressions', 'cost conv', 'cost all conv',
+            'cost per conv', 'cost per conversion', 'avg cpa', 'average cpa', 'avg cost', 'average cost'],
+        'currency_code' => ['currency code'],
+        'currency' => ['currency'],
+        'price_asset' => ['price 1', 'price 2', 'price 3', 'price 4', 'price 5', 'price 6', 'price 7', 'price 8'],
         'conv' => ['conversions', 'conv'],
         'value' => ['conv value', 'conversion value', 'conversions value', 'total conv value'],
         'is' => ['search impr share', 'search impression share', 'search imp share', 'impr share', 'impression share'],
@@ -66,6 +71,8 @@ final class ExportReader
 
     /** The campaign settings a later row may fill in when an earlier one left them blank. */
     private const array CAMPAIGN_KEYS = ['ctype', 'networks', 'budget', 'bid', 'tcpa', 'troas', 'cstatus', 'reason', 'rotation', 'locopt', 'is', 'lostb', 'lostr'];
+
+    private const array MONEY_KEYS = ['budget', 'tcpa', 'cost', 'value', 'rate'];
 
     private const array MONTHS = ['jan' => 1, 'feb' => 2, 'mar' => 3, 'apr' => 4, 'may' => 5, 'jun' => 6, 'jul' => 7, 'aug' => 8, 'sep' => 9, 'oct' => 10, 'nov' => 11, 'dec' => 12];
 
@@ -109,7 +116,7 @@ final class ExportReader
             foreach ($rows as $row) {
                 $head[] = $row;
                 $c = array_map([self::class, 'columnOf'], $row);
-                if (count(array_filter($c, static fn (?string $k): bool => $k !== null)) >= 2) {
+                if (count(array_diff($c, [null, 'currency', 'currency_code', 'price_asset'])) >= 2) {
                     $hi = count($head) - 1;
                     $cols = $c;
                     break;
@@ -142,17 +149,18 @@ final class ExportReader
             unset($head);
             $idx = [];
             $currencyColumns = [];
+            $moneyColumns = [];
+            $priceColumns = array_keys($cols, 'price_asset', true);
             foreach ($cols as $i => $k) {
-                if ($k === 'currency') {
-                    $currencyColumns[] = $i;
+                if ($k === 'currency' || $k === 'currency_code') {
+                    $currencyColumns[$i] = $k;
                     continue;
                 }
-                if ($k !== null && !isset($idx[$k])) {
+                if ($k !== null && $k !== 'rate' && $k !== 'price_asset' && !isset($idx[$k])) {
                     $idx[$k] = $i;
                 }
-                $currency = in_array($k, ['budget', 'tcpa', 'cost', 'value'], true) ? self::currencyOf($header[$i]) : null;
-                if ($currency !== null) {
-                    $currencies[$currency] = true;
+                if (in_array($k, self::MONEY_KEYS, true)) {
+                    $moneyColumns[$i] = self::currencyOf($header[$i]);
                 }
             }
             if (isset($idx['negkw']) && !isset($idx['keyword'])) {
@@ -185,16 +193,7 @@ final class ExportReader
                 if (++$rowCount > self::MAX_ROWS) {
                     throw new \InvalidArgumentException('The export has more than ' . number_format(self::MAX_ROWS) . ' rows, more than one check reads. Export fewer reports, or fewer campaigns at a time, and check the rest separately.');
                 }
-                foreach ($currencyColumns as $i) {
-                    $code = strtoupper(Numbers::trim($r[$i] ?? ''));
-                    if ($code === '') {
-                        continue;
-                    }
-                    if (preg_match('/\A[A-Z]{3}\z/', $code) !== 1) {
-                        throw new \InvalidArgumentException('The export has an invalid Currency code; use three-letter codes such as EUR.');
-                    }
-                    $currencies[$code] = true;
-                }
+                self::readCurrencies($r, $moneyColumns, $currencyColumns, $priceColumns, $currencies);
                 $o = [];
                 foreach ($idx as $k => $i) {
                     $o[$k] = $r[$i] ?? '';
@@ -273,6 +272,73 @@ final class ExportReader
     public static function currencyOf(string $header): ?string
     {
         return preg_match('/\(([A-Za-z]{3})\)\s*$/', $header, $m) === 1 ? strtoupper($m[1]) : null;
+    }
+
+    /**
+     * Currency in a price asset applies to the asset, not to the account's spend.
+     *
+     * @param list<string> $row
+     * @param array<int, ?string> $moneyColumns
+     * @param array<int, string> $currencyColumns
+     * @param list<int> $priceColumns
+     * @param array<string, true> $currencies
+     */
+    private static function readCurrencies(
+        array &$row,
+        array $moneyColumns,
+        array $currencyColumns,
+        array $priceColumns,
+        array &$currencies,
+    ): void {
+        $hasMoney = false;
+        foreach ($moneyColumns as $i => $headerCode) {
+            $cell = $row[$i] ?? '';
+            if ($cell === '') {
+                continue;
+            }
+            // Strip a stated ISO-style code before converting the amount, preserving its sign.
+            $cellCode = null;
+            if (preg_match(
+                '/\A[\s(+-]*([A-Za-z]{3})(?=\s*[(+-]?\s*[0-9.,])|(?<=[0-9.,)])\s*([A-Za-z]{3})(?=\s*\)?\z)/u',
+                $cell,
+                $match,
+                PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE,
+            ) === 1) {
+                [$code, $offset] = $match[1][0] === null ? $match[2] : $match[1];
+                $cellCode = strtoupper($code);
+                $cell = substr_replace($cell, '', $offset, strlen($code));
+                $row[$i] = Numbers::trim($cell);
+            }
+            if (!is_finite(Numbers::num($cell))) {
+                continue;
+            }
+            $hasMoney = true;
+            foreach ([$headerCode, $cellCode] as $code) {
+                if ($code !== null) {
+                    $currencies[$code] = true;
+                }
+            }
+        }
+        if (!$hasMoney || $currencyColumns === []) {
+            return;
+        }
+        $isPriceAsset = false;
+        foreach ($priceColumns as $i) {
+            if (($row[$i] ?? '') !== '') {
+                $isPriceAsset = true;
+                break;
+            }
+        }
+        foreach ($currencyColumns as $i => $key) {
+            $code = strtoupper(Numbers::trim($row[$i] ?? ''));
+            if ($code === '' || ($key === 'currency' && $isPriceAsset)) {
+                continue;
+            }
+            if (preg_match('/\A[A-Z]{3}\z/', $code) !== 1) {
+                throw new \InvalidArgumentException('The export has an invalid Currency code; use three-letter codes such as EUR.');
+            }
+            $currencies[$code] = true;
+        }
     }
 
     private static function normalize(string $h): string

@@ -59,6 +59,21 @@ final class AccountHealthControllerTest extends TestCase
             'export',
             'invalid Currency code',
         ];
+        yield 'cost and rate header currencies disagree' => [
+            ['export' => "Campaign,Cost (CAD),Avg. CPC (EUR)\nRoof,100,1.25\n"],
+            'export',
+            'multiple currencies (CAD, EUR)',
+        ];
+        yield 'cost and rate header currencies disagree across reports' => [
+            ['export' => "Campaign,Cost (CAD)\nRoof,100\n\nCampaign,Cost,Avg. CPC (EUR)\nSiding,50,1.25\n"],
+            'export',
+            'multiple currencies (CAD, EUR)',
+        ];
+        yield 'amounts name different currencies' => [
+            ['export' => "Campaign,Cost\nRoof,EUR 100\nSiding,110 GBP\n"],
+            'export',
+            'multiple currencies (EUR, GBP)',
+        ];
         yield 'export over the row cap' => [['export' => "Campaign,Keyword,Cost\n" . str_repeat("Roof,leak,1\n", ExportReader::MAX_ROWS + 1)], 'export', 'more than 25,000 rows'];
     }
 
@@ -128,6 +143,53 @@ final class AccountHealthControllerTest extends TestCase
         self::assertSame('GBP', $answer['currency']);
         self::assertSame('account', $answer['currency_from']);
         self::assertSame(100.0, $answer['totals']['cost']);
+    }
+
+    public function testAReportingRateHeaderCanIdentifyTheSpendCurrency(): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,Cost,Avg. CPC (EUR)\nRoof,100,1.25\n",
+        ])['data'];
+
+        self::assertSame([], $db->preparedSql);
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(100.0, $answer['totals']['cost']);
+    }
+
+    public function testACurrencyPrefixPreservesTheSignOfAnAmount(): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,Cost\nRoof,EUR 100\nSiding,EUR -25\n",
+        ])['data'];
+
+        self::assertSame([], $db->preparedSql);
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(75.0, $answer['totals']['cost']);
+    }
+
+    /** @dataProvider spendHeaders */
+    public function testPriceAssetCurrencyDoesNotRelabelAccountSpend(string $header, string $source, int $reads): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows('SELECT user_account_currency', [['user_account_currency' => 'USD']]);
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,$header,Conversions,Currency,Header 1,Price 1\nRoof,100,0,,,\n"
+                . "Roof,0,0,EUR,Starter,20\n\nCampaign,Currency,Header 1,Price 1\nRoof,GBP,Standard,30\n",
+        ])['data'];
+
+        self::assertCount($reads, $db->preparedSql);
+        self::assertSame('USD', $answer['currency']);
+        self::assertSame($source, $answer['currency_from']);
+        self::assertSame(100.0, $answer['totals']['cost']);
+    }
+
+    /** @return iterable<string, array{string, string, int}> */
+    public static function spendHeaders(): iterable
+    {
+        yield 'account fallback' => ['Cost', 'account', 1];
+        yield 'explicit spend currency' => ['Cost (USD)', 'export', 0];
     }
 
     /** A source that is not the account's is refused naming it, after the one lookup. */

@@ -346,8 +346,11 @@ Each entry of `data.checks` has an `id`, its `area`, a `status` (`pass`,
 `needs` saying what, or `not_applicable`), the `evidence`, the `items` found,
 the spend at stake (`money`, with `money_kind`) and the `fix`. `score` (0 to
 100) and `grade` are null until `min_checks` checks could run; `fix_list` is
-the fixes as plain text. Money is in `currency`, the one the export's headers
-name or else the account's.
+the fixes as plain text. Money is in `currency`, taken from monetary report
+headers, a currency column on rows with monetary data, or explicit currency
+codes on amounts. Price asset currencies are ignored. With no reporting
+currency, the check uses the account's currency. Conflicting codes return a
+422 error.
 
 With `ppc_network_id`, the waste checks (keywords and campaigns spending
 with no conversions, and campaigns paying far above the average) judge spend
