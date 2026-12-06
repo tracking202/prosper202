@@ -89,10 +89,14 @@ final class PlatformClaimsController
                 ]);
             }
         }
-        if ($clickOnly && $views === []) {
-            throw new ValidationException('Invalid click_only', [
-                'click_only' => 'Takes view-through out of the claims, so it needs claimed_view_through for at least one source',
-            ]);
+        if ($clickOnly) {
+            $missingViews = array_diff_key($conversions, $views);
+            if ($missingViews !== []) {
+                throw new ValidationException('Invalid click_only', [
+                    'click_only' => 'Click-only comparison needs claimed_view_through for every claimed source. Missing: '
+                        . implode(', ', array_keys($missingViews)) . '. Enter 0 if a source reports none.',
+                ]);
+            }
         }
 
         $names = $this->sourceNames(array_keys($conversions));

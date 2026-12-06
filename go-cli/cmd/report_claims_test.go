@@ -61,7 +61,7 @@ func claimsAnswers(status int, body string) func(url.Values) (int, string) {
 func TestReportClaimsSendsItsFlagsAndPassesTheAnswerOn(t *testing.T) {
 	requests := claimsServer(t, true, claimsAnswers(200, claimsBody))
 	stdout, stderr, err := executeCommand("report", "claims", "--claimed-conversions", "3:480, 5:260", "--claimed-revenue", "3:24000.5",
-		"--claimed-view-through", "3:120", "--click-only", "--period", "last30", "--aff-campaign-id", "7", "--json")
+		"--claimed-view-through", "3:120,5:0", "--click-only", "--period", "last30", "--aff-campaign-id", "7", "--json")
 	if err != nil {
 		t.Fatalf("%v (stderr %q)", err, stderr)
 	}
@@ -70,7 +70,7 @@ func TestReportClaimsSendsItsFlagsAndPassesTheAnswerOn(t *testing.T) {
 		t.Fatalf("want one GET reports/claims, got %v", reqs)
 	}
 	q := reqs[0].query
-	want := map[string]string{"claimed_conversions": "3:480,5:260", "claimed_revenue": "3:24000.5", "claimed_view_through": "3:120",
+	want := map[string]string{"claimed_conversions": "3:480,5:260", "claimed_revenue": "3:24000.5", "claimed_view_through": "3:120,5:0",
 		"click_only": "1", "period": "last30", "aff_campaign_id": "7"}
 	for k, v := range want {
 		if q.Get(k) != v {
@@ -142,6 +142,7 @@ func TestReportClaimsRefusesBadClaimsBeforeAnyRequest(t *testing.T) {
 		{[]string{"--claimed-conversions", "3:5,3:6"}, "traffic source 3 is named twice"},
 		{[]string{"--claimed-conversions", "3:5", "--claimed-revenue", "4:50"}, "--claimed-revenue names traffic source 4"},
 		{[]string{"--claimed-conversions", "3:5", "--click-only"}, "--click-only takes view-through out"},
+		{[]string{"--claimed-conversions", "3:5,5:7", "--claimed-view-through", "3:1", "--click-only"}, "missing --claimed-view-through for sources 5"},
 		{[]string{"--claimed-conversions", "3:1000000000000.1"}, "is above 1000000000000"},
 		{[]string{"--claimed-conversions", "3:4", "--claimed-view-through", "3:5"}, "is more than its claimed conversions"},
 		{[]string{"--claimed-conversions", "3:5", "--ppc-network-id", "3"}, "--ppc-network-id is not a filter of this report"},

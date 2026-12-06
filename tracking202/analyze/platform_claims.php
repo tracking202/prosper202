@@ -115,8 +115,12 @@ if (array_key_exists('click_only', $_GET)) {
     $clickOnly = $_GET['click_only'] === '1';
     if (!$clickOnly) {
         $fieldErrors[] = 'Count clicks only: not a value this form sends.';
-    } elseif ($typed['view'] === []) {
-        $fieldErrors[] = 'Count clicks only takes view-through out of the claims: give at least one platform\'s view-through under Advanced.';
+    } else {
+        $missingViews = array_intersect_key($sourceNames, array_diff_key($typed['conv'], $typed['view']));
+        if ($missingViews !== []) {
+            $fieldErrors[] = 'Enter view-through under Advanced for ' . implode(', ', $missingViews)
+                . '. Enter 0 if a source reports none.';
+        }
     }
 }
 
@@ -240,7 +244,7 @@ template_top('Platform Claims');
             <div class="form-check">
                 <input class="form-check-input" type="checkbox" form="claims" id="claims-click-only" name="click_only" value="1"<?php echo $clickOnly ? ' checked' : ''; ?>>
                 <label class="form-check-label" for="claims-click-only">Count clicks only</label>
-                <div class="form-text">Takes the view-through conversions out of each claim, and the same share of its revenue.</div>
+                <div class="form-text">Enter view-through for every claimed source, including 0 if it reports none.</div>
             </div>
         </div>
     </details>

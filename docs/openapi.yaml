@@ -5003,8 +5003,8 @@ paths:
           in: query
           description: >-
             1 takes each claim's view-through out, and the same share of its
-            claimed revenue, before comparing; needs claimed_view_through for
-            at least one source
+            claimed revenue, before comparing. Supply claimed_view_through for
+            every claimed source, including zero when a source reports none.
           schema:
             type: string
             enum: ["0", "1", "true", "false"]

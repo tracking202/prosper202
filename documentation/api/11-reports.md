@@ -342,7 +342,7 @@ to any ad platform.
 | `claimed_conversions` | Required. `ID:NUMBER` pairs separated by commas: a traffic source id (from `GET /ppc-networks`), a colon, and a number of 0 or more with up to 4 decimals and no thousands separators. At most 20 sources, each once |
 | `claimed_revenue` | The revenue each platform claims, in the same form, for sources in `claimed_conversions` only |
 | `claimed_view_through` | The part of each claim the platform credits to ad views, in the same form, at most the source's claimed conversions |
-| `click_only` | `1` takes each claim's view-through out, and the same share of its claimed revenue, before comparing; needs `claimed_view_through` |
+| `click_only` | `1` takes each claim's view-through out, and the same share of its claimed revenue, before comparing; needs `claimed_view_through` for every claimed source, including 0 if it reports none |
 
 Every report window and filter applies except `ppc_network_id`, which is a
 `422` (the claims name the sources, and the other sources are what they are

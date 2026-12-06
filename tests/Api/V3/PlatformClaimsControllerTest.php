@@ -36,6 +36,11 @@ final class PlatformClaimsControllerTest extends TestCase
         yield 'views for an unclaimed source' => [['claimed_conversions' => '3:4', 'claimed_view_through' => '5:1'], 'claimed_view_through', 'Names traffic source 5'];
         yield 'more views than conversions' => [['claimed_conversions' => '3:4', 'claimed_view_through' => '3:5'], 'claimed_view_through', 'view-through (5) is more than its claimed conversions (4)'];
         yield 'click only without views' => [['claimed_conversions' => '3:4', 'click_only' => '1'], 'click_only', 'needs claimed_view_through'];
+        yield 'click only with partial views' => [
+            ['claimed_conversions' => '3:4,5:7', 'claimed_view_through' => '3:1', 'click_only' => '1'],
+            'click_only',
+            'Missing: 5',
+        ];
         yield 'click only unreadable' => [['claimed_conversions' => '3:4', 'claimed_view_through' => '3:1', 'click_only' => 'maybe'], 'click_only', ''];
         yield 'traffic source filter' => [['claimed_conversions' => '3:4', 'ppc_network_id' => '3'], 'ppc_network_id', 'the claims name the traffic sources'];
         yield 'unknown parameter' => [['claimed_conversions' => '3:4', 'claims' => '3:4'], 'claims', 'Not a parameter of this report'];

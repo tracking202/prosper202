@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -154,9 +155,16 @@ func claimsParams(cmd *cobra.Command) (map[string]string, error) {
 	}
 	clickOnly, _ := cmd.Flags().GetBool("click-only")
 	if clickOnly {
-		if len(lists["claimed-view-through"]) == 0 {
-			return nil, validationError("--click-only takes view-through out of the claims, so it needs --claimed-view-through").
-				WithHint("Pass the view-through part of each claim, like --claimed-view-through 3:120, or drop --click-only.")
+		var missing []string
+		for id := range lists["claimed-conversions"] {
+			if _, ok := lists["claimed-view-through"][id]; !ok {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) > 0 {
+			sort.Strings(missing)
+			return nil, validationError("--click-only takes view-through out of every claim; missing --claimed-view-through for sources %s", strings.Join(missing, ", ")).
+				WithHint("Pass the view-through count for each claim. Enter ID:0 if a source reports none, or omit --click-only.")
 		}
 		params["click_only"] = "1"
 	}
