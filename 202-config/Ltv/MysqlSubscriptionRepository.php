@@ -134,6 +134,8 @@ final class MysqlSubscriptionRepository
             $this->conn->bind($prevStmt, 'is', [$userId, $externalSubId]);
             $previous = $this->conn->fetchOne($prevStmt);
 
+            // A repeated delinquency snapshot is not a renewal. Keep the
+            // origin recorded by maintenance until billing status changes.
             $stmt = $this->conn->prepareWrite(
                 "INSERT INTO 202_subscriptions
                     (user_id, customer_id, external_sub_id, plan_name, amount, currency,
@@ -149,12 +151,13 @@ final class MysqlSubscriptionRepository
                     billing_interval = VALUES(billing_interval),
                     billing_interval_count = VALUES(billing_interval_count),
                     status_before_cancel = CASE
+                        WHEN status = 'past_due' AND VALUES(status) = 'past_due' THEN status_before_cancel
                         WHEN VALUES(status) <> 'canceled' THEN NULL
                         WHEN status = 'canceled' THEN status_before_cancel
                         ELSE COALESCE(status_before_cancel, status)
                     END,
                     status = VALUES(status),
-                    mrr = VALUES(mrr),
+                    mrr = IF(status = 'past_due' AND status_before_cancel = 'trialing', 0, VALUES(mrr)),
                     current_period_start = VALUES(current_period_start),
                     current_period_end = VALUES(current_period_end),
                     grace_days = VALUES(grace_days),

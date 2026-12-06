@@ -216,6 +216,36 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
         ]);
     }
 
+    public function testRefreshingPastDueBeforeManualCancellationDoesNotCreatePaidChurn(): void
+    {
+        $now = time();
+        $periodEnd = $now - self::GRACE - self::DAY;
+        $customer = self::customer();
+        $api = new LtvController(self::db(), self::USER);
+        $ids = [
+            'trialing' => self::subscription($customer, 'trialing', $periodEnd, 0.0),
+            'paused' => self::subscription($customer, 'paused', $periodEnd),
+        ];
+        self::sweep();
+        foreach ($ids as $origin => $id) {
+            $externalId = self::externalId($id);
+            $api->upsertSubscription([
+                'external_sub_id' => $externalId, 'customer_id' => $customer, 'amount' => 10,
+                'status' => 'past_due', 'current_period_start' => $periodEnd - 30 * self::DAY,
+                'current_period_end' => $periodEnd,
+            ]);
+            $api->subscriptionEvent($externalId, ['event_type' => 'cancel']);
+            $row = self::row('SELECT status, status_before_cancel FROM 202_subscriptions WHERE subscription_id = ' . $id);
+            self::assertSame(['status' => 'canceled', 'status_before_cancel' => $origin], $row);
+        }
+        $measures = new PaybackMeasures(new Connection(self::db()));
+        $subscriptions = $measures->subscriptions(self::USER, 'ppc_network', 'USD', time() + 1);
+        self::assertCount(1, $subscriptions);
+        self::assertSame([0, 0, 0.0], [
+            $subscriptions[0]['paying_customers'], $subscriptions[0]['canceled_in_window'], $subscriptions[0]['exposure_months'],
+        ]);
+    }
+
     public function testTheBillingSystemsLaterWordDecides(): void
     {
         $now = time();
@@ -240,6 +270,20 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
             [self::sub($trial)[0], self::sub($pause)[0], self::sub($extended)[0], self::sub($converted)[0]]
         );
 
+        foreach (['trialing' => $trial, 'paused' => $pause] as $origin => $id) {
+            $period = self::row('SELECT current_period_start, current_period_end FROM 202_subscriptions WHERE subscription_id = ' . $id);
+            $api->upsertSubscription([
+                'external_sub_id' => self::externalId($id), 'customer_id' => $c, 'amount' => 10,
+                'status' => 'past_due', 'current_period_start' => (int) $period['current_period_start'],
+                'current_period_end' => (int) $period['current_period_end'],
+            ]);
+            $refreshed = self::row('SELECT status_before_cancel, mrr FROM 202_subscriptions WHERE subscription_id = ' . $id);
+            self::assertSame($origin, $refreshed['status_before_cancel']);
+            if ($origin === 'trialing') {
+                self::assertSame(0.0, (float) $refreshed['mrr']);
+            }
+        }
+
         // The lapsed trial's first charge, and the pause resumed by an upsert.
         $api->subscriptionEvent(self::externalId($trial), ['event_type' => 'renewal', 'transaction_id' => 'ch_2']);
         $api->upsertSubscription([
@@ -249,6 +293,9 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
         $report = self::sweep();
         self::assertSame([0, 0], [$report['past_due'], $report['canceled']], LtvMaintenance::summary($report));
         self::assertSame(['active', 'active'], [self::sub($trial)[0], self::sub($pause)[0]]);
+        foreach ([$trial, $pause] as $id) {
+            self::assertNull(self::row('SELECT status_before_cancel FROM 202_subscriptions WHERE subscription_id = ' . $id)['status_before_cancel']);
+        }
         $rollups = self::row('SELECT mrr, active_subscription_count FROM 202_customers WHERE customer_id = ' . $c);
         self::assertSame(['30.00000', '3'], [$rollups['mrr'], $rollups['active_subscription_count']]);
     }
