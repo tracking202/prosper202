@@ -509,6 +509,38 @@ final class BidReportIntegrationTest extends TestCase
         self::assertEqualsWithDelta(1.0, (float) $d['measured']['repeat_orders_per_year'], 0.05);
     }
 
+    public function testSubscriptionMeasurementsRespectTheObservationTime(): void
+    {
+        $now = time();
+        $tomorrow = $now + 86400;
+        $userId = self::USER;
+        $params = ['aff_campaign_id' => (string) self::$customersCampaign, 'conv_rate_pct' => '1'];
+
+        self::$db->begin_transaction();
+        try {
+            self::$db->query("UPDATE 202_subscriptions SET canceled_at = $tomorrow
+                WHERE user_id = $userId AND external_sub_id = 'bids-sub-1'");
+            self::assertSame(1, self::$db->affected_rows);
+            self::$db->query("UPDATE 202_subscriptions SET started_at = $tomorrow, mrr = 60
+                WHERE user_id = $userId AND external_sub_id = 'bids-sub-25'");
+            self::assertSame(1, self::$db->affected_rows);
+
+            $current = (new BidReport(self::$db, $userId, $now))->read($params)['data']['measured'];
+            self::assertSame(19, $current['subscriptions_active']);
+            self::assertSame(4, $current['subscriptions_canceled_90d']);
+            self::assertEqualsWithDelta(4 / 23 / 3 * 100, $current['monthly_churn_pct'], 0.00001);
+            self::assertSame(40.0, $current['monthly_price']);
+
+            $next = (new BidReport(self::$db, $userId, $tomorrow))->read($params)['data']['measured'];
+            self::assertSame(20, $next['subscriptions_active']);
+            self::assertSame(5, $next['subscriptions_canceled_90d']);
+            self::assertEqualsWithDelta(5 / 25 / 3 * 100, $next['monthly_churn_pct'], 0.00001);
+            self::assertSame(41.0, $next['monthly_price']);
+        } finally {
+            self::$db->rollback();
+        }
+    }
+
     public function testAnOrdersModelIsNotPricedAtASubscriptionsPrice(): void
     {
         $d = $this->bids([

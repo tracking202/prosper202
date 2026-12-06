@@ -19,8 +19,8 @@ use UnexpectedValueException;
  *  - repeat orders a year: orders after each customer's first, over the
  *    years since each was first seen (at least a month each, so a customer
  *    of last week does not count as a year's buyer);
- *  - monthly churn: subscriptions cancelled in the last 90 days over those
- *    at risk then (active now, or cancelled in the window), a month's share,
+ *  - monthly churn: subscriptions cancelled in the 90 days through the
+ *    observation time over those at risk (active then or cancelled in the window), a month's share,
  *    as GET /ltv/mrr defines it for the account;
  *  - monthly price: the average MRR of the active subscriptions in the
  *    account's currency.
@@ -61,16 +61,20 @@ final class MeasuredCustomers
 
         $stmt = $this->conn->prepareRead(
             "SELECT COALESCE(SUM(s.status = 'active'), 0) AS active,
-                    COALESCE(SUM(s.status = 'canceled' AND s.canceled_at >= ?), 0) AS canceled_90d,
+                    COALESCE(SUM(s.status = 'canceled' AND s.canceled_at BETWEEN ? AND ?), 0) AS canceled_90d,
                     COALESCE(SUM(s.status = 'active' AND s.currency = ?), 0) AS priced,
                     AVG(CASE WHEN s.status = 'active' AND s.currency = ? THEN s.mrr END) AS monthly_price
                FROM 202_subscriptions s
                INNER JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
                INNER JOIN 202_clicks ck ON ck.click_id = c.first_click_id AND ck.user_id = c.user_id
-              WHERE s.user_id = ? AND c.merged_into_customer_id IS NULL
+              WHERE s.user_id = ? AND s.started_at <= ? AND c.merged_into_customer_id IS NULL
                 AND ck.aff_campaign_id = ? AND " . LatestVisit::isLatest('ck')
         );
-        $this->conn->bind($stmt, 'issii', [$now - self::CHURN_WINDOW, $currency, $currency, $userId, $campaignId]);
+        $this->conn->bind(
+            $stmt,
+            'iissiii',
+            [$now - self::CHURN_WINDOW, $now, $currency, $currency, $userId, $now, $campaignId]
+        );
         $subs = $this->conn->fetchOne($stmt);
         if ($orders === null || $subs === null) {
             // An aggregate always answers one row: none is a failure, not "no customers".
