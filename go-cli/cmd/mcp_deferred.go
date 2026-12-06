@@ -316,6 +316,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  "Each location's class (scale, keep, early, pull, exclude), bid_adjustment (0.25 = +25%), chance_beats_target and estimate range. exports holds the lists to paste, for the person to paste: nothing is changed on any platform. unplaced is the spend GeoIP could not place.",
 		Words: []string{"geo bid adjustments", "location bid adjustments", "which countries to scale", "country performance", "region performance", "city performance", "exclude countries", "geo targeting", "how sure", "location exclusions"}},
 
+	// Analyze › Wasted Spend: the odds each row loses money, the money wasted, and lists to paste into ad platforms.
+	{Name: "report_waste", Command: []string{"report", "waste"}, Title: "Wasted spend and lists to paste", Kind: mcpRead, Omit: append([]string{"fixes"}, rareFilters...),
+		Note: "Advance offset by listed until offset + listed >= matching or listed is zero. " +
+			"truncated means the scoring cap excluded rows. Totals and fixes cover all judged rows. " +
+			"fixes holds each platform's lists to paste (text), for the person to paste: nothing is changed on any platform.",
+		Words: []string{"wasted spend", "wasted ad spend", "losing money", "negative keywords", "exclusion list", "placement exclusions", "bid adjustments", "google ads", "meta ads", "tiktok ads", "microsoft ads", "how sure"}},
+
 	// Analyze › Client Report: a window written up in sentences, from totals only.
 	{Name: "report_client", Command: []string{"report", "client"}, Title: "Client report for a date range", Kind: mcpRead,
 		Omit:  append([]string{"html"}, rareFilters...),

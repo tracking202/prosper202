@@ -237,6 +237,11 @@ class CapabilitiesController
                     // chance of beating the CPA or ROAS target and the bid
                     // change it earns (`p202 report geo`).
                     'report_geo' => true,
+                    // GET /reports/waste: each breakdown row's odds of losing
+                    // money, the wasted total, and lists to paste into each
+                    // ad platform. `report losers` reads each row's
+                    // `sure_over_target` from it, page by page (`offset`).
+                    'report_waste' => true,
                     // GET /reports/fatigue: each ad's trend, the odds it is
                     // wearing out, the day it will cost more per sale than
                     // the target and the day its replacement should be live
