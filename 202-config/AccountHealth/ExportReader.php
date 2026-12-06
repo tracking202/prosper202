@@ -396,7 +396,7 @@ final class ExportReader
         $metrics = [];
         foreach ($columns as $key => $i) {
             $cell = $row[$i] ?? '';
-            if (in_array(strtolower($cell), self::EMPTY_DIMENSIONS, true)) {
+            if ($cell === '' || strtolower($cell) === 'n/a') {
                 continue;
             }
             if (!array_key_exists($i, $moneyColumns) && preg_match('/[\p{L}\p{Sc}]/u', $cell) === 1) {
@@ -404,7 +404,7 @@ final class ExportReader
             }
             self::parseMoneyCell($cell);
             $number = Numbers::num($cell);
-            if (!is_finite($number) || preg_match('/[0-9]/', $cell) !== 1) {
+            if (!is_finite($number)) {
                 throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
             }
             $metrics[$key] = $number;
@@ -415,19 +415,15 @@ final class ExportReader
 
     /**
      * @param array<string, float> $detail
-     * @param array<string, true> $units
      * @param list<array{values: array<string, float>, units: array<string, true>}> $reported
      */
-    private static function totalsAgree(array $detail, array $units, array $reported): bool
+    private static function totalsAgree(array $detail, array $reported): bool
     {
-        if ($detail === [] || count($units) > 1) {
+        if ($detail === []) {
             return false;
         }
         foreach ($reported as $total) {
             $candidate = $total['values'];
-            if (array_diff_key($total['units'], $units) !== []) {
-                continue;
-            }
             if (array_diff_key($candidate, $detail) !== []) {
                 continue;
             }
@@ -454,10 +450,7 @@ final class ExportReader
     private static function reconcileTotals(array $detail, array $units, array $ambiguous, array $reported): int
     {
         $match = null;
-        // Every metric seen in any candidate must appear in the confirming total.
-        foreach ($ambiguous as $row) {
-            $detail += array_fill_keys(array_keys($row['values']), 0.0);
-        }
+        $unitsAgree = false;
         for ($mask = 0; $mask < 1 << count($ambiguous); $mask++) {
             $sum = $detail;
             $maskUnits = $units;
@@ -467,18 +460,31 @@ final class ExportReader
                 }
                 $maskUnits += $row['units'];
                 foreach ($row['values'] as $key => $amount) {
-                    $sum[$key] += $amount;
+                    $sum[$key] = ($sum[$key] ?? 0.0) + $amount;
                 }
             }
-            if (self::totalsAgree($sum, $maskUnits, $reported)) {
+            if (self::totalsAgree($sum, $reported)) {
                 if ($match !== null) {
                     throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
                 }
                 $match = $mask;
+                // Currency must support the unique numeric interpretation.
+                // It cannot by itself distinguish a candidate from a subtotal.
+                $unitsAgree = count($maskUnits) <= 1 && self::totalsAgree(
+                    $sum,
+                    array_values(array_filter(
+                        $reported,
+                        static fn (array $total): bool => array_diff_key($total['units'], $maskUnits) === []
+                    ))
+                );
             }
         }
 
-        return $match ?? throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
+        if ($match === null || !$unitsAgree) {
+            throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
+        }
+
+        return $match;
     }
 
     /**

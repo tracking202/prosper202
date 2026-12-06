@@ -27,7 +27,7 @@ final class Numbers
         if (preg_match(self::DASHES, $s) === 1) {
             return 0.0;
         }
-        $neg = preg_match('/^\(.*\)$/s', $s) === 1 || str_starts_with($s, '-');
+        $neg = preg_match('/^\(.*\)$/s', $s) === 1 || str_starts_with($s, '-') || str_starts_with($s, '−');
         $s = (string) preg_replace('/[^0-9.,]/', '', $s);
         if (preg_match('/^[1-9][0-9]{0,2}(\.[0-9]{3})+(,[0-9]+)?$/D', $s) === 1) {
             $s = str_replace('.', '', $s);

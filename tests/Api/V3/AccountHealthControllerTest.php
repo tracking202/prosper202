@@ -442,6 +442,36 @@ final class AccountHealthControllerTest extends TestCase
         ]);
     }
 
+    public function testCurrencyDoesNotTurnAnIndistinguishableZeroRowIntoATotal(): void
+    {
+        $this->expectException(ValidationException::class);
+        (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign,Campaign type,Cost,Currency code\nOak,Search,48,EUR\n"
+                . "Total: Search campaigns,Search,0,CHF\nTotal: Account,,48,EUR\n",
+        ]);
+    }
+
+    public function testAnExcludedSubtotalDoesNotSupplyAMissingZero(): void
+    {
+        $this->expectException(ValidationException::class);
+        (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign,Campaign type,Cost (EUR),Clicks\nOak,Search,48,\n"
+                . "Total: Search campaigns,Search,19,7\nTotal: Account,,48,0\n",
+        ]);
+    }
+
+    public function testReconciledDashZerosAndSignedConversionsCarryThroughToTheReport(): void
+    {
+        $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign,Campaign type,Cost (EUR),Clicks,Conversions\nOak,Search,41,--,−5\n"
+                . "Total: Search campaigns,Search,17,0,−2\nTotal: Account,,58,--,−7\n",
+        ])['data'];
+
+        self::assertSame(58.0, $answer['totals']['cost']);
+        self::assertSame(-7.0, $answer['totals']['conversions']);
+        self::assertSame(2, $answer['read']['campaigns']);
+    }
+
     /** @dataProvider unreconciledCampaignClicks */
     public function testUnreliableClickMetricsCannotResolveCampaignTotals(array $clicks): void
     {
