@@ -15,6 +15,8 @@ use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\MysqlCustomerRepository;
+use Prosper202\Ltv\MysqlSubscriptionRepository;
 
 /**
  * A campaign's economics and target bids against a real server: the
@@ -509,7 +511,56 @@ final class BidReportIntegrationTest extends TestCase
         self::assertEqualsWithDelta(1.0, (float) $d['measured']['repeat_orders_per_year'], 0.05);
     }
 
-    public function testSubscriptionMeasurementsRespectTheObservationTime(): void
+    public function testScheduledCancellationKeepsPriceAndExposureUntilItTakesEffect(): void
+    {
+        $userId = self::USER;
+        $at = time() + 3600;
+        $params = ['aff_campaign_id' => (string) self::$customersCampaign, 'conv_rate_pct' => '1', 'horizon_months' => '2'];
+        $read = static fn (int $now): array => (new BidReport(self::$db, $userId, $now))->read($params)['data'];
+        $conn = new Connection(self::$db);
+        $subscriptions = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
+        $sub = self::$db->query("SELECT s.subscription_id, s.updated_at AS subscription_updated, c.customer_id,
+                c.mrr, c.active_subscription_count, c.updated_at
+            FROM 202_subscriptions s JOIN 202_customers c ON c.user_id = s.user_id AND c.customer_id = s.customer_id
+            WHERE s.user_id = $userId AND s.external_sub_id = 'bids-sub-25'")->fetch_assoc();
+        $id = (int) $sub['subscription_id'];
+
+        try {
+            self::$db->query("UPDATE 202_subscriptions SET amount = 180, mrr = 180 WHERE subscription_id = $id");
+            $control = $read($at - 1);
+            $subscriptions->recordEvent($userId, 'bids-sub-25', 'cancel', ['occurred_at' => $at]);
+            $before = $read($at - 1);
+            $boundary = $read($at);
+            self::assertSame($control['measured'], $before['measured']);
+            self::assertSame($control['result'], $before['result']);
+            self::assertSame(20, $before['measured']['subscriptions_active']);
+            self::assertSame(5, $before['measured']['subscriptions_canceled_90d']);
+            self::assertSame(['value' => 47.0, 'source' => 'measured'], $before['inputs']['order_value']);
+            self::assertSame(47.0, $before['result']['first_sale_revenue']);
+            self::assertEqualsWithDelta(47 * (2 - 5 / 25 / 3), $before['result']['lifetime_revenue'], 0.00001);
+            self::assertSame(19, $boundary['measured']['subscriptions_active']);
+            self::assertSame(6, $boundary['measured']['subscriptions_canceled_90d']);
+            self::assertSame(['value' => 10.0, 'source' => 'payout'], $boundary['inputs']['order_value']);
+            self::assertSame(10.0, $boundary['result']['first_sale_revenue']);
+            self::assertEqualsWithDelta(10 * (2 - 6 / 25 / 3), $boundary['result']['lifetime_revenue'], 0.00001);
+            self::assertSame($boundary['measured'], $read($at + 1)['measured']);
+            self::assertSame($boundary['result'], $read($at + 1)['result']);
+
+            self::$db->query("UPDATE 202_subscriptions SET status = 'paused', canceled_at = NULL,
+                canceled_from_status = NULL WHERE subscription_id = $id");
+            $subscriptions->recordEvent($userId, 'bids-sub-25', 'cancel', ['occurred_at' => $at]);
+            self::assertSame(19, $read($at - 1)['measured']['subscriptions_active']);
+        } finally {
+            self::$db->query("UPDATE 202_subscriptions SET amount = 40, mrr = 40, status = 'active',
+                canceled_at = NULL, canceled_from_status = NULL, updated_at = " . (int) $sub['subscription_updated']
+                . " WHERE subscription_id = $id");
+            self::$db->query('UPDATE 202_customers SET mrr = ' . (float) $sub['mrr']
+                . ', active_subscription_count = ' . (int) $sub['active_subscription_count']
+                . ', updated_at = ' . (int) $sub['updated_at'] . ' WHERE customer_id = ' . (int) $sub['customer_id']);
+        }
+    }
+
+    public function testFutureStartsAreExcludedFromSubscriptionMeasurements(): void
     {
         $now = time();
         $tomorrow = $now + 86400;
@@ -518,17 +569,14 @@ final class BidReportIntegrationTest extends TestCase
 
         self::$db->begin_transaction();
         try {
-            self::$db->query("UPDATE 202_subscriptions SET canceled_at = $tomorrow
-                WHERE user_id = $userId AND external_sub_id = 'bids-sub-1'");
-            self::assertSame(1, self::$db->affected_rows);
             self::$db->query("UPDATE 202_subscriptions SET started_at = $tomorrow, mrr = 60
                 WHERE user_id = $userId AND external_sub_id = 'bids-sub-25'");
             self::assertSame(1, self::$db->affected_rows);
 
             $current = (new BidReport(self::$db, $userId, $now))->read($params)['data']['measured'];
             self::assertSame(19, $current['subscriptions_active']);
-            self::assertSame(4, $current['subscriptions_canceled_90d']);
-            self::assertEqualsWithDelta(4 / 23 / 3 * 100, $current['monthly_churn_pct'], 0.00001);
+            self::assertSame(5, $current['subscriptions_canceled_90d']);
+            self::assertEqualsWithDelta(5 / 24 / 3 * 100, $current['monthly_churn_pct'], 0.00001);
             self::assertSame(40.0, $current['monthly_price']);
 
             $next = (new BidReport(self::$db, $userId, $tomorrow))->read($params)['data']['measured'];

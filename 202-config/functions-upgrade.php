@@ -5897,6 +5897,8 @@ class UPGRADE
                 // Each campaign's unit economics, which the target bids are
                 // worked out from (Prosper202\Bids\CampaignEconomics).
                 \Prosper202\Database\Tables\CampaignTables::campaignEconomics(),
+                // Target Bids measures scheduled cancellations as of the report time.
+                \Prosper202\Database\Tables\LtvTables::subscriptions(),
                 // Consent: the banner's settings, off for the accounts already
                 // here (_upgrade_consent_banner()), and the record of each
                 // visitor's choice with the wording it was made under

@@ -59,21 +59,24 @@ final class MeasuredCustomers
         $this->conn->bind($stmt, 'iii', [$now, $userId, $campaignId]);
         $orders = $this->conn->fetchOne($stmt);
 
+        $active = "(s.status = 'active' OR (s.status = 'canceled' AND s.canceled_from_status = 'active'
+            AND s.canceled_at > observation.at_time))";
         $stmt = $this->conn->prepareRead(
-            "SELECT COALESCE(SUM(s.status = 'active'), 0) AS active,
-                    COALESCE(SUM(s.status = 'canceled' AND s.canceled_at BETWEEN ? AND ?), 0) AS canceled_90d,
-                    COALESCE(SUM(s.status = 'active' AND s.currency = ?), 0) AS priced,
-                    AVG(CASE WHEN s.status = 'active' AND s.currency = ? THEN s.mrr END) AS monthly_price
+            "SELECT COALESCE(SUM($active), 0) AS active,
+                    COALESCE(SUM(s.status = 'canceled' AND s.canceled_at BETWEEN ? AND observation.at_time), 0) AS canceled_90d,
+                    COALESCE(SUM($active AND s.currency = ?), 0) AS priced,
+                    AVG(CASE WHEN $active AND s.currency = ? THEN s.mrr END) AS monthly_price
                FROM 202_subscriptions s
                INNER JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
                INNER JOIN 202_clicks ck ON ck.click_id = c.first_click_id AND ck.user_id = c.user_id
-              WHERE s.user_id = ? AND s.started_at <= ? AND c.merged_into_customer_id IS NULL
+               CROSS JOIN (SELECT ? AS at_time) observation
+              WHERE s.user_id = ? AND s.started_at <= observation.at_time AND c.merged_into_customer_id IS NULL
                 AND ck.aff_campaign_id = ? AND " . LatestVisit::isLatest('ck')
         );
         $this->conn->bind(
             $stmt,
-            'iissiii',
-            [$now - self::CHURN_WINDOW, $now, $currency, $currency, $userId, $now, $campaignId]
+            'issiii',
+            [$now - self::CHURN_WINDOW, $currency, $currency, $now, $userId, $campaignId]
         );
         $subs = $this->conn->fetchOne($stmt);
         if ($orders === null || $subs === null) {
