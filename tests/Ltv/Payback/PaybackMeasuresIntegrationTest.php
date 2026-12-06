@@ -392,7 +392,7 @@ final class PaybackMeasuresIntegrationTest extends TestCase
     }
 
     /** @dataProvider paymentTrackingModes */
-    public function testSchedulingAPausedPlanDoesNotAddPayingCustomersOrExposure(bool $recordsPayments): void
+    public function testPausedCancellationDoesNotChangePayingCustomersOrChurn(bool $recordsPayments): void
     {
         $this->exec("UPDATE 202_subscriptions SET status = 'paused' WHERE subscription_id = 6");
         if (!$recordsPayments) {
@@ -404,13 +404,22 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         $measures = new PaybackMeasures($conn);
         $controller = new PaybackController(self::$db, 1);
         $params = ['gross_margin_pct' => '80', 'period' => 'alltime', 'other_spend' => '300'];
-        $baseline = $controller->payback($params, $asOf)['total'];
-        $before = $measures->subscriptions(1, 'ppc_network', 'USD', $asOf);
+        $effectiveAt = $asOf + 1;
+        $snapshots = [$asOf, $effectiveAt, $effectiveAt + 1];
+        $baseline = [];
+        foreach ($snapshots as $time) {
+            $baseline[$time] = [
+                $controller->payback($params, $time)['total'],
+                $measures->subscriptions(1, 'ppc_network', 'USD', $time),
+            ];
+        }
 
-        $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $asOf + 1, 'currency' => 'USD']);
+        $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $effectiveAt, 'currency' => 'USD']);
 
-        self::assertSame($baseline, $controller->payback($params, $asOf)['total']);
-        self::assertSame($before, $measures->subscriptions(1, 'ppc_network', 'USD', $asOf));
+        foreach ($snapshots as $time) {
+            self::assertSame($baseline[$time][0], $controller->payback($params, $time)['total']);
+            self::assertSame($baseline[$time][1], $measures->subscriptions(1, 'ppc_network', 'USD', $time));
+        }
     }
 
     public function testUnknownHistoricalScheduledCancellationIsReported(): void

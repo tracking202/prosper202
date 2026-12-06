@@ -255,7 +255,7 @@ final class PaybackMeasures
                     COALESCE(SUM($billing AND s.currency = ?), 0) AS active,
                     COALESCE(SUM($billing AND s.currency = ? AND s.billing_interval = 'year'), 0)
                         AS active_annual,
-                    COALESCE(SUM(s.status = 'canceled' AND s.currency = ? AND s.canceled_at >= ?
+                    COALESCE(SUM(s.status = 'canceled' AND $exposed AND s.currency = ? AND s.canceled_at >= ?
                         AND s.canceled_at <= ? AND $billsFrom IS NOT NULL AND $billsFrom <= s.canceled_at), 0)
                         AS canceled_in_window,
                     COALESCE(SUM(CASE WHEN s.currency = ? AND $exposed
