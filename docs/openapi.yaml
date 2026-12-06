@@ -5197,7 +5197,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, text, window, previous_window, campaigns_truncated, timezone, currency]
+                required: [data, text, window, previous_window, campaigns_truncated, timezone, currency, unmatched_conversions]
                 properties:
                   data:
                     type: object
@@ -5227,6 +5227,19 @@ paths:
                   campaigns_truncated:
                     type: boolean
                     description: More than 500 campaigns had traffic in a window. Account totals remain complete and the report omits campaign-level explanations for changes.
+                  unmatched_conversions:
+                    type: object
+                    description: Account-level inbound conversions that could not be matched to a click in the current report window.
+                    required: [conversions, complete]
+                    properties:
+                      conversions:
+                        type: integer
+                        description: Count of unmatched conversions observed for the current window.
+                      complete:
+                        type: boolean
+                        description: Whether the count covers the entire current report window.
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
                   other_currencies:
                     type: array
                     description: Current revenue recorded outside the account currency within the selected filters.
