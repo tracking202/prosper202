@@ -408,7 +408,7 @@ final class CohortMeasures
         $occurred = LocalTime::datetimeSql('re.occurred_at', $timezone, $now);
         $stmt = $this->conn->prepareRead(
             "WITH voids AS (
-                 SELECT DISTINCT user_id, idempotency_key FROM 202_revenue_events
+                 SELECT DISTINCT idempotency_key FROM 202_revenue_events
                  WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
              )
              SELECT $sourceColumns,
@@ -418,7 +418,7 @@ final class CohortMeasures
                     COALESCE(SUM(re.currency <> ?), 0) AS other_currency
              FROM $population cu
              INNER JOIN 202_revenue_events re ON re.customer_id = cu.customer_id AND re.user_id = cu.user_id
-             LEFT JOIN voids vd ON vd.user_id = re.user_id AND vd.idempotency_key = CASE
+             LEFT JOIN voids vd ON vd.idempotency_key = CASE
                  WHEN re.conv_id IS NOT NULL THEN CONCAT('void:conv:', re.conv_id)
                  WHEN re.idempotency_key LIKE 'reinstate:conv:%'
                      THEN CONCAT('void:', SUBSTRING(re.idempotency_key, 11))
@@ -504,9 +504,9 @@ final class CohortMeasures
                     SELECT pr.customer_id, MIN(pr.occurred_at) AS first_paid, MAX(pr.occurred_at) AS last_paid
                     FROM 202_revenue_events pr
                     LEFT JOIN (
-                        SELECT DISTINCT user_id, idempotency_key FROM 202_revenue_events
+                        SELECT DISTINCT idempotency_key FROM 202_revenue_events
                         WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
-                    ) vd ON vd.user_id = pr.user_id AND vd.idempotency_key = CASE
+                    ) vd ON vd.idempotency_key = CASE
                         WHEN pr.conv_id IS NOT NULL THEN CONCAT('void:conv:', pr.conv_id)
                         WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
                             THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
