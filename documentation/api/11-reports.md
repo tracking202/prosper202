@@ -732,7 +732,9 @@ How it is worked out:
   the days carry revenue, revenue and ROAS follow. Pacing shows monetary
   results only when the report's revenue amounts reconcile with counted
   transactions in the account currency. Spend and conversion pacing remain
-  available when revenue cannot be verified.
+  available when revenue cannot be verified. An observed day needs its own
+  revenue evidence, and the month-to-date total needs evidence from this
+  month. Earlier days can still inform the forecast.
 - **The plan.** The budget left over the days left is the even pace
   (`even_pace`); `schedule` spreads it by the weekday pattern so the last day
   lands on the budget. `daily_budget` is the even pace, or the target's daily

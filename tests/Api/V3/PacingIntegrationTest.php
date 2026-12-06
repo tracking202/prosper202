@@ -244,6 +244,42 @@ final class PacingIntegrationTest extends TestCase
         }
     }
 
+    public function testRevenueEvidenceStaysOnItsObservedDayAndMonth(): void
+    {
+        $source = self::$networks['search'];
+        $user = self::USER;
+        $november = self::localTime('2026-11-30 12:00:00');
+        $december = self::localTime('2026-12-04 12:00:00');
+        $read = fn (): array => $this->pacing(['ppc_network_id' => (string) $source]);
+        self::$db->begin_transaction();
+        try {
+            $this->stampPacingRevenue($source, $november, 0);
+            self::q("UPDATE 202_conversion_logs SET explicit_zero_payout = 1 WHERE user_id = $user AND click_time = $november");
+
+            $priorZero = $read();
+            self::assertNull($priorZero['so_far']['revenue']);
+            self::assertNull($priorZero['days'][3]['revenue']);
+            self::assertNull($priorZero['forecast']['revenue']);
+
+            $this->stampPacingRevenue($source, $december, 0);
+            self::q("UPDATE 202_conversion_logs SET explicit_zero_payout = 1 WHERE user_id = $user AND click_time = $december");
+            $currentZero = $read();
+            self::assertSame(0.0, $currentZero['so_far']['revenue']);
+            self::assertSame(0.0, $currentZero['days'][3]['revenue']);
+            self::assertNull($currentZero['days'][4]['revenue']);
+            self::assertNull($currentZero['forecast']['roas']);
+
+            self::q("UPDATE 202_dataengine SET income = 30 WHERE user_id = $user
+                AND ppc_network_id = $source AND click_time = $november");
+            self::q("UPDATE 202_conversion_logs SET click_payout = 30 WHERE user_id = $user AND click_time = $november");
+            $withHistory = $read();
+            self::assertSame(0.0, $withHistory['so_far']['revenue']);
+            self::assertGreaterThan(0.0, $withHistory['forecast']['roas']);
+        } finally {
+            self::$db->rollback();
+        }
+    }
+
     private function stampPacingRevenue(int $network, int $time, int $payout): void
     {
         $user = self::USER;

@@ -44,26 +44,26 @@ final class Pacing
         $target = self::positive($asked['target_cpa'] ?? null);
         $daily = self::positive($asked['daily_budget'] ?? null);
         $todayN = PaceEngine::dayOf($today);
+        $T = PaceEngine::ymd($todayN);
+        $monthStart = $todayN - $T['day'] + 1;
         $rule = PaceEngine::RULES[$platform];
 
         $rows = [];
         $hasRev = false;
+        $hasMtdRevenue = false;
         foreach ($days as $day) {
+            $date = PaceEngine::dayOf($day['date']);
+            $observed = $day['revenue'] != 0.0 || ($day['revenue_recorded'] ?? false);
             $rows[] = [
-                'date' => PaceEngine::dayOf($day['date']),
+                'date' => $date,
                 'spend' => $day['cost'],
                 'conv' => $day['conversions'],
-                'rev' => $day['revenue'],
+                'rev' => $observed ? $day['revenue'] : null,
             ];
-            $hasRev = $hasRev || $day['revenue'] != 0.0 || ($day['revenue_recorded'] ?? false);
-        }
-        if (!$hasRev) {
-            foreach ($rows as $i => $row) {
-                $rows[$i]['rev'] = null;
-            }
+            $hasRev = $hasRev || $observed;
+            $hasMtdRevenue = $hasMtdRevenue || ($observed && $date >= $monthStart);
         }
 
-        $T = PaceEngine::ymd($todayN);
         $dim = PaceEngine::daysIn($T['y'], $T['m']);
         $month = [
             'month' => sprintf('%04d-%02d', $T['y'], $T['m'] + 1),
@@ -123,7 +123,7 @@ final class Pacing
             'so_far' => [
                 'spend' => $mtd['spend'],
                 'conversions' => $mtd['conv'],
-                'revenue' => $mtd['rev'],
+                'revenue' => $hasMtdRevenue ? $mtd['rev'] : null,
                 'cpa' => $mtd['conv'] > 0 ? $mtd['spend'] / $mtd['conv'] : null,
             ],
             'forecast' => [
@@ -165,7 +165,7 @@ final class Pacing
                 'date' => PaceEngine::dateOf($d['date']),
                 'spend' => $d['spend'],
                 'conversions' => $d['conv'],
-                'revenue' => $d['rev'],
+                'revenue' => $d['gap'] && !$hasMtdRevenue ? null : $d['rev'],
             ], array_filter($r['all'], static fn (array $d): bool => $d['date'] >= $r['month']['start']))),
             'notes' => $notes,
         ];
