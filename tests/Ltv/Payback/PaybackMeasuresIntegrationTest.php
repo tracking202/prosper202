@@ -74,7 +74,7 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         foreach (
             [
             '202_clicks', '202_click_latest_visits', '202_customers', '202_subscriptions', '202_revenue_events',
-            '202_ppc_accounts', '202_ppc_networks', '202_aff_campaigns',
+            '202_ppc_accounts', '202_ppc_networks', '202_aff_campaigns', '202_dataengine',
             ] as $table
         ) {
             self::$db->query("TRUNCATE TABLE $table");

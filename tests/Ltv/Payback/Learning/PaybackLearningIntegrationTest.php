@@ -16,6 +16,9 @@ use Prosper202\Ltv\Payback\Learning\FitDeadline;
 use Prosper202\Ltv\Payback\Learning\FitTimedOut;
 use Prosper202\Ltv\Payback\Learning\History;
 use Prosper202\Ltv\Payback\Learning\PaybackHistory;
+use Prosper202\Ltv\Payback\Learning\PaybackLifetimeFigures;
+use Prosper202\Ltv\Payback\Learning\Subscriptions;
+use Prosper202\Ltv\Payback\PaybackMeasures;
 use Prosper202\Ltv\Payback\Learning\PaybackLearner;
 use Prosper202\Ltv\Payback\Learning\PaybackLearning;
 use Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh;
@@ -315,6 +318,63 @@ final class PaybackLearningIntegrationTest extends TestCase
         $h = (new PaybackHistory($this->conn()))->read(1, 'USD', 'UTC', self::$now);
         self::assertSame([1], $h->subCustomer, 'a trial with no payment is not a subscriber');
         self::assertSame([$t0, 40.0, false], [$h->subStart[0], $h->subFirst[0], $h->subTrial[0]]);
+    }
+
+    public function testPaidLearningAndBenchmarkExcludeIneligibleCancellations(): void
+    {
+        $now = self::$now;
+        $start = $now - 65 * self::DAY;
+        $end = $now - 5 * self::DAY;
+        $future = $now + 5 * self::DAY;
+        $history = new PaybackHistory($this->conn());
+        $measures = new PaybackMeasures($this->conn());
+        $read = fn (): History => $history->read(1, 'USD', 'UTC', $now);
+        $measured = fn (): array => $measures->subscriptions(1, 'ppc_network', 'USD', $now);
+
+        $this->subscription([1, 1, 1, 'USD', 'month', 'active', $start, null, $future, 40.0]);
+        $this->subscription([2, 1, 2, 'USD', 'month', 'canceled', $start, $future, $future, 40.0]);
+        $this->exec("UPDATE 202_subscriptions SET status_before_cancel = 'active' WHERE subscription_id = 2");
+        $baseline = $read();
+        $baselineMeasures = $measured();
+        self::assertSame([1, 2], $baseline->subCustomer);
+        self::assertSame([0, 0], $baseline->subEnd, 'the scheduled paid cancellation is still observed');
+
+        $this->subscription([3, 1, 3, 'USD', 'month', 'canceled', $start, $end, $end, 0.0]);
+        $this->subscription([4, 1, 4, 'USD', 'month', 'canceled', $start, $end, $end, 40.0]);
+        $this->subscription([5, 1, 5, 'USD', 'month', 'canceled', $end, $end, $end, 40.0]);
+        $this->subscription([6, 1, 6, 'USD', 'month', 'canceled', $start, $end, $end, 40.0]);
+        $this->subscription([7, 1, 7, 'USD', 'month', 'canceled', $start, $future, $future, 40.0]);
+        $this->exec("UPDATE 202_subscriptions SET status_before_cancel = 'paused' WHERE subscription_id = 4");
+        $this->exec("UPDATE 202_subscriptions SET status_before_cancel = 'active' WHERE subscription_id = 5");
+        $this->exec("UPDATE 202_subscriptions SET status_before_cancel = 'trialing' WHERE subscription_id IN (6, 7)");
+
+        $assertPaidFigures = static function (History $h) use ($baseline): void {
+            self::assertSame($baseline->subCustomer, $h->subCustomer);
+            self::assertSame($baseline->subEnd, $h->subEnd);
+            self::assertSame(Subscriptions::recentRenewals($baseline), Subscriptions::recentRenewals($h));
+            $before = PaybackLifetimeFigures::of($baseline, [])['figures'];
+            $after = PaybackLifetimeFigures::of($h, [])['figures'];
+            foreach (['churn', 'paying_customers', 'revenue_kept_12'] as $metric) {
+                self::assertSame($before[$metric], $after[$metric]);
+            }
+        };
+        $noFeed = $read();
+        $assertPaidFigures($noFeed);
+        self::assertSame($baselineMeasures, $measured());
+        self::assertSame(1, $noFeed->trialsUnpaid);
+        self::assertCount(1, $noFeed->pendingTrials);
+
+        $this->events([
+            [1, 1, 1, 'payment', 40, $start],
+            [1, 2, 2, 'payment', 40, $start],
+            [1, 4, 4, 'payment', 40, $start],
+            [1, 5, 5, 'payment', 40, $end],
+        ]);
+        $withFeed = $read();
+        $assertPaidFigures($withFeed);
+        self::assertSame($baselineMeasures, $measured());
+        self::assertSame(1, $withFeed->trialsUnpaid);
+        self::assertCount(1, $withFeed->pendingTrials);
     }
 
     public function testTheStoreKeepsAFittedModelThroughAFailure(): void

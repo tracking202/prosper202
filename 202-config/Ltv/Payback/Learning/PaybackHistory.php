@@ -25,7 +25,8 @@ use Prosper202\Database\Connection;
  * that payment (left truncation, so its earlier renewals are not taken as
  * certain). A first payment within that and more than TRIAL_DAYS after its
  * start followed a trial. An account that records no payment for any
- * subscription bills each from its start, trials never.
+ * subscription treats plans with a positive recurring price as billing from
+ * their start, with trials kept separate from paid exposure.
  *
  * The first week's signals are the customer's: their other payment days
  * within seven days of the first payment, and whether a refund or
@@ -93,7 +94,7 @@ final class PaybackHistory
         // Subscriptions by customer.
         $subs = [];
         $stmt = $this->conn->prepareRead(
-            'SELECT x.subscription_id, x.customer_id, x.billing_interval, x.billing_interval_count, x.status,
+            'SELECT x.subscription_id, x.customer_id, x.billing_interval, x.billing_interval_count, x.status, x.status_before_cancel,
                     x.started_at, x.canceled_at, x.current_period_end, x.mrr, x.amount, x.currency, ' . self::SOURCES . '
              FROM 202_subscriptions x ' . self::SOURCE_JOIN . '
              WHERE x.user_id = ? AND x.started_at <= ? AND ' . self::BUCKET . ' < ? AND ' . self::latestClick()
@@ -114,6 +115,7 @@ final class PaybackHistory
                 'id' => self::int($row['subscription_id'], 'subscription_id'),
                 'annual' => $interval === 'year',
                 'status' => (string) $row['status'],
+                'before_cancel' => $row['status_before_cancel'],
                 'started' => self::int($row['started_at'], 'started_at'),
                 'canceled' => $row['canceled_at'] === null ? null : self::int($row['canceled_at'], 'canceled_at'),
                 'period_end' => self::int($row['current_period_end'], 'current_period_end'),
@@ -235,16 +237,29 @@ final class PaybackHistory
                 }
             }
             $started = $s['started'];
-            if ($recordsPayments) {
-                if ($firstPaid === null) {
-                    // A trial that has not paid yet, or one that ended unpaid.
-                    if ($s['status'] === 'trialing') {
+            $wasCanceled = $s['status'] === 'canceled';
+            $status = $wasCanceled ? ($s['before_cancel'] ?? 'active') : $s['status'];
+            $cancellation = $wasCanceled ? ($s['canceled'] ?? $s['period_end']) : null;
+            $end = $cancellation !== null && $cancellation <= $now ? $cancellation : 0;
+
+            if ($status === 'trialing' || ($recordsPayments && $firstPaid === null)) {
+                // A known trial stays pending until its cancellation is effective.
+                // With a payment feed, older priced cancellations with no recorded
+                // payment still describe an unpaid trial.
+                $legacyUnpaid = $wasCanceled && $s['before_cancel'] === null && $s['mrr'] > 0 && $firstPaid === null;
+                if ($status === 'trialing' || $legacyUnpaid) {
+                    if ($end === 0) {
                         $h->addPendingTrial($started, $s['annual'], $s['sources']);
-                    } elseif ($s['status'] === 'canceled') {
-                        $h->addUnpaidTrial($started, min($now, $s['canceled'] ?? $now), $s['annual'], $s['sources']);
+                    } elseif ($end > $started) {
+                        $h->addUnpaidTrial($started, $end, $s['annual'], $s['sources']);
                     }
-                    continue;
                 }
+                continue;
+            }
+            if (!in_array($status, ['active', 'past_due'], true)) {
+                continue;
+            }
+            if ($recordsPayments) {
                 if ($firstPaid - $started > self::IMPORTED_AFTER_DAYS * 86400) {
                     $start = $started;
                     $from = $firstPaid;
@@ -255,7 +270,7 @@ final class PaybackHistory
                     $trial = $firstPaid - $started > self::TRIAL_DAYS * 86400;
                 }
             } else {
-                if ($s['status'] === 'trialing') {
+                if ($s['mrr'] <= 0) {
                     continue;
                 }
                 $start = $started;
@@ -263,9 +278,8 @@ final class PaybackHistory
                 $trial = false;
                 $firstAmount = $s['annual'] ? ($s['amount'] > 0 ? $s['amount'] : 12 * $s['mrr']) : $s['mrr'];
             }
-            $end = 0;
-            if ($s['status'] === 'canceled') {
-                $end = min($now, $s['canceled'] ?? $s['period_end']);
+            if ($end !== 0 && $end <= $from) {
+                continue;
             }
             $orders = [];
             $refundAt = -1;
