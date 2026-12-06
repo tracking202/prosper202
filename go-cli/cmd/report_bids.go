@@ -97,6 +97,13 @@ func bidsRouteMissing(err error, what string) error {
 	return err
 }
 
+func requireBidsProfile(cmd *cobra.Command, _ []string) error {
+	if err := rejectMultiProfile(cmd); err != nil {
+		return withHint(err, "Choose a single install with --profile and use that install's campaign ID.")
+	}
+	return nil
+}
+
 // bidsAnswer is what the command reads of GET reports/bids to tell people
 // the result; --json shows the answer whole.
 type bidsAnswer struct {
@@ -123,6 +130,8 @@ type bidsAnswer struct {
 			Name      string      `json:"name"`
 			TargetCPC json.Number `json:"target_cpc"`
 			TargetCPM json.Number `json:"target_cpm"`
+			MaxCPC    json.Number `json:"max_cpc"`
+			MaxCPM    json.Number `json:"max_cpm"`
 		} `json:"platforms"`
 		TrafficSources []struct {
 			Name      string      `json:"name"`
@@ -149,6 +158,7 @@ func bidsRows(a bidsAnswer) []map[string]interface{} {
 	add("Most to bid per click", r.MaxCPC, "breaks even over the customer's lifetime")
 	add("Breaks even on the first sale", r.FirstSaleCPC, "")
 	add("Target cost per customer", r.TargetCPA, "")
+	add("Most to pay per customer", r.MaxCPA, "breaks even over the customer's lifetime")
 	add("Profit per customer", r.LifetimeValue, "over the horizon, before ad cost")
 	add("Target ROAS", r.TargetROAS, "revenue ÷ ad spend")
 	if r.Payback != nil {
@@ -161,6 +171,7 @@ func bidsRows(a bidsAnswer) []map[string]interface{} {
 	}
 	for _, p := range a.Data.Platforms {
 		add("Target CPC on "+p.Name, p.TargetCPC, "CPM "+p.TargetCPM.String())
+		add("Most to bid per click on "+p.Name, p.MaxCPC, "CPM "+p.MaxCPM.String())
 	}
 	for _, s := range a.Data.TrafficSources {
 		add("Target CPC on traffic source "+s.Name, s.TargetCPC, "paying "+s.AvgCPC.String()+": "+strings.ReplaceAll(s.Verdict, "_", " "))
@@ -190,6 +201,7 @@ var reportBidsCmd = &cobra.Command{
 		"same for each traffic source at its own conversion rate; drivers ranks the inputs by how far a 20% change moves\n" +
 		"the target. Requires --aff-campaign-id (the INTERNAL id from `campaign list`) and a role that sees the\n" +
 		"campaign's figures.",
+	PreRunE: requireBidsProfile,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		campaignID, _ := cmd.Flags().GetString("aff_campaign_id")
 		if campaignID == "" {
@@ -262,9 +274,10 @@ func newCampaignEconomicsCmd() *cobra.Command {
 		Short: "A campaign's unit economics (order value, churn or repeat orders, margin, ...) that `report bids` reads",
 	}
 	get := &cobra.Command{
-		Use:   "get <campaign_id>",
-		Short: "Show a campaign's saved economics (null: not given)",
-		Args:  cobra.ExactArgs(1),
+		Use:     "get <campaign_id>",
+		Short:   "Show a campaign's saved economics (null: not given)",
+		Args:    cobra.ExactArgs(1),
+		PreRunE: requireBidsProfile,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !isAllDigits(args[0]) {
 				return campaignIDError(args[0])
@@ -288,7 +301,8 @@ func newCampaignEconomicsCmd() *cobra.Command {
 			"--platform replaces the ad platforms the target CPM is worked out for, one flag each: \"name,ctr_pct\" or\n" +
 			"\"name,ctr_pct,converts_pct\" (converts_pct is how well the platform's clicks convert against the campaign's\n" +
 			"average, 100 the same). --clear platforms goes back to the default platforms.",
-		Args: cobra.ExactArgs(1),
+		Args:    cobra.ExactArgs(1),
+		PreRunE: requireBidsProfile,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !isAllDigits(args[0]) {
 				return campaignIDError(args[0])

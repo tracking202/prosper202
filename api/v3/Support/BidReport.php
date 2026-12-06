@@ -28,8 +28,8 @@ use Prosper202\Database\Connection;
  *  - order value: income per lead (before refunds when a refund rate is
  *    applied, after them when none is), or under the subscription model a
  *    subscription's average MRR when the campaign's customers have enough
- *    subscriptions; the campaign's payout when it has no income in the
- *    window;
+ *    subscriptions; the campaign's payout when the window has no recorded
+ *    sale amount;
  *  - refund rate: the share of the income before refunds that the
  *    summary's refunds took back (a partial refund counts as its part);
  *  - repeat orders, monthly churn and a subscription's price:
@@ -140,7 +140,7 @@ final class BidReport
 
         $firstOrder = $traffic['total_income'] != 0 || $traffic['total_conversions'] > 0 || $traffic['total_refunds'] > 0
             ? $reports->firstOrderAmounts($window, (string) $traffic['currency'])
-            : ['gross' => 0.0, 'refunded' => 0.0, 'sales' => 0, 'verified' => true];
+            : ['gross' => 0.0, 'refunded' => 0.0, 'sales' => 0, 'verified' => true, 'explicit_zero' => false];
         $measured = self::measured($traffic, $customers, (float) $campaign['aff_campaign_payout'], $firstOrder);
         [$inputs, $platforms, $assumptions] = self::resolve($overrides, $saved, $measured);
         $currentSource = 'override';
@@ -269,7 +269,7 @@ final class BidReport
      *
      * @param array<string, mixed> $traffic the summary's data
      * @param array<string, mixed> $customers MeasuredCustomers::forCampaign()
-     * @param array{gross: float, refunded: float, sales: int, verified: bool} $firstOrder
+     * @param array{gross: float, refunded: float, sales: int, verified: bool, explicit_zero: bool} $firstOrder
      * @return array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float, revenue_verified: bool,
      *     order_values: array{subscription: ?float, orders: ?float},
      *     gross_order_values: array{subscription: ?float, orders: ?float},
@@ -299,12 +299,13 @@ final class BidReport
         // (resolve()): a subscription's average MRR is no order's value.
         // A subscription's MRR is a price, before refunds, in both.
         $verified = $firstOrder['verified'];
-        $perLead = $verified && $leads > 0 && $gross > 0 ? max(0.0, $income) / $leads : null;
-        $grossPerLead = $verified && $leads > 0 && $gross > 0 ? $gross / $leads : null;
+        $canMeasurePerLead = $verified && $leads > 0 && ($gross > 0 || $firstOrder['explicit_zero']);
+        $perLead = $canMeasurePerLead ? max(0.0, $income) / $leads : null;
+        $grossPerLead = $canMeasurePerLead ? max(0.0, $gross) / $leads : null;
         $orderGross = $firstOrder['gross'];
         $orderRefund = max(0.0, $firstOrder['refunded']);
         $orderSales = $firstOrder['sales'];
-        $firstPriceKnown = $orderGross > 0 || ($gross > 0 && $orderSales > 0);
+        $firstPriceKnown = $orderGross > 0 || ($gross > 0 && $orderSales > 0) || $firstOrder['explicit_zero'];
         $grossFirst = $verified && $leads > 0 && $firstPriceKnown ? max(0.0, $orderGross) / $leads : null;
         $netFirst = $grossFirst === null ? null : max(0.0, $orderGross - $orderRefund) / $leads;
         $enoughPrices = $customers['subscriptions_priced'] >= MeasuredCustomers::MIN_SAMPLE;
@@ -434,7 +435,7 @@ final class BidReport
                 . '% of each customer\'s profit; the most to bid keeps none.';
         }
         if ($inputs['order_value']['source'] === 'payout') {
-            $assumptions[] = 'The order value is the campaign\'s payout: it had no income in this window.';
+            $assumptions[] = 'The order value is the campaign\'s payout: no sale amount was recorded in this window.';
         }
 
         return [$inputs, $platforms, $assumptions];

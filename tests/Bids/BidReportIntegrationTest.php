@@ -844,6 +844,37 @@ final class BidReportIntegrationTest extends TestCase
         }
     }
 
+    public function testAnExplicitlyZeroFirstSaleDoesNotUseTheCampaignPayout(): void
+    {
+        $campaign = self::soldCampaign('bids explicitly free first sales', array_fill(0, 10, ['0.00000']), 90);
+        $params = ['aff_campaign_id' => (string) $campaign];
+        $conversionOnly = $this->bids($params);
+        self::assertSame(10, $conversionOnly['measured']['conversions']);
+        self::assertSame(['value' => 30.0, 'source' => 'payout'], $conversionOnly['inputs']['order_value']);
+        self::assertSame(3.0, $conversionOnly['result']['max_cpc']);
+
+        $user = self::USER;
+        self::q("UPDATE 202_conversion_logs SET explicit_zero_payout = 1
+            WHERE user_id = $user AND campaign_id = $campaign");
+
+        foreach (['orders', 'subscription'] as $model) {
+            $free = $this->bids($params + ['model' => $model]);
+            self::assertSame(10, $free['measured']['conversions']);
+            self::assertSame(['value' => 0.0, 'source' => 'measured'], $free['inputs']['order_value']);
+            self::assertNull($free['result']);
+            self::assertSame(['Enter a price or order value above zero.'], $free['problems']);
+        }
+
+        $this->store()->save(self::USER, $campaign, array_replace(CampaignEconomics::none(), ['order_value' => 35.0]));
+        $saved = $this->bids($params);
+        self::assertSame(['value' => 35.0, 'source' => 'saved'], $saved['inputs']['order_value']);
+        self::assertSame(35.0, $saved['result']['first_sale_revenue']);
+
+        $manual = $this->bids($params + ['order_value' => '42']);
+        self::assertSame(['value' => 42.0, 'source' => 'override'], $manual['inputs']['order_value']);
+        self::assertSame(42.0, $manual['result']['first_sale_revenue']);
+    }
+
     public function testARefundOfAnArchivedSaleReducesItsCountedLegacyBaseline(): void
     {
         $campaign = self::soldCampaign('bids legacy baseline', [['50.00000']], 40);

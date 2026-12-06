@@ -5889,7 +5889,7 @@ paths:
         (this request), `saved` (PATCH /campaigns/{id}/economics), `measured`
         (the campaign's clicks, leads and refunds in the window, and repeat
         orders, churn and a subscription's price from all of its customers),
-        `payout` (the campaign's payout, when it had no income) or
+        `payout` (the campaign's payout when no sale amount was recorded) or
         `default`. A figure that is needed and found nowhere (an order value,
         a conversion rate) is listed in `problems`, and `result` is null.
         `platforms` gives each ad platform's target and most CPC and CPM

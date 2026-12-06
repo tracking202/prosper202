@@ -831,7 +831,7 @@ each came from:
 | `override` | given in this request (`order_value=49`, `gross_margin_pct=70`, …) |
 | `saved` | the campaign's economics (`GET`/`PATCH /campaigns/{id}/economics`) |
 | `measured` | the campaign's own figures in the window (leads per click; income per lead, before refunds when a refund rate is applied and after them when none is; the share of that income refunded, a partial refund counted as its part), and from all of its customers, whatever the window (repeat orders, monthly churn over the last 90 days, and under the `subscription` model the average monthly price when enough subscriptions stand behind it) |
-| `payout` | the campaign's payout, when it had no income in the window |
+| `payout` | the campaign's payout when no sale amount was recorded in the window. An explicitly recorded zero is measured. |
 | `default` | a stand-in, named in `assumptions` when it is something only you know (gross margin 100%, keep 30% of a customer's profit) |
 
 Measured churn uses paid active subscriptions and paid cancellations from

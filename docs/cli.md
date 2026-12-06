@@ -1506,6 +1506,9 @@ the campaign, and Analyze › Target Bids edits the same record. With no order
 value or no leads to measure, the command fails as a validation error whose
 hint names the flags to give.
 
+These commands take one campaign ID on one install. Select the install with
+`--profile` when you have multiple profiles.
+
 ### Break-even, losers and winners
 
 ```bash

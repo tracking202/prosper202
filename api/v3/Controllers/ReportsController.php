@@ -502,7 +502,7 @@ class ReportsController
      * account-currency reconciliation of the reported click income.
      *
      * @param array<string, mixed> $params
-     * @return array{gross: float, refunded: float, sales: int, verified: bool}
+     * @return array{gross: float, refunded: float, sales: int, verified: bool, explicit_zero: bool}
      */
     public function firstOrderAmounts(array $params, string $currency): array
     {
@@ -510,12 +510,14 @@ class ReportsController
         $whereClause = 'WHERE ' . implode(' AND ', $where);
         $counted = LedgerReportSql::countedPredicate('l');
         $purchase = 'l.reverses_conv_id IS NULL AND l.click_payout >= 0';
+        $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
+            ? 'l.explicit_zero_payout' : '0';
         $stmt = $this->prepare(
             "WITH window_clicks AS (
                 SELECT de.click_id, de.user_id, de.income, de.leads FROM 202_dataengine de $whereClause
             ), parts AS (
                 SELECT ld.income, ld.leads, l.conv_id, l.reverses_conv_id, l.click_payout, l.currency,
-                    target.superseded_reason,
+                    target.superseded_reason, $explicitZero AS explicit_zero,
                     FIRST_VALUE(CASE WHEN $purchase THEN l.conv_id END) OVER sale_order AS first_id,
                     FIRST_VALUE(l.source) OVER sale_order AS first_source,
                     COALESCE(SUM(l.click_payout) OVER (PARTITION BY ld.click_id, ld.user_id), 0) AS ledger_total
@@ -531,6 +533,8 @@ class ReportsController
                         OR (first_id IS NOT NULL AND superseded_reason = 'pre_ledger' AND first_source = 'legacy_baseline'))
                     THEN click_payout ELSE 0 END), 0) AS refunded,
                 COALESCE(SUM(leads > 0 AND conv_id = first_id), 0) AS sales,
+                COALESCE(MAX(leads > 0 AND conv_id = first_id AND click_payout = 0 AND explicit_zero = 1), 0)
+                    AS first_explicit_zero,
                 COALESCE(MAX(ledger_total <> COALESCE(income, 0)
                     OR (COALESCE(click_payout, 0) <> 0 AND COALESCE(currency, '') <> ?)), 0) AS unverified
             FROM parts"
@@ -546,6 +550,7 @@ class ReportsController
         return [
             'gross' => (float) $row['gross'], 'refunded' => (float) $row['refunded'],
             'sales' => (int) $row['sales'], 'verified' => (int) $row['unverified'] === 0,
+            'explicit_zero' => (int) $row['first_explicit_zero'] === 1,
         ];
     }
 
