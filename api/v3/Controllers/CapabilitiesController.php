@@ -237,6 +237,10 @@ class CapabilitiesController
                     // the target and the day its replacement should be live
                     // (access_to_campaign_data).
                     'report_fatigue' => true,
+                    // GET /reports/client: a report to hand a client, this
+                    // window against the one before, as fields, text and an
+                    // HTML document.
+                    'report_client' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).
