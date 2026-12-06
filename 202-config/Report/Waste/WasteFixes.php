@@ -373,10 +373,12 @@ final class WasteFixes
         return self::oneLine(str_replace(['[', ']', '"'], ' ', self::oneLine($name)));
     }
 
-    /** Google rejects some symbols and rewrites operators before matching negatives. */
+    /** Google shared negatives allow at most 80 characters and 10 words and reject or rewrite some symbols. */
     private static function canPasteGoogleNegative(string $term): bool
     {
-        return strpbrk($term, ',!@%^()={};~`<>?\\|') === false
+        return mb_strlen($term, 'UTF-8') <= 80
+            && preg_match('/(?:\S+\s+){10}\S/u', $term) === 0
+            && strpbrk($term, ',!@%^()={};~`<>?\\|') === false
             && preg_match(WasteScorer::SITE_OPERATOR_PATTERN, $term) === 0
             && preg_match('/(?:^|\s)(?:-|OR(?:\s|$))|\+/iu', $term) === 0;
     }

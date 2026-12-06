@@ -203,6 +203,28 @@ final class WasteFixesTest extends TestCase
         self::assertSame('"free hats"', $fixes['google']['lists'][1]['text']);
     }
 
+    public function testGoogleNegativeListsRespectSharedKeywordLimits(): void
+    {
+        $tenWords = 'one two three four five six seven eight nine ten';
+        $eightyChars = str_repeat('é', 80);
+        $limits = [
+            [$tenWords . ' eleven', 90.0],
+            [str_repeat('x', 81), 80.0],
+            [$tenWords, 40.0],
+            [$eightyChars, 30.0],
+        ];
+        $rows = array_map(static fn (array $entry): array => self::cut($entry[0], $entry[1]), $limits);
+        $drains = array_map(
+            static fn (array $entry): array => ['phrase' => $entry[0], 'overspend' => $entry[1]],
+            $limits
+        );
+        [$exact, $phrase] = WasteFixes::forPlatforms('keyword', $rows, $drains, ['google'])['google']['lists'];
+        self::assertSame("[{$tenWords}]\n[{$eightyChars}]", $exact['text']);
+        self::assertSame([2, 70.0], [$exact['count'], $exact['saves']]);
+        self::assertSame("\"{$tenWords}\"\n\"{$eightyChars}\"", $phrase['text']);
+        self::assertSame([2, 70.0], [$phrase['count'], $phrase['saves']]);
+    }
+
     public function testExactNegativesAreListedOnceWithEveryRowTheyCover(): void
     {
         $rows = [
