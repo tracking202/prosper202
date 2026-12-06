@@ -85,14 +85,22 @@ final class ExportReader
 
     private const string CAMPAIGN_TYPES = 'search|performance max|shopping|display|video|demand gen|app|smart|local|'
         . 'discovery|hotel|travel';
-    private const string TOTAL_LABEL = '/\A(?:grand\s+)?totals?(?:\s*:\s*(?:(?:filtered|selected|all)\s+)?'
-        . '(account|campaigns?|ad groups?|ads?|(?:negative |search )?keywords?'
-        . '|search keywords on display network|(?:other |matched |unmatched )?search terms?'
-        . '|(?:' . self::CAMPAIGN_TYPES . ')(?: campaigns?)?))?\z/i';
+    private const string TOTAL_LABEL = '/\A(?:grand\s+)?totals?(?:\s*:\s*'
+        . '(?:(?:filtered|selected|all(?:\s+enabled|\s+but\s+removed)?|enabled)\s+)?'
+        . '(.+?)(?: in your current view)?)?\z/i';
+    private const array TOTAL_ENTITIES = [
+        'campaign' => 'campaigns?',
+        'adgroup' => 'ad groups?',
+        'ad' => 'ads?',
+        'keyword' => '(?:negative |search )?keywords?|search keywords on display network',
+        'term' => '(?:other |matched |unmatched )?search terms?',
+    ];
     private const array TOTAL_CONTEXT = [
         'campaign', 'ctype', 'adgroup', 'keyword', 'negkw', 'term',
         'cstatus', 'gstatus', 'status', 'match', 'added', 'adtype', 'url',
+        'bid', 'budget', 'tcpa', 'troas', 'networks', 'reason', 'strength', 'approval', 'path1', 'path2',
     ];
+    private const array TOTAL_LABEL_COLUMNS = ['campaign', 'adgroup', 'keyword', 'negkw', 'term', 'cstatus', 'gstatus', 'status'];
     private const array ID_HEADERS = ['campaign id', 'ad group id', 'ad id', 'keyword id', 'criterion id'];
     private const array EMPTY_DIMENSIONS = ['', '--', '-', '—', '–', 'n/a'];
 
@@ -166,14 +174,19 @@ final class ExportReader
             unset($head);
             $idx = [];
             $totalContext = [];
+            $labelColumn = null;
             $currencyColumns = [];
             $moneyColumns = [];
             $priceColumns = array_keys($cols, 'price_asset', true);
             foreach ($cols as $i => $k) {
-                if (in_array($k, self::TOTAL_CONTEXT, true)) {
+                if (in_array($k, self::TOTAL_CONTEXT, true)
+                    || ($k !== null && preg_match('/\A[hd][0-9]+\z/', $k) === 1)
+                ) {
                     $totalContext[$i] = $k;
                 } elseif ($k === null && in_array(self::normalize($header[$i]), self::ID_HEADERS, true)) {
                     $totalContext[$i] = 'id';
+                } elseif ($k === null && $totalContext === [] && $labelColumn === null) {
+                    $labelColumn = $i;
                 }
                 if ($k === 'currency' || $k === 'currency_code') {
                     $currencyColumns[$i] = $k;
@@ -190,6 +203,14 @@ final class ExportReader
                 $idx['keyword'] = $idx['negkw'];
             }
             $neg = isset($idx['negkw']);
+            $report = match (true) {
+                isset($idx['term']) => 'term',
+                isset($idx['keyword']) => 'keyword',
+                isset($idx['adtype']) || isset($idx['h1']) || isset($idx['strength']) => 'ad',
+                isset($idx['adgroup']) => 'adgroup',
+                default => 'campaign',
+            };
+            $overall = false;
             foreach (array_keys($idx) as $k) {
                 if ($k !== 'negkw') {
                     $b->has[$k] = true;
@@ -202,7 +223,7 @@ final class ExportReader
                 if (count(array_diff($r, [''])) === 0) {
                     continue;
                 }
-                if (self::isTotalRow($r, $totalContext)) {
+                if (self::isTotalRow($r, $totalContext, $labelColumn, $report, $overall)) {
                     $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
                     continue;
                 }
@@ -231,42 +252,60 @@ final class ExportReader
 
     /**
      * A label can appear in a name or status column, or in the first
-     * populated column of a customized report. Totals have no row-level
-     * dimensions except for the campaign type on a type subtotal.
+     * leading label column of a customized report. A type label in a name
+     * column follows the overall total. In a status column it is explicit.
      *
      * @param list<string> $row
      * @param array<int, string> $context
      */
-    private static function isTotalRow(array $row, array $context): bool
-    {
-        $first = '';
-        foreach ($row as $cell) {
-            if (!in_array(strtolower($cell), self::EMPTY_DIMENSIONS, true)) {
-                $first = $cell;
-                break;
-            }
-        }
-        $hasLabel = preg_match(self::TOTAL_LABEL, $first, $label) === 1;
-        $subtotal = strtolower($label[1] ?? '');
+    private static function isTotalRow(
+        array $row,
+        array $context,
+        ?int $labelColumn,
+        string $report,
+        bool &$overall
+    ): bool {
+        $label = $labelColumn === null ? '' : strtolower($row[$labelColumn] ?? '');
+        $markers = $label === '' ? [] : ['label' => $label];
         $campaignType = '';
         foreach ($context as $i => $key) {
             $value = strtolower($row[$i] ?? '');
             if (in_array($value, self::EMPTY_DIMENSIONS, true)) {
                 continue;
             }
-            if (preg_match(self::TOTAL_LABEL, $value, $label) === 1) {
-                $hasLabel = true;
-                $subtotal = $label[1] ?? '';
-            } elseif ($key === 'ctype') {
+            if ($key === 'ctype') {
                 $campaignType = $value;
-            } else {
+                continue;
+            }
+            if (!in_array($key, self::TOTAL_LABEL_COLUMNS, true)
+                || preg_match(self::TOTAL_LABEL, $value) !== 1
+            ) {
                 return false;
+            }
+            $markers[$key] = $value;
+        }
+
+        foreach ($markers as $key => $value) {
+            if (preg_match(self::TOTAL_LABEL, $value, $match) !== 1) {
+                continue;
+            }
+            $label = $match[1] ?? '';
+            $entity = self::TOTAL_ENTITIES[$report];
+            if ($campaignType === '' && preg_match('/\A(?:account|' . $entity . ')?\z/', $label) === 1) {
+                $overall = true;
+                return true;
+            }
+            $explicit = in_array($key, ['label', 'cstatus', 'gstatus', 'status'], true)
+                || array_diff($context, ['campaign', 'ctype']) !== [];
+            if (($overall || $explicit)
+                && preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')(?: campaigns?)?\z/', $label) === 1
+                && ($campaignType === '' || preg_replace('/ campaigns?\z/', '', $label) === $campaignType)
+            ) {
+                return true;
             }
         }
 
-        return $hasLabel && ($campaignType === '' || in_array($subtotal, [
-            $campaignType, $campaignType . ' campaign', $campaignType . ' campaigns',
-        ], true));
+        return false;
     }
 
     /**
@@ -373,6 +412,9 @@ final class ExportReader
             $cell = $row[$i] ?? '';
             if ($cell === '') {
                 continue;
+            }
+            if (preg_match(self::TOTAL_LABEL, $cell) === 1) {
+                throw new \InvalidArgumentException('The export has a totals label in a monetary column. Include the report name and status columns when you export it.');
             }
             $codes = self::parseMoneyCell($cell);
             $amount = Numbers::num($cell);

@@ -338,6 +338,55 @@ final class AccountHealthControllerTest extends TestCase
         self::assertCount(2, $export->terms);
     }
 
+    public function testOnlyTheCurrentReportMaySupplyItsTotalsLabels(): void
+    {
+        $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Avg. CPC,Campaign,Campaign type,Cost (EUR)\n"
+                . ",Oak,Search,61\n"
+                . ",Total: Ads,Search,15\n"
+                . ",Total: Other search terms,Search,10\n"
+                . ",Total: Search campaigns,Search,14\n"
+                . ",Total: All enabled campaigns in your current view,,100\n"
+                . ",Total: All but removed campaigns in your current view,,100\n"
+                . ",Total: Account,,100\n"
+                . ",Total: Search campaigns,Search,100\n",
+        ])['data'];
+
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(100.0, $answer['totals']['cost']);
+    }
+
+    public function testTypeSubtotalDoesNotDiscardCampaignsWithTheSameNameAndBiddingSettings(): void
+    {
+        $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign,Campaign type,Bid strategy type,Budget,Cost (EUR)\n"
+                . "Oak,Search,Manual CPC,10,61\nTotal: Search,Search,Manual CPC,12,39\n"
+                . "Total: Search,Search,,,100\n",
+        ])['data'];
+
+        self::assertSame(100.0, $answer['totals']['cost']);
+        self::assertSame(2, $answer['read']['campaigns']);
+    }
+
+    public function testAnAdHeadlineDistinguishesDetailFromAnAccountTotal(): void
+    {
+        $export = \Prosper202\AccountHealth\ExportReader::read(
+            "Campaign,Headline 1,Cost (EUR)\nJade,Brass Lighting,48\n"
+            . "Total: Account,Patio Lighting,12\nTotal: Account,,60\n"
+        );
+
+        self::assertCount(2, $export->ads);
+        self::assertSame(['totals row' => 1], $export->skipped);
+    }
+
+    public function testATotalsLabelInAMonetaryColumnIsRejected(): void
+    {
+        $this->expectException(ValidationException::class);
+        (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Avg. CPC,Campaign,Cost (EUR)\n,Oak,61\nTotal: Account,,39\n,Total: Campaigns,100\n",
+        ]);
+    }
+
     /** @dataProvider spendHeaders */
     public function testPriceAssetCurrencyDoesNotRelabelAccountSpend(string $header, string $source, int $reads): void
     {
