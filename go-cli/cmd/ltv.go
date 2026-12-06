@@ -25,7 +25,9 @@ var ltvCmd = &cobra.Command{
 		"reads ltv:read and campaign data; webhooks and integrations, to read, also API integrations;\n" +
 		"customer, company and product writes ltv:write and Setup; revenue, events and subscriptions\n" +
 		"sent in ltv:write and campaign data; fields, webhooks and integrations, to write, ltv:write\n" +
-		"and API integrations. `p202 whoami` shows which parts this key may use (`ltv`).",
+		"and API integrations. `p202 whoami` shows which parts this key may use (`ltv`).\n\n" +
+		"`ltv curves` (retention and lifetime value by cohort) answers counts and money, never a customer,\n" +
+		"so it asks reports:read and campaign data, as the reports do.",
 }
 
 // Values the LTV endpoints accept: MysqlLtvRepository's breakdowns(),
