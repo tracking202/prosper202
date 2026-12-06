@@ -523,12 +523,26 @@ final class ExportReader
         $cursor = 0;
         $length = strlen($text);
         $delimiter = ',';
+        $activeColumns = null;
         while ($cursor < $length) {
             if ($cursor === $lineStart) {
-                $line = substr($text, $cursor, strcspn($text, "\n", $cursor));
-                if (self::mightContainReportHeader([$line], false)) {
-                    // A concatenated report may switch dialect even before separator validation.
-                    $delimiter = self::headerDelimiter($line) ?? $delimiter;
+                $line = rtrim(substr($text, $cursor, strcspn($text, "\n", $cursor)), "\r");
+                $candidate = preg_match('/(?<![a-z0-9])(?:campaign|ad|keywords?|criterion|search)(?![a-z0-9])/i', $line) === 1
+                    ? self::headerDelimiter($line)
+                    : null;
+                if ($candidate !== null && ($activeColumns === null || $candidate !== $delimiter)) {
+                    $columns = array_map([self::class, 'columnOf'], self::csv($line, $candidate)[0] ?? []);
+                    if (
+                        $activeColumns === null
+                        || (
+                            !self::fitsReportRow(self::csv($line, $delimiter)[0] ?? [], $activeColumns)
+                            && self::fitsReportRow(self::rowAfterHeader($text, $candidate, $cursor), $columns)
+                        )
+                    ) {
+                        // A confirmed adjacent header can switch dialect before separator validation.
+                        $delimiter = $candidate;
+                        $activeColumns = $columns;
+                    }
                 }
             }
             $cursor += strcspn($text, "\"\n" . $delimiter, $cursor);
@@ -559,6 +573,7 @@ final class ExportReader
                     $cursor += strlen($m[0]) - 1;
                     $start = $cursor + 1;
                     $delimiter = ',';
+                    $activeColumns = null;
                 }
                 if ($character === "\n") {
                     $lineStart = $cursor + 1;
@@ -579,7 +594,7 @@ final class ExportReader
     {
         // Ordinary data rarely contains a dimension label as a whole field in any supported format.
         return $followsReportDates || preg_grep(
-            '/(?:\A|[,;\t])\h*"?\h*(?:campaign(?:\h+name)?|ad\h+group(?:\h+name)?|(?:search\h+|negative\h+)?keywords?(?:\h+text)?|criterion|search\h+(?:term|query)|ad\h+type)\h*"?\h*(?:\z|[,;\t])/iu',
+            '/(?:\A|[,;\t])\h*"?\h*(?:campaign(?:[\h_.-]+name)?|ad[\h_.-]+group(?:[\h_.-]+name)?|(?:search[\h_.-]+|negative[\h_.-]+)?keywords?(?:[\h_.-]+text)?|criterion|search[\h_.-]+(?:term|query)|ad[\h_.-]+type)\h*"?\h*(?:\z|[,;\t])/iu',
             $cells
         ) !== [];
     }
@@ -627,19 +642,23 @@ final class ExportReader
             if ($fitsActive && self::fitsReportRow($next, $activeColumns)) {
                 continue;
             }
-            $sample = $next;
-            if (!$sameDelimiter) {
-                $candidateRows = self::rows($chunk, $delimiter, $offset);
-                $candidateRows->rewind();
-                $candidateRows->next();
-                $sample = $candidateRows->current() ?? [];
-            }
+            $sample = $sameDelimiter ? $next : self::rowAfterHeader($chunk, $delimiter, $offset);
             if (self::fitsReportRow($sample, $columns, $fitsActive)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** @return list<string> */
+    private static function rowAfterHeader(string $text, string $delimiter, int $offset): array
+    {
+        $rows = self::rows($text, $delimiter, $offset);
+        $rows->rewind();
+        $rows->next();
+
+        return $rows->current() ?? [];
     }
 
     /** @param list<string> $row @param list<?string> $columns */

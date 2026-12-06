@@ -723,6 +723,22 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testReorderedCrlfHeadersRetainQuotedReportRows(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\t", ';'] as $delimiter) {
+            foreach (['Campaign', 'Campaign-Name'] as $dimension) {
+                foreach (["\r\n\r\n", "\r\n ,;\t\r\n"] as $inside) {
+                    $export = "Cost (EUR){$delimiter}{$dimension}\r\n"
+                        . "117{$delimiter}\"Oak{$inside}West\"\r\n48{$delimiter}Cedar\r\n";
+                    $report = $controller->check(['export' => $export])['data'];
+                    self::assertSame(165.0, $report['totals']['cost']);
+                    self::assertSame(2, $report['read']['campaigns']);
+                }
+            }
+        }
+    }
+
     public function testLiteralQuoteAfterAnInactiveDelimiterDoesNotHideAReportSeparator(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
@@ -737,6 +753,24 @@ final class AccountHealthControllerTest extends TestCase
                 $totals = $controller->check(['export' => $export])['data']['totals'];
                 self::assertSame(165.0, $totals['cost']);
             }
+        }
+    }
+
+    public function testActiveDataWithForeignHeaderAliasesKeepsItsDelimiter(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $newline) {
+            $export = implode($newline, [
+                "Campaign\tCost (EUR)",
+                "Campaign;Clicks;North\t117",
+                "Cedar;\"West\t48",
+                '',
+                "Campaign\tCost (EUR)",
+                "Birch\t21",
+            ]);
+            $report = $controller->check(['export' => $export])['data'];
+            self::assertSame(186.0, $report['totals']['cost']);
+            self::assertSame(3, $report['read']['campaigns']);
         }
     }
 
