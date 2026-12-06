@@ -288,6 +288,11 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
 		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
 		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
+	// Analyze › Platform Claims: what each ad platform claims beside the sales Prosper202 counted from its source.
+	{Name: "report_claims", Command: []string{"report", "claims"}, Title: "Ad platform claims against your own conversions", Kind: mcpRead, Omit: append([]string{"ppc-network-id"}, rareFilters...),
+		Required: []string{"claimed-conversions"},
+		Note:     "The claims are the figures the user reads in each ads manager; ids are ppc_network_list's. Nothing is read from any ad platform.",
+		Words:    []string{"platform over-claiming", "attribution reality check", "ad platforms claim more conversions", "meta claims more sales", "google ads conversions vs real", "double counted conversions", "view-through conversions", "platform reported revenue"}},
 	// Analyze › Hour by Day: each hour of each weekday judged against a target, with bids and schedules to paste.
 	{Name: "report_hour_by_day", Command: []string{"report", "hour-by-day"}, Title: "Hour-by-day results, bids and ad schedules", Kind: mcpRead, Omit: append([]string{"paste"}, rareFilters...),
 		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off); paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",

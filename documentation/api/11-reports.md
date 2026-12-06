@@ -19,6 +19,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/fatigue` | Which ads are wearing out, how sure that is, and when to have a new one live (see [Ad fatigue](#ad-fatigue)) |
 | `GET` | `/reports/late-sales` | The recent days' sales still to come, by traffic source, and cost per sale and ROI as expected once they arrive (see [Sales still to come](#sales-still-to-come)) |
 | `GET` | `/reports/bot-clicks` | Every click scored for bot likelihood, with what the likely ones cost, the addresses and placements to exclude, and a review request for the ad platform (see [Bot clicks](#bot-clicks)) |
+| `GET` | `/reports/claims` | What each ad platform claims beside the conversions Prosper202 counted from its traffic source (see [Platform claims](#platform-claims)) |
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
 | `GET` | `/reports/channel-mix` | What each traffic source's spend adds to total sales beyond its own clicks' credit, what its next dollar returns, and the budget move the model can stand behind (see [Channel mix](#channel-mix)) |
@@ -631,6 +632,53 @@ counts, with `model.account_roas` and `model.average_sale_value` set to
 `null` when ledger amounts cannot be verified. The currency summary covers
 the account's report window, while this check uses only the placed clicks.
 
+## Platform claims
+
+`GET /reports/claims?claimed_conversions=3:480,5:260&period=last30` puts the
+conversions each ad platform reports in its own ads manager beside what
+Prosper202 counted for the traffic source that platform sends, over the same
+window and filters. The caller types the claims; nothing is read from or sent
+to any ad platform.
+
+| Parameter | Description |
+| --------- | ----------- |
+| `claimed_conversions` | Required. `ID:NUMBER` pairs separated by commas: a traffic source id (from `GET /ppc-networks`), a colon, and a number of 0 or more with up to 4 decimals and no thousands separators. At most 20 sources, each once |
+| `claimed_revenue` | The revenue each platform claims, in the same form, for sources in `claimed_conversions` only |
+| `claimed_view_through` | The part of each claim the platform credits to ad views, in the same form, at most the source's claimed conversions |
+| `click_only` | `1` takes each claim's view-through out, and the same share of its claimed revenue, before comparing; needs `claimed_view_through` for every claimed source, including 0 if it reports none |
+
+Every report window and filter applies except `ppc_network_id`, which is a
+`422` (the claims name the sources, and the other sources are what they are
+compared with). An id that is not one of the account's traffic sources is a
+`422` naming it; a deleted source is accepted, since its clicks are still in
+the window. The route asks for `access_to_campaign_data` (a `403` without
+it).
+
+```json
+{"data": [{"ppc_network_id": 3, "name": "Facebook", "platform": "Meta",
+  "platform_window": "7-day click, 1-day engage-through, 1-day view",
+  "claimed_conversions": 480, "counted_conversions": 480, "tracked_conversions": 300,
+  "extra_conversions": 180, "over_claim": 1.6, "likely_share": 366.55,
+  "likely_share_low": 350, "likely_share_high": 366.55, "cpa_claimed": 12.5, "cpa_tracked": 20}],
+ "totals": {"conversions": 1000, "claimed_sources_conversions": 550, "other_conversions": 450,
+  "claimed": 740, "extra_conversions": 190, "over_claim": 1.3455, "verdict": "over"},
+ "click_only": false, "currency": "USD"}
+```
+
+`over_claim` is the claim divided by the source's own conversions (null when
+it had none). `likely_share` is what the claims alone suggest each platform
+drove if the sales two platforms both claim were split evenly over the sources
+claimed; `likely_share_low` and `likely_share_high` bound it (the claims
+overlapping fully nested, or spread out). A source whose own count is far
+below its likely share may be missing conversions in Prosper202.
+`totals.verdict` is `over` when the claims run more than 3% past the claimed
+sources' conversions, `under` when more than 3% below, `matches` within it,
+and null when there were no conversions at all. A claim against claimed
+sources that counted none, while other sources did, is `over` (with
+`over_claim` null: there is nothing to divide by). The rows also carry the claimed,
+counted and tracked revenue, `revenue_over_claim`, `cost`, ROAS on the claims
+and on Prosper202's revenue, and `view_share`. Servers that serve it list
+`features.report_claims` in `/capabilities` (1.9.81 and later).
 ## Ad fatigue
 
 `GET /reports/fatigue` is Analyze › Ad Fatigue: each ad's rate over its last
