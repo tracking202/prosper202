@@ -234,3 +234,16 @@ func TestReportGeoOnAServerWithoutIt(t *testing.T) {
 		t.Errorf("hint = %q", h)
 	}
 }
+
+func TestReportGeoUsesAccountCurrency(t *testing.T) {
+	geoServer(t, true, geoAnswers(strings.Replace(geoBody, `"currency":"USD"`, `"currency":"EUR"`, 1)))
+	_, stderr, err := executeCommand("report", "geo", "--table")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"24.89 EUR per sale", "4200.00 EUR spend", "2840.00 EUR spend", "1084.60 EUR of it", "50.00 EUR spend"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+}

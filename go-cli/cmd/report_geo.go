@@ -146,6 +146,7 @@ func geoRequestError(c *api.Client, err error) error {
 
 // geoAnswer is the part of GET /reports/geo the command reads for people; --json passes the whole answer on.
 type geoAnswer struct {
+	Currency         string  `json:"currency"`
 	Level            string  `json:"level"`
 	Judged           bool    `json:"judged"`
 	NotJudgedBecause *string `json:"not_judged_because"`
@@ -192,15 +193,6 @@ func geoTableRows(data []byte) ([]byte, error) {
 	return json.Marshal(answer)
 }
 
-// geoDollars is an amount the server sent, as a note shows one; the server's own text when it isn't a number.
-func geoDollars(n json.Number) string {
-	f, err := n.Float64()
-	if err != nil {
-		return n.String()
-	}
-	return reasonDollars(f)
-}
-
 // geoSummaryNote is the line under the table: the target, what to scale, what to pull, and what was not judged.
 func geoSummaryNote(a geoAnswer) string {
 	var parts []string
@@ -211,7 +203,7 @@ func geoSummaryNote(a geoAnswer) string {
 		}
 		parts = append(parts, "Not judged: "+why)
 	} else {
-		target := "$" + geoDollars(a.Model.Target) + " per sale"
+		target := botClickMoney(a.Model.Target, a.Currency) + " per sale"
 		if a.Model.Metric == "roas" {
 			target = a.Model.Target.String() + "x return"
 		}
@@ -220,16 +212,16 @@ func geoSummaryNote(a geoAnswer) string {
 			whose = "as set"
 		}
 		scale := a.Totals.Classes["scale"]
-		parts = append(parts, fmt.Sprintf("Target: %s (%s). Scale %d location(s) ($%s spend); pull or exclude %d ($%s spend, $%s of it not earning).",
-			target, whose, scale.Locations, geoDollars(scale.Cost),
+		parts = append(parts, fmt.Sprintf("Target: %s (%s). Scale %d location(s) (%s spend); pull or exclude %d (%s spend, %s of it not earning).",
+			target, whose, scale.Locations, botClickMoney(scale.Cost, a.Currency),
 			a.Totals.Classes["pull"].Locations+a.Totals.Classes["exclude"].Locations,
-			geoDollars(a.Totals.PullAndExcludeCost), geoDollars(a.Totals.PullAndExcludeNotEarning)))
+			botClickMoney(a.Totals.PullAndExcludeCost, a.Currency), botClickMoney(a.Totals.PullAndExcludeNotEarning, a.Currency)))
 		if a.Totals.Classes["scale"].Locations+a.Totals.Classes["pull"].Locations+a.Totals.Classes["exclude"].Locations > 0 {
 			parts = append(parts, "Lists to paste: add --export google-ads, microsoft-ads, exclusions, budget-moves or all.")
 		}
 	}
 	if a.Unplaced.Locations > 0 {
-		parts = append(parts, fmt.Sprintf("Traffic GeoIP could not place (%d clicks, $%s spend) is not judged.", a.Unplaced.Clicks, geoDollars(a.Unplaced.Cost)))
+		parts = append(parts, fmt.Sprintf("Traffic GeoIP could not place (%d clicks, %s spend) is not judged.", a.Unplaced.Clicks, botClickMoney(a.Unplaced.Cost, a.Currency)))
 	}
 	return strings.Join(parts, " ")
 }
