@@ -69,15 +69,20 @@ final class ConsentRefusal
      *
      * @template T
      * @param callable(): T $work
+     * @param (callable(): T)|null $afterTimeout durable withdrawal only, never dispatch
      * @return T
      */
-    public static function whileLocked(Connection $conn, int $clickId, callable $work): mixed
+    public static function whileLocked(Connection $conn, int $clickId, callable $work, ?callable $afterTimeout = null): mixed
     {
         $db = $conn->fetchOne($conn->prepareWrite('SELECT DATABASE() AS name'));
         $lock = 'p202_consent_' . sha1((string) ($db['name'] ?? '') . ':' . $clickId);
         $stmt = $conn->prepareWrite('SELECT GET_LOCK(?, 15) AS acquired');
         $conn->bind($stmt, 's', [$lock]);
-        if ((int) ($conn->fetchOne($stmt)['acquired'] ?? 0) !== 1) {
+        $acquired = $conn->fetchOne($stmt)['acquired'] ?? null;
+        if ((string) $acquired === '0' && $afterTimeout !== null) {
+            return $afterTimeout();
+        }
+        if ((string) $acquired !== '1') {
             throw new \RuntimeException('Could not lock consent for dispatch or withdrawal');
         }
         try {
@@ -105,14 +110,18 @@ final class ConsentRefusal
     public static function record(Connection $conn, int $clickId, int $at): void
     {
         try {
-            self::whileLocked($conn, $clickId, static function () use ($conn, $clickId, $at): void {
+            $write = static function () use ($conn, $clickId, $at): void {
                 $stmt = $conn->prepareWrite(
                     'INSERT INTO `' . self::TABLE . '` (click_id, refused_at) VALUES (?, ?)'
                         . ' ON DUPLICATE KEY UPDATE refused_at = GREATEST(refused_at, VALUES(refused_at))'
                 );
                 $conn->bind($stmt, 'ii', [$clickId, max(0, $at)]);
                 $conn->executeUpdate($stmt);
-            });
+            };
+            // A dispatch may have started before the withdrawal and still be
+            // waiting on its vendor. Record the refusal even if it is still
+            // in flight, so later dispatches see it.
+            self::whileLocked($conn, $clickId, $write, afterTimeout: $write);
         } catch (\Throwable $e) {
             if (!self::tableMissing($e)) {
                 throw $e;

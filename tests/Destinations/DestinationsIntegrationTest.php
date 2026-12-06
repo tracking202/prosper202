@@ -2216,4 +2216,25 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame('withheld', self::deliveries($meta)[0]['status']);
         self::assertSame([], $events);
     }
+
+    public function testAWithdrawalIsStoredEvenWhenDispatchKeepsTheConsentLock(): void
+    {
+        $this->fbClick(127);
+        $other = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        try {
+            \Prosper202\Identity\ConsentRefusal::whileLocked(new Connection($other), 127, static function (): void {
+                \Prosper202\Identity\ConsentRefusal::record(new Connection(self::$db), 127, time());
+                $row = self::$db->query('SELECT COUNT(*) FROM 202_click_consent_refusals WHERE click_id = 127');
+                self::assertSame(1, (int) $row->fetch_row()[0]);
+            });
+        } finally {
+            $other->close();
+        }
+    }
 }
