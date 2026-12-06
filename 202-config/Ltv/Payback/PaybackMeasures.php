@@ -227,7 +227,8 @@ final class PaybackMeasures
                     COALESCE(SUM($billing AND s.currency = ? AND s.billing_interval = 'year'), 0)
                         AS active_annual,
                     COALESCE(SUM(s.status = 'canceled' AND s.currency = ? AND s.canceled_at >= ?
-                        AND $billsFrom IS NOT NULL AND $billsFrom <= s.canceled_at), 0) AS canceled_in_window,
+                        AND s.canceled_at <= ? AND $billsFrom IS NOT NULL AND $billsFrom <= s.canceled_at), 0)
+                        AS canceled_in_window,
                     COALESCE(SUM(CASE WHEN s.currency = ? AND ($live OR s.status = 'canceled')
                         AND $billsFrom IS NOT NULL
                         THEN GREATEST(0, CAST(LEAST(COALESCE(s.canceled_at, ?), ?) AS SIGNED)
@@ -242,10 +243,10 @@ final class PaybackMeasures
         );
         // The select's placeholders, then the payments join's, then the WHERE's.
         $values = [
-            $currency, $currency, $currency, $currency, $currency, $windowStart,
+            $currency, $currency, $currency, $currency, $currency, $windowStart, $now,
             $currency, $now, $now, $windowStart, $currency,
         ];
-        $types = 'sssssisiiis';
+        $types = 'sssssiisiiis';
         if ($recordsPayments) {
             $values[] = $userId;
             $types .= 'i';

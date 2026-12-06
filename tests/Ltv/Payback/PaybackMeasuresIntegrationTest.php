@@ -335,6 +335,22 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         ], $rows);
     }
 
+    public function testSubscriptionCancellationIsCountedOnlyOnceItsEffectiveTimeIsReached(): void
+    {
+        $this->addChurnCases();
+        $asOf = self::utc('2026-12-15 12:00');
+        $effectiveAt = $asOf + 1;
+        $this->exec("UPDATE 202_subscriptions SET canceled_at = $effectiveAt WHERE subscription_id = 4");
+
+        $measures = new PaybackMeasures(new Connection(self::$db));
+        $before = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $asOf));
+        $at = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $effectiveAt));
+
+        self::assertSame(0, $before['20']['canceled_in_window']);
+        self::assertSame(1, $at['20']['canceled_in_window']);
+        self::assertSame(35 * 86400 / PaybackMeasures::MONTH_SECONDS, $before['20']['exposure_months']);
+    }
+
     public function testAnAccountRecordingNoPaymentsBillsEachSubscriptionFromItsStart(): void
     {
         $this->addChurnCases();
