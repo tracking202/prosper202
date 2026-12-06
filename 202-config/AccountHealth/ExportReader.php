@@ -219,6 +219,7 @@ final class ExportReader
             $invalidDetailMetrics = false;
             $reportedTotals = [];
             $ambiguousRows = [];
+            $blockCurrencies = [];
             foreach (array_keys($idx) as $k) {
                 if ($k !== 'negkw') {
                     $b->has[$k] = true;
@@ -254,7 +255,7 @@ final class ExportReader
                 if (++$rowCount > self::MAX_ROWS) {
                     throw new \InvalidArgumentException('The export has more than ' . number_format(self::MAX_ROWS) . ' rows, more than one check reads. Export fewer reports, or fewer campaigns at a time, and check the rest separately.');
                 }
-                self::readCurrencies($r, $moneyColumns, $currencyColumns, $priceColumns, $currencies);
+                self::readCurrencies($r, $moneyColumns, $currencyColumns, $priceColumns, $blockCurrencies);
                 $o = [];
                 foreach ($idx as $k => $i) {
                     $o[$k] = $r[$i] ?? '';
@@ -275,9 +276,20 @@ final class ExportReader
                 if ($invalidDetailMetrics) {
                     throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
                 }
-                $metrics = static fn (array $row): array => self::totalMetrics($row, $metricColumns, $moneyColumns);
+                $metrics = static function (array $row) use (
+                    $metricColumns,
+                    $moneyColumns,
+                    $currencyColumns,
+                    $priceColumns
+                ): array {
+                    $units = [];
+                    self::readCurrencies($row, $moneyColumns, $currencyColumns, $priceColumns, $units);
+
+                    return ['values' => self::totalMetrics($row, $metricColumns, $moneyColumns), 'units' => $units];
+                };
                 $detailMask = self::reconcileTotals(
                     $detailTotals,
+                    $blockCurrencies,
                     array_map($metrics, $ambiguousRows),
                     array_map($metrics, $reportedTotals)
                 );
@@ -286,7 +298,7 @@ final class ExportReader
                         $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
                         continue;
                     }
-                    self::readCurrencies($row, $moneyColumns, $currencyColumns, $priceColumns, $currencies);
+                    self::readCurrencies($row, $moneyColumns, $currencyColumns, $priceColumns, $blockCurrencies);
                     $detail = ['neg' => false];
                     foreach ($idx as $key => $position) {
                         $detail[$key] = $row[$position] ?? '';
@@ -298,6 +310,7 @@ final class ExportReader
                     throw new \InvalidArgumentException('The export has more than ' . number_format(self::MAX_ROWS) . ' rows. Export fewer reports, or fewer campaigns at a time, and check the rest separately.');
                 }
             }
+            $currencies += $blockCurrencies;
             $blocks++;
         }
         if ($blocks === 0) {
@@ -402,14 +415,19 @@ final class ExportReader
 
     /**
      * @param array<string, float> $detail
-     * @param list<array<string, float>> $reported
+     * @param array<string, true> $units
+     * @param list<array{values: array<string, float>, units: array<string, true>}> $reported
      */
-    private static function totalsAgree(array $detail, array $reported): bool
+    private static function totalsAgree(array $detail, array $units, array $reported): bool
     {
-        if ($detail === []) {
+        if ($detail === [] || count($units) > 1) {
             return false;
         }
-        foreach ($reported as $candidate) {
+        foreach ($reported as $total) {
+            $candidate = $total['values'];
+            if (array_diff_key($total['units'], $units) !== []) {
+                continue;
+            }
             if (array_diff_key($candidate, $detail) !== []) {
                 continue;
             }
@@ -429,27 +447,30 @@ final class ExportReader
      * interpretations is bounded by the twelve permitted candidate rows.
      *
      * @param array<string, float> $detail
-     * @param list<array<string, float>> $ambiguous
-     * @param list<array<string, float>> $reported
+     * @param array<string, true> $units
+     * @param list<array{values: array<string, float>, units: array<string, true>}> $ambiguous
+     * @param list<array{values: array<string, float>, units: array<string, true>}> $reported
      */
-    private static function reconcileTotals(array $detail, array $ambiguous, array $reported): int
+    private static function reconcileTotals(array $detail, array $units, array $ambiguous, array $reported): int
     {
         $match = null;
         // Every metric seen in any candidate must appear in the confirming total.
         foreach ($ambiguous as $row) {
-            $detail += array_fill_keys(array_keys($row), 0.0);
+            $detail += array_fill_keys(array_keys($row['values']), 0.0);
         }
         for ($mask = 0; $mask < 1 << count($ambiguous); $mask++) {
             $sum = $detail;
+            $maskUnits = $units;
             foreach ($ambiguous as $i => $row) {
                 if (($mask & (1 << $i)) === 0) {
                     continue;
                 }
-                foreach ($row as $key => $amount) {
+                $maskUnits += $row['units'];
+                foreach ($row['values'] as $key => $amount) {
                     $sum[$key] += $amount;
                 }
             }
-            if (self::totalsAgree($sum, $reported)) {
+            if (self::totalsAgree($sum, $maskUnits, $reported)) {
                 if ($match !== null) {
                     throw new \InvalidArgumentException(self::AMBIGUOUS_TOTALS);
                 }

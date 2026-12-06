@@ -433,6 +433,15 @@ final class AccountHealthControllerTest extends TestCase
         ]);
     }
 
+    public function testAnOverallTotalInAnotherCurrencyCannotProveAnAmbiguousCampaign(): void
+    {
+        $this->expectException(ValidationException::class);
+        (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+            'export' => "Campaign,Campaign type,Cost\nOak,Search,EUR 41\n"
+                . "Total: Search campaigns,Search,EUR 17\nTotal: Account,,GBP 58\n",
+        ]);
+    }
+
     /** @dataProvider unreconciledCampaignClicks */
     public function testUnreliableClickMetricsCannotResolveCampaignTotals(array $clicks): void
     {
