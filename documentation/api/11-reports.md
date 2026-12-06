@@ -351,10 +351,12 @@ and needs a window with both ends: a period other than `alltime`, or
   the conversion rate, the click price and the order value; `worth_knowing`
   names two or more days in a row with spend and no conversions where some
   were expected (also in `tracking_gap`), a second half weaker than the
-  first (`trend`), and revenue recorded in another currency
-  (`other_currencies`), which the totals add as recorded. With a filter set,
-  `other_currencies` covers only the clicks the filter selects, so a report
-  filtered to one client's campaigns names no other campaign's revenue.
+  first (`trend`), and revenue recorded outside the account currency in the
+  current or comparison period (`other_currencies` and `previous_other_currencies`).
+  Both lists cover the clicks selected by the report filters. Revenue, return
+  on ad spend and order value are withheld for an affected period. Spend and
+  conversion comparisons remain available, and the report uses cost per
+  conversion when current revenue cannot support a return goal.
 - `next_steps`: up to three, each with an `id`, a `title` and a `why`.
 - `figures`: spend, clicks, conversions, revenue and the rates, each with its
   `value`, `previous`, `change_pct`, `better` (null when it is neither) and

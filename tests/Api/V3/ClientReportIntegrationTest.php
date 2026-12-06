@@ -174,10 +174,13 @@ final class ClientReportIntegrationTest extends TestCase
         try {
             $note = static fn (array $answer): string => implode(' ', array_filter(
                 $answer['data']['worth_knowing'],
-                static fn (string $s): bool => str_contains($s, 'Not all revenue')
+                static fn (string $s): bool => str_contains($s, 'Current period: Not all revenue')
             ));
             $search = $this->report(['period' => 'lastmonth', 'aff_campaign_id' => (string) self::$ids['search']]);
             self::assertSame([['currency' => 'GBP', 'conversions' => 1, 'amount' => 55.0]], $search['other_currencies']);
+            self::assertSame('cpa', $search['data']['goal']);
+            self::assertNull($search['data']['campaigns'][0]['total_income']);
+            self::assertNull($search['data']['campaigns'][0]['roas']);
             self::assertStringContainsString('GBP 55.00 (1 conversion)', $note($search));
             self::assertStringNotContainsString('EUR', $search['text'], 'Social\'s sale is not Search\'s client\'s to read');
 
@@ -190,6 +193,46 @@ final class ClientReportIntegrationTest extends TestCase
             self::assertSame([], $this->report(['period' => 'lastmonth', 'aff_campaign_id' => '999999'])['other_currencies']);
         } finally {
             self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
+        }
+    }
+
+    public function testPriorForeignRevenueIsWithheldWhileCurrentRevenueAndVolumeComparisonsRemain(): void
+    {
+        $october = self::FIRST_CLICK;
+        $november = $october + 1;
+        $user = self::USER;
+        self::$db->begin_transaction();
+        try {
+            self::q("UPDATE 202_dataengine SET income = 55 WHERE user_id = $user AND click_id IN ($october, $november)");
+            self::q("INSERT INTO 202_conversion_logs
+                (user_id, click_id, campaign_id, click_payout, click_time, conv_time, time_difference,
+                    pixel_type, user_agent, source, dedupe_key, currency, currency_basis)
+                SELECT user_id, click_id, aff_campaign_id, 55, click_time, click_time, '',
+                    0, '', 'postback', CONCAT('currency:', click_id), IF(click_id = $october, 'GBP', 'USD'), 1
+                FROM 202_dataengine WHERE user_id = $user AND click_id IN ($october, $november)");
+            $params = ['period' => 'lastmonth', 'goal' => 'roas', 'html' => '1'];
+            $search = $this->report($params + ['aff_campaign_id' => (string) self::$ids['search']]);
+
+            self::assertSame([], $search['other_currencies']);
+            self::assertSame([['currency' => 'GBP', 'conversions' => 1, 'amount' => 55.0]], $search['previous_other_currencies']);
+            $figures = array_column($search['data']['figures'], null, 'metric');
+            self::assertSame(55.0, $figures['value']['value']);
+            foreach (['value', 'roas', 'aov'] as $metric) {
+                self::assertNull($figures[$metric]['previous']);
+                self::assertNull($figures[$metric]['change_pct']);
+                self::assertNull($figures[$metric]['change']);
+            }
+            self::assertSame(6.0, $figures['conv']['value']);
+            self::assertSame(2.0, $figures['conv']['previous']);
+            self::assertStringContainsString('Comparison period: Not all revenue is in USD', $search['text']);
+            self::assertStringContainsString('GBP 55.00', $search['html']);
+            self::assertStringNotContainsString('return on ad spend held', strtolower($search['text']));
+
+            $social = $this->report($params + ['aff_campaign_id' => (string) self::$ids['social']]);
+            self::assertSame([], $social['previous_other_currencies']);
+            self::assertStringNotContainsString('GBP', $social['text']);
+        } finally {
+            self::$db->rollback();
         }
     }
 

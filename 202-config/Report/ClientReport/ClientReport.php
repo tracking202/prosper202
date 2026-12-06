@@ -62,7 +62,8 @@ final class ClientReport
      *   currency: string, current: array{from: string, to: string}, previous?: ?array{from: string, to: string},
      *   to_date?: bool, goal?: string, target?: ?float, conversion_word?: string,
      *   campaigns_truncated?: array{current: bool, previous: bool},
-     *   other_currencies?: list<array{currency: ?string, conversions: int, amount: float|string}>
+     *   other_currencies?: list<array{currency: ?string, conversions: int, amount: float|string}>,
+     *   previous_other_currencies?: list<array{currency: ?string, conversions: int, amount: float|string}>
      * } $options to_date: the window ends after now, so its last day is not over
      * @return array<string, mixed>
      */
@@ -80,6 +81,10 @@ final class ClientReport
         $goal = $options['goal'] ?? '';
         $this->goal = in_array($goal, self::GOALS, true) ? $goal : '';
         $target = $options['target'] ?? null;
+        if ($this->goal === 'roas' && !empty($options['other_currencies'])) {
+            $this->goal = '';
+            $target = null;
+        }
         $this->target = $target !== null && $target > 0 ? (float) $target : null;
     }
 
@@ -111,19 +116,24 @@ final class ClientReport
      * Totals with the rates derived from them; a rate over nothing is null,
      * and so is a cost rate where no cost was recorded (not recorded is not free).
      */
-    public static function derive(array $t): array
+    public static function derive(array $t, bool $verifiedRevenue = true): array
     {
         $q = static fn (float $a, float $b): ?float => $b > 0 ? $a / $b : null;
         $costly = static fn (float $a, float $b): ?float => $a > 0 ? $q($a, $b) : null;
         $t = array_map('floatval', array_intersect_key($t, ['cost' => 0, 'clicks' => 0, 'conv' => 0, 'value' => 0]))
             + ['cost' => 0.0, 'clicks' => 0.0, 'conv' => 0.0, 'value' => 0.0];
+        $roas = $verifiedRevenue ? $q($t['value'], $t['cost']) : null;
+        $aov = $verifiedRevenue ? $q($t['value'], $t['conv']) : null;
+        if (!$verifiedRevenue) {
+            $t['value'] = null;
+        }
 
         return $t + [
             'cpc' => $costly($t['cost'], $t['clicks']),
             'cvr' => $q($t['conv'], $t['clicks']),
             'cpa' => $costly($t['cost'], $t['conv']),
-            'roas' => $q($t['value'], $t['cost']),
-            'aov' => $q($t['value'], $t['conv']),
+            'roas' => $roas,
+            'aov' => $aov,
         ];
     }
 
@@ -233,8 +243,10 @@ final class ClientReport
         $xs = static fn (?float $a, ?float $b): array => ClientReportFormat::timesPair($a, $b);
         $pcts = static fn (?float $a, ?float $b): array => ClientReportFormat::percentPair($a, $b);
 
-        $curT = self::derive($current);
-        $prevT = $previous === null ? null : self::derive($previous);
+        $currentRevenueVerified = empty($o['other_currencies']);
+        $previousRevenueVerified = empty($o['previous_other_currencies']);
+        $curT = self::derive($current, $currentRevenueVerified);
+        $prevT = $previous === null ? null : self::derive($previous, $previousRevenueVerified);
         $hasClicks = $curT['clicks'] > 0;
         $hasValue = $curT['value'] > 0;
         $goal = $this->goal !== '' ? $this->goal : ($hasValue && $curT['value'] > $curT['cost'] * 0.2 ? 'roas' : 'cpa');
@@ -289,8 +301,8 @@ final class ClientReport
         // Campaigns, biggest spend first.
         $camps = [];
         foreach ($campaigns as $row) {
-            $cc = self::derive($row['c'] ?? []);
-            $pp = isset($row['p']) ? self::derive($row['p']) : null;
+            $cc = self::derive($row['c'] ?? [], $currentRevenueVerified);
+            $pp = isset($row['p']) ? self::derive($row['p'], $previousRevenueVerified) : null;
             $camps[] = ['name' => (string) $row['name'], 'id' => $row['id'] ?? null, 'c' => $cc, 'p' => $pp];
         }
         usort($camps, static fn (array $a, array $b): int => [$b['c']['cost'], $b['p']['cost'] ?? 0.0, $a['name']]
@@ -461,7 +473,7 @@ final class ClientReport
                     }
                 }
                 $why[] = $s;
-            } else {
+            } elseif (!$roasGoal || $previousRevenueVerified) {
                 // Every part that moved 6% or more is named, each marked when
                 // its own test could not tell it from chance; "stayed close"
                 // only when none did.
@@ -558,7 +570,8 @@ final class ClientReport
         // Checks inside the window: a run of days with spend and nothing recorded, and a trend between its halves.
         $gap = null;
         $trend = null;
-        $series = array_map(static fn (array $d): array => ['date' => (string) $d['date']] + self::derive($d), $days);
+        $series = array_map(static fn (array $d): array => ['date' => (string) $d['date']]
+            + self::derive($d, $currentRevenueVerified), $days);
         if (count($series) >= 7 && $c['conv'] > 0) {
             $runs = [];
             $run = [];
@@ -648,11 +661,13 @@ final class ClientReport
                 . ' through the period: ' . $first . ' in the first half, ' . $second . ' in the second.';
         }
 
-        $others = array_map(static fn (array $row): array => ['currency' => $row['currency'], 'conversions' => (int) $row['conversions'],
-            'amount' => (string) $row['amount']], $o['other_currencies'] ?? []);
-        $currencyNote = RevenueCurrencies::sentence($others, $f->currency());
-        if ($currencyNote !== '') {
-            $warn[] = $currencyNote;
+        foreach (['other_currencies' => 'Current period', 'previous_other_currencies' => 'Comparison period'] as $key => $label) {
+            $others = array_map(static fn (array $row): array => ['currency' => $row['currency'],
+                'conversions' => (int) $row['conversions'], 'amount' => (string) $row['amount']], $o[$key] ?? []);
+            if ($others !== []) {
+                $warn[] = $label . ': Not all revenue is in ' . $f->currency() . '. The selected traffic also recorded '
+                    . RevenueCurrencies::list($others) . '. Revenue figures for this period are unavailable.';
+            }
         }
 
         if ($campaignsCut) {

@@ -4953,7 +4953,9 @@ paths:
         when it is 3% or more and too large for the traffic behind it to be
         chance; the others are marked `could_be_chance`. Its figures are
         /reports/summary's, /reports/breakdown's by campaign and
-        /reports/timeseries' by day, so they match those reports. It reads
+        /reports/timeseries' by day. Revenue, order value and return on ad
+        spend are unavailable for a window with revenue in another or
+        unknown currency. Spend and conversion comparisons remain available. It reads
         totals only, never a visitor's or customer's details. Needs a window
         with both ends: a period other than alltime, or time_from and time_to.
         Asks access_to_campaign_data. Servers that serve it say
@@ -4965,7 +4967,8 @@ paths:
           description: >-
             What the report judges by: cpa (cost per conversion) or roas
             (return on ad spend). Absent, roas when revenue is over a fifth of
-            spend, else cpa.
+            spend, else cpa. If current revenue is unavailable, the report uses cpa
+            and does not apply a requested roas target.
           schema:
             type: string
             enum: [cpa, roas]
@@ -5064,6 +5067,24 @@ paths:
                   campaigns_truncated:
                     type: boolean
                     description: More than 500 campaigns had traffic in a window. Account totals remain complete and the report omits campaign-level explanations for changes.
+                  other_currencies:
+                    type: array
+                    description: Current revenue recorded outside the account currency within the selected filters.
+                    items:
+                      type: object
+                      properties:
+                        currency: {type: string, nullable: true}
+                        conversions: {type: integer}
+                        amount: {type: number}
+                  previous_other_currencies:
+                    type: array
+                    description: Comparison-period revenue recorded outside the account currency within the selected filters.
+                    items:
+                      type: object
+                      properties:
+                        currency: {type: string, nullable: true}
+                        conversions: {type: integer}
+                        amount: {type: number}
                   timezone:
                     type: string
                   currency:

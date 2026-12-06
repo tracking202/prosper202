@@ -358,9 +358,11 @@ final class ClientReportTest extends TestCase
         $r = self::build(self::t(1000, 4000, 40, 3000), self::t(1000, 4000, 40, 3000), ['other_currencies' => $others]);
 
         self::assertStringStartsWith(
-            'Not all revenue in this period is in USD. Your account also recorded EUR 120.50 (3 conversions).',
+            'Current period: Not all revenue is in USD. The selected traffic also recorded EUR 120.50 (3 conversions).',
             implode(' ', $r['worth_knowing'])
         );
+        self::assertSame('cpa', $r['goal']);
+        self::assertArrayNotHasKey('value', array_column($r['figures'], null, 'metric'));
         self::assertSame([], self::build(self::t(1000, 4000, 40, 3000), null, ['previous' => null])['worth_knowing']);
     }
 

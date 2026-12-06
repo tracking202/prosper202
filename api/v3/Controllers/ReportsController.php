@@ -1495,6 +1495,7 @@ class ReportsController
 
         $currency = (string) $current['data']['currency'];
         $otherCurrencies = $this->reportedOtherCurrencies($windows['current'], $currency, $current['other_currencies']);
+        $previousOtherCurrencies = $this->reportedOtherCurrencies($windows['previous'], $currency, $previous['other_currencies']);
         $report = ClientReport::build($totals($current['data']), $totals($previous['data']), array_values($campaigns), $days, [
             'currency' => $currency,
             'current' => ['from' => $localDay($windows['window']['time_from']), 'to' => $localDay($windows['window']['time_to'])],
@@ -1502,6 +1503,7 @@ class ReportsController
             'to_date' => $windows['window']['time_to'] >= $now,
             'campaigns_truncated' => ['current' => $currentCut, 'previous' => $previousCut],
             'other_currencies' => $otherCurrencies,
+            'previous_other_currencies' => $previousOtherCurrencies,
             'goal' => $options['goal'],
             'target' => $options['target'],
             'conversion_word' => $options['conversion_word'],
@@ -1520,6 +1522,7 @@ class ReportsController
             'timezone' => $timezone,
             'currency' => $currency,
             'other_currencies' => $otherCurrencies,
+            'previous_other_currencies' => $previousOtherCurrencies,
             'unmatched_conversions' => $current['unmatched_conversions'],
         ] + array_intersect_key($current, ['spend_ledger' => true]);
     }
