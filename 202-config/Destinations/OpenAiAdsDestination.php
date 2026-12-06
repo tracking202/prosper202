@@ -218,7 +218,7 @@ final class OpenAiAdsDestination implements DestinationType
         $url = 'https://' . self::HOST . '/v1/events?pid=' . rawurlencode((string) $settings['pixel_id']);
         // OpenAI's host, or the loopback stand-in P202_OPENAI_ADS_ENDPOINT names for tests and live passes.
         $this->sender ??= \Prosper202\AdPlatforms\OpenAiAds\AdvertiserApi::eventsSender();
-        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'Authorization: Bearer ' . $key, 'User-Agent: Prosper202-Destinations/1'], [443]);
+        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'Authorization: Bearer ' . $key, 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $facts->beforeTransport);
         $redact = static fn (string $text): string => $key === '' ? $text : str_replace([$key, rawurlencode($key)], '…', $text);
 
         if ($sent['refused'] !== null) {

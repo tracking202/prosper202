@@ -25,6 +25,19 @@ final class CampaignFigures
     ];
 
     /**
+     * A split test's absolute figures (SplitTestsController): each
+     * version's visitors, conversions and revenue, and the counts read from
+     * them. The chances, lifts, rates and revenue per visitor stay, as a
+     * report's ratios do, once the test has the conversions a call waits
+     * for (SplitTestAnalysis::masked()).
+     */
+    public const array SPLIT_TEST = [
+        'visitors', 'conversions', 'revenue', 'revenue_squares', 'expected_visitors', 'clicks_outside_test',
+        'visitors_needed_per_version', 'visitors_needed_per_version_for_mde', 'more_visitors', 'more_visitors_for_mde', 'more_visitors_to_call',
+        'visitors_per_day',
+    ];
+
+    /**
      * GET /reports/late-sales's counts and money beside the report's: the
      * sales seen, to come and expected, the range, the income expected, and
      * the sales and clicks its delay curves and rates were measured on, and

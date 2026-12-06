@@ -1711,4 +1711,629 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['data' => ['queued' => 1, 'more' => false]], $api->backfill($later, ['days' => 3]));
         self::assertCount(1, self::deliveries($later));
     }
+
+    /** @var list<array{url: string, body: array<string, mixed>, headers: list<string>}> requests the conversions-API transport was handed */
+    private array $capi = [];
+
+    /** @param (callable(string): list<string>)|null $resolver */
+    private function capiStore(?callable $resolver = null): DestinationStore
+    {
+        $guard = new WebhookGuard($resolver ?? static fn (string $host): array => ['203.0.113.20'], '203.0.113.0/24');
+        $transport = function (array $options): array {
+            $this->capi[] = ['url' => (string) $options[CURLOPT_URL], 'body' => json_decode((string) $options[CURLOPT_POSTFIELDS], true), 'headers' => $options[CURLOPT_HTTPHEADER] ?? []];
+
+            return ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null, 'body' => '{"events_received":1,"code":0,"message":"OK"}'];
+        };
+        $sender = new WebhookSender($guard, $transport);
+
+        return new DestinationStore(new Connection(self::$db), [
+            \Prosper202\Destinations\MetaCapiDestination::TYPE => new \Prosper202\Destinations\MetaCapiDestination($sender),
+            \Prosper202\Destinations\TikTokEventsDestination::TYPE => new \Prosper202\Destinations\TikTokEventsDestination($sender),
+            \Prosper202\Destinations\LinkedInCapiDestination::TYPE => new \Prosper202\Destinations\LinkedInCapiDestination($sender),
+        ]);
+    }
+
+    /**
+     * Meta's Conversions API through the real queue: the visitor's browser
+     * goes only with a conversion a pixel in that browser reported, the
+     * address goes whole, cut to its network or not at all as the
+     * destination's ip_address setting says, and a visitor who refused
+     * consent, or who may be in the EEA, the UK or Switzerland, is sent
+     * nothing, as for every type that takes no consent signal.
+     */
+    public function testAConversionsApiEventCarriesTheBrowserOnlyFromAPixelAndTheAddressAsSet(): void
+    {
+        foreach (['202_clicks_visitor', '202_identity_observations', '202_click_consent_refusals', '202_google', '202_clicks_tracking', '202_clicks_record', '202_clicks_rotator'] as $t) {
+            self::fixture("DELETE FROM $t WHERE click_id BETWEEN 100 AND 110");
+        }
+        self::fixture("INSERT INTO 202_ips SET ip_id=5, ip_address='198.51.100.7'");
+        self::fixture("INSERT INTO 202_site_urls SET site_url_id=11, site_domain_id=1, site_url_address='https://shop.example.com/spring'");
+        $conn = new Connection(self::$db);
+        $visit = function (int $click) use ($conn): void {
+            self::fixture("INSERT INTO 202_clicks_advance SET click_id=$click, ip_id=5");
+            self::fixture("INSERT INTO 202_clicks_site SET click_id=$click, click_landing_site_url_id=11");
+            $this->click($click);
+            \Prosper202\Identity\ClickIdentity::fromRequest([], [], true, true)->attach($conn, 1, $click, self::CLICK_TIME);
+        };
+        $browser = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
+        $fromPixel = static function (int $conv) use ($browser): void {
+            self::fixture("UPDATE 202_conversion_logs SET source='pixel', pixel_type=1, user_agent='$browser' WHERE conv_id=$conv");
+        };
+        $store = $this->capiStore();
+        $token = ['access_token' => 'EAAB-test-token-0123456789abcdef'];
+        $create = static fn (string $pixel, array $settings): int => (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta ' . $pixel, $settings + ['pixel_id' => $pixel], $token, time())['destination_id'];
+        $full = $create('100000000001', ['send_user_data' => true, 'action_source' => 'website']);
+        $cut = $create('100000000002', ['send_user_data' => true, 'ip_address' => 'truncated', 'action_source' => 'website']);
+        $none = $create('100000000003', ['send_user_data' => true, 'ip_address' => 'none', 'action_source' => 'website']);
+        $server = $create('100000000004', ['send_user_data' => true, 'action_source' => 'system_generated']);
+        $noUserData = $create('100000000005', ['action_source' => 'system_generated']);
+        self::assertSame('truncated', $store->get(1, $cut)['settings']['ip_address']);
+        self::assertSame('none', $store->get(1, $none)['settings']['ip_address']);
+        self::assertArrayNotHasKey('ip_address', $store->get(1, $full)['settings'], 'whole is the default and is not stored');
+        // A null is refused, not read as the default (full) or as off.
+        foreach ([['ip_address', 'half'], ['ip_address', 'Truncated'], ['ip_address', 1], ['ip_address', ['none']], ['ip_address', null], ['send_user_data', null], ['send_user_data', 'false']] as [$key, $bad]) {
+            try {
+                $create('100000000009', [$key => $bad]);
+                self::fail("refused: $key " . json_encode($bad));
+            } catch (\Prosper202\Destinations\DestinationInputException $e) {
+                self::assertSame("settings.$key", $e->field);
+            }
+        }
+        $queue = static fn (bool $eu = false): DestinationQueue => new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => $eu);
+        $byPixel = function (): array {
+            $out = [];
+            foreach ($this->capi as $request) {
+                self::assertSame(1, preg_match('#^https://graph\.facebook\.com/v[0-9.]+/([0-9]+)/events\?access_token=#', $request['url'], $m), $request['url']);
+                $out[$m[1]] = $request['body']['data'][0];
+            }
+            $this->capi = [];
+
+            return $out;
+        };
+
+        // A sale a pixel in the visitor's browser reported, with the ad's click id.
+        $visit(100);
+        self::fixture("INSERT INTO 202_google SET click_id=100, gclid='', fbclid='IwAR3xYz_fb-click'");
+        $pixelConv = $this->record(100, 'ORD-80');
+        $fromPixel($pixelConv);
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame(5, $run['sent'], json_encode($run));
+        $sent = $byPixel();
+        self::assertSame('198.51.100.7', $sent['100000000001']['user_data']['client_ip_address'], 'the positive control: the whole address');
+        self::assertSame('198.51.100.0', $sent['100000000002']['user_data']['client_ip_address'], 'truncated: its /24');
+        self::assertArrayNotHasKey('client_ip_address', $sent['100000000003']['user_data'], 'none: no address');
+        self::assertSame($browser, $sent['100000000001']['user_data']['client_user_agent'], 'a pixel\'s request names the visitor\'s browser');
+        self::assertSame('fb.1.' . (self::CLICK_TIME * 1000) . '.IwAR3xYz_fb-click', $sent['100000000001']['user_data']['fbc']);
+        self::assertSame(['ORD-80', 'Purchase', 'website', 'https://shop.example.com/spring'], [
+            $sent['100000000001']['event_id'], $sent['100000000001']['event_name'], $sent['100000000001']['action_source'], $sent['100000000001']['event_source_url'],
+        ], 'the pixel\'s event id and name, so Meta keeps one sale');
+        self::assertSame(['value' => 19.9, 'currency' => 'USD'], $sent['100000000001']['custom_data']);
+        self::assertSame([], array_intersect(['client_ip_address', 'client_user_agent'], array_keys((array) $sent['100000000005']['user_data'])), 'user data off: neither address nor browser');
+        self::assertSame('IwAR3xYz_fb-click', explode('.', (string) $sent['100000000005']['user_data']['fbc'])[3], 'the ad\'s click id is the click\'s, not the visitor\'s');
+
+        // A sale reported by postback carries a server's browser, never sent as the visitor's: a website event is
+        // failed unsent and says why, a server event goes without one.
+        $visit(101);
+        $postback = $this->record(101, 'ORD-81');
+        self::fixture("UPDATE 202_conversion_logs SET source='postback', pixel_type=0, user_agent='curl/8.5.0' WHERE conv_id=$postback");
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame([1, 4], [$run['sent'], $run['failed']], json_encode($run));
+        $sent = $byPixel();
+        self::assertSame([100000000004], array_keys($sent));
+        self::assertArrayNotHasKey('client_user_agent', $sent['100000000004']['user_data']);
+        self::assertSame('198.51.100.7', $sent['100000000004']['user_data']['client_ip_address']);
+        $why = (string) self::deliveries($full)[1]['last_error'];
+        self::assertStringContainsString('Meta needs the visitor\'s browser', $why);
+        self::assertStringContainsString('system_generated', $why, 'and names the setting that would send it');
+        self::assertSame('failed', self::deliveries($full)[1]['status']);
+        // With user data off and no click id, the event names no customer: the check fails it unsent, in its words.
+        self::assertSame('not sent: data.0.user_data: user_data is empty. Meta needs at least one customer field.', self::deliveries($noUserData)[1]['last_error']);
+
+        // A visitor who may be in the EEA, the UK or Switzerland is sent nothing, whatever the conversion carries.
+        $visit(102);
+        $fromPixel($this->record(102, 'ORD-82'));
+        $run = $queue(true)->sendDue(20, 5, time() + 1);
+        self::assertSame([0, 5], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([], $this->capi);
+        self::assertStringContainsString('EEA or UK', (string) self::deliveries($server)[2]['last_error']);
+
+        // Nor is one who refused consent on the tracking link.
+        (new \Prosper202\Click\MysqlClickRepository($conn))->recordClick(new \Prosper202\Click\ClickRecord(
+            clickId: 103,
+            userId: 1,
+            clickTime: self::CLICK_TIME,
+            affCampaignId: 30,
+            ppcAccountId: 70,
+            clickPayout: '2.5',
+            ipId: 5,
+            recordsCampaignRows: false,
+            clickLandingSiteUrlId: 11,
+            clickOutboundSiteUrlId: 0,
+            identity: \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], [], true),
+        ));
+        $fromPixel($this->record(103, 'ORD-83'));
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame([0, 5], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([], $this->capi);
+        self::assertStringStartsWith(DestinationQueue::REFUSED, (string) self::deliveries($none)[3]['last_error']);
+
+        // TikTok takes the same facts: its ttclid, the browser from the pixel, the address cut as set.
+        $tiktok = (int) $store->create(1, \Prosper202\Destinations\TikTokEventsDestination::TYPE, 'TikTok', ['event_source_id' => 'CABC123XYZ', 'send_user_data' => true, 'ip_address' => 'truncated'], $token, time())['destination_id'];
+        foreach ([$full, $cut, $none, $server, $noUserData] as $off) {
+            $store->update(1, $off, ['enabled' => false], time());
+        }
+        $visit(104);
+        self::fixture("INSERT INTO 202_google SET click_id=104, gclid='', ttclid='E.C.P.tt-click-104'");
+        $fromPixel($this->record(104, 'ORD-84'));
+        self::assertSame(1, $queue()->sendDue(20, 5, time() + 1)['sent']);
+        self::assertCount(1, $this->capi);
+        self::assertSame('https://business-api.tiktok.com/open_api/v1.3/event/track/', $this->capi[0]['url']);
+        self::assertContains('Access-Token: EAAB-test-token-0123456789abcdef', $this->capi[0]['headers']);
+        $user = $this->capi[0]['body']['data'][0]['user'];
+        self::assertSame(['E.C.P.tt-click-104', '198.51.100.0', $browser], [$user['ttclid'], $user['ip'], $user['user_agent']]);
+        self::assertCount(1, self::deliveries($tiktok));
+
+        // LinkedIn matches on an email or the visitor's address: a network names no visitor, so a sale with only
+        // the network fails unsent and says why, while the whole address carries the same sale.
+        $store->update(1, $tiktok, ['enabled' => false], time());
+        $this->capi = [];
+        $linkedIn = static fn (string $rule, array $settings): int => (int) $store->create(1, \Prosper202\Destinations\LinkedInCapiDestination::TYPE, 'LinkedIn ' . $rule,
+            $settings + ['conversion_rule_id' => $rule, 'send_user_data' => true], ['access_token' => 'AQV-linkedin-token-0123456789'], time())['destination_id'];
+        $whole = $linkedIn('7654321', []);
+        $network = $linkedIn('7654322', ['ip_address' => 'truncated']);
+        $visit(105);
+        $fromPixel($this->record(105, 'ORD-85'));
+        $run = $queue()->sendDue(20, 5, time() + 1);
+        self::assertSame([1, 1], [$run['sent'], $run['failed']], json_encode($run));
+        self::assertCount(1, $this->capi);
+        self::assertSame([['idType' => 'PLAINTEXT_IP_ADDRESS', 'idValue' => '198.51.100.7']], $this->capi[0]['body']['user']['userIds'], 'the positive control: the whole address');
+        self::assertSame('sent', self::deliveries($whole)[0]['status']);
+        self::assertSame('failed', self::deliveries($network)[0]['status']);
+        self::assertStringContainsString('only the visitor\'s network (the destination sends the IP address network only)', (string) self::deliveries($network)[0]['last_error']);
+    }
+
+    /** A Meta destination on the conversions-API store; $settings over a server event with no user data. */
+    private function meta(DestinationStore $store, string $pixel, array $settings = []): int
+    {
+        return (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta ' . $pixel, $settings + ['pixel_id' => $pixel, 'action_source' => 'system_generated'],
+            ['access_token' => 'EAAB-test-token-0123456789abcdef'], time())['destination_id'];
+    }
+
+    /** A click of $campaign with a Meta click id, so a server event names a customer field (fbc). */
+    private function fbClick(int $click, int $campaign = 31): void
+    {
+        $this->click($click, $campaign);
+        self::fixture("DELETE FROM 202_google WHERE click_id = $click");
+        self::fixture("INSERT INTO 202_google SET click_id=$click, gclid='', fbclid='IwAR-fb-$click'");
+    }
+
+    private function sale(int $click, string $tx, string $payout, string $source = 'api'): int
+    {
+        return (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => $click, 'payout' => $payout, 'transaction_id' => $tx, 'source' => $source,
+        ], MatchMethod::CLICK_ID)['convId'];
+    }
+
+    /** @return list<array<string, mixed>> the Meta events sent since the last call */
+    private function metaEvents(): array
+    {
+        $events = array_map(static fn (array $r): array => $r['body']['data'][0] + ['test_event_code' => $r['body']['test_event_code'] ?? null], $this->capi);
+        $this->capi = [];
+
+        return $events;
+    }
+
+    /**
+     * A conversion that replaces one already sent (the campaign pays the
+     * latest conversion) goes under the first one's event id. Meta drops a
+     * repeat of an id only within 48 hours and never changes a sent value,
+     * so a new amount under that id would be a second sale after that: the
+     * replacement is withheld, saying why. One whose predecessor was never
+     * sent goes, at its own amount under the first id.
+     */
+    public function testAReplacementOfASaleAlreadySentToAConversionsApiIsWithheldNotSentAgain(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000021');
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        $this->campaign(33, null, 'replace');
+
+        $this->fbClick(110, 33);
+        $this->sale(110, 'ORD-90', '19.90');
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 1)['sent']);
+        $first = $this->metaEvents();
+        self::assertSame([['ORD-90', 19.9]], array_map(static fn (array $e): array => [$e['event_id'], $e['custom_data']['value']], $first));
+
+        $second = $this->sale(110, 'ORD-91', '25.00');
+        $run = $queue->sendDue(20, 5, time() + 2);
+        self::assertSame([0, 1], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([], $this->metaEvents(), 'no second event under ORD-90 with 25.00');
+        $row = self::deliveries($meta)[1];
+        self::assertSame([(string) $second, 'withheld'], [(string) $row['conv_id'], $row['status']]);
+        self::assertStringContainsString('replaces conversion', (string) $row['last_error']);
+        self::assertStringContainsString('already sent to Meta', (string) $row['last_error']);
+
+        // Sent again by hand, it is checked again and withheld again.
+        $delivery = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE conv_id = $second")->fetch_row()[0];
+        $queue->resend(1, $meta, $delivery, 'withheld', time() + 3);
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 4)['withheld']);
+        self::assertSame([], $this->metaEvents());
+
+        // The positive control: replaced before the first went, the replacement goes once, at its own amount.
+        $this->fbClick(111, 33);
+        $this->sale(111, 'ORD-92', '19.90');
+        $this->sale(111, 'ORD-93', '25.00');
+        $run = $queue->sendDue(20, 5, time() + 5);
+        self::assertSame([1, 1], [$run['sent'], $run['cancelled']], json_encode($run));
+        self::assertSame([['ORD-92', 25]], array_map(static fn (array $e): array => [$e['event_id'], $e['custom_data']['value']], $this->metaEvents()));
+    }
+
+    /**
+     * Any second conversion of a click under an event id one of its sales
+     * already went under is withheld, however it came to share the id (a
+     * goal outcome decided again carries its event's transaction id).
+     */
+    public function testASecondConversionUnderAnEventIdAlreadySentIsWithheld(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000027');
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        $this->fbClick(120);
+        $this->sale(120, 'EV-1', '19.90');
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 1)['sent']);
+        $this->metaEvents();
+
+        $again = $this->sale(120, 'EV-2', '25.00');
+        $other = $this->sale(120, 'EV-3', '7.00');
+        self::fixture("UPDATE 202_conversion_logs SET transaction_id = 'EV-1' WHERE conv_id = $again");
+        $run = $queue->sendDue(20, 5, time() + 2);
+        self::assertSame([1, 1], [$run['sent'], $run['withheld']], json_encode($run));
+        self::assertSame([['EV-3', 7]], array_map(static fn (array $e): array => [$e['event_id'], $e['custom_data']['value']], $this->metaEvents()), 'a sale under its own id still goes');
+        $held = array_values(array_filter(self::deliveries($meta), static fn (array $d): bool => $d['status'] === 'withheld'));
+        self::assertSame((string) $again, (string) $held[0]['conv_id']);
+        self::assertStringContainsString('under event id EV-1', (string) $held[0]['last_error']);
+    }
+
+    /**
+     * A refund recorded before the sale is sent is netted out of it: the
+     * platform takes no refund afterwards, so the sale goes at what it is
+     * worth when it goes, and one refunded in full does not go at all.
+     */
+    public function testARefundKnownWhenASaleIsSentToAConversionsApiIsNettedOut(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000022');
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+
+        $this->fbClick(112);
+        $this->sale(112, 'S-1', '19.90');
+        $this->sale(112, 'S-1', '-4.90');
+        $this->fbClick(113);
+        $this->sale(113, 'S-2', '30.00');
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 113, 'transaction_id' => 'S-2', 'reversal' => true, 'source' => 'api'], MatchMethod::CLICK_ID);
+        $this->fbClick(114);
+        $this->sale(114, 'S-3', '12.00');
+
+        $run = $queue->sendDue(20, 5, time() + 1);
+        self::assertSame([2, 1], [$run['sent'], $run['withheld']], json_encode($run));
+        $sent = [];
+        foreach ($this->metaEvents() as $e) {
+            $sent[$e['event_id']] = $e['custom_data']['value'];
+        }
+        self::assertSame(['S-1' => 15, 'S-3' => 12], $sent, 'net of the 4.90 refund; the positive control at its own amount');
+        $held = array_values(array_filter(self::deliveries($meta), static fn (array $d): bool => $d['status'] === 'withheld'));
+        self::assertStringContainsString('refunded in full', (string) $held[0]['last_error']);
+    }
+
+    /** @dataProvider refundsDuringResolution */
+    public function testARefundCommittedDuringResolutionPreventsSendingTheStaleSale(
+        string $refund,
+        ?int $outboundValue,
+    ): void {
+        $other = self::openTestConnection();
+        try {
+            $recorded = false;
+            $store = $this->capiStore(static function (string $host) use ($other, $refund, &$recorded): array {
+                if (!$recorded) {
+                    (new MysqlConversionRepository(new Connection($other)))->record(1, [
+                        'click_id' => 128, 'transaction_id' => 'REFUND-AT-HANDOFF', 'payout' => $refund, 'source' => 'api',
+                    ], MatchMethod::CLICK_ID);
+                    $recorded = true;
+                }
+
+                return ['203.0.113.20'];
+            });
+            $meta = $this->meta($this->capiStore(), '100000000089');
+            $this->fbClick(128);
+            $sale = $this->sale(128, 'REFUND-AT-HANDOFF', '19.90');
+
+            $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+            $now = time() + 1;
+            $first = $queue->sendDue(20, 5, $now);
+            self::assertTrue($recorded, 'the second connection committed the refund during resolution');
+            self::assertSame(1, (int) self::$db->query(
+                "SELECT COUNT(*) FROM 202_conversion_logs WHERE reverses_conv_id = $sale AND click_payout = $refund"
+            )->fetch_row()[0]);
+            self::assertSame([0, 1], [$first['sent'], $first['retrying']], json_encode($first));
+            self::assertSame([], $this->metaEvents());
+            $delivery = self::deliveries($meta)[0];
+            self::assertSame(['pending', 0], [$delivery['status'], (int) $delivery['attempts']]);
+
+            $second = $queue->sendDue(20, 5, $now + 1);
+            $events = $this->metaEvents();
+            if ($outboundValue === null) {
+                self::assertSame(1, $second['withheld'], json_encode($second));
+                self::assertSame([], $events);
+                self::assertStringContainsString('refunded in full', (string) self::deliveries($meta)[0]['last_error']);
+            } else {
+                self::assertSame(1, $second['sent'], json_encode($second));
+                self::assertSame([['REFUND-AT-HANDOFF', $outboundValue]], array_map(
+                    static fn (array $event): array => [$event['event_id'], $event['custom_data']['value']],
+                    $events
+                ));
+            }
+        } finally {
+            $other->close();
+        }
+    }
+
+    /** @return array<string, array{string, int|null}> */
+    public static function refundsDuringResolution(): array
+    {
+        return [
+            'full refund' => ['-19.90', null],
+            'partial refund' => ['-4.90', 15],
+        ];
+    }
+
+    /**
+     * A test event code is the test fire's alone: a real sale sent under it
+     * would be filed as a test event, counted in no report, and logged sent.
+     */
+    public function testATestEventCodeGoesOnlyWithTheTestFire(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000023', ['test_event_code' => 'TEST4821']);
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        $this->fbClick(115);
+        $this->sale(115, 'ORD-95', '10.00');
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 1)['sent']);
+        self::assertSame([null], array_column($this->metaEvents(), 'test_event_code'), 'the real sale goes as a real event');
+
+        $test = $queue->testFire(1, $meta, time());
+        self::assertTrue($test['valid']);
+        self::assertSame(['TEST4821'], array_column($this->metaEvents(), 'test_event_code'), 'the test fire goes under the code');
+        self::assertTrue($test['sent']['test_event_code']);
+    }
+
+    /**
+     * The test fire's made-up conversion carries a browser no postback's
+     * sale has, so it passes where every real sale would fail: its forecast
+     * puts the account's recent sales through the same checks, and says how
+     * many would fail and why. A destination made with no action source
+     * takes the one its sales can be sent under.
+     */
+    public function testATestFireForecastsHowManyRecentSalesTheSettingsWouldFail(): void
+    {
+        $store = $this->capiStore();
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        foreach ([116, 117, 118] as $click) {
+            $this->fbClick($click);
+            $this->sale($click, 'PB-' . $click, '20.00', 'postback');
+        }
+        self::fixture("UPDATE 202_conversion_logs SET conv_time = conv_time - 40 * 86400 WHERE transaction_id = 'PB-118'");
+
+        $website = $this->meta($store, '100000000024', ['action_source' => 'website']);
+        $test = $queue->testFire(1, $website, time());
+        self::assertTrue($test['valid'], 'the made-up conversion passes');
+        $forecast = $test['forecast'];
+        self::assertSame([30, 2, 2, 0, 2, 0], [$forecast['days'], $forecast['sales'], $forecast['checked'], $forecast['would_send'], $forecast['would_fail'], $forecast['withheld']], json_encode($forecast));
+        self::assertSame('failed', $forecast['reasons'][0]['status']);
+        self::assertSame(2, $forecast['reasons'][0]['n']);
+        self::assertStringContainsString('Meta needs the visitor\'s browser', $forecast['reasons'][0]['reason']);
+        self::assertSame([], $this->capi, 'a forecast sends nothing');
+        self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM 202_destination_deliveries WHERE destination_id = $website AND kind = 'conversion'")->fetch_row()[0], 'and queues nothing');
+        // And the forecast is what a real send does: the two sales, queued and sent, both fail for that reason.
+        self::assertSame(['queued' => 2, 'more' => false], $queue->backfill(1, $website, 1, time()));
+        $run = $queue->sendDue(20, 5, time() + 1);
+        self::assertSame([0, 2], [$run['sent'], $run['failed']], json_encode($run));
+        self::assertSame([], $this->capi);
+        foreach (array_filter(self::deliveries($website), static fn (array $d): bool => $d['kind'] === 'conversion') as $d) {
+            self::assertSame('failed', $d['status']);
+            self::assertStringContainsString('Meta needs the visitor\'s browser', (string) $d['last_error']);
+        }
+
+        // With no action source given, the account's postback sales choose system_generated, which sends them.
+        $chosen = (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta chosen', ['pixel_id' => '100000000025', 'send_user_data' => true],
+            ['access_token' => 'EAAB-test-token-0123456789abcdef'], time())['destination_id'];
+        self::assertSame('system_generated', $store->get(1, $chosen)['settings']['action_source']);
+        $forecast = $queue->testFire(1, $chosen, time())['forecast'];
+        self::assertSame([2, 2, 0], [$forecast['checked'], $forecast['would_send'], $forecast['would_fail']], json_encode($forecast));
+
+        // Sales a pixel in the visitor's browser reported, with user data on, choose website; with it off they cannot.
+        self::fixture("UPDATE 202_conversion_logs SET source = 'pixel', pixel_type = 1, user_agent = 'Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0'");
+        $conn = new Connection(self::$db);
+        self::assertSame(['action_source' => 'website', 'browser' => 2, 'sales' => 2], \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, true, time()));
+        self::assertSame('system_generated', \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, false, time())['action_source']);
+        self::fixture("UPDATE 202_conversion_logs SET source = 'postback' WHERE transaction_id = 'PB-117'");
+        self::assertSame('system_generated', \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, true, time())['action_source'], 'one of two by postback is too many for website');
+        // Only the destination's own campaigns' sales choose: campaign 31's are by pixel, 30 has none.
+        self::fixture("UPDATE 202_conversion_logs SET source = 'pixel' WHERE transaction_id = 'PB-117'");
+        self::assertSame('website', \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, true, time(), [31])['action_source']);
+        self::assertSame(['action_source' => 'system_generated', 'browser' => 0, 'sales' => 0], \Prosper202\Destinations\MetaCapiDestination::actionSourceFor($conn, 1, true, time(), [30]));
+        foreach ([31 => 'website', 30 => 'system_generated'] as $campaign => $source) {
+            $made = (int) $store->create(1, \Prosper202\Destinations\MetaCapiDestination::TYPE, 'Meta ' . $campaign, ['pixel_id' => '10000000003' . $campaign % 10, 'send_user_data' => true, 'campaign_ids' => [$campaign]],
+                ['access_token' => 'EAAB-test-token-0123456789abcdef'], time())['destination_id'];
+            self::assertSame($source, $store->get(1, $made)['settings']['action_source'], "a destination of campaign $campaign");
+        }
+    }
+
+    /**
+     * Meta and TikTok drop a repeat of an event a pixel sent only within 48
+     * hours, so a backfill reaches back one day: an older sale their pixel
+     * reported would be counted twice.
+     */
+    public function testAMetaOrTikTokBackfillReachesBackOneDay(): void
+    {
+        $store = $this->capiStore();
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        $this->fbClick(119);
+        $this->sale(119, 'OLD-1', '10.00');
+        $meta = $this->meta($store, '100000000026');
+        self::fixture("DELETE FROM 202_destination_deliveries WHERE destination_id = $meta");
+        try {
+            $queue->backfill(1, $meta, 2, time());
+            self::fail('two days refused');
+        } catch (\Prosper202\Destinations\DestinationInputException $e) {
+            self::assertStringContainsString('days must be 1 to 1', $e->getMessage());
+        }
+        self::assertSame(['queued' => 1, 'more' => false], $queue->backfill(1, $meta, 1, time()));
+        self::assertSame(1, (new \Prosper202\Destinations\TikTokEventsDestination())->backfillDays());
+        self::assertSame(90, (new \Prosper202\Destinations\LinkedInCapiDestination())->backfillDays(), 'LinkedIn drops a repeat of an Insight Tag event under its id whenever it comes');
+    }
+
+    /**
+     * Setup › Destinations' checkers through the API's controller: a payload
+     * read the way its platform would, and which clean-up made a hash. Each
+     * refuses a body it cannot read by field, and answers a payload no
+     * platform would read with a verdict, not a failure.
+     */
+    public function testThePayloadCheckAndHashMatchAnswerThroughTheApi(): void
+    {
+        $api = new \Api\V3\Controllers\DestinationsController(self::$db, 1);
+        $now = 1_780_000_000;
+        $event = ['event_name' => 'Purchase', 'event_time' => $now - 60, 'action_source' => 'website', 'event_source_url' => 'https://shop.example.com/', 'event_id' => 'ORD-90',
+            'user_data' => ['em' => [hash('sha256', 'jane@example.com')], 'country' => [hash('sha256', 'us')], 'client_user_agent' => 'Mozilla/5.0', 'client_ip_address' => '198.51.100.7'],
+            'custom_data' => ['value' => 49.5, 'currency' => 'USD']];
+        $ok = $api->payloadCheck(['payload' => ['data' => [$event]]], $now)['data'];
+        self::assertSame(['ok', 'meta', 'Meta Conversions API', 0], [$ok['verdict'], $ok['kind'], $ok['platform'], $ok['bad']], json_encode($ok));
+        $asText = $api->payloadCheck(['payload' => "curl -X POST https://graph.facebook.com/v26.0/1/events -d '" . json_encode(['data' => [$event]]) . "'"], $now)['data'];
+        self::assertSame('ok', $asText['verdict'], 'a curl command around the body is skipped: ' . json_encode($asText));
+        $event['custom_data']['currency'] = 'usd';
+        $event['event_time'] = $now + 86400;
+        $bad = $api->payloadCheck(['payload' => ['data' => [$event]]], $now)['data'];
+        self::assertSame('rejected', $bad['verdict']);
+        self::assertGreaterThan(0, $bad['bad']);
+        self::assertSame('bad', $bad['findings'][0]['severity'], 'what would get it rejected comes first');
+        $unread = $api->payloadCheck(['payload' => '{"data": [}'], $now)['data'];
+        self::assertSame(['unreadable', null, []], [$unread['verdict'], $unread['kind'], $unread['findings']]);
+        self::assertStringContainsString('isn’t valid JSON', $unread['message']);
+
+        $refusedBy = static function (callable $call): array {
+            try {
+                $call();
+            } catch (\Api\V3\Exception\ValidationException $e) {
+                return array_keys($e->getFieldErrors());
+            }
+            self::fail('refused');
+        };
+        self::assertSame(['payload'], $refusedBy(fn () => $api->payloadCheck([], $now)));
+        self::assertSame(['payload'], $refusedBy(fn () => $api->payloadCheck(['payload' => 7], $now)));
+        self::assertSame(['payload'], $refusedBy(fn () => $api->payloadCheck(['payload' => str_repeat(' ', \Prosper202\Destinations\Capi\PayloadCheck::MAX_BYTES + 1)], $now)));
+        self::assertSame(['payloads'], $refusedBy(fn () => $api->payloadCheck(['payload' => '{}', 'payloads' => []], $now)));
+
+        $listed = $api->hashMatch(['value' => ' Jane.Doe+promo@Gmail.com '])['data'];
+        self::assertSame('listed', $listed['verdict']);
+        self::assertSame(['jane.doe+promo@gmail.com', 'janedoe@gmail.com'], array_column($listed['candidates'], 'value'));
+        $google = $api->hashMatch(['value' => 'Jane.Doe+promo@Gmail.com', 'hash' => strtoupper(hash('sha256', 'janedoe@gmail.com'))])['data'];
+        self::assertSame(['match', 'Google email (Gmail clean-up)'], [$google['verdict'], $google['matched']]);
+        $phone = $api->hashMatch(['value' => '(555) 123-4567', 'calling_code' => '+1', 'hash' => hash('sha256', '15551234567')])['data'];
+        self::assertSame(['match', 'Meta and LinkedIn phone (no +)'], [$phone['verdict'], $phone['matched']]);
+        self::assertSame('no_cleanup', $api->hashMatch(['value' => 'Jane@Example.com', 'hash' => hash('sha256', 'Jane@Example.com')])['data']['verdict']);
+        self::assertSame(['value'], $refusedBy(fn () => $api->hashMatch([])));
+        self::assertSame(['value'], $refusedBy(fn () => $api->hashMatch(['value' => ['jane@example.com']])));
+        self::assertSame(['hash'], $refusedBy(fn () => $api->hashMatch(['value' => 'jane@example.com', 'hash' => 12])));
+        self::assertSame(['calling_code'], $refusedBy(fn () => $api->hashMatch(['value' => '5551234567', 'calling_code' => 'US'])));
+        self::assertSame(['email'], $refusedBy(fn () => $api->hashMatch(['value' => 'x', 'email' => 'x'])));
+        self::assertSame(['value'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321)])), 'a value over 320 bytes is the value\'s');
+        self::assertSame(['hash'], $refusedBy(fn () => $api->hashMatch(['value' => 'jane@example.com', 'hash' => str_repeat('a', 201)])), 'a hash over 200 is the hash\'s');
+        self::assertSame(['value', 'hash'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321), 'hash' => str_repeat('a', 201)])));
+    }
+
+    public function testWithdrawalDuringPreparationWithholdsDispatch(): void
+    {
+        $store = $this->capiStore();
+        $meta = $this->meta($store, '100000000088');
+        $this->fbClick(126);
+        $this->sale(126, 'REVIEW-LATE-REFUSAL', '19.90');
+        $refusal = self::openTestConnection();
+        $wrote = false;
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static function (string $ip) use ($refusal, &$wrote): bool {
+            \Prosper202\Identity\ConsentRefusal::record(new Connection($refusal), 126, time());
+            $wrote = true;
+            return false;
+        });
+        $run = $queue->sendDue(20, 5, time() + 1);
+        $events = $this->metaEvents();
+        $refused = (int) self::$db->query('SELECT COUNT(*) FROM 202_click_consent_refusals WHERE click_id=126')->fetch_row()[0];
+        self::assertTrue($wrote);
+        self::assertSame(1, $refused);
+        self::assertSame(0, $run['sent']);
+        self::assertSame('withheld', self::deliveries($meta)[0]['status']);
+        self::assertSame([], $events);
+    }
+
+    public function testAWriterCanWithdrawDuringResolutionWithoutStallingUnrelatedDeliveries(): void
+    {
+        $other = self::openTestConnection();
+        try {
+            $wrote = false;
+            $store = $this->capiStore(static function (string $host) use ($other, &$wrote): array {
+                if (!$wrote) {
+                    // The writer locks the click row and then records refusal.
+                    (new MysqlConversionRepository(new Connection($other)))->record(1, [
+                        'click_id' => 129, 'transaction_id' => 'REFUSE-AT-HANDOFF', 'payout' => '19.90',
+                        'source' => 'api', 'consent_withheld' => true,
+                    ], MatchMethod::CLICK_ID);
+                    $wrote = true;
+                }
+
+                return ['203.0.113.20'];
+            });
+            $meta = $this->meta($this->capiStore(), '100000000090');
+            $this->fbClick(129);
+            $this->sale(129, 'REFUSE-AT-HANDOFF', '19.90');
+            $this->fbClick(130);
+            $this->sale(130, 'UNRELATED-SALE', '10.00');
+
+            $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+            $run = $queue->sendDue(20, 8, time() + 1);
+            self::assertTrue($wrote);
+            self::assertSame(1, (int) self::$db->query(
+                'SELECT COUNT(*) FROM 202_click_consent_refusals WHERE click_id = 129'
+            )->fetch_row()[0]);
+            self::assertSame([1, 1, 0], [$run['sent'], $run['withheld'], $run['retrying']], json_encode($run));
+            self::assertSame(['UNRELATED-SALE'], array_column($this->metaEvents(), 'event_id'));
+            $withheld = array_values(array_filter(self::deliveries($meta), static fn (array $row): bool => $row['status'] === 'withheld'));
+            self::assertStringContainsString(DestinationQueue::REFUSED, (string) $withheld[0]['last_error']);
+        } finally {
+            $other->close();
+        }
+    }
+
+    private static function openTestConnection(): \mysqli
+    {
+        return new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+    }
+
+    public function testAWithdrawalIsStoredEvenWhenTheConsentLockTimesOut(): void
+    {
+        $this->fbClick(127);
+        $other = self::openTestConnection();
+        try {
+            \Prosper202\Identity\ConsentRefusal::whileLocked(new Connection($other), 127, static function (): void {
+                \Prosper202\Identity\ConsentRefusal::record(new Connection(self::$db), 127, time());
+                $row = self::$db->query('SELECT COUNT(*) FROM 202_click_consent_refusals WHERE click_id = 127');
+                self::assertSame(1, (int) $row->fetch_row()[0]);
+            });
+        } finally {
+            $other->close();
+        }
+    }
 }

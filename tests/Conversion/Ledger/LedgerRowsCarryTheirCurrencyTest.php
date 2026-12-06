@@ -42,6 +42,8 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
 
     /** file => [what it does, why] */
     private const READERS = [
+        'api/v3/Controllers/FatigueController.php' => [self::TOTALS, 'compares revenue with spend only when counted click amounts reconcile in the same currency'],
+        'api/v3/Controllers/SplitTestsController.php' => [self::TOTALS, 'verifies the rollup against counted click amounts and shows revenue only in one verified currency'],
         '202-config/Conversion/ConversionLog.php' => [self::ROW, 'the conversion log shows each row in its own currency'],
         '202-config/Conversion/Ledger/ClickBreakdown.php' => [self::ROW, 'the click breakdown shows each row in its own currency, and says when the counted ones differ'],
         '202-config/Conversion/Ledger/MysqlConversionLedger.php' => [self::ROW, 'the writer: the baseline takes its click\'s rows\' currency'],
@@ -66,6 +68,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Attribution/AttributionReports.php' => [self::TOTALS, 'multi-touch credit adds conversions\' amounts across clicks, in the account\'s currency as its reports label them'],
         '202-config/Attribution/AttributionWorker.php' => [self::TOTALS, 'splits one conversion\'s amount into credits, which the attribution reports add'],
         '202-config/Ltv/MysqlRecommendationRepository.php' => [self::TOTALS, 'reads whether a customer bought (an amount of 0 or more), not how much'],
+        '202-config/Destinations/MetaCapiDestination.php' => [self::TOTALS, 'counts sales (an amount of 0 or more) to choose how they are sent, not how much'],
         '202-config/Conversion/Ledger/Amount.php' => [self::NETS, 'reads the column\'s width from its definition, no row'],
     ];
 
