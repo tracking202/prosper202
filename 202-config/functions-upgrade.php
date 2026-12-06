@@ -5903,6 +5903,9 @@ class UPGRADE
                 // The sealed integration secrets store and its record of changes (0H6C).
                 \Prosper202\Database\Tables\SecretTables::integrationSecrets(),
                 \Prosper202\Database\Tables\SecretTables::integrationSecretEvents(),
+                // Each campaign's unit economics, which the target bids are
+                // worked out from (Prosper202\Bids\CampaignEconomics).
+                \Prosper202\Database\Tables\CampaignTables::campaignEconomics(),
                 // Consent: the banner's settings, off for the accounts already
                 // here (_upgrade_consent_banner()), and the record of each
                 // visitor's choice with the wording it was made under

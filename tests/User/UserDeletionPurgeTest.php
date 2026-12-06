@@ -206,6 +206,7 @@ final class UserDeletionPurgeTest extends TestCase
         '202_landing_page_last_seen' => 'the traffic record: when a kept landing page last had one of the kept clicks',
         '202_landing_page_split_tests' => 'account setup: the split test of a kept landing page',
         '202_text_ads' => 'account setup, kept with the soft-deleted user',
+        '202_campaign_economics' => 'account setup: the unit economics of a kept campaign',
         '202_trackers' => 'account setup, kept with the soft-deleted user',
         '202_rotators' => 'account setup, kept with the soft-deleted user',
         '202_offers' => 'account setup, kept with the soft-deleted user',

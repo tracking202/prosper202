@@ -762,7 +762,8 @@ if (!empty($_POST['update_account_currency']) && $_POST['update_account_currency
 			p202_account_flash('ok', $previousCurrency === $postedCurrency
 				? 'Account currency saved.'
 				: 'Account currency saved. New conversions are recorded in ' . $postedCurrency . '. The conversions already recorded keep'
-					. ' the currency each was recorded in (' . $previousCurrency . ' until now), unconverted: reports say how much of a period is in each currency.');
+					. ' the currency each was recorded in (' . $previousCurrency . ' until now), unconverted.'
+					. ' Saved Target Bids order values and per-customer costs were cleared. Enter those amounts in ' . $postedCurrency . ' if needed.');
 			p202_account_redirect('202-account/account.php#currency');
 		}
 		$pageFlashes[] = ['kind' => 'bad', 'text' => 'The account currency could not be saved, and no campaign was re-priced; try again.'];
