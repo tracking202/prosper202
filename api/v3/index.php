@@ -1900,7 +1900,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
-                    . 'client|bot-clicks|budget-curves|channel-mix|claims|hour-by-day|fatigue[/learn]|payback[/learning]|skills[/{id}|/check]|'
+                    . 'client|bot-clicks|budget-curves|channel-mix|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
