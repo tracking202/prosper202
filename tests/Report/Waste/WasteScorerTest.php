@@ -66,6 +66,24 @@ final class WasteScorerTest extends TestCase
         self::assertSame(500.0, $j['overspend']);
     }
 
+    public function testSpendThresholdMatchesTheActionsConfidence(): void
+    {
+        $scorer = self::cpa();
+        foreach ([[0.0, 0.0, 'cut'], [10.0, 0.0, 'bid_down'], [0.0, 1.0, 'bid_down']] as [$leads, $elsewhere, $action]) {
+            $beforeSpend = $scorer->judge(0.0, $leads, 0.0, $elsewhere);
+            self::assertNull($beforeSpend['action']);
+            $threshold = $beforeSpend['spend_to_be_sure'];
+            $below = $scorer->judge($threshold - 0.01, $leads, 0.0, $elsewhere);
+            $at = $scorer->judge($threshold, $leads, 0.0, $elsewhere);
+
+            self::assertSame($action, $at['action']);
+            self::assertLessThan(0.9, $below['odds'], "$action below the threshold");
+            self::assertGreaterThanOrEqual(0.9, $at['odds'], "$action at the threshold");
+            self::assertSame('waste', $at['verdict']);
+            self::assertSame($threshold, $at['spend_to_be_sure']);
+        }
+    }
+
     public function testHalfwayAdjustmentsRoundUpAsTheEngineDoes(): void
     {
         // 7 sales for $400: allowed $350, a share of 0.875, so -12.5% rounds to -10 (not -15).

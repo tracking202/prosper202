@@ -34,8 +34,7 @@ use Prosper202\Statistics\GammaPoisson;
  *  - overspend: what it spent beyond what its sales allow at the target.
  *    The report's wasted total adds the overspend of the waste rows only.
  *  - spend_to_be_sure: what it would have to spend with its conversions so
- *    far for the model to be 90% sure, the number a row still under
- *    judgement needs.
+ *    far for the cut or bid-down confidence to reach 90%, rounded up to cents.
  *
  * Ported from the Wasted Spend Finder's engine, which reads an ad
  * platform's export; here the conversions and revenue are Prosper202's own,
@@ -149,16 +148,13 @@ final class WasteScorer
             'overspend' => round($a['overspend'], 2),
             'est_cpa' => round(GammaPoisson::shrunkCost($conversions, $cost, $prior, $estimatePriorSpend), 2),
             'target_cpa' => round($a['target'], 2),
-            'spend_to_be_sure' => round(
-                GammaPoisson::spendToBeSure(
-                    $conversions,
-                    $a['target'],
-                    $prior,
-                    $oddsPriorSpend,
-                    WasteModel::WASTE_SURENESS
-                ),
-                2
-            ),
+            'spend_to_be_sure' => ceil(GammaPoisson::spendToBeSure(
+                $conversions,
+                $a['action_target'],
+                $prior,
+                $oddsPriorSpend,
+                WasteModel::WASTE_SURENESS
+            ) * 100) / 100,
         ];
     }
 
@@ -180,7 +176,7 @@ final class WasteScorer
      * The verdict and what it rests on, without the figures only judge() shows.
      *
      * @return array{verdict: string, odds: float, over_target: float, action: ?string, bid_adjust: ?int,
-     *   overspend: float, target: float}
+     *   overspend: float, target: float, action_target: float}
      */
     private function assess(float $cost, float $conversions, float $income, float $convertedElsewhere = 0.0): array
     {
@@ -190,7 +186,6 @@ final class WasteScorer
         $priorSpend = self::oddsPriorSpend();
 
         $overTarget = GammaPoisson::chanceCostAbove($conversions, $cost, $target, $prior, $priorSpend);
-        $overMargin = GammaPoisson::chanceCostAbove($conversions, $cost, $target * WasteModel::BID_MARGIN, $prior, $priorSpend);
         // A winner keeps one prior conversion on its target's spend: on no
         // spend, the prior's conversion would call rows at the line winners.
         $beatsMargin = 1.0 - GammaPoisson::chanceCostAbove(
@@ -209,12 +204,14 @@ final class WasteScorer
         if ($conversions <= 0.0 && $convertedElsewhere <= 0.0) {
             $action = self::ACTION_CUT;
             $adjust = -100;
+            $actionTarget = $target;
             $odds = $overTarget;
         } else {
             $action = self::ACTION_BID_DOWN;
             // Halves round up (-12.5 to -10), not away from zero as round() would.
             $adjust = (int) max(-90, min(-10, floor(($share - 1.0) * 100.0 / 5.0 + 0.5) * 5));
-            $odds = $overMargin;
+            $actionTarget = $target * WasteModel::BID_MARGIN;
+            $odds = GammaPoisson::chanceCostAbove($conversions, $cost, $actionTarget, $prior, $priorSpend);
         }
 
         if ($overspend <= 0.0) {
@@ -238,6 +235,7 @@ final class WasteScorer
             'bid_adjust' => $adjust,
             'overspend' => $overspend,
             'target' => $target,
+            'action_target' => $actionTarget,
         ];
     }
 

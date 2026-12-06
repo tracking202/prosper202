@@ -5818,7 +5818,7 @@ paths:
                               description: The most a conversion of this row may cost.
                             spend_to_be_sure:
                               type: number
-                              description: What it would have to spend with its conversions so far for the model to be 90% sure.
+                              description: Spend needed for the cut or bid-down confidence to reach 90% at the current conversion count, rounded up to cents.
                             converted_elsewhere:
                               type: integer
                               description: Conversions on the row's clicks that `show` leaves out (0 under `show=all`). A row with any is bid down, never cut.
