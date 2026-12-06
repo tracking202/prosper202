@@ -22,7 +22,8 @@ var ltvCmd = &cobra.Command{
 		"products pushed from other systems, custom fields, outbound webhooks and integrations.\n\n" +
 		"LTV writes cannot be staged: under --staged they are refused before anything is sent.\n\n" +
 		"Each part asks a scope of the key and a permission of its user's role, as the LTV pages do:\n" +
-		"reads ltv:read and campaign data (payback also reports:read, for the spend); webhooks and integrations, to read, also API integrations;\n" +
+		"customer LTV reads require ltv:read and campaign data; payback requires reports:read and campaign data;\n" +
+		"webhooks and integrations, to read, also require API integrations;\n" +
 		"customer, company and product writes ltv:write and Setup; revenue, events and subscriptions\n" +
 		"sent in ltv:write and campaign data; fields, webhooks and integrations, to write, ltv:write\n" +
 		"and API integrations. `p202 whoami` shows which parts this key may use (`ltv`).",

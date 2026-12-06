@@ -880,6 +880,13 @@ try {
                 return $crud($cls)->hourByDay($queryParams);
             });
         });
+        // What each ad platform claims beside each source's own conversions,
+        // revenue and cost: campaign data through and through, so asked for,
+        // not masked, as Analyze › Platform Claims is.
+        $router->get('/reports/claims', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PlatformClaimsController::class)->claims($queryParams);
+        });
         // What each traffic source's spend adds to total sales, from the
         // account's own weeks: campaign data, so asked for and not masked, as
         // Overview › Channel mix is.
@@ -1863,7 +1870,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
-                    . 'bot-clicks|budget-curves|channel-mix|hour-by-day|fatigue[/learn]|payback[/learning]|skills[/{id}|/check]|'
+                    . 'bot-clicks|budget-curves|channel-mix|claims|hour-by-day|fatigue[/learn]|payback[/learning]|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
