@@ -933,6 +933,11 @@ final class AccountHealthControllerTest extends TestCase
                 ['Campaign,Cost (EUR),Campaign status', 'Maple,117,Enabled'],
                 ['Campaign;Campaign type;Conv. value (USD)', 'Spring, 2026, US;Search;48'],
             ],
+            [
+                ['Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
+                    'Maple,Search,Enabled,Target ROAS,117,EUR'],
+                ['Campaign,Conv. value,Currency code,Clicks', 'Maple,48,USD,9'],
+            ],
         ];
         foreach (["\n", "\r\n"] as $newline) {
             foreach ($pairs as [$spend, $value]) {
@@ -978,6 +983,35 @@ final class AccountHealthControllerTest extends TestCase
                 self::assertSame(2, $separated['read']['reports']);
                 self::assertSame(1, $separated['read']['keywords']);
                 self::assertSame(1, $separated['read']['negatives']);
+            }
+        }
+    }
+
+    public function testHeadlinesThatResembleANegativeKeywordReportRemainAds(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $reports = [
+            [
+                'Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost (EUR)',
+                'Maple,Home,Desk,Shop,Today,10',
+                'Campaign,Ad group,Negative keyword,Match type',
+                'Maple,Home,oak desk,Exact',
+                'Maple,Home,Oak desk 2,Browse,Today,7',
+            ],
+            [
+                'Campaign,Ad group,Headline 1,Headline 2,Final URL',
+                'Maple,Search,Campaign tips,Learn more,https://example.com/tips',
+                'Maple,Ad group,Negative keyword,Match type',
+                'Maple,Search,Learn Google Ads,Exact match',
+                'Maple,Search,PPC training,Learn more,https://example.com/training',
+            ],
+        ];
+        foreach (["\n", "\r\n"] as $newline) {
+            foreach ($reports as $report) {
+                $result = $controller->check(['export' => implode($newline, $report)])['data'];
+                self::assertSame(1, $result['read']['reports']);
+                self::assertSame(4, $result['read']['ads']);
+                self::assertSame(0, $result['read']['negatives']);
             }
         }
     }

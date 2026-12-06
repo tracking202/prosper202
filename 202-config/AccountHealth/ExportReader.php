@@ -657,7 +657,7 @@ final class ExportReader
             ) {
                 continue;
             }
-            if (self::corroboratesReportLayout($chunk, $delimiter, $offset, $columns, $activeContinues && !$newNegativeReport)) {
+            if (self::corroboratesReportLayout($chunk, $delimiter, $offset, $columns, $activeContinues)) {
                 return true;
             }
         }
@@ -673,9 +673,10 @@ final class ExportReader
      */
     private static function changesMoneyHeader(array $activeHeader, array $activeColumns, array $header, array $columns): bool
     {
+        $currencyColumns = array_intersect($columns, ['currency_code', 'currency']);
         if (
-            array_intersect(['currency_code', 'currency'], $columns) !== []
-            && array_intersect(['currency_code', 'currency'], $activeColumns) === []
+            $currencyColumns !== []
+            && $currencyColumns !== array_intersect($activeColumns, ['currency_code', 'currency'])
             && array_intersect(self::MONEY_KEYS, $columns) !== []
         ) {
             return true;
@@ -719,7 +720,7 @@ final class ExportReader
         string $delimiter,
         int $offset,
         array $columns,
-        bool $needsMetric = false,
+        bool $needsCoverage = false,
         bool $stopAtHeader = false
     ): bool {
         $rows = self::rows($text, $delimiter, $offset);
@@ -728,7 +729,7 @@ final class ExportReader
         $hasEvidence = false;
         // A foreign separator can split an active-looking label into several
         // text fields. A performance layout needs one of its own measured values.
-        $needsObservedValue = $needsMetric || ($stopAtHeader && array_intersect(self::ADDITIVE_METRICS, $columns) !== []);
+        $needsObservedValue = $needsCoverage || ($stopAtHeader && array_intersect(self::ADDITIVE_METRICS, $columns) !== []);
         for (; $rows->valid(); $rows->next()) {
             $row = $rows->current();
             if ($stopAtHeader && self::mightContainReportHeader($row, false)) {
@@ -750,29 +751,28 @@ final class ExportReader
                 $hasEvidence = false;
                 continue;
             }
-            // A negative-keyword layout needs an actual keyword and match
-            // type even when it has no performance figures.
             if (self::hasNegativeReportColumns($columns)) {
+                // A negative report needs a keyword and match type in its own columns.
                 $keyword = $row[array_search('negkw', $columns, true)] ?? '';
                 $match = $row[array_search('match', $columns, true)] ?? '';
-                if (
-                    in_array(strtolower($keyword), self::EMPTY_DIMENSIONS, true)
-                    || preg_match('/\b(?:exact|phrase|broad)\b/i', $match) !== 1
-                ) {
-                    continue;
+                if ($match !== '' && preg_match('/\b(?:exact|phrase|broad)\b/i', $match) !== 1) {
+                    return false;
                 }
+                $rowHasEvidence = !in_array(strtolower($keyword), self::EMPTY_DIMENSIONS, true) && $match !== '';
+            } else {
+                // A dimension-only row can precede measured evidence.
+                $rowHasEvidence = count($row) > 1 && (!$needsObservedValue || self::fitsReportRow($row, $columns, true));
             }
-            // A dimension-only row can precede the evidence in either layout.
-            if (count($row) > 1 && (!$needsObservedValue || self::fitsReportRow($row, $columns, true))) {
-                if (!$needsMetric) {
+            if ($rowHasEvidence) {
+                if (!$needsCoverage) {
                     return true;
                 }
                 $hasEvidence = true;
             }
         }
 
-        // If the active layout also fits, the candidate must explain the rest
-        // of the block as well as supplying an actual metric.
+        // When the active layout still fits, verify that later rows also fit
+        // the candidate before treating it as a second report.
         return $hasEvidence;
     }
 
