@@ -8,6 +8,8 @@ use Api\V3\Controllers\PaybackController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\MysqlCustomerRepository;
+use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\Payback\PaybackMargin;
 use Prosper202\Ltv\Payback\PaybackMeasures;
 
@@ -349,6 +351,39 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         self::assertSame(0, $before['20']['canceled_in_window']);
         self::assertSame(1, $at['20']['canceled_in_window']);
         self::assertSame(35 * 86400 / PaybackMeasures::MONTH_SECONDS, $before['20']['exposure_months']);
+    }
+
+    /** @dataProvider paymentTrackingModes */
+    public function testScheduledCancellationKeepsPayingMetricsUntilItTakesEffect(bool $recordsPayments): void
+    {
+        if (!$recordsPayments) {
+            $this->exec('DELETE FROM 202_revenue_events WHERE user_id = 1');
+        }
+        $asOf = self::utc('2026-12-15 12:00');
+        $effectiveAt = $asOf + 1;
+        $conn = new Connection(self::$db);
+        $repository = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
+        $controller = new PaybackController(self::$db, 1);
+        $measures = new PaybackMeasures($conn);
+        $params = ['by' => 'ppc_network', 'gross_margin_pct' => '80', 'period' => 'alltime'];
+        $baseline = $controller->payback($params, $asOf)['total']['measured'];
+        $beforeCancel = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $asOf));
+
+        $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $effectiveAt, 'currency' => 'USD']);
+
+        $scheduled = $controller->payback($params, $asOf)['total']['measured'];
+        $atCancel = $controller->payback($params, $effectiveAt)['total']['measured'];
+        self::assertSame($baseline, $scheduled);
+        self::assertSame(2, $scheduled['paying_customers']);
+        self::assertSame(55.0, $scheduled['arpa']);
+        self::assertSame(1, $atCancel['paying_customers']);
+        self::assertSame(70.0, $atCancel['arpa']);
+        self::assertSame($beforeCancel, self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $asOf)));
+
+        $effective = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $effectiveAt));
+        self::assertSame(0.0, $effective['none']['mrr']);
+        self::assertSame([], $effective['none']['mrr_by_age']);
+        self::assertSame(1, $effective['none']['canceled_in_window']);
     }
 
     public function testAnAccountRecordingNoPaymentsBillsEachSubscriptionFromItsStart(): void

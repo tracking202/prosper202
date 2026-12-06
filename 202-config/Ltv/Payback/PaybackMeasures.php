@@ -174,7 +174,8 @@ final class PaybackMeasures
 
     /**
      * Subscriptions in $currency by source as they stand: customers with one
-     * billing (`paying_customers`: active or past due with positive MRR), their
+     * billing (`paying_customers`: active, past due or scheduled to cancel,
+     * with positive MRR), their
      * MRR, how many bill yearly, the subscriptions in another currency (left out, for the
      * report to say so), and churn's two counts over the last
      * CHURN_WINDOW_DAYS: cancellations, and `exposure_months`, the months
@@ -217,7 +218,8 @@ final class PaybackMeasures
                           GROUP BY subscription_id) paid ON paid.subscription_id = s.subscription_id'
             : '';
         $live = "s.status IN ('active', 'past_due')";
-        $billing = "($live AND s.mrr > 0)";
+        // A cancel event can arrive before its effective time.
+        $billing = "(($live OR (s.status = 'canceled' AND s.canceled_at > ?)) AND s.mrr > 0)";
         $stmt = $this->conn->prepareRead(
             "SELECT $id AS id, $name AS name,
                     COUNT(DISTINCT CASE WHEN $billing AND s.currency = ? THEN s.customer_id END)
@@ -243,10 +245,11 @@ final class PaybackMeasures
         );
         // The select's placeholders, then the payments join's, then the WHERE's.
         $values = [
-            $currency, $currency, $currency, $currency, $currency, $windowStart, $now,
-            $currency, $now, $now, $windowStart, $currency,
+            $now, $currency, $now, $currency, $now, $currency, $now, $currency,
+            $currency, $windowStart, $now, $currency, $now, $now, $windowStart,
+            $now, $currency,
         ];
-        $types = 'sssssiisiiis';
+        $types = 'isisisis' . 'siisiii' . 'is';
         if ($recordsPayments) {
             $values[] = $userId;
             $types .= 'i';
@@ -276,8 +279,8 @@ final class PaybackMeasures
             $ageValues[] = $userId;
             $ageTypes .= 'i';
         }
-        array_push($ageValues, $userId, $currency);
-        $this->conn->bind($ages, $ageTypes . 'is', $ageValues);
+        array_push($ageValues, $userId, $now, $currency);
+        $this->conn->bind($ages, $ageTypes . 'iis', $ageValues);
         $byAge = [];
         foreach ($this->conn->fetchAll($ages) as $row) {
             $key = self::idOf($row['id']) ?? 'none';
