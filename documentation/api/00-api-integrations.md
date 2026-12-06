@@ -126,6 +126,7 @@ scope is missing and what grants it, in its message and in fields:
 | `key_scope` | The key's own scope, comma-separated |
 | `key_source` | `ai_connection` for a key an AI app's connection made (its label is `AI: <app> via mcp.tracking202.com`), `api_key` for any other, `unknown` when the key's row could not be read |
 | `connect_access` | Unless `key_source` is `api_key`: the approval page's access to choose when connecting the AI app again (`read`, `propose` or `write`; never less than the connection has now), or `null` when no connection's key can hold the scope (users, system, sync) |
+| `connect_customer_records` | Beside `connect_access`: `true` when the approval page's Advanced › "Also read my customers' records" must be ticked as well: the scope is Customer LTV's (`ltv:read`, which no connection gets unless the person approving ticks it), or the connection has them now and approving again should keep them |
 | `remedy` | What grants it: for a connection, connect the AI app again and choose that access; for any other key, a new key whose scope includes the missing token; for `unknown`, both. The message ends with it |
 
 The message keeps its first sentence as before, so a reader matching it still
@@ -559,7 +560,8 @@ meaning, is the Errors section of `docs/openapi.yaml` (the `Error` schema's
 generic code of its status (`conflict` for a 409, `server_error` for a 500).
 
 A `403` for the key's scope adds `code`, `required_scope`, `key_scope`,
-`key_source`, `remedy` and, for an AI connection, `connect_access`
+`key_source`, `remedy` and, for an AI connection, `connect_access` and
+`connect_customer_records`
 ([A key without the scope](#a-key-without-the-scope)).
 
 ## Status Codes
