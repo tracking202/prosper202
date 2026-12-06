@@ -59,8 +59,10 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// about 410; report_summary's compare and report_timeseries' group_by
 	// about 360; autopilot_suggest (every traffic source account's moves for
 	// a user's own Claude to review, read-only, seed and step left out)
-	// about 1,450.
-	const budget = 102720
+	// about 1,450; report_budget_curves (scale, hold or cut each source,
+	// listed up front since budget is a common ask) about 2,340, which met
+	// the list at 105,061.
+	const budget = 105100
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
@@ -81,12 +83,16 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Characters. The three destination tools are about 2,100, the two price
-	// test tools about 5,100 and maxx_experiment_sources about 750;
-	// get_more_tools loads only the tools a task matches, and a tool loaded on
-	// request still costs its description once it is loaded. Raised for the
-	// skill tools beside the price tools: 46,338 together.
-	const budget = 46400
+	// Characters. The three destination tools are about 2,100; a tool loaded
+	// on request still costs its description once it is loaded. Raised from
+	// 40,000 for the eight review_plan tools (6,759), which met the list at
+	// 35,811, to 45,900 for report_bot_clicks, which brought it to 45,856, and
+	// to 47,300 for text_ad_check_copy, which met it at 45,856.
+	// Raised to 49,600 for report_late_sales, which met it at 49,562, and to
+	// 52,500 for report_budget_curves, which brought it to 52,158 (it moved
+	// to the always-loaded catalogue later), and to 55,100 for the two split-test tools, which brought it to
+	// 55,010. The two price-test tools bring it to 60,052.
+	const budget = 60100
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -403,18 +409,21 @@ var mcpAnswerKeyRef = regexp.MustCompile(`\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*
 // mcpDeferredAnswerSources: the controller each deferred tool's answer comes
 // from as it is (the destination commands render the API's answer).
 var mcpDeferredAnswerSources = map[string]string{
-	"destination":   "DestinationsController.php",
-	"ad-connection": "AdConnectionsController.php",
-	"ad-campaign":   "AdCampaignsController.php",
-	"spend":         "SpendLedgerController.php",
-	"ppc-account":   "PpcAccountPixelsController.php",
-	"maxx":          "MaxxController.php",
-	"landing-page":  "SplitTestsController.php",
-	"rotator":       "SplitTestsController.php",
-	"skill":         "SkillsController.php",
-	// A command's own answer, where its noun's other commands answer from elsewhere.
+	"destination":             "DestinationsController.php",
+	"ad-connection":           "AdConnectionsController.php",
+	"ad-campaign":             "AdCampaignsController.php",
+	"spend":                   "SpendLedgerController.php",
+	"ppc-account":             "PpcAccountPixelsController.php",
+	"maxx":                    "MaxxController.php",
+	"landing-page":            "SplitTestsController.php",
+	"rotator":                 "SplitTestsController.php",
+	"report budget":           "BudgetCurvesController.php",
+	"text-ad":                 "TextAdsController.php",
+	"report":                  "ReportsController.php",
+	"skill":                   "SkillsController.php",
 	"landing-page price-test": "PriceTestsController.php",
 	"rotator price-test":      "PriceTestsController.php",
+	"review-plan":             "ReviewPlansController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -423,7 +432,7 @@ var mcpDeferredAnswerSources = map[string]string{
 func TestMCPDeferredNotesNameKeysTheAnswerCarries(t *testing.T) {
 	named := 0
 	for _, s := range mcpDeferredToolSpecs {
-		file, ok := mcpDeferredAnswerSources[strings.Join(s.Command[:2], " ")]
+		file, ok := mcpDeferredAnswerSources[strings.Join(s.Command, " ")]
 		if !ok {
 			file, ok = mcpDeferredAnswerSources[s.Command[0]]
 		}
@@ -479,17 +488,20 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_test,ad_connection_list,ad_connection_check,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,skill_list,skill_show" {
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,report_late_sales,text_ad_check_copy,report_bot_clicks,skill_list,skill_show,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete" {
 		t.Errorf("--deferred lists %s", got)
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ad_spend_sync_status,ppc_account_pixel_list,"+
-		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,skill_list,skill_show" {
+		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,report_late_sales,text_ad_check_copy,report_bot_clicks,skill_list,skill_show,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,ad_connection_list,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ad_spend_sync_status,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,skill_list,skill_show" {
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_insights,maxx_experiment_live,report_late_sales,text_ad_check_copy,report_bot_clicks,skill_list,skill_show,"+
+		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}
 	for _, name := range names("mcp", "tools") {
@@ -537,6 +549,8 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 			"maxx_experiment_set_goal", "maxx_experiment_publish", "maxx_experiment_pause", "maxx_experiment_archive", "maxx_experiment_delete"} {
 			destructive[name] = true
 		}
+		// A review plan's update drops the checks it leaves out, with their runs; a delete removes the runs too.
+		destructive["review_plan_update"], destructive["review_plan_delete"] = true, true
 		if want := destructive[tool.Name]; tool.Annotations.DestructiveHint != want {
 			t.Errorf("%s destructiveHint %v, want %v", tool.Name, tool.Annotations.DestructiveHint, want)
 		}

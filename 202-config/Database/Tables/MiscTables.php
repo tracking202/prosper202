@@ -55,6 +55,10 @@ final class MiscTables
             self::exportTextads(),
             // Forecast tables
             self::forecastEvents(),
+            // Review plans
+            self::reviewPlans(),
+            self::reviewPlanChecks(),
+            self::reviewPlanRuns(),
             // DNI tables
             self::dniNetworks(),
             // Slack notices waiting to be sent
@@ -683,6 +687,91 @@ final class MiscTables
                 KEY `user_name` (`user_id`, `event_name`(191)),
                 KEY `user_recurrence` (`user_id`, `recurrence`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Calendar events for forecast adjustment (holidays, promos, anomalies)'"
+        );
+    }
+
+    /**
+     * A review plan (Prosper202\Report\ReviewPlan): a named set of checks
+     * with the account's target, a cost per conversion (cpa) or a return on
+     * ad spend (roas), and optionally the monthly budget the pacing check
+     * compares spend with.
+     */
+    public static function reviewPlans(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVIEW_PLANS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REVIEW_PLANS . "` (
+                `plan_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `plan_name` varchar(100) NOT NULL,
+                `target_mode` varchar(4) NOT NULL,
+                `target_value` decimal(16,5) NOT NULL,
+                `monthly_budget` decimal(16,2) DEFAULT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`plan_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * One check of a review plan: which report it reads, how often, and its
+     * action points. next_run_at is NULL for a check that never runs by
+     * itself (one done at each launch, or a one-time check that has run).
+     */
+    public static function reviewPlanChecks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVIEW_PLAN_CHECKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REVIEW_PLAN_CHECKS . "` (
+                `check_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `plan_id` int(10) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `check_key` varchar(32) NOT NULL,
+                `check_cadence` varchar(10) NOT NULL,
+                `check_position` smallint(5) unsigned NOT NULL,
+                `lookback_days` smallint(5) unsigned DEFAULT NULL,
+                `skip_recent_days` tinyint(3) unsigned DEFAULT NULL,
+                `cut_multiple` decimal(6,3) DEFAULT NULL,
+                `scale_multiple` decimal(6,3) DEFAULT NULL,
+                `min_cost` decimal(16,2) DEFAULT NULL,
+                `min_conversions` smallint(5) unsigned DEFAULT NULL,
+                `pace_tolerance_pct` decimal(5,2) DEFAULT NULL,
+                `next_run_at` int(10) unsigned DEFAULT NULL,
+                `last_run_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`check_id`),
+                KEY `plan_id` (`plan_id`),
+                KEY `next_run_at` (`next_run_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What a check found each time it ran: the window it read, how it ended
+     * and the rows past an action point, as JSON (ReviewPlanStore keeps the
+     * newest few per check).
+     */
+    public static function reviewPlanRuns(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVIEW_PLAN_RUNS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REVIEW_PLAN_RUNS . "` (
+                `run_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `check_id` int(10) unsigned NOT NULL,
+                `plan_id` int(10) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `ran_at` int(10) unsigned NOT NULL,
+                `window_from` int(10) unsigned DEFAULT NULL,
+                `window_to` int(10) unsigned DEFAULT NULL,
+                `run_status` varchar(12) NOT NULL,
+                `flagged_rows` smallint(5) unsigned NOT NULL DEFAULT 0,
+                `run_result` mediumtext NOT NULL,
+                PRIMARY KEY (`run_id`),
+                KEY `check_ran` (`check_id`, `ran_at`),
+                KEY `plan_id` (`plan_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
 

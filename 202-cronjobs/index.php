@@ -276,6 +276,10 @@ function RunHourlyCronJob()
         // it buys clicks, or one past its daily cost cap with no conversion.
         RunMoneyLossAlerts();
 
+        // Review plans: each saved check whose time has come reads its
+        // report and records the rows past its action points.
+        RunReviewPlans();
+
         // LTV subscriptions that stopped renewing (trials and pauses too):
         // past_due once their period and grace are over, canceled 30 days
         // later, which MRR, churn and the customers' rollups read. Last,
@@ -350,6 +354,28 @@ function RunMoneyLossAlerts(): void
         }
     } catch (\Throwable $e) {
         error_log('Money-loss alerts failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The review plans' checks that are due (Prosper202\Report\ReviewPlan\
+ * ReviewPlanRunner), for up to two minutes. A check that fails records
+ * itself and is tried again an hour later; only a database error reading
+ * what is due lands in the catch.
+ */
+function RunReviewPlans(): void
+{
+    try {
+        $db = getDatabaseConnection();
+        $runner = new \Prosper202\Report\ReviewPlan\ReviewPlanRunner(new \Prosper202\Database\Connection($db), $db, dirname(__DIR__));
+        $tally = $runner->due(time(), time() + 120);
+        if ($tally['ran'] > 0) {
+            echo 'Review plans: ' . $tally['ran'] . ' checks ran, ' . $tally['flagged'] . ' found rows past an action point, '
+                . $tally['failed'] . ' failed<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Review plans failed: ' . $e->getMessage());
     }
 }
 
