@@ -834,6 +834,12 @@ try {
             // (TestPlansController): a calculator, reading no account data
             // but the account's zone for today's date.
             $r->get('/test-plan',  fn() => $crud(\Api\V3\Controllers\TestPlansController::class)->calculator($queryParams));
+            // Which ads are wearing out and when to have the next one live:
+            // spend and cost per sale throughout, so campaign data.
+            $r->get('/fatigue', function () use ($crud, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\FatigueController::class)->fatigue($queryParams);
+            });
             // Budget moves are drawn from spend and revenue, so there is no
             // masked version: the answer is the money (RolePermissionTest).
             $r->get('/budget-curves', function () use ($auth, $db, $crud, $queryParams) {
@@ -1817,7 +1823,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
-                    . 'bot-clicks|budget-curves|hour-by-day|skills[/{id}|/check]}',
+                    . 'bot-clicks|budget-curves|hour-by-day|fatigue|skills[/{id}|/check]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
