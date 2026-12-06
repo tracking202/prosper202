@@ -114,9 +114,29 @@ final class SplitTestsController
     public function landingPage(int $landingPageId, array $params): array
     {
         ReportFilter::rejectUnknown($params, self::params(true));
-        $metric = self::choice($params, 'metric', self::METRICS, 'conversions');
         $settings = self::settings($params);
+        $read = $this->landingPageVersions($landingPageId, $params, self::metric($params));
 
+        return ['data' => [
+            'test' => $read['test'],
+            'clicks_outside_test' => $read['outside'],
+        ] + $this->analysis($read['versions'], $params, $settings, $read['clicks_of'])];
+    }
+
+    /** @param array<string, mixed> $params */
+    public static function metric(array $params): string
+    {
+        return self::choice($params, 'metric', self::METRICS, 'conversions');
+    }
+
+    /**
+     * Read the page's variants and provide the query scope for their clicks.
+     *
+     * @param array<string, mixed> $params
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, clicks_of: callable}
+     */
+    public function landingPageVersions(int $landingPageId, array $params, string $metric): array
+    {
         $t = $this->versions()->landingPage($landingPageId);
         [$where, $binds, $types] = $this->versions()->clicks($params, [...self::OWN_PARAMS, 'metric']);
         $where = [...$where, ...$t['where']];
@@ -139,16 +159,14 @@ final class SplitTestsController
                 + ($rows[$variant['key']] ?? self::noClicks());
         }
 
-        return ['data' => [
+        return [
             'test' => $t['test'] + ['metric' => $metric],
-            'clicks_outside_test' => $outside,
-        ] + $this->analysis($versions, $params, $settings, fn (array $tested): array => $this->versions()->testedClicks(
-            $t,
-            $where,
-            $binds,
-            $types,
-            array_column($tested, 'key')
-        ))];
+            'versions' => $versions,
+            'outside' => $outside,
+            'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(
+                $t, $where, $binds, $types, array_column($tested, 'key')
+            ),
+        ];
     }
 
     /**
@@ -162,7 +180,20 @@ final class SplitTestsController
     {
         ReportFilter::rejectUnknown($params, self::params(false));
         $settings = self::settings($params);
+        $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params);
 
+        return ['data' => ['test' => $read['test']]
+            + $this->analysis($read['versions'], $params, $settings, $read['clicks_of'])];
+    }
+
+    /**
+     * Read the rule's destinations and provide the query scope for their clicks.
+     *
+     * @param array<string, mixed> $params
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, clicks_of: callable}
+     */
+    public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params): array
+    {
         $t = $this->versions()->rotatorRule($rotatorId, $ruleId);
         [$where, $binds, $types] = $this->versions()->clicks($params, [...self::OWN_PARAMS, 'metric']);
         $where = [...$where, ...$t['where']];
@@ -176,15 +207,23 @@ final class SplitTestsController
                 + ($rows[$d['key']] ?? self::noClicks());
         }
 
-        return ['data' => [
+        return [
             'test' => $t['test'] + ['metric' => 'conversions'],
-        ] + $this->analysis($versions, $params, $settings, fn (array $tested): array => $this->versions()->testedClicks(
-            $t,
-            $where,
-            $binds,
-            $types,
-            array_column($tested, 'key')
-        ))];
+            'versions' => $versions,
+            'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(
+                $t, $where, $binds, $types, array_column($tested, 'key')
+            ),
+        ];
+    }
+
+    /**
+     * @param array{0: string, 1: list<string>, 2: list<int|string>, 3: string}|null $clicks
+     * @param array<string, mixed> $params
+     * @return array{0: ?int, 1: int, 2: int}
+     */
+    public function span(?array $clicks, array $params): array
+    {
+        return $this->versions()->span($clicks, $params);
     }
 
     /**
