@@ -682,20 +682,31 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(src)
-	start := strings.Index(body, "public function summary(")
-	if start < 0 {
-		t.Fatal("ReportsController has no summary()")
+	whole := string(src)
+	functionBody := func(signature string) string {
+		t.Helper()
+		_, rest, found := strings.Cut(whole, signature)
+		if !found {
+			t.Fatalf("ReportsController has no %s", signature)
+		}
+		body, _, found := strings.Cut(rest, "\n    }\n")
+		if !found {
+			t.Fatalf("could not find the end of %s", signature)
+		}
+		return body
 	}
-	whole := body
-	body = body[start:]
-	// summary() selects metricsSelect(), whose default sums are SUM(de.<column>)
+	publicSummary := functionBody("public function summary(")
+	if !strings.Contains(publicSummary, "return $this->readSummary($params, includeDetails: true);") {
+		t.Fatal("summary() does not return the shared reader with details")
+	}
+	body := functionBody("private function readSummary(")
+	// readSummary() selects metricsSelect(), whose default sums are SUM(de.<column>)
 	// (the spend ledger, when it has a part, only replaces cost's).
 	sqlStart, sqlEnd := strings.Index(body, `$sql = "SELECT`), strings.Index(body, "FROM 202_dataengine de")
 	if sqlStart < 0 || sqlEnd < sqlStart || !strings.Contains(body[sqlStart:sqlEnd], "self::metricsSelect(") {
-		t.Fatal("summary()'s SELECT is not metricsSelect() where this test reads it")
+		t.Fatal("readSummary()'s SELECT is not metricsSelect() where this test reads it")
 	}
-	formula := whole[strings.Index(whole, "private static function metricsSelect("):]
+	formula := functionBody("private static function metricsSelect(")
 	retStart := strings.Index(formula, `return "`)
 	if retStart < 0 || !strings.Contains(formula[:retStart], `"SUM(de.$column)"`) {
 		t.Fatal("metricsSelect() is not where this test reads it")
@@ -750,8 +761,8 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 			t.Errorf("the TOTAL computes %s, which the summary no longer answers", field)
 		}
 	}
-	if !strings.Contains(body[:strings.Index(body, "\n    }\n")], `'currency' => $this->accountCurrency()`) {
-		t.Error("summary() no longer states its currency as the TOTAL reads it")
+	if !strings.Contains(body, `'currency' => $this->accountCurrency()`) {
+		t.Error("readSummary() no longer states its currency as the TOTAL reads it")
 	}
 
 	tables, err := os.ReadFile(repoPath("202-config", "Database", "Tables", "MiscTables.php"))
