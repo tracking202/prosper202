@@ -960,6 +960,45 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testASettingsOnlyReportCannotHideThePrecedingReportsCurrency(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $newline) {
+            $blocks = [
+                implode($newline, [
+                    'Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
+                    'Maple,Search,Enabled,Target ROAS,117,EUR',
+                ]),
+                implode($newline, ['Campaign,Conv. value,Currency code,Clicks', 'Maple,48,USD,9']),
+                implode($newline, ['Campaign,Campaign status', 'Maple,Enabled']),
+            ];
+            foreach ([1 => 'Separate pasted reports', 2 => 'multiple currencies'] as $lines => $message) {
+                try {
+                    $controller->check(['export' => implode(str_repeat($newline, $lines), $blocks)]);
+                    self::fail('accepted a paste that loses the middle report and its currency');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString($message, $e->getFieldErrors()['export'] ?? '');
+                }
+            }
+        }
+    }
+
+    public function testAdHeadlinesCannotSupplyTheCurrencyOfACandidateReport(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $newline) {
+            $export = implode($newline, [
+                'Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost,Currency code',
+                'Maple,Home,Desk,Shop,Today,10,EUR',
+                'Campaign,Ad group,Currency code,Cost',
+                'Maple,Home,Shop desks,2026',
+            ]);
+            $result = $controller->check(['export' => $export])['data'];
+            self::assertSame(1, $result['read']['reports']);
+            self::assertSame(3, $result['read']['ads']);
+        }
+    }
+
     public function testAdjacentNegativeKeywordReportNeedsASeparatorInEveryDialect(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
@@ -1004,6 +1043,13 @@ final class AccountHealthControllerTest extends TestCase
                 'Maple,Ad group,Negative keyword,Match type',
                 'Maple,Search,Learn Google Ads,Exact match',
                 'Maple,Search,PPC training,Learn more,https://example.com/training',
+            ],
+            [
+                'Campaign,Ad group,Headline 1,Headline 2,Final URL',
+                'Maple,Search,Campaign tips,Learn more,https://example.com/tips',
+                'Maple,Ad group,Negative keyword,Match type',
+                'Maple,Search,Learn Google Ads,Find Your Exact Fit',
+                'Maple,Search,PPC training,Broad appeal',
             ],
         ];
         foreach (["\n", "\r\n"] as $newline) {

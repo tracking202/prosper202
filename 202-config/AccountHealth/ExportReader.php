@@ -650,14 +650,23 @@ final class ExportReader
                 ? ($fitsActive && self::fitsReportRow($next, $activeColumns))
                 : self::corroboratesReportLayout($chunk, $activeDelimiter, $offset, $activeColumns, stopAtHeader: true);
             $newNegativeReport = self::hasNegativeReportColumns($columns) && !in_array('negkw', $activeColumns, true);
-            if (
-                $activeContinues
-                && !$newNegativeReport
-                && !self::changesMoneyHeader($activeHeader, $activeColumns, $header, $columns)
-            ) {
+            $changesHeaderUnit = self::changesHeaderUnit($activeHeader, $activeColumns, $header, $columns);
+            $currencyColumns = array_intersect($columns, ['currency_code', 'currency']);
+            $movesCurrency = $currencyColumns !== []
+                && $currencyColumns !== array_intersect($activeColumns, ['currency_code', 'currency'])
+                && array_intersect(self::MONEY_KEYS, $columns) !== [];
+            if ($activeContinues && !$newNegativeReport && !$changesHeaderUnit && !$movesCurrency) {
                 continue;
             }
-            if (self::corroboratesReportLayout($chunk, $delimiter, $offset, $columns, $activeContinues)) {
+            $candidateContinues = self::corroboratesReportLayout(
+                $chunk,
+                $delimiter,
+                $offset,
+                $columns,
+                $activeContinues,
+                requireRowCurrency: $activeContinues && $movesCurrency && !$changesHeaderUnit
+            );
+            if ($candidateContinues) {
                 return true;
             }
         }
@@ -671,16 +680,8 @@ final class ExportReader
      * @param list<string> $header
      * @param list<?string> $columns
      */
-    private static function changesMoneyHeader(array $activeHeader, array $activeColumns, array $header, array $columns): bool
+    private static function changesHeaderUnit(array $activeHeader, array $activeColumns, array $header, array $columns): bool
     {
-        $currencyColumns = array_intersect($columns, ['currency_code', 'currency']);
-        if (
-            $currencyColumns !== []
-            && $currencyColumns !== array_intersect($activeColumns, ['currency_code', 'currency'])
-            && array_intersect(self::MONEY_KEYS, $columns) !== []
-        ) {
-            return true;
-        }
         $activeUnits = [];
         foreach ($activeColumns as $i => $key) {
             if (in_array($key, self::MONEY_KEYS, true) && ($unit = self::currencyOf($activeHeader[$i])) !== null) {
@@ -714,6 +715,25 @@ final class ExportReader
             && array_intersect(['campaign', 'adgroup'], $columns) !== [];
     }
 
+    /** @param list<?string> $columns @param list<string> $row */
+    private static function corroboratesCampaignSettings(array $columns, array $row): bool
+    {
+        if (!in_array('campaign', $columns, true) || array_intersect(self::ADDITIVE_METRICS, $columns) !== []) {
+            return false;
+        }
+        $campaign = $row[array_search('campaign', $columns, true)] ?? '';
+        if (in_array(strtolower($campaign), self::EMPTY_DIMENSIONS, true) || count($row) > count($columns)) {
+            return false;
+        }
+        $statusColumn = array_search('cstatus', $columns, true);
+        $typeColumn = array_search('ctype', $columns, true);
+        $status = $statusColumn === false ? '' : self::normalize($row[$statusColumn] ?? '');
+        $type = $typeColumn === false ? '' : self::normalize($row[$typeColumn] ?? '');
+
+        return in_array($status, ['enabled', 'paused', 'removed', 'eligible'], true)
+            || preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')\z/', $type) === 1;
+    }
+
     /** @param list<?string> $columns */
     private static function corroboratesReportLayout(
         string $text,
@@ -721,7 +741,8 @@ final class ExportReader
         int $offset,
         array $columns,
         bool $needsCoverage = false,
-        bool $stopAtHeader = false
+        bool $stopAtHeader = false,
+        bool $requireRowCurrency = false
     ): bool {
         $rows = self::rows($text, $delimiter, $offset);
         $rows->rewind();
@@ -746,22 +767,26 @@ final class ExportReader
                 // disprove a sequence of header-like ads or keywords.
                 $columns = array_map([self::class, 'columnOf'], $row);
                 if (!self::hasReportColumns($columns)) {
-                    return false;
+                    $rows->next();
+                    return self::corroboratesCampaignSettings($columns, $rows->current() ?? []);
                 }
                 $hasEvidence = false;
+                $requireRowCurrency = false;
                 continue;
             }
             if (self::hasNegativeReportColumns($columns)) {
                 // A negative report needs a keyword and match type in its own columns.
                 $keyword = $row[array_search('negkw', $columns, true)] ?? '';
                 $match = $row[array_search('match', $columns, true)] ?? '';
-                if ($match !== '' && preg_match('/\b(?:exact|phrase|broad)\b/i', $match) !== 1) {
+                if ($match !== '' && preg_match('/\A(?:(?:campaign|ad group) )?(?:negative )?(?:exact|phrase|broad)(?: match)?\z/', self::normalize($match)) !== 1) {
                     return false;
                 }
                 $rowHasEvidence = !in_array(strtolower($keyword), self::EMPTY_DIMENSIONS, true) && $match !== '';
             } else {
                 // A dimension-only row can precede measured evidence.
-                $rowHasEvidence = count($row) > 1 && (!$needsObservedValue || self::fitsReportRow($row, $columns, true));
+                $rowHasEvidence = count($row) > 1 && (
+                    !$needsObservedValue || self::fitsReportRow($row, $columns, true, $requireRowCurrency)
+                );
             }
             if ($rowHasEvidence) {
                 if (!$needsCoverage) {
@@ -777,24 +802,34 @@ final class ExportReader
     }
 
     /** @param list<string> $row @param list<?string> $columns */
-    private static function fitsReportRow(array $row, array $columns, bool $needsMetric = false): bool
-    {
+    private static function fitsReportRow(
+        array $row,
+        array $columns,
+        bool $needsMetric = false,
+        bool $requireRowCurrency = false
+    ): bool {
         // Exports may omit trailing empty cells.
         if (count($row) > count($columns)) {
             return false;
         }
         $hasDimension = false;
         $hasMetric = false;
+        $hasMoney = false;
+        $hasCurrency = false;
         foreach ($columns as $i => $key) {
             $cell = $row[$i] ?? '';
             if (in_array(strtolower($cell), self::EMPTY_DIMENSIONS, true)) {
                 continue;
             }
             $hasDimension = $hasDimension || in_array($key, self::REPORT_DIMENSIONS, true);
-            if (!in_array($key, self::ADDITIVE_METRICS, true)) {
+            if ($requireRowCurrency && ($key === 'currency_code' || $key === 'currency')) {
+                $hasCurrency = $hasCurrency || preg_match('/\A[A-Za-z]{3}\z/', $cell) === 1;
+            }
+            $isMoney = in_array($key, self::MONEY_KEYS, true);
+            if (!in_array($key, self::ADDITIVE_METRICS, true) && !($requireRowCurrency && $isMoney)) {
                 continue;
             }
-            if (!in_array($key, self::MONEY_KEYS, true) && preg_match('/[\p{L}\p{Sc}]/u', $cell) === 1) {
+            if (!$isMoney && preg_match('/[\p{L}\p{Sc}]/u', $cell) === 1) {
                 return false;
             }
             try {
@@ -806,9 +841,12 @@ final class ExportReader
                 return false;
             }
             $hasMetric = true;
+            $hasMoney = $hasMoney || $isMoney;
         }
 
-        return $hasDimension && (!$needsMetric || $hasMetric);
+        return $hasDimension
+            && (!$needsMetric || $hasMetric)
+            && (!$requireRowCurrency || ($hasCurrency && $hasMoney));
     }
 
     /** The column a header names, or null: headlines and descriptions are h1…h15, d1…d4, their pins hp1, dp1. */
