@@ -158,7 +158,7 @@ final class Ga4Destination implements DestinationType
         $url = 'https://' . self::HOST . ($test ? '/debug/mp/collect' : '/mp/collect')
             . '?measurement_id=' . rawurlencode((string) $settings['measurement_id']) . '&api_secret=' . rawurlencode($secret);
         $this->sender ??= new WebhookSender();
-        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1'], [443]);
+        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $facts->beforeTransport);
         $redact = static fn (string $text): string => $secret === '' ? $text : str_replace([$secret, rawurlencode($secret)], '…', $text);
 
         if ($sent['refused'] !== null) {

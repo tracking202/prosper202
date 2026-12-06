@@ -174,7 +174,8 @@
     const rate = B > 0 ? A / B : 0;
     let disp = 1;
     if (rate > 0) { let chi = 0, k = 0; for (const { r } of cw) { const e = r.spend * rate; if (e > 0.5) { chi += (r.conv - e) ** 2 / e; k++; } } if (k > 3) disp = Math.min(10, Math.max(1, chi / (k - 1))); }
-    const roas = P.hasRev && B > 0 ? cw.reduce((s, x) => s + x.w * (x.r.rev || 0), 0) / B : null;
+    const earned = cw.reduce((s, x) => s + x.w * (x.r.rev || 0), 0);
+    const roas = P.hasRev && B > 0 && earned > 0 ? earned / B : null;
 
     // the days left in the month
     const fut = []; for (let h = 1; h <= left; h++) { const d = last + h; fut.push({ date: d, dow: ymd(d).dow, h }); }
