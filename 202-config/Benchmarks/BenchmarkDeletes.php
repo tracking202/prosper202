@@ -48,23 +48,24 @@ final class BenchmarkDeletes
             throw new ValueRefused('tool', 'is not a shared benchmark tool; the tools are ' . implode(', ', $this->registry->tools()));
         }
         $store = new BenchmarkStore($this->conn, $this->registry);
-        $contributorId = $store->settings($userId)['contributor_id'];
-        if ($contributorId === null) {
+        $sendId = $this->conn->transaction(function () use ($store, $userId, $tool, $now): ?int {
+            $contributorId = $store->settingsForUpdate($userId)['contributor_id'];
             $store->switchOff($userId, $tool, $now);
-
-            return ['state' => 'nothing_sent', 'send_id' => null, 'deleted' => [], 'receipt_id' => null, 'error' => ''];
-        }
-        $payload = PayloadBuilder::deletion($contributorId, $tool === BenchmarkStore::EVERY_TOOL ? null : $tool);
-        $installHash = $store->installHashOf($userId);
-        $sendId = $this->conn->transaction(function () use ($store, $userId, $tool, $contributorId, $installHash, $payload, $now): int {
-            $store->settingsForUpdate($userId);
-            $store->switchOff($userId, $tool, $now);
+            if ($contributorId === null) {
+                return null;
+            }
+            $payload = PayloadBuilder::deletion($contributorId, $tool === BenchmarkStore::EVERY_TOOL ? null : $tool);
             $store->dropQueuedContributions($userId, $tool);
 
-            return $store->queueDelete($userId, $tool, $contributorId, $installHash, $payload, $now);
+            return $store->queueDelete($userId, $tool, $contributorId, $store->installHashOf($userId), $payload, $now);
         });
 
-        return $this->attempt($store, $userId, $sendId, $tool, $installHash, $payload, $now);
+        if ($sendId === null) {
+            return ['state' => 'nothing_sent', 'send_id' => null, 'deleted' => [], 'receipt_id' => null, 'error' => ''];
+        }
+
+        return $this->attempt($store, $userId, $sendId, $now, includeCompleted: true)
+            ?? throw new \RuntimeException('The queued benchmark delete is missing.');
     }
 
     /**
@@ -80,16 +81,48 @@ final class BenchmarkDeletes
             if (time() > $deadline) {
                 break;
             }
-            $result = $this->attempt($store, (int) $row['user_id'], (int) $row['send_id'], (string) $row['tool'],
-                (string) ($row['install_hash'] ?? ''), (string) $row['payload'], $now);
-            $tally[$result['state'] === 'deleted' ? 'deleted' : ($result['state'] === 'refused' ? 'refused' : 'pending')]++;
+            $result = $this->attempt($store, (int) $row['user_id'], (int) $row['send_id'], $now);
+            if ($result !== null) {
+                $tally[$result['state']]++;
+            }
         }
 
         return $tally;
     }
 
+    /**
+     * Recheck a delete and hold the same account lock as contribution sends
+     * until the service outcome is recorded. A completed row in an older
+     * queue snapshot cannot reach the service again after a new contribution.
+     *
+     * @return array{state: 'deleted'|'pending'|'refused', send_id: int, deleted: array<string, int>, receipt_id: ?string, error: string}|null
+     */
+    private function attempt(BenchmarkStore $store, int $userId, int $sendId, int $now, bool $includeCompleted = false): ?array
+    {
+        return $this->conn->transaction(function () use ($store, $userId, $sendId, $now, $includeCompleted): ?array {
+            $store->settingsForUpdate($userId);
+            $row = $store->deleteSendForUpdate($userId, $sendId);
+            if ($row === null) {
+                return null;
+            }
+            if ($row['status'] === BenchmarkStore::QUEUED) {
+                return $this->postQueued($store, $userId, $sendId, (string) $row['tool'], (string) $row['install_hash'], (string) $row['payload'], $now);
+            }
+            if (!$includeCompleted) {
+                return null;
+            }
+            if ($row['status'] === BenchmarkStore::DELETED) {
+                $answer = json_decode((string) $row['answer'], true, flags: JSON_THROW_ON_ERROR);
+
+                return ['state' => 'deleted', 'send_id' => $sendId, 'deleted' => $answer['deleted'], 'receipt_id' => (string) $row['receipt_id'], 'error' => ''];
+            }
+
+            return ['state' => 'refused', 'send_id' => $sendId, 'deleted' => [], 'receipt_id' => null, 'error' => (string) $row['error']];
+        });
+    }
+
     /** @return array{state: 'deleted'|'pending'|'refused', send_id: int, deleted: array<string, int>, receipt_id: ?string, error: string} */
-    private function attempt(BenchmarkStore $store, int $userId, int $sendId, string $tool, string $installHash, string $payload, int $now): array
+    private function postQueued(BenchmarkStore $store, int $userId, int $sendId, string $tool, string $installHash, string $payload, int $now): array
     {
         $answer = InstallRefusal::firstAccepted(BenchmarkIdentity::inTurn($this->db, $userId, $installHash),
             fn (array $identity): ServiceAnswer => $this->post($identity, $payload));
@@ -106,11 +139,8 @@ final class BenchmarkDeletes
             // the receipt as it said it; the page shows DELETED_SENTENCE.
             $published = is_string($answer->json['published'] ?? null) ? mb_substr($answer->json['published'], 0, 500) : null;
             $kept = json_encode(['deleted' => $deleted, 'published' => $published], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
-            $this->conn->transaction(function () use ($store, $userId, $sendId, $receipt, $kept, $tool, $now): void {
-                $store->settingsForUpdate($userId);
-                $store->recordAttempt($userId, $sendId, BenchmarkStore::DELETED, $receipt, $kept, null, $now);
-                $store->clearAfterDelete($userId, $tool, $now);
-            });
+            $store->recordAttempt($userId, $sendId, BenchmarkStore::DELETED, $receipt, $kept, null, $now);
+            $store->clearAfterDelete($userId, $tool, $now);
 
             return ['state' => 'deleted', 'send_id' => $sendId, 'deleted' => $deleted, 'receipt_id' => $receipt, 'error' => ''];
         }

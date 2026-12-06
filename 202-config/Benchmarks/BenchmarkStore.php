@@ -317,6 +317,18 @@ final class BenchmarkStore
         return $row !== null && (string) $row['status'] === self::QUEUED;
     }
 
+    /** @return array<string, mixed>|null A deletion row locked after settingsForUpdate(). */
+    public function deleteSendForUpdate(int $userId, int $sendId): ?array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT tool, status, install_hash, payload, receipt_id, answer, error
+             FROM 202_benchmark_sends WHERE send_id = ? AND user_id = ? AND kind = ? FOR UPDATE'
+        );
+        $this->conn->bind($stmt, 'iis', [$sendId, $userId, self::KIND_DELETE]);
+
+        return $this->conn->fetchOne($stmt);
+    }
+
     /**
      * A delete was asked for: the account's contributions of $tool ('*' for
      * every tool) that wait to be posted are dropped, never sent, whatever

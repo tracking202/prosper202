@@ -6,6 +6,7 @@ namespace Tests\Benchmarks;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Benchmarks\BenchmarkDeletes;
+use Prosper202\Benchmarks\BenchmarkIdentity;
 use Prosper202\Benchmarks\BenchmarkReader;
 use Prosper202\Benchmarks\BenchmarksClient;
 use Prosper202\Benchmarks\BenchmarkStore;
@@ -931,6 +932,64 @@ final class SharingIntegrationTest extends TestCase
         $this->assertStringContainsString('(tool)', (string) $row['error']);
         $this->assertSame([], $this->store()->waitingOnTheInstall());
         $this->assertSame(2, $this->heldOf($contributor));
+    }
+
+    public function testAnAcknowledgedDeleteCannotBeRetriedAfterASubsequentContribution(): void
+    {
+        $now = time();
+        $tool = FatigueWear::TOOL;
+        $live = $this->client();
+        $this->optIn(self::OTHER);
+        $this->optIn(self::OWNER);
+        $this->assertSame(2, $this->sender($live)->run($now, $now + 60)['sent']);
+        $contributor = $this->store()->settings(self::OWNER)['contributor_id'];
+        $down = $this->deletes($this->client($this->deadUrl()));
+        $this->assertSame('pending', $down->request(self::OTHER, $tool, $now)['state']);
+        $ownerDelete = $down->request(self::OWNER, $tool, $now);
+        $this->assertSame('pending', $ownerDelete['state']);
+        $otherDb = mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $otherConn = new Connection($otherDb);
+        $registry = $this->registry();
+        $otherStore = new BenchmarkStore($otherConn, $registry);
+        $pauseFirstAttempt = true;
+        try {
+            $worker = $this->deletes(function () use (
+                &$pauseFirstAttempt, $live, $otherDb, $otherConn, $otherStore, $registry, $contributor, $ownerDelete, $tool, $now
+            ): BenchmarksClient {
+                if ($pauseFirstAttempt) {
+                    $pauseFirstAttempt = false;
+                    // This worker has already read the queue. A second worker
+                    // acknowledges OWNER's deletion while the first is busy with OTHER.
+                    $otherConn->transaction(function () use ($live, $otherDb, $otherStore, $contributor, $ownerDelete, $tool, $now): void {
+                        $otherStore->settingsForUpdate(self::OWNER);
+                        $identity = BenchmarkIdentity::forUser($otherDb, self::OWNER);
+                        $answer = $live()->delete(PayloadBuilder::body($identity, PayloadBuilder::deletion($contributor, $tool)));
+                        $this->assertTrue($answer->ok());
+                        $otherStore->recordAttempt(self::OWNER, $ownerDelete['send_id'], BenchmarkStore::DELETED,
+                            $answer->json['receipt_id'], json_encode($answer->json, JSON_THROW_ON_ERROR), null, $now);
+                        $otherStore->clearAfterDelete(self::OWNER, $tool, $now);
+                    });
+                    $otherStore->save(self::OWNER, 'ecommerce', 'europe', [$tool => true], $now);
+                    $this->assertSame(1, (new ContributionSender($otherConn, $otherDb, $registry, $live))->run($now, $now + 60)['sent']);
+                }
+
+                return $live();
+            });
+            $tally = $worker->retryQueued($now, time() + 60);
+        } finally {
+            $otherDb->close();
+        }
+
+        $this->assertSame(['deleted' => 1, 'pending' => 0, 'refused' => 0], $tally);
+        $this->assertSame(['key-' . self::OWNER, 'key-' . self::OTHER], $this->keysTo('delete'));
+        $this->assertSame(1, $this->heldOf($contributor, $tool));
+        $this->assertNotNull($this->latest(self::OWNER, $tool));
     }
 
     public function testAReadRefusedForTheKeyMovesOnAndARefusalOfTheInstallIsNeverKept(): void
