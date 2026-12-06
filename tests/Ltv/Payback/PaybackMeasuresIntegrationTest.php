@@ -354,6 +354,35 @@ final class PaybackMeasuresIntegrationTest extends TestCase
         self::assertSame(35 * 86400 / PaybackMeasures::MONTH_SECONDS, $before['20']['exposure_months']);
     }
 
+    public function testCancellationNeedsPositivePaidExposureWithinTheWindow(): void
+    {
+        $this->exec('DELETE FROM 202_revenue_events WHERE subscription_id = 6 AND user_id = 1');
+        $effectiveAt = self::utc('2026-12-15 12:00');
+        $conn = new Connection(self::$db);
+        $repository = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
+        $repository->recordEvent(1, 's6', 'renewal', [
+            'occurred_at' => $effectiveAt, 'amount' => 40, 'currency' => 'USD', 'idempotency_key' => 'first-payment',
+        ]);
+        $repository->recordEvent(1, 's6', 'cancel', ['occurred_at' => $effectiveAt, 'currency' => 'USD']);
+        $measures = new PaybackMeasures($conn);
+        foreach ([$effectiveAt - 1, $effectiveAt, $effectiveAt + 1] as $time) {
+            $rows = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $time));
+            self::assertSame(0, $rows['none']['canceled_in_window']);
+            self::assertSame(0.0, $rows['none']['exposure_months']);
+        }
+
+        $this->exec('UPDATE 202_revenue_events SET occurred_at = ' . ($effectiveAt - 1)
+            . ' WHERE subscription_id = 6 AND user_id = 1');
+        $at = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $effectiveAt));
+        self::assertSame(1, $at['none']['canceled_in_window']);
+        self::assertSame(1 / PaybackMeasures::MONTH_SECONDS, $at['none']['exposure_months']);
+
+        $windowAfter = $effectiveAt + PaybackMeasures::CHURN_WINDOW_DAYS * 86400;
+        $expired = self::byId($measures->subscriptions(1, 'ppc_network', 'USD', $windowAfter));
+        self::assertSame(0, $expired['none']['canceled_in_window']);
+        self::assertSame(0.0, $expired['none']['exposure_months']);
+    }
+
     /** @dataProvider paymentTrackingModes */
     public function testScheduledCancellationKeepsPayingMetricsUntilItTakesEffect(bool $recordsPayments): void
     {
