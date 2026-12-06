@@ -9,6 +9,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Report\LocalTime;
 use Prosper202\Report\Pacing\PaceEngine;
 use Prosper202\Report\Pacing\Pacing;
 
@@ -79,31 +80,40 @@ final class PacingController
             'platform' => self::platform($params),
         ];
 
-        $zone = new \DateTimeZone($this->accountTimezone());
-        $today = (new \DateTimeImmutable('@' . ($this->now ?? time())))->setTimezone($zone)->setTime(0, 0, 0);
-        $from = $today->modify('-' . PaceEngine::HISTORY_DAYS . ' days');
+        $now = $this->now ?? time();
+        $timezone = $this->accountTimezone();
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($timezone));
+        $todayYmd = $today->format('Y-m-d');
+        $todayDay = PaceEngine::dayOf($todayYmd);
+        $fromDay = $todayDay - PaceEngine::HISTORY_DAYS;
+        $fromYmd = PaceEngine::dateOf($fromDay);
+        [$timeFrom, $timeTo] = self::historyBounds($fromDay * 86400, $todayDay * 86400, $timezone, $now);
 
         $filters = array_diff_key($params, array_flip(self::OWN_PARAMS));
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
         $series = $reports->timeseries($filters + [
             'interval' => 'day',
-            'time_from' => (string) $from->getTimestamp(),
-            'time_to' => (string) ($today->getTimestamp() - 1),
+            'time_from' => (string) $timeFrom,
+            'time_to' => (string) $timeTo,
         ]);
         if ($series['truncated'] ?? true) {
             throw new DatabaseException('The daily timeseries was cut short');
         }
 
-        $todayYmd = $today->format('Y-m-d');
         $days = [];
         $previous = '';
         foreach ($series['data'] as $row) {
             $date = $row['period'] ?? null;
             $isDay = is_string($date) && preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $date) === 1;
-            if (!$isDay || $date <= $previous || $date >= $todayYmd) {
-                throw new DatabaseException('The daily timeseries answered a day out of order or outside the window');
+            if (!$isDay || $date <= $previous) {
+                throw new DatabaseException('The daily timeseries answered an invalid or out-of-order day');
             }
             $previous = $date;
+            // If a clock rolls back into yesterday, today's first few minutes can
+            // fall between two in-range intervals in the enclosing UTC query.
+            if ($date < $fromYmd || $date >= $todayYmd) {
+                continue;
+            }
             $days[] = [
                 'date' => $date,
                 'cost' => (float) $row['total_cost'],
@@ -120,6 +130,34 @@ final class PacingController
             ],
             'other_currencies' => $series['other_currencies'],
         ] + array_intersect_key($series, ['spend_ledger' => true]);
+    }
+
+    /**
+     * Enclose the instants whose local date falls in the given half-open wall-clock range.
+     * Intersect it with each constant-offset interval, so a skipped midnight does not shift
+     * the other bound and a repeated midnight is included only on the correct day.
+     *
+     * @return array{0: int, 1: int} inclusive Unix seconds for the report query
+     */
+    private static function historyBounds(int $wallFrom, int $wallTo, string $timezone, int $now): array
+    {
+        $offsets = LocalTime::offsets($timezone, $now);
+        // The first offset applies from the beginning of time, even when the list starts at epoch 0.
+        $from = null;
+        $to = null;
+        foreach ($offsets as $i => [$start, $offset]) {
+            $intervalFrom = $i === 0 ? $wallFrom - $offset : max($start, $wallFrom - $offset);
+            $intervalTo = min($offsets[$i + 1][0] ?? $now + 1, $wallTo - $offset, $now + 1);
+            if ($intervalFrom < $intervalTo) {
+                $from ??= $intervalFrom;
+                $to = $intervalTo - 1;
+            }
+        }
+        if ($from === null || $to === null) {
+            throw new \LogicException('The pacing history window has no instants');
+        }
+
+        return [$from, $to];
     }
 
     /**

@@ -24,6 +24,7 @@ final class PacingIntegrationTest extends TestCase
 {
     private const USER = 6401;
     private const OTHER = 6402;
+    private const MIDNIGHT_TRANSITION_USER = 6403;
     private const ZONE = 'America/New_York';
 
     private static ?\mysqli $db = null;
@@ -91,7 +92,7 @@ final class PacingIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach ([self::USER, self::OTHER] as $u) {
+        foreach ([self::USER, self::OTHER, self::MIDNIGHT_TRANSITION_USER] as $u) {
             self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_ppc_networks WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
@@ -206,5 +207,53 @@ final class PacingIntegrationTest extends TestCase
         $a = $this->pacing([], self::OTHER);
         self::assertEqualsWithDelta(9 * 999.0, $a['so_far']['spend'], 1e-9);
         self::assertEqualsWithDelta(360.0, $a['so_far']['conversions'], 1e-9);
+    }
+
+    /** @return iterable<string, array{string, string, string, list<string>}> */
+    public static function midnightTransitions(): iterable
+    {
+        yield 'midnight repeats' => [
+            'America/Havana', '2026-11-01T13:30:00-05:00', '2026-11-01',
+            ['2026-10-31T23:15:00-04:00', '2026-11-01T00:15:00-04:00'],
+        ];
+        yield 'midnight is skipped' => [
+            'America/Havana', '2026-03-08T13:30:00-04:00', '2026-03-08',
+            ['2026-01-04T00:15:00-05:00'],
+        ];
+        yield 'clock rolls back into yesterday' => [
+            'America/St_Johns', '2009-11-01T13:30:00-03:30', '2009-11-01',
+            ['2009-11-01T00:00:30-02:30', '2009-10-31T23:15:00-03:30'],
+        ];
+    }
+
+    /**
+     * @dataProvider midnightTransitions
+     * @param list<string> $clicks
+     */
+    public function testHistoryKeepsWholeLocalDaysAcrossMidnightTransitions(
+        string $timezone,
+        string $now,
+        string $today,
+        array $clicks
+    ): void {
+        $user = self::MIDNIGHT_TRANSITION_USER;
+        self::q("DELETE FROM 202_dataengine WHERE user_id = $user");
+        self::q("DELETE FROM 202_users WHERE user_id = $user");
+        self::q("INSERT INTO 202_users SET user_id = $user, user_name = 'pace$user', user_email = 'pace$user@example.com',"
+            . " user_dash_email = '', user_pass = 'x', user_timezone = '$timezone',"
+            . " user_time_register = 0, install_hash = '', user_hash = ''");
+        foreach ($clicks as $i => $click) {
+            $timestamp = (new \DateTimeImmutable($click))->getTimestamp();
+            $clickId = 640300 + $i;
+            self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = $clickId, click_time = $timestamp,"
+                . ' ppc_account_id = 1, ppc_network_id = 0, keyword_id = 0, clicks = 1, landing_page_id = 0, ip_id = 0,'
+                . ' click_referer_site_url_id = 0, device_id = 0, c1_id = 0, utm_source_id = 0, rotator_id = 0, rule_id = 0,'
+                . ' click_out = 1, leads = 0, click_lead = 0, click_filtered = 0, click_bot = 0, payout = 0, income = 0, cost = 50');
+        }
+        $timestamp = (new \DateTimeImmutable($now))->getTimestamp();
+        $answer = (new PacingController(self::$db, $user, null, $timestamp))->pacing([])['data'];
+        self::assertSame($today, $answer['today']);
+        self::assertTrue($answer['tracked'], 'the complete history includes the click before today');
+        self::assertEqualsWithDelta(0.0, $answer['so_far']['spend'], 1e-9);
     }
 }
