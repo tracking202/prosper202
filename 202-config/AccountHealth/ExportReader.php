@@ -567,14 +567,16 @@ final class ExportReader
             }
             $header = $sameDelimiter ? $current : (self::csv($rawHeader, $delimiter)[0] ?? []);
             $columns = array_map([self::class, 'columnOf'], $header);
-            $metrics = array_unique(array_intersect(self::ADDITIVE_METRICS, $columns));
-            if (array_intersect(self::REPORT_DIMENSIONS, $columns) === [] || $metrics === []) {
+            if (
+                array_intersect(self::REPORT_DIMENSIONS, $columns) === []
+                || array_intersect(self::ADDITIVE_METRICS, $columns) === []
+            ) {
                 continue;
             }
             if ($followsReportDates) {
                 return true;
             }
-            if (count($metrics) < 2 || $next === []) {
+            if ($next === []) {
                 continue;
             }
             // Headline, keyword and campaign text can equal header aliases in a valid active row.

@@ -675,6 +675,24 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testASecondSingleMetricReportCannotInheritTheFirstCurrency(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $eur = "Campaign,Cost (EUR)\nMaple,100\n";
+        $usd = "Campaign,Cost (USD)\nCedar,50\n";
+        $usdTsv = "Campaign\tCost (USD)\nCedar\t50\n";
+        foreach ([[$eur, $usd], [$usd, $eur], [$eur, $usdTsv], [$usdTsv, $eur]] as [$first, $second]) {
+            foreach (['' => 'Separate pasted reports', "\n" => 'multiple currencies'] as $separator => $message) {
+                try {
+                    $controller->check(['export' => $first . $separator . $second]);
+                    self::fail('accepted reports with different currencies');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString($message, $e->getFieldErrors()['export'] ?? '');
+                }
+            }
+        }
+    }
+
     public function testADataRowCanUseNamesThatAlsoAppearInHeaders(): void
     {
         $export = "Campaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nCampaign,Desk,Clicks,23,28,1\n";
