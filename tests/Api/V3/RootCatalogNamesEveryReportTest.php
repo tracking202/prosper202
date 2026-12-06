@@ -17,14 +17,16 @@ final class RootCatalogNamesEveryReportTest extends TestCase
         $source = (string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/index.php');
 
         self::assertSame(1, preg_match(
-            "/'reports'\\s*=>\\s*'\\/reports\\/\\{(.+)\\}',\\n/",
+            "~'reports'\s*=>\s*('[^'\r\n]*'(?:\s*\.\s*'[^'\r\n]*')*)\s*,~",
             $source,
             $catalog
         ), 'The root catalog has no reports line in the shape this test reads.');
         // A name can carry its own paths in brackets, nested
         // (`review-plans[/suggest|/{id}[/run|/runs]]`);
         // the report is the name before them.
-        $names = $catalog[1];
+        preg_match_all("~'([^'\r\n]*)'~", $catalog[1], $literals);
+        self::assertSame(1, preg_match('~\A/reports/\{(.+)\}\z~', implode('', $literals[1]), $path));
+        $names = $path[1];
         do {
             $names = (string) preg_replace('/\\[[^\\[\\]]*\\]/', '', $names, -1, $cut);
         } while ($cut > 0);
