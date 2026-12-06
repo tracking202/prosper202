@@ -291,9 +291,6 @@ final class TrackingLinkLint
         $counts = ['break' => 0, 'warn' => 0, 'ok' => 0];
         foreach ($results as $i => $result) {
             unset($results[$i]['_utm']);
-            if ($result['_keys'] === null) {
-                unset($results[$i]['_keys']);
-            }
             $counts[$result['status']]++;
         }
 
@@ -309,15 +306,14 @@ final class TrackingLinkLint
     public static function check(string $raw, ?string $platform = null): array
     {
         $result = self::inspect($raw, $platform);
-        unset($result['_utm'], $result['_keys']);
+        unset($result['_utm']);
 
         return $result;
     }
 
     /**
      * check()'s answer, with what the cross-link checks read: `_utm`, each
-     * utm value and whether it had a `valcase` issue, and `_keys`, every
-     * parameter name when `params` was cut (else null).
+     * utm value and whether it had a `valcase` issue.
      *
      * @return array<string, mixed>
      */
@@ -1052,10 +1048,6 @@ final class TrackingLinkLint
                 $params[] = ['key' => $p['k'], 'value' => self::decode($p['v'])];
             }
         }
-        $keys = null;
-        if (count($params) < count($keep)) {
-            $keys = "\n" . implode("\n", array_column($keep, 'k')) . "\n";
-        }
 
         return [
             'link' => $raw,
@@ -1072,7 +1064,6 @@ final class TrackingLinkLint
             'macros_total' => $macrosTotal,
             'channel' => $channel,
             '_utm' => $utm,
-            '_keys' => $keys,
         ];
     }
 
@@ -1321,7 +1312,7 @@ final class TrackingLinkLint
             'status' => 'break',
             'issues' => [['severity' => 'break', 'code' => $code, 'text' => $text, 'fix' => null, 'count' => 1]],
             'fixed' => null, 'params' => [], 'params_total' => 0, 'macros' => [], 'macros_total' => 0,
-            'channel' => null, '_utm' => [], '_keys' => null,
+            'channel' => null, '_utm' => [],
         ];
     }
 

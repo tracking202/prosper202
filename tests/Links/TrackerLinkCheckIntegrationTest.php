@@ -461,6 +461,32 @@ final class TrackerLinkCheckIntegrationTest extends TestCase
         self::assertSame('break', $dropped['status']);
     }
 
+    public function testTrackerFieldsAreCheckedWithinPhpInputLimit(): void
+    {
+        $limit = (int) ini_get('max_input_vars');
+        self::assertGreaterThan(3, $limit);
+        $fields = array_map(static fn (int $j): string => 'a' . $j . '=1', range(1, $limit - 1));
+        $filler = implode('&', $fields);
+        $shorter = implode('&', array_slice($fields, 0, -2));
+        $prefix = self::REDIRECT . 't202id=' . self::LIVE;
+        $encoded = '&%74202kw={keyword}&%631={adgroupid}';
+        [$retained, $dropped, $encodedAfterDisplayCap] = self::check([
+            $prefix . $encoded . '&' . $filler,
+            $prefix . '&' . $filler . $encoded,
+            $prefix . '&' . $shorter . $encoded,
+        ]);
+
+        $codes = static fn (array $result): array => array_values(array_diff(self::codes($result), ['long']));
+        self::assertSame([], $codes($retained));
+        self::assertSame(['trackervar', 'nokeyword'], $codes($dropped));
+        self::assertSame([], $codes($encodedAfterDisplayCap));
+        self::assertSame($prefix . '&' . $filler . $encoded, $dropped['link']);
+        self::assertLessThan($encodedAfterDisplayCap['params_total'], count($encodedAfterDisplayCap['params']));
+        foreach ([$retained, $dropped, $encodedAfterDisplayCap] as $result) {
+            self::assertSame(self::LIVE, $result['tracker']['tracker_id_public']);
+        }
+    }
+
     public function testTheTrackersIssuesAreListedWhenTheLinkHasMoreThanTheBound(): void
     {
         $bad = implode('&', array_map(static fn (int $j): string => 'a' . $j . '=%', range(1, 30)));

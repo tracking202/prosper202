@@ -48,7 +48,10 @@ final class TrackerLinkCheck
      */
     public function apply(array $checked): array
     {
-        $trackerInputs = array_map(self::trackerInput(...), $checked['links']);
+        $trackerInputs = array_map(
+            static fn (array $result): mixed => self::queryInputs($result)['t202id'] ?? null,
+            $checked['links']
+        );
         $this->loadTrackers($trackerInputs);
         $counts = ['break' => 0, 'warn' => 0, 'ok' => 0];
         foreach ($checked['links'] as $i => $result) {
@@ -67,10 +70,6 @@ final class TrackerLinkCheck
      */
     private function checkOne(array $result, mixed $t202id): array
     {
-        // Every parameter name, when the lint cut `params`: what the link
-        // lacks is read from it, never from the cut list.
-        $allKeys = is_string($result['_keys'] ?? null) ? $result['_keys'] : null;
-        unset($result['_keys']);
         $result['tracker'] = null;
         if ($result['kind'] === 'bad') {
             return $result;
@@ -79,11 +78,9 @@ final class TrackerLinkCheck
         $issues = $result['issues'];
         /** @var list<array{key: string, value: string}> $params */
         $params = $result['params'];
-        $present = [];
         $hasTrackerKey = false;
         $caseOnly = null;
         foreach ($params as $param) {
-            $present[$param['key']] = $param['value'];
             $key = TrackingLinkLint::decode($param['key']);
             if ($key === 't202id') {
                 $hasTrackerKey = true;
@@ -91,9 +88,6 @@ final class TrackerLinkCheck
                 $caseOnly = $param['key'];
             }
         }
-        // Defined after $present is filled: an arrow function captures it by value.
-        $has = static fn (string $key): bool => array_key_exists($key, $present)
-            || ($allKeys !== null && !str_contains($key, "\n") && str_contains($allKeys, "\n" . $key . "\n"));
         $path = '';
         if ($result['kind'] === 'url') {
             $parsed = parse_url((string) ($result['fixed'] ?? $result['link']));
@@ -263,6 +257,9 @@ final class TrackerLinkCheck
             }
         }
 
+        // Keep only one parsed query at a time even on a full batch of links.
+        $accepted = self::queryInputs($result);
+        $has = static fn (string $key): bool => is_string($accepted[$key] ?? null);
         $networkId = $tracker['ppc_network_id'] !== null ? (int) $tracker['ppc_network_id'] : 0;
         if ($networkId > 0) {
             foreach ($this->variables($networkId) as $variable) {
@@ -303,11 +300,14 @@ final class TrackerLinkCheck
         return self::withIssues($result, $issues);
     }
 
-    /** @param array<string, mixed> $result */
-    private static function trackerInput(array $result): mixed
+    /**
+     * @param array<string, mixed> $result
+     * @return array<int|string, mixed>
+     */
+    private static function queryInputs(array $result): array
     {
         if ($result['kind'] === 'bad') {
-            return null;
+            return [];
         }
 
         $link = trim((string) $result['link']);
@@ -317,7 +317,7 @@ final class TrackerLinkCheck
         // PHP still returns the accepted fields when max_input_vars is exceeded.
         @parse_str(is_string($query) ? $query : '', $accepted);
 
-        return $accepted['t202id'] ?? null;
+        return $accepted;
     }
 
     /**
