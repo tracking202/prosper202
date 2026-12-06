@@ -14,6 +14,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/hour-by-day` | Every hour of every weekday judged against a target, with bid adjustments, hours to switch off and schedules to paste (see [Hour by day](#hour-by-day)) |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/geo` | How sure each country's, region's or city's cost per sale or return is, and the bid change it earns (see [How sure each location's results are](#how-sure-each-locations-results-are)) |
 | `GET` | `/reports/test-plan` | How big a split test that does not exist yet has to be, from the figures given: `baseline` (the rate now, a percent) and `visitors_per_day` are required; `variants` (2–10), `weights` (`70,30`), `per_variant`, `mde`, `confidence`, `power`, `one_sided`, `correction`, `cost_per_visitor`, `upstream`, `start` and `end` are optional (see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)) |
 | `GET` | `/reports/fatigue` | Which ads are wearing out, how sure that is, and when to have a new one live (see [Ad fatigue](#ad-fatigue)) |
 | `GET` | `/reports/client` | A window written up for a client against the one before: what happened, why, what to do next (see [Client report](#client-report)) |
@@ -524,6 +525,113 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
+
+## How sure each location's results are
+
+`GET /reports/geo` judges each country, region or city with cost or a sale in
+the window against a target, and says how sure the answer is. A location's
+own cost per sale is shrunk toward the account's by how much it has seen
+(empirical-Bayes gamma-Poisson: the prior's strength, `model.prior_sales`, is
+fitted to the account's own locations), so ten sales in Ireland count for
+less than two hundred in the United States.
+The reported `model.account_roas` includes signed net income for the
+locations with usable cost. The default ROAS target is regularized for
+the model, so it can differ from the reported return.
+
+| Parameter | Default | |
+| --------- | ------- | - |
+| `level` | `country` | `country`, `region` or `city` |
+| `metric` | `cpa` | `cpa` judges cost per sale; `roas` judges income per unit of cost |
+| `target` | the account's | The cost per sale or return to beat, a number above 0 |
+| `max_increase` | `50` | The largest bid increase, in percent (10-300) |
+
+It also takes the window and every report filter.
+
+Each row is a breakdown row (its sums are `/reports/breakdown`'s for the same
+window and filters, spend-ledger cost included) plus:
+
+- `class`: `scale` (at least 80% sure it beats the target by 5% or more),
+  `pull` (at least 80% sure it misses by 5% or more), `exclude` (at least 90%
+  sure it misses, with enough seen), `early` (too little seen to judge, or no
+  cost recorded) or `keep`. Rows come in that order, costliest first within a
+  class. 5% is half the smallest bid change, the edge from which that change
+  is closer to right than none; it also keeps many locations that are in
+  truth alike from being called by chance. So a `keep` can carry a
+  `chance_beats_target` of 0.8 or more: likely ahead, by less than a bid
+  change is worth.
+
+Three floors keep a small or lucky figure from being called. Below 10 sales
+in the account (`model.min_account_sales`) every location is `early`: the
+account's own rate, which each location is shrunk toward, is itself unsure
+by more than ±30%. The prior is worth at least 5 sales (`model.prior_sales`),
+so, judged against the account's own cost per sale, a location with no sale
+is not pulled back until it has spent about 1.7 times that cost, nor
+excluded before 5 times (a lower target set by hand calls it sooner). Under `roas`
+a location's sale value is only its income over its sales, with nothing to
+say how far one sale can stray, so a location with fewer than 10 sales is
+never `scale` (where it would be, it is `early` with its chance, estimate
+and range null, since they rest on that value): it is judged at the higher
+of its own sale value and the
+account's (a `pull` or `exclude` holds even if its sales are worth what they
+seemed), and it counts in the account's default target at the others'
+average sale value, so one large sale moves neither.
+- `bid_adjustment`: 0.25 is +25%, -0.3 is -30%, rounded to 5 points; 0 for
+  `keep`, `early` and `exclude`. An increase is capped at `max_increase`, a
+  cut at 90%.
+- `chance_beats_target`, `estimate`, `estimate_low` and `estimate_high` (the
+  10th and 90th percentiles), `seen` (the location's own figure, null with no
+  sale or no cost), `performance` (above 1 beats the target),
+  `spend_not_earning` and `share_of_spend`.
+
+A location with no cost recorded (or a cost below 0) says nothing about what
+a sale costs there: it is `early`, with those figures null and no bid, and
+it is left out of the account's cost per sale, return and target;
+`totals.no_cost` counts its locations and sales. A location whose income is
+below 0 (corrections larger than its sales) is judged under `roas` as
+earning none, and its `seen` shows the negative return; under `cpa` its
+income is not read.
+
+`location` is the name an ad platform takes: a region or city carries its
+country ("Ontario, Canada"). `exports` holds the classes as text to paste:
+`google_ads` and `microsoft_ads` location bid adjustments (tab-separated,
+with the header row each platform expects), `exclusions` one location a
+line, and `budget_moves` for platforms without location bids such as Meta
+and TikTok. A list with nothing in it is null.
+
+```json
+{"data": [{"id": 19, "name": "United States", "country_code": "US", "location": "United States",
+  "total_cost": 4200, "total_leads": 210, "cpa": 20, "class": "scale", "bid_adjustment": 0.25,
+  "chance_beats_target": 0.9986, "estimate": 20.0966, "estimate_low": 18.4627, "estimate_high": 21.9995}],
+ "level": "country", "judged": true, "not_judged_because": null,
+ "model": {"max_increase": 50, "metric": "cpa", "target": 24.885993, "target_set": false, "prior_sales": 6.234011,
+   "account_sales": 210, "min_account_sales": 10},
+ "unplaced": {"locations": 0, "total_clicks": 0, "total_cost": 0, "total_leads": 0, "total_income": 0},
+ "exports": {"google_ads": "Location\tBid adjustment\nUnited States\t+25%", "exclusions": "United Kingdom"}}
+```
+
+A location with neither cost, a sale nor income is left out. Traffic GeoIP
+could not place (no location recorded, an Unknown country, region or city, or a
+region or city in no known country) cannot be targeted, so it is judged nowhere
+and summed under `unplaced`, where `locations` counts every click with no
+location row as one. An account with no sales or
+no cost in the window is listed with `judged: false` and the reason in
+`not_judged_because`; `metric=roas` with no income is a `422` on `metric`,
+and more than 5000 locations a `422` on `level` (narrow the window or the
+filters, or ask a coarser level), never a cut list.
+
+The answer names every location's results, so it needs
+`access_to_campaign_data` (a `403` otherwise) and is not masked. Servers that
+serve it list `features.report_geo` in `/capabilities` (1.9.81 and later). In
+the CLI: `p202 report geo`; in the Claude connector: `report_geo`; in the app:
+Analyze › Geo Confidence.
+
+For ROAS, each placed location's recorded income must reconcile to counted
+ledger entries in the account currency. If it cannot, the report lists the
+raw amounts as recorded and explains why model fields, classifications, bid
+adjustments and exports are unavailable. CPA still uses costs and sale
+counts, with `model.account_roas` and `model.average_sale_value` set to
+`null` when ledger amounts cannot be verified. The currency summary covers
+the account's report window, while this check uses only the placed clicks.
 
 ## Platform claims
 
