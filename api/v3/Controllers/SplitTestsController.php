@@ -343,12 +343,24 @@ final class SplitTestsController
         $control = $params['control'] ?? '';
         if ($control !== '') {
             $at = null;
-            foreach ($tested as $i => $v) {
-                $named = is_string($control) && (strcasecmp($v['name'], $control) === 0 || (isset($v['id']) && (string) $v['id'] === $control));
-                if ($named) {
-                    $at = $i;
+            $names = [];
+            if (is_string($control)) {
+                foreach ($tested as $i => $v) {
+                    if (isset($v['id']) && (string) $v['id'] === $control) {
+                        $at = $i;
+                        break;
+                    }
+                    if (strcasecmp($v['name'], $control) === 0) {
+                        $names[] = $i;
+                    }
                 }
             }
+            if ($at === null && count($names) > 1) {
+                throw new ValidationException('Ambiguous control', [
+                    'control' => 'More than one active version has that name. Use the destination ID.',
+                ]);
+            }
+            $at ??= $names[0] ?? null;
             if ($at === null) {
                 throw new ValidationException('Unknown control', [
                     'control' => 'Name a version the test sends visitors to: ' . implode(', ', array_map(
