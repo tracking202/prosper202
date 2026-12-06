@@ -676,6 +676,12 @@ each came from:
 | `payout` | the campaign's payout, when it had no income in the window |
 | `default` | a stand-in, named in `assumptions` when it is something only you know (gross margin 100%, keep 30% of a customer's profit) |
 
+Measured churn uses paid active subscriptions and paid cancellations from
+active status in the past 90 days. For older paid cancellations without a
+recorded prior status, the cancellation counts from its effective date.
+The measured monthly price requires at least 20 active subscriptions with
+positive monthly recurring revenue in the account currency.
+
 The figures: `model` (`orders` or `subscription`), `order_value`,
 `monthly_churn_pct`, `repeat_orders_per_year`, `horizon_months` (1 to 60),
 `gross_margin_pct`, `payment_fees_pct`, `refund_rate_pct`,

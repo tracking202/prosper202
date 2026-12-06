@@ -551,8 +551,18 @@ final class BidReportIntegrationTest extends TestCase
 
             self::$db->query("UPDATE 202_subscriptions SET status = 'paused', canceled_at = NULL,
                 status_before_cancel = NULL WHERE subscription_id = $id");
+            $paused = $read($at - 1);
+            self::assertSame(19, $paused['measured']['subscriptions_active']);
+            self::assertSame(5, $paused['measured']['subscriptions_canceled_90d']);
             $subscriptions->recordEvent($userId, 'bids-sub-25', 'cancel', ['occurred_at' => $at]);
-            self::assertSame(19, $read($at - 1)['measured']['subscriptions_active']);
+            foreach ([$at - 1, $at, $at + 1] as $observation) {
+                $canceled = $read($observation);
+                foreach (['subscriptions_active', 'subscriptions_canceled_90d', 'monthly_churn_pct'] as $metric) {
+                    self::assertSame($paused['measured'][$metric], $canceled['measured'][$metric], $metric);
+                }
+                self::assertSame($paused['inputs']['model'], $canceled['inputs']['model']);
+                self::assertSame($paused['result'], $canceled['result']);
+            }
         } finally {
             self::$db->query("UPDATE 202_subscriptions SET amount = 40, mrr = 40, status = 'active',
                 canceled_at = NULL, status_before_cancel = NULL, updated_at = " . (int) $sub['subscription_updated']
@@ -560,6 +570,38 @@ final class BidReportIntegrationTest extends TestCase
             self::$db->query('UPDATE 202_customers SET mrr = ' . (float) $sub['mrr']
                 . ', active_subscription_count = ' . (int) $sub['active_subscription_count']
                 . ', updated_at = ' . (int) $sub['updated_at'] . ' WHERE customer_id = ' . (int) $sub['customer_id']);
+        }
+    }
+
+    public function testFreeSubscriptionsDoNotCountTowardThePaidEvidenceThreshold(): void
+    {
+        $now = time();
+        $oldCancellation = $now - 91 * 86400;
+        $userId = self::USER;
+        $params = ['aff_campaign_id' => (string) self::$customersCampaign, 'conv_rate_pct' => '1'];
+        $read = static fn (): array => (new BidReport(self::$db, $userId, $now))->read($params)['data'];
+
+        self::$db->begin_transaction();
+        try {
+            $control = $read();
+            self::assertSame(['value' => 'subscription', 'source' => 'measured'], $control['inputs']['model']);
+            self::assertSame(['value' => 40.0, 'source' => 'measured'], $control['inputs']['order_value']);
+
+            self::$db->query("UPDATE 202_subscriptions SET amount = 0, mrr = 0
+                WHERE user_id = $userId AND external_sub_id = 'bids-sub-25'");
+            $free = $read();
+            self::assertSame(19, $free['measured']['subscriptions_active']);
+            self::assertSame(40.0, $free['measured']['monthly_price']);
+            self::assertSame(['value' => 'subscription', 'source' => 'measured'], $free['inputs']['model']);
+            self::assertSame(['value' => 10.0, 'source' => 'payout'], $free['inputs']['order_value']);
+
+            self::$db->query("UPDATE 202_subscriptions SET canceled_at = $oldCancellation
+                WHERE user_id = $userId AND status = 'canceled'");
+            $insufficient = $read();
+            self::assertSame(['value' => 'orders', 'source' => 'default'], $insufficient['inputs']['model']);
+            self::assertSame(['value' => 10.0, 'source' => 'payout'], $insufficient['inputs']['order_value']);
+        } finally {
+            self::$db->rollback();
         }
     }
 
