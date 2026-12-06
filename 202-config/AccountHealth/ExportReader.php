@@ -217,7 +217,7 @@ final class ExportReader
                 ? array_intersect_key($idx, array_fill_keys(self::ADDITIVE_METRICS, true)) : [];
             $detailTotals = [];
             $invalidDetailMetrics = false;
-            $reportedTotals = [];
+            $reportedTotals = ['current view' => [], 'report' => [], 'account' => []];
             $ambiguousRows = [];
             $blockCurrencies = [];
             foreach (array_keys($idx) as $k) {
@@ -246,8 +246,8 @@ final class ExportReader
                     continue;
                 }
                 if ($total !== null) {
-                    if ($total === 'overall' && $metricColumns !== [] && count($reportedTotals) < 8) {
-                        $reportedTotals[] = $r;
+                    if (isset($reportedTotals[$total]) && $metricColumns !== [] && count($reportedTotals[$total]) < 8) {
+                        $reportedTotals[$total][] = $r;
                     }
                     $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
                     continue;
@@ -291,7 +291,7 @@ final class ExportReader
                     $detailTotals,
                     $blockCurrencies,
                     array_map($metrics, $ambiguousRows),
-                    array_map($metrics, $reportedTotals)
+                    array_map($metrics, $reportedTotals['current view'] ?: $reportedTotals['report'] ?: $reportedTotals['account'])
                 );
                 foreach ($ambiguousRows as $i => $row) {
                     if (($detailMask & (1 << $i)) === 0) {
@@ -365,7 +365,14 @@ final class ExportReader
             $label = $match[1] ?? '';
             $entity = self::TOTAL_ENTITIES[$report];
             if ($campaignType === '' && preg_match('/\A(?:account|' . $entity . ')?\z/', $label) === 1) {
-                return 'overall';
+                if ($label === 'account') {
+                    return 'account';
+                }
+                if (preg_match('/\b(?:filtered|selected)\b| in your current view\z/', $value) === 1) {
+                    return 'current view';
+                }
+
+                return 'report';
             }
             if (preg_match('/\A(?:' . self::CAMPAIGN_TYPES . ')(?: campaigns?)?\z/', $label) !== 1
                 || ($campaignType !== '' && preg_replace('/ campaigns?\z/', '', $label) !== $campaignType)
@@ -946,7 +953,7 @@ final class ExportReader
         $this->read[self::KIND_READ[$kind]]++;
         $c = $this->camp($s('campaign'));
         $stats = [];
-        foreach (['impr', 'clicks', 'cost', 'conv', 'value'] as $k) {
+        foreach (self::ADDITIVE_METRICS as $k) {
             $stats[$k] = array_key_exists($k, $r) ? Numbers::num((string) $r[$k]) : NAN;
         }
         foreach (self::CAMPAIGN_KEYS as $k) {
@@ -964,7 +971,7 @@ final class ExportReader
             }
             // Rows for one campaign in one report add up (a report
             // split by day); a second report of it is not counted again.
-            $any = is_finite($stats['impr']) || is_finite($stats['clicks']) || is_finite($stats['cost']) || is_finite($stats['conv']);
+            $any = array_filter($stats, 'is_finite') !== [];
             if ($any && ($c->statBlock === null || $c->statBlock === $bi)) {
                 $c->statBlock = $bi;
                 $c->statRows++;

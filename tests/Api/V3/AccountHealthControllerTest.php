@@ -442,6 +442,37 @@ final class AccountHealthControllerTest extends TestCase
         ]);
     }
 
+    public function testCurrentViewFooterTakesPrecedenceOverTheAccountTotal(): void
+    {
+        foreach ([false, true] as $subtotalFirst) {
+            $subtotal = "Total: Search campaigns,Search,44,6,3\n";
+            $totals = "Total: All enabled campaigns in your current view,,44,6,3\nTotal: Account,,88,12,6\n";
+            $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check([
+                'export' => "Campaign,Campaign type,Cost (EUR),Clicks,Conversions\nOak,Search,44,6,3\n"
+                    . ($subtotalFirst ? $subtotal . $totals : $totals . $subtotal),
+            ])['data'];
+
+            self::assertSame(44.0, $answer['totals']['cost']);
+            self::assertSame(1, $answer['read']['campaigns']);
+        }
+    }
+
+    public function testValueOnlyCampaignRowsAreIncludedInTheValueBiddingCheck(): void
+    {
+        foreach ([
+            "Campaign,Campaign type,Bid strategy type,Cost (EUR),Clicks,Conversions,Conv. value\n"
+                . "Oak,Search,Manual CPC,48,2,2,12\nPine,Search,Target ROAS,,,,3\n"
+                . "Total: Search campaigns,Search,,19,7,1,3\nTotal: Campaigns,,,48,2,2,15\n",
+            "Campaign,Campaign type,Cost (EUR),Clicks,Conversions,Conv. value\n"
+                . "Oak,Search,48,2,2,12\nTotal: Search campaigns,Search,,,,3\nTotal: Campaigns,,48,2,2,15\n"
+                . "\nCampaign,Bid strategy type\nTotal: Search campaigns,Target ROAS\n",
+        ] as $export) {
+            $answer = (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export])['data'];
+            $checks = array_column($answer['checks'], 'status', 'id');
+            self::assertSame('pass', $checks['value']);
+        }
+    }
+
     public function testCurrencyDoesNotTurnAnIndistinguishableZeroRowIntoATotal(): void
     {
         $this->expectException(ValidationException::class);
