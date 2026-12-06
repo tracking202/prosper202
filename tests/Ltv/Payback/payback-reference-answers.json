@@ -1,0 +1,3882 @@
+[
+ {
+  "input": {
+   "paid_spend": 30000,
+   "other_spend": 5000,
+   "paid_customers": 100,
+   "all_customers": 150,
+   "arpa": 49,
+   "gross_margin": 0.8,
+   "logo_churn": 0.03,
+   "revenue_churn": 0.025,
+   "expansion": 0.01,
+   "annual_share": 0.3,
+   "annual_discount": 0.15,
+   "horizon_months": 60
+  },
+  "answer": {
+   "arpa": 49,
+   "gross_margin": 0.8,
+   "gross_profit_per_month": 39.2,
+   "logo_churn": 0.03,
+   "gross_revenue_churn": 0.025,
+   "expansion": 0.01,
+   "revenue_retained_per_month": 0.985,
+   "net_revenue_retention_12m": 0.834131968340877,
+   "annual_share": 0.3,
+   "annual_discount": 0.15,
+   "horizon_months": 60,
+   "ltv": 1521.789020548622,
+   "ltv_formula": 2613.3333333333335,
+   "lifetime_months": 33.333333333333336,
+   "paid": {
+    "cac": 300,
+    "simple_payback_months": 7.653061224489796,
+    "payback_months": 8.068495279736064,
+    "cash_payback_months": 6.856300545690619,
+    "ltv_cac": 5.072630068495406,
+    "profit_per_customer": 1221.789020548622,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "blended": {
+    "cac": 233.33333333333334,
+    "simple_payback_months": 5.9523809523809526,
+    "payback_months": 6.189346010479769,
+    "cash_payback_months": 4.234853479309675,
+    "ltv_cac": 6.52195294520838,
+    "profit_per_customer": 1288.4556872152887,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "main": "blended",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 5.544543459083904,
+     "cash_payback_months": 3.3415479172160456,
+     "ltv_cac": 7.246614383564866
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 5.602903673741965,
+     "cash_payback_months": 3.4224372590254983,
+     "ltv_cac": 7.174148239729218
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 6.147508204337824,
+     "cash_payback_months": 4.21699789127979,
+     "ltv_cac": 6.92911930974976
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 5.8088809019468854,
+     "cash_payback_months": 3.7079290536470983,
+     "ltv_cac": 6.929575004283903
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 6.106636228649984,
+     "cash_payback_months": 4.199432214085133,
+     "ltv_cac": 7.374440661753182
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 6.189346010479769,
+     "cash_payback_months": 1.7154943195552348,
+     "ltv_cac": 6.418347082893274
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 39.2,
+     "cash": 147.392
+    },
+    {
+     "month": 2,
+     "gross_profit": 77.81199999999993,
+     "cash": 174.42039999999994
+    },
+    {
+     "month": 3,
+     "gross_profit": 115.84482000000014,
+     "cash": 201.04337400000009
+    },
+    {
+     "month": 4,
+     "gross_profit": 153.3071476999999,
+     "cash": 227.2670033899999
+    },
+    {
+     "month": 5,
+     "gross_profit": 190.20754048450004,
+     "cash": 253.09727833915002
+    },
+    {
+     "month": 6,
+     "gross_profit": 226.5544273772325,
+     "cash": 278.5400991640628
+    },
+    {
+     "month": 7,
+     "gross_profit": 262.3561109665741,
+     "cash": 303.60127767660185
+    },
+    {
+     "month": 8,
+     "gross_profit": 297.6207693020754,
+     "cash": 328.2865385114528
+    },
+    {
+     "month": 9,
+     "gross_profit": 332.3564577625443,
+     "cash": 352.60152043378105
+    },
+    {
+     "month": 10,
+     "gross_profit": 366.57111089610606,
+     "cash": 376.55177762727425
+    },
+    {
+     "month": 11,
+     "gross_profit": 400.27254423266436,
+     "cash": 400.142780962865
+    },
+    {
+     "month": 12,
+     "gross_profit": 433.46845606917447,
+     "cash": 423.3799192484221
+    },
+    {
+     "month": 13,
+     "gross_profit": 466.16642922813685,
+     "cash": 546.3242983261207
+    },
+    {
+     "month": 14,
+     "gross_profit": 498.37393278971484,
+     "cash": 568.8695508192252
+    },
+    {
+     "month": 15,
+     "gross_profit": 530.0983237978692,
+     "cash": 591.0766245249333
+    },
+    {
+     "month": 16,
+     "gross_profit": 561.3468489409009,
+     "cash": 612.9505921250554
+    },
+    {
+     "month": 17,
+     "gross_profit": 592.1266462067874,
+     "cash": 634.4964502111761
+    },
+    {
+     "month": 18,
+     "gross_profit": 622.4447465136857,
+     "cash": 655.7191204260048
+    },
+    {
+     "month": 19,
+     "gross_profit": 652.3080753159804,
+     "cash": 676.6234505876112
+    },
+    {
+     "month": 20,
+     "gross_profit": 681.7234541862407,
+     "cash": 697.2142157967933
+    },
+    {
+     "month": 21,
+     "gross_profit": 710.6976023734471,
+     "cash": 717.4961195278379
+    },
+    {
+     "month": 22,
+     "gross_profit": 739.2371383378454,
+     "cash": 737.4737947029166
+    },
+    {
+     "month": 23,
+     "gross_profit": 767.3485812627777,
+     "cash": 757.1518047503693
+    },
+    {
+     "month": 24,
+     "gross_profit": 795.0383525438359,
+     "cash": 776.53464464711
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 12000,
+   "paid_customers": 40,
+   "arpa": 99,
+   "gross_margin": 0.75,
+   "logo_churn": 0.04
+  },
+  "answer": {
+   "arpa": 99,
+   "gross_margin": 0.75,
+   "gross_profit_per_month": 74.25,
+   "logo_churn": 0.04,
+   "gross_revenue_churn": 0.04,
+   "expansion": 0,
+   "revenue_retained_per_month": 0.96,
+   "net_revenue_retention_12m": 0.6127097573297671,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 1695.958516237023,
+   "ltv_formula": 1856.25,
+   "lifetime_months": 25,
+   "paid": {
+    "cac": 300,
+    "simple_payback_months": 4.040404040404041,
+    "payback_months": 4.322681050717438,
+    "cash_payback_months": 4.322681050717438,
+    "ltv_cac": 5.65319505412341,
+    "profit_per_customer": 1395.958516237023,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 3.8530947495791246,
+     "cash_payback_months": 3.8530947495791246,
+     "ltv_cac": 6.2813278379149
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 3.8946110276799972,
+     "cash_payback_months": 3.8946110276799972,
+     "ltv_cac": 6.218514559535753
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 4.290955649401456,
+     "cash_payback_months": 4.290955649401456,
+     "ltv_cac": 6.113105678602145
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 4.025363954942947,
+     "cash_payback_months": 4.025363954942947,
+     "ltv_cac": 6.030074724398304
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 4.28315564845484,
+     "cash_payback_months": 4.28315564845484,
+     "ltv_cac": 6.237467152582403
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 4.322681050717438,
+     "cash_payback_months": 2.5864855148709314,
+     "ltv_cac": 5.713654257485486
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 74.25,
+     "cash": 74.25
+    },
+    {
+     "month": 2,
+     "gross_profit": 145.52999999999992,
+     "cash": 145.52999999999992
+    },
+    {
+     "month": 3,
+     "gross_profit": 213.95880000000005,
+     "cash": 213.95880000000005
+    },
+    {
+     "month": 4,
+     "gross_profit": 279.650448,
+     "cash": 279.650448
+    },
+    {
+     "month": 5,
+     "gross_profit": 342.71443007999994,
+     "cash": 342.71443007999994
+    },
+    {
+     "month": 6,
+     "gross_profit": 403.2558528767999,
+     "cash": 403.2558528767999
+    },
+    {
+     "month": 7,
+     "gross_profit": 461.3756187617279,
+     "cash": 461.3756187617279
+    },
+    {
+     "month": 8,
+     "gross_profit": 517.1705940112589,
+     "cash": 517.1705940112589
+    },
+    {
+     "month": 9,
+     "gross_profit": 570.7337702508083,
+     "cash": 570.7337702508083
+    },
+    {
+     "month": 10,
+     "gross_profit": 622.154419440776,
+     "cash": 622.154419440776
+    },
+    {
+     "month": 11,
+     "gross_profit": 671.5182426631449,
+     "cash": 671.5182426631449
+    },
+    {
+     "month": 12,
+     "gross_profit": 718.9075129566193,
+     "cash": 718.9075129566193
+    },
+    {
+     "month": 13,
+     "gross_profit": 764.4012124383543,
+     "cash": 764.4012124383543
+    },
+    {
+     "month": 14,
+     "gross_profit": 808.0751639408202,
+     "cash": 808.0751639408202
+    },
+    {
+     "month": 15,
+     "gross_profit": 850.0021573831873,
+     "cash": 850.0021573831873
+    },
+    {
+     "month": 16,
+     "gross_profit": 890.2520710878597,
+     "cash": 890.2520710878597
+    },
+    {
+     "month": 17,
+     "gross_profit": 928.8919882443454,
+     "cash": 928.8919882443454
+    },
+    {
+     "month": 18,
+     "gross_profit": 965.9863087145717,
+     "cash": 965.9863087145717
+    },
+    {
+     "month": 19,
+     "gross_profit": 1001.5968563659887,
+     "cash": 1001.5968563659887
+    },
+    {
+     "month": 20,
+     "gross_profit": 1035.782982111349,
+     "cash": 1035.782982111349
+    },
+    {
+     "month": 21,
+     "gross_profit": 1068.6016628268953,
+     "cash": 1068.6016628268953
+    },
+    {
+     "month": 22,
+     "gross_profit": 1100.1075963138192,
+     "cash": 1100.1075963138192
+    },
+    {
+     "month": 23,
+     "gross_profit": 1130.3532924612664,
+     "cash": 1130.3532924612664
+    },
+    {
+     "month": 24,
+     "gross_profit": 1159.3891607628157,
+     "cash": 1159.3891607628157
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "other_spend": 8000,
+   "all_customers": 25,
+   "arpa": 30,
+   "gross_margin": 0.9,
+   "logo_churn": 0.02
+  },
+  "answer": {
+   "arpa": 30,
+   "gross_margin": 0.9,
+   "gross_profit_per_month": 27,
+   "logo_churn": 0.02,
+   "gross_revenue_churn": 0.02,
+   "expansion": 0,
+   "revenue_retained_per_month": 0.98,
+   "net_revenue_retention_12m": 0.7847167237347998,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 948.3032573656366,
+   "ltv_formula": 1350,
+   "lifetime_months": 50,
+   "paid": null,
+   "blended": {
+    "cac": 320,
+    "simple_payback_months": 11.851851851851851,
+    "payback_months": 13.3939694332548,
+    "cash_payback_months": 13.3939694332548,
+    "ltv_cac": 2.963447679267614,
+    "profit_per_customer": 628.3032573656366,
+    "payback_mark": "warn",
+    "ltv_cac_mark": "warn"
+   },
+   "main": "blended",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 11.87823987845357,
+     "cash_payback_months": 11.87823987845357,
+     "ltv_cac": 3.2927196436306825
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 12.013058165884381,
+     "cash_payback_months": 12.013058165884381,
+     "ltv_cac": 3.2597924471943758
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 13.211764898250898,
+     "cash_payback_months": 13.211764898250898,
+     "ltv_cac": 3.111230225284939
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 12.59117685165504,
+     "cash_payback_months": 12.59117685165504,
+     "ltv_cac": 3.128083661449149
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 12.95186745588502,
+     "cash_payback_months": 12.95186745588502,
+     "ltv_cac": 3.353585694650075
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 13.3939694332548,
+     "cash_payback_months": 12.53868941390133,
+     "ltv_cac": 2.932384050505804
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 27,
+     "cash": 27
+    },
+    {
+     "month": 2,
+     "gross_profit": 53.46000000000006,
+     "cash": 53.46000000000006
+    },
+    {
+     "month": 3,
+     "gross_profit": 79.39080000000004,
+     "cash": 79.39080000000004
+    },
+    {
+     "month": 4,
+     "gross_profit": 104.80298399999992,
+     "cash": 104.80298399999992
+    },
+    {
+     "month": 5,
+     "gross_profit": 129.70692431999998,
+     "cash": 129.70692431999998
+    },
+    {
+     "month": 6,
+     "gross_profit": 154.1127858336,
+     "cash": 154.1127858336
+    },
+    {
+     "month": 7,
+     "gross_profit": 178.03053011692793,
+     "cash": 178.03053011692793
+    },
+    {
+     "month": 8,
+     "gross_profit": 201.46991951458944,
+     "cash": 201.46991951458944
+    },
+    {
+     "month": 9,
+     "gross_profit": 224.4405211242976,
+     "cash": 224.4405211242976
+    },
+    {
+     "month": 10,
+     "gross_profit": 246.95171070181158,
+     "cash": 246.95171070181158
+    },
+    {
+     "month": 11,
+     "gross_profit": 269.01267648777554,
+     "cash": 269.01267648777554
+    },
+    {
+     "month": 12,
+     "gross_profit": 290.63242295801996,
+     "cash": 290.63242295801996
+    },
+    {
+     "month": 13,
+     "gross_profit": 311.8197744988596,
+     "cash": 311.8197744988596
+    },
+    {
+     "month": 14,
+     "gross_profit": 332.5833790088822,
+     "cash": 332.5833790088822
+    },
+    {
+     "month": 15,
+     "gross_profit": 352.9317114287046,
+     "cash": 352.9317114287046
+    },
+    {
+     "month": 16,
+     "gross_profit": 372.87307720013047,
+     "cash": 372.87307720013047
+    },
+    {
+     "month": 17,
+     "gross_profit": 392.41561565612795,
+     "cash": 392.41561565612795
+    },
+    {
+     "month": 18,
+     "gross_profit": 411.56730334300545,
+     "cash": 411.56730334300545
+    },
+    {
+     "month": 19,
+     "gross_profit": 430.33595727614534,
+     "cash": 430.33595727614534
+    },
+    {
+     "month": 20,
+     "gross_profit": 448.7292381306224,
+     "cash": 448.7292381306224
+    },
+    {
+     "month": 21,
+     "gross_profit": 466.7546533680098,
+     "cash": 466.7546533680098
+    },
+    {
+     "month": 22,
+     "gross_profit": 484.41956030064966,
+     "cash": 484.41956030064966
+    },
+    {
+     "month": 23,
+     "gross_profit": 501.7311690946367,
+     "cash": 501.7311690946367
+    },
+    {
+     "month": 24,
+     "gross_profit": 518.6965457127441,
+     "cash": 518.6965457127441
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 50000,
+   "paid_customers": 20,
+   "arpa": 400,
+   "gross_margin": 0.85,
+   "logo_churn": 0.01,
+   "revenue_churn": 0.01,
+   "expansion": 0.02
+  },
+  "answer": {
+   "arpa": 400,
+   "gross_margin": 0.85,
+   "gross_profit_per_month": 340,
+   "logo_churn": 0.01,
+   "gross_revenue_churn": 0.01,
+   "expansion": 0.02,
+   "revenue_retained_per_month": 1.01,
+   "net_revenue_retention_12m": 1.1268250301319698,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 27767.687751179084,
+   "ltv_formula": null,
+   "lifetime_months": 100,
+   "paid": {
+    "cac": 2500,
+    "simple_payback_months": 7.352941176470588,
+    "payback_months": 7.130026461207181,
+    "cash_payback_months": 7.130026461207181,
+    "ltv_cac": 11.107075100471635,
+    "profit_per_customer": 25267.687751179084,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 6.43864640577939,
+     "cash_payback_months": 6.43864640577939,
+     "ltv_cac": 12.341194556079593
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 6.501617343964831,
+     "cash_payback_months": 6.501617343964831,
+     "ltv_cac": 12.217782610518798
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 7.108985346161236,
+     "cash_payback_months": 7.108985346161236,
+     "ltv_cac": 11.471385721430877
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 6.746504325797108,
+     "cash_payback_months": 6.746504325797108,
+     "ltv_cac": 11.760432459322905
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 7.026983033999112,
+     "cash_payback_months": 7.026983033999112,
+     "ltv_cac": 13.085192632920293
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 7.130026461207181,
+     "cash_payback_months": 6.460812176020665,
+     "ltv_cac": 10.672250091937688
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 340,
+     "cash": 340
+    },
+    {
+     "month": 2,
+     "gross_profit": 683.3999999999996,
+     "cash": 683.3999999999996
+    },
+    {
+     "month": 3,
+     "gross_profit": 1030.2340000000036,
+     "cash": 1030.2340000000036
+    },
+    {
+     "month": 4,
+     "gross_profit": 1380.5363399999997,
+     "cash": 1380.5363399999997
+    },
+    {
+     "month": 5,
+     "gross_profit": 1734.3417034000036,
+     "cash": 1734.3417034000036
+    },
+    {
+     "month": 6,
+     "gross_profit": 2091.685120434003,
+     "cash": 2091.685120434003
+    },
+    {
+     "month": 7,
+     "gross_profit": 2452.6019716383394,
+     "cash": 2452.6019716383394
+    },
+    {
+     "month": 8,
+     "gross_profit": 2817.127991354725,
+     "cash": 2817.127991354725
+    },
+    {
+     "month": 9,
+     "gross_profit": 3185.2992712682676,
+     "cash": 3185.2992712682676
+    },
+    {
+     "month": 10,
+     "gross_profit": 3557.1522639809505,
+     "cash": 3557.1522639809505
+    },
+    {
+     "month": 11,
+     "gross_profit": 3932.7237866207597,
+     "cash": 3932.7237866207597
+    },
+    {
+     "month": 12,
+     "gross_profit": 4312.051024486968,
+     "cash": 4312.051024486968
+    },
+    {
+     "month": 13,
+     "gross_profit": 4695.171534731839,
+     "cash": 4695.171534731839
+    },
+    {
+     "month": 14,
+     "gross_profit": 5082.123250079155,
+     "cash": 5082.123250079155
+    },
+    {
+     "month": 15,
+     "gross_profit": 5472.94448257995,
+     "cash": 5472.94448257995
+    },
+    {
+     "month": 16,
+     "gross_profit": 5867.673927405754,
+     "cash": 5867.673927405754
+    },
+    {
+     "month": 17,
+     "gross_profit": 6266.350666679806,
+     "cash": 6266.350666679806
+    },
+    {
+     "month": 18,
+     "gross_profit": 6669.014173346604,
+     "cash": 6669.014173346604
+    },
+    {
+     "month": 19,
+     "gross_profit": 7075.704315080069,
+     "cash": 7075.704315080069
+    },
+    {
+     "month": 20,
+     "gross_profit": 7486.461358230873,
+     "cash": 7486.461358230873
+    },
+    {
+     "month": 21,
+     "gross_profit": 7901.325971813185,
+     "cash": 7901.325971813185
+    },
+    {
+     "month": 22,
+     "gross_profit": 8320.33923153131,
+     "cash": 8320.33923153131
+    },
+    {
+     "month": 23,
+     "gross_profit": 8743.542623846624,
+     "cash": 8743.542623846624
+    },
+    {
+     "month": 24,
+     "gross_profit": 9170.978050085092,
+     "cash": 9170.978050085092
+    }
+   ],
+   "notes": [
+    "net_negative_churn"
+   ]
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 9000,
+   "paid_customers": 30,
+   "arpa": 25,
+   "gross_margin": 0.7,
+   "logo_churn": 0.05,
+   "expansion": 0.005
+  },
+  "answer": {
+   "arpa": 25,
+   "gross_margin": 0.7,
+   "gross_profit_per_month": 17.5,
+   "logo_churn": 0.05,
+   "gross_revenue_churn": 0.05,
+   "expansion": 0.005,
+   "revenue_retained_per_month": 0.955,
+   "net_revenue_retention_12m": 0.5754935479924767,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 364.3402266846459,
+   "ltv_formula": 388.88888888888886,
+   "lifetime_months": 20,
+   "paid": {
+    "cac": 300,
+    "simple_payback_months": 17.142857142857142,
+    "payback_months": 32.05549698109099,
+    "cash_payback_months": 32.05549698109099,
+    "ltv_cac": 1.214467422282153,
+    "profit_per_customer": 64.34022668464593,
+    "payback_mark": "bad",
+    "ltv_cac_mark": "warn"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 25.742981267229762,
+     "cash_payback_months": 25.742981267229762,
+     "ltv_cac": 1.34940824698017
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 26.24681478540635,
+     "cash_payback_months": 26.24681478540635,
+     "ltv_cac": 1.3359141645103685
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 28.358330729352936,
+     "cash_payback_months": 28.358330729352936,
+     "ltv_cac": 1.3324028747092214
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 27.65200668214709,
+     "cash_payback_months": 27.65200668214709,
+     "ltv_cac": 1.301215095302307
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 28.358330729352936,
+     "cash_payback_months": 28.358330729352936,
+     "ltv_cac": 1.3324028747092214
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 32.05549698109099,
+     "cash_payback_months": 29.724687018142568,
+     "ltv_cac": 1.2342038904171753
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 17.5,
+     "cash": 17.5
+    },
+    {
+     "month": 2,
+     "gross_profit": 34.21249999999998,
+     "cash": 34.21249999999998
+    },
+    {
+     "month": 3,
+     "gross_profit": 50.17293750000002,
+     "cash": 50.17293750000002
+    },
+    {
+     "month": 4,
+     "gross_profit": 65.4151553125,
+     "cash": 65.4151553125
+    },
+    {
+     "month": 5,
+     "gross_profit": 79.97147332343748,
+     "cash": 79.97147332343748
+    },
+    {
+     "month": 6,
+     "gross_profit": 93.87275702388281,
+     "cash": 93.87275702388281
+    },
+    {
+     "month": 7,
+     "gross_profit": 107.14848295780806,
+     "cash": 107.14848295780806
+    },
+    {
+     "month": 8,
+     "gross_profit": 119.8268012247067,
+     "cash": 119.8268012247067
+    },
+    {
+     "month": 9,
+     "gross_profit": 131.9345951695949,
+     "cash": 131.9345951695949
+    },
+    {
+     "month": 10,
+     "gross_profit": 143.49753838696313,
+     "cash": 143.49753838696313
+    },
+    {
+     "month": 11,
+     "gross_profit": 154.54014915954977,
+     "cash": 154.54014915954977
+    },
+    {
+     "month": 12,
+     "gross_profit": 165.08584244737006,
+     "cash": 165.08584244737006
+    },
+    {
+     "month": 13,
+     "gross_profit": 175.15697953723839,
+     "cash": 175.15697953723839
+    },
+    {
+     "month": 14,
+     "gross_profit": 184.77491545806262,
+     "cash": 184.77491545806262
+    },
+    {
+     "month": 15,
+     "gross_profit": 193.96004426244983,
+     "cash": 193.96004426244983
+    },
+    {
+     "month": 16,
+     "gross_profit": 202.7318422706396,
+     "cash": 202.7318422706396
+    },
+    {
+     "month": 17,
+     "gross_profit": 211.10890936846076,
+     "cash": 211.10890936846076
+    },
+    {
+     "month": 18,
+     "gross_profit": 219.10900844688004,
+     "cash": 219.10900844688004
+    },
+    {
+     "month": 19,
+     "gross_profit": 226.74910306677043,
+     "cash": 226.74910306677043
+    },
+    {
+     "month": 20,
+     "gross_profit": 234.04539342876572,
+     "cash": 234.04539342876572
+    },
+    {
+     "month": 21,
+     "gross_profit": 241.01335072447128,
+     "cash": 241.01335072447128
+    },
+    {
+     "month": 22,
+     "gross_profit": 247.66774994187006,
+     "cash": 247.66774994187006
+    },
+    {
+     "month": 23,
+     "gross_profit": 254.0227011944859,
+     "cash": 254.0227011944859
+    },
+    {
+     "month": 24,
+     "gross_profit": 260.091679640734,
+     "cash": 260.091679640734
+    },
+    {
+     "month": 25,
+     "gross_profit": 265.88755405690097,
+     "cash": 265.88755405690097
+    },
+    {
+     "month": 26,
+     "gross_profit": 271.42261412434044,
+     "cash": 271.42261412434044
+    },
+    {
+     "month": 27,
+     "gross_profit": 276.7085964887451,
+     "cash": 276.7085964887451
+    },
+    {
+     "month": 28,
+     "gross_profit": 281.7567096467516,
+     "cash": 281.7567096467516
+    },
+    {
+     "month": 29,
+     "gross_profit": 286.5776577126477,
+     "cash": 286.5776577126477
+    },
+    {
+     "month": 30,
+     "gross_profit": 291.1816631155786,
+     "cash": 291.1816631155786
+    },
+    {
+     "month": 31,
+     "gross_profit": 295.57848827537754,
+     "cash": 295.57848827537754
+    },
+    {
+     "month": 32,
+     "gross_profit": 299.7774563029855,
+     "cash": 299.7774563029855
+    },
+    {
+     "month": 33,
+     "gross_profit": 303.78747076935116,
+     "cash": 303.78747076935116
+    },
+    {
+     "month": 34,
+     "gross_profit": 307.61703458473033,
+     "cash": 307.61703458473033
+    },
+    {
+     "month": 35,
+     "gross_profit": 311.27426802841745,
+     "cash": 311.27426802841745
+    },
+    {
+     "month": 36,
+     "gross_profit": 314.76692596713866,
+     "cash": 314.76692596713866
+    },
+    {
+     "month": 37,
+     "gross_profit": 318.1024142986174,
+     "cash": 318.1024142986174
+    },
+    {
+     "month": 38,
+     "gross_profit": 321.2878056551796,
+     "cash": 321.2878056551796
+    },
+    {
+     "month": 39,
+     "gross_profit": 324.32985440069655,
+     "cash": 324.32985440069655
+    },
+    {
+     "month": 40,
+     "gross_profit": 327.23501095266516,
+     "cash": 327.23501095266516
+    },
+    {
+     "month": 41,
+     "gross_profit": 330.0094354597952,
+     "cash": 330.0094354597952
+    },
+    {
+     "month": 42,
+     "gross_profit": 332.6590108641044,
+     "cash": 332.6590108641044
+    },
+    {
+     "month": 43,
+     "gross_profit": 335.1893553752197,
+     "cash": 335.1893553752197
+    },
+    {
+     "month": 44,
+     "gross_profit": 337.6058343833348,
+     "cash": 337.6058343833348
+    },
+    {
+     "month": 45,
+     "gross_profit": 339.91357183608477,
+     "cash": 339.91357183608477
+    },
+    {
+     "month": 46,
+     "gross_profit": 342.11746110346087,
+     "cash": 342.11746110346087
+    },
+    {
+     "month": 47,
+     "gross_profit": 344.22217535380514,
+     "cash": 344.22217535380514
+    },
+    {
+     "month": 48,
+     "gross_profit": 346.2321774628839,
+     "cash": 346.2321774628839
+    },
+    {
+     "month": 49,
+     "gross_profit": 348.1517294770542,
+     "cash": 348.1517294770542
+    },
+    {
+     "month": 50,
+     "gross_profit": 349.98490165058666,
+     "cash": 349.98490165058666
+    },
+    {
+     "month": 51,
+     "gross_profit": 351.7355810763102,
+     "cash": 351.7355810763102
+    },
+    {
+     "month": 52,
+     "gross_profit": 353.4074799278763,
+     "cash": 353.4074799278763
+    },
+    {
+     "month": 53,
+     "gross_profit": 355.00414333112184,
+     "cash": 355.00414333112184
+    },
+    {
+     "month": 54,
+     "gross_profit": 356.5289568812213,
+     "cash": 356.5289568812213
+    }
+   ],
+   "notes": [
+    "revenue_churn_from_logo_churn"
+   ]
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 100000,
+   "paid_customers": 10,
+   "arpa": 20,
+   "gross_margin": 0.5,
+   "logo_churn": 0.2
+  },
+  "answer": {
+   "arpa": 20,
+   "gross_margin": 0.5,
+   "gross_profit_per_month": 10,
+   "logo_churn": 0.2,
+   "gross_revenue_churn": 0.2,
+   "expansion": 0,
+   "revenue_retained_per_month": 0.8,
+   "net_revenue_retention_12m": 0.06871947673600004,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 49.99992337522296,
+   "ltv_formula": 50,
+   "lifetime_months": 5,
+   "paid": {
+    "cac": 10000,
+    "simple_payback_months": 1000,
+    "payback_months": null,
+    "cash_payback_months": null,
+    "ltv_cac": 0.0049999923375222965,
+    "profit_per_customer": -9950.000076624778,
+    "payback_mark": "bad",
+    "ltv_cac_mark": "bad"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": null,
+     "cash_payback_months": null,
+     "ltv_cac": 0.00555554704169144
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": null,
+     "cash_payback_months": null,
+     "ltv_cac": 0.005499991571274526
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": null,
+     "cash_payback_months": null,
+     "ltv_cac": 0.0055555180963434946
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": null,
+     "cash_payback_months": null,
+     "ltv_cac": 0.005499991571274526
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": null,
+     "cash_payback_months": null,
+     "ltv_cac": 0.005128193706834872
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": null,
+     "cash_payback_months": null,
+     "ltv_cac": 0.006190522741554
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 10,
+     "cash": 10
+    },
+    {
+     "month": 2,
+     "gross_profit": 17.999999999999996,
+     "cash": 17.999999999999996
+    },
+    {
+     "month": 3,
+     "gross_profit": 24.400000000000002,
+     "cash": 24.400000000000002
+    },
+    {
+     "month": 4,
+     "gross_profit": 29.520000000000003,
+     "cash": 29.520000000000003
+    },
+    {
+     "month": 5,
+     "gross_profit": 33.61600000000001,
+     "cash": 33.61600000000001
+    },
+    {
+     "month": 6,
+     "gross_profit": 36.8928,
+     "cash": 36.8928
+    },
+    {
+     "month": 7,
+     "gross_profit": 39.51424,
+     "cash": 39.51424
+    },
+    {
+     "month": 8,
+     "gross_profit": 41.61139200000001,
+     "cash": 41.61139200000001
+    },
+    {
+     "month": 9,
+     "gross_profit": 43.2891136,
+     "cash": 43.2891136
+    },
+    {
+     "month": 10,
+     "gross_profit": 44.63129088000001,
+     "cash": 44.63129088000001
+    },
+    {
+     "month": 11,
+     "gross_profit": 45.705032704000004,
+     "cash": 45.705032704000004
+    },
+    {
+     "month": 12,
+     "gross_profit": 46.56402616320001,
+     "cash": 46.56402616320001
+    },
+    {
+     "month": 13,
+     "gross_profit": 47.25122093056001,
+     "cash": 47.25122093056001
+    },
+    {
+     "month": 14,
+     "gross_profit": 47.80097674444801,
+     "cash": 47.80097674444801
+    },
+    {
+     "month": 15,
+     "gross_profit": 48.24078139555841,
+     "cash": 48.24078139555841
+    },
+    {
+     "month": 16,
+     "gross_profit": 48.592625116446726,
+     "cash": 48.592625116446726
+    },
+    {
+     "month": 17,
+     "gross_profit": 48.87410009315739,
+     "cash": 48.87410009315739
+    },
+    {
+     "month": 18,
+     "gross_profit": 49.09928007452591,
+     "cash": 49.09928007452591
+    },
+    {
+     "month": 19,
+     "gross_profit": 49.27942405962073,
+     "cash": 49.27942405962073
+    },
+    {
+     "month": 20,
+     "gross_profit": 49.42353924769658,
+     "cash": 49.42353924769658
+    },
+    {
+     "month": 21,
+     "gross_profit": 49.53883139815728,
+     "cash": 49.53883139815728
+    },
+    {
+     "month": 22,
+     "gross_profit": 49.63106511852582,
+     "cash": 49.63106511852582
+    },
+    {
+     "month": 23,
+     "gross_profit": 49.70485209482066,
+     "cash": 49.70485209482066
+    },
+    {
+     "month": 24,
+     "gross_profit": 49.76388167585653,
+     "cash": 49.76388167585653
+    },
+    {
+     "month": 25,
+     "gross_profit": 49.81110534068522,
+     "cash": 49.81110534068522
+    },
+    {
+     "month": 26,
+     "gross_profit": 49.84888427254818,
+     "cash": 49.84888427254818
+    },
+    {
+     "month": 27,
+     "gross_profit": 49.879107418038544,
+     "cash": 49.879107418038544
+    },
+    {
+     "month": 28,
+     "gross_profit": 49.90328593443084,
+     "cash": 49.90328593443084
+    },
+    {
+     "month": 29,
+     "gross_profit": 49.92262874754468,
+     "cash": 49.92262874754468
+    },
+    {
+     "month": 30,
+     "gross_profit": 49.93810299803574,
+     "cash": 49.93810299803574
+    },
+    {
+     "month": 31,
+     "gross_profit": 49.950482398428605,
+     "cash": 49.950482398428605
+    },
+    {
+     "month": 32,
+     "gross_profit": 49.96038591874288,
+     "cash": 49.96038591874288
+    },
+    {
+     "month": 33,
+     "gross_profit": 49.9683087349943,
+     "cash": 49.9683087349943
+    },
+    {
+     "month": 34,
+     "gross_profit": 49.97464698799545,
+     "cash": 49.97464698799545
+    },
+    {
+     "month": 35,
+     "gross_profit": 49.97971759039636,
+     "cash": 49.97971759039636
+    },
+    {
+     "month": 36,
+     "gross_profit": 49.98377407231709,
+     "cash": 49.98377407231709
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 1000,
+   "paid_customers": 10,
+   "arpa": 10,
+   "gross_margin": 1,
+   "logo_churn": 0
+  },
+  "answer": {
+   "arpa": 10,
+   "gross_margin": 1,
+   "gross_profit_per_month": 10,
+   "logo_churn": 0,
+   "gross_revenue_churn": 0,
+   "expansion": 0,
+   "revenue_retained_per_month": 1,
+   "net_revenue_retention_12m": 1,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 600,
+   "ltv_formula": null,
+   "lifetime_months": null,
+   "paid": {
+    "cac": 100,
+    "simple_payback_months": 10,
+    "payback_months": 10,
+    "cash_payback_months": 10,
+    "ltv_cac": 6,
+    "profit_per_customer": 500,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 9,
+     "cash_payback_months": 9,
+     "ltv_cac": 6.666666666666667
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 9.090909090909092,
+     "cash_payback_months": 9.090909090909092,
+     "ltv_cac": 6.6
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 10,
+     "cash_payback_months": 10,
+     "ltv_cac": 6
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 10,
+     "cash_payback_months": 10,
+     "ltv_cac": 6
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 9.781982883905313,
+     "cash_payback_months": 9.781982883905313,
+     "ltv_cac": 6.977003050986299
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 10,
+     "cash_payback_months": 9.95,
+     "ltv_cac": 5.82
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 10,
+     "cash": 10
+    },
+    {
+     "month": 2,
+     "gross_profit": 20,
+     "cash": 20
+    },
+    {
+     "month": 3,
+     "gross_profit": 30,
+     "cash": 30
+    },
+    {
+     "month": 4,
+     "gross_profit": 40,
+     "cash": 40
+    },
+    {
+     "month": 5,
+     "gross_profit": 50,
+     "cash": 50
+    },
+    {
+     "month": 6,
+     "gross_profit": 60,
+     "cash": 60
+    },
+    {
+     "month": 7,
+     "gross_profit": 70,
+     "cash": 70
+    },
+    {
+     "month": 8,
+     "gross_profit": 80,
+     "cash": 80
+    },
+    {
+     "month": 9,
+     "gross_profit": 90,
+     "cash": 90
+    },
+    {
+     "month": 10,
+     "gross_profit": 100,
+     "cash": 100
+    },
+    {
+     "month": 11,
+     "gross_profit": 110,
+     "cash": 110
+    },
+    {
+     "month": 12,
+     "gross_profit": 120,
+     "cash": 120
+    },
+    {
+     "month": 13,
+     "gross_profit": 130,
+     "cash": 130
+    },
+    {
+     "month": 14,
+     "gross_profit": 140,
+     "cash": 140
+    },
+    {
+     "month": 15,
+     "gross_profit": 150,
+     "cash": 150
+    },
+    {
+     "month": 16,
+     "gross_profit": 160,
+     "cash": 160
+    },
+    {
+     "month": 17,
+     "gross_profit": 170,
+     "cash": 170
+    },
+    {
+     "month": 18,
+     "gross_profit": 180,
+     "cash": 180
+    },
+    {
+     "month": 19,
+     "gross_profit": 190,
+     "cash": 190
+    },
+    {
+     "month": 20,
+     "gross_profit": 200,
+     "cash": 200
+    },
+    {
+     "month": 21,
+     "gross_profit": 210,
+     "cash": 210
+    },
+    {
+     "month": 22,
+     "gross_profit": 220,
+     "cash": 220
+    },
+    {
+     "month": 23,
+     "gross_profit": 230,
+     "cash": 230
+    },
+    {
+     "month": 24,
+     "gross_profit": 240,
+     "cash": 240
+    }
+   ],
+   "notes": [
+    "net_negative_churn"
+   ]
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 6000,
+   "paid_customers": 12,
+   "all_customers": 12,
+   "arpa": 60,
+   "gross_margin": 0.8,
+   "logo_churn": 0.02,
+   "annual_share": 1,
+   "annual_discount": 0.2,
+   "horizon_months": 240
+  },
+  "answer": {
+   "arpa": 60,
+   "gross_margin": 0.8,
+   "gross_profit_per_month": 48,
+   "logo_churn": 0.02,
+   "gross_revenue_churn": 0.02,
+   "expansion": 0,
+   "revenue_retained_per_month": 0.98,
+   "net_revenue_retention_12m": 0.7847167237347998,
+   "annual_share": 1,
+   "annual_discount": 0.2,
+   "horizon_months": 240,
+   "ltv": 2123.656874376693,
+   "ltv_formula": 2400,
+   "lifetime_months": 50,
+   "paid": {
+    "cac": 500,
+    "simple_payback_months": 10.416666666666666,
+    "payback_months": 11.566025301409843,
+    "cash_payback_months": 12.108407839251294,
+    "ltv_cac": 4.247313748753386,
+    "profit_per_customer": 1623.656874376693,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "blended": {
+    "cac": 500,
+    "simple_payback_months": 10.416666666666666,
+    "payback_months": 11.566025301409843,
+    "cash_payback_months": 12.108407839251294,
+    "ltv_cac": 4.247313748753386,
+    "profit_per_customer": 1623.656874376693,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "main": "blended",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 10.27982860578643,
+     "cash_payback_months": 0.9765625,
+     "ltv_cac": 4.7192374986148735
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 10.395726441204175,
+     "cash_payback_months": 0.9864267676767676,
+     "ltv_cac": 4.672045123628727
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 11.433614938744869,
+     "cash_payback_months": 12.105787838407634,
+     "ltv_cac": 4.645507206665571
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 10.804777625031514,
+     "cash_payback_months": 12.027069424446902,
+     "ltv_cac": 4.512770858050473
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 11.2428247532518,
+     "cash_payback_months": 12.101985594214367,
+     "ltv_cac": 5.408492195827191
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 48,
+     "cash": 460.8
+    },
+    {
+     "month": 2,
+     "gross_profit": 95.0400000000001,
+     "cash": 460.8
+    },
+    {
+     "month": 3,
+     "gross_profit": 141.13920000000007,
+     "cash": 460.8
+    },
+    {
+     "month": 4,
+     "gross_profit": 186.31641599999986,
+     "cash": 460.8
+    },
+    {
+     "month": 5,
+     "gross_profit": 230.59008767999998,
+     "cash": 460.8
+    },
+    {
+     "month": 6,
+     "gross_profit": 273.97828592639996,
+     "cash": 460.8
+    },
+    {
+     "month": 7,
+     "gross_profit": 316.4987202078719,
+     "cash": 460.8
+    },
+    {
+     "month": 8,
+     "gross_profit": 358.1687458037145,
+     "cash": 460.8
+    },
+    {
+     "month": 9,
+     "gross_profit": 399.00537088764014,
+     "cash": 460.8
+    },
+    {
+     "month": 10,
+     "gross_profit": 439.0252634698873,
+     "cash": 460.8
+    },
+    {
+     "month": 11,
+     "gross_profit": 478.2447582004898,
+     "cash": 460.8
+    },
+    {
+     "month": 12,
+     "gross_profit": 516.6798630364799,
+     "cash": 460.8
+    },
+    {
+     "month": 13,
+     "gross_profit": 554.3462657757503,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 14,
+     "gross_profit": 591.2593404602351,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 15,
+     "gross_profit": 627.4341536510304,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 16,
+     "gross_profit": 662.8854705780097,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 17,
+     "gross_profit": 697.6277611664498,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 18,
+     "gross_profit": 731.6752059431208,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 19,
+     "gross_profit": 765.0417018242583,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 20,
+     "gross_profit": 797.7408677877731,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 21,
+     "gross_profit": 829.7860504320174,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 22,
+     "gross_profit": 861.1903294233771,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 23,
+     "gross_profit": 891.9665228349096,
+     "cash": 822.3974662969958
+    },
+    {
+     "month": 24,
+     "gross_profit": 922.1271923782116,
+     "cash": 822.3974662969958
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 6000,
+   "paid_customers": 12,
+   "arpa": 60,
+   "gross_margin": 0.8,
+   "logo_churn": 0.02,
+   "annual_share": 1.4,
+   "annual_discount": 0.95,
+   "horizon_months": 999
+  },
+  "answer": {
+   "arpa": 60,
+   "gross_margin": 0.8,
+   "gross_profit_per_month": 48,
+   "logo_churn": 0.02,
+   "gross_revenue_churn": 0.02,
+   "expansion": 0,
+   "revenue_retained_per_month": 0.98,
+   "net_revenue_retention_12m": 0.7847167237347998,
+   "annual_share": 1,
+   "annual_discount": 0.9,
+   "horizon_months": 240,
+   "ltv": 265.45710929708656,
+   "ltv_formula": 2400,
+   "lifetime_months": 50,
+   "paid": {
+    "cac": 500,
+    "simple_payback_months": 10.416666666666666,
+    "payback_months": 11.566025301409843,
+    "cash_payback_months": null,
+    "ltv_cac": 0.5309142185941731,
+    "profit_per_customer": -234.54289070291344,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "bad"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 10.27982860578643,
+     "cash_payback_months": null,
+     "ltv_cac": 0.5899046873268591
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 10.395726441204175,
+     "cash_payback_months": null,
+     "ltv_cac": 0.5840056404535906
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 11.433614938744869,
+     "cash_payback_months": null,
+     "ltv_cac": 0.5806884008331962
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 10.804777625031514,
+     "cash_payback_months": null,
+     "ltv_cac": 0.564096357256309
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 11.2428247532518,
+     "cash_payback_months": null,
+     "ltv_cac": 0.6760615244783986
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 48,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 2,
+     "gross_profit": 95.0400000000001,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 3,
+     "gross_profit": 141.13920000000007,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 4,
+     "gross_profit": 186.31641599999986,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 5,
+     "gross_profit": 230.59008767999998,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 6,
+     "gross_profit": 273.97828592639996,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 7,
+     "gross_profit": 316.4987202078719,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 8,
+     "gross_profit": 358.1687458037145,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 9,
+     "gross_profit": 399.00537088764014,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 10,
+     "gross_profit": 439.0252634698873,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 11,
+     "gross_profit": 478.2447582004898,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 12,
+     "gross_profit": 516.6798630364799,
+     "cash": 57.59999999999999
+    },
+    {
+     "month": 13,
+     "gross_profit": 554.3462657757503,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 14,
+     "gross_profit": 591.2593404602351,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 15,
+     "gross_profit": 627.4341536510304,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 16,
+     "gross_profit": 662.8854705780097,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 17,
+     "gross_profit": 697.6277611664498,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 18,
+     "gross_profit": 731.6752059431208,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 19,
+     "gross_profit": 765.0417018242583,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 20,
+     "gross_profit": 797.7408677877731,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 21,
+     "gross_profit": 829.7860504320174,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 22,
+     "gross_profit": 861.1903294233771,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 23,
+     "gross_profit": 891.9665228349096,
+     "cash": 102.79968328712445
+    },
+    {
+     "month": 24,
+     "gross_profit": 922.1271923782116,
+     "cash": 102.79968328712445
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 6000,
+   "paid_customers": 12,
+   "arpa": 60,
+   "gross_margin": 0.8,
+   "logo_churn": 0.02,
+   "horizon_months": 3,
+   "expansion": -0.5,
+   "other_spend": -10
+  },
+  "answer": {
+   "arpa": 60,
+   "gross_margin": 0.8,
+   "gross_profit_per_month": 48,
+   "logo_churn": 0.02,
+   "gross_revenue_churn": 0.02,
+   "expansion": 0,
+   "revenue_retained_per_month": 0.98,
+   "net_revenue_retention_12m": 0.7847167237347998,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 12,
+   "ltv": 516.6798630364799,
+   "ltv_formula": 2400,
+   "lifetime_months": 50,
+   "paid": {
+    "cac": 500,
+    "simple_payback_months": 10.416666666666666,
+    "payback_months": 11.566025301409843,
+    "cash_payback_months": 11.566025301409843,
+    "ltv_cac": 1.03335972607296,
+    "profit_per_customer": 16.6798630364799,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "warn"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 10.27982860578643,
+     "cash_payback_months": 10.27982860578643,
+     "ltv_cac": 1.1481774734143997
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 10.395726441204175,
+     "cash_payback_months": 10.395726441204175,
+     "ltv_cac": 1.136695698680256
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 11.433614938744869,
+     "cash_payback_months": 11.433614938744869,
+     "ltv_cac": 1.0445255598401486
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 10.804777625031514,
+     "cash_payback_months": 10.804777625031514,
+     "ltv_cac": 1.0979447089525198
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 11.2428247532518,
+     "cash_payback_months": 11.2428247532518,
+     "ltv_cac": 1.0615554026183864
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 11.566025301409843,
+     "cash_payback_months": 11.63367179310265,
+     "ltv_cac": 1.022527780858368
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 48,
+     "cash": 48
+    },
+    {
+     "month": 2,
+     "gross_profit": 95.0400000000001,
+     "cash": 95.0400000000001
+    },
+    {
+     "month": 3,
+     "gross_profit": 141.13920000000007,
+     "cash": 141.13920000000007
+    },
+    {
+     "month": 4,
+     "gross_profit": 186.31641599999986,
+     "cash": 186.31641599999986
+    },
+    {
+     "month": 5,
+     "gross_profit": 230.59008767999998,
+     "cash": 230.59008767999998
+    },
+    {
+     "month": 6,
+     "gross_profit": 273.97828592639996,
+     "cash": 273.97828592639996
+    },
+    {
+     "month": 7,
+     "gross_profit": 316.4987202078719,
+     "cash": 316.4987202078719
+    },
+    {
+     "month": 8,
+     "gross_profit": 358.1687458037145,
+     "cash": 358.1687458037145
+    },
+    {
+     "month": 9,
+     "gross_profit": 399.00537088764014,
+     "cash": 399.00537088764014
+    },
+    {
+     "month": 10,
+     "gross_profit": 439.0252634698873,
+     "cash": 439.0252634698873
+    },
+    {
+     "month": 11,
+     "gross_profit": 478.2447582004898,
+     "cash": 478.2447582004898
+    },
+    {
+     "month": 12,
+     "gross_profit": 516.6798630364799,
+     "cash": 516.6798630364799
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 6000,
+   "paid_customers": 12,
+   "arpa": 60,
+   "gross_margin": 0.8,
+   "logo_churn": 0.02,
+   "horizon_months": 36.5
+  },
+  "answer": {
+   "arpa": 60,
+   "gross_margin": 0.8,
+   "gross_profit_per_month": 48,
+   "logo_churn": 0.02,
+   "gross_revenue_churn": 0.02,
+   "expansion": 0,
+   "revenue_retained_per_month": 0.98,
+   "net_revenue_retention_12m": 0.7847167237347998,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 37,
+   "ltv": 1263.482722460154,
+   "ltv_formula": 2400,
+   "lifetime_months": 50,
+   "paid": {
+    "cac": 500,
+    "simple_payback_months": 10.416666666666666,
+    "payback_months": 11.566025301409843,
+    "cash_payback_months": 11.566025301409843,
+    "ltv_cac": 2.5269654449203083,
+    "profit_per_customer": 763.482722460154,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "warn"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 10.27982860578643,
+     "cash_payback_months": 10.27982860578643,
+     "ltv_cac": 2.807739383244787
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 10.395726441204175,
+     "cash_payback_months": 10.395726441204175,
+     "ltv_cac": 2.7796619894123387
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 11.433614938744869,
+     "cash_payback_months": 11.433614938744869,
+     "ltv_cac": 2.6098559314638163
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 10.804777625031514,
+     "cash_payback_months": 10.804777625031514,
+     "ltv_cac": 2.684900785227828
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 11.2428247532518,
+     "cash_payback_months": 11.2428247532518,
+     "ltv_cac": 2.7413530568652407
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 11.566025301409843,
+     "cash_payback_months": 11.63367179310265,
+     "ltv_cac": 2.5863181592422153
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 48,
+     "cash": 48
+    },
+    {
+     "month": 2,
+     "gross_profit": 95.0400000000001,
+     "cash": 95.0400000000001
+    },
+    {
+     "month": 3,
+     "gross_profit": 141.13920000000007,
+     "cash": 141.13920000000007
+    },
+    {
+     "month": 4,
+     "gross_profit": 186.31641599999986,
+     "cash": 186.31641599999986
+    },
+    {
+     "month": 5,
+     "gross_profit": 230.59008767999998,
+     "cash": 230.59008767999998
+    },
+    {
+     "month": 6,
+     "gross_profit": 273.97828592639996,
+     "cash": 273.97828592639996
+    },
+    {
+     "month": 7,
+     "gross_profit": 316.4987202078719,
+     "cash": 316.4987202078719
+    },
+    {
+     "month": 8,
+     "gross_profit": 358.1687458037145,
+     "cash": 358.1687458037145
+    },
+    {
+     "month": 9,
+     "gross_profit": 399.00537088764014,
+     "cash": 399.00537088764014
+    },
+    {
+     "month": 10,
+     "gross_profit": 439.0252634698873,
+     "cash": 439.0252634698873
+    },
+    {
+     "month": 11,
+     "gross_profit": 478.2447582004898,
+     "cash": 478.2447582004898
+    },
+    {
+     "month": 12,
+     "gross_profit": 516.6798630364799,
+     "cash": 516.6798630364799
+    },
+    {
+     "month": 13,
+     "gross_profit": 554.3462657757503,
+     "cash": 554.3462657757503
+    },
+    {
+     "month": 14,
+     "gross_profit": 591.2593404602351,
+     "cash": 591.2593404602351
+    },
+    {
+     "month": 15,
+     "gross_profit": 627.4341536510304,
+     "cash": 627.4341536510304
+    },
+    {
+     "month": 16,
+     "gross_profit": 662.8854705780097,
+     "cash": 662.8854705780097
+    },
+    {
+     "month": 17,
+     "gross_profit": 697.6277611664498,
+     "cash": 697.6277611664498
+    },
+    {
+     "month": 18,
+     "gross_profit": 731.6752059431208,
+     "cash": 731.6752059431208
+    },
+    {
+     "month": 19,
+     "gross_profit": 765.0417018242583,
+     "cash": 765.0417018242583
+    },
+    {
+     "month": 20,
+     "gross_profit": 797.7408677877731,
+     "cash": 797.7408677877731
+    },
+    {
+     "month": 21,
+     "gross_profit": 829.7860504320174,
+     "cash": 829.7860504320174
+    },
+    {
+     "month": 22,
+     "gross_profit": 861.1903294233771,
+     "cash": 861.1903294233771
+    },
+    {
+     "month": 23,
+     "gross_profit": 891.9665228349096,
+     "cash": 891.9665228349096
+    },
+    {
+     "month": 24,
+     "gross_profit": 922.1271923782116,
+     "cash": 922.1271923782116
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 100,
+   "paid_customers": 10,
+   "arpa": 50,
+   "gross_margin": 0.8,
+   "logo_churn": 0.03
+  },
+  "answer": {
+   "arpa": 50,
+   "gross_margin": 0.8,
+   "gross_profit_per_month": 40,
+   "logo_churn": 0.03,
+   "gross_revenue_churn": 0.03,
+   "expansion": 0,
+   "revenue_retained_per_month": 0.97,
+   "net_revenue_retention_12m": 0.6938423609954378,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 1118.9244413045635,
+   "ltv_formula": 1333.3333333333335,
+   "lifetime_months": 33.333333333333336,
+   "paid": {
+    "cac": 10,
+    "simple_payback_months": 0.25,
+    "payback_months": 0.25,
+    "cash_payback_months": 0.25,
+    "ltv_cac": 111.89244413045635,
+    "profit_per_customer": 1108.9244413045635,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 0.225,
+     "cash_payback_months": 0.225,
+     "ltv_cac": 124.32493792272928
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 0.22727272727272724,
+     "cash_payback_months": 0.22727272727272724,
+     "ltv_cac": 123.08168854350201
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 0.25,
+     "cash_payback_months": 0.25,
+     "ltv_cac": 119.47557672276169
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 0.2352941176470588,
+     "cash_payback_months": 0.2352941176470588,
+     "ltv_cac": 118.8857218886099
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 0.25,
+     "cash_payback_months": 0.25,
+     "ltv_cac": 124.97348534778385
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 0.25,
+     "cash_payback_months": 0.0880281690140845,
+     "ltv_cac": 111.8809215608624
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 40,
+     "cash": 40
+    },
+    {
+     "month": 2,
+     "gross_profit": 78.79999999999998,
+     "cash": 78.79999999999998
+    },
+    {
+     "month": 3,
+     "gross_profit": 116.43599999999995,
+     "cash": 116.43599999999995
+    },
+    {
+     "month": 4,
+     "gross_profit": 152.94291999999996,
+     "cash": 152.94291999999996
+    },
+    {
+     "month": 5,
+     "gross_profit": 188.35463239999996,
+     "cash": 188.35463239999996
+    },
+    {
+     "month": 6,
+     "gross_profit": 222.7039934279999,
+     "cash": 222.7039934279999
+    },
+    {
+     "month": 7,
+     "gross_profit": 256.02287362516006,
+     "cash": 256.02287362516006
+    },
+    {
+     "month": 8,
+     "gross_profit": 288.3421874164052,
+     "cash": 288.3421874164052
+    },
+    {
+     "month": 9,
+     "gross_profit": 319.69192179391314,
+     "cash": 319.69192179391314
+    },
+    {
+     "month": 10,
+     "gross_profit": 350.10116414009553,
+     "cash": 350.10116414009553
+    },
+    {
+     "month": 11,
+     "gross_profit": 379.5981292158927,
+     "cash": 379.5981292158927
+    },
+    {
+     "month": 12,
+     "gross_profit": 408.21018533941583,
+     "cash": 408.21018533941583
+    },
+    {
+     "month": 13,
+     "gross_profit": 435.9638797792335,
+     "cash": 435.9638797792335
+    },
+    {
+     "month": 14,
+     "gross_profit": 462.88496338585645,
+     "cash": 462.88496338585645
+    },
+    {
+     "month": 15,
+     "gross_profit": 488.9984144842807,
+     "cash": 488.9984144842807
+    },
+    {
+     "month": 16,
+     "gross_profit": 514.3284620497523,
+     "cash": 514.3284620497523
+    },
+    {
+     "month": 17,
+     "gross_profit": 538.8986081882597,
+     "cash": 538.8986081882597
+    },
+    {
+     "month": 18,
+     "gross_profit": 562.7316499426119,
+     "cash": 562.7316499426119
+    },
+    {
+     "month": 19,
+     "gross_profit": 585.8497004443335,
+     "cash": 585.8497004443335
+    },
+    {
+     "month": 20,
+     "gross_profit": 608.2742094310034,
+     "cash": 608.2742094310034
+    },
+    {
+     "month": 21,
+     "gross_profit": 630.0259831480734,
+     "cash": 630.0259831480734
+    },
+    {
+     "month": 22,
+     "gross_profit": 651.1252036536312,
+     "cash": 651.1252036536312
+    },
+    {
+     "month": 23,
+     "gross_profit": 671.5914475440223,
+     "cash": 671.5914475440223
+    },
+    {
+     "month": 24,
+     "gross_profit": 691.4437041177016,
+     "cash": 691.4437041177016
+    }
+   ],
+   "notes": []
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 1200,
+   "paid_customers": 10,
+   "arpa": 10,
+   "gross_margin": 1,
+   "logo_churn": 0
+  },
+  "answer": {
+   "arpa": 10,
+   "gross_margin": 1,
+   "gross_profit_per_month": 10,
+   "logo_churn": 0,
+   "gross_revenue_churn": 0,
+   "expansion": 0,
+   "revenue_retained_per_month": 1,
+   "net_revenue_retention_12m": 1,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 600,
+   "ltv_formula": null,
+   "lifetime_months": null,
+   "paid": {
+    "cac": 120,
+    "simple_payback_months": 12,
+    "payback_months": 12,
+    "cash_payback_months": 12,
+    "ltv_cac": 5,
+    "profit_per_customer": 480,
+    "payback_mark": "ok",
+    "ltv_cac_mark": "ok"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 10.8,
+     "cash_payback_months": 10.8,
+     "ltv_cac": 5.555555555555555
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 10.909090909090908,
+     "cash_payback_months": 10.909090909090908,
+     "ltv_cac": 5.5
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 12,
+     "cash_payback_months": 12,
+     "ltv_cac": 5
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 12,
+     "cash_payback_months": 12,
+     "ltv_cac": 5
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 11.68235166922047,
+     "cash_payback_months": 11.68235166922047,
+     "ltv_cac": 5.814169209155249
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 12,
+     "cash_payback_months": 12.126760563380282,
+     "ltv_cac": 4.85
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 10,
+     "cash": 10
+    },
+    {
+     "month": 2,
+     "gross_profit": 20,
+     "cash": 20
+    },
+    {
+     "month": 3,
+     "gross_profit": 30,
+     "cash": 30
+    },
+    {
+     "month": 4,
+     "gross_profit": 40,
+     "cash": 40
+    },
+    {
+     "month": 5,
+     "gross_profit": 50,
+     "cash": 50
+    },
+    {
+     "month": 6,
+     "gross_profit": 60,
+     "cash": 60
+    },
+    {
+     "month": 7,
+     "gross_profit": 70,
+     "cash": 70
+    },
+    {
+     "month": 8,
+     "gross_profit": 80,
+     "cash": 80
+    },
+    {
+     "month": 9,
+     "gross_profit": 90,
+     "cash": 90
+    },
+    {
+     "month": 10,
+     "gross_profit": 100,
+     "cash": 100
+    },
+    {
+     "month": 11,
+     "gross_profit": 110,
+     "cash": 110
+    },
+    {
+     "month": 12,
+     "gross_profit": 120,
+     "cash": 120
+    },
+    {
+     "month": 13,
+     "gross_profit": 130,
+     "cash": 130
+    },
+    {
+     "month": 14,
+     "gross_profit": 140,
+     "cash": 140
+    },
+    {
+     "month": 15,
+     "gross_profit": 150,
+     "cash": 150
+    },
+    {
+     "month": 16,
+     "gross_profit": 160,
+     "cash": 160
+    },
+    {
+     "month": 17,
+     "gross_profit": 170,
+     "cash": 170
+    },
+    {
+     "month": 18,
+     "gross_profit": 180,
+     "cash": 180
+    },
+    {
+     "month": 19,
+     "gross_profit": 190,
+     "cash": 190
+    },
+    {
+     "month": 20,
+     "gross_profit": 200,
+     "cash": 200
+    },
+    {
+     "month": 21,
+     "gross_profit": 210,
+     "cash": 210
+    },
+    {
+     "month": 22,
+     "gross_profit": 220,
+     "cash": 220
+    },
+    {
+     "month": 23,
+     "gross_profit": 230,
+     "cash": 230
+    },
+    {
+     "month": 24,
+     "gross_profit": 240,
+     "cash": 240
+    }
+   ],
+   "notes": [
+    "net_negative_churn"
+   ]
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 2400,
+   "paid_customers": 10,
+   "arpa": 10,
+   "gross_margin": 1,
+   "logo_churn": 0
+  },
+  "answer": {
+   "arpa": 10,
+   "gross_margin": 1,
+   "gross_profit_per_month": 10,
+   "logo_churn": 0,
+   "gross_revenue_churn": 0,
+   "expansion": 0,
+   "revenue_retained_per_month": 1,
+   "net_revenue_retention_12m": 1,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 600,
+   "ltv_formula": null,
+   "lifetime_months": null,
+   "paid": {
+    "cac": 240,
+    "simple_payback_months": 24,
+    "payback_months": 24,
+    "cash_payback_months": 24,
+    "ltv_cac": 2.5,
+    "profit_per_customer": 360,
+    "payback_mark": "warn",
+    "ltv_cac_mark": "warn"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 21.6,
+     "cash_payback_months": 21.6,
+     "ltv_cac": 2.7777777777777777
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 21.818181818181817,
+     "cash_payback_months": 21.818181818181817,
+     "ltv_cac": 2.75
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 24,
+     "cash_payback_months": 24,
+     "ltv_cac": 2.5
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 24,
+     "cash_payback_months": 24,
+     "ltv_cac": 2.5
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 22.721853969683725,
+     "cash_payback_months": 22.721853969683725,
+     "ltv_cac": 2.9070846045776246
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 24,
+     "cash_payback_months": 24.253521126760564,
+     "ltv_cac": 2.425
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 10,
+     "cash": 10
+    },
+    {
+     "month": 2,
+     "gross_profit": 20,
+     "cash": 20
+    },
+    {
+     "month": 3,
+     "gross_profit": 30,
+     "cash": 30
+    },
+    {
+     "month": 4,
+     "gross_profit": 40,
+     "cash": 40
+    },
+    {
+     "month": 5,
+     "gross_profit": 50,
+     "cash": 50
+    },
+    {
+     "month": 6,
+     "gross_profit": 60,
+     "cash": 60
+    },
+    {
+     "month": 7,
+     "gross_profit": 70,
+     "cash": 70
+    },
+    {
+     "month": 8,
+     "gross_profit": 80,
+     "cash": 80
+    },
+    {
+     "month": 9,
+     "gross_profit": 90,
+     "cash": 90
+    },
+    {
+     "month": 10,
+     "gross_profit": 100,
+     "cash": 100
+    },
+    {
+     "month": 11,
+     "gross_profit": 110,
+     "cash": 110
+    },
+    {
+     "month": 12,
+     "gross_profit": 120,
+     "cash": 120
+    },
+    {
+     "month": 13,
+     "gross_profit": 130,
+     "cash": 130
+    },
+    {
+     "month": 14,
+     "gross_profit": 140,
+     "cash": 140
+    },
+    {
+     "month": 15,
+     "gross_profit": 150,
+     "cash": 150
+    },
+    {
+     "month": 16,
+     "gross_profit": 160,
+     "cash": 160
+    },
+    {
+     "month": 17,
+     "gross_profit": 170,
+     "cash": 170
+    },
+    {
+     "month": 18,
+     "gross_profit": 180,
+     "cash": 180
+    },
+    {
+     "month": 19,
+     "gross_profit": 190,
+     "cash": 190
+    },
+    {
+     "month": 20,
+     "gross_profit": 200,
+     "cash": 200
+    },
+    {
+     "month": 21,
+     "gross_profit": 210,
+     "cash": 210
+    },
+    {
+     "month": 22,
+     "gross_profit": 220,
+     "cash": 220
+    },
+    {
+     "month": 23,
+     "gross_profit": 230,
+     "cash": 230
+    },
+    {
+     "month": 24,
+     "gross_profit": 240,
+     "cash": 240
+    },
+    {
+     "month": 25,
+     "gross_profit": 250,
+     "cash": 250
+    },
+    {
+     "month": 26,
+     "gross_profit": 260,
+     "cash": 260
+    },
+    {
+     "month": 27,
+     "gross_profit": 270,
+     "cash": 270
+    },
+    {
+     "month": 28,
+     "gross_profit": 280,
+     "cash": 280
+    },
+    {
+     "month": 29,
+     "gross_profit": 290,
+     "cash": 290
+    },
+    {
+     "month": 30,
+     "gross_profit": 300,
+     "cash": 300
+    },
+    {
+     "month": 31,
+     "gross_profit": 310,
+     "cash": 310
+    },
+    {
+     "month": 32,
+     "gross_profit": 320,
+     "cash": 320
+    },
+    {
+     "month": 33,
+     "gross_profit": 330,
+     "cash": 330
+    },
+    {
+     "month": 34,
+     "gross_profit": 340,
+     "cash": 340
+    },
+    {
+     "month": 35,
+     "gross_profit": 350,
+     "cash": 350
+    },
+    {
+     "month": 36,
+     "gross_profit": 360,
+     "cash": 360
+    }
+   ],
+   "notes": [
+    "net_negative_churn"
+   ]
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 2000,
+   "paid_customers": 10,
+   "arpa": 10,
+   "gross_margin": 1,
+   "logo_churn": 0
+  },
+  "answer": {
+   "arpa": 10,
+   "gross_margin": 1,
+   "gross_profit_per_month": 10,
+   "logo_churn": 0,
+   "gross_revenue_churn": 0,
+   "expansion": 0,
+   "revenue_retained_per_month": 1,
+   "net_revenue_retention_12m": 1,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 600,
+   "ltv_formula": null,
+   "lifetime_months": null,
+   "paid": {
+    "cac": 200,
+    "simple_payback_months": 20,
+    "payback_months": 20,
+    "cash_payback_months": 20,
+    "ltv_cac": 3,
+    "profit_per_customer": 400,
+    "payback_mark": "warn",
+    "ltv_cac_mark": "ok"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 18,
+     "cash_payback_months": 18,
+     "ltv_cac": 3.3333333333333335
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 18.181818181818183,
+     "cash_payback_months": 18.181818181818183,
+     "ltv_cac": 3.3
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 20,
+     "cash_payback_months": 20,
+     "ltv_cac": 3
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 20,
+     "cash_payback_months": 20,
+     "ltv_cac": 3
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 19.10940813335652,
+     "cash_payback_months": 19.10940813335652,
+     "ltv_cac": 3.4885015254931493
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 20,
+     "cash_payback_months": 19.9,
+     "ltv_cac": 2.91
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 10,
+     "cash": 10
+    },
+    {
+     "month": 2,
+     "gross_profit": 20,
+     "cash": 20
+    },
+    {
+     "month": 3,
+     "gross_profit": 30,
+     "cash": 30
+    },
+    {
+     "month": 4,
+     "gross_profit": 40,
+     "cash": 40
+    },
+    {
+     "month": 5,
+     "gross_profit": 50,
+     "cash": 50
+    },
+    {
+     "month": 6,
+     "gross_profit": 60,
+     "cash": 60
+    },
+    {
+     "month": 7,
+     "gross_profit": 70,
+     "cash": 70
+    },
+    {
+     "month": 8,
+     "gross_profit": 80,
+     "cash": 80
+    },
+    {
+     "month": 9,
+     "gross_profit": 90,
+     "cash": 90
+    },
+    {
+     "month": 10,
+     "gross_profit": 100,
+     "cash": 100
+    },
+    {
+     "month": 11,
+     "gross_profit": 110,
+     "cash": 110
+    },
+    {
+     "month": 12,
+     "gross_profit": 120,
+     "cash": 120
+    },
+    {
+     "month": 13,
+     "gross_profit": 130,
+     "cash": 130
+    },
+    {
+     "month": 14,
+     "gross_profit": 140,
+     "cash": 140
+    },
+    {
+     "month": 15,
+     "gross_profit": 150,
+     "cash": 150
+    },
+    {
+     "month": 16,
+     "gross_profit": 160,
+     "cash": 160
+    },
+    {
+     "month": 17,
+     "gross_profit": 170,
+     "cash": 170
+    },
+    {
+     "month": 18,
+     "gross_profit": 180,
+     "cash": 180
+    },
+    {
+     "month": 19,
+     "gross_profit": 190,
+     "cash": 190
+    },
+    {
+     "month": 20,
+     "gross_profit": 200,
+     "cash": 200
+    },
+    {
+     "month": 21,
+     "gross_profit": 210,
+     "cash": 210
+    },
+    {
+     "month": 22,
+     "gross_profit": 220,
+     "cash": 220
+    },
+    {
+     "month": 23,
+     "gross_profit": 230,
+     "cash": 230
+    },
+    {
+     "month": 24,
+     "gross_profit": 240,
+     "cash": 240
+    },
+    {
+     "month": 25,
+     "gross_profit": 250,
+     "cash": 250
+    },
+    {
+     "month": 26,
+     "gross_profit": 260,
+     "cash": 260
+    },
+    {
+     "month": 27,
+     "gross_profit": 270,
+     "cash": 270
+    },
+    {
+     "month": 28,
+     "gross_profit": 280,
+     "cash": 280
+    },
+    {
+     "month": 29,
+     "gross_profit": 290,
+     "cash": 290
+    },
+    {
+     "month": 30,
+     "gross_profit": 300,
+     "cash": 300
+    }
+   ],
+   "notes": [
+    "net_negative_churn"
+   ]
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 6000,
+   "paid_customers": 10,
+   "arpa": 10,
+   "gross_margin": 1,
+   "logo_churn": 0
+  },
+  "answer": {
+   "arpa": 10,
+   "gross_margin": 1,
+   "gross_profit_per_month": 10,
+   "logo_churn": 0,
+   "gross_revenue_churn": 0,
+   "expansion": 0,
+   "revenue_retained_per_month": 1,
+   "net_revenue_retention_12m": 1,
+   "annual_share": 0,
+   "annual_discount": 0,
+   "horizon_months": 60,
+   "ltv": 600,
+   "ltv_formula": null,
+   "lifetime_months": null,
+   "paid": {
+    "cac": 600,
+    "simple_payback_months": 60,
+    "payback_months": 60,
+    "cash_payback_months": 60,
+    "ltv_cac": 1,
+    "profit_per_customer": 0,
+    "payback_mark": "bad",
+    "ltv_cac_mark": "warn"
+   },
+   "blended": null,
+   "main": "paid",
+   "levers": [
+    {
+     "lever": "cut_acquisition_cost",
+     "label": "Cut acquisition cost 10%",
+     "payback_months": 54,
+     "cash_payback_months": 54,
+     "ltv_cac": 1.1111111111111112
+    },
+    {
+     "lever": "raise_arpa",
+     "label": "Raise revenue per account 10%",
+     "payback_months": 54.54545454545455,
+     "cash_payback_months": 54.54545454545455,
+     "ltv_cac": 1.1
+    },
+    {
+     "lever": "cut_churn",
+     "label": "Cut churn 10%",
+     "payback_months": 60,
+     "cash_payback_months": 60,
+     "ltv_cac": 1
+    },
+    {
+     "lever": "raise_margin",
+     "label": "Gross margin up 5 points",
+     "payback_months": 60,
+     "cash_payback_months": 60,
+     "ltv_cac": 1
+    },
+    {
+     "lever": "raise_expansion",
+     "label": "Expansion up 0.5 points a month",
+     "payback_months": 52.603329368509016,
+     "cash_payback_months": 52.603329368509016,
+     "ltv_cac": 1.1628338418310498
+    },
+    {
+     "lever": "more_annual",
+     "label": "Move 20% more customers to annual",
+     "payback_months": 60,
+     "cash_payback_months": 60.63380281690141,
+     "ltv_cac": 0.97
+    }
+   ],
+   "curve": [
+    {
+     "month": 0,
+     "gross_profit": 0,
+     "cash": 0
+    },
+    {
+     "month": 1,
+     "gross_profit": 10,
+     "cash": 10
+    },
+    {
+     "month": 2,
+     "gross_profit": 20,
+     "cash": 20
+    },
+    {
+     "month": 3,
+     "gross_profit": 30,
+     "cash": 30
+    },
+    {
+     "month": 4,
+     "gross_profit": 40,
+     "cash": 40
+    },
+    {
+     "month": 5,
+     "gross_profit": 50,
+     "cash": 50
+    },
+    {
+     "month": 6,
+     "gross_profit": 60,
+     "cash": 60
+    },
+    {
+     "month": 7,
+     "gross_profit": 70,
+     "cash": 70
+    },
+    {
+     "month": 8,
+     "gross_profit": 80,
+     "cash": 80
+    },
+    {
+     "month": 9,
+     "gross_profit": 90,
+     "cash": 90
+    },
+    {
+     "month": 10,
+     "gross_profit": 100,
+     "cash": 100
+    },
+    {
+     "month": 11,
+     "gross_profit": 110,
+     "cash": 110
+    },
+    {
+     "month": 12,
+     "gross_profit": 120,
+     "cash": 120
+    },
+    {
+     "month": 13,
+     "gross_profit": 130,
+     "cash": 130
+    },
+    {
+     "month": 14,
+     "gross_profit": 140,
+     "cash": 140
+    },
+    {
+     "month": 15,
+     "gross_profit": 150,
+     "cash": 150
+    },
+    {
+     "month": 16,
+     "gross_profit": 160,
+     "cash": 160
+    },
+    {
+     "month": 17,
+     "gross_profit": 170,
+     "cash": 170
+    },
+    {
+     "month": 18,
+     "gross_profit": 180,
+     "cash": 180
+    },
+    {
+     "month": 19,
+     "gross_profit": 190,
+     "cash": 190
+    },
+    {
+     "month": 20,
+     "gross_profit": 200,
+     "cash": 200
+    },
+    {
+     "month": 21,
+     "gross_profit": 210,
+     "cash": 210
+    },
+    {
+     "month": 22,
+     "gross_profit": 220,
+     "cash": 220
+    },
+    {
+     "month": 23,
+     "gross_profit": 230,
+     "cash": 230
+    },
+    {
+     "month": 24,
+     "gross_profit": 240,
+     "cash": 240
+    },
+    {
+     "month": 25,
+     "gross_profit": 250,
+     "cash": 250
+    },
+    {
+     "month": 26,
+     "gross_profit": 260,
+     "cash": 260
+    },
+    {
+     "month": 27,
+     "gross_profit": 270,
+     "cash": 270
+    },
+    {
+     "month": 28,
+     "gross_profit": 280,
+     "cash": 280
+    },
+    {
+     "month": 29,
+     "gross_profit": 290,
+     "cash": 290
+    },
+    {
+     "month": 30,
+     "gross_profit": 300,
+     "cash": 300
+    },
+    {
+     "month": 31,
+     "gross_profit": 310,
+     "cash": 310
+    },
+    {
+     "month": 32,
+     "gross_profit": 320,
+     "cash": 320
+    },
+    {
+     "month": 33,
+     "gross_profit": 330,
+     "cash": 330
+    },
+    {
+     "month": 34,
+     "gross_profit": 340,
+     "cash": 340
+    },
+    {
+     "month": 35,
+     "gross_profit": 350,
+     "cash": 350
+    },
+    {
+     "month": 36,
+     "gross_profit": 360,
+     "cash": 360
+    },
+    {
+     "month": 37,
+     "gross_profit": 370,
+     "cash": 370
+    },
+    {
+     "month": 38,
+     "gross_profit": 380,
+     "cash": 380
+    },
+    {
+     "month": 39,
+     "gross_profit": 390,
+     "cash": 390
+    },
+    {
+     "month": 40,
+     "gross_profit": 400,
+     "cash": 400
+    },
+    {
+     "month": 41,
+     "gross_profit": 410,
+     "cash": 410
+    },
+    {
+     "month": 42,
+     "gross_profit": 420,
+     "cash": 420
+    },
+    {
+     "month": 43,
+     "gross_profit": 430,
+     "cash": 430
+    },
+    {
+     "month": 44,
+     "gross_profit": 440,
+     "cash": 440
+    },
+    {
+     "month": 45,
+     "gross_profit": 450,
+     "cash": 450
+    },
+    {
+     "month": 46,
+     "gross_profit": 460,
+     "cash": 460
+    },
+    {
+     "month": 47,
+     "gross_profit": 470,
+     "cash": 470
+    },
+    {
+     "month": 48,
+     "gross_profit": 480,
+     "cash": 480
+    },
+    {
+     "month": 49,
+     "gross_profit": 490,
+     "cash": 490
+    },
+    {
+     "month": 50,
+     "gross_profit": 500,
+     "cash": 500
+    },
+    {
+     "month": 51,
+     "gross_profit": 510,
+     "cash": 510
+    },
+    {
+     "month": 52,
+     "gross_profit": 520,
+     "cash": 520
+    },
+    {
+     "month": 53,
+     "gross_profit": 530,
+     "cash": 530
+    },
+    {
+     "month": 54,
+     "gross_profit": 540,
+     "cash": 540
+    },
+    {
+     "month": 55,
+     "gross_profit": 550,
+     "cash": 550
+    },
+    {
+     "month": 56,
+     "gross_profit": 560,
+     "cash": 560
+    },
+    {
+     "month": 57,
+     "gross_profit": 570,
+     "cash": 570
+    },
+    {
+     "month": 58,
+     "gross_profit": 580,
+     "cash": 580
+    },
+    {
+     "month": 59,
+     "gross_profit": 590,
+     "cash": 590
+    },
+    {
+     "month": 60,
+     "gross_profit": 600,
+     "cash": 600
+    }
+   ],
+   "notes": [
+    "net_negative_churn"
+   ]
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 100,
+   "paid_customers": 10,
+   "arpa": 0,
+   "gross_margin": 0.8,
+   "logo_churn": 0.03
+  },
+  "answer": {
+   "problems": 1
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 100,
+   "paid_customers": 10,
+   "arpa": 50,
+   "gross_margin": 1.2,
+   "logo_churn": 0.03
+  },
+  "answer": {
+   "problems": 1
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 100,
+   "paid_customers": 10,
+   "arpa": 50,
+   "gross_margin": 0.8
+  },
+  "answer": {
+   "problems": 1
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 100,
+   "paid_customers": 10,
+   "arpa": 50,
+   "gross_margin": 0.8,
+   "logo_churn": 0.03,
+   "revenue_churn": 1
+  },
+  "answer": {
+   "problems": 1
+  }
+ },
+ {
+  "input": {
+   "arpa": 50,
+   "gross_margin": 0.8,
+   "logo_churn": 0.03
+  },
+  "answer": {
+   "problems": 1
+  }
+ },
+ {
+  "input": {
+   "paid_spend": 100,
+   "paid_customers": 20,
+   "all_customers": 10,
+   "arpa": 50,
+   "gross_margin": 0.8,
+   "logo_churn": 0.03
+  },
+  "answer": {
+   "problems": 1
+  }
+ },
+ {
+  "input": {},
+  "answer": {
+   "problems": 4
+  }
+ }
+]

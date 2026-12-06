@@ -356,9 +356,11 @@ final class LtvMaintenance
                     (int) ($canceling ? $row['cancel_at'] : $row['lapsed_at']),
                 ];
             }
+            // A second sweep needs the same billing origin as the first.
+            $origin = 'status_before_cancel = COALESCE(status_before_cancel, status)';
             $set = [
-                'canceled' => "status = 'canceled', canceled_at = {$cancelAt}",
-                'past_due' => "status = 'past_due'",
+                'canceled' => "$origin, status = 'canceled', canceled_at = {$cancelAt}",
+                'past_due' => "$origin, status = 'past_due'",
             ];
             foreach ($to as $newStatus => $changes) {
                 if ($changes === []) {

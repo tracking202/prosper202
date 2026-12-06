@@ -147,6 +147,8 @@ final class AccountScopedJoinTest extends TestCase
     private const ROLLUP_TABLE = 'the rollup table the caller names (202_dataengine, or 202_dataengine_new in the'
         . ' upgrade), tied in the same ON (`de.user_id = 2c.user_id`): the scan cannot read a table name to check it'
         . ' against';
+    private const PAYBACK_MONTH = 'the month expression, LocalTime::datetimeSql() over `re.occurred_at`: a'
+        . ' column of the CTE\'s own row, whose WHERE is `re.user_id = ?` with its subscription join tied, not a table';
     private const COHORT_MONTH = 'a month expression, LocalTime::datetimeSql() over a column of the row\'s own'
         . ' derived table (`cu`, the account\'s paying customers: `c.user_id = ?`) or its tied revenue join, not a table';
     private const ENGAGEMENT_LATEST = 'the subquery\'s WHERE is `cu2.user_id = ?`, the account; its runtime part is'
@@ -304,6 +306,16 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company IS NOT NULL AND'
                 . ' cu2.company <> \'\' AND cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}'
                 => self::ENGAGEMENT_LATEST,
+        ],
+        '202-config/Ltv/Payback/PaybackMeasures.php' => [
+            'condition built at runtime | 202_subscriptions | ps.customer_id = c.customer_id AND ps.user_id = c.user_id'
+                . ' AND ( {$payerStatus} ) IN ( \'active\' , \'past_due\' ) AND ps.mrr > 0' => self::RUNTIME_CHECKED,
+            'condition built at runtime | 202_subscriptions | ts.customer_id = c.customer_id AND ts.user_id = c.user_id'
+                . ' AND ( {$trialStatus} ) = \'trialing\'' => self::RUNTIME_CHECKED,
+            'subquery table built at runtime | $local | ( YEAR_MONTH FROM {$local} ) AS ym , MAX ( re.amount )'
+                => self::PAYBACK_MONTH,
+            'condition built at runtime | 202_clicks | ck.click_id = c.first_click_id AND ck.user_id = c.user_id'
+                . ' AND {LatestVisit::isLatest(\'ck\')} {$dim[\'join\']}' => self::RUNTIME_CHECKED,
         ],
         '202-config/Ltv/Cohort/CohortMeasures.php' => [
             'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ? {{$dimension[\'join\']}}'
@@ -639,13 +651,21 @@ final class AccountScopedJoinTest extends TestCase
             $name = \Prosper202\Attribution\AttributionReports::nameSql($dimension, 7);
             $checked += $this->assertTied("SELECT $name FROM (SELECT 1 AS k, 1 AS named) g", "AttributionReports::nameSql('$dimension')");
         }
+        $paybackClass = \Prosper202\Ltv\Payback\PaybackMeasures::class;
+        $payback = new \ReflectionMethod($paybackClass, 'source');
+        $measures = (new \ReflectionClass($paybackClass))->newInstanceWithoutConstructor();
+        foreach ($paybackClass::SOURCES as $dimension) {
+            [$joins] = $payback->invoke($measures, $dimension);
+            $sql = "SELECT 1 FROM 202_customers c $joins WHERE c.user_id = ?";
+            $checked += $this->assertTied($sql, "PaybackMeasures::source('$dimension')");
+        }
         $cohorts = new \ReflectionMethod(\Prosper202\Ltv\Cohort\CohortMeasures::class, 'source');
         $measures = (new \ReflectionClass(\Prosper202\Ltv\Cohort\CohortMeasures::class))->newInstanceWithoutConstructor();
         foreach (\Prosper202\Ltv\Cohort\CohortMeasures::SOURCES as $dimension) {
             [$joins] = $cohorts->invoke($measures, $dimension, 7);
             $checked += $this->assertTied("SELECT 1 FROM 202_customers cu $joins WHERE cu.user_id = ?", "CohortMeasures::source('$dimension')");
         }
-        self::assertGreaterThanOrEqual(20, $checked, 'the account dimensions of all three builders were read');
+        self::assertGreaterThanOrEqual(23, $checked, 'the account dimensions of all five builders were read');
 
         // The Overview's lists drawn from the clicks: every lookup they join
         // must be install-wide; only the grouped click subquery reads an account table.
