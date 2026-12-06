@@ -91,6 +91,16 @@ final class AccountHealthControllerTest extends TestCase
                 'invalid currency amount',
             ];
         }
+        yield 'invalid amount with header currency' => [
+            ['export' => "Campaign\tCost (EUR)\nRoof\t01.234,56\n"],
+            'export',
+            'invalid currency amount',
+        ];
+        yield 'invalid amount with row currency' => [
+            ['export' => "Campaign\tCost\tCurrency code\nRoof\t01.234,56\tEUR\n"],
+            'export',
+            'invalid currency amount',
+        ];
         yield 'a blank rate still declares a contradictory currency' => [
             ['export' => "Campaign,Cost (CAD),Avg. CPC (EUR)\nRoof,100,\n"],
             'export',
@@ -259,6 +269,37 @@ final class AccountHealthControllerTest extends TestCase
 
         self::assertSame('EUR', $answer['currency']);
         self::assertSame(0.12, $answer['totals']['cost']);
+    }
+
+    /** @dataProvider negativeAmounts */
+    public function testDecoratedNegativesInTheSameReportReduceSpend(string $amount): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,Cost\nRoof,EUR 100\nRoof,$amount\n",
+        ])['data'];
+
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(87.50, $answer['totals']['cost']);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function negativeAmounts(): iterable
+    {
+        yield 'symbol before sign' => ['€-12.50'];
+        yield 'Unicode minus' => ['−12.50'];
+    }
+
+    public function testACampaignStartingWithTotalIsKeptButTheFooterIsSkipped(): void
+    {
+        $db = new FakeMysqliConnection();
+        $answer = (new AccountHealthController($db, 1))->check([
+            'export' => "Campaign,Cost (EUR)\nRoof,10\nTotal Home Spring,83\nTotal: Campaigns,93\n",
+        ])['data'];
+
+        self::assertSame('EUR', $answer['currency']);
+        self::assertSame(93.0, $answer['totals']['cost']);
+        self::assertSame(2, $answer['read']['campaigns']);
     }
 
     /** @dataProvider spendHeaders */

@@ -190,7 +190,7 @@ final class ExportReader
                 if ($first === '') {
                     continue;
                 }
-                if (preg_match('/^total\b/i', $r[0] ?? '') === 1 || preg_match('/^total\b/i', $first) === 1) {
+                if (preg_match('/\A(?:grand\s+)?totals?(?:\s*:|\z)/i', $first) === 1) {
                     $skipped[self::SKIP_TOTALS] = ($skipped[self::SKIP_TOTALS] ?? 0) + 1;
                     continue;
                 }
@@ -322,16 +322,14 @@ final class ExportReader
             if ($cell === '') {
                 continue;
             }
-            $codes = self::readAmountCurrency($cell);
+            $codes = self::parseMoneyCell($cell);
             $amount = Numbers::num($cell);
             if (!is_finite($amount) || ($isPriceAsset && $amount === 0.0)) {
                 continue;
             }
             $hasMoney = true;
-            if ($codes !== []) {
-                $row[$i] = $cell;
-                $amountCurrencies += array_fill_keys($codes, true);
-            }
+            $row[$i] = $cell;
+            $amountCurrencies += array_fill_keys($codes, true);
         }
         if (!$hasMoney) {
             return;
@@ -351,15 +349,15 @@ final class ExportReader
     }
 
     /** @return list<string> explicit codes in an amount, leaving its signed number in `$cell` */
-    private static function readAmountCurrency(string &$cell): array
+    private static function parseMoneyCell(string &$cell): array
     {
-        if (preg_match('/(?<![A-Za-z])[A-Za-z]{3}(?![A-Za-z])/', $cell) !== 1 || preg_match('/[0-9]/', $cell) !== 1) {
+        if (preg_match('/[0-9]/', $cell) !== 1) {
             return [];
         }
         if (preg_match('/[0-9][^\r\n]*\p{Sc}[^\r\n]*[0-9]/u', $cell) === 1) {
             throw new \InvalidArgumentException('The export has an invalid currency amount; use a value such as EUR 12.50.');
         }
-        $symbolsRemoved = (string) preg_replace('/\p{Sc}/u', '', $cell);
+        $symbolsRemoved = (string) preg_replace('/\p{Sc}/u', '', str_replace('−', '-', $cell));
         $codes = [];
         $number = preg_replace_callback(
             '/(\A[\s\p{Z}(+-]*)([A-Z]{3})(?=[\s\p{Z}(+-]*[0-9.,])|(?<=[0-9.,)])[\s\p{Z}]*([A-Z]{3})(?=[\s\p{Z})]*\z)/iu',
@@ -376,12 +374,13 @@ final class ExportReader
                 ? substr($number, 1, -1)
                 : (string) preg_replace('/\A[+-]/', '', $number),
         );
-        // Support the same decimal and thousands separators as Numbers::num, but
-        // require the complete amount to match before feeding it to that reader.
+        // Match the whole amount before Numbers::num reads it. Preserve the
+        // thousands separators seen in existing CSV and spreadsheet exports.
         if (preg_match('/\A(?:
                [0-9]+(?:\.[0-9]+|,[0-9]{1,2})?
               |\.[0-9]+
               |[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?
+              |[0-9]{1,3}(?:;[0-9]{3})+(?:\.[0-9]+)?
               |[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?
               |[0-9]{1,3}(?:[\x20\x{00A0}\x{202F}][0-9]{3})+(?:\.[0-9]+|,[0-9]{1,2})?
             )\z/ux', $unsigned) !== 1) {
