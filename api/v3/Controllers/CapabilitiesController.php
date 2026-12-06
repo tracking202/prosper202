@@ -215,6 +215,11 @@ class CapabilitiesController
                     // ad platform. `report losers` reads each row's
                     // `sure_over_target` from it, page by page (`offset`).
                     'report_waste' => true,
+                    // GET /reports/fatigue: each ad's trend, the odds it is
+                    // wearing out, the day it will cost more per sale than
+                    // the target and the day its replacement should be live
+                    // (access_to_campaign_data).
+                    'report_fatigue' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).
@@ -230,6 +235,11 @@ class CapabilitiesController
                     // for one ad platform and the addresses and placements
                     // to exclude there.
                     'report_bot_clicks' => true,
+                    // GET /reports/hour-by-day: each weekday hour's odds
+                    // against a target (the hour-by-day model), bid adjustments,
+                    // hours to switch off, and the schedule as text for
+                    // Google Ads, Microsoft Advertising, Meta and TikTok.
+                    'report_hour_by_day' => true,
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,
