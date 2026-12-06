@@ -175,8 +175,10 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 			if platform, _ := cmd.Flags().GetString("platform"); platform != "" {
 				body["platform"] = platform
 			}
-			// The body contains only strings and string slices, so JSON encoding cannot fail.
-			encoded, _ := json.Marshal(body)
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				return fmt.Errorf("encode link check request: %w", err)
+			}
 			if len(encoded) > trackingLinkRequestMaxBytes {
 				return validationError("the encoded link batch exceeds 1 MiB").
 					WithHint("Split the links into smaller batches to fit the encoded request limit.")
