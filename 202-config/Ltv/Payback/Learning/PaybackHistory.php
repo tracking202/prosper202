@@ -238,7 +238,11 @@ final class PaybackHistory
             }
             $started = $s['started'];
             $wasCanceled = $s['status'] === 'canceled';
-            $status = $wasCanceled ? ($s['before_cancel'] ?? 'active') : $s['status'];
+            $status = match ($s['status']) {
+                'canceled' => $s['before_cancel'] ?? 'active',
+                'past_due' => $s['before_cancel'] ?? 'past_due',
+                default => $s['status'],
+            };
             $cancellation = $wasCanceled ? ($s['canceled'] ?? $s['period_end']) : null;
             $end = $cancellation !== null && $cancellation <= $now ? $cancellation : 0;
 

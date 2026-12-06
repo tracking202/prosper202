@@ -11,6 +11,9 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Ltv\LtvMaintenance;
+use Prosper202\Ltv\MysqlCustomerRepository;
+use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\Payback\Learning\FitAlreadyRunning;
 use Prosper202\Ltv\Payback\Learning\FitDeadline;
 use Prosper202\Ltv\Payback\Learning\FitTimedOut;
@@ -375,6 +378,65 @@ final class PaybackLearningIntegrationTest extends TestCase
         self::assertSame($baselineMeasures, $measured());
         self::assertSame(1, $withFeed->trialsUnpaid);
         self::assertCount(1, $withFeed->pendingTrials);
+    }
+
+    public function testBillingSweepPreservesLearnedTrialsAndSharedPaidExposure(): void
+    {
+        $now = time();
+        $start = $now - 90 * self::DAY;
+        $soon = $now - 5 * self::DAY;
+        $lapsed = $now - 40 * self::DAY;
+        $future = $now + 5 * self::DAY;
+        $conn = $this->conn();
+        $repository = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
+        $history = new PaybackHistory($this->conn());
+        $measures = new PaybackMeasures($this->conn());
+        $read = fn (): History => $history->read(1, 'USD', 'UTC', $now + 5);
+
+        $create = static function (string $id, string $status, int $end) use ($repository, $start): void {
+            $repository->upsert(1, [
+                'external_sub_id' => $id,
+                'customer_ref' => $id,
+                'status' => $status,
+                'amount' => 40,
+                'currency' => 'USD',
+                'started_at' => $start,
+                'current_period_start' => $start,
+                'current_period_end' => $end,
+                'grace_days' => 0,
+            ]);
+        };
+        for ($i = 0; $i < 24; $i++) {
+            $create('paid-' . $i, 'active', $future);
+        }
+        $baseline = $read();
+        $baselinePaid = $measures->subscriptions(1, 'ppc_network', 'USD', $now + 5);
+        $baselineFigures = PaybackLifetimeFigures::of($baseline, [])['figures'];
+        self::assertSame(24, $baselineFigures['paying_customers']);
+        self::assertNotNull($baselineFigures['churn']['2-3']);
+
+        $create('paused-direct', 'paused', $lapsed);
+        $create('trial-direct', 'trialing', $lapsed);
+        $create('paused-staged', 'paused', $soon);
+        $create('trial-staged', 'trialing', $soon);
+        $sweep = (new LtvMaintenance($this->conn()))->run($now + 60, [LtvMaintenance::SWEEP]);
+        self::assertSame([2, 2, []], [$sweep['past_due'], $sweep['canceled'], $sweep['failed']]);
+        $intermediate = $read();
+        self::assertSame($baseline->subCustomer, $intermediate->subCustomer);
+        self::assertSame(1, $intermediate->trialsUnpaid);
+        self::assertCount(1, $intermediate->pendingTrials);
+        self::assertSame($baselinePaid, $measures->subscriptions(1, 'ppc_network', 'USD', $now + 5));
+
+        $this->exec("UPDATE 202_subscriptions SET current_period_end = $lapsed WHERE user_id = 1 AND status = 'past_due'");
+        $sweep = (new LtvMaintenance($this->conn()))->run($now + 60, [LtvMaintenance::SWEEP]);
+        self::assertSame([0, 2, []], [$sweep['past_due'], $sweep['canceled'], $sweep['failed']]);
+        $after = $read();
+        self::assertSame(2, $after->trialsUnpaid);
+        self::assertSame([], $after->pendingTrials);
+        self::assertSame($baseline->subCustomer, $after->subCustomer);
+        self::assertSame(Subscriptions::recentRenewals($baseline), Subscriptions::recentRenewals($after));
+        self::assertSame($baselineFigures, PaybackLifetimeFigures::of($after, [])['figures']);
+        self::assertSame($baselinePaid, $measures->subscriptions(1, 'ppc_network', 'USD', $now + 5));
     }
 
     public function testTheStoreKeepsAFittedModelThroughAFailure(): void

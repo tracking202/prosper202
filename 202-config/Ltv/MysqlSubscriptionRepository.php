@@ -151,7 +151,7 @@ final class MysqlSubscriptionRepository
                     status_before_cancel = CASE
                         WHEN VALUES(status) <> 'canceled' THEN NULL
                         WHEN status = 'canceled' THEN status_before_cancel
-                        ELSE status
+                        ELSE COALESCE(status_before_cancel, status)
                     END,
                     status = VALUES(status),
                     mrr = VALUES(mrr),
@@ -269,7 +269,7 @@ final class MysqlSubscriptionRepository
                 $changed = ((string) $sub['status']) !== 'canceled';
                 $upd = $this->conn->prepareWrite(
                     "UPDATE 202_subscriptions
-                     SET status_before_cancel = IF(status = 'canceled', status_before_cancel, status),
+                     SET status_before_cancel = IF(status = 'canceled', status_before_cancel, COALESCE(status_before_cancel, status)),
                          status = 'canceled', canceled_at = COALESCE(canceled_at, ?), updated_at = ?
                      WHERE subscription_id = ?"
                 );

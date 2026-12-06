@@ -84,7 +84,9 @@ final class PaybackMeasures
 
     private static function statusAt(string $alias): string
     {
-        return "CASE WHEN $alias.status = 'canceled' AND $alias.canceled_at > ?
+        return "CASE WHEN $alias.status = 'past_due'
+                    THEN COALESCE($alias.status_before_cancel, 'past_due')
+                    WHEN $alias.status = 'canceled' AND $alias.canceled_at > ?
                     THEN COALESCE($alias.status_before_cancel, 'canceled') ELSE $alias.status END";
     }
 
@@ -242,7 +244,8 @@ final class PaybackMeasures
                           WHERE user_id = ? AND subscription_id IS NOT NULL AND amount > 0
                           GROUP BY subscription_id) paid ON paid.subscription_id = s.subscription_id'
             : '';
-        $live = "s.status IN ('active', 'past_due')";
+        $live = "(s.status IN ('active', 'past_due')
+            AND COALESCE(s.status_before_cancel, s.status) IN ('active', 'past_due'))";
         $statusAt = self::statusAt('s');
         $billing = "(($statusAt) IN ('active', 'past_due') AND s.mrr > 0)";
         $exposed = "($live OR (s.status = 'canceled'
