@@ -702,6 +702,27 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testBlankLinesInsideQuotedFieldsAreNotReportSeparators(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $eur = "Campaign,Cost (EUR)\nMaple,100\n";
+        foreach (["\n\n", "\r\n\r\n", "\n ,;\t\n"] as $inside) {
+            $usd = "Campaign;Cost (USD)\n\"Cedar" . $inside . "Birch\";50\n";
+            $totals = $controller->check(['export' => $usd])['data']['totals'];
+            self::assertSame(50.0, $totals['cost']);
+            foreach ([[$eur, $usd], [$usd, $eur]] as [$first, $second]) {
+                foreach (['' => 'Separate pasted reports', "\n" => 'multiple currencies'] as $separator => $message) {
+                    try {
+                        $controller->check(['export' => $first . $separator . $second]);
+                        self::fail('accepted reports with different currencies');
+                    } catch (ValidationException $e) {
+                        self::assertStringContainsString($message, $e->getFieldErrors()['export'] ?? '');
+                    }
+                }
+            }
+        }
+    }
+
     public function testADataRowCanUseNamesThatAlsoAppearInHeaders(): void
     {
         $export = "Campaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nCampaign,Desk,Clicks,23,28,1\n";

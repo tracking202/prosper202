@@ -516,19 +516,49 @@ final class ExportReader
      */
     private static function chunks(string $text): \Generator
     {
-        $at = 0;
-        $len = strlen($text);
-        while ($at <= $len) {
-            if (preg_match('/\r?\n[ \t,;]*\r?\n/', $text, $m, PREG_OFFSET_CAPTURE, $at) === 1) {
-                $chunk = substr($text, $at, $m[0][1] - $at);
-                $at = $m[0][1] + strlen($m[0][0]);
+        $start = 0;
+        $field = 0;
+        $canOpenQuote = true;
+        $cursor = 0;
+        $length = strlen($text);
+        while ($cursor < $length) {
+            $cursor += strcspn($text, "\"\n\t,;", $cursor);
+            if ($cursor >= $length) {
+                break;
+            }
+            $character = $text[$cursor];
+            if ($character === '"') {
+                if (!$canOpenQuote) {
+                    $cursor++;
+                    continue;
+                }
+                $canOpenQuote = false;
+                if (Numbers::trim(substr($text, $field, $cursor - $field)) === '') {
+                    // A quoted field may contain newlines, separator-looking lines and escaped quotes.
+                    do {
+                        $quote = strpos($text, '"', $cursor + 1);
+                        $cursor = $quote === false ? $length : $quote + 1;
+                    } while ($quote !== false && ($text[$cursor] ?? '') === '"');
+                    continue;
+                }
             } else {
-                $chunk = substr($text, $at);
-                $at = $len + 1;
+                if ($character === "\n" && preg_match('/\G\n[ \t,;]*\r?\n/', $text, $m, 0, $cursor) === 1) {
+                    $chunk = substr($text, $start, $cursor - $start);
+                    if (Numbers::trim($chunk) !== '') {
+                        yield $chunk;
+                    }
+                    $cursor += strlen($m[0]) - 1;
+                    $start = $cursor + 1;
+                }
+                // A pasted block can be followed by a header using another delimiter.
+                $field = $cursor + 1;
+                $canOpenQuote = true;
             }
-            if (Numbers::trim($chunk) !== '') {
-                yield $chunk;
-            }
+            $cursor++;
+        }
+        $chunk = substr($text, $start);
+        if (Numbers::trim($chunk) !== '') {
+            yield $chunk;
         }
     }
 
