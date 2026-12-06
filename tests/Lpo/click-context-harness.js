@@ -50,6 +50,7 @@ function page(options = {}) {
         setTimeout(callback, delay) { timers.push({callback, at: now + delay}); },
         p202PurLinkRevoked: false,
         p202ConsentGiven: () => consent === 'implied' || consent === 'granted',
+        p202ConsentState: () => consent,
     };
     Object.defineProperty(context.document, 'cookie', {
         get: () => [...jar].map(([key, value]) => `${key}=${value}`).join('; '),
@@ -67,8 +68,8 @@ function page(options = {}) {
         static now() { return now; }
     };
     vm.createContext(context);
-    function install() {
-        const code = bridge.replace(/<\?php echo \$p202BeaconFinishedJs; \?>/g, options.noRecorder ? 'true' : 'false');
+    function install(eventOnly = options.noRecorder) {
+        const code = bridge.replace(/<\?php echo \$p202BeaconFinishedJs; \?>/g, eventOnly ? 'true' : 'false');
         assert.ok(!code.includes('<?php'));
         vm.runInContext('(function(){' + cookieFunctions + forget + random + code
             + 'var p202BeaconFinished = false; var p202EventQueue = [];'
@@ -226,8 +227,51 @@ for (const runTimers of [true, false]) {
     assert.deepStrictEqual(p.state(), empty('denied'));
 }
 
-for (const options of [{noRecorder: true}, {existingRecorder: true}]) {
-    assert.deepStrictEqual(page(options).state(), empty('unavailable'));
+{
+    const p = page({noRecorder: true});
+    assert.deepStrictEqual(p.state(), empty('event-only'));
+    assert.strictEqual(p.request(), '');
+    p.respond();
+    assert.deepStrictEqual(p.state(), empty('event-only'));
+    p.choose('refused');
+    assert.deepStrictEqual(p.state(), empty('denied'));
+    p.choose('granted');
+    assert.deepStrictEqual(p.state(), empty('denied'));
+}
+
+{
+    const p = page({noRecorder: true, consent: 'pending'});
+    assert.deepStrictEqual(p.state(), empty('pending'));
+    p.choose('granted');
+    assert.deepStrictEqual(p.state(), empty('event-only'));
+    assert.deepStrictEqual(p.events, [
+        {type: 'p202:consent', detail: {state: 'granted'}},
+        {type: 'p202:clickcontext', detail: p.state()},
+    ]);
+    p.advance(10001);
+    assert.deepStrictEqual(p.state(), empty('event-only'));
+}
+
+{
+    const p = page({noRecorder: true, consent: 'pending'});
+    p.choose('refused');
+    p.choose('granted');
+    assert.deepStrictEqual(p.state(), empty('denied'));
+}
+
+{
+    const p = page({noRecorder: true, consent: 'pending'});
+    p.install(false);
+    assert.match(p.request(), /^[0-9a-f]{32}$/);
+    assert.deepStrictEqual(p.state(), empty('denied'));
+    p.choose('granted');
+    p.respond();
+    assert.deepStrictEqual(p.state(), empty('denied'));
+}
+
+{
+    const p = page({existingRecorder: true});
+    assert.deepStrictEqual(p.state(), empty('unavailable'));
 }
 
 process.stdout.write('Click context harness passed\n');

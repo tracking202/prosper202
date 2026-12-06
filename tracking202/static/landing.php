@@ -905,12 +905,15 @@ if (p202PurLinkRevoked || !p202ConsentGiven()) {
 }
 var p202ClickContextRequest = '';
 var p202ClickContextFinish = function() {};
+var p202EventOnlyContext = <?php echo $p202BeaconFinishedJs; ?>;
 if (typeof window.p202.clickContext === 'function' && typeof window.p202.clickContext.requestId === 'string'
-    && (document.getElementById('recjs') || window.p202.clickContext().status === 'pending')) {
+    && (document.getElementById('recjs') || ((p202EventOnlyContext || window.p202.clickContext.requestId !== '')
+        && window.p202.clickContext().status === 'pending'))) {
     p202ClickContextRequest = window.p202.clickContext.requestId;
 } else {
     (function() {
-        var ownsRecorder = !<?php echo $p202BeaconFinishedJs; ?> && !document.getElementById('recjs');
+        var eventOnly = p202EventOnlyContext;
+        var ownsRecorder = !eventOnly && !document.getElementById('recjs');
         var requestId = ownsRecorder ? p202NewEventId().slice(3) : '';
         p202ClickContextRequest = /^[0-9a-f]{32}$/.test(requestId) ? requestId : '';
         var deadline = Date.now() + 10000;
@@ -925,7 +928,13 @@ if (typeof window.p202.clickContext === 'function' && typeof window.p202.clickCo
             } catch (e) {}
         }
         function consent() {
-            if (!p202PurLinkRevoked && p202ConsentGiven()) { return true; }
+            if (!p202PurLinkRevoked && p202ConsentGiven()) {
+                if (eventOnly && value.status === 'pending') { publish('event-only'); }
+                return true;
+            }
+            // The event-only snippet has no recorder identity to revive after
+            // a grant. A real recorder still withholds its initial identity.
+            if (eventOnly && !p202PurLinkRevoked && p202ConsentState() === 'pending') { return false; }
             if (value.status !== 'denied') {
                 p202ClickContextForget(true);
                 publish('denied');
@@ -940,7 +949,7 @@ if (typeof window.p202.clickContext === 'function' && typeof window.p202.clickCo
         };
         window.p202.clickContext.requestId = p202ClickContextRequest;
         window.p202ClickContextReady = function(recorded, request) {
-            if (request !== p202ClickContextRequest || value.status !== 'pending' || !consent()) { return; }
+            if (!ownsRecorder || request !== p202ClickContextRequest || value.status !== 'pending' || !consent()) { return; }
             if (Date.now() >= deadline) { publish('unavailable'); return; }
             if (!recorded || typeof recorded.subid !== 'string' || typeof recorded.t202ctx !== 'string') {
                 publish('unavailable');
@@ -958,7 +967,7 @@ if (typeof window.p202.clickContext === 'function' && typeof window.p202.clickCo
             if (consent() && value.status === 'pending') { publish('unavailable'); }
         };
         document.addEventListener('p202:consent', consent);
-        if (consent()) {
+        if (consent() && !eventOnly) {
             if (!ownsRecorder || p202ClickContextRequest === '') { publish('unavailable'); }
             else { setTimeout(p202ClickContextFinish, 10000); }
         }
