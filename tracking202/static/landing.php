@@ -267,6 +267,12 @@ window.createCookie = createCookie;
 window.readCookie = readCookie;
 window.eraseCookie = eraseCookie;
 
+// A recording pageview starts without signed attribution. Only its recorder
+// may supply fresh context; on failure the optimizer uses its fallback.
+if (!<?php echo $p202BeaconFinishedJs; ?> && !document.getElementById('recjs')) {
+    p202ClickContextForget();
+}
+
 // Read URL params once — shared between tracking init and dynamic content
 var t202kw = readCookie('t202forcedkw') || t202GetVar('t202kw');
 var c1 = t202GetVar('c1');
