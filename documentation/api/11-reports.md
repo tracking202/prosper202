@@ -677,8 +677,9 @@ each came from:
 | `default` | a stand-in, named in `assumptions` when it is something only you know (gross margin 100%, keep 30% of a customer's profit) |
 
 Measured churn uses paid active subscriptions and paid cancellations from
-active status in the past 90 days. For older paid cancellations without a
-recorded prior status, the cancellation counts from its effective date.
+active status in the past 90 days. A cancellation can count once service has
+started. For older paid cancellations without a recorded prior status, the
+cancellation counts from its effective date.
 The measured monthly price requires at least 20 active subscriptions with
 positive monthly recurring revenue in the account currency.
 

@@ -519,7 +519,7 @@ final class BidReportIntegrationTest extends TestCase
         $read = static fn (int $now): array => (new BidReport(self::$db, $userId, $now))->read($params)['data'];
         $conn = new Connection(self::$db);
         $subscriptions = new MysqlSubscriptionRepository($conn, new MysqlCustomerRepository($conn));
-        $sub = self::$db->query("SELECT s.subscription_id, s.updated_at AS subscription_updated, c.customer_id,
+        $sub = self::$db->query("SELECT s.subscription_id, s.updated_at AS subscription_updated, s.started_at, c.customer_id,
                 c.mrr, c.active_subscription_count, c.updated_at
             FROM 202_subscriptions s JOIN 202_customers c ON c.user_id = s.user_id AND c.customer_id = s.customer_id
             WHERE s.user_id = $userId AND s.external_sub_id = 'bids-sub-25'")->fetch_assoc();
@@ -563,9 +563,21 @@ final class BidReportIntegrationTest extends TestCase
                 self::assertSame($paused['inputs']['model'], $canceled['inputs']['model']);
                 self::assertSame($paused['result'], $canceled['result']);
             }
+
+            $startsLater = $at + 60;
+            self::$db->query("UPDATE 202_subscriptions SET status = 'active', started_at = $startsLater,
+                canceled_at = NULL, status_before_cancel = NULL WHERE subscription_id = $id");
+            $subscriptions->recordEvent($userId, 'bids-sub-25', 'cancel', ['occurred_at' => $at]);
+            foreach ([$at - 1, $at, $startsLater - 1, $startsLater, $startsLater + 1] as $observation) {
+                $booking = $read($observation);
+                self::assertSame(19, $booking['measured']['subscriptions_active']);
+                self::assertSame(5, $booking['measured']['subscriptions_canceled_90d']);
+                self::assertSame($paused['result'], $booking['result']);
+            }
         } finally {
             self::$db->query("UPDATE 202_subscriptions SET amount = 40, mrr = 40, status = 'active',
-                canceled_at = NULL, status_before_cancel = NULL, updated_at = " . (int) $sub['subscription_updated']
+                canceled_at = NULL, status_before_cancel = NULL, started_at = " . (int) $sub['started_at']
+                . ', updated_at = ' . (int) $sub['subscription_updated']
                 . " WHERE subscription_id = $id");
             self::$db->query('UPDATE 202_customers SET mrr = ' . (float) $sub['mrr']
                 . ', active_subscription_count = ' . (int) $sub['active_subscription_count']

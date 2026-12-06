@@ -20,8 +20,9 @@ use UnexpectedValueException;
  *    years since each was first seen (at least a month each, so a customer
  *    of last week does not count as a year's buyer);
  *  - monthly churn: paid subscriptions canceled from active status in the 90 days through
- *    the observation time, divided by those at risk (paid and active then or canceled
- *    from that population in the window), expressed as a month's share. Historical paid
+ *    the observation time and on or after service started, divided by those at risk
+ *    (paid and active then or canceled from that population in the window).
+ *    The result is expressed as a month's share. Historical paid
  *    cancellations without a recorded prior status count once the cancellation takes effect;
  *  - monthly price: the average positive MRR of the active subscriptions in the
  *    account's currency.
@@ -63,7 +64,7 @@ final class MeasuredCustomers
         $active = "(s.status = 'active' OR (s.status = 'canceled' AND s.status_before_cancel = 'active'
             AND s.canceled_at > observation.at_time))";
         $canceled = "(s.status = 'canceled' AND (s.status_before_cancel = 'active' OR s.status_before_cancel IS NULL)
-            AND s.canceled_at BETWEEN ? AND observation.at_time)";
+            AND s.canceled_at >= s.started_at AND s.canceled_at BETWEEN ? AND observation.at_time)";
         $stmt = $this->conn->prepareRead(
             "SELECT COALESCE(SUM($active), 0) AS active,
                     COALESCE(SUM($canceled), 0) AS canceled_90d,
