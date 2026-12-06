@@ -342,7 +342,9 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
                     <?php echo (int) $report['lead_days']; ?> days before the old one <?php
                     echo $report['target'] === null
                         ? 'has lost another 20% of its ' . $e(strtolower($rateLabel))
-                            . ' (with no cost per sale to read, no target is judged)'
+                            . ($report['target_basis'] === 'nonpositive_revenue'
+                                ? ' (net tracked revenue is zero or negative, so there is no break-even target)'
+                                : ' (with no cost per sale to read, no target is judged)')
                         : 'costs more than ' . $money($report['target']) . ' a sale'
                             . match ($report['target_basis']) {
                                 'break_even' => ' (what a sale brings in: past it an ad loses money)',

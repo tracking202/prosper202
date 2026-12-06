@@ -750,6 +750,19 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertEqualsWithDelta(35.0, $own['target'], 1e-9);
     }
 
+    public function testNetLossDoesNotUseTheRelativeCostTarget(): void
+    {
+        self::seedLedger();
+        self::q('UPDATE 202_dataengine SET income = leads * -4 WHERE user_id = ' . self::USER);
+
+        $report = self::report(self::window());
+        self::assertSame('nonpositive_revenue', $report['target_basis']);
+        self::assertSame(-4.0, $report['revenue_per_sale']);
+        self::assertNull($report['target']);
+        self::assertFalse($report['target_is_auto']);
+        self::assertNotNull($report['summary']['avg_cost_per_sale']);
+    }
+
     public function testAnAdMovedToHoursThatClickLessIsNotWear(): void
     {
         // The account clicks 2% at 14:00 and 1% at 02:00. Two ads show half

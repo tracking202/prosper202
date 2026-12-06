@@ -127,7 +127,7 @@ final class FatigueModel
         // per sale past which an ad loses money; with no revenue recorded,
         // 20% above the average cost per sale, so an ad that is merely
         // average is not "over target".
-        $revenuePerSale = $hasConv && $sold['conv'] > 0 && $sold['revenue'] > 0
+        $revenuePerSale = $hasConv && $sold['conv'] > 0 && $sold['hasRevenue']
             ? $sold['revenue'] / $sold['conv']
             : null;
         $target = null;
@@ -135,9 +135,11 @@ final class FatigueModel
         if ($hasConv && $hasSpend) {
             if ($userTarget) {
                 [$target, $targetBasis] = [(float) $targetIn, 'yours'];
-            } elseif ($revenuePerSale !== null) {
+            } elseif ($revenuePerSale !== null && $revenuePerSale > 0) {
                 [$target, $targetBasis] = [$revenuePerSale, 'break_even'];
-            } elseif ($avgCpa !== null) {
+            } elseif ($sold['hasRevenue'] && $sold['revenue'] <= 0) {
+                $targetBasis = 'nonpositive_revenue';
+            } elseif (!$sold['hasRevenue'] && $avgCpa !== null) {
                 [$target, $targetBasis] = [$avgCpa * 1.2, 'above_average'];
             }
         }

@@ -28,8 +28,8 @@ final class FatigueInput
     /** @var array{impr: float, clicks: float, spend: float, conv: float} */
     private array $tot = ['impr' => 0.0, 'clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0];
 
-    /** @var array{clicks: float, spend: float, conv: float, revenue: float} */
-    private array $sold = ['clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0, 'revenue' => 0.0];
+    /** @var array{clicks: float, spend: float, conv: float, revenue: float, hasRevenue: bool} */
+    private array $sold = ['clicks' => 0.0, 'spend' => 0.0, 'conv' => 0.0, 'revenue' => 0.0, 'hasRevenue' => false];
 
     private ?int $first = null;
     private ?int $last = null;
@@ -74,7 +74,9 @@ final class FatigueInput
                 $this->sold['clicks'] += $r['clicks'];
                 $this->sold['spend'] += $r['spend'] ?? 0;
                 $this->sold['conv'] += $r['conv'] ?? 0;
-                $this->sold['revenue'] += $r['revenue'] ?? 0;
+                $revenue = (float) ($r['revenue'] ?? 0);
+                $this->sold['revenue'] += $revenue;
+                $this->sold['hasRevenue'] = $this->sold['hasRevenue'] || $revenue !== 0.0;
             }
             $this->first = $this->first === null ? $r['d'] : min($this->first, $r['d']);
             $this->last = $this->last === null ? $r['d'] : max($this->last, $r['d']);

@@ -139,6 +139,24 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertNull($plain['revenuePerSale']);
     }
 
+    public function testSettlementWithZeroOrNegativeNetRevenueHasNoProfitabilityTarget(): void
+    {
+        $ad = self::ad('A', array_fill(0, 14, 20));
+        $ad['days'][0]['revenue'] = -280.0;
+        foreach ([0.0, 280.0] as $laterRevenue) {
+            $ad['days'][1]['revenue'] = $laterRevenue;
+            $model = self::analyze([$ad]);
+            self::assertSame(($laterRevenue - 280.0) / 280.0, $model['revenuePerSale']);
+            self::assertSame('nonpositive_revenue', $model['targetBasis']);
+            self::assertNull($model['target']);
+            self::assertFalse($model['targetAuto']);
+        }
+
+        $explicit = self::analyze([$ad], ['target' => 2.5]);
+        self::assertSame([2.5, 'yours'], [$explicit['target'], $explicit['targetBasis']]);
+        self::assertSame(0.0, $explicit['revenuePerSale']);
+    }
+
     public function testACrossingTheUnsettledDaysPassedIsAlready(): void
     {
         // Falling 8% a day: settled two days before the end, a crossing two
