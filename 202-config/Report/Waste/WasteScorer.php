@@ -379,12 +379,12 @@ final class WasteScorer
      */
     public static function gramsOf(string $name): array
     {
-        // Keep the raw operator argument out of the vocabulary before punctuation is removed.
-        $name = str_replace(['[', ']', '"', '“', '”', '(', ')'], ' ', $name);
-        $name = preg_replace('/(?<!\S)\x27?-?site:\S*/iu', ' & ', $name);
+        // Mask the operand before splitting wrappers around either the operator or its operand.
+        $name = preg_replace('/(?:\A|(?<=[\s\["“(]))\x27?-?site:[\["“(]*[^\s\[\]"“”()]*/iu', ' & ', $name);
         if ($name === null) {
             return [];
         }
+        $name = str_replace(['[', ']', '"', '“', '”', '(', ')'], ' ', $name);
         // These characters distinguish Google Ads negatives, so a pair cannot span them.
         $name = str_replace(['.', '&', '*'], ['', ' & ', ' * '], $name);
         // Isolate those significant symbols before dropping plus tokens, including from conversion vetoes.
