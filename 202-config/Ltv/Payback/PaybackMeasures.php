@@ -174,8 +174,8 @@ final class PaybackMeasures
 
     /**
      * Subscriptions in $currency by source as they stand: customers with one
-     * billing (`paying_customers`: active or past due), their MRR, how many
-     * bill yearly, the subscriptions in another currency (left out, for the
+     * billing (`paying_customers`: active or past due with positive MRR), their
+     * MRR, how many bill yearly, the subscriptions in another currency (left out, for the
      * report to say so), and churn's two counts over the last
      * CHURN_WINDOW_DAYS: cancellations, and `exposure_months`, the months
      * subscriptions were billing in the window, each one's own (from the later
@@ -186,8 +186,8 @@ final class PaybackMeasures
      * lower than it is by however many started in it, and a cancelled trial is
      * not a paying customer leaving. A subscription bills from its first paid
      * revenue event; an account that records none for any subscription has
-     * nothing to tell its trials apart by, so each of its subscriptions bills
-     * from its start unless it is still on a trial.
+     * nothing to tell its trials apart by, so subscriptions with positive MRR
+     * are assumed to bill from their start unless they are still on a trial.
      *
      * `mrr_by_age` is the billing MRR by whole months since each subscription
      * began to bill (at most MAX_AGE_MONTHS).
@@ -207,16 +207,17 @@ final class PaybackMeasures
         $this->conn->bind($tracks, 'i', [$userId]);
         $recordsPayments = $this->conn->fetchOne($tracks) !== null;
         // From when each subscription bills: its first payment, or with no
-        // payments recorded on the account, its start (trials never).
+        // payments recorded on the account, its start for a non-trial paid plan.
         $billsFrom = $recordsPayments
             ? 'paid.first_paid'
-            : "CASE WHEN s.status <> 'trialing' THEN s.started_at END";
+            : "CASE WHEN s.status <> 'trialing' AND s.mrr > 0 THEN s.started_at END";
         $paidJoin = $recordsPayments
             ? 'LEFT JOIN (SELECT subscription_id, MIN(occurred_at) AS first_paid FROM 202_revenue_events
                           WHERE user_id = ? AND subscription_id IS NOT NULL AND amount > 0
                           GROUP BY subscription_id) paid ON paid.subscription_id = s.subscription_id'
             : '';
-        $billing = "s.status IN ('active', 'past_due')";
+        $live = "s.status IN ('active', 'past_due')";
+        $billing = "($live AND s.mrr > 0)";
         $stmt = $this->conn->prepareRead(
             "SELECT $id AS id, $name AS name,
                     COUNT(DISTINCT CASE WHEN $billing AND s.currency = ? THEN s.customer_id END)
@@ -227,7 +228,7 @@ final class PaybackMeasures
                         AS active_annual,
                     COALESCE(SUM(s.status = 'canceled' AND s.currency = ? AND s.canceled_at >= ?
                         AND $billsFrom IS NOT NULL AND $billsFrom <= s.canceled_at), 0) AS canceled_in_window,
-                    COALESCE(SUM(CASE WHEN s.currency = ? AND ($billing OR s.status = 'canceled')
+                    COALESCE(SUM(CASE WHEN s.currency = ? AND ($live OR s.status = 'canceled')
                         AND $billsFrom IS NOT NULL
                         THEN GREATEST(0, CAST(LEAST(COALESCE(s.canceled_at, ?), ?) AS SIGNED)
                             - CAST(GREATEST($billsFrom, ?) AS SIGNED)) END), 0) AS exposure_seconds,
