@@ -140,7 +140,9 @@ left out of the link.
 `POST /trackers/check-links` is **Setup → Check Links**: it checks up to 300
 links, templates or final URL suffixes the way an ad platform will be handed
 them, and holds any that carry `t202id` to your trackers. It reads only and
-stores nothing, so a key with `trackers:read` may call it.
+stores nothing, so a key with `trackers:read` may call it. The complete JSON
+body, including escaping, must fit within 1 MiB (1,048,576 bytes). Split
+larger batches into multiple requests.
 
 ```bash
 curl -X POST https://your-domain.com/api/v3/trackers/check-links \

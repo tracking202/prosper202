@@ -113,15 +113,20 @@ func TestTrackerCheckLinksRefusesBeforeAnyRequest(t *testing.T) {
 	for i := 0; i <= trackingLinkMax; i++ {
 		many = append(many, "https://lp.example/?n=1")
 	}
+	oversize := []string{"tracker", "check-links"}
+	for i := 0; i < trackingLinkMax; i++ {
+		oversize = append(oversize, "https://lp.example/?q="+strings.Repeat("a", 4000))
+	}
 	cases := map[string]struct {
 		args []string
 		hint string
 	}{
-		"no links":       {[]string{"tracker", "check-links"}, "--file"},
-		"blank file":     {[]string{"tracker", "check-links", "--file", "BLANK"}, "--link"},
-		"missing file":   {[]string{"tracker", "check-links", "--file", "/nonexistent/links.txt"}, "one link a line"},
-		"too many":       {many, "runs of 300"},
-		"wrong platform": {[]string{"tracker", "check-links", "a=1", "--platform", "bing"}, ""},
+		"no links":                {[]string{"tracker", "check-links"}, "--file"},
+		"blank file":              {[]string{"tracker", "check-links", "--file", "BLANK"}, "--link"},
+		"missing file":            {[]string{"tracker", "check-links", "--file", "/nonexistent/links.txt"}, "one link a line"},
+		"encoded batch too large": {oversize, "smaller batches"},
+		"too many":                {many, "runs of 300"},
+		"wrong platform":          {[]string{"tracker", "check-links", "a=1", "--platform", "bing"}, ""},
 	}
 	for name, c := range cases {
 		_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, checkLinksAnswer })

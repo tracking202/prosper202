@@ -18,6 +18,9 @@ import (
 // trackingLinkMax is TrackingLinkLint::MAX_LINKS: the links one check takes.
 const trackingLinkMax = 300
 
+// The v3 HTTP intake bounds the encoded request, including JSON escaping.
+const trackingLinkRequestMaxBytes = 1_048_576
+
 // trackingLinkPlatforms is TrackingLinkLint::PLATFORMS' keys.
 var trackingLinkPlatforms = []string{"google", "microsoft", "meta", "tiktok", "linkedin"}
 
@@ -117,7 +120,7 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 			"variables its traffic source passes, and t202kw.\n\n" +
 			"Each link is ok, warn or break, with each issue and the link with every fix made, when that\n" +
 			"no longer breaks. Give the links as arguments, with --link (repeat it), or one a line with\n" +
-			"--file (- reads stdin); blank lines and # comments are skipped. At most 300 at once.\n" +
+			"--file (- reads stdin); blank lines and # comments are skipped. At most 300 links and 1 MiB of encoded JSON at once.\n" +
 			"--platform reads them as that platform's; left out, each link's platform is told from its\n" +
 			"macros or utm_source.\n" +
 			"Reads only and stores nothing; exits 0 whatever is found: read `counts` or each `status`\n" +
@@ -171,6 +174,12 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 			body := map[string]interface{}{"links": links}
 			if platform, _ := cmd.Flags().GetString("platform"); platform != "" {
 				body["platform"] = platform
+			}
+			// The body contains only strings and string slices, so JSON encoding cannot fail.
+			encoded, _ := json.Marshal(body)
+			if len(encoded) > trackingLinkRequestMaxBytes {
+				return validationError("the encoded link batch exceeds 1 MiB").
+					WithHint("Split the links into smaller batches to fit the encoded request limit.")
 			}
 			c, err := api.NewFromConfig()
 			if err != nil {

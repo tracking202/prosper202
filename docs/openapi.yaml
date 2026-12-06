@@ -2604,6 +2604,7 @@ paths:
         run, not stageable.
       operationId: checkTrackingLinks
       requestBody:
+        description: The complete encoded JSON body must fit within 1 MiB (1,048,576 bytes).
         required: true
         content:
           application/json:
@@ -2624,6 +2625,8 @@ paths:
                   nullable: true
                   enum: [google, microsoft, meta, tiktok, linkedin]
       responses:
+        "413":
+          description: The encoded JSON request exceeds 1 MiB. Send a smaller batch.
         "200":
           description: Each link checked, in the order sent
           content:
