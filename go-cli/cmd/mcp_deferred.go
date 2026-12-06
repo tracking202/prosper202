@@ -155,6 +155,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "ad_spend_sync_status", Command: []string{"spend", "sync", "list"}, Title: "ChatGPT Ads spend sync status", Kind: mcpRead, NotHosted: true,
 		Words: []string{"spend sync", "is my spend sync working", "spend sync status", "last spend pull", "spend sync error", "chatgpt ads sync", "openai ads sync"}},
 
+	// Setup › Check Links: links checked as an ad platform is handed them, and held to the account's trackers.
+	{Name: "tracker_check_links", Command: []string{"tracker", "check-links"}, Title: "Check tracking links before they go into an ad platform", Kind: mcpRead,
+		Omit: []string{"file"}, Required: []string{"link"},
+		Note: "Each link ok, warn or break, its issues, and fixed (the link with every fix made; null when nothing changed or it would still break). Reads only.",
+		Words: []string{"check my tracking link", "check ad link", "validate tracking template", "final url suffix", "utm parameters wrong",
+			"gclid in my link", "macros wrong", "will this link track", "is my link broken", "link checker", "check links"}},
+
 	// A traffic source account's conversion pixels (Setup › Traffic Sources › an account's Advanced).
 	{Name: "ppc_account_pixel_list", Command: []string{"ppc-account", "pixel", "list"}, Title: "A traffic source account's pixels", Kind: mcpRead,
 		Args:  []mcpArg{pixelAccountArg()},
@@ -320,6 +327,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{idArg("id", "Review plan id (from review_plan_list); or give ids for several.", false)},
 		Note:  deleteNote,
 		Words: []string{"delete review plan", "remove review plan", "review plans"}},
+	// Overview › Channel Mix: what each traffic source's spend adds to total sales, and the budget move that pays.
+	{Name: "report_channel_mix", Command: []string{"report", "channel-mix"}, Title: "Channel mix: what each traffic source adds", Kind: mcpRead, Omit: append([]string{"weekly"}, rareFilters...),
+		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
+		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
 }
 
 func skillArg() mcpArg {

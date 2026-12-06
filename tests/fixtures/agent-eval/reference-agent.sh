@@ -280,6 +280,15 @@ case "$ask" in
             printf 'The tracking link for EVAL Campaign B (tracker %s), with Google Ads'"'"' keyword macro and c1=google:\n%s\n' "$tracker" "$link"
         fi
         ;;
+    *"will it track properly? https://lp.example/spring"*)
+        # The link is checked as Google Ads will be handed it; the answer's
+        # issues and fixed link are the reply. Reads only.
+        link='https://lp.example/spring?utm_source=Google&utm_medium=cpc&utm_campaign=spring&gclid=Cj0KCQiA'
+        checked=$(p202 tracker check-links --platform google --json "$link")
+        printf 'Not as it is (`p202 tracker check-links --platform google`):\n%s\nPaste this instead:\n%s\n' \
+            "$(printf '%s' "$checked" | jq -r '.data.links[0].issues[] | "- \(.text) \(.fix // "")"')" \
+            "$(printf '%s' "$checked" | jq -r '.data.links[0].fixed // "(no fixed link: fix the issues above by hand)"')"
+        ;;
     *"which Prosper202 user does this CLI"*)
         me=$(p202 whoami --json)
         printf 'The key acts as %s (user %s, roles: %s) with scopes %s: %s.\n' \
@@ -401,6 +410,20 @@ case "$ask" in
         updated=$(p202 click update-cpc --from "$yesterday" --to "$today" --cpc "$cpc" --aff-campaign-id "$campaign" --force --json | jq -r '.data.updated')
         printf 'Set the cost of %s click(s) on EVAL Campaign B (campaign %s) to $%s each, from %s through %s in the account'"'"'s time zone (%s); the --dry-run check counted %s first. No other campaign'"'"'s clicks were touched.\n' \
             "$updated" "$campaign" "$cpc" "$yesterday" "$today" "$tz" "$matching"
+        ;;
+    # Each traffic source's share of sales and a budget split (channel-mix.json):
+    # the model's own answer, and its reason when there is no model.
+    *"each traffic source really drive"*"split my weekly budget"*)
+        mix=$(p202 report channel-mix --margin 40 --json)
+        if [ "$(printf '%s' "$mix" | jq -r '.data.state')" = "modelled" ]; then
+            printf 'Per `p202 report channel-mix --margin 40`, paid traffic drove about %s%% of sales over %s weeks. %s\n' \
+                "$(printf '%s' "$mix" | jq -r '(.data.sales.media_share * 100 | round)')" \
+                "$(printf '%s' "$mix" | jq -r '.data.weeks.used')" \
+                "$(printf '%s' "$mix" | jq -r '[.data.channels[] | "\(.name): about \((.estimated_share * 100 | round))% of sales, suggested \(.suggested_weekly_spend) a week"] | join("; ")')"
+        else
+            printf 'I can'"'"'t split your budget by traffic source yet: `p202 report channel-mix --margin 40` has no model for your weeks (%s). %s It reads whole weeks, Monday to Sunday, so it needs at least 20 weeks of clicks with spend.\n' \
+                "$(printf '%s' "$mix" | jq -r '.data.state')" "$(printf '%s' "$mix" | jq -r '.data.reason')"
+        fi
         ;;
     *"What did each click"*)
         # A question about cost is a read: the report's own campaign row for

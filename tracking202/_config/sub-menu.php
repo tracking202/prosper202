@@ -40,6 +40,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Mobile Apps', 'tracking202/setup/mobile_apps.php', ['mobile_apps.php']],
         ['Get LP Code', 'tracking202/setup/get_landing_code.php', ['get_landing_code.php', 'get_simple_landing_code.php', 'get_adv_landing_code.php']],
         ['Get Links', 'tracking202/setup/get_trackers.php', ['get_trackers.php']],
+        ['Check Links', 'tracking202/setup/check_links.php', ['check_links.php']],
         ['Postback/Pixel', 'tracking202/setup/get_postback.php', ['get_postback.php']],
         ['Offline Conversions', 'tracking202/setup/offline_conversions.php', ['offline_conversions.php']],
         ['Destinations', 'tracking202/setup/destinations.php', ['destinations.php']],
@@ -54,9 +55,11 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Week Parting', 'tracking202/overview/week-parting.php', ['week-parting.php']],
         ['Group Overview', 'tracking202/overview/group-overview.php', ['group-overview.php']],
     ];
-    // Late Sales is counts and money throughout, so it needs campaign data.
+    // Late Sales is counts and money throughout, and Channel Mix spend and
+    // sales throughout, so both need campaign data.
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Late Sales', 'tracking202/overview/late-sales.php', ['late-sales.php']];
+        $p202StripItems[] = ['Channel Mix', 'tracking202/overview/channel-mix.php', ['channel-mix.php']];
     }
 } elseif ($p202Nav2 === 'analyze') {
     $p202StripLabel = 'Analyze reports';

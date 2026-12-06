@@ -42,6 +42,7 @@ final class MysqlWebhookRepository
         'alert.conversions_stopped',
         'alert.spend_without_conversions',
         'alert.postback_refusals_spiked',
+        'alert.click_ids_missing',
         'alert.test',
     ];
 

@@ -117,7 +117,6 @@ final class AccountScopedJoinTest extends TestCase
     private const LTV_PRODUCT_SCOPE = 'the line items\' WHERE is $pcWhereClause, built above as `li.user_id = ?` and time bounds';
     private const LTV_PRODUCTS = 'the product of the account\'s own line items: a line item names only a product upserted for its account (MysqlCustomerRepository::upsertProduct($userId, …)); $mrrSubquery is the per-product MRR join after it, scoped `s.user_id = ?`';
     private const REVENUE_CONVERSION = 'the conversion of the account\'s own revenue event (`re.user_id = ?` or `r.user_id`): a revenue event is written for its conversion in the same account (MysqlConversionRepository::recordLocked())';
-    private const WEBHOOK_DELIVERY = 'the dispatcher reads every account\'s due deliveries with their own endpoint: a delivery is written only for a webhook read for the same account (MysqlWebhookRepository::enqueue(): `WHERE user_id = ?`)';
     private const AUTH_KEY = 'the comma join\'s WHERE ties it: `2u.user_id = 2a.user_id`, with `2a.user_id` the signed-in account';
     private const LEDGER_PARTS = 'the counted conversion rows of the report\'s own clicks: LedgerReportSql::partsTable() selects `lp.click_id IN (SELECT s.click_id FROM 202_dataengine s WHERE <the report\'s owner condition and window>)`, its goal join is tied, and a conversion is recorded only on its own account\'s click';
     private const DATA_SCOPE = 'ranks an install-wide region or ISP by the clicks the report reads: `2st.user_id = ` the integer DataScope::userId() returns, or every account\'s for the session that sees every campaign (DataScope); it names nothing an account owns';
@@ -155,6 +154,13 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/Alerts/ClickIdsMissingDetector.php' => [
+            'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? AND c.click_time < ?'
+                . ' AND c.click_filtered = 0 AND {LatestVisit::isLatest(\'c\')}' =>
+                'the driving table, scoped `c.user_id = ?` to the account; the runtime part is'
+                . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in'
+                . ' 202_click_latest_visits, and the traffic source join is tied `a.user_id = c.user_id`',
+        ],
         'api/v3/Controllers/SplitTestsController.php' => [
             'condition built at runtime | 202_conversion_logs | cl.user_id = de.user_id AND cl.click_id = de.click_id AND cl.click_payout <> 0 AND {$counted}' =>
                 'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',
@@ -303,9 +309,6 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Ltv/MysqlSubscriptionRepository.php' => [
             'no user_id tie | 202_subscriptions | customer_id = ?' => self::CUSTOMER_ROWS,
-        ],
-        '202-config/Ltv/MysqlWebhookRepository.php' => [
-            'no user_id tie | 202_ltv_webhooks | w.webhook_id = d.webhook_id' => self::WEBHOOK_DELIVERY,
         ],
         '202-config/Report/MysqlReportRepository.php' => [
             'table built at runtime | {$bd[\'table\']} | INNER JOIN {{$bd[\'table\']}} ref ON {$on}' => self::RUNTIME_CHECKED,

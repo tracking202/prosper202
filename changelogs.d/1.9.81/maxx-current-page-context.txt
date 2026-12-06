@@ -1,1 +1,1 @@
-Maxx direct visits now use the current landing-page recorder's click and signed context, with bounded readiness, consent and stale-response guards. Paired Maxx conversion webhooks carry persisted consent and suppress queued conversions after consent is withheld.
+-- Fixed: Maxx direct visits now use the current landing-page recorder's click and signed context, with bounded readiness, consent and stale-response guards. Paired Maxx conversion webhooks carry persisted consent and suppress queued conversions after consent is withheld.
