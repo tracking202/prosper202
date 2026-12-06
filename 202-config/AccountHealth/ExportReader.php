@@ -110,6 +110,9 @@ final class ExportReader
 
     // Match only a dimension word here. columnOf() validates the full normalized header.
     private const string REPORT_DIMENSION_TOKEN = '/(?<![a-z0-9])(?:campaign|ad|keywords?|criterion|search)(?![a-z0-9])/i';
+    private const string REPORT_SEPARATOR = 'Separate pasted reports with a blank line before each new report.';
+    private const string AMBIGUOUS_AD_CURRENCY = 'This export is ambiguous: ad text also fits a report with currency columns. '
+        . 'Separate pasted reports with a blank line. For a single ad report, include and populate its Ad ID column.';
     private const string AMBIGUOUS_TOTALS = 'The export has campaign names that could be campaign-type totals. Include campaign status and campaign IDs when you export it.';
 
     /** @var array<string, string>|null */
@@ -240,20 +243,11 @@ final class ExportReader
                 if (count(array_diff($r, [''])) === 0) {
                     continue;
                 }
-                if (
-                    self::mightContainReportHeader($r, $followsReportDates)
-                    && self::startsNewReport(
-                        $chunk,
-                        $offset,
-                        $rows,
-                        $r,
-                        $header,
-                        $cols,
-                        $delimiter,
-                        $followsReportDates
-                    )
-                ) {
-                    throw new \InvalidArgumentException('Separate pasted reports with a blank line before each new report.');
+                if (self::mightContainReportHeader($r, $followsReportDates)) {
+                    $boundaryError = self::reportBoundaryError($chunk, $offset, $rows, $r, $header, $cols, $delimiter, $followsReportDates);
+                    if ($boundaryError !== null) {
+                        throw new \InvalidArgumentException($boundaryError);
+                    }
                 }
                 $followsReportDates = count($r) === 1 && self::rangeIn($r) !== null;
                 foreach ($moneyColumns as $i => $_currency) {
@@ -616,7 +610,7 @@ final class ExportReader
      * @param list<string> $activeHeader
      * @param list<?string> $activeColumns
      */
-    private static function startsNewReport(
+    private static function reportBoundaryError(
         string $chunk,
         int $offset,
         \Generator $rows,
@@ -625,7 +619,7 @@ final class ExportReader
         array $activeColumns,
         string $activeDelimiter,
         bool $followsReportDates
-    ): bool {
+    ): ?string {
         $next = $rows->current() ?? [];
         $nextOffset = $rows->key() ?? strlen($chunk);
         $rawHeader = substr($chunk, $offset, $nextOffset - $offset);
@@ -640,7 +634,7 @@ final class ExportReader
                 continue;
             }
             if ($followsReportDates) {
-                return true;
+                return self::REPORT_SEPARATOR;
             }
             if ($next === []) {
                 continue;
@@ -667,12 +661,29 @@ final class ExportReader
                 $activeContinues,
                 requireRowCurrency: $activeContinues && $movesCurrency && !$changesHeaderUnit
             );
-            if ($candidateContinues) {
-                return true;
+            if (!$candidateContinues) {
+                continue;
             }
+            if (
+                $activeContinues && $movesCurrency && !$changesHeaderUnit
+                && preg_grep('/\Ah[0-9]+\z/', array_filter($activeColumns)) !== []
+            ) {
+                $adIdColumn = array_search('ad id', array_map([self::class, 'normalize'], $activeHeader), true);
+                if (
+                    $adIdColumn !== false
+                    && preg_match('/\A[1-9][0-9]*\z/', $current[$adIdColumn] ?? '') === 1
+                    && preg_match('/\A[1-9][0-9]*\z/', $next[$adIdColumn] ?? '') === 1
+                ) {
+                    continue;
+                }
+
+                return self::AMBIGUOUS_AD_CURRENCY;
+            }
+
+            return self::REPORT_SEPARATOR;
         }
 
-        return false;
+        return null;
     }
 
     /**
@@ -721,7 +732,7 @@ final class ExportReader
     {
         return in_array('campaign', $columns, true)
             && array_intersect(['cstatus', 'status', 'ctype'], $columns) !== []
-            && array_diff($columns, [null, 'campaign', 'status', ...self::CAMPAIGN_KEYS]) === [];
+            && array_diff($columns, [null, 'campaign', 'status', 'currency', 'currency_code', ...self::CAMPAIGN_KEYS]) === [];
     }
 
     /** @param list<?string> $columns @param list<string> $row */

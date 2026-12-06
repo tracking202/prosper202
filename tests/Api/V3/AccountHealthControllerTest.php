@@ -936,6 +936,11 @@ final class AccountHealthControllerTest extends TestCase
             [
                 ['Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
                     'Maple,Search,Enabled,Target ROAS,117,EUR'],
+                ['Campaign,Conv. value,Currency code,Clicks', 'Maple,48,TRY,9'],
+            ],
+            [
+                ['Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
+                    'Maple,Search,Enabled,Target ROAS,117,EUR'],
                 ['Campaign,Conv. value,Currency code,Clicks', 'Maple,48,USD,9'],
             ],
         ];
@@ -952,7 +957,7 @@ final class AccountHealthControllerTest extends TestCase
                     }
                 }
                 $compatible = $controller->check([
-                    'export' => $first . $newline . $newline . str_replace('USD', 'EUR', $second),
+                    'export' => $first . $newline . $newline . str_replace(['USD', 'TRY'], 'EUR', $second),
                 ])['data'];
                 self::assertSame(2, $compatible['read']['reports']);
                 self::assertSame(117.0, $compatible['totals']['cost']);
@@ -964,14 +969,22 @@ final class AccountHealthControllerTest extends TestCase
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
         foreach (["\n", "\r\n"] as $newline) {
-            foreach (['Campaign status', 'Status', 'Campaign type'] as $settingsColumn) {
+            $settings = [
+                ['Campaign,Campaign status', 'Maple,Enabled'],
+                ['Campaign,Status', 'Maple,Enabled'],
+                ['Campaign,Campaign type', 'Maple,Search'],
+                ['Campaign,Status,Currency code', 'Maple,Enabled,USD'],
+                ['Campaign,Campaign status,Daily budget,Currency code', 'Maple,Enabled,37,EUR'],
+                ['Campaign,Status,Budget,Currency', 'Maple,Enabled,8,USD'],
+            ];
+            foreach ($settings as $lastReport) {
                 $blocks = [
                     implode($newline, [
                         'Campaign,Campaign type,Campaign status,Bid strategy type,Cost,Currency code',
                         'Maple,Search,Enabled,Target ROAS,117,EUR',
                     ]),
                     implode($newline, ['Campaign,Conv. value,Currency code,Clicks', 'Maple,48,USD,9']),
-                    implode($newline, ['Campaign,' . $settingsColumn, $settingsColumn === 'Campaign type' ? 'Maple,Search' : 'Maple,Enabled']),
+                    implode($newline, $lastReport),
                 ];
                 foreach ([1 => 'Separate pasted reports', 2 => 'multiple currencies'] as $lines => $message) {
                     try {
@@ -999,6 +1012,42 @@ final class AccountHealthControllerTest extends TestCase
                 $result = $controller->check(['export' => $export])['data'];
                 self::assertSame(1, $result['read']['reports']);
                 self::assertSame(3, $result['read']['ads']);
+            }
+        }
+    }
+
+    public function testAdCopyThatAlsoFitsACurrencyReportGetsAnAmbiguityError(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        foreach (["\n", "\r\n"] as $newline) {
+            foreach (['Try', 'TRY', 'EUR', 'CAD', 'jpy'] as $headline) {
+                $report = [
+                    'Campaign,Ad group,Headline 1,Headline 2,Headline 3,Cost,Currency code',
+                    'Maple,Home,Desk,Shop,Today,10,EUR',
+                    'Campaign,Ad group,Currency code,Cost',
+                    'Maple,Home,' . $headline . ',2026',
+                ];
+                try {
+                    $controller->check(['export' => implode($newline, $report)]);
+                    self::fail('accepted an ambiguous report');
+                } catch (ValidationException $e) {
+                    $error = $e->getFieldErrors()['export'] ?? '';
+                    self::assertStringContainsString('This export is ambiguous', $error);
+                    self::assertStringContainsString('Separate pasted reports', $error);
+                    self::assertStringContainsString('Ad ID', $error);
+                }
+                $withIds = array_map(
+                    static fn (string $row, int $index): string => ($index === 0 ? 'Ad ID' : (string) (100 + $index)) . ',' . $row,
+                    $report,
+                    array_keys($report),
+                );
+                $identified = $controller->check(['export' => implode($newline, $withIds)])['data'];
+                self::assertSame(1, $identified['read']['reports']);
+                self::assertSame(3, $identified['read']['ads']);
+                $report[] = 'Maple,Home,Order today,Learn more,Ships now,7,EUR';
+                $unambiguous = $controller->check(['export' => implode($newline, $report)])['data'];
+                self::assertSame(1, $unambiguous['read']['reports']);
+                self::assertSame(4, $unambiguous['read']['ads']);
             }
         }
     }
