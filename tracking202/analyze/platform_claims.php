@@ -67,6 +67,9 @@ $sourceNames = array_column($sources, 'name', 'id');
 $fields = ['conv' => 'Claimed conversions', 'rev' => 'Claimed revenue', 'view' => 'Of which view-through'];
 $typed = ['conv' => [], 'rev' => [], 'view' => []];
 $fieldErrors = [];
+if (isset($_GET['claims_form']) && ($_GET['claims_complete'] ?? '') !== '1') {
+    $fieldErrors[] = 'The browser submission was cut short. Enable JavaScript and submit the form again.';
+}
 foreach ($fields as $field => $label) {
     if (!array_key_exists($field, $_GET)) {
         continue;
@@ -187,6 +190,7 @@ template_top('Platform Claims');
         <div>Claims are checked per traffic source. Add your ad platforms under Setup › Traffic Sources first.</div>
     </div>
 <?php } elseif ($sources !== []) { ?>
+    <input type="hidden" form="claims" name="claims_form" value="1">
     <div class="p202-table-wrap mb-3">
         <table class="table p202-table" id="claims-input">
             <caption class="visually-hidden">What each ad platform claims for the range</caption>
@@ -240,7 +244,9 @@ template_top('Platform Claims');
             </div>
         </div>
     </details>
+    <input type="hidden" form="claims" name="claims_complete" value="1">
     <p><button type="submit" class="btn btn-primary" form="claims">Check claims</button></p>
+    <script src="<?php echo $e($base . '/202-js/platform-claims.js'); ?>" defer></script>
 <?php } ?>
 
 <?php if (is_array($report)) {
