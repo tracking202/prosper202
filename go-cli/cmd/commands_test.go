@@ -154,8 +154,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 35,550 for the split-test commands, bringing it to 35,493.
 // Raised to 35,650 for ad fatigue, bringing it to 35,601.
 // Budget for the combined Ad Fatigue and test-plan commands.
-// Includes Channel Mix and tracker link checking.
-const briefCatalogBudget = 36300
+// Channel Mix and Platform Claims use 36227 bytes together.
+const briefCatalogBudget = 36500
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
