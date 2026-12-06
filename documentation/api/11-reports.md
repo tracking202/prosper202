@@ -683,6 +683,10 @@ cancellation counts from its effective date.
 The measured monthly price requires at least 20 active subscriptions with
 positive monthly recurring revenue in the account currency.
 
+The orders model measures the first counted sale and its refunds per lead.
+Later purchases on the same click still appear in the observed income totals
+and contribute to the repeat-order evidence when linked to a customer.
+
 The figures: `model` (`orders` or `subscription`), `order_value`,
 `monthly_churn_pct`, `repeat_orders_per_year`, `horizon_months` (1 to 60),
 `gross_margin_pct`, `payment_fees_pct`, `refund_rate_pct`,

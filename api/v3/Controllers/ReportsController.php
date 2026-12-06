@@ -461,6 +461,45 @@ class ReportsController
     }
 
     /**
+     * First counted sales of the window's leads, and their refunds, for Target Bids.
+     * A legacy lead without counted ledger sales uses its recorded click income.
+     *
+     * @param array<string, mixed> $params
+     * @return array{gross: float, refunded: float, sales: int}
+     */
+    public function firstOrderAmounts(array $params): array
+    {
+        [$where, $binds, $types] = $this->filtered($params);
+        $whereClause = 'WHERE de.leads > 0 AND ' . implode(' AND ', $where);
+        $counted = LedgerReportSql::countedPredicate('l');
+        $stmt = $this->prepare(
+            "WITH leads AS (
+                SELECT de.click_id, de.user_id, de.income FROM 202_dataengine de $whereClause
+            ), parts AS (
+                SELECT ld.income, l.conv_id, l.reverses_conv_id, l.click_payout,
+                    MIN(CASE WHEN l.reverses_conv_id IS NULL THEN l.conv_id END)
+                        OVER (PARTITION BY ld.click_id, ld.user_id) AS first_id
+                FROM leads ld
+                LEFT JOIN 202_conversion_logs l ON l.click_id = ld.click_id AND l.user_id = ld.user_id AND $counted
+            )
+            SELECT COALESCE(SUM(CASE WHEN conv_id IS NULL THEN income
+                        WHEN conv_id = first_id THEN click_payout ELSE 0 END), 0) AS gross,
+                COALESCE(-SUM(CASE WHEN reverses_conv_id <= first_id THEN click_payout ELSE 0 END), 0) AS refunded,
+                COALESCE(SUM(conv_id = first_id), 0) AS sales
+            FROM parts"
+        );
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'First-order amounts query failed');
+        $row = $this->resultOf($stmt, 'First-order amounts query failed')->fetch_assoc();
+        $stmt->close();
+        if ($row === null) {
+            throw new DatabaseException('First-order amounts query answered no row');
+        }
+
+        return ['gross' => (float) $row['gross'], 'refunded' => (float) $row['refunded'], 'sales' => (int) $row['sales']];
+    }
+
+    /**
      * The account's conversions the inbound log refused for naming no click
      * here (InboundLog::unmatched()), received in the summary's window:
      * `conversions`, and `complete`, false when the log's limits may have

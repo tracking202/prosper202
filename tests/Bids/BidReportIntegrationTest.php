@@ -676,14 +676,18 @@ final class BidReportIntegrationTest extends TestCase
      * rolled up, and $idle more clicks that did not convert.
      *
      * @param list<list<string>> $sales each sale's amount, then its refunds
+     * @param ?string $repeatPurchase optional second order per click, with a $10 reversal
      */
-    private static function soldCampaign(string $name, array $sales, int $idle): int
+    private static function soldCampaign(string $name, array $sales, int $idle, ?string $repeatPurchase = null): int
     {
         $u = self::USER;
         $campaign = self::campaign($u, $name, 30);
         $conn = new Connection(self::$db);
         $ledger = new MysqlConversionLedger($conn);
         $at = time() - 3600;
+        if ($repeatPurchase !== null) {
+            self::q("UPDATE 202_aff_campaigns SET payout_mode = 'accumulate' WHERE aff_campaign_id = $campaign");
+        }
         foreach ($sales as $sale) {
             $click = self::CLICK_BASE + ++self::$sold;
             $columns = "click_id = $click, user_id = $u, aff_campaign_id = $campaign, landing_page_id = 0,"
@@ -700,6 +704,14 @@ final class BidReportIntegrationTest extends TestCase
             foreach ($sale as $refund) {
                 $log('-' . $refund, ", reverses_conv_id = $sold");
             }
+            if ($repeatPurchase !== null) {
+                $repeat = $log($repeatPurchase, '');
+                $log('-10.00000', ", reverses_conv_id = $repeat");
+                $oneYearAgo = $at - 31557600;
+                self::q("INSERT INTO 202_customers SET user_id = $u, primary_ref = 'bids-repeat-$click',
+                    first_seen_time = $oneYearAgo, last_activity_time = $at, first_click_id = $click,
+                    order_count = 2, created_at = $oneYearAgo, updated_at = $at");
+            }
             $ledger->clickTransaction(
                 $click,
                 $u,
@@ -710,6 +722,32 @@ final class BidReportIntegrationTest extends TestCase
         self::row($u, $campaign, 0, $idle, 0, '0.00000', '0.00000');
 
         return $campaign;
+    }
+
+    public function testAccumulatedRepeatOrdersDoNotIncreaseTheMeasuredFirstPayment(): void
+    {
+        $campaign = self::soldCampaign('bids accumulated orders', array_fill(0, 25, ['50.00000']), 975, '80.00000');
+        $read = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        self::assertSame(120.0, $read['measured']['income_per_lead']);
+        self::assertSame(130.0, $read['measured']['income_per_lead_before_refunds']);
+        self::assertSame(250.0, $read['measured']['refund_amount']);
+        self::assertSame(['value' => 'orders', 'source' => 'default'], $read['inputs']['model']);
+        self::assertSame(['value' => 50.0, 'source' => 'measured'], $read['inputs']['order_value']);
+        self::assertSame(['value' => 0.0, 'source' => 'measured'], $read['inputs']['refund_rate_pct']);
+        $repeat = $read['inputs']['repeat_orders_per_year'];
+        self::assertSame('measured', $repeat['source']);
+        self::assertEqualsWithDelta(1.0, $repeat['value'], 0.001);
+        self::assertSame(50.0, $read['result']['first_sale_revenue']);
+        self::assertEqualsWithDelta(50 * (1 + 11 / 12 * $repeat['value']), $read['result']['lifetime_revenue'], 0.00001);
+
+        $small = self::soldCampaign('bids accumulated with refunds', array_fill(0, 10, ['50.00000', '20.00000']), 390, '80.00000');
+        $smallParams = ['aff_campaign_id' => (string) $small];
+        $net = $this->bids($smallParams);
+        self::assertSame(['value' => 0.0, 'source' => 'default'], $net['inputs']['refund_rate_pct']);
+        self::assertSame(['value' => 30.0, 'source' => 'measured'], $net['inputs']['order_value']);
+        $overridden = $this->bids($smallParams + ['refund_rate_pct' => '10']);
+        self::assertSame(['value' => 50.0, 'source' => 'measured'], $overridden['inputs']['order_value']);
+        self::assertSame(45.0, $overridden['result']['first_sale_profit']);
     }
 
     /**

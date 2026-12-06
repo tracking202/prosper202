@@ -138,7 +138,10 @@ final class BidReport
             $this->now ?? time()
         );
 
-        $measured = self::measured($traffic, $customers, (float) $campaign['aff_campaign_payout']);
+        $firstOrder = $traffic['total_leads'] > 0 && $traffic['total_conversions'] > 0
+            ? $reports->firstOrderAmounts($window)
+            : null;
+        $measured = self::measured($traffic, $customers, (float) $campaign['aff_campaign_payout'], $firstOrder);
         [$inputs, $platforms, $assumptions] = self::resolve($overrides, $saved, $measured);
         $currentSource = 'override';
         if ($current === null && $traffic['total_clicks'] > 0 && $traffic['avg_cpc'] > 0) {
@@ -253,18 +256,21 @@ final class BidReport
      * sale, ClickValueCalculator rule 4), and the engine takes the refund
      * rate off the price: so the price a refund rate is applied to is the
      * income before refunds, and the measured rate is the share of that
-     * income refunded, so that price × (1 − rate) is the income per lead
+     * income refunded, so that price × (1 − rate) is the value per lead
      * again whether a refund was of all of a sale or part of it. `income`
      * is the income before refunds: what tells "no sales" from "every sale
-     * refunded".
+     * refunded". The orders model takes the first counted sale per lead
+     * because it projects the later purchases separately.
      *
      * @param array<string, mixed> $traffic the summary's data
      * @param array<string, mixed> $customers MeasuredCustomers::forCampaign()
+     * @param array{gross: float, refunded: float, sales: int}|null $firstOrder
      * @return array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float,
      *     order_values: array{subscription: ?float, orders: ?float},
-     *     gross_order_values: array{subscription: ?float, orders: ?float}}
+     *     gross_order_values: array{subscription: ?float, orders: ?float},
+     *     refund_rates: array{subscription: ?float, orders: ?float}}
      */
-    private static function measured(array $traffic, array $customers, float $payout): array
+    private static function measured(array $traffic, array $customers, float $payout, ?array $firstOrder): array
     {
         $clicks = (int) $traffic['total_clicks'];
         $leads = (int) $traffic['total_leads'];
@@ -289,19 +295,21 @@ final class BidReport
         // A subscription's MRR is a price, before refunds, in both.
         $perLead = $leads > 0 && $gross > 0 ? max(0.0, $income) / $leads : null;
         $grossPerLead = $leads > 0 && $gross > 0 ? $gross / $leads : null;
+        $orderGross = $firstOrder['gross'] ?? $gross;
+        $orderRefund = max(0.0, $firstOrder['refunded'] ?? $refunded);
+        $orderSales = $firstOrder['sales'] ?? $conversions;
+        $firstPriceKnown = $orderGross > 0 || ($gross > 0 && $orderSales > 0);
+        $grossFirst = $leads > 0 && $firstPriceKnown ? max(0.0, $orderGross) / $leads : null;
+        $netFirst = $grossFirst === null ? null : max(0.0, $orderGross - $orderRefund) / $leads;
         $enoughPrices = $customers['subscriptions_priced'] >= MeasuredCustomers::MIN_SAMPLE;
         $mrr = $enoughSubs && $enoughPrices && $customers['monthly_price'] > 0
             ? (float) $customers['monthly_price'] : null;
-        $orderValues = ['subscription' => $mrr ?? $perLead, 'orders' => $perLead];
-        $grossOrderValues = ['subscription' => $mrr ?? $grossPerLead, 'orders' => $grossPerLead];
+        $orderValues = ['subscription' => $mrr ?? $perLead, 'orders' => $netFirst];
+        $grossOrderValues = ['subscription' => $mrr ?? $grossPerLead, 'orders' => $grossFirst];
         $refundShare = $gross > 0 ? min(100.0, $refunded / $gross * 100) : 0.0;
         if ($customers['customers'] >= MeasuredCustomers::MIN_SAMPLE && $customers['repeat_orders_per_year'] !== null) {
             $inputs['repeat_orders_per_year'] = min(365.0, $customers['repeat_orders_per_year']);
         }
-        if ($conversions >= MeasuredCustomers::MIN_SAMPLE) {
-            $inputs['refund_rate_pct'] = $refundShare;
-        }
-
         return [
             'inputs' => $inputs,
             'shown' => [
@@ -329,6 +337,11 @@ final class BidReport
         ] + [
             'payout' => $payout, 'income' => $gross,
             'order_values' => $orderValues, 'gross_order_values' => $grossOrderValues,
+            'refund_rates' => [
+                'subscription' => $conversions >= MeasuredCustomers::MIN_SAMPLE ? $refundShare : null,
+                'orders' => $orderSales >= MeasuredCustomers::MIN_SAMPLE && $orderGross > 0
+                    ? min(100.0, $orderRefund / $orderGross * 100) : null,
+            ],
         ];
     }
 
@@ -340,7 +353,8 @@ final class BidReport
      * @param Economics $saved
      * @param array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float,
      *     order_values: array{subscription: ?float, orders: ?float},
-     *     gross_order_values: array{subscription: ?float, orders: ?float}} $measured
+     *     gross_order_values: array{subscription: ?float, orders: ?float},
+     *     refund_rates: array{subscription: ?float, orders: ?float}} $measured
      * @return array{
      *     0: array<string, array{value: mixed, source: string}>,
      *     1: array{list: list<array{name: string, ctr_pct: float, converts_pct: float}>, source: string},
@@ -352,11 +366,6 @@ final class BidReport
         $inputs = [];
         // The measured order value a refund rate is applied to is the one
         // before refunds; with none applied, the one after (measured()).
-        // A rate given is applied, 0 included.
-        $refundApplied = ($overrides['refund_rate_pct'] ?? null) !== null
-            || $saved['refund_rate_pct'] !== null
-            || array_key_exists('refund_rate_pct', $measured['inputs']);
-        $orderValues = $measured[$refundApplied ? 'gross_order_values' : 'order_values'];
         foreach (CampaignEconomics::FIELDS as $field) {
             if ($field === 'platforms') {
                 continue;
@@ -366,8 +375,10 @@ final class BidReport
             } elseif ($saved[$field] !== null) {
                 $inputs[$field] = ['value' => $saved[$field], 'source' => 'saved'];
             } elseif ($field === 'order_value') {
-                // model comes first in FIELDS, so it is resolved by now.
-                $measuredValue = $orderValues[$inputs['model']['value']] ?? null;
+                $model = $inputs['model']['value'];
+                // The model comes before order_value. A supplied rate, including zero, uses gross.
+                $refundRate = $overrides['refund_rate_pct'] ?? $saved['refund_rate_pct'] ?? $measured['refund_rates'][$model];
+                $measuredValue = $measured[$refundRate !== null ? 'gross_order_values' : 'order_values'][$model];
                 $inputs[$field] = match (true) {
                     $measuredValue !== null => ['value' => $measuredValue, 'source' => 'measured'],
                     // The payout stands in only for income there is none of:
@@ -376,6 +387,8 @@ final class BidReport
                         => ['value' => $measured['payout'], 'source' => 'payout'],
                     default => ['value' => null, 'source' => 'default'],
                 };
+            } elseif ($field === 'refund_rate_pct' && $measured['refund_rates'][$inputs['model']['value']] !== null) {
+                $inputs[$field] = ['value' => $measured['refund_rates'][$inputs['model']['value']], 'source' => 'measured'];
             } elseif (array_key_exists($field, $measured['inputs'])) {
                 $inputs[$field] = ['value' => $measured['inputs'][$field], 'source' => 'measured'];
             } elseif ($field === 'model') {
