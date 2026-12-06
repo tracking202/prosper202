@@ -369,10 +369,10 @@ final class WasteFixes
         return self::oneLine(str_replace(['[', ']', '"'], ' ', self::oneLine($name)));
     }
 
-    /** What an exact negative matches: the term, case and spacing folded, as the platforms match it. */
+    /** Match terms conservatively across platforms, including periods Google Ads ignores. */
     private static function exactKey(array $row): string
     {
-        return mb_strtolower(self::exactTerm($row), 'UTF-8');
+        return mb_strtolower(self::oneLine(str_replace('.', '', self::exactTerm($row))), 'UTF-8');
     }
 
     /** exactKey() of a row named $name. */

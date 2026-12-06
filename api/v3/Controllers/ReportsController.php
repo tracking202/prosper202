@@ -814,7 +814,10 @@ class ReportsController
             : array_values(array_filter($scored, static fn (array $r): bool => in_array($r['verdict'], $verdicts, true)));
 
         return [
-            'data' => array_slice($listed, $offset, $limit),
+            'data' => array_map(static function (array $row): array {
+                $row['overspend'] = round($row['overspend'], 2);
+                return $row;
+            }, array_slice($listed, $offset, $limit)),
             'breakdown' => $breakdownType,
             'show' => $show,
             'totals' => WasteScorer::totals($scored),
@@ -824,7 +827,12 @@ class ReportsController
                 'total_income' => $account['total_income'],
             ],
             'model' => $model?->describe(),
-            'word_drains' => $drains,
+            'word_drains' => array_map(static function (array $drain): array {
+                $drain['total_cost'] = round($drain['total_cost'], 2);
+                $drain['total_income'] = round($drain['total_income'], 2);
+                $drain['overspend'] = round($drain['overspend'], 2);
+                return $drain;
+            }, $drains),
             'word_drains_limited' => $phraseLimit,
             'fixes' => WasteFixes::forPlatforms(
                 $breakdownType,

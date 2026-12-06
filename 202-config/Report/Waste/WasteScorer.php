@@ -146,7 +146,7 @@ final class WasteScorer
             'odds' => $a['odds'],
             'action' => $a['action'],
             'bid_adjust' => $a['bid_adjust'],
-            'overspend' => round($a['overspend'], 2),
+            'overspend' => $a['overspend'],
             'est_cpa' => round(GammaPoisson::shrunkCost($conversions, $cost, $prior, $estimatePriorSpend), 2),
             'target_cpa' => round($a['target'], 2),
             'spend_to_be_sure' => ceil(GammaPoisson::spendToBeSure(
@@ -317,10 +317,10 @@ final class WasteScorer
             $drains[] = [
                 'phrase' => (string) $phrase,
                 'rows' => $g['rows'],
-                'total_cost' => round($g['cost'], 2),
+                'total_cost' => $g['cost'],
                 'total_leads' => $g['conv'],
-                'total_income' => round($g['income'], 2),
-                'overspend' => round($overspend, 2),
+                'total_income' => $g['income'],
+                'overspend' => $overspend,
                 'sure' => self::percent($odds),
                 'examples' => $g['examples'],
             ];
@@ -379,18 +379,23 @@ final class WasteScorer
      */
     public static function gramsOf(string $name): array
     {
-        $clean = preg_replace("/[^\\p{L}\\p{N}\\s'-]/u", ' ', mb_strtolower($name, 'UTF-8'));
+        $clean = preg_replace("/[^\\p{L}\\p{N}\\s'-]/u", ' ', mb_strtolower(str_replace('.', '', $name), 'UTF-8'));
         if ($clean === null) {
             return []; // not valid UTF-8: no words to read
         }
         $stop = array_flip(self::STOP_WORDS);
-        $tokens = array_values(array_filter(
-            preg_split('/\s+/u', $clean, -1, PREG_SPLIT_NO_EMPTY) ?: [],
-            static fn (string $w): bool => mb_strlen($w, 'UTF-8') > 1 && !isset($stop[$w])
-        ));
-        $own = array_fill_keys($tokens, true);
-        for ($i = 0; $i + 1 < count($tokens); $i++) {
-            $own[$tokens[$i] . ' ' . $tokens[$i + 1]] = true;
+        $own = [];
+        $previous = null;
+        foreach (preg_split('/\s+/u', $clean, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $token) {
+            if (mb_strlen($token, 'UTF-8') <= 1 || isset($stop[$token])) {
+                $previous = null;
+                continue;
+            }
+            $own[$token] = true;
+            if ($previous !== null) {
+                $own[$previous . ' ' . $token] = true;
+            }
+            $previous = $token;
         }
 
         return $own;

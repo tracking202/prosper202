@@ -176,6 +176,19 @@ final class WasteFixesTest extends TestCase
         self::assertSame('free shoes', WasteFixes::exactKeyOf("[Free\tShoes]"));
     }
 
+    public function testPeriodsCannotHideAnExactNegativeConflict(): void
+    {
+        $rows = [self::cut('free shoes.', 200.0), self::cut('free hats', 100.0)];
+        $converting = ['name' => 'free shoes', 'verdict' => 'ok', 'action' => null, 'overspend' => 0.0];
+        $exact = WasteFixes::forPlatforms('keyword', [...$rows, $converting], [], ['google'])['google']['lists'][0];
+        self::assertSame('[free hats]', $exact['text']);
+        $exact = WasteFixes::forPlatforms(
+            'keyword', $rows, [], ['google'], keptKeys: [WasteFixes::exactKeyOf('free shoes') => true]
+        )['google']['lists'][0];
+        self::assertSame('[free hats]', $exact['text']);
+        self::assertSame(WasteFixes::exactKeyOf('Fifth Ave'), WasteFixes::exactKeyOf('Fifth Ave.'));
+    }
+
     public function testExactNegativesAreListedOnceWithEveryRowTheyCover(): void
     {
         $rows = [

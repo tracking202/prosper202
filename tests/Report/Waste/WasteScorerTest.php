@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Report\Waste;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Report\Waste\WasteFixes;
 use Prosper202\Report\Waste\WasteModel;
 use Prosper202\Report\Waste\WasteScorer;
 
@@ -175,6 +176,40 @@ final class WasteScorerTest extends TestCase
         self::assertSame(1, $t['watch_rows']);
         self::assertSame(1690.0, $t['spend']);
         self::assertSame(5, $t['rows']);
+    }
+
+    public function testTotalsAndFixListsKeepSubCentSpendUntilAfterSumming(): void
+    {
+        $scorer = new WasteScorer(WasteModel::settle(0.0001, null, null, 0.4, 0, 0));
+        $rows = [];
+        for ($i = 0; $i < 100; $i++) {
+            $rows[] = self::row('free ' . $i, 0.004, 0.0);
+        }
+        $scored = $scorer->score($rows);
+        $totals = WasteScorer::totals($scored);
+        self::assertSame([0.4, 0.4, 100], [$totals['spend'], $totals['wasted'], $totals['wasted_rows']]);
+        $lists = WasteFixes::forPlatforms('keyword', $scored, $scorer->wordDrains($rows), ['google'])['google']['lists'];
+        self::assertSame(0.4, $lists[0]['saves']);
+        self::assertSame(0.4, $lists[1]['saves']);
+    }
+
+    public function testPhraseNegativesUseConsecutiveWords(): void
+    {
+        $rows = [
+            self::row('flowers for delivery', 300.0, 0.0),
+            self::row('flowers and delivery', 300.0, 0.0),
+            self::row('flowers with delivery', 300.0, 0.0),
+            self::row('flowers roses', 5.0, 2.0),
+            self::row('local delivery', 5.0, 2.0),
+        ];
+        self::assertSame([], self::cpa()->wordDrains($rows));
+        $adjacent = ['flowers delivery east', 'flowers delivery west', 'flowers delivery north'];
+        foreach ($adjacent as $query) {
+            $rows[] = self::row($query, 300.0, 0.0);
+        }
+        $drains = self::cpa()->wordDrains($rows);
+        self::assertSame(['flowers delivery'], array_column($drains, 'phrase'));
+        self::assertSame([3, 900.0], [$drains[0]['rows'], $drains[0]['overspend']]);
     }
 
     public function testAFigureThatIsNotANumberIsRefused(): void
