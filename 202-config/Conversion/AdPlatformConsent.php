@@ -20,7 +20,7 @@ use Prosper202\Database\Connection;
  */
 final class AdPlatformConsent
 {
-    public const REFUSED = 'withheld: the visitor refused consent (p202_consent)';
+    public const REFUSED = 'withheld: the visitor refused consent (p202_consent or Global Privacy Control)';
     public const UNREAD = 'withheld: whether the visitor refused consent could not be read';
 
     private function __construct(private readonly ?string $withheld)
