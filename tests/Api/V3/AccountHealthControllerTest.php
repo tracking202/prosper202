@@ -629,14 +629,30 @@ final class AccountHealthControllerTest extends TestCase
                 self::assertStringContainsString('cover different dates', $e->getFieldErrors()['export'] ?? '');
             }
         }
-        foreach ([$spend . $conversions, $conversions . $spend] as $export) {
-            try {
-                (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export]);
-                self::fail('accepted campaign reports without a blank separator');
-            } catch (ValidationException $e) {
-                self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
+        foreach (
+            [
+            $conversions,
+            str_replace(["Campaign,Impr.,Clicks,Conversions", "Maple,600,100,5"], ["Impr.,Campaign,Clicks,Conversions", "600,Maple,100,5"], $conversions),
+            str_replace(["Campaign,Impr.,Clicks,Conversions", "Maple,600,100,5"], ["Campaign status,Campaign,Clicks,Conversions", "Enabled,Maple,100,5"], $conversions),
+            ] as $second
+        ) {
+            foreach ([$spend . $second, $second . $spend] as $export) {
+                try {
+                    (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export]);
+                    self::fail('accepted campaign reports without a blank separator');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString('Separate pasted reports', $e->getFieldErrors()['export'] ?? '');
+                }
             }
         }
+    }
+
+    public function testADataRowCanUseNamesThatAlsoAppearInHeaders(): void
+    {
+        $export = "Campaign,Ad group,Keyword,Clicks,Cost (EUR),Conversions\nCampaign,Desk,Clicks,23,28,1\n";
+        $data = (new AccountHealthController(new FakeMysqliConnection(), 1))->check(['export' => $export])['data'];
+        self::assertSame(28.0, $data['totals']['cost']);
+        self::assertSame(1, $data['read']['keywords']);
     }
 
     /** @return iterable<string, array{string, string, list<float|null>}> */

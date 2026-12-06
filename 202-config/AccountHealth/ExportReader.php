@@ -231,13 +231,8 @@ final class ExportReader
                 if (count(array_diff($r, [''])) === 0) {
                     continue;
                 }
-                // A campaign header pasted without a separator must not
-                // let the next report's metrics fall under these columns.
-                if (isset($idx['campaign']) && self::columnOf($r[$idx['campaign']] ?? '') === 'campaign') {
-                    $repeated = array_intersect(self::ADDITIVE_METRICS, array_map([self::class, 'columnOf'], $r));
-                    if ($repeated !== []) {
-                        throw new \InvalidArgumentException('Separate pasted reports with a blank line before each new report.');
-                    }
+                if (self::looksLikeReportHeader($r)) {
+                    throw new \InvalidArgumentException('Separate pasted reports with a blank line before each new report.');
                 }
                 foreach ($moneyColumns as $i => $_currency) {
                     if (preg_match(self::TOTAL_LABEL, $r[$i] ?? '') === 1) {
@@ -526,6 +521,26 @@ final class ExportReader
                 yield $chunk;
             }
         }
+    }
+
+    /** @param list<string> $cells */
+    private static function looksLikeReportHeader(array $cells): bool
+    {
+        // Check both the usual columns and differently ordered reports, without normalizing every regular data row.
+        if (preg_grep('/\A\s*(?:campaign(?: name)?|ad group(?: name)?|(?:search |negative )?keywords?(?: text)?|criterion|search term|search query|ad type)\s*\z/iu', $cells) === []) {
+            return false;
+        }
+        $keys = array_map([self::class, 'columnOf'], $cells);
+        if (array_intersect(self::ADDITIVE_METRICS, $keys) === []) {
+            return false;
+        }
+        foreach ($cells as $i => $cell) {
+            if ($keys[$i] === null && is_finite(Numbers::num($cell))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** The column a header names, or null: headlines and descriptions are h1…h15, d1…d4, their pins hp1, dp1. */
