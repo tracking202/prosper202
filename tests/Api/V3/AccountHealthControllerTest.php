@@ -1052,6 +1052,29 @@ final class AccountHealthControllerTest extends TestCase
         }
     }
 
+    public function testPopulatedAdIdsResolveAmbiguousAdsWithoutHeadlines(): void
+    {
+        $controller = new AccountHealthController(new FakeMysqliConnection(), 1);
+        $layouts = [
+            ['Description 1,Description 2', 'Desk,Shop'],
+            ['Ad type,Description 1', 'Responsive search ad,Shop'],
+            ['Ad strength,Description 1', 'Good,Shop'],
+        ];
+        foreach (["\n", "\r\n"] as $newline) {
+            foreach ($layouts as [$columns, $cells]) {
+                $report = [
+                    'Ad ID,Campaign,Ad group,' . $columns . ',Cost,Currency code',
+                    '101,Maple,Home,' . $cells . ',10,EUR',
+                    '102,Campaign,Ad group,Currency code,Cost',
+                    '103,Maple,Home,Try,2026',
+                ];
+                $result = $controller->check(['export' => implode($newline, $report)])['data'];
+                self::assertSame(1, $result['read']['reports']);
+                self::assertSame(3, $result['read']['ads']);
+            }
+        }
+    }
+
     public function testHeaderLikeAdRowsDoNotCorroborateACampaignSettingsBoundary(): void
     {
         $controller = new AccountHealthController(new FakeMysqliConnection(), 1);

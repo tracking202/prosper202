@@ -214,11 +214,10 @@ final class ExportReader
                 $idx['keyword'] = $idx['negkw'];
             }
             $neg = isset($idx['negkw']);
-            $hasHeadlineColumn = preg_grep('/\Ah[0-9]+\z/', array_keys($idx)) !== [];
             $report = match (true) {
                 isset($idx['term']) => 'term',
                 isset($idx['keyword']) => 'keyword',
-                isset($idx['adtype']) || $hasHeadlineColumn || isset($idx['strength']) => 'ad',
+                self::hasAdReportColumns(array_keys($idx)) => 'ad',
                 isset($idx['adgroup']) => 'adgroup',
                 default => 'campaign',
             };
@@ -666,7 +665,7 @@ final class ExportReader
             }
             if (
                 $activeContinues && $movesCurrency && !$changesHeaderUnit
-                && preg_grep('/\Ah[0-9]+\z/', array_filter($activeColumns)) !== []
+                && self::hasAdReportColumns($activeColumns)
             ) {
                 $adIdColumn = array_search('ad id', array_map([self::class, 'normalize'], $activeHeader), true);
                 if (
@@ -717,6 +716,13 @@ final class ExportReader
         return self::hasNegativeReportColumns($columns)
             || (array_intersect(self::REPORT_DIMENSIONS, $columns) !== []
                 && array_intersect(self::ADDITIVE_METRICS, $columns) !== []);
+    }
+
+    /** @param list<?string> $columns */
+    private static function hasAdReportColumns(array $columns): bool
+    {
+        return array_intersect(['adtype', 'strength'], $columns) !== []
+            || preg_grep('/\A[hd][0-9]+\z/', array_filter($columns)) !== [];
     }
 
     /** @param list<?string> $columns */
@@ -1314,10 +1320,10 @@ final class ExportReader
     private function add(int $bi, array $r): void
     {
         $s = fn (string $k): string => isset($r[$k]) && $r[$k] !== '' ? $this->same((string) $r[$k]) : '';
-        $hasHeadline = false;
+        $hasAdCopy = false;
         foreach ($r as $k => $v) {
-            if (preg_match('/^h[0-9]/', (string) $k) === 1 && $v !== '' && $v !== false) {
-                $hasHeadline = true;
+            if (preg_match('/\A[hd][0-9]+\z/', (string) $k) === 1 && $v !== '' && $v !== false) {
+                $hasAdCopy = true;
                 break;
             }
         }
@@ -1327,7 +1333,7 @@ final class ExportReader
             $kind = 'neg';
         } elseif ($s('keyword') !== '') {
             $kind = 'kw';
-        } elseif ($hasHeadline || $s('adtype') !== '' || $s('strength') !== '') {
+        } elseif ($hasAdCopy || $s('adtype') !== '' || $s('strength') !== '') {
             $kind = 'ad';
         } elseif ($s('adgroup') !== '') {
             $kind = 'ag';

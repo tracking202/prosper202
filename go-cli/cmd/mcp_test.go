@@ -287,6 +287,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 	"report_breakeven":          {"aff_campaign_id": "1"},
 	"report_client":             {"period": "last30"},
 	"report_account_health":     {"export": "Campaign,Cost\nBrand,10"},
+	"report_bids":               {"aff_campaign_id": "1"},
 	"forecast":                  {"metric": "clicks"},
 	"click_filter_test":         {"ip": "203.0.113.7"},
 	"destination_check_payload": {"payload": `{"data":[{"event_name":"Purchase"}]}`},
