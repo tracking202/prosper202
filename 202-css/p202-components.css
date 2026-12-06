@@ -8,7 +8,7 @@
  *   .p202-tabs          the in-page tab strip (a .nav.nav-tabs restyled)
  *   .p202-panel         a titled card with a count and a filter slot
  *   .p202-tile          a KPI tile (label, number, sub-line, tone)
- *   .p202-curve         an SVG line chart (grid, axis labels, range band, line, points)
+ *   .p202-cohort-curve  an SVG line chart (grid, axis labels, range band, line, points)
  *   .p202-pill          a status pill in five tones
  *   .p202-table         the report table (uppercase headers, totals row);
  *                       .p202-sort is a sortable column's header button
