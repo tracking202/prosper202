@@ -103,13 +103,27 @@ function db(): PDO
     return $pdo;
 }
 
-function canonical(mixed $value): mixed
+function canonical(mixed $value): string
 {
-    if (is_array($value) && !array_is_list($value)) {
+    if (is_float($value)) {
+        $number = rtrim(rtrim(sprintf('%.6F', $value), '0'), '.');
+
+        return $number === '-0' ? '0' : $number;
+    }
+    if (is_array($value)) {
+        if (array_is_list($value)) {
+            return '[' . implode(',', array_map('canonical', $value)) . ']';
+        }
         ksort($value, SORT_STRING);
+        $parts = [];
+        foreach ($value as $key => $item) {
+            $parts[] = canonical((string) $key) . ':' . canonical($item);
+        }
+
+        return '{' . implode(',', $parts) . '}';
     }
 
-    return is_array($value) ? array_map('canonical', $value) : $value;
+    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 }
 
 function onGrid(mixed $value, float $step, float $min, float $max): bool
@@ -185,7 +199,7 @@ function checkValues(string $tool, mixed $values): void
     }
     grid($v['revenue_kept_12'], 0.05, 0, 3, "$p.revenue_kept_12", true);
     if (!$any && $v['revenue_kept_12'] === null) {
-        throw new Refusal(422, 'every churn value and revenue_kept_12 are null', "$p.revenue_kept_12");
+        throw new Refusal(422, 'every churn value and revenue_kept_12 are null; send nothing instead', "$p.churn");
     }
     if ($churn['1'] !== null && $churn['1'] >= 0.60 - 1e-9 && $v['revenue_kept_12'] !== null && $v['revenue_kept_12'] > 1 + 1e-9) {
         throw new Refusal(422, 'impossible with churn 1 at 0.60', "$p.revenue_kept_12");
@@ -305,6 +319,24 @@ try {
 
     $owner = $identity['api_key'];
 
+    $responseFile = (string) getenv('BENCHMARKS_STANDIN_RESPONSE_FILE');
+    if ($responseFile !== '') {
+        $responsesJson = file_get_contents($responseFile);
+        if ($responsesJson === false) {
+            throw new RuntimeException('could not read the stand-in response file');
+        }
+        $responses = json_decode($responsesJson, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($responses)) {
+            throw new RuntimeException('the stand-in response file must contain an object');
+        }
+        if (array_key_exists($endpoint, $responses)) {
+            if (!is_array($responses[$endpoint])) {
+                throw new RuntimeException('the stand-in response body must be an object');
+            }
+            answer(200, $responses[$endpoint]);
+        }
+    }
+
     if ($endpoint === 'accepted') {
         answer(200, ['ok' => true, 'privacy' => ['epsilon_release' => 1.0, 'releases_per_year' => 2],
             'tools' => array_map(static fn ($t, $v) => ['tool' => $t, 'version' => $v, 'fields' => STAT_FIELDS[$t]], array_keys(TOOLS), TOOLS)]);
@@ -313,6 +345,12 @@ try {
     if ($endpoint === 'contribute') {
         $id = contributor($body);
         exactKeys($body, ['identity', 'contributor_id', 'contribution'], '');
+        if (
+            is_array($body['contribution']) && ($body['contribution'] === [] || !array_is_list($body['contribution']))
+            && !array_key_exists('replaces', $body['contribution'])
+        ) {
+            $body['contribution']['replaces'] = false;
+        }
         $c = exactKeys($body['contribution'] ?? null, ['tool', 'version', 'period', 'encoding', 'replaces', 'group', 'values'], 'contribution');
         if (!is_string($c['tool']) || !isset(TOOLS[$c['tool']])) {
             throw new Refusal(422, 'unknown tool', 'contribution.tool');
@@ -331,21 +369,37 @@ try {
         }
         $g = group($c['tool'], $c['group'], 'contribution.group');
         checkValues($c['tool'], $c['values']);
-        $canonical = json_encode(canonical(['group' => $g, 'values' => $c['values']]), JSON_PRESERVE_ZERO_FRACTION);
-        $stmt = $pdo->prepare('SELECT body, receipt FROM rows WHERE install = ? AND contributor = ? AND tool = ? AND version = ? AND period = ?');
+        $canonical = canonical(['group' => $g, 'values' => $c['values']]);
+        $ack = [
+            'tool' => $c['tool'], 'version' => $c['version'], 'period' => $c['period'],
+            'sha256' => hash('sha256', $canonical),
+        ];
+        $stmt = $pdo->prepare(
+            'SELECT body FROM rows'
+                . ' WHERE install = ? AND contributor = ? AND tool = ? AND version = ? AND period = ?'
+        );
         $stmt->execute([$install, $id, $c['tool'], $c['version'], $c['period']]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if ($row !== false && $row['body'] === $canonical) {
-            answer(200, ['ok' => true, 'status' => 'already_stored', 'receipt_id' => $row['receipt']]);
+            $pdo->prepare(
+                'UPDATE rows SET owner = ?'
+                    . ' WHERE install = ? AND contributor = ? AND tool = ? AND version = ? AND period = ?'
+            )->execute([$owner, $install, $id, $c['tool'], $c['version'], $c['period']]);
+            answer(200, ['ok' => true, 'status' => 'already_stored'] + $ack);
         }
         if ($row !== false && !$c['replaces']) {
-            throw new Refusal(409, 'a different contribution is stored for ' . $c['tool'] . ' v' . $c['version'] . ' ' . $c['period'], 'contribution.period');
+            throw new Refusal(
+                409,
+                'a different contribution is already stored for ' . $c['tool'] . ' version ' . $c['version']
+                    . ', period ' . $c['period'] . ', for this contributor; send replaces: true to replace it',
+                'contribution.replaces'
+            );
         }
-        $receipt = 'rcpt_' . bin2hex(random_bytes(8));
         $pdo->prepare('INSERT OR REPLACE INTO rows VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([
-            $install, $owner, $id, $c['tool'], $c['version'], $c['period'], $canonical, json_encode($g), json_encode($c['values'], JSON_PRESERVE_ZERO_FRACTION), $receipt,
+            $install, $owner, $id, $c['tool'], $c['version'], $c['period'],
+            $canonical, json_encode($g), json_encode($c['values'], JSON_PRESERVE_ZERO_FRACTION), null,
         ]);
-        answer(200, ['ok' => true, 'status' => $row === false ? 'stored' : 'replaced', 'receipt_id' => $receipt]);
+        answer(200, ['ok' => true, 'status' => $row === false ? 'stored' : 'replaced'] + $ack);
     }
 
     if ($endpoint === 'delete') {
@@ -355,18 +409,19 @@ try {
         if ($tool !== null && (!is_string($tool) || !isset(TOOLS[$tool]))) {
             throw new Refusal(422, 'unknown tool', 'tool');
         }
-        $deleted = array_fill_keys(array_keys(TOOLS), 0);
+        $tools = $tool === null ? array_keys(TOOLS) : [$tool];
+        $deleted = [];
         $pdo->beginTransaction();
-        foreach (array_keys(TOOLS) as $each) {
-            if ($tool !== null && $tool !== $each) {
-                continue;
-            }
+        foreach ($tools as $each) {
             $stmt = $pdo->prepare('DELETE FROM rows WHERE install = ? AND contributor = ? AND tool = ?');
             $stmt->execute([$install, $id, $each]);
             $deleted[$each] = $stmt->rowCount();
         }
         $pdo->commit();
-        answer(200, ['ok' => true, 'receipt_id' => 'del_' . bin2hex(random_bytes(8)), 'deleted' => $deleted, 'published' => PUBLISHED]);
+        answer(200, [
+            'ok' => true, 'receipt_id' => bin2hex(random_bytes(16)),
+            'deleted' => (object) $deleted, 'published' => PUBLISHED,
+        ]);
     }
 
     if ($endpoint === 'read') {
@@ -428,7 +483,7 @@ try {
                 'privacy' => ['mechanism' => 'laplace', 'epsilon' => 1.0, 'releases_per_year' => 2], 'stats' => $stats,
             ]]);
         }
-        throw new Refusal(404, 'no level has enough owners for any field yet');
+        throw new Refusal(404, 'nothing published for this group yet');
     }
 
     throw new Refusal(404, 'no such endpoint: ' . $path);

@@ -188,7 +188,7 @@ final class SharingIntegrationTest extends TestCase
         $payload = PayloadBuilder::contribution(new FatigueWear(), Figures::fatigue(), $previous, Group::of('ecommerce', 'europe'),
             (string) $this->store()->settings($userId)['contributor_id']);
         $sendId = $this->store()->queueContribution($userId, $payload, 0, Period::startsAt($previous) + 86400);
-        $this->store()->recordAttempt($userId, $sendId, 'stored', 'rcpt_old', null, null, Period::startsAt($previous) + 86400);
+        $this->store()->recordAttempt($userId, $sendId, 'stored', null, null, null, Period::startsAt($previous) + 86400);
 
         return $sendId;
     }
@@ -296,7 +296,8 @@ final class SharingIntegrationTest extends TestCase
             $this->assertSame('stored', $row['status']);
             $this->assertSame($this->period, $row['period']);
             $this->assertSame(0, (int) $row['revision']);
-            $this->assertStringStartsWith('rcpt_', (string) $row['receipt_id']);
+            $this->assertNull($row['receipt_id']);
+            $this->assertNull($row['answer']);
             $identity = json_decode($request['body'], true)['identity'];
             $this->assertSame(['api_key' => 'key-9801', 'install_hash' => 'install-9801', 'p202_version' => defined('PROSPER202_VERSION') ? (string) constant('PROSPER202_VERSION') : ''], $identity);
         }
@@ -452,7 +453,8 @@ final class SharingIntegrationTest extends TestCase
         $this->assertSame('delete', $receipt['kind']);
         $this->assertSame(BenchmarkStore::DELETED, $receipt['status']);
         $answer = json_decode((string) $receipt['answer'], true);
-        $this->assertSame(['fatigue.wear' => 1, 'payback.lifetime' => 0], $answer['deleted']);
+        $this->assertSame(['fatigue.wear' => 1], $answer['deleted']);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/D', $receipt['receipt_id']);
         $this->assertStringContainsString('stay as they are', $answer['published']);
         $this->assertSame(0, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'fatigue.wear'")->fetchColumn());
         $this->assertSame(1, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'payback.lifetime'")->fetchColumn());
@@ -556,7 +558,7 @@ final class SharingIntegrationTest extends TestCase
         $result = (new BenchmarkDeletes(new Connection($other), $other, $this->registry(), $this->client()))->request(self::OWNER, FatigueWear::TOOL, time());
         $other->close();
         $this->assertSame('deleted', $result['state'], $result['error']);
-        $this->assertSame(['fatigue.wear' => 1, 'payback.lifetime' => 0], $result['deleted'], 'The contribution posted first is the one deleted.');
+        $this->assertSame(['fatigue.wear' => 1], $result['deleted'], 'The contribution posted first is the one deleted.');
         $this->assertSame(0, (int) $this->service?->sqlite()->query("SELECT COUNT(*) FROM rows WHERE tool = 'fatigue.wear'")->fetchColumn());
     }
 
@@ -1103,6 +1105,188 @@ final class SharingIntegrationTest extends TestCase
         $this->assertNull($reader->privacy(self::OWNER, time())['privacy']);
         $kept = self::$db->query('SELECT COUNT(*) AS n FROM 202_benchmark_reads WHERE user_id = ' . self::OWNER)->fetch_assoc();
         $this->assertSame(0, (int) $kept['n']);
+    }
+
+    public function testMalformedBenchmarksAreNotKeptAndRecoverImmediately(): void
+    {
+        $this->optIn(self::OWNER);
+        $this->withResponseFile(function (string $responseFile): void {
+            $client = $this->client();
+            $this->assertSame(1, $this->sender($client)->run(time(), time() + 60)['sent']);
+            $reader = new BenchmarkReader($this->conn(), self::$db, $this->registry(), $client);
+            $now = time();
+            $valid = $reader->read(self::OWNER, FatigueWear::TOOL, $now);
+            $this->assertNull($valid->reason, $valid->words);
+            $this->assertNotNull($valid->benchmark);
+            $malformed = $valid->benchmark;
+            $malformed['stats'] = [];
+            $store = $this->store();
+            $store->clearReads(self::OWNER, FatigueWear::TOOL);
+            $key = $this->benchmarkReadKey(self::OWNER, FatigueWear::TOOL);
+            $requests = count($this->posted('read'));
+
+            foreach ([['ok' => true], ['ok' => true, 'benchmark' => $malformed]] as $body) {
+                $this->assertNotFalse(
+                    file_put_contents($responseFile, json_encode(['read' => $body], JSON_THROW_ON_ERROR))
+                );
+                for ($attempt = 0; $attempt < 2; $attempt++) {
+                    $read = $reader->read(self::OWNER, FatigueWear::TOOL, $now);
+                    $this->assertSame(ReadResult::UNREACHABLE, $read->reason);
+                    $this->assertNull($read->benchmark);
+                    $this->assertFalse($read->fromKept);
+                    $this->assertNull($store->keptRead(self::OWNER, $key));
+                    $this->assertCount(++$requests, $this->posted('read'));
+                }
+            }
+
+            $this->assertNotFalse(file_put_contents($responseFile, '{}'));
+            $recovered = $reader->read(self::OWNER, FatigueWear::TOOL, $now);
+            $this->assertNull($recovered->reason, $recovered->words);
+            $this->assertFalse($recovered->fromKept);
+            $this->assertCount(++$requests, $this->posted('read'));
+            $this->assertNotNull($store->keptRead(self::OWNER, $key));
+            $this->assertTrue($reader->read(self::OWNER, FatigueWear::TOOL, $now)->fromKept);
+            $this->assertCount($requests, $this->posted('read'));
+        });
+    }
+
+    public function testMalformedKeptBenchmarksAreFetchedAgain(): void
+    {
+        $this->optIn(self::OWNER);
+        $client = $this->client();
+        $this->assertSame(1, $this->sender($client)->run(time(), time() + 60)['sent']);
+        $reader = new BenchmarkReader($this->conn(), self::$db, $this->registry(), $client);
+        $now = time();
+        $valid = $reader->read(self::OWNER, FatigueWear::TOOL, $now);
+        $this->assertNull($valid->reason, $valid->words);
+        $this->assertNotNull($valid->benchmark);
+        $malformed = $valid->benchmark;
+        $malformed['version'] = 2;
+        $store = $this->store();
+        $key = $this->benchmarkReadKey(self::OWNER, FatigueWear::TOOL);
+        $requests = count($this->posted('read'));
+        $answers = [
+            ['status' => 200, 'json' => ['ok' => true]],
+            ['status' => 200, 'json' => ['ok' => true, 'benchmark' => $malformed]],
+            ['status' => 200, 'json' => ['ok' => false, 'benchmark' => $valid->benchmark]],
+            ['status' => 403, 'json' => ['ok' => false, 'error' => 'blocked', 'code' => 'install_blocked']],
+        ];
+        foreach ($answers as $answer) {
+            $store->keepRead(self::OWNER, $key, FatigueWear::TOOL, json_encode($answer, JSON_THROW_ON_ERROR), $now);
+            $read = $reader->read(self::OWNER, FatigueWear::TOOL, $now);
+            $this->assertNull($read->reason, $read->words);
+            $this->assertFalse($read->fromKept);
+            $this->assertCount(++$requests, $this->posted('read'));
+            $this->assertTrue($reader->read(self::OWNER, FatigueWear::TOOL, $now)->fromKept);
+            $this->assertCount($requests, $this->posted('read'));
+        }
+    }
+
+    public function testMalformedPrivacyIsNotKeptAndOldMalformedAnswersAreFetchedAgain(): void
+    {
+        $this->optIn(self::OWNER);
+        $this->withResponseFile(function (string $responseFile): void {
+            $reader = new BenchmarkReader($this->conn(), self::$db, $this->registry(), $this->client());
+            $store = $this->store();
+            $key = hash('sha256', "accepted\n{}");
+            $now = time();
+            $requests = 0;
+            $bodies = [
+                ['ok' => true],
+                ['ok' => true, 'privacy' => ['epsilon_release' => -1, 'releases_per_year' => 2]],
+                ['ok' => true, 'privacy' => ['epsilon_release' => 1, 'releases_per_year' => '2']],
+            ];
+            foreach ($bodies as $body) {
+                $this->assertNotFalse(
+                    file_put_contents($responseFile, json_encode(['accepted' => $body], JSON_THROW_ON_ERROR))
+                );
+                for ($attempt = 0; $attempt < 2; $attempt++) {
+                    $privacy = $reader->privacy(self::OWNER, $now);
+                    $this->assertNull($privacy['privacy']);
+                    $this->assertStringContainsString('did not say how releases are built', $privacy['words']);
+                    $this->assertNull($store->keptRead(self::OWNER, $key));
+                    $this->assertCount(++$requests, $this->posted('accepted'));
+                }
+            }
+
+            $this->assertNotFalse(file_put_contents($responseFile, '{}'));
+            $expected = ['privacy' => ['epsilon_release' => 1.0, 'releases_per_year' => 2], 'words' => ''];
+            $this->assertSame($expected, $reader->privacy(self::OWNER, $now));
+            $this->assertCount(++$requests, $this->posted('accepted'));
+            $this->assertSame($expected, $reader->privacy(self::OWNER, $now));
+            $this->assertCount($requests, $this->posted('accepted'));
+
+            foreach ($bodies as $body) {
+                $store->keepRead(
+                    self::OWNER,
+                    $key,
+                    '',
+                    json_encode(['status' => 200, 'json' => $body], JSON_THROW_ON_ERROR),
+                    $now
+                );
+                $this->assertSame($expected, $reader->privacy(self::OWNER, $now));
+                $this->assertCount(++$requests, $this->posted('accepted'));
+                $this->assertSame($expected, $reader->privacy(self::OWNER, $now));
+                $this->assertCount($requests, $this->posted('accepted'));
+            }
+        });
+    }
+
+    public function testANotEnoughDataReadIsStillKept(): void
+    {
+        $this->optIn(self::OWNER);
+        $client = $this->client();
+        $this->assertSame(1, $this->sender($client)->run(time(), time() + 60)['sent']);
+        $this->assertNotNull($this->service);
+        $this->service->restart(['BENCHMARKS_STANDIN_MIN' => '2'] + self::STANDIN_ENV);
+        $reader = new BenchmarkReader($this->conn(), self::$db, $this->registry(), $client);
+        $now = time();
+        $first = $reader->read(self::OWNER, FatigueWear::TOOL, $now);
+        $this->assertSame(ReadResult::NOT_ENOUGH_DATA, $first->reason);
+        $this->assertFalse($first->fromKept);
+        $again = $reader->read(self::OWNER, FatigueWear::TOOL, $now);
+        $this->assertSame(ReadResult::NOT_ENOUGH_DATA, $again->reason);
+        $this->assertTrue($again->fromKept);
+        $this->assertCount(1, $this->posted('read'));
+    }
+
+    private function benchmarkReadKey(int $userId, string $tool): string
+    {
+        $contributorId = $this->store()->settings($userId)['contributor_id'];
+        $next = $this->next($userId, $tool);
+        $this->assertNotNull($contributorId);
+        $this->assertNotNull($next->json);
+        $payload = json_decode($next->json, true, 512, JSON_THROW_ON_ERROR);
+        $request = PayloadBuilder::readRequest(
+            $this->registry()->definition($tool),
+            $contributorId,
+            $payload['contribution']['group']
+        );
+
+        return hash('sha256', "read\n" . $request);
+    }
+
+    private function withResponseFile(callable $test): void
+    {
+        $dir = dirname(__DIR__, 2) . '/build/benchmarks-response-' . bin2hex(random_bytes(6));
+        if (!mkdir($dir, 0700, true)) {
+            throw new \RuntimeException('Could not create the benchmark response directory.');
+        }
+        $responseFile = $dir . '/responses.json';
+        try {
+            $this->assertNotFalse(file_put_contents($responseFile, '{}'));
+            $this->service = StandInService::start(
+                self::STANDIN_ENV + ['BENCHMARKS_STANDIN_RESPONSE_FILE' => $responseFile]
+            );
+            $test($responseFile);
+        } finally {
+            $this->service?->stop();
+            $this->service = null;
+            if (is_file($responseFile)) {
+                $this->assertTrue(unlink($responseFile));
+            }
+            $this->assertTrue(rmdir($dir));
+        }
     }
 
     /**
