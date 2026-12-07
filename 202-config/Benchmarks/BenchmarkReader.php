@@ -88,12 +88,13 @@ final class BenchmarkReader
         $privacy = $answer['json']['privacy'] ?? null;
         $epsilon = is_array($privacy) ? ($privacy['epsilon_release'] ?? null) : null;
         $releases = is_array($privacy) ? ($privacy['releases_per_year'] ?? null) : null;
-        if ($answer['status'] !== 200 || !(is_int($epsilon) || is_float($epsilon)) || !is_finite((float) $epsilon) || $epsilon <= 0
-            || !is_int($releases) || $releases < 1) {
+        if (!$this->canKeep('', 'accepted', ServiceAnswer::answered($answer['status'], $answer['json']))) {
             return ['privacy' => null, 'words' => 'The benchmarks service did not say how releases are built (HTTP ' . $answer['status'] . ').'];
         }
 
-        return ['privacy' => ['epsilon_release' => (float) $epsilon, 'releases_per_year' => $releases], 'words' => ''];
+        return [
+            'privacy' => ['epsilon_release' => (float) $epsilon, 'releases_per_year' => (int) $releases], 'words' => '',
+        ];
     }
 
     /**
@@ -149,7 +150,10 @@ final class BenchmarkReader
         $kept = $store->keptRead($userId, $key);
         if ($kept !== null && $kept['fetched_at'] > $now - self::KEEP_SECONDS && $kept['fetched_at'] <= $now) {
             $decoded = json_decode($kept['answer'], true);
-            if (is_array($decoded) && is_int($decoded['status'] ?? null) && is_array($decoded['json'] ?? null)) {
+            if (
+                is_array($decoded) && is_int($decoded['status'] ?? null) && is_array($decoded['json'] ?? null)
+                && $this->canKeep($tool, $endpoint, ServiceAnswer::answered($decoded['status'], $decoded['json']))
+            ) {
                 return ['status' => $decoded['status'], 'json' => $decoded['json'], 'error' => '', 'kept' => true, 'waiting' => null];
             }
         }
@@ -178,12 +182,37 @@ final class BenchmarkReader
             // About the key or the install, not this account's read: never kept.
             return ['status' => null, 'json' => [], 'error' => $answer->error, 'kept' => false, 'waiting' => $waiting];
         }
-        if (in_array($answer->status, [200, 403, 404], true)) {
+        if ($this->canKeep($tool, $endpoint, $answer)) {
             $store->keepRead($userId, $key, $tool,
                 json_encode(['status' => $answer->status, 'json' => $answer->json], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION), $now);
         }
 
         return ['status' => $answer->status, 'json' => $answer->json, 'error' => $answer->error, 'kept' => false, 'waiting' => null];
+    }
+
+    private function canKeep(string $tool, string $endpoint, ServiceAnswer $answer): bool
+    {
+        if ($answer->code() !== null) {
+            return false;
+        }
+        if ($endpoint === 'read' && in_array($answer->status, [403, 404], true)) {
+            return true;
+        }
+        if (!$answer->ok() || ($answer->json['ok'] ?? null) !== true) {
+            return false;
+        }
+        if ($endpoint === 'read') {
+            $benchmark = $answer->json['benchmark'] ?? null;
+
+            return is_array($benchmark)
+                && self::benchmarkProblem($this->registry->definition($tool), $benchmark) === null;
+        }
+        $privacy = $answer->json['privacy'] ?? null;
+        $epsilon = is_array($privacy) ? ($privacy['epsilon_release'] ?? null) : null;
+        $releases = is_array($privacy) ? ($privacy['releases_per_year'] ?? null) : null;
+
+        return (is_int($epsilon) || is_float($epsilon)) && is_finite((float) $epsilon) && $epsilon > 0
+            && is_int($releases) && $releases >= 1;
     }
 
     /** @param array<string, mixed> $json */
