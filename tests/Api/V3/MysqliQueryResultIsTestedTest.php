@@ -225,12 +225,6 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             'Cleanup: read() takes no expired row, the next collection deletes them, and the failure is logged. A'
             . ' throw would end session_start() on a page that had already read its session.',
         ],
-        'tracking202/redirect/rtr.php::redirect_process' => [
-            1,
-            'The Landing Page Optimizer context token is optional: a failed read of its settings (logged by'
-            . ' _mysqli_query()) leaves the redirect of an already recorded click as it was, as on a pre-upgrade'
-            . ' schema or an unpaired install.',
-        ],
         '202-cronjobs/index.php::RunSecondsCronjob' => [
             1,
             'A stored delayed statement the server refuses is logged (redacted) and dropped: nothing in the tree'

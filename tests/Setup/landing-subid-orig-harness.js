@@ -35,7 +35,7 @@ function page(settings, advanced) {
     });
     const warned = [];
     const context = {window: {t202Settings: settings, console: {warn: (m) => warned.push(m)}}, document, Date, Math, Number, String, isFinite,
-        consent: true, encodeURIComponent};
+        consent: true, encodeURIComponent, p202ClickContextFinish() {}};
     vm.createContext(context);
     vm.runInContext(cookies + `
         function t202Enc(e) { return encodeURIComponent(e); }
@@ -119,6 +119,47 @@ for (const settings of [undefined, {}, {t202UseSubidOrig: false}, {t202ExpireSub
     p.jar.set('other', {value: 'x', expires: null});
     p.run('p202SubidOrigForget()');
     assert.deepEqual([...p.jar.keys()], ['other']);
+
+    // And the click context cookie the landing page script set (ClickContext).
+    p.jar.set('tracking202ctx', {value: 'tok', expires: null});
+    p.run('p202ClickContextForget()');
+    assert.deepEqual([...p.jar.keys()], ['other']);
+}
+
+// A new recording pageview must have no stale attribution while it waits
+// for the response. A failed, empty, or unanswered response leaves no context.
+{
+    const p = page(undefined, false);
+    const fresh = slice('window.eraseCookie = eraseCookie;', '// Read URL params once');
+    let recorder = null;
+    p.context.document.getElementById = (id) => {
+        assert.equal(id, 'recjs');
+        return recorder;
+    };
+    for (const beacon of [true, false]) {
+        p.jar.set('tracking202ctx', {value: 'previous-view', expires: null});
+        p.jar.set('tracking202subid', {value: 'keep', expires: null});
+        p.run(fresh.replace('<?php echo $p202BeaconFinishedJs; ?>', JSON.stringify(!beacon)));
+        assert.equal(p.jar.has('tracking202ctx'), !beacon, 'only a recording pageview replaces the context');
+        assert.equal(p.jar.get('tracking202subid').value, 'keep', 'attribution cleanup leaves the subid alone');
+    }
+
+    const finish = slice('function p202BeaconDone() {', 'function p202NewEventId() {');
+    let deadline;
+    p.context.setTimeout = (callback) => { deadline = callback; };
+    p.run('var p202BeaconFinished = false; var p202EventQueue = []; ' + finish);
+    for (const done of [() => p.run('p202BeaconDone()'), () => deadline()]) {
+        p.jar.set('tracking202ctx', {value: 'previous-view', expires: null});
+        p.run("p202BeaconFinished = false;" + fresh.replace('<?php echo $p202BeaconFinishedJs; ?>', 'false'));
+        done();
+        assert.equal(p.jar.has('tracking202ctx'), false, 'a failed or timed-out recorder leaves no context');
+    }
+
+    p.run(fresh.replace('<?php echo $p202BeaconFinishedJs; ?>', 'false'));
+    p.run("createCookie('tracking202ctx', 'current-view', 1)");
+    recorder = {};
+    p.run(fresh.replace('<?php echo $p202BeaconFinishedJs; ?>', 'false'));
+    assert.equal(p.jar.get('tracking202ctx').value, 'current-view', 'a duplicate does not clear the current view');
 }
 
 // Defaults and bounds: 7 days when unset or unreadable, a year at most.
