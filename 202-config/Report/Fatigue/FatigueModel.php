@@ -488,6 +488,7 @@ final class FatigueModel
             }
             $own['week'] = exp(7 * $own['b']) - 1;
             $ads[$i]['own'] = $own;
+            self::wornOnItsOwn($ads[$i], $account);
         }
 
         return ['ads' => $ads, 'drift' => $drift, 'mature' => $mature, 'account' => $account];
@@ -689,6 +690,7 @@ final class FatigueModel
             'stepDrop' => null, 'stepDay' => null, 'launchFell' => null, 'overSure' => false,
         ];
         $early = array_slice($act, 0, 3);
+        $o['early'] = $early;
         $eI = self::sum($early, 'impr');
         $o['launchCtr'] = $eI > 0 ? self::sum($early, 'clicks') / $eI : null;
         $o['ctr7'] = $o['impr7'] > 0 ? $o['clicks7'] / $o['impr7'] : null;
@@ -800,8 +802,13 @@ final class FatigueModel
      * @param list<array<string, int|float>> $win
      * @return ?array{drop: float, day: int}
      */
-    public static function stepDown(array $win, ?float $launchCtr): ?array
-    {
+    public static function stepDown(
+        array $win,
+        ?float $launchCtr,
+        float $slope = 0.0,
+        float $slopeVar = 0.0,
+        float $launchDay = 0.0
+    ): ?array {
         $n = count($win);
         if ($n < 2 * self::STEP_DAYS) {
             return null;
@@ -810,7 +817,7 @@ final class FatigueModel
         $pe = $px = $pi = [0.0];
         foreach ($win as $k => $r) {
             $e[$k] = (float) $r['clicks'];
-            $x[$k] = $r['impr'] * exp($r['off'] ?? 0.0);
+            $x[$k] = $r['impr'] * exp(($r['off'] ?? 0.0) + $slope * ($r['d'] - $win[0]['d']));
             $pe[$k + 1] = $pe[$k] + $e[$k];
             $px[$k + 1] = $px[$k] + $x[$k];
             $pi[$k + 1] = $pi[$k] + $r['impr'];
@@ -847,17 +854,57 @@ final class FatigueModel
             }
         }
         $phi = max(1.0, $chi / ($n - 2));
+        $dAfter = $dBefore = 0.0;
+        foreach ($win as $k => $r) {
+            if ($k < $best) {
+                $dBefore += $r['d'] / $best;
+            } else {
+                $dAfter += $r['d'] / ($n - $best);
+            }
+        }
         $ratio = (($ea + 0.5) / $xa) / (($eb + 0.5) / $xb);
-        $se = sqrt($phi * (1 / ($ea + 0.5) + 1 / ($eb + 0.5)));
+        $se = sqrt($phi * (1 / ($ea + 0.5) + 1 / ($eb + 0.5)) + $slopeVar * ($dAfter - $dBefore) ** 2);
         if (!(log($ratio) + 1.6449 * $se <= log(self::STEP_FACTOR))) {
             return null;
         }
         $after = $ea / ($pi[$n] - $pi[$best]);
-        if ($launchCtr !== null && !($after <= self::STEP_FACTOR * $launchCtr)) {
+        if ($launchCtr !== null && !($after <= self::STEP_FACTOR * $launchCtr * exp($slope * ($dAfter - $launchDay)))) {
             return null;
         }
 
         return ['drop' => 1 - ($ea / $xa) / ($eb / $xb), 'day' => (int) $win[$best]['d']];
+    }
+
+    /**
+     * A step down or a fall from launch read as the ad's own slope is: with
+     * the account's slope (and its variance) taken out, over the days every
+     * ad shared, so an account sliding as a whole does not read as each of
+     * its ads worn out.
+     *
+     * @param array<string, mixed> $o readAd()'s answer, fitted
+     * @param array{b: float, v: float} $account
+     */
+    private static function wornOnItsOwn(array &$o, array $account): void
+    {
+        $early = $o['early'];
+        $recent = array_slice($o['win'], -7);
+        $day = static fn (array $rows): float => array_sum(array_column($rows, 'd')) / max(1, count($rows));
+        $launchDay = $day($early);
+        $o['stepDrop'] = $o['stepDay'] = $o['launchFell'] = null;
+        $step = self::stepDown($o['win'], $o['launchCtr'], $account['b'], $account['v'], $launchDay);
+        if ($step !== null) {
+            ['drop' => $o['stepDrop'], 'day' => $o['stepDay']] = $step;
+
+            return;
+        }
+        $gap = $day($recent) - $launchDay;
+        $o['launchFell'] = self::launchFall(
+            $early,
+            $recent,
+            $o['fit']['phi'],
+            $account['b'] * $gap,
+            $account['v'] * $gap * $gap
+        );
     }
 
     /**
@@ -869,8 +916,13 @@ final class FatigueModel
      * @param list<array<string, int|float>> $early
      * @param list<array<string, int|float>> $recent
      */
-    public static function launchFall(array $early, array $recent, float $phi): ?float
-    {
+    public static function launchFall(
+        array $early,
+        array $recent,
+        float $phi,
+        float $shift = 0.0,
+        float $shiftVar = 0.0
+    ): ?float {
         if ($early === [] || $recent === [] || $recent[0]['d'] <= $early[count($early) - 1]['d']) {
             return null;
         }
@@ -881,13 +933,13 @@ final class FatigueModel
         if (!($el > 0 && $nl > 0 && $nr > 0)) {
             return null;
         }
-        $ratio = (($er + 0.5) / $nr) / (($el + 0.5) / $nl);
-        $se = sqrt(max(1.0, $phi) * (1 / ($er + 0.5) + 1 / ($el + 0.5)));
+        $ratio = (($er + 0.5) / $nr) / (($el + 0.5) / $nl) * exp(-$shift);
+        $se = sqrt(max(1.0, $phi) * (1 / ($er + 0.5) + 1 / ($el + 0.5)) + $shiftVar);
         if (!(log($ratio) + 1.6449 * $se <= log(self::STEP_FACTOR))) {
             return null;
         }
 
-        return 1 - ($er / $nr) / ($el / $nl);
+        return 1 - ($er / $nr) / ($el / $nl) * exp(-$shift);
     }
 
     /**

@@ -494,10 +494,10 @@
     // the window split where two flat levels fit it best (each at least 3 days, the days' shared offsets taken out), when the
     // later level is surely (95%) at most half the earlier one and the launch rate: a decay fitted through a step reads the
     // flat level after it as no trend, so the worse the drop, the less it would be flagged
-    const stepDown = (win, launchCtr) => {
+    const stepDown = (win, launchCtr, slope = 0, slopeVar = 0, launchDay = 0) => {
       const n = win.length, S = 3;
       if (n < 2 * S) return null;
-      const e = win.map(r => r.clicks), x = win.map(r => r.impr * Math.exp(r.off || 0));
+      const e = win.map(r => r.clicks), x = win.map(r => r.impr * Math.exp((r.off || 0) + slope * (r.d - win[0].d)));
       const pe = [0], px = [0], pi = [0];
       win.forEach((r, k) => { pe.push(pe[k] + e[k]); px.push(px[k] + x[k]); pi.push(pi[k] + r.impr); });
       const ll = (ev, ex) => ev > 0 ? ev * Math.log(ev / ex) : 0;
@@ -513,21 +513,34 @@
       let chi = 0;
       e.forEach((ev, k) => { const mu = x[k] * (k < best ? eb / xb : ea / xa); if (mu > 0) chi += (ev - mu) ** 2 / mu; });
       const phi = Math.max(1, chi / (n - 2));
-      const ratio = ((ea + 0.5) / xa) / ((eb + 0.5) / xb), se = Math.sqrt(phi * (1 / (ea + 0.5) + 1 / (eb + 0.5)));
+      let dAfter = 0, dBefore = 0;
+      win.forEach((r, k) => { if (k < best) dBefore += r.d / best; else dAfter += r.d / (n - best); });
+      const ratio = ((ea + 0.5) / xa) / ((eb + 0.5) / xb), se = Math.sqrt(phi * (1 / (ea + 0.5) + 1 / (eb + 0.5)) + slopeVar * (dAfter - dBefore) ** 2);
       if (!(Math.log(ratio) + 1.6449 * se <= Math.log(0.5))) return null;
       const after = ea / (pi[n] - pi[best]);
-      if (launchCtr != null && !(after <= 0.5 * launchCtr)) return null;
+      if (launchCtr != null && !(after <= 0.5 * launchCtr * Math.exp(slope * (dAfter - launchDay)))) return null;
       return { drop: 1 - (ea / xa) / (eb / xb), day: win[best].d };
     };
     // how far the last 7 days fell from the first 3 days the ad ran, when surely (95%) to half or less: a fall from a launch
     // before the window, or one no single step inside it describes
-    const launchFall = (early, recent, phi) => {
+    const launchFall = (early, recent, phi, shift = 0, shiftVar = 0) => {
       if (!early.length || !recent.length || recent[0].d <= early[early.length - 1].d) return null;
       const el = sum(early, 'clicks'), nl = sum(early, 'impr'), er = sum(recent, 'clicks'), nr = sum(recent, 'impr');
       if (!(el > 0 && nl > 0 && nr > 0)) return null;
-      const ratio = ((er + 0.5) / nr) / ((el + 0.5) / nl), se = Math.sqrt(Math.max(1, phi) * (1 / (er + 0.5) + 1 / (el + 0.5)));
+      const ratio = ((er + 0.5) / nr) / ((el + 0.5) / nl) * Math.exp(-shift), se = Math.sqrt(Math.max(1, phi) * (1 / (er + 0.5) + 1 / (el + 0.5)) + shiftVar);
       if (!(Math.log(ratio) + 1.6449 * se <= Math.log(0.5))) return null;
-      return 1 - (er / nr) / (el / nl);
+      return 1 - (er / nr) / (el / nl) * Math.exp(-shift);
+    };
+    // a step down or a fall from launch read as the ad's own slope is: with the account's slope (and its variance) taken out,
+    // over the days every ad shared, so an account sliding as a whole does not read as each of its ads worn out
+    const wornOnItsOwn = (o, account) => {
+      const early = o.days.slice(0, 3), recent = o.win.slice(-7), day = rows => rows.reduce((s, r) => s + r.d, 0) / Math.max(1, rows.length);
+      const launchDay = day(early);
+      o.stepDrop = null; o.stepDay = null; o.launchFell = null;
+      const step = stepDown(o.win, o.launchCtr, account.b, account.v, launchDay);
+      if (step) { o.stepDrop = step.drop; o.stepDay = step.day; return; }
+      const gap = day(recent) - launchDay;
+      o.launchFell = launchFall(early, recent, o.fit.phi, account.b * gap, account.v * gap * gap);
     };
     const readAd = (D, ad, drift, off, settledSales) => {
       const act = ad.days.filter(r => r.impr > 0).map(r => ({ ...r }));
@@ -631,6 +644,7 @@
         if (!own) { const b = f.b - account.b, se = Math.sqrt(f.se * f.se + account.v); own = { b, se, pDown: tCdf(-b / se, f.df) }; } // no shape to average: its trend less the account's
         own.week = Math.exp(7 * own.b) - 1;
         a.own = own;
+        wornOnItsOwn(a, account);
       }
       return { ads, drift: drift_, mature, account };
     };

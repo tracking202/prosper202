@@ -7775,8 +7775,10 @@ paths:
         click dimension a step needs 3 days whose sales are in
         (`sales_settled_through`). One whose last 7 days read are 95% sure to
         be at most half its first 3 days (a fall before the window, or one no
-        single step describes) is `worn` too, and `why` says how far. An ad
-        surely past the target (`crosses_target.in_days` 0, and even the high
+        single step describes) is `worn` too, and `why` says how far. Both
+        are read on the ad's own rate, with the account's slope and the days
+        every ad shared taken out, so an account sliding as a whole does not
+        make each of its ads `worn`. An ad surely past the target (`crosses_target.in_days` 0, and even the high
         end of its last 7 days' sales, 95%, would cost more than the target)
         that is neither worn nor wearing is `over_target`, and says so in
         `why`; it costs too much rather than wearing out. Past the target but

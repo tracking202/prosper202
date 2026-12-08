@@ -498,6 +498,35 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertNull(FatigueModel::stepDown([], null));
     }
 
+    public function testAWholeAccountSlidingSinceLaunchIsNoAdsStepOrFall(): void
+    {
+        // Every ad's rate falls 3% a day for 40 days, to under a third of its
+        // first days, as the account's does: no ad fell on its own. One whose
+        // rate also drops to a quarter of the rest's on day 30 did.
+        $slide = static function (int $start, int $stepAt = 99) {
+            $events = [];
+            for ($t = 0; $t < 40; $t++) {
+                $events[] = (int) round($start * exp(-0.03 * $t) * ($t >= $stepAt ? 0.25 : 1.0));
+            }
+
+            return $events;
+        };
+        $m = self::analyze([
+            self::ad('A', $slide(200)), self::ad('B', $slide(180)), self::ad('C', $slide(220)),
+            self::ad('D', $slide(160)), self::ad('Stepped', $slide(240, 30)),
+        ]);
+        $by = array_column($m['ads'], null, 'name');
+        foreach (['A', 'B', 'C', 'D'] as $name) {
+            self::assertNull($by[$name]['stepDay'], $name);
+            self::assertNull($by[$name]['launchFell'], $name);
+            self::assertSame('holding', $by[$name]['status'], $name);
+            self::assertTrue($by[$name]['withAccount'], $name);
+        }
+        self::assertSame('worn', $by['Stepped']['status']);
+        self::assertSame(130, $by['Stepped']['stepDay']);
+        self::assertEqualsWithDelta(0.75, $by['Stepped']['stepDrop'], 0.03, 'its own drop, the account\'s taken out');
+    }
+
     public function testAFallFromLaunchBeforeTheWindowIsWornAndAFallFromAHighIsNot(): void
     {
         $data = FatigueCases::data(FatigueCases::longer(), true, true);
