@@ -1078,6 +1078,12 @@ p202 report breakdown  [-b dimension] [-s sort_col] [--sort-dir ASC|DESC]
                        [-l limit] [-o offset] [-p period] [filters...] [--json]
 p202 analytics         --group-by DIM [--period P | --days N]
                        [--sort METRIC] [--sort-dir ASC|DESC] [-l limit] [-o offset] [filters...] [--json]
+p202 report bids      --aff-campaign-id ID [-p period] [--order-value N] [--model orders|subscription]
+                       [--gross-margin-pct N] [--monthly-churn-pct N] [--keep-profit-pct N] ...
+                       [--current-cpc N] [filters...] [--json]
+                       # target and most CPC/CPA/CPM from lifetime value; inputs.*.source says
+                       # override, saved, measured, payout or default
+p202 campaign economics get|set <campaign_id> [figure flags] [--platform name,ctr[,converts]] [--clear figures]
 p202 report breakeven  --aff-campaign-id ID [-b dimension] [--max-cpc N]
                        [-l limit] [-o offset] [-p period] [filters...] [--json]
                        # the payout is the reports' (GET /reports/payout): a Campaign
@@ -1234,6 +1240,8 @@ p202 ltv customers     <customer-id> [--json]          # CRM, aliases, custom fi
 p202 ltv breakdown     [-b campaign|ppc_account|landing_page|product] [--cf F]... [--json]
 p202 ltv predict       [-b dimension] [--cf F]... [--json]
 p202 ltv cohorts       [--months 1-24] [--json]
+p202 ltv curves        [-b cohort|ppc_network|ppc_account|campaign] [--months 2-60] [--gross-margin-pct N]
+                       [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges; reports:read
 p202 ltv products      [-l 1-500] [-o N] [--json]
 p202 ltv mrr | subscriptions [--status S] | companies | abm [--company NAME] [--json]
 p202 ltv engagement    <customer-id> [--days N] [--json]
@@ -1557,7 +1565,9 @@ claude mcp add prosper202 -- p202 mcp                # reads and writes
 - For claude.ai and other hosted apps there is Tracking202's hosted MCP server
   (`https://mcp.tracking202.com/mcp`): the person approves the connection on
   their own install, signed in as their own user, and chooses read only,
-  propose changes, or read and change. It needs Prosper202 1.9.78 on https.
+  propose changes, or read and change; Customer LTV's customer records only
+  when they also tick that under Advanced (1.9.81). It needs Prosper202
+  1.9.78 on https.
   One call there reads at most 1 MB of the install's answers, so its list
   tools take no `all`: page with `limit` and `offset`. It decodes at most
   80,000 JSON values from them and takes at most 1,000 in a call's

@@ -281,14 +281,18 @@ func mcpExecute(t *testing.T, args ...string) (string, string, error) {
 
 // mcpReadToolRequired are the arguments a read tool needs before it sends a
 // request, beyond its ids.
-var mcpReadToolRequired = map[string]map[string]string{
+var mcpReadToolRequired = map[string]map[string]interface{}{
 	"report_groups":             {"by": "campaign"},
 	"report_crosstab":           {"rows": "country", "cols": "ppc_account"},
 	"report_breakeven":          {"aff_campaign_id": "1"},
+	"report_client":             {"period": "last30"},
+	"report_account_health":     {"export": "Campaign,Cost\nBrand,10"},
+	"report_bids":               {"aff_campaign_id": "1"},
 	"forecast":                  {"metric": "clicks"},
 	"click_filter_test":         {"ip": "203.0.113.7"},
 	"destination_check_payload": {"payload": `{"data":[{"event_name":"Purchase"}]}`},
 	"destination_hash_match":    {"value": "jo@example.com"},
+	"report_claims":             {"claimed_conversions": "3:480"},
 	// Maxx's keys go into the request path, so "1" is refused before any request.
 	"maxx_site_seen":            {"site_key": "p202_abcdefgh1234"},
 	"maxx_experiment_get":       {"key": "exp_abcdefgh1234"},
@@ -299,6 +303,8 @@ var mcpReadToolRequired = map[string]map[string]string{
 	"maxx_experiment_live":      {"key": "exp_abcdefgh1234"},
 	"maxx_experiment_test_plan": {"key": "exp_abcdefgh1234"},
 	"report_test_plan":          {"baseline": "3.2", "visitors_per_day": "4000"},
+	"agent_guard_check":         {"tool": "ad_campaign_activate"},
+	"tracker_check_links":       {"link": []string{"https://example.com/lp?utm_source=google"}},
 	// It needs one source of copy; pasted copy is the one with no ids.
 	"text_ad_check_copy": {"copy": "H1: Spring sale on boots"},
 }
@@ -308,9 +314,16 @@ var mcpReadToolPosts = map[string]string{
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",
+	// A check logs the decision it answers; it asks a read scope and changes no setup.
+	"POST /api/v3/agent-guard/check": "agent_guard_check",
+	// The server checks the export it is sent and keeps nothing; it asks a
+	// read scope.
+	"POST /api/v3/reports/account-health": "report_account_health",
 	// The install reads the body or the value it is sent, answers, and keeps nothing.
 	"POST /api/v3/destinations/payload-check": "destination_check_payload",
 	"POST /api/v3/destinations/hash-match":    "destination_hash_match",
+	// Each link is checked and nothing is stored; it posts because 300 links do not fit in an address.
+	"POST /api/v3/trackers/check-links": "tracker_check_links",
 	// The server checks the copy it is sent, or the account's saved text ads,
 	// and keeps nothing; it asks a read scope.
 	"POST /api/v3/text-ads/check-copy": "text_ad_check_copy",
@@ -328,7 +341,7 @@ func TestMCPReadToolsSendNoWrites(t *testing.T) {
 		tmp := t.TempDir()
 		setTestHome(t, tmp)
 		writeTestConfig(t, tmp, srv.URL, "test-key-123456")
-		input := map[string]string{}
+		input := map[string]interface{}{}
 		for _, a := range s.Args {
 			input[a.Name] = "1"
 			if a.Pattern == mcpChangeID {

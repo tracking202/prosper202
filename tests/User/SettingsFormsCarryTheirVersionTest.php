@@ -56,6 +56,11 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="geoip_action" value="forget"' => 'removes the credentials; posts no values',
             'name="egress_action" value="forget"' => 'removes the saved proxy; posts no values',
         ],
+        '202-account/agent-limits.php' => [
+            'id="agent-limits-kill"' => 'turns the kill switch on or off; rewrites no shown value',
+            'id="agent-limits-repair-kill"' => 'turns the kill switch on while the stored limits do not read; rewrites no shown value',
+            'value="start_over"' => 'shown only while the stored limits do not read, so no version of them is shown to carry; replaces them with the starting limits in a dry run',
+        ],
         '202-account/api-integrations.php' => [
             'name="postback_auth_action" value="rotate"' => 'names the credential it rotates',
             'name="delete_dni_network"' => 'deletes the network it names',
@@ -65,6 +70,10 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         ],
         '202-account/ai-skills.php' => [
             'name="skill_md"' => 'checks pasted text against the skill format; stores nothing',
+        ],
+        '202-account/benchmarks.php' => [
+            'name="delete_all"' => 'deletes what the account shared; posts no shown values',
+            'name="delete_tool"' => 'deletes what the account shared from the tool it names',
         ],
         '202-account/attribution.php' => [
             'value="set_default"' => 'acts on the model it names',

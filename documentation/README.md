@@ -62,6 +62,7 @@
 - [Sync](api/16-sync.md)
 - [Capabilities](api/17-capabilities.md)
 - [Me: who is signed in](api/30-me.md)
+- [AI agent limits: spend caps, step limits, approvals, kill switch, log](api/32-agent-guard.md)
 - [Legacy API (v1)](api/99-legacy-api.md)
 
 ### CLI Reference
@@ -103,6 +104,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Integration secrets](features/integration-secrets.md) — the sealed store, the key kept outside the database (`P202_SECRETS_KEY`), rotation with an overlap, and which secrets are in it
 - [Visitor identity](features/visitor-identity.md) — how clicks are linked to one person, with first-party signals only
 - [Visitor consent](features/consent.md) — asking before a visitor is linked: the built-in banner, your own consent tool (IAB TCF, Google Consent Mode, or one line of JavaScript), and the record of each choice
+- [Maxx direct-visit attribution](features/maxx-direct-attribution.md)
 - [Money-loss alerts](features/money-loss-alerts.md) — Slack, email or webhook when a steady campaign stops converting while it buys clicks, or passes a daily cost cap with no conversion
 - [PurLinks](features/purlinks.md) — landing page links straight to the offer with no tracker redirect, the click-out still recorded, and the deferred pixel
 - [Dynamic content](features/dynamic-content.md) — the visit's country, keyword, `c1` and other values in your page's text and form fields, and 1.9.56's `dcs` API
@@ -111,6 +113,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Offline conversions for Google Ads and Microsoft Advertising](features/offline-conversions.md) — the import files, which conversions they send, and fetch URLs the platforms read on a schedule
 - [Destinations: conversions to your ad platforms, from your server](features/destinations.md) — GA4 Measurement Protocol and Google Ads click conversions (developer token and OAuth client setup), the delivery log, privacy and hashed data, test fires
 - [ChatGPT Ads: from your first ad to conversions and real cost](features/chatgpt-ads.md) — the ChatGPT Ads traffic source and tracking template, connecting the ad account, sending conversions to OpenAI, pulling what OpenAI billed into your reports, and pausing campaigns
+- [Shared benchmarks](features/shared-benchmarks.md) — opting in per tool, exactly what is sent and when, the privacy settings, the sent log, and deleting what was shared
 - [Measurement rewrite plan](features/measurement-rewrite-plan.md) — app measurement (iOS and Android), goals, the conversion ledger and multi-touch attribution: the design, what was built, and the release gate
 
 ### Partnering With Us

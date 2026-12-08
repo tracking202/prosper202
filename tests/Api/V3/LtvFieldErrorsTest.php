@@ -97,6 +97,11 @@ final class LtvFieldErrorsTest extends TestCase
         '202-config/Ltv/WebhookDispatcher.php' => [
             'GET_LOCK failed for' => 'the cron\'s dispatcher, which no /ltv route reaches',
             'The LTV webhook dispatcher needs a selected database' => 'the cron\'s dispatcher, ditto',
+            'The Maxx pairing could not be decoded' => 'a stored pairing could not be read by the dispatcher',
+            'The conversion delivery has no known Maxx pairing classification' => 'the dispatcher could not classify a queued delivery',
+            'The Maxx conversion delivery has no bridge payload' => 'a queued delivery built by the server is incomplete',
+            'The Maxx conversion consent_withheld marker is not a boolean' => 'a queued delivery has invalid stored consent metadata',
+            'The Maxx conversion delivery has no valid click_id and conv_id' => 'a queued bridge payload has invalid stored conversion identity',
         ],
     ];
 

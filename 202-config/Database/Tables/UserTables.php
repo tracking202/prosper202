@@ -188,6 +188,7 @@ final class UserTables
                 `user_ltv_personalization_fields` varchar(500) NOT NULL DEFAULT '',
                 `user_ltv_score_weights` varchar(100) NOT NULL DEFAULT '',
                 `user_ltv_rec_fatigue` varchar(20) NOT NULL DEFAULT '',
+                `user_payback_margin_pct` decimal(5,2) DEFAULT NULL,
                 `lpo_site_key` varchar(64) NOT NULL DEFAULT '',
                 `lpo_status` varchar(16) NOT NULL DEFAULT '',
                 `lpo_bridge_config` text DEFAULT NULL,
@@ -471,8 +472,8 @@ final class UserTables
      * The last incident each alert was sent for, per campaign: the campaign's
      * last conversion for conversions_stopped, the local day's start for
      * spend_without_conversions, the day (in days since 1970, UTC) for
-     * postback_refusals_spiked, which is about the account and is recorded
-     * under campaign 0 (Prosper202\Alerts\MysqlAlertStore). A new
+     * postback_refusals_spiked and click_ids_missing, which are about the
+     * account and are recorded under campaign 0 (Prosper202\Alerts\MysqlAlertStore). A new
      * incident has another key, so it is sent again. delivered 0 is an
      * incident every channel failed for, tried again until attempts reaches
      * AlertRun::MAX_ATTEMPTS. The run's own rows are user 0's: its cursor,

@@ -92,6 +92,10 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
         self::q("UPDATE 202_users SET p202_customer_api_key = 'page-runner' WHERE user_id = " . self::USER);
         self::q("UPDATE 202_users_pref SET paykickstart_ipn_secret_keys = 'pk-posted-back-0001'"
             . ' WHERE user_id = ' . self::USER);
+        // The benchmarks page renders its kinds form only for an account with a traffic source.
+        self::row('202_ppc_networks', [
+            'user_id' => self::USER, 'ppc_network_name' => 'posted back source', 'ppc_network_time' => time(),
+        ]);
         self::row('202_roles', ['role_id' => self::ROLE, 'role_name' => 'settings posted back test']);
         foreach (self::PERMISSIONS as $name) {
             $found = self::$db->query(
@@ -358,7 +362,9 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             ['202-account/administration.php', []],
             ['202-account/clickservers.php', []],
             ['202-account/attribution.php', ['view' => 'models', 'edit' => (string) $model]],
+            ['202-account/benchmarks.php', []],
             ['202-account/user-management.php', ['edit_user_id' => (string) self::EDITED]],
+            ['202-account/agent-limits.php', []],
         ];
         $problems = [];
         $posted = [];

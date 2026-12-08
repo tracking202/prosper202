@@ -420,7 +420,7 @@ const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app f
 	"- Report tools take period (today, yesterday, last7, last30, thismonth, ...) or time_from and time_to, and filters such as aff_campaign_id or ppc_account_id.\n" +
 	// Every answer to a request taking offset carries truncated, as do the report commands' pages (winners and
 	// losers past 5000 rows): said once here rather than on each tool.
-	"- truncated: true: rows remain; before summing, call again at offset + limit until false.\n" +
+	"- truncated: true: rows remain; call again at offset + limit until false unless the tool documents another paging rule.\n" +
 	"- An error comes back as JSON with a category, a message and usually a hint. Messages and hints name CLI commands and flags (`p202 campaign list`, --aff-campaign-id); the matching tool is campaign_list and the argument aff_campaign_id.\n" +
 	"- A delete runs without a further question once the tool call is approved; pass dry_run: true first and show the user what it would remove.\n" +
 	"- A rotator's rules are changed as one set: read them with rotator_get, edit the list, and send all of it back with rotator_set_rules (dry_run: true first)."
@@ -611,6 +611,7 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		keep[f] = true
 	}
 	var err error
+	jsonSeen := map[string]bool{}
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if err != nil || !keepFlag(f) || (mcpOmittedFlags[f.Name] && !keep[f.Name]) || omit[f.Name] || mcpIsAlias(f) || hostedOmit[f.Name] {
 			return
@@ -622,6 +623,7 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		}
 		var schema *mcpProperty
 		if js, isJSON := s.JSON[f.Name]; isJSON {
+			jsonSeen[f.Name] = true
 			if kind != "string" || (js.Type != "array" && js.Type != "object") {
 				err = fmt.Errorf("tool %s: --%s is a JSON argument, which a string flag takes as an array or an object", s.Name, f.Name)
 				return
@@ -647,7 +649,11 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		}
 	}
 	for name := range s.JSON {
-		if c.LocalFlags().Lookup(name) == nil || omit[name] {
+		// Keyed by the flag's own (kebab-case) name: an alias spelling finds the flag but never its schema.
+		if fl := c.LocalFlags().Lookup(name); fl != nil && fl.Name != name {
+			return nil, nil, fmt.Errorf("tool %s: JSON names --%s, which the flag's own name spells --%s", s.Name, name, fl.Name)
+		}
+		if c.LocalFlags().Lookup(name) == nil || omit[name] || (err == nil && !jsonSeen[name]) {
 			return nil, nil, fmt.Errorf("tool %s: JSON flag --%s is not one the tool takes", s.Name, name)
 		}
 	}

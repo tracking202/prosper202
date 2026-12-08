@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\HttpException;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
@@ -16,6 +19,11 @@ use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
 use Prosper202\Report\Fatigue\FatigueInput;
 use Prosper202\Report\Fatigue\FatigueModel;
+use Prosper202\Report\Fatigue\Learning\FatigueLearner;
+use Prosper202\Report\Fatigue\Learning\FatigueLearning;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningLock;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
+use Prosper202\Report\Fatigue\Learning\FatigueReplay;
 use Prosper202\Report\LocalTime;
 use Prosper202\Spend\LedgerCost;
 
@@ -49,6 +57,16 @@ final class FatigueController
 
     /** Ads read at most, those with the most exposures in the window; `truncated` says there were more. */
     public const int ADS_MAX = 500;
+
+    /**
+     * Ad-days (an ad on a day) read at most, the ads with the most exposures
+     * first, as ADS_MAX is: what the model holds grows with them, and this
+     * keeps a report, and a learning, inside PHP's default 128 MB (500 ads
+     * over 30 days are 15,000; a longer window reads fewer ads, and
+     * `truncated` says so). Measured on 500 ads over 210 days: a report of
+     * them all peaked at 46 MB, a learning at 42 MB.
+     */
+    public const int AD_DAYS_MAX = 20000;
 
     /** Ads whose days are read in one statement, and held at once before FatigueInput keeps what the model reads. */
     public const int ADS_PER_READ = 50;
@@ -101,6 +119,7 @@ final class FatigueController
     public function __construct(
         private readonly \mysqli $db,
         private readonly int $userId,
+        private readonly int $adDaysMax = self::AD_DAYS_MAX,
     ) {
     }
 
@@ -178,19 +197,27 @@ final class FatigueController
             $read['meta'] += self::settledMeta($lag, $read['data']['last'], true);
         }
 
+        // What the account's own history taught the report: learned from
+        // the ledger's ads (clicks per impression), so applied to them alone.
+        $stored = $by === 'ad'
+            ? (new FatigueLearningStore(new Connection($this->db)))->find($this->userId, FatigueLearningStore::LEDGER)
+            : null;
+        $learned = $stored['learned'] ?? null;
+
         // The ledger's events are its clicks, all in on the day: only the
         // sales of the newest days are still to come.
         $settledDay = $read['meta']['settled_day'] ?? null;
-        $model = FatigueModel::analyze($read['data'], [
+        $model = FatigueLearning::annotate(FatigueModel::analyze($read['data'], FatigueLearning::options($learned) + [
             'target' => $target,
             'lead' => $lead,
             'events' => $by === 'ad' ? 'clicks' : 'sales',
             'settled' => $by === 'ad' ? null : $settledDay,
             'salesSettled' => $settledDay,
-        ]);
+        ]), $learned);
         unset($read['meta']['settled_day']);
 
         return self::present($model, $read['data'], $read['ids'], $by) + [
+            'learning' => FatigueLearningView::block($by === 'ad', $stored),
             'by' => $by,
             'by_is_default' => $byIsDefault,
             'measure' => $by === 'ad'
@@ -203,6 +230,129 @@ final class FatigueController
             'truncated' => $read['truncated'],
             'today_left_out' => $todayLeftOut,
         ] + $read['meta'];
+    }
+
+    /** Days of the ledger a learning reads: the days it replays and the window each read covers. */
+    public const int LEARNING_DAYS = FatigueLearner::HISTORY_DAYS + FatigueReplay::WINDOW;
+
+    /**
+     * Seconds a learning asked for here may take: its replays are bounded by
+     * ad-reads (FatigueLearner::MAX_AD_READS, a few milliseconds each) and
+     * what it reads by AD_DAYS_MAX, so this covers one with room.
+     */
+    public const int LEARN_SECONDS = 300;
+
+    /** PHP's max_execution_time when nothing sets it: assumed when it cannot be read. */
+    private const int DEFAULT_TIME_LIMIT = 30;
+
+    /**
+     * POST /reports/fatigue/learn: learn the account's fatigue settings from
+     * its ledger now (the hourly cron does so weekly), and answer the
+     * `learning` block GET /reports/fatigue then shows. One learning per
+     * account runs at a time: while another holds the account's lock, 409
+     * names it.
+     *
+     * @param array<string, mixed> $payload nothing is taken
+     * @return array<string, mixed>
+     */
+    public function learn(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, [], 'the fatigue learning');
+        self::timeForALearning();
+        $conn = new Connection($this->db);
+        $store = new FatigueLearningStore($conn);
+        $run = $this->learnExclusive($conn, $store, time());
+        if ($run['ran'] === false) {
+            throw new ConflictException(
+                'A fatigue learning for this account is already running (lock ' . $run['lock']
+                . ($run['holder'] === null ? '' : ', held by database connection ' . $run['holder'])
+                . '); try again once it ends, in up to a few minutes.',
+                ['job' => 'fatigue_learning', 'lock' => $run['lock'], 'holder_connection_id' => $run['holder']]
+            );
+        }
+
+        return ['learning' => FatigueLearningView::block(true, $store->find($this->userId, FatigueLearningStore::LEDGER))];
+    }
+
+    /**
+     * PHP's time limit raised to LEARN_SECONDS where it is lower and may be
+     * raised, as SpendSyncController::deadline() raises it: read back, since
+     * set_time_limit()'s answer is no guide. A limit that still falls short
+     * refuses before anything is read. A learning cannot be cut to fit: one
+     * the limit ends is a fatal error with nothing stored, and one cut by a
+     * clock would learn something different on every run (FatigueReplay).
+     */
+    private static function timeForALearning(): void
+    {
+        $limit = self::timeLimit();
+        if ($limit === 0 || ($limit !== null && $limit >= self::LEARN_SECONDS)) {
+            return;
+        }
+        if (function_exists('set_time_limit')) {
+            set_time_limit(self::LEARN_SECONDS);
+            $raised = self::timeLimit();
+            if ($raised === 0 || ($raised !== null && $raised >= self::LEARN_SECONDS)) {
+                return;
+            }
+        }
+        throw new HttpException(
+            'A fatigue learning may take up to ' . self::LEARN_SECONDS . ' seconds and this server\'s PHP time limit ('
+                . ($limit === null ? 'unreadable, so ' . self::DEFAULT_TIME_LIMIT . ' seconds is assumed' : $limit . ' seconds')
+                . ') cannot be raised, so it is not run here. The hourly cron learns each account once a week;'
+                . ' to learn now, raise max_execution_time or allow set_time_limit().',
+            503
+        );
+    }
+
+    /** max_execution_time in seconds (0: none), or null when it cannot be read. */
+    private static function timeLimit(): ?int
+    {
+        $raw = function_exists('ini_get') ? ini_get('max_execution_time') : false;
+
+        return is_string($raw) && preg_match('/\A[0-9]+\z/D', $raw) === 1 ? (int) $raw : null;
+    }
+
+    /**
+     * learnInto() under the account's lock (FatigueLearningLock), so the API
+     * and the cron job never learn one account at once.
+     *
+     * @return array{ran: true, result: bool}|array{ran: false, lock: string, holder: ?int}
+     */
+    public function learnExclusive(Connection $conn, FatigueLearningStore $store, int $now): array
+    {
+        return FatigueLearningLock::run($conn, $this->userId, fn (): bool => $this->learnInto($store, $now));
+    }
+
+    /**
+     * Learn from the ledger's ads over the LEARNING_DAYS before today,
+     * pooled with the install's other accounts' latest observations
+     * (FatigueLearningStore::observations()), and store the answer; false
+     * when the ledger holds no ad with impressions then (nothing is stored).
+     */
+    public function learnInto(FatigueLearningStore $store, int $now): bool
+    {
+        $timezone = $this->accountTimezone();
+        $todayStart = self::todayStart($timezone);
+        $zone = new \DateTimeZone($timezone);
+        $from = (new \DateTimeImmutable('@' . $todayStart))->setTimezone($zone)
+            ->modify('-' . self::LEARNING_DAYS . ' days')->getTimestamp();
+        $params = ['time_from' => (string) $from, 'time_to' => (string) ($todayStart - 1)];
+        $currency = (new ReportsController($this->db, $this->userId))->accountCurrency();
+        $read = $this->ledgerAds($params, $timezone, $currency, $from, $todayStart - 1, null, keepEveryDay: true);
+        $data = $read['data'];
+        if ($data['ads'] === []) {
+            return false;
+        }
+        // The forecasts are graded against the target the report takes when none is given.
+        $target = FatigueModel::reads($data)['target'];
+        // Pooled with the install's other accounts' latest observations (FatigueInstallPool).
+        $seen = FatigueLearner::observe($data, $target);
+        $learned = FatigueLearner::conclude($seen, $store->observations(FatigueLearningStore::LEDGER, $this->userId), $this->userId);
+        // Learned from the most exposed ads alone when the ledger held more than a learning reads.
+        $learned['replay']['ads_truncated'] = $read['truncated'];
+        $store->save($this->userId, FatigueLearningStore::LEDGER, $learned, $data['first'], $data['last'], $now);
+
+        return true;
     }
 
     /** Sales a lag is measured from at the least; fewer, and DEFAULT_LAG stands. */
@@ -398,22 +548,30 @@ final class FatigueController
         string $currency,
         ?int $from,
         ?int $to,
-        int $settled
+        ?int $settled,
+        bool $keepEveryDay = false
     ): array {
         [$lo, $hi] = LedgerCost::hours($from, $to);
-        $stmt = $this->prepare('SELECT ad_ref, SUM(impressions) AS n FROM 202_spend_ledger'
-            . ' WHERE user_id = ? AND currency = ? AND hour_start >= ? AND hour_start <= ?'
-            . ' GROUP BY ad_ref HAVING SUM(impressions) > 0 ORDER BY n DESC, ad_ref ASC LIMIT ' . (self::ADS_MAX + 1));
+        $day = LocalTime::secondsSql('l.hour_start', $timezone) . ' DIV 86400';
+        $stmt = $this->prepare("SELECT l.ad_ref, SUM(l.impressions) AS n, COUNT(DISTINCT $day) AS days FROM 202_spend_ledger l"
+            . ' WHERE l.user_id = ? AND l.currency = ? AND l.hour_start >= ? AND l.hour_start <= ?'
+            . ' GROUP BY l.ad_ref HAVING SUM(l.impressions) > 0 ORDER BY n DESC, l.ad_ref ASC LIMIT ' . (self::ADS_MAX + 1));
         $this->bind($stmt, 'isii', $this->userId, $currency, $lo, $hi);
         $this->execute($stmt, 'Reading the spend ledger\'s ads failed');
         $refs = [];
+        $truncated = false;
+        $adDays = 0;
         $result = $this->resultOf($stmt, 'Reading the spend ledger\'s ads failed');
         while ($row = $result->fetch_assoc()) {
+            $days = self::count($row['days'], 'days');
+            if (count($refs) === self::ADS_MAX || $adDays + $days > $this->adDaysMax) {
+                $truncated = true;
+                break;
+            }
             $refs[] = (string) $row['ad_ref'];
+            $adDays += $days;
         }
         $stmt->close();
-        $truncated = count($refs) > self::ADS_MAX;
-        $refs = array_slice($refs, 0, self::ADS_MAX);
 
         $stmt = $this->prepare('SELECT COUNT(*) AS n FROM 202_spend_ledger'
             . ' WHERE user_id = ? AND currency <> ? AND hour_start >= ? AND hour_start <= ?');
@@ -447,10 +605,9 @@ final class FatigueController
         }
 
         $platform = [];
-        $day = LocalTime::secondsSql('l.hour_start', $timezone) . ' DIV 86400';
         $hour = self::hourSql('l.hour_start', $timezone);
         $profile = $refs === [] ? null : $this->ledgerHours($timezone, $currency, $lo, $hi);
-        $input = new FatigueInput(null, $adOfSet !== [] ? $settled : null);
+        $input = new FatigueInput(null, $adOfSet !== [] ? $settled : null, $keepEveryDay);
         $ids = [];
         $untied = 0;
         // A few ads at a time, each read whole and handed on (FatigueInput keeps the days the model reads).
@@ -616,26 +773,33 @@ final class FatigueController
         ReportFilter::apply($params, static fn (): string => $timezone, $where, $binds, $types);
         $whereClause = implode(' AND ', $where);
 
-        $stmt = $this->prepare("SELECT ref.{$dim['id']} AS id, SUM(de.clicks) AS n FROM 202_dataengine de $join"
+        $day = LocalTime::secondsSql('de.click_time', $timezone) . ' DIV 86400';
+        $stmt = $this->prepare("SELECT ref.{$dim['id']} AS id, SUM(de.clicks) AS n, COUNT(DISTINCT $day) AS days"
+            . " FROM 202_dataengine de $join"
             . " WHERE $whereClause GROUP BY ref.{$dim['id']} HAVING SUM(de.clicks) > 0"
             . " ORDER BY n DESC, ref.{$dim['id']} ASC LIMIT " . (self::ADS_MAX + 1));
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Reading the ads failed');
         $top = [];
+        $truncated = false;
+        $adDays = 0;
         $result = $this->resultOf($stmt, 'Reading the ads failed');
         while ($row = $result->fetch_assoc()) {
+            $days = self::count($row['days'], 'days');
+            if (count($top) === self::ADS_MAX || $adDays + $days > $this->adDaysMax) {
+                $truncated = true;
+                break;
+            }
             $top[] = (int) $row['id'];
+            $adDays += $days;
         }
         $stmt->close();
-        $truncated = count($top) > self::ADS_MAX;
-        $top = array_slice($top, 0, self::ADS_MAX);
 
         [$from, $to] = ReportFilter::bounds($params, static fn (): string => $timezone);
         $ledger = $top === []
             ? null
             : LedgerCost::forReport(new Connection($this->db), $this->userId, $from, $to, $currency);
         $cost = $ledger === null ? 'de.cost' : $ledger->costSql();
-        $day = LocalTime::secondsSql('de.click_time', $timezone) . ' DIV 86400';
         $hour = self::hourSql('de.click_time', $timezone);
         $profile = null;
         if ($top !== []) {
@@ -882,6 +1046,12 @@ final class FatigueController
                     'earliest_in_days' => $days($a['crossLo']),
                     'latest_in_days' => $days($a['crossHi']),
                     'date' => $date($a['crossDate']),
+                    // The range the account's own past forecasts call for (learning), beside the model's.
+                    'learned' => isset($a['warn']) ? [
+                        'in_days' => (int) $a['warn']['in'],
+                        'earliest_in_days' => (int) $a['warn']['lo'],
+                        'latest_in_days' => $days($a['warn']['hi']),
+                    ] : null,
                 ];
             }
             $why = $a['why'];

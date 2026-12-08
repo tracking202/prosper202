@@ -1286,6 +1286,7 @@ class UsersController
                 'earlier_conversions' => 'Conversions already recorded keep the currency each was recorded in (' . $previous
                     . ' until now), unconverted; new ones are recorded in '
                     . $clean['user_account_currency'] . '. Report answers list a period\'s revenue in other currencies under other_currencies.',
+                'saved_bid_amounts' => 'Saved Target Bids order values and per-customer costs were cleared. Enter those amounts in the new currency if needed.',
             ];
         }
 

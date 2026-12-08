@@ -21,10 +21,12 @@ use Api\V3\InsufficientScopeException;
 use Api\V3\RequestContext;
 use Api\V3\Router;
 use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\TooManyRequestsException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\AgentGuardGate;
 use Api\V3\Support\PathId;
 use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
@@ -52,13 +54,16 @@ if ($allowedOrigin !== '') {
     header('Access-Control-Allow-Headers: Authorization, Content-Type, X-P202-API-Version, Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token');
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+// Upper-cased once, here: Apache hands PHP a method as the client spelled it,
+// and every test of $method below (the guard's, dry_run's, staged's) is
+// written in upper case, as the router matches it.
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if ($method === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
 
 // ─── Parse request ───────────────────────────────────────────────────
-$method  = $_SERVER['REQUEST_METHOD'];
 $path = parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/';
 if (str_starts_with($path, '/api/v3')) {
     $path = substr($path, strlen('/api/v3'));
@@ -144,11 +149,13 @@ if ($path === '/offline-conversions' || str_starts_with($path, '/offline-convers
 
 $payload = [];
 if (in_array($method, ['POST', 'PUT', 'PATCH'])) {
-    // 1 MB, except for a revenue report upload, whose body carries the
-    // report itself (UpdateController::UPLOAD_MAX_BYTES).
-    $maxBody = $method === 'POST' && $path === '/conversions/uploads'
-        ? \Api\V3\Controllers\UpdateController::UPLOAD_MAX_BYTES
-        : 1_048_576;
+    // 1 MB, except for a revenue report upload and an account health
+    // check, whose bodies carry the report or the ad account export itself.
+    $maxBody = match (true) {
+        $method === 'POST' && $path === '/conversions/uploads' => \Api\V3\Controllers\UpdateController::UPLOAD_MAX_BYTES,
+        $method === 'POST' && $path === '/reports/account-health' => \Api\V3\Controllers\AccountHealthController::MAX_BODY_BYTES,
+        default => 1_048_576,
+    };
     $raw = file_get_contents('php://input', false, null, 0, $maxBody + 1);
     if ($raw !== false && strlen($raw) > $maxBody) {
         Bootstrap::errorResponse('Request body too large', 413, ['max_bytes' => $maxBody]);
@@ -540,6 +547,15 @@ try {
             );
         }, [$setupSection]);
 
+        // A campaign's unit economics, which its target bids are worked out
+        // from (GET /reports/bids): Setup › Campaigns' record, held to its
+        // permission. PATCH changes the figures it names; null clears one.
+        $router->group('/campaigns', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\BidsController::class;
+            $r->get('/{id}/economics', fn($ctx) => $crud($cls)->economics(PathId::of($ctx)));
+            $r->patch('/{id}/economics', fn($ctx) => $crud($cls)->updateEconomics(PathId::of($ctx), $payload));
+        }, [$setupSection]);
+
         // Setup › Check Ad Copy: pasted copy or saved text ads checked against
         // the platforms' limits and rules. Stores nothing (a read scope suffices,
         // below), no preview and nothing to stage.
@@ -548,8 +564,14 @@ try {
         }, [$setupSection]);
 
         // Tracker sub-resource: Setup › Get Links' link.
-        $router->group('/trackers', function (Router $r) use ($crud, $queryParams) {
+        $router->group('/trackers', function (Router $r) use ($crud, $queryParams, $payload) {
             $r->get('/{id}/url', fn($ctx) => $crud(\Api\V3\Controllers\TrackersController::class)->getTrackingUrl(PathId::of($ctx), $queryParams));
+            // Setup › Check Links: links as an ad platform is handed them,
+            // held to this account's trackers. Reads only: no preview, not stageable.
+            $r->post(
+                '/check-links',
+                fn() => $crud(\Api\V3\Controllers\TrackersController::class)->checkLinks($payload)
+            );
         }, [$setupSection]);
 
         // ── Setup: its code, a traffic source's variables, an account's pixels
@@ -818,7 +840,8 @@ try {
             $payoutFigures,
             $lateSalesFigures,
             $auth,
-            $db
+            $db,
+            $payload
         ) {
             $cls = \Api\V3\Controllers\ReportsController::class;
             $r->get('/summary',    fn() => $campaignFigures($crud($cls)->summary($queryParams), $summaryFigures));
@@ -831,6 +854,34 @@ try {
             // A campaign's payout, which the rankings price clicks with: the
             // reports' to read, since GET /campaigns/{id} is Setup's.
             $r->get('/payout',     fn() => $campaignFigures($crud($cls)->payout($queryParams), $payoutFigures));
+            // Each location's chance of beating the target and the bid change
+            // it earns name every location's results: asked for, not masked,
+            // as Analyze › Geo Confidence is.
+            $r->get('/geo', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->geo($queryParams);
+            });
+            // A report to hand a client is the campaign data itself (a masked
+            // copy would still say which campaigns lose): asked for, not
+            // masked, as Analyze › Client Report is.
+            $r->get('/client', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->clientReport($queryParams);
+            });
+            // The wasted money and the rows to cut are campaign data through
+            // and through (a masked answer would still name every loser and
+            // its odds): asked for, not masked, as Analyze › Wasted Spend is.
+            $r->get('/waste', function () use ($crud, $cls, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud($cls)->waste($queryParams);
+            });
+            // A campaign's target bids (BidReport): priced from its payout,
+            // income and customers, so a role that does not see the
+            // campaign's figures is refused rather than shown them masked.
+            $r->get('/bids', function () use ($crud, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\BidsController::class)->bids($queryParams);
+            });
             // How big a split test has to be, from the figures given
             // (TestPlansController): a calculator, reading no account data
             // but the account's zone for today's date.
@@ -840,6 +891,16 @@ try {
             $r->get('/fatigue', function () use ($crud, $queryParams, $auth, $db) {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud(\Api\V3\Controllers\FatigueController::class)->fatigue($queryParams);
+            });
+            // Learn the account's fatigue settings from its ledger now (the
+            // hourly cron does so weekly). It rewrites what the report reads
+            // with, as POST /spend-ledger and /clicks/cpc rewrite its figures,
+            // so it needs their permission ($updateSection's), and reads
+            // campaign data to learn.
+            $r->post('/fatigue/learn', function () use ($crud, $payload, $auth, $db) {
+                $auth->requirePermission($db, 'access_to_update_section');
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return $crud(\Api\V3\Controllers\FatigueController::class)->learn($payload);
             });
             // Budget moves are drawn from spend and revenue, so there is no
             // masked version: the answer is the money (RolePermissionTest).
@@ -863,6 +924,61 @@ try {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->hourByDay($queryParams);
             });
+        });
+        // What each ad platform claims beside each source's own conversions,
+        // revenue and cost: campaign data through and through, so asked for,
+        // not masked, as Analyze › Platform Claims is.
+        $router->get('/reports/claims', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PlatformClaimsController::class)->claims($queryParams);
+        });
+        // This month's spend pace against a budget and a target, from the
+        // account's own days: campaign data, so asked for and not masked, as
+        // Overview › Pacing is.
+        $router->get('/reports/pacing', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PacingController::class)->pacing($queryParams);
+        });
+
+        // Analyze › Account Health: a Google Ads export checked against the
+        // health rules, its waste judged on a traffic source's tracked sales
+        // when one is named. Campaign data, so asked for, not masked. Stores
+        // nothing (a read scope suffices, below); no preview, nothing to stage.
+        $router->post('/reports/account-health', function () use ($crud, $payload, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\AccountHealthController::class)->check($payload);
+        });
+        // What each traffic source's spend adds to total sales, from the
+        // account's own weeks: campaign data, so asked for and not masked, as
+        // Overview › Channel mix is.
+        $router->get('/reports/channel-mix', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\ChannelMixController::class)->channelMix($queryParams);
+        });
+        // Retention and lifetime value by first-payment month, per cohort or
+        // traffic source: counts and money, no customer's details, so it is
+        // the reports'. Revenue a role without access_to_campaign_data would
+        // see masked is refused, not masked.
+        $router->get('/reports/cohort-curves', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\CohortCurvesController::class)->curves($queryParams);
+        });
+
+        // Payback months and LTV:CAC per traffic source: the reports' cost
+        // beside per-source revenue, churn and expansion, and no customer's
+        // details, so it is the reports' (an AI connection reads it without
+        // Customer LTV's customer records). Money that a role without
+        // access_to_campaign_data would see masked is refused, not masked.
+        $router->get('/reports/payback', function () use ($crud, $queryParams, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PaybackController::class)->payback($queryParams);
+        });
+        // Fit the account's payback model from its own data now, as the
+        // hourly maintenance does once a day. It stores a model and changes
+        // no record, so it is a reports write.
+        $router->post('/reports/payback/learning', function () use ($crud, $queryParams, $payload, $auth, $db) {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            return $crud(\Api\V3\Controllers\PaybackController::class)->refreshLearning($payload, $queryParams);
         });
 
         // The media buyer skills: instructions for an AI assistant, written
@@ -1825,11 +1941,11 @@ try {
             'endpoints' => [
                 'versions'      => '/versions',
                 'capabilities'  => '/capabilities',
-                'campaigns'     => '/campaigns',
+                'campaigns'     => '/campaigns[/{id}[/economics]]',
                 'aff_networks'  => '/aff-networks',
                 'ppc_networks'  => '/ppc-networks',
                 'ppc_accounts'  => '/ppc-accounts',
-                'trackers'      => '/trackers',
+                'trackers'      => '/trackers, /trackers/check-links',
                 'landing_pages' => '/landing-pages',
                 'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads, /text-ads/check-copy',
@@ -1837,8 +1953,9 @@ try {
                 'clicks'        => '/clicks',
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
-                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|payout|test-plan|'
-                    . 'bot-clicks|budget-curves|hour-by-day|fatigue|skills[/{id}|/check]}',
+                'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
+                    . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
+                    . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
@@ -2149,18 +2266,49 @@ try {
 
     $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore, $auth);
 
-    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams) {
+    // The account's AI agent limits (AgentGuardGate): every write a key it
+    // holds sends is checked below, before it runs, and so is the apply of a
+    // staged change by such a key. A signed-in person is never held.
+    $agentGuard = AgentGuardGate::forRequest($db, $signedInBySession ? '' : Auth::bearerKey($headers), $userId, $signedInBySession);
+    // Changing them asks what minting the keys they hold asks (Account ›
+    // API keys); reading them and asking a check need no permission.
+    $router->group('/agent-guard', function (Router $r) use ($db, $auth, $userId, $agentGuard, $signedInBySession, $payload, $queryParams) {
+        $make = fn() => new \Api\V3\Controllers\AgentGuardController(
+            $db,
+            $userId,
+            $agentGuard,
+            $signedInBySession ? 'signed in as user ' . $userId : $agentGuard->callerLabel(),
+            static fn (): int => (int) floor(microtime(true) * 1000),
+        );
+        $r->get('', fn() => $make()->get());
+        $r->put('', function () use ($make, $auth, $db, $payload) {
+            $auth->requirePermission($db, 'access_to_personal_settings');
+            return $make()->put($payload);
+        });
+        $r->post('/kill', function () use ($make, $auth, $db, $payload) {
+            $auth->requirePermission($db, 'access_to_personal_settings');
+            return $make()->kill($payload, true);
+        });
+        $r->post('/reset', function () use ($make, $auth, $db, $payload) {
+            $auth->requirePermission($db, 'access_to_personal_settings');
+            return $make()->kill($payload, false);
+        });
+        $r->get('/log', fn() => $make()->log($queryParams));
+        $r->post('/check', fn() => $make()->check($payload));
+    });
+
+    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams, $agentGuard) {
         $r->get('', fn() => $stagedChanges()->list($queryParams));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters, $agentGuard) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters) {
+                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard) {
                     $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
@@ -2168,7 +2316,22 @@ try {
                     foreach ($target['middleware'] as $mw) {
                         $mw();
                     }
-                    return ($target['handler'])($target['pathParams']);
+                    // A key the proposer's AI agent limits hold is held here
+                    // too: applying is not a way round them.
+                    $guardArea = scopeAreaForPath($p);
+                    $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body);
+                    try {
+                        return ($target['handler'])($target['pathParams']);
+                    } catch (\Throwable $e) {
+                        if ($guardLog !== null) {
+                            $agentGuard->notRun($proposerId, $guardLog, $e);
+                        }
+                        throw $e;
+                    } finally {
+                        if ($guardLog !== null) {
+                            $agentGuard->release($proposerId);
+                        }
+                    }
                 }
             );
         });
@@ -2251,6 +2414,11 @@ try {
             // 422 instead of a baffling 403 about stage scope.
             $scopeAction = 'read';
         }
+        if ($method === 'POST' && $path === '/agent-guard/check') {
+            // Asking what the AI agent limits decide changes no setup: a key
+            // that may read them may ask, the agent they hold included.
+            $scopeAction = 'read';
+        }
         if ($method === 'POST' && ($path === '/destinations/payload-check' || $path === '/destinations/hash-match')) {
             // Checking a payload or a hash computes over the body and stores
             // and sends nothing: reads that arrive as POST, as below.
@@ -2269,6 +2437,12 @@ try {
             // the staged override for the same reason as /apps/verify.
             $scopeAction = 'read';
         }
+        if ($method === 'POST' && $path === '/reports/account-health') {
+            // An account health check computes over the export in the body
+            // (and reads the account's reports) and stores nothing. After the
+            // staged override, as /apps/verify is.
+            $scopeAction = 'read';
+        }
         if ($method === 'POST' && $path === '/text-ads/check-copy') {
             // Checking ad copy computes over the body (or reads the account's
             // text ads) and stores nothing. After the staged override, as
@@ -2280,6 +2454,12 @@ try {
             // keeps what it found beside the page: no setup changes, so a
             // key that may read landing pages may ask. After the staged
             // override, as /apps/verify is.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/trackers/check-links') {
+            // Checking links reads the account's trackers and stores
+            // nothing: a read that arrives as POST because the links are
+            // its input. After the staged override, as /apps/verify is.
             $scopeAction = 'read';
         }
         if ($method === 'POST' && preg_match('#^/staged-changes/[^/]+/discard$#', $path) === 1) {
@@ -2350,7 +2530,7 @@ try {
                 }
             }
         }
-        if ($method === 'POST' && preg_match('#^/ad-connections/([1-9][0-9]{0,9})/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#', $path, $m) === 1) {
+        if ($method === 'POST' && preg_match('#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#', $path, $m) === 1) {
             // A ChatGPT Ads proposal carries what the person approving it needs: the object as OpenAI has it now
             // and what would change, read as the dry run reads it. The preview is a read of the area; without
             // it, or when OpenAI cannot be asked, the proposal is recorded without one.
@@ -2366,6 +2546,10 @@ try {
             } catch (AuthException | \Api\V3\Exception\UpstreamUnavailableException | \Api\V3\Exception\TooManyRequestsException) {
                 $stagePreview = null;
             }
+        }
+        if ($scopeArea !== null) {
+            // A proposal the AI agent limits refuse outright is not recorded.
+            $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
     } else {
@@ -2389,8 +2573,25 @@ try {
                 'dry_run' => 'This route has no preview; remove dry_run to perform the write.',
             ]);
         } else {
-            // A previewing write's handler reads dry_run itself.
-            $response = ($match['handler'])($match['pathParams']);
+            // A write a key the AI agent limits hold sends runs only when
+            // they allow it; a preview is not a write and is not held.
+            $guardLog = null;
+            if (!$dryRun && $scopeArea !== null && $scopeAction === 'write') {
+                $guardLog = $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null, $payload);
+            }
+            try {
+                // A previewing write's handler reads dry_run itself.
+                $response = ($match['handler'])($match['pathParams']);
+            } catch (\Throwable $e) {
+                if ($guardLog !== null) {
+                    $agentGuard->notRun($userId, $guardLog, $e);
+                }
+                throw $e;
+            } finally {
+                if ($guardLog !== null) {
+                    $agentGuard->release($userId);
+                }
+            }
         }
     }
 
@@ -2484,6 +2685,8 @@ try {
         $extra = ['retry_after_seconds' => $e->retryAfter] + $extra;
     }
     Bootstrap::errorResponse($e->getMessage(), $e->getHttpStatus(), $extra);
+} catch (GuardRefusedException $e) {
+    Bootstrap::errorResponse($e->getMessage(), 403, ['code' => $e->errorCode(), 'details' => $e->getDetails()]);
 } catch (HttpException $e) {
     $code = $e->getHttpStatus();
     $message = $e->getMessage();

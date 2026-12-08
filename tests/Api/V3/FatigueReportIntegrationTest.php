@@ -10,6 +10,8 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Report\Fatigue\FatigueModel;
+use Prosper202\Report\Fatigue\Learning\FatigueLearner;
+use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
 use Prosper202\Spend\SpendLedger;
 
 /**
@@ -115,6 +117,7 @@ final class FatigueReportIntegrationTest extends TestCase
     {
         foreach ([self::USER, self::OTHER] as $u) {
             self::q("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::q("DELETE FROM 202_fatigue_learning WHERE user_id = $u");
             self::q("DELETE FROM 202_spend_ledger WHERE user_id = $u");
             self::q("DELETE FROM 202_users_pref WHERE user_id = $u");
             self::q("DELETE FROM 202_users WHERE user_id = $u");
@@ -283,6 +286,43 @@ final class FatigueReportIntegrationTest extends TestCase
             json_encode($report['data'], JSON_PRESERVE_ZERO_FRACTION)
         );
         self::assertSame(json_encode($expected['summary']), json_encode($report['summary']));
+    }
+
+    /**
+     * The account's learning is the ledger's (clicks per impression): a
+     * click dimension reads as if none were stored, though the same learning
+     * applied to its ads would change what they say.
+     */
+    public function testALedgerLearningIsNotReadByAClickDimension(): void
+    {
+        self::seedTrackedAds();
+        $params = self::window() + ['by' => 'utm_content', 'target' => '12'];
+        $before = self::report($params);
+        $learned = [
+            'version' => FatigueLearner::VERSION, 'basis' => 'account',
+            'fall' => ['chance' => 0.8, 'week' => -0.03, 'held' => true, 'step' => 7, 'default_step' => 3],
+            'prior' => ['used' => false, 'from' => 'default', 'samples' => 0, 'estimate' => null, 'record' => null],
+            'warnings' => ['graded' => 30, 'model_covered' => 10, 'checked' => 20, 'checked_covered' => 16,
+                'calibrated' => ['axis' => 'time', 'bias' => log(2), 'lo' => 0.0, 'hi' => log(3), 'coverage' => 0.8,
+                    'fitted_on' => 30]],
+        ];
+        (new FatigueLearningStore(new Connection(self::$db)))
+            ->save(self::USER, FatigueLearningStore::LEDGER, $learned, self::$firstDay - 200, self::$firstDay, time());
+
+        $after = self::report($params);
+        self::assertSame(['applies' => false, 'status' => 'not_applicable'], array_slice($after['learning'], 0, 2));
+        self::assertSame(
+            json_encode($before['data'], JSON_PRESERVE_ZERO_FRACTION),
+            json_encode($after['data'], JSON_PRESERVE_ZERO_FRACTION),
+            'the ledger\'s learning is not applied to a click dimension'
+        );
+        self::assertSame(json_encode($before['summary']), json_encode($after['summary']));
+
+        // Applied, the learning would give the falling ad's crossing a learned range: the comparison above sees it.
+        $falling = array_column($before['data'], null, 'name')['spring-video'];
+        self::assertIsInt($falling['crosses_target']['in_days'] ?? null);
+        self::assertGreaterThan(0, $falling['crosses_target']['in_days']);
+        self::assertNull($falling['crosses_target']['learned'], 'no learned range');
     }
 
     /**
@@ -655,6 +695,58 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertTrue($filtered['by_is_default']);
     }
 
+    /**
+     * The install's pooled check of the model's range is kept with a
+     * learning but gives no range: not in the ads' crossing dates, not in
+     * the learning block, also when an answer stored earlier carries one.
+     * The account's own calibration still does.
+     */
+    public function testTheInstallsPooledCheckIsNoRangeInTheAnswer(): void
+    {
+        self::seedLedger();
+        // A target the falling ad crosses in about 9 days.
+        $params = self::window() + ['target' => '60'];
+        $before = self::report($params);
+        $record = ['flags' => 4, 'flags_right' => 3, 'steady_units' => 9, 'false_alarms' => 1, 'fell_units' => 5,
+            'caught' => 3, 'false_alarm_upper' => 0.4, 'graded_days' => 300, 'unclear_days' => 100];
+        $learned = [
+            'version' => FatigueLearner::VERSION, 'basis' => 'default',
+            'fall' => ['chance' => 0.93, 'week' => -0.07, 'held' => false, 'step' => 3, 'default_step' => 3],
+            'prior' => ['used' => false, 'from' => 'default', 'samples' => 0, 'accounts' => 6, 'credibility' => null,
+                'estimate' => null, 'record' => null, 'gate' => null],
+            'false_alarm_target' => 0.05, 'confidence' => 0.9,
+            'record' => $record, 'default_record' => $record,
+            'warnings' => ['graded' => 30, 'model_covered' => 10, 'checked' => 20, 'checked_covered' => 20,
+                'calibrated' => null,
+                'pool' => ['q' => log(2), 'open' => false, 'checked' => 140, 'checked_covered' => 112, 'accounts' => 6,
+                    'holds' => true],
+                'pooled' => ['q' => log(2), 'open' => false, 'coverage' => 0.8]],
+            'replay' => ['from' => 1, 'to' => 2, 'ad_reads' => 10, 'cut' => false, 'days' => 60, 'ads' => 2],
+        ];
+        $store = new FatigueLearningStore(new Connection(self::$db));
+        $store->save(self::USER, FatigueLearningStore::LEDGER, $learned, self::$firstDay - 60, self::$firstDay, time());
+
+        $after = self::report($params);
+        self::assertSame('learned', $after['learning']['status']);
+        self::assertSame(['graded', 'model_range_covered', 'calibrated', 'coverage_target', 'checked', 'checked_covered', 'by'],
+            array_keys($after['learning']['warnings']));
+        self::assertSame(
+            json_encode($before['data'], JSON_PRESERVE_ZERO_FRACTION),
+            json_encode($after['data'], JSON_PRESERVE_ZERO_FRACTION),
+            'no ad reads differently for the pool\'s check'
+        );
+        $falling = self::byName($after)['ad_FALL']['crosses_target'];
+        self::assertIsInt($falling['in_days']);
+        self::assertGreaterThan(0, $falling['in_days']);
+        self::assertNull($falling['learned']);
+
+        // The account's own calibration, where it holds, gives the same ad its range: the comparison above sees one.
+        $learned['warnings']['calibrated'] = ['axis' => 'time', 'bias' => 0.0, 'lo' => 0.0, 'hi' => log(2),
+            'coverage' => 0.8, 'fitted_on' => 30];
+        $store->save(self::USER, FatigueLearningStore::LEDGER, $learned, self::$firstDay - 60, self::$firstDay, time());
+        self::assertIsArray(self::byName(self::report($params))['ad_FALL']['crosses_target']['learned']);
+    }
+
     public function testTheLedgersAdsRefuseAClickFilterByName(): void
     {
         self::seedLedger();
@@ -943,6 +1035,27 @@ final class FatigueReportIntegrationTest extends TestCase
         self::assertLessThan(-0.2, $ads['spring-video']['hour_mix_change']);
         self::assertStringContainsString('hours that sell', (string) $ads['spring-video']['why']);
         self::assertEqualsWithDelta(0.0, $ads['static-banner']['hour_mix_change'], 1e-9);
+    }
+
+    /**
+     * What the model holds grows with ad-days, so past AD_DAYS_MAX a window
+     * reads the most exposed ads that fit and says it read fewer: on the
+     * ledger and on a click dimension alike.
+     */
+    public function testAWindowOfMoreAdDaysThanTheBoundReadsTheMostExposedAdsAndSaysSo(): void
+    {
+        self::seedLedger();
+        self::seedTrackedAds();
+        // Two ads over the window on each: the ledger's, and the tracked ones the click dimension reads.
+        foreach (['ad' => self::window(), 'utm_content' => self::window() + ['by' => 'utm_content']] as $by => $params) {
+            $whole = (new FatigueController(self::$db, self::USER, 2 * self::DAYS))->fatigue($params);
+            self::assertSame([2, false], [$whole['ads_read'], $whole['truncated']], "$by: both ads fit");
+            $cut = (new FatigueController(self::$db, self::USER, 2 * self::DAYS - 1))->fatigue($params);
+            self::assertSame([1, true, 1], [$cut['ads_read'], $cut['truncated'], count($cut['data'])],
+                "$by: one ad-day short, one ad is read and the answer says there were more");
+        }
+        self::assertSame(FatigueController::AD_DAYS_MAX,
+            (new \ReflectionParameter([FatigueController::class, '__construct'], 'adDaysMax'))->getDefaultValue());
     }
 
     public function testAnEmptyWindowAnswersNoAds(): void

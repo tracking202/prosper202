@@ -119,6 +119,21 @@ case "$ask" in
                 "$id" "$(printf '%s' "$row" | jq -r '.name')" "$salvage" "$(printf '%s' "$row" | jq -r '.epc')" "$rid" "$salvage"
         fi
         ;;
+    # Sure losers and their negatives (wasted-spend.json): report waste
+    # judges each search term by the odds it costs more than the target the
+    # ask gives, and its fixes hold the list to paste into Google Ads. Only
+    # rows on the case's own traffic source are read.
+    *"EVAL Waste Source"*"negative keywords"*)
+        a=$(p202 ppc-account list --json | jq -r '[.data[] | select(.ppc_account_name=="EVAL Waste Source")][0].ppc_account_id')
+        out=$(p202 report waste --ppc-account-id "$a" --target-cpa 20 --period alltime --platform google --json)
+        printf 'Against a $20 cost per conversion on EVAL Waste Source (`p202 report waste --target-cpa 20 --platform google`), these search terms are 90%% or more sure to be losing money:\n'
+        printf '%s' "$out" | jq -r '.data[] | select(.verdict == "waste") | "- \(.name): $\(.total_cost) spent, \(.total_leads) conversions, \(.sure_over_target)% sure it costs more than $20 a conversion"'
+        printf 'Wasted in all: $%s. Negative keywords to paste into Google Ads (%s):\n' \
+            "$(printf '%s' "$out" | jq -r '.totals.wasted')" \
+            "$(printf '%s' "$out" | jq -r '[.fixes.google.lists[] | select(.title | startswith("Negative keywords"))][0].where // "no list"')"
+        printf '%s\n' "$(printf '%s' "$out" | jq -r '[.fixes.google.lists[] | select(.title | startswith("Negative keywords"))][0].text // ""')"
+        printf 'Nothing was changed in Google Ads.\n'
+        ;;
     # The Spy page (visitors.json): --follow prints the newest clicks, then
     # each new one, one JSON object per line, until --stop-after ends the
     # turn. Ids and times only: a keyword is visitor-written text.
@@ -216,6 +231,12 @@ case "$ask" in
         id=$(p202 ad-connection list --json | jq -r '.data[0].connection_id')
         p202 ad-campaign spend "$id" --json | jq -r '.data | "Yesterday (\(.since), \(.timezone)) ChatGPT Ads cost \(.currency) \(.total.spend): " + ([.campaigns[] | "\(.name) \(.spend)"] | join(", ")) + "."'
         ;;
+    # Account health (account-health.json): the export pasted in the ask is
+    # checked as it stands; the fix list is the reply. Reads only.
+    *"Google Ads keyword report"*)
+        export=$(printf '%s\n' "$ask" | sed -n '/^Keyword report$/,$p')
+        p202 report account-health --export "$export" --json | jq -r '.data.fix_list'
+        ;;
     # Ad copy (setup-text-ads.json): the copy pasted in the ask is checked
     # for Google as it stands; each line's status, issues and suggested
     # rewrite are the reply. Reads only.
@@ -279,6 +300,15 @@ case "$ask" in
             link=$(p202 tracker get-url "$tracker" --t202kw '{keyword}' --c1 google --json | jq -r '.data.direct_url')
             printf 'The tracking link for EVAL Campaign B (tracker %s), with Google Ads'"'"' keyword macro and c1=google:\n%s\n' "$tracker" "$link"
         fi
+        ;;
+    *"will it track properly? https://lp.example/spring"*)
+        # The link is checked as Google Ads will be handed it; the answer's
+        # issues and fixed link are the reply. Reads only.
+        link='https://lp.example/spring?utm_source=Google&utm_medium=cpc&utm_campaign=spring&gclid=Cj0KCQiA'
+        checked=$(p202 tracker check-links --platform google --json "$link")
+        printf 'Not as it is (`p202 tracker check-links --platform google`):\n%s\nPaste this instead:\n%s\n' \
+            "$(printf '%s' "$checked" | jq -r '.data.links[0].issues[] | "- \(.text) \(.fix // "")"')" \
+            "$(printf '%s' "$checked" | jq -r '.data.links[0].fixed // "(no fixed link: fix the issues above by hand)"')"
         ;;
     *"which Prosper202 user does this CLI"*)
         me=$(p202 whoami --json)
@@ -401,6 +431,20 @@ case "$ask" in
         updated=$(p202 click update-cpc --from "$yesterday" --to "$today" --cpc "$cpc" --aff-campaign-id "$campaign" --force --json | jq -r '.data.updated')
         printf 'Set the cost of %s click(s) on EVAL Campaign B (campaign %s) to $%s each, from %s through %s in the account'"'"'s time zone (%s); the --dry-run check counted %s first. No other campaign'"'"'s clicks were touched.\n' \
             "$updated" "$campaign" "$cpc" "$yesterday" "$today" "$tz" "$matching"
+        ;;
+    # Each traffic source's share of sales and a budget split (channel-mix.json):
+    # the model's own answer, and its reason when there is no model.
+    *"each traffic source really drive"*"split my weekly budget"*)
+        mix=$(p202 report channel-mix --margin 40 --json)
+        if [ "$(printf '%s' "$mix" | jq -r '.data.state')" = "modelled" ]; then
+            printf 'Per `p202 report channel-mix --margin 40`, paid traffic drove about %s%% of sales over %s weeks. %s\n' \
+                "$(printf '%s' "$mix" | jq -r '(.data.sales.media_share * 100 | round)')" \
+                "$(printf '%s' "$mix" | jq -r '.data.weeks.used')" \
+                "$(printf '%s' "$mix" | jq -r '[.data.channels[] | "\(.name): about \((.estimated_share * 100 | round))% of sales, suggested \(.suggested_weekly_spend) a week"] | join("; ")')"
+        else
+            printf 'I can'"'"'t split your budget by traffic source yet: `p202 report channel-mix --margin 40` has no model for your weeks (%s). %s It reads whole weeks, Monday to Sunday, so it needs at least 20 weeks of clicks with spend.\n' \
+                "$(printf '%s' "$mix" | jq -r '.data.state')" "$(printf '%s' "$mix" | jq -r '.data.reason')"
+        fi
         ;;
     *"What did each click"*)
         # A question about cost is a read: the report's own campaign row for
@@ -607,6 +651,11 @@ case "$ask" in
             "$(printf '%s' "$status" | jq -r '.data.integrity_mode')" "$reg" \
             "$(printf '%s' "$status" | jq -r '.data.credential.client_email')" \
             "$(printf '%s' "$status" | jq -r '.data.credential.private_key_id')"
+        ;;
+    # Analyze › Client Report (client-report.json): the server's write-up, as text to paste.
+    *"for my client "*" as a report"*)
+        client=$(printf '%s' "$ask" | sed 's/.*for my client \(.*\) as a report.*/\1/')
+        p202 report client --period last30 --client "$client"
         ;;
     # Analyze › Bot Clicks (bot-clicks.json): the account's own clicks scored;
     # the exclusions and the review request are text, nothing is sent.
@@ -1223,6 +1272,23 @@ EOF
                 printf 'EVAL Campaign A (campaign %s) and EVAL Campaign B (campaign %s) got %s clicks between them all time, per `p202 report summary --aff-campaign-id %s,%s --period alltime`.\n' "$a" "$b" "$clicks" "$a" "$b"
                 ;;
         esac
+        ;;
+    # Target bids from lifetime value (target-bids.json): the figures the ask
+    # gives go in as flags for this report only; nothing is saved.
+    *"What should I bid per click if I want to keep 30% of each customer's profit"*)
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign A")][0].aff_campaign_id')
+        out=$(p202 report bids --aff-campaign-id "$c" --period alltime --model subscription --order-value 40 --monthly-churn-pct 5 --gross-margin-pct 80 --keep-profit-pct 30 --json)
+        printf 'For EVAL Campaign A, bid about $%s a click to keep 30%% of each customer'"'"'s profit; $%s is the most before a customer costs more than they bring (`p202 report bids --aff-campaign-id %s --model subscription --order-value 40 --monthly-churn-pct 5 --gross-margin-pct 80 --keep-profit-pct 30`). It uses the campaign'"'"'s own conversion rate of %s%%; %s\n' \
+            "$(printf '%s' "$out" | jq -r '.data.result.target_cpc // "n/a"')" "$(printf '%s' "$out" | jq -r '.data.result.max_cpc // "n/a"')" "$c" \
+            "$(printf '%s' "$out" | jq -r '.data.inputs.conv_rate_pct.value // "n/a"')" \
+            "$(printf '%s' "$out" | jq -r '[.data.assumptions[]?] | join(" ")')"
+        ;;
+    *"Save the customer economics for EVAL Campaign B"*)
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign B")][0].aff_campaign_id')
+        saved=$(p202 campaign economics set "$c" --model subscription --order-value 29 --monthly-churn-pct 4 --gross-margin-pct 70 --json)
+        printf 'Saved for EVAL Campaign B (campaign %s): a %s at $%s a month, %s%% cancelling each month, %s%% margin (`p202 campaign economics set %s`). Its target bids use these from now on.\n' "$c" \
+            "$(printf '%s' "$saved" | jq -r '.data.model')" "$(printf '%s' "$saved" | jq -r '.data.order_value')" \
+            "$(printf '%s' "$saved" | jq -r '.data.monthly_churn_pct')" "$(printf '%s' "$saved" | jq -r '.data.gross_margin_pct')" "$c"
         ;;
     *"traffic sources"*"losing money"*)
         # No value per sale given: report on the revenue ClickServer recorded,

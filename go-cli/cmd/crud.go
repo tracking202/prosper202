@@ -1549,6 +1549,7 @@ func init() {
 		registerIdempotencyKeyFlag(cloneCmd)
 		campaignCmd.AddCommand(cloneCmd, newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
+		campaignCmd.AddCommand(newCampaignEconomicsCmd())
 	}
 
 	if trackerCmd != nil {
@@ -1837,7 +1838,7 @@ func init() {
 		bulkURLsCmd.Flags().Int("concurrency", 5, "Number of concurrent URL fetches")
 		registerLinkTokenFlags(bulkURLsCmd)
 
-		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd)
+		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd, newTrackerCheckLinksCmd())
 		addTrackerItemsToUpdate(trackerCmd, trackerEntity)
 	}
 }

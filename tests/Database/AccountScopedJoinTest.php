@@ -89,6 +89,11 @@ final class AccountScopedJoinTest extends TestCase
     private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table: its WHERE is'
         . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its joins are dimensionJoin()\'s,'
         . ' which testRuntimeBuiltSqlIsTied() runs';
+    private const GEO_LOCATIONS = 'geoRows(): the table is one of GEO_LEVELS\' 202_locations_country,'
+        . ' 202_locations_region and 202_locations_city, which have no user_id column (every account\'s clicks'
+        . ' share their rows, testTheAccountTablesComeFromTheSchema() holds 202_locations_country to that),'
+        . ' joined to the account\'s own clicks (filtered() begins `de.user_id = ?`); GeoConfidenceIntegrationTest'
+        . ' runs it beside another account\'s sales in the same country';
     private const PUBLISHER_CREDIT = 'the publisher a click was credited to, named in the click\'s own account\'s'
         . ' report: 202_clicks_publisher is written only by MysqlClickRepository (ClickRowsWrittenOnlyByTheWriterTest),'
         . ' with the user PublisherCredit::forClick() answered for the click\'s account, a Publisher of its install'
@@ -117,7 +122,6 @@ final class AccountScopedJoinTest extends TestCase
     private const LTV_PRODUCT_SCOPE = 'the line items\' WHERE is $pcWhereClause, built above as `li.user_id = ?` and time bounds';
     private const LTV_PRODUCTS = 'the product of the account\'s own line items: a line item names only a product upserted for its account (MysqlCustomerRepository::upsertProduct($userId, …)); $mrrSubquery is the per-product MRR join after it, scoped `s.user_id = ?`';
     private const REVENUE_CONVERSION = 'the conversion of the account\'s own revenue event (`re.user_id = ?` or `r.user_id`): a revenue event is written for its conversion in the same account (MysqlConversionRepository::recordLocked())';
-    private const WEBHOOK_DELIVERY = 'the dispatcher reads every account\'s due deliveries with their own endpoint: a delivery is written only for a webhook read for the same account (MysqlWebhookRepository::enqueue(): `WHERE user_id = ?`)';
     private const AUTH_KEY = 'the comma join\'s WHERE ties it: `2u.user_id = 2a.user_id`, with `2a.user_id` the signed-in account';
     private const LEDGER_PARTS = 'the counted conversion rows of the report\'s own clicks: LedgerReportSql::partsTable() selects `lp.click_id IN (SELECT s.click_id FROM 202_dataengine s WHERE <the report\'s owner condition and window>)`, its goal join is tied, and a conversion is recorded only on its own account\'s click';
     private const DATA_SCOPE = 'ranks an install-wide region or ISP by the clicks the report reads: `2st.user_id = ` the integer DataScope::userId() returns, or every account\'s for the session that sees every campaign (DataScope); it names nothing an account owns';
@@ -142,6 +146,10 @@ final class AccountScopedJoinTest extends TestCase
     private const ROLLUP_TABLE = 'the rollup table the caller names (202_dataengine, or 202_dataengine_new in the'
         . ' upgrade), tied in the same ON (`de.user_id = 2c.user_id`): the scan cannot read a table name to check it'
         . ' against';
+    private const PAYBACK_MONTH = 'the month expression, LocalTime::datetimeSql() over `re.occurred_at`: a'
+        . ' column of the CTE\'s own row, whose WHERE is `re.user_id = ?` with its subscription join tied, not a table';
+    private const COHORT_MONTH = 'a month expression, LocalTime::datetimeSql() over a column of the row\'s own'
+        . ' derived table (`cu`, the account\'s paying customers: `c.user_id = ?`) or its tied revenue join, not a table';
     private const ENGAGEMENT_LATEST = 'the subquery\'s WHERE is `cu2.user_id = ?`, the account; its runtime part is'
         . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in 202_click_latest_visits, which'
         . ' has no account';
@@ -160,6 +168,13 @@ final class AccountScopedJoinTest extends TestCase
                 'the conversion is tied to the rollup click and its owner; the interpolated predicate only narrows its ledger rows',
             'subquery table built at runtime | {$t[\'from\']} | AS refund_unverified FROM {{$t[\'from\']}} {$join} LEFT JOIN 202_conversion_logs l ON l.click_id =' =>
                 'SplitTestVersions supplies the rollup shape and binds its owner in clicks(); report breakdown joins are shared lookup tables',
+        ],
+        '202-config/Alerts/ClickIdsMissingDetector.php' => [
+            'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? AND c.click_time < ?'
+                . ' AND c.click_filtered = 0 AND {LatestVisit::isLatest(\'c\')}' =>
+                'the driving table, scoped `c.user_id = ?` to the account; the runtime part is'
+                . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in'
+                . ' 202_click_latest_visits, and the traffic source join is tied `a.user_id = c.user_id`',
         ],
         'api/v3/Controllers/SplitTestsController.php' => [
             'condition built at runtime | 202_conversion_logs | cl.user_id = de.user_id AND cl.click_id = de.click_id AND cl.click_payout <> 0 AND {$counted}' =>
@@ -297,6 +312,31 @@ final class AccountScopedJoinTest extends TestCase
                 . ' cu2.company <> \'\' AND cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}'
                 => self::ENGAGEMENT_LATEST,
         ],
+        '202-config/Ltv/Payback/PaybackMeasures.php' => [
+            'condition built at runtime | 202_subscriptions | ps.customer_id = c.customer_id AND ps.user_id = c.user_id'
+                . ' AND ( {$payerStatus} ) IN ( \'active\' , \'past_due\' ) AND ps.mrr > 0' => self::RUNTIME_CHECKED,
+            'condition built at runtime | 202_subscriptions | ts.customer_id = c.customer_id AND ts.user_id = c.user_id'
+                . ' AND ( {$trialStatus} ) = \'trialing\'' => self::RUNTIME_CHECKED,
+            'subquery table built at runtime | $local | ( YEAR_MONTH FROM {$local} ) AS ym , MAX ( re.amount )'
+                => self::PAYBACK_MONTH,
+            'condition built at runtime | 202_clicks | ck.click_id = c.first_click_id AND ck.user_id = c.user_id'
+                . ' AND {LatestVisit::isLatest(\'ck\')} {$dim[\'join\']}' => self::RUNTIME_CHECKED,
+        ],
+        '202-config/Ltv/Cohort/CohortMeasures.php' => [
+            'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id AND ck.click_time = p.latest_time AND ck.click_time BETWEEN ? AND ? {{$dimension[\'join\']}}'
+                => 'The staged customer and click match by account and click ID before the source dimension is joined.',
+            'condition built at runtime | 202_clicks | ck.click_id = p.first_click_id AND ck.user_id = p.user_id {{$dimension[\'join\']}}'
+                => 'The legacy source read probes the staged first click and ties it to the staged account.',
+            'subquery with runtime text before its WHERE | 202_clicks | {$dimension[\'join\']}'
+                => 'The compact first-click range also binds the account and joins each staged customer to a click of that account.',
+            'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
+            'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_ym , COUNT ( * ) AS customers' => self::COHORT_MONTH,
+            'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS cohort_ym , EXTRACT ( YEAR_MONTH FROM {$occurred} )' => self::COHORT_MONTH,
+            'subquery table built at runtime | $occurred | ( YEAR_MONTH FROM {$occurred} ) AS ym , COALESCE ( SUM ( CASE WHEN' => self::COHORT_MONTH,
+            'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS first_month , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
+            'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_month FROM ( {$paying} ) cu WHERE cu' => self::COHORT_MONTH,
+            'subquery table built at runtime | $occurred | ( YEAR_MONTH FROM {$occurred} ) AS ym , m.bucket , COALESCE (' => self::COHORT_MONTH,
+        ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
         ],
@@ -309,9 +349,6 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Ltv/MysqlSubscriptionRepository.php' => [
             'no user_id tie | 202_subscriptions | customer_id = ?' => self::CUSTOMER_ROWS,
-        ],
-        '202-config/Ltv/MysqlWebhookRepository.php' => [
-            'no user_id tie | 202_ltv_webhooks | w.webhook_id = d.webhook_id' => self::WEBHOOK_DELIVERY,
         ],
         '202-config/Report/MysqlReportRepository.php' => [
             'table built at runtime | {$bd[\'table\']} | INNER JOIN {{$bd[\'table\']}} ref ON {$on}' => self::RUNTIME_CHECKED,
@@ -386,6 +423,14 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_app_postbacks | $trusted' => self::POSTBACK_FIRST_COPY,
         ],
         'api/v3/Controllers/ReportsController.php' => [
+            'subquery without a WHERE | 202_dataengine | 202_dataengine'
+                => 'The first-order CTE uses filtered(), which binds de.user_id before adding the report filters.',
+            'condition built at runtime | 202_conversion_logs | l.click_id = ld.click_id AND l.user_id = ld.user_id AND {$counted}'
+                => 'The first-order ledger join ties both account and click before checking counted rows.',
+            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND ( cl.click_payout <> 0 {$explicitZero} ) AND {$counted}'
+                => 'Pacing checks the counted ledger for the report row’s own click and account.',
+            'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id'
+                . ' AND cl.click_payout <> 0 AND {$counted}' => self::RUNTIME_CHECKED,
             'no table after JOIN | ? | INNER JOIN' => self::JOIN_REWRITE,
             'subquery with runtime text before its WHERE | 202_dataengine'
                 . ' | implode("\n ", $joins)' => self::GROUP_LEAVES,
@@ -394,6 +439,8 @@ final class AccountScopedJoinTest extends TestCase
             'no table after JOIN | ? | LEFT JOIN #2' => self::JOIN_REWRITE,
             'table built at runtime | {$bd[\'table\']} | INNER JOIN {{$bd[\'table\']}} ref ON {$on}' => self::RUNTIME_CHECKED,
             'no user_id tie | 202_users | ref.user_id = cp.publisher_user_id' => self::PUBLISHER_CREDIT,
+            'table built at runtime | {$lv[\'table\']} | {{$ledger?->join}} LEFT JOIN {{$lv[\'table\']}} ref'
+                . ' ON de.{{$lv[\'id\']}} = ref.{{$lv[\'id\']}} {$countryJoin}' => self::GEO_LOCATIONS,
         ],
         'tracking202/Report/ReportPrefsStore.php' => [
             'condition built at runtime | 202_dataengine | {$scope} AND `2st`.click_time >= ? '
@@ -606,7 +653,21 @@ final class AccountScopedJoinTest extends TestCase
             $name = \Prosper202\Attribution\AttributionReports::nameSql($dimension, 7);
             $checked += $this->assertTied("SELECT $name FROM (SELECT 1 AS k, 1 AS named) g", "AttributionReports::nameSql('$dimension')");
         }
-        self::assertGreaterThanOrEqual(20, $checked, 'the account dimensions of all three builders were read');
+        $paybackClass = \Prosper202\Ltv\Payback\PaybackMeasures::class;
+        $payback = new \ReflectionMethod($paybackClass, 'source');
+        $measures = (new \ReflectionClass($paybackClass))->newInstanceWithoutConstructor();
+        foreach ($paybackClass::SOURCES as $dimension) {
+            [$joins] = $payback->invoke($measures, $dimension);
+            $sql = "SELECT 1 FROM 202_customers c $joins WHERE c.user_id = ?";
+            $checked += $this->assertTied($sql, "PaybackMeasures::source('$dimension')");
+        }
+        $cohorts = new \ReflectionMethod(\Prosper202\Ltv\Cohort\CohortMeasures::class, 'source');
+        $measures = (new \ReflectionClass(\Prosper202\Ltv\Cohort\CohortMeasures::class))->newInstanceWithoutConstructor();
+        foreach (\Prosper202\Ltv\Cohort\CohortMeasures::SOURCES as $dimension) {
+            [$joins] = $cohorts->invoke($measures, $dimension, 7);
+            $checked += $this->assertTied("SELECT 1 FROM 202_customers cu $joins WHERE cu.user_id = ?", "CohortMeasures::source('$dimension')");
+        }
+        self::assertGreaterThanOrEqual(23, $checked, 'the account dimensions of all five builders were read');
 
         // The Overview's lists drawn from the clicks: every lookup they join
         // must be install-wide; only the grouped click subquery reads an account table.

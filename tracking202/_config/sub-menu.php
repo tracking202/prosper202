@@ -40,6 +40,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Mobile Apps', 'tracking202/setup/mobile_apps.php', ['mobile_apps.php']],
         ['Get LP Code', 'tracking202/setup/get_landing_code.php', ['get_landing_code.php', 'get_simple_landing_code.php', 'get_adv_landing_code.php']],
         ['Get Links', 'tracking202/setup/get_trackers.php', ['get_trackers.php']],
+        ['Check Links', 'tracking202/setup/check_links.php', ['check_links.php']],
         ['Postback/Pixel', 'tracking202/setup/get_postback.php', ['get_postback.php']],
         ['Offline Conversions', 'tracking202/setup/offline_conversions.php', ['offline_conversions.php']],
         ['Destinations', 'tracking202/setup/destinations.php', ['destinations.php']],
@@ -54,9 +55,15 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Week Parting', 'tracking202/overview/week-parting.php', ['week-parting.php']],
         ['Group Overview', 'tracking202/overview/group-overview.php', ['group-overview.php']],
     ];
-    // Late Sales is counts and money throughout, so it needs campaign data.
+    // Pacing is spend and sales throughout, so it needs campaign data.
+    if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
+        $p202StripItems[] = ['Pacing', 'tracking202/overview/pacing.php', ['pacing.php']];
+    }
+    // Late Sales is counts and money throughout, and Channel Mix spend and
+    // sales throughout, so both need campaign data.
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Late Sales', 'tracking202/overview/late-sales.php', ['late-sales.php']];
+        $p202StripItems[] = ['Channel Mix', 'tracking202/overview/channel-mix.php', ['channel-mix.php']];
     }
 } elseif ($p202Nav2 === 'analyze') {
     $p202StripLabel = 'Analyze reports';
@@ -78,8 +85,16 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
     // The pages ask for the permission; without it each entry is a dead end.
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Customer LTV', 'tracking202/analyze/ltv.php', ['ltv.php']];
+        $p202StripItems[] = ['Cohort curves', 'tracking202/analyze/cohort_curves.php', ['cohort_curves.php']];
         $p202StripItems[] = ['Publishers', 'tracking202/analyze/publishers.php', ['publishers.php']];
+        $p202StripItems[] = ['Platform Claims', 'tracking202/analyze/platform_claims.php', ['platform_claims.php']];
+        $p202StripItems[] = ['Geo Confidence', 'tracking202/analyze/geo_confidence.php', ['geo_confidence.php']];
+        $p202StripItems[] = ['Wasted Spend', 'tracking202/analyze/wasted_spend.php', ['wasted_spend.php']];
         $p202StripItems[] = ['Ad Fatigue', 'tracking202/analyze/ad_fatigue.php', ['ad_fatigue.php']];
+        $p202StripItems[] = ['Client Report', 'tracking202/analyze/client_report.php', ['client_report.php']];
+        $p202StripItems[] = ['Account Health', 'tracking202/analyze/account_health.php', ['account_health.php']];
+        $p202StripItems[] = ['Payback', 'tracking202/analyze/payback.php', ['payback.php']];
+        $p202StripItems[] = ['Target Bids', 'tracking202/analyze/target_bids.php', ['target_bids.php']];
         $p202StripItems[] = ['Bot Clicks', 'tracking202/analyze/bot_clicks.php', ['bot_clicks.php']];
         $p202StripItems[] = ['Hour by Day', 'tracking202/analyze/hour_by_day.php', ['hour_by_day.php']];
         $p202StripItems[] = ['Budget Curves', 'tracking202/analyze/budget_curves.php', ['budget_curves.php']];

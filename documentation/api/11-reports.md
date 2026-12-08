@@ -14,12 +14,20 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/hour-by-day` | Every hour of every weekday judged against a target, with bid adjustments, hours to switch off and schedules to paste (see [Hour by day](#hour-by-day)) |
 | `GET` | `/reports/groups` | Traffic grouped by up to four dimensions, nested, every group with its totals (see [Group Overview](#group-overview)) |
 | `GET` | `/reports/payout` | One campaign's default payout, which the break-even rankings price a click with (see [A campaign's payout](#a-campaigns-payout)) |
+| `GET` | `/reports/geo` | How sure each country's, region's or city's cost per sale or return is, and the bid change it earns (see [How sure each location's results are](#how-sure-each-locations-results-are)) |
 | `GET` | `/reports/test-plan` | How big a split test that does not exist yet has to be, from the figures given: `baseline` (the rate now, a percent) and `visitors_per_day` are required; `variants` (2–10), `weights` (`70,30`), `per_variant`, `mde`, `confidence`, `power`, `one_sided`, `correction`, `cost_per_visitor`, `upstream`, `start` and `end` are optional (see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)) |
 | `GET` | `/reports/fatigue` | Which ads are wearing out, how sure that is, and when to have a new one live (see [Ad fatigue](#ad-fatigue)) |
+| `GET` | `/reports/bids` | A campaign's target bids from what a customer is worth over their lifetime (see [Target bids](#target-bids)) |
+| `GET` | `/reports/cohort-curves` | Customer retention and lifetime value by the month of first payment, overall or per traffic source, from Customer LTV's customers (see [Retention and LTV curves by cohort](20-ltv.md#retention-and-ltv-curves-by-cohort-get-reportscohort-curves)) |
+| `GET` | `/reports/pacing` | Where this month's spend lands at today's pace, and the average daily budget that lands it on a budget or a target cost per sale (see [Monthly spend pacing](#monthly-spend-pacing)) |
+| `GET` | `/reports/client` | A window written up for a client against the one before: what happened, why, what to do next (see [Client report](#client-report)) |
 | `GET` | `/reports/late-sales` | The recent days' sales still to come, by traffic source, and cost per sale and ROI as expected once they arrive (see [Sales still to come](#sales-still-to-come)) |
+| `GET` | `/reports/payback` | Payback months and LTV:CAC per traffic source, from the reports' spend and Customer LTV's customers (see [Payback and LTV:CAC](20-ltv.md#payback-and-ltvcac-get-reportspayback)) |
 | `GET` | `/reports/bot-clicks` | Every click scored for bot likelihood, with what the likely ones cost, the addresses and placements to exclude, and a review request for the ad platform (see [Bot clicks](#bot-clicks)) |
+| `GET` | `/reports/claims` | What each ad platform claims beside the conversions Prosper202 counted from its traffic source (see [Platform claims](#platform-claims)) |
 | `GET` | `/reports/review-plans` | Saved review plans: which reports to check, how often, and their action points (see [Review Plans](32-review-plans.md)) |
 | `GET` | `/rotators/{id}/stats` | One rotator: its totals, each rule, and its default (see [Rotator stats](#rotator-stats)) |
+| `GET` | `/reports/channel-mix` | What each traffic source's spend adds to total sales beyond its own clicks' credit, what its next dollar returns, and the budget move the model can stand behind (see [Channel mix](#channel-mix)) |
 
 ## Common Query Parameters
 
@@ -398,6 +406,110 @@ it missed the clicks a landing page's offer rotator routes. A rotator the
 account does not own is a `404`. The key needs read scope on `rotators` and
 on `reports`.
 
+## Channel mix
+
+`GET /reports/channel-mix?margin=40` fits a weekly channel-mix model to the
+account's own complete weeks (Monday to Sunday, in its timezone) before this
+one, the last 104 unless `weeks` (20 to 156) says otherwise. Each week's total
+sales are modelled as base demand, a trend, a yearly season (from 52 weeks)
+and each traffic source's spend, carried over into later weeks and levelling
+off as it grows, with a return that is never below zero; the fit is ridge
+regression. The ranges come from reruns on resampled 4-week blocks, and each
+`low` to `high` holds in 8 of 10 of them.
+
+A week's spend is its clicks' cost by traffic source, and its sales the
+revenue (or, with `sales=conversions` or no nonzero click revenue, the
+conversions) on that week's clicks, as `GET /reports/timeseries` with
+`interval=week` and `group_by=ppc_network` answers them under the same
+filters. So a source's `tracked_sales` is what its own clicks are credited
+with, and its `contribution` is what its spend adds to the total through
+whichever clicks: the gap between the two is what last-click credit misses.
+If click revenue is present but the exact net total is zero or negative, the report
+keeps the signed total and returns `unfitted` without a budget plan.
+When the selected clicks' revenue cannot be reconciled to the account
+currency, the report returns `unfitted` with a null revenue total and
+no plan. `sales=conversions` remains available.
+
+```json
+{
+  "data": {
+    "state": "modelled", "reason": null,
+    "sales": {"measure": "revenue", "total": 1775305.28, "from_media": 1147178.66, "base": 628126.62, "media_share": 0.6462},
+    "weeks": {"asked": 104, "used": 104, "from": "2024-12-02", "to": "2026-11-29"},
+    "margin": 0.5, "break_even": 2,
+    "channels": [
+      {"ppc_network_id": 3, "name": "Google Ads", "kind": "source", "spend": 315366.69, "weekly_spend": 4752.65,
+       "average_weekly_spend": 3032.37,
+       "tracked_sales": 543028.98, "tracked_share": 0.3059,
+       "contribution": {"low": 794248.81, "mid": 954291.9, "high": 1068901.54}, "estimated_share": 0.5375,
+       "return": {"low": 2.5185, "mid": 3.026, "high": 3.3894}, "next_return": {"low": 2.0105, "mid": 2.1942, "high": 2.3418},
+       "half_life_weeks": 0.6, "saturation": "some", "clear": true, "verdict": "pays_back",
+       "suggested_weekly_spend": 5099.26, "...": "..."},
+      {"ppc_network_id": 5, "name": "Meta", "verdict": "below_break_even", "suggested_weekly_spend": 1964.12, "...": "..."}
+    ],
+    "plan": {"kind": "move", "from": {"name": "Meta", "ppc_network_id": 5, "kind": "source"},
+             "to": {"name": "Google Ads", "ppc_network_id": 3, "kind": "source"}, "weekly_amount": 346.61, "ranking": {"...": "..."}},
+    "fit": {"r2": 0.8967, "holdout_error": 0.0341, "holdout_weeks": 8, "seasonal": true, "reruns": 300},
+    "warnings": [],
+    "notes": ["Sales are counted in the week of the click that led to them, and only the sales Prosper202 tracked are counted."],
+    "weekly": [{"week": "2024-W49", "start": "2024-12-02", "sales": 10769.93, "fitted": 13250.46, "base": 4424.35, "media": 8826.11}, "..."],
+    "timezone": "America/New_York", "currency": "USD"
+  },
+  "other_currencies": []
+}
+```
+
+- `return` is sales per $1 of spend on average, and `next_return` what the
+  next 10% of spend returns at the spend of the weeks read. With `sales=conversions`,
+  `cost_per_extra_sale` and `next_sale_cost` say the same as spend per
+  conversion.
+- `verdict`: `no_effect` when the model finds none, `unclear` when the range
+  reaches zero or the source spent in under 8 weeks or under 2% of all spend
+  (a `little_spend` warning names it), `clear` otherwise. With a `margin` and revenue,
+  `break_even` is 1 / margin, and a clear source is `pays_back`,
+  `below_break_even` or `near_break_even` by where its `next_return` range
+  sits against it.
+- `weekly_spend` is a source's spend a week now: the median of its last 4
+  weeks, and 0 when it spent nothing last week. `average_weekly_spend` is its
+  spend over all the weeks read, per week.
+- `plan`: with a margin, `move` from a source whose next $1 clearly falls short
+  of break-even to one whose next $1 clearly clears it, or `cut` or `grow` when
+  only one side holds. Without a margin, `move` only when 8 of 10 reruns rank
+  two sources' next $1 the same way and the better is at least 1.25 times the
+  other. Otherwise `none`. Money leaves only a source that spends a week now,
+  and goes only to one that spends a week now, spent in at least 8 weeks and at
+  least 2% of all spend, and has a return clearly above zero
+  (`may_receive_budget`, which is eligibility, not advice); `plan.ranking` compares those sources. A cut
+  or a growth is 15% of the source's `weekly_spend`, and a move 15% of the
+  smaller of the two. `suggested_weekly_spend` is each source's `weekly_spend`
+  after the move.
+- `warnings` say what limits trust: few weeks, under a year (season and spend
+  can't be told apart), many sources for the weeks, a source that spent too
+  little to measure, two sources whose spend
+  moves together, spend that barely changes, a low fit, or spend that tracks
+  sales closely with no season to tell them apart.
+- `other_currencies` (beside `data`) lists the weeks' revenue recorded in
+  other currencies than the account's. The sales the model reads add those
+  amounts as recorded, unconverted; Overview › Channel Mix and
+  `p202 report channel-mix` say so above and under their figures.
+- At most 12 sources are told apart: past that the largest 11 by spend are
+  kept and the rest modelled as one (`kind: "other"`, `ppc_network_id: null`).
+  Clicks with no traffic source are a source of their own (`kind: "none"`)
+  when they have spend; sources with sales but no spend count toward the base.
+- `state` other than `modelled` (`no_clicks`, `no_spend`, `no_sales`,
+  `too_few_weeks` under 20 weeks from the first with clicks, `too_few_sales`
+  under one conversion a week on average, `unfitted` when no fit can be made or
+  the fit credits the spend with more sales than there were) comes
+  with a `reason`, and the model's fields empty or null.
+
+It takes the report filters but no window and no `ppc_network_id` (each is a
+`422` naming it): it reads every traffic source. Nothing is read from an ad
+platform, and the answer holds totals only, no customer records. It asks for
+`access_to_campaign_data` (a `403` without it) and reports scope. Servers that
+serve it list `features.report_channel_mix` in `/capabilities` (1.9.81 and
+later). A mix model shows what moved with sales over time; pausing a source in
+some places and comparing is how to prove it caused them.
+
 ## A campaign's payout
 
 `GET /reports/payout?aff_campaign_id=12` is the default payout of one of the
@@ -418,6 +530,160 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 `404`. Servers that serve it list `features.report_payout` in
 `/capabilities` (1.9.81 and later).
 
+## How sure each location's results are
+
+`GET /reports/geo` judges each country, region or city with cost or a sale in
+the window against a target, and says how sure the answer is. A location's
+own cost per sale is shrunk toward the account's by how much it has seen
+(empirical-Bayes gamma-Poisson: the prior's strength, `model.prior_sales`, is
+fitted to the account's own locations), so ten sales in Ireland count for
+less than two hundred in the United States.
+The reported `model.account_roas` includes signed net income for the
+locations with usable cost. The default ROAS target is regularized for
+the model, so it can differ from the reported return.
+
+| Parameter | Default | |
+| --------- | ------- | - |
+| `level` | `country` | `country`, `region` or `city` |
+| `metric` | `cpa` | `cpa` judges cost per sale; `roas` judges income per unit of cost |
+| `target` | the account's | The cost per sale or return to beat, a number above 0 |
+| `max_increase` | `50` | The largest bid increase, in percent (10-300) |
+
+It also takes the window and every report filter.
+
+Each row is a breakdown row (its sums are `/reports/breakdown`'s for the same
+window and filters, spend-ledger cost included) plus:
+
+- `class`: `scale` (at least 80% sure it beats the target by 5% or more),
+  `pull` (at least 80% sure it misses by 5% or more), `exclude` (at least 90%
+  sure it misses, with enough seen), `early` (too little seen to judge, or no
+  cost recorded) or `keep`. Rows come in that order, costliest first within a
+  class. 5% is half the smallest bid change, the edge from which that change
+  is closer to right than none; it also keeps many locations that are in
+  truth alike from being called by chance. So a `keep` can carry a
+  `chance_beats_target` of 0.8 or more: likely ahead, by less than a bid
+  change is worth.
+
+Three floors keep a small or lucky figure from being called. Below 10 sales
+in the account (`model.min_account_sales`) every location is `early`: the
+account's own rate, which each location is shrunk toward, is itself unsure
+by more than ±30%. The prior is worth at least 5 sales (`model.prior_sales`),
+so, judged against the account's own cost per sale, a location with no sale
+is not pulled back until it has spent about 1.7 times that cost, nor
+excluded before 5 times (a lower target set by hand calls it sooner). Under `roas`
+a location's sale value is only its income over its sales, with nothing to
+say how far one sale can stray, so a location with fewer than 10 sales is
+never `scale` (where it would be, it is `early` with its chance, estimate
+and range null, since they rest on that value): it is judged at the higher
+of its own sale value and the
+account's (a `pull` or `exclude` holds even if its sales are worth what they
+seemed), and it counts in the account's default target at the others'
+average sale value, so one large sale moves neither.
+- `bid_adjustment`: 0.25 is +25%, -0.3 is -30%, rounded to 5 points; 0 for
+  `keep`, `early` and `exclude`. An increase is capped at `max_increase`, a
+  cut at 90%.
+- `chance_beats_target`, `estimate`, `estimate_low` and `estimate_high` (the
+  10th and 90th percentiles), `seen` (the location's own figure, null with no
+  sale or no cost), `performance` (above 1 beats the target),
+  `spend_not_earning` and `share_of_spend`.
+
+A location with no cost recorded (or a cost below 0) says nothing about what
+a sale costs there: it is `early`, with those figures null and no bid, and
+it is left out of the account's cost per sale, return and target;
+`totals.no_cost` counts its locations and sales. A location whose income is
+below 0 (corrections larger than its sales) is judged under `roas` as
+earning none, and its `seen` shows the negative return; under `cpa` its
+income is not read.
+
+`location` is the name an ad platform takes: a region or city carries its
+country ("Ontario, Canada"). `exports` holds the classes as text to paste:
+`google_ads` and `microsoft_ads` location bid adjustments (tab-separated,
+with the header row each platform expects), `exclusions` one location a
+line, and `budget_moves` for platforms without location bids such as Meta
+and TikTok. A list with nothing in it is null.
+
+```json
+{"data": [{"id": 19, "name": "United States", "country_code": "US", "location": "United States",
+  "total_cost": 4200, "total_leads": 210, "cpa": 20, "class": "scale", "bid_adjustment": 0.25,
+  "chance_beats_target": 0.9986, "estimate": 20.0966, "estimate_low": 18.4627, "estimate_high": 21.9995}],
+ "level": "country", "judged": true, "not_judged_because": null,
+ "model": {"max_increase": 50, "metric": "cpa", "target": 24.885993, "target_set": false, "prior_sales": 6.234011,
+   "account_sales": 210, "min_account_sales": 10},
+ "unplaced": {"locations": 0, "total_clicks": 0, "total_cost": 0, "total_leads": 0, "total_income": 0},
+ "exports": {"google_ads": "Location\tBid adjustment\nUnited States\t+25%", "exclusions": "United Kingdom"}}
+```
+
+A location with neither cost, a sale nor income is left out. Traffic GeoIP
+could not place (no location recorded, an Unknown country, region or city, or a
+region or city in no known country) cannot be targeted, so it is judged nowhere
+and summed under `unplaced`, where `locations` counts every click with no
+location row as one. An account with no sales or
+no cost in the window is listed with `judged: false` and the reason in
+`not_judged_because`; `metric=roas` with no income is a `422` on `metric`,
+and more than 5000 locations a `422` on `level` (narrow the window or the
+filters, or ask a coarser level), never a cut list.
+
+The answer names every location's results, so it needs
+`access_to_campaign_data` (a `403` otherwise) and is not masked. Servers that
+serve it list `features.report_geo` in `/capabilities` (1.9.81 and later). In
+the CLI: `p202 report geo`; in the Claude connector: `report_geo`; in the app:
+Analyze › Geo Confidence.
+
+For ROAS, each placed location's recorded income must reconcile to counted
+ledger entries in the account currency. If it cannot, the report lists the
+raw amounts as recorded and explains why model fields, classifications, bid
+adjustments and exports are unavailable. CPA still uses costs and sale
+counts, with `model.account_roas` and `model.average_sale_value` set to
+`null` when ledger amounts cannot be verified. The currency summary covers
+the account's report window, while this check uses only the placed clicks.
+
+## Platform claims
+
+`GET /reports/claims?claimed_conversions=3:480,5:260&period=last30` puts the
+conversions each ad platform reports in its own ads manager beside what
+Prosper202 counted for the traffic source that platform sends, over the same
+window and filters. The caller types the claims; nothing is read from or sent
+to any ad platform.
+
+| Parameter | Description |
+| --------- | ----------- |
+| `claimed_conversions` | Required. `ID:NUMBER` pairs separated by commas: a traffic source id (from `GET /ppc-networks`), a colon, and a number of 0 or more with up to 4 decimals and no thousands separators. At most 20 sources, each once |
+| `claimed_revenue` | The revenue each platform claims, in the same form, for sources in `claimed_conversions` only |
+| `claimed_view_through` | The part of each claim the platform credits to ad views, in the same form, at most the source's claimed conversions |
+| `click_only` | `1` takes each claim's view-through out, and the same share of its claimed revenue, before comparing; needs `claimed_view_through` for every claimed source, including 0 if it reports none |
+
+Every report window and filter applies except `ppc_network_id`, which is a
+`422` (the claims name the sources, and the other sources are what they are
+compared with). An id that is not one of the account's traffic sources is a
+`422` naming it; a deleted source is accepted, since its clicks are still in
+the window. The route asks for `access_to_campaign_data` (a `403` without
+it).
+
+```json
+{"data": [{"ppc_network_id": 3, "name": "Facebook", "platform": "Meta",
+  "platform_window": "7-day click, 1-day engage-through, 1-day view",
+  "claimed_conversions": 480, "counted_conversions": 480, "tracked_conversions": 300,
+  "extra_conversions": 180, "over_claim": 1.6, "likely_share": 366.55,
+  "likely_share_low": 350, "likely_share_high": 366.55, "cpa_claimed": 12.5, "cpa_tracked": 20}],
+ "totals": {"conversions": 1000, "claimed_sources_conversions": 550, "other_conversions": 450,
+  "claimed": 740, "extra_conversions": 190, "over_claim": 1.3455, "verdict": "over"},
+ "click_only": false, "currency": "USD"}
+```
+
+`over_claim` is the claim divided by the source's own conversions (null when
+it had none). `likely_share` is what the claims alone suggest each platform
+drove if the sales two platforms both claim were split evenly over the sources
+claimed; `likely_share_low` and `likely_share_high` bound it (the claims
+overlapping fully nested, or spread out). A source whose own count is far
+below its likely share may be missing conversions in Prosper202.
+`totals.verdict` is `over` when the claims run more than 3% past the claimed
+sources' conversions, `under` when more than 3% below, `matches` within it,
+and null when there were no conversions at all. A claim against claimed
+sources that counted none, while other sources did, is `over` (with
+`over_claim` null: there is nothing to divide by). The rows also carry the claimed,
+counted and tracked revenue, `revenue_over_claim`, `cost`, ROAS on the claims
+and on Prosper202's revenue, and `view_share`. Servers that serve it list
+`features.report_claims` in `/capabilities` (1.9.81 and later).
 ## Ad fatigue
 
 `GET /reports/fatigue` is Analyze › Ad Fatigue: each ad's rate over its last
@@ -548,9 +814,486 @@ status.
 The window is the 30 days before today unless `period` or `time_from` says
 otherwise, and ends with yesterday: today is left out while its sales come in
 (`today_left_out: true` when the window reached today), and a window that
-starts today is a `422` naming `period` or `time_from`. At most 500 ads are
-read, the most exposed first (`truncated`). Servers that serve it list
-`features.report_fatigue` in `/capabilities` (1.9.81 and later).
+starts today is a `422` naming `period` or `time_from`. At most 500 ads, and
+at most 20,000 ad-days (an ad on a day), are read, the most exposed first
+(`truncated`; `ads_read` says how many, fewer over a long window). Servers
+that serve it list `features.report_fatigue` in `/capabilities` (1.9.81 and
+later).
+
+### What the account's own history teaches it
+
+For `by=ad` the report reads with what the account's spend ledger taught
+it, in `learning`. Once a week the hourly cron replays the model over each
+of up to 180 past days of every account with impressions in the last 30
+days, reading each day as the report read it then; `POST
+/reports/fatigue/learn` (and `p202 report fatigue --learn`) does it now.
+It needs `access_to_update_section` as well as `access_to_campaign_data`,
+since it changes what the report reads with, and one learning per account
+runs at a time: while one runs (from the API or the cron), a second is
+answered `409` with `details.job` `fatigue_learning`, the lock it holds
+and the database connection holding it.
+
+Each day's read of an ad is graded by what the ad's own clicks then did:
+its clicks per impression over the 14 days after the day against the 14
+up to it, with the short swings every ad shared taken out (each other
+ad's daily rate against its own centred 15-day level, the ad itself left
+out), tested exactly (binomial, with the counts scaled down by how much
+more the account's days vary than counting explains). The ad **fell**
+when the ratio is below 0.93 with 97.5% confidence, was **steady** when it
+is above 0.93 with 95% confidence, and otherwise there was too little to
+say: such a day, and a day with too few other ads to read the shared
+swings from, is counted (`history.ad_days_unclear`) and graded as
+neither. Wear every ad shares is still wear: it is not taken out, since
+only swings shorter than the level's 15 days are. An ad the ledger knows
+by the hour on every day it showed is read as the report reads it: each
+day's impressions are weighted by the rate its hours predict, in the
+labels, the noise they are scaled by and the weekday cycle, so a move to
+hours that click less is not wear, and the replay reads each day with its
+hours. The account's rate by hour is read once, over the whole learned
+period, not over the 30 days before each replayed day. The same labels
+grade the bar, the prior and the ranges.
+
+Against the simulation's own truth (ten kinds of account, below), the
+share of labels that were wrong:
+
+| Kind | Labelled against the account's other ads (earlier): fell / steady | Against ads launched in the last 7 days: fell / steady | These labels: fell / steady |
+|---|---|---|---|
+| all | 4.6% / 9.4% | 16.6% / 13.0% | 0.9% / 0.6% |
+| baseline | 2.8% / 5.6% | 10.8% / 12.2% | 0.2% / 0.9% |
+| fast wear | 1.4% / 4.5% | 5.9% / 15.0% | 0.0% / 0.6% |
+| slow wear | 16.4% / 9.6% | 40.5% / 16.0% | 3.2% / 1.0% |
+| wear by exposure | 7.2% / 18.4% | 10.1% / 14.7% | 0.0% / 0.4% |
+| weekday cycle | 4.3% / 11.0% | 23.1% / 12.7% | 0.0% / 0.6% |
+| holidays | 2.4% / 10.0% | 11.4% / 14.7% | 0.5% / 0.3% |
+| few ads | 6.6% / 13.7% | 10.7% / 10.6% | 0.4% / 0.4% |
+| account-wide slides | 4.8% / 13.2% | 12.3% / 13.0% | 4.2% / 1.0% |
+| noisy days | 5.1% / 11.1% | 24.8% / 17.2% | 1.0% / 1.1% |
+| mostly steady | 12.8% / 1.0% | 46.4% / 3.9% | 0.1% / 0.3% |
+
+Ads launched in the last 7 days are no control in these accounts, since
+an ad wears from its first day. The price of these labels is that about
+three in five ad-days are unclear, against two in five before.
+
+- **The bar.** Eight bars, from strictest to loosest, are tested in turn
+  on the account's steady ads in 28-day units, stopping at the first that
+  fails: a bar holds when its false alarms are at most 5% with 90%
+  confidence (an exact binomial bound, so 45 clean units at the least).
+  The loosest that holds is used only when, paired unit by unit with the
+  model's own bar on the same days, none of wearing ads flagged within a
+  week, steady ads flagged and flags that were wearing is worse by more
+  than one paired standard error and at least one is better by more than
+  two; otherwise the model's own bar (93% sure, 7% a week) stands.
+  `learning.bar` says which, with the bound.
+- **The prior.** The account's dispersion, the spread of its ads' trends
+  and its weekday cycle are estimated from the replay and pooled with the
+  latest learning of every other active, undeleted account on the
+  install (up to 200; another account's stored learning that cannot be
+  read is left out and logged with its account and field):
+  each is drawn toward the install's value by its own error beside the
+  spread between accounts (credibility weighting, the spread estimated
+  by DerSimonian and Laird), or, with no other account, toward the
+  model's own by how much history there is. It is used only when the
+  same paired test accepts it (`learning.prior.used`,
+  `accounts_pooled`).
+- **Crossing ranges.** The replay's forecasts of when an ad's cost per
+  sale crosses the target are graded by when it did (its clicks per
+  impression over the 14 days around a day reaching the rate at which the
+  cost per sale meets the target). With at least 30 of its own forecasts
+  checked against the range the forecasts before them gave, and within 5
+  points of 80% inside, the account's own split conformal range is shown
+  (`learning.warnings.calibrated`, `crosses_target.learned`). Where more
+  than a fifth of past forecasts never came true, only the earlier end is
+  set and the later is open. Otherwise no learned range is shown: every
+  past forecast is still graded and kept in the account's record
+  (`learning.warnings.graded`, `model_range_covered`), and the model's own
+  range is read as before. The install's accounts' forecasts are also
+  checked together (each account's against the range the others gave)
+  and the check is kept with the learning, but it gives no range: on the
+  sealed holdout below, a range from it held 75% of crossings where 80%
+  was claimed.
+
+`learning.record` is the replay's track record with what was learned and
+`learning.default_record` the model's own on the same days, each rate with
+its 90% range. `learning.status` is `not_learned` until the first learning
+and `not_applicable` for a click dimension, which is read as before.
+
+Measured on simulated accounts of ten kinds (a baseline, fast and slow
+wear, wear driven by exposure, a weekday cycle, holidays, few ads,
+account-wide slides of a few weeks, noisy days, mostly steady ads): 320
+accounts, 32 of each, dealt into installs of 8, from seeds written down
+and hashed before anything ran on them, with the learner and the model
+frozen and hashed before it ran; each graded against the simulation's own
+truth over the 56 days after the history it learned from. The intervals
+are 95%, from 2000 bootstrap resamples of accounts within each kind, the
+differences paired account by account. The simulated accounts carry no
+hours, so reading an ad by its hours is held by the tests, not by this
+measurement.
+
+| History learned from | Wearing ads flagged within 7 days (of 1116) | Flags that were wearing (of 1584) | Steady ads flagged (of 2161) |
+|---|---|---|---|
+| none (the model's own) | 57.4% [54.3, 60.5] | 90.2% [88.6, 91.8] | 2.8% [2.2, 3.4] |
+| 30 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 60 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 120 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+| 180 days | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] | +0.0 [+0.0, +0.0] |
+
+The three count differently from the model's figures above. Here a
+wearing ad is one whose own rate first falls 10% a week or more inside the
+56 days, after 7 days of running and with 7 more to run, and it counts as
+caught only when flagged within the 7 days that follow; read over the 56
+days, 79.3% [76.9, 81.5] of the 1374 ads whose own rate fell 10% a week
+or more were flagged on some day. A flag is right when the ad's own rate
+was falling 3.5% a week or more on its first day (91.5% at any fall). A
+steady ad counts once if any of its daily reads over the 56 days flagged
+it; on its last read alone, 0.2% of 2486 were. The kinds also differ:
+noisy days, slow wear and few ads are read here, and the fall is graded on
+the simulation's truth.
+
+Learning was to stay on only if it was no worse than the model's own on
+all three at 120 and 180 days and not worse at 30 and 60. It passed, and
+stays on, but plainly because it changes nothing the three read: on the
+sealed holdout no account's bar moved and no pooled prior passed its
+test, so every flag and every warning is the model's own. What learning
+does today is grade the model's past flags and crossing warnings on each
+account's own days and keep that record (`learning.record`,
+`learning.warnings`), and show an account's own range only where its own
+30 checked forecasts held 80% within 5 points (one account in 320, at 180
+days).
+
+The install's pooled range is not shown. It was measured on the same
+holdout, at the accounts its check on the install's past forecasts would
+have shown it to:
+
+| History learned from | Accounts it would be shown to | Its check on the install's past forecasts | Crossings inside it, at read | The model's own 80% range, at read |
+|---|---|---|---|---|
+| 30 days | 0 | 98 of 119 (82.4%) | none | 33.2% of 735 |
+| 60 days | 24 | 653 of 794 (82.2%) | 27 of 39 (69.2%) | 32.8% of 680 |
+| 120 days | 280 | 1742 of 2144 (81.3%) | 312 of 415 (75.2%) | 34.8% of 89 |
+| 180 days | 311 | 2932 of 3625 (80.9%) | 349 of 463 (75.4%) | 30.8% of 13 |
+
+Called an 80% range, it held 75.4% of crossings at read at 180 days
+(71.3 to 79.1 as a binomial interval, wider still since crossings of one
+account move together), and its check on past forecasts (80.9%) did not
+foresee that. By kind, at 180 days it held from 68% (fast wear, 54 of
+80) to 90% (slow wear, 18 of 20): baseline 69%, wear by exposure 77%, few
+ads 69% (11 of 16), holidays 75%, noisy days 89%, account-wide slides
+77%, mostly steady ads 71% (12 of 17), weekday cycle 87%. It was open at
+its later end in 38 of the 39 installs where it held. The check is still
+made and kept with each learning, for the record; no page, API field or
+CLI line presents it as a range. Learning an account takes about 5
+seconds (at most 20) on 180 days, four learning at once on four cores.
+
+## Target bids
+
+`GET /reports/bids?aff_campaign_id=12&period=last30` works out what a new
+customer of the campaign is worth over a horizon, and the cost per click,
+per customer and per 1,000 views that keeps the profit you want. Analyze ›
+Target Bids and `p202 report bids` show the same answer.
+
+Every figure is filled in for you, and the answer's `inputs` says where
+each came from:
+
+| Source | Meaning |
+| ------ | ------- |
+| `override` | given in this request (`order_value=49`, `gross_margin_pct=70`, …) |
+| `saved` | the campaign's economics (`GET`/`PATCH /campaigns/{id}/economics`) |
+| `measured` | the campaign's own figures in the window (leads per click; income per lead, before refunds when a refund rate is applied and after them when none is; the share of that income refunded, a partial refund counted as its part), and from all of its customers, whatever the window (repeat orders, monthly churn over the last 90 days, and under the `subscription` model the average monthly price when enough subscriptions stand behind it) |
+| `payout` | the campaign's payout when no sale amount was recorded in the window. An explicitly recorded zero is measured. |
+| `default` | a stand-in, named in `assumptions` when it is something only you know (gross margin 100%, keep 30% of a customer's profit) |
+
+Measured churn uses paid active subscriptions and paid cancellations from
+active status in the past 90 days. A cancellation can count once service has
+started. For older paid cancellations without a recorded prior status, the
+cancellation counts from its effective date.
+The measured monthly price requires at least 20 active subscriptions with
+positive monthly recurring revenue in the account currency.
+
+The orders model measures the first counted sale and its refunds per lead.
+Later purchases on the same click still appear in the observed income totals
+and contribute to the repeat-order evidence when linked to a customer.
+Measured revenue and refund amounts require counted ledger entries in the
+account currency that reconcile with the scoped click totals. When they
+cannot be verified, the report can still use an order value you supply.
+Changing the account currency clears saved order values and fixed costs per
+customer. Other campaign economics are preserved.
+
+The figures: `model` (`orders` or `subscription`), `order_value`,
+`monthly_churn_pct`, `repeat_orders_per_year`, `horizon_months` (1 to 60),
+`gross_margin_pct`, `payment_fees_pct`, `refund_rate_pct`,
+`fixed_cost_per_customer`, `conv_rate_pct`, `close_rate_pct` and
+`keep_profit_pct` (0 to 95). `current_cpc` is the cost per click paid now,
+the window's average when not given. A figure the answer needs and finds
+nowhere (an order value, a conversion rate) is listed in `problems`, and
+`result` is `null`.
+
+```json
+{"data": {"aff_campaign_id": 1, "currency": "USD", "model": "subscription",
+  "inputs": {"order_value": {"value": 49, "source": "saved"}, "monthly_churn_pct": {"value": 6, "source": "saved"}, "conv_rate_pct": {"value": 2, "source": "measured"}, "…": {}},
+  "result": {"lifetime_profit": 342.398728, "target_cpa": 239.679109, "max_cpa": 342.398728, "target_cpc": 4.793582, "max_cpc": 6.847975, "payback_months_target": 6.394086, "…": 0},
+  "current": {"cpc": 0.5, "source": "measured", "verdict": "under_target", "…": 0},
+  "platforms": [{"name": "Google Search", "ctr_pct": 6, "converts_pct": 100, "target_cpc": 4.793582, "max_cpc": 6.847975, "target_cpm": 287.614931, "max_cpm": 410.878473}],
+  "traffic_sources": [{"ppc_network_id": 1, "name": "Search ads", "clicks": 600, "leads": 18, "conv_rate_pct": 3, "avg_cpc": 0.7, "target_cpc": 7.190373, "max_cpc": 10.271962, "verdict": "under_target"}],
+  "drivers": [{"input": "conv_rate_pct", "label": "Click conversion rate", "target_cpc_change_if_20pct_better": 0.958716, "target_cpc_change_if_20pct_worse": -0.958716}]}}
+```
+
+`platforms` turns the target into a cost per 1,000 views with each ad
+platform's click-through rate (five defaults, or the campaign's saved list;
+this route takes no list of its own, so save one to change them);
+`traffic_sources` prices each source's own conversion rate at the campaign's
+customer value. Both sets of bids cap the estimated click-to-lead rate at 100%
+before applying the close rate. `drivers` ranks the figures by how far a 20%
+change moves the target CPC. The route takes the reports' window and filters, needs
+`access_to_campaign_data` and the `reports` read scope, and a campaign that
+is not the account's is a `404`. Servers that serve it list
+`features.report_bids` in `/capabilities` (1.9.81 and later).
+
+### A campaign's economics
+
+`GET /campaigns/{id}/economics` is what you gave the campaign, each figure
+`null` when not given, with `updated_at`. `PATCH` changes the
+figures the body names and keeps the rest; `null` clears one, so the bids go
+back to measured or default. `platforms` is a list of up to 10
+`{"name", "ctr_pct", "converts_pct"}`, `converts_pct` being how well the
+platform's clicks convert against the campaign's (100 is the same). A number
+sent as text, a value out of range or an unknown key is a `422` naming it.
+Both are Setup's: they need `access_to_setup_section` and the `campaigns`
+scope.
+
+## Monthly spend pacing
+
+`GET /reports/pacing?budget=60000&target_cpa=27&platform=meta` answers where
+this month's spend, conversions and cost per sale land if nothing changes,
+the chance the month passes the budget, and the average daily budget to set
+for the days left that lands it on the budget, or on the target cost per sale
+where that binds first. The month is the account's current one, in its
+timezone; today counts as a day left, since it is not over, and the month so
+far runs through yesterday.
+
+```json
+{
+  "data": {
+    "month": {"month": "2026-12", "start": "2026-12-01", "end": "2026-12-31", "days": 31,
+              "days_done": 9, "days_left": 22, "through": "2026-12-09"},
+    "budget": 60000, "target_cpa": 27, "daily_budget": null,
+    "platform": {"id": "meta", "label": "Meta", "note": "Meta's developer docs say an ad set can spend up to 25% more ..."},
+    "tracked": true, "verdict": "under",
+    "so_far": {"spend": 8264.52, "conversions": 337, "revenue": null, "cpa": 24.52},
+    "forecast": {"spend": {"low": 22646.13, "mid": 26528.85, "high": 30977.33},
+                 "conversions": {"low": 905, "mid": 1065, "high": 1256},
+                 "cpa": 24.91, "revenue": null, "roas": null, "chance_over_budget": 0,
+                 "capped_share": 0, "day_cap": null, "month_cap": null},
+    "pace": {"last_7_days": 994.83, "level": 887.85, "trend_per_day": -7.4, "day_to_day_spread": 0.3,
+             "conversions_per_dollar": 0.04, "cost_per_sale": 25.01, "overdispersion": 1},
+    "plan": {"remaining": 51735.48, "days_left": 22, "even_pace": 2351.61, "daily_budget": 1293.28,
+             "set_by": "target", "change_vs_last_7_days": 0.3, "day_cap": 1616.61, "month_cap": null,
+             "flags": ["day_can_run_over"],
+             "schedule": [{"date": "2026-12-10", "weekday": "thu", "spend": 1198.99, "month_so_far": 9463.51}, "..."]},
+    "target": {"state": "binds", "daily_spend": 1293.28, "daily_spend_low": 1283.34, "daily_spend_high": 1293.28,
+               "month_cpa_at_budget": 33.35, "month_cpa_at_daily_spend": 26.99, "best_month_cpa": 19.42,
+               "next_sale_cost": 41.91, "rough": true, "...": "..."},
+    "elasticity": {"b": 0.6, "low": 0.59, "high": 0.6, "from_data": true},
+    "weekday_pattern": {"sun": 1.06, "mon": 1.08, "tue": 1.01, "wed": 1, "thu": 0.92, "fri": 0.93, "sat": 0.99},
+    "weeks_seen": 7,
+    "path": [{"date": "2026-12-10", "low": 8763, "mid": 9030.5, "high": 9453.27}, "..."],
+    "days": [{"date": "2026-12-01", "spend": 633.39, "conversions": 30, "revenue": null}, "..."],
+    "notes": [],
+    "today": "2026-12-10", "timezone": "America/New_York", "currency": "USD"
+  },
+  "other_currencies": []
+}
+```
+
+| Parameter | Type | Default | Description |
+| --------- | ---- | ------- | ----------- |
+| `budget` | number | none | The month's budget. Adds `verdict` (`on_budget` within 1.5% or $1, `over`, `under`), `forecast.chance_over_budget` and `plan` |
+| `target_cpa` | number | none | The most a sale should cost on average over the month. Adds `target` |
+| `daily_budget` | number | none | The average daily budget set now on the ad platform, which caps the forecast under `platform`'s rules |
+| `platform` | string | `none` | Whose budget rules cap a day and the month: `none`, `google` (a day up to 2 times the daily budget, the month up to 30.4 times it), `microsoft` (the same), `meta` (a day up to 1.25 times it, no monthly cap) |
+
+A money figure is digits with up to 2 decimals, above zero, with no currency
+sign or thousands separators; anything else is a `422` naming it. It takes the
+filters of [Common Query Parameters](#common-query-parameters) but not the
+window (`period`, `time_from`, `time_to` are a `422`): the forecast reads the
+last 63 days through yesterday, the days of
+`GET /reports/timeseries?interval=day` under the same filters, spend-ledger
+cost included (`spend_ledger` says so, as there).
+
+How it is worked out:
+
+- **Spend.** Each weekday's share of spend (`weekday_pattern`) comes from
+  the days, a day with no clicks counting as nothing spent; a weighted trend
+  through the last 21 days, taken out of the weekday pattern and halving in
+  weight every 7 days back, gives `pace.level` and `pace.trend_per_day`, and
+  the days left are simulated 2,000 times with the days' own spread; `forecast.spend` is the 10th, 50th and 90th percentile
+  of the month (8 times in 10 the month lands between `low` and `high`).
+  With `daily_budget` and a `platform`, each simulated day and month is held
+  to the platform's caps, and `capped_share` is how often they bit.
+- **Conversions.** Sales per dollar over the last 42 days, recent days
+  counting more, with the days' own overdispersion; cost per sale and, where
+  the days carry revenue, revenue and ROAS follow. Pacing shows monetary
+  results only when the report's revenue amounts reconcile with counted
+  transactions in the account currency. Spend and conversion pacing remain
+  available when revenue cannot be verified. An observed day needs its own
+  revenue evidence, and the month-to-date total needs evidence from this
+  month. Earlier days can still inform the forecast.
+- **The plan.** The budget left over the days left is the even pace
+  (`even_pace`); `schedule` spreads it by the weekday pattern so the last day
+  lands on the budget. `daily_budget` is the even pace, or the target's daily
+  spend where the target binds (`set_by` says which, or
+  `budget_spent`). `flags` warn: `platform_caps_month` (Google and Microsoft
+  cap the rest of the month at the new daily budget times the days left,
+  `month_cap`), `day_can_run_over` (Meta lets a day reach `day_cap`),
+  `not_budget_limited` (the last 7 days spent under 85% of the daily budget
+  set, `share_of_daily_budget`, so a higher one may not spend), `big_jump` (more than double the last 7 days'
+  pace) and `daily_budget_holds_forecast`.
+- **The target.** Sales grow with spend to the power `elasticity.b`,
+  measured from the last 42 days when their spend varied enough
+  (`from_data`, leaning on 0.7 as far as the days are noisy) and 0.7
+  otherwise. The month's cost per sale is not monotonic in the daily spend
+  (after a costly start, more spend can lower it), so with a budget the state
+  is decided by `month_cpa_at_budget` first. `target.state` is `binds` (the
+  budget's pace misses the target and `daily_spend`, lower, lands the month
+  on it; without a budget, hold `daily_spend` a day), `on_target` (the
+  budget's pace meets it), `not_limiting` (even `daily_spend`, the most
+  tried: three times the recent pace, or the budget's pace when that is
+  higher, still meets it), `out_of_reach` (no spend tried, and with a budget
+  none up to the budget's pace, meets it; `best_month_cpa` is the lowest the
+  month can land, at `best_daily_spend` a day), `budget_spent` (no budget is
+  left for the target to limit), `no_conversions` or `no_recent_spend`.
+  `next_sale_cost` is what one more sale costs at the margin; `rough` is
+  `true` when the daily spend is far from any spend seen.
+
+With no clicks in the 63 days the answer is the month, what was asked, and
+`tracked: false` with a note. Nothing is read from an ad platform: the caller
+gives the budget, the target, the daily budget and the platform. It asks for
+`access_to_campaign_data` (a role without it is a `403`, as Overview ›
+Pacing is). Servers that serve it list `features.report_pacing` in
+`/capabilities` (1.9.81 and later). In the CLI: `p202 report pacing`; in the
+Claude connector: `report_pacing`; in the app: Overview › Pacing.
+
+## Client report
+
+`GET /reports/client?period=lastmonth` writes a window up for a client or a
+manager, against the window before it (stepped back as `compare=previous`
+steps: last month against the month before, last30 against the 30 days before
+it, dates as the same number of days before). A window that ends after now
+(this month, or dates running past today) is labelled "so far" and compared
+with as much of the window before (as many days and hours on the account's
+wall clock), and its last
+day, not yet over, is left out of the check for days with no conversions. It
+takes every report filter,
+and needs a window with both ends: a period other than `alltime`, or
+`time_from` and `time_to`; anything else is a `422` naming `period`. It asks
+`access_to_campaign_data`, as the Analyze pages do.
+
+`data` is the report in parts:
+
+- `headline`, and `what_happened`, `why` and `worth_knowing` as lists of
+  sentences. `why` splits the change in cost per conversion (or return) into
+  the conversion rate, the click price and the order value; `worth_knowing`
+  names two or more days in a row with spend and no conversions where some
+  were expected (also in `tracking_gap`), a second half weaker than the
+  first (`trend`), and revenue recorded outside the account currency in the
+  current or comparison period (`other_currencies` and `previous_other_currencies`).
+  Both lists cover the clicks selected by the report filters. Revenue, return
+  on ad spend and order value are withheld for an affected period. Spend and
+  conversion comparisons remain available, and the report uses cost per
+  conversion when current revenue cannot support a return goal.
+- `next_steps`: up to three, each with an `id`, a `title` and a `why`.
+- `figures`: spend, clicks, conversions, revenue and the rates, each with its
+  `value`, `previous`, `change_pct`, `better` (null when it is neither) and
+  `could_be_chance`, and `value_text` and `previous_text` as the report writes
+  them: under 1 with three significant figures ($0.003, 0.004%), and two
+  different values never written the same. A rate over nothing is `null`, and so are cost per click
+  and cost per conversion in a window that recorded no cost, which the
+  sentences then neither compare nor explain. A change is called only when it is 3% or more and too
+  large for the traffic behind it to be chance (a two-sided test at 95% on the
+  counts behind the rate); the others are marked `could_be_chance`, and a
+  sentence that gives one says it could be chance rather than calling it
+  steady.
+- `campaigns`: the eight with the most spend, each with this window's and the
+  last one's figures, then `more_campaigns`.
+- `goal` (`cpa` or `roas`; given, or roas when revenue is over a fifth of
+  spend) and `target`; `period_label` and `previous_label`.
+
+`text` is the same report as plain text, to paste into an email; `html=1` adds
+`html`, a standalone HTML document with its own stylesheet, to send, save or
+print to PDF. `client` and `prepared_by` (one line, up to 100 characters) are
+printed in both, and `conversion_word` (`lead`, `sale`, `trial`) is what a
+conversion is called. `target` is in the goal's unit (money per conversion for
+`cpa`, a multiple for `roas`) and needs `goal`.
+
+The figures are `/reports/summary`'s, `/reports/breakdown?breakdown=campaign`'s
+and `/reports/timeseries?interval=day`'s, so they match those reports.
+`campaigns_truncated` is true when more than 500 campaigns had traffic in a
+window. The account-wide comparison still includes all campaigns. The report
+omits campaign-level explanations for changes and leaves a campaign's prior
+figures null if its row is missing from the truncated previous window. The
+report reads totals only, never a visitor's or customer's
+details. Servers that serve it list `features.report_client` in
+`/capabilities` (1.9.81 and later).
+
+## Account health
+
+`POST /reports/account-health` checks a Google Ads account export against 55
+rules and answers what to fix, biggest first. The body is the export as text
+(the campaign, keyword, negative keyword, ad and search terms reports as CSV
+or tab-separated, one after another, or one Google Ads Editor export; at most
+4,194,304 bytes of UTF-8), and optionally the traffic source its clicks were
+sent through:
+
+```json
+{"export": "Keyword report\n\"November 1, 2026 - November 30, 2026\"\nCampaign,Ad group,Keyword,Match type,Cost,Conversions\n...", "ppc_network_id": 3}
+```
+
+Each entry of `data.checks` has an `id`, its `area`, a `status` (`pass`,
+`review`, `fix`, `not_checked` when the export lacks what it reads, with
+`needs` saying what, or `not_applicable`), the `evidence`, the `items` found,
+the spend at stake (`money`, with `money_kind`) and the `fix`. `score` (0 to
+100) and `grade` are null until `min_checks` checks could run; `fix_list` is
+the fixes as plain text. Money is in `currency`, taken from monetary report
+headers, a currency column on rows with monetary data, or explicit currency
+codes on amounts. Price asset currencies are ignored. With no reporting
+currency, the check uses the account's currency. Conflicting codes return a
+422 error.
+
+When several campaign reports overlap, the first reported amount for each
+campaign metric supplies that metric. A keyword breakdown can fill a blank
+campaign cost or conversion count when the clicks and the other amount
+match. Explicit zeros count as reported figures. Incomplete account totals
+and any cost per conversion that depends on them are returned as `null`.
+
+With `ppc_network_id`, the waste checks (keywords and campaigns spending
+with no conversions, and campaigns paying far above the average) judge spend
+on the sales Prosper202 tracked from that source, not on Google's count. A
+keyword takes the sales of Prosper202's keyword of the same text when that
+text is on one row of the export (a text in several ad groups keeps Google's
+count); a campaign takes those of the `utm_campaign` of the same name, or the
+sum of its keywords when every keyword that spent was matched. Either is
+matched only where Prosper202 saw at least half of the clicks Google counted
+on it: a keyword Prosper202 saw 1 of 400 clicks of keeps Google's count. The
+other checks keep Google's count, since Smart Bidding, conversion values and
+conversion actions are Google's own, and one more check, `tracked-gap`,
+fails when Prosper202 tracked under half of Google's conversions on the rows
+matched and says when the dates end within the last 7 days (in the account's
+time zone), when sales may still arrive. While either holds, a matched
+keyword or campaign with no sales tracked that Google counted conversions on
+is listed for review, not to pause, with both counts named (`0 tracked;
+Google counted 4`), and is left out of the paste list and of the money spent
+with no conversions. Search terms keep Google's count. The sales are read over the dates in the export's report titles, or
+`time_from` and `time_to` (or `period`); `ppc_account_id` narrows them to one
+of the source's accounts. `data.tracked` says what was matched, and each
+scored check's `judged_on` (`google`, `prosper202` or `mixed`) whose count it
+used.
+
+The route asks the `reports` read scope and `access_to_campaign_data`, stores
+nothing and changes nothing in Google Ads; it is not stageable and takes no
+`dry_run`. A malformed field, an unknown key, a source or account that is not
+the account's, an export with no Conversions or Clicks column when a source is named, an
+export of more than 25,000 rows, or an export with no dates and none given is
+a `422` naming the field. Servers
+that serve it list `features.account_health` in `/capabilities` (1.9.81 and
+later).
 
 ## Sales still to come
 

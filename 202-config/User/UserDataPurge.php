@@ -121,8 +121,8 @@ final class UserDataPurge
      * The LTV state (LtvTables): customers and their CRM fields, aliases,
      * companies, the revenue ledger and its line items, products,
      * subscriptions, the integrations and webhooks (with their signing
-     * secrets) and their deliveries, and the personalization and offer
-     * state. Every table carries user_id, so each goes by it; children
+     * secrets) and their deliveries, the personalization and offer
+     * state, and the payback model fitted from them. Every table carries user_id, so each goes by it; children
      * before the rows they name. Every LtvTables table has a statement here;
      * UserDeletionPurgeTest holds the two lists equal.
      */
@@ -143,6 +143,7 @@ final class UserDataPurge
         'DELETE FROM 202_customers WHERE user_id = ?',
         'DELETE FROM 202_companies WHERE user_id = ?',
         'DELETE FROM 202_products WHERE user_id = ?',
+        'DELETE FROM 202_payback_learning WHERE user_id = ?',
     ];
 
     /**
@@ -199,11 +200,25 @@ final class UserDataPurge
         'DELETE FROM 202_alert_settings WHERE user_id = ?',
         'DELETE FROM 202_alert_state WHERE user_id = ?',
         'DELETE FROM 202_alert_log WHERE user_id = ?',
+        // The AI agent limits and the log of what they decided.
+        'DELETE FROM 202_agent_guard WHERE user_id = ?',
+        'DELETE FROM 202_agent_guard_log WHERE user_id = ?',
         // Review plans: the checks that would otherwise run on the account's
         // behalf every hour, and what they found.
         'DELETE FROM 202_review_plan_runs WHERE user_id = ?',
         'DELETE FROM 202_review_plan_checks WHERE user_id = ?',
         'DELETE FROM 202_review_plans WHERE user_id = ?',
+        // Shared benchmarks: the switches, group and contributor id, and
+        // the record of what was sent. The deletes stay: deleteUser() queues
+        // one for the service first (DeletedUserBenchmarks), retried and its
+        // receipt kept after the account is gone.
+        'DELETE FROM 202_benchmark_reads WHERE user_id = ?',
+        "DELETE FROM 202_benchmark_sends WHERE user_id = ? AND kind = 'contribute'",
+        'DELETE FROM 202_benchmark_tools WHERE user_id = ?',
+        'DELETE FROM 202_benchmark_settings WHERE user_id = ?',
+        'DELETE FROM 202_benchmark_source_kinds WHERE user_id = ?',
+        // What the account's fatigue history taught its fatigue report.
+        'DELETE FROM 202_fatigue_learning WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose
@@ -281,6 +296,11 @@ final class UserDataPurge
         foreach (AppDataPurge::LINK_ACTIONS as $table => $action) {
             $cascade[] = ['resource' => $table, 'action' => $action, 'where' => 'names a registration of user ' . $userId];
         }
+        $cascade[] = [
+            'resource' => '202_benchmark_sends',
+            'action' => 'a delete of everything shared with the benchmarks service queued first (DeletedUserBenchmarks); the deletes and their receipts kept',
+            'where' => 'the contributor id of user ' . $userId,
+        ];
         $cascade[] = ['resource' => '202_users', 'action' => 'soft delete (user_deleted = 1)', 'where' => 'user_id = ' . $userId];
 
         return $cascade;
@@ -324,6 +344,8 @@ final class UserDataPurge
                 $this->run(self::LOCK_USER, $userId);
                 // Read inside the transaction, before the rows that hold them go.
                 $exportFileNames = $this->exportFileNames($userId);
+                // What the account shared goes from the benchmarks service too.
+                \Prosper202\Benchmarks\DeletedUserBenchmarks::queueDelete($conn, $userId, time());
                 foreach (self::statements() as $sql) {
                     $this->run($sql, $userId);
                 }

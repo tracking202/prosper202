@@ -1,0 +1,10 @@
+{
+  "purpose": "Sealed evaluation set for the learned payback model. Written and hashed before any tuning; the development set is seeds 1-3. Scenario parameters are jittered from the seed (tests/Ltv/Payback/Simulation/Scenarios.php), so each seed is a different account of its kind.",
+  "kinds": ["steady", "falling", "seasonal", "worse_source", "annual", "repeat_buyers", "mixed", "small"],
+  "seeds": [9001, 9002, 9003, 9004, 9005],
+  "new_source": {
+    "since_days": [7, 14, 30, 60, 90],
+    "seeds": [9101, 9102, 9103, 9104]
+  },
+  "development_seeds": [1, 2, 3]
+}

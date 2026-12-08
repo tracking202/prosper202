@@ -320,6 +320,9 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if ($can('access_to_vip_perks')) {
 		$menu[] = ['id' => 'VIPPerksPage', 'href' => '202-account/vip-perks.php', 'label' => 'VIP Perks Profile', 'active' => $nav2 === 'vip-perks.php', 'badge' => $hasPerksBadge ? 'notification-perks' : null];
 	}
+	if ($can('access_to_personal_settings')) {
+		$menu[] = ['id' => 'AgentLimitsPage', 'href' => '202-account/agent-limits.php', 'label' => 'AI agent limits', 'active' => $nav2 === 'agent-limits.php'];
+	}
 	if ($can('access_to_api_integrations')) {
 		$menu[] = ['id' => '3rdPartyAPIPage', 'href' => '202-account/api-integrations.php', 'label' => '3rd Party API Integrations', 'active' => $nav2 === 'api-integrations.php'];
 	}
@@ -330,6 +333,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 		$menu[] = ['id' => 'SettingsPage', 'href' => '202-account/administration.php', 'label' => 'Settings', 'icon' => 'gear', 'active' => $nav2 === 'administration.php'];
 	}
 	$menu[] = ['id' => 'AiSkillsPage', 'href' => '202-account/ai-skills.php', 'label' => 'AI Skills', 'active' => $nav2 === 'ai-skills.php'];
+	$menu[] = ['id' => 'BenchmarksPage', 'href' => '202-account/benchmarks.php', 'label' => 'Shared Benchmarks', 'active' => $nav2 === 'benchmarks.php'];
 	$menu[] = ['id' => 'HelpPage', 'href' => '202-account/help.php', 'label' => 'Help', 'icon' => 'question', 'active' => $nav2 === 'help.php'];
 
 	$html = '<header class="p202c-header"><div class="p202c-header__inner">';

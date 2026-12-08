@@ -78,7 +78,8 @@ final class FatigueInputTest extends TestCase
                         30.0,
                         'sales',
                         $settled === null ? null : $settled - $back,
-                        $salesSettled === null ? null : $salesSettled - $back
+                        $salesSettled === null ? null : $salesSettled - $back,
+                        FatigueModel::prior($opts)
                     );
                     $reads[$every ? 'every' : 'kept'][$back] = serialize([
                         array_map(

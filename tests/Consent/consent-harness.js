@@ -13,6 +13,7 @@ const start = source.indexOf('// --- First-party identity (plan §6.2) ---');
 const end = source.indexOf('// --- Split test: one variant per visitor ---', start);
 assert.ok(start > 0 && end > start, 'landing.php has the identity and consent blocks before the split test');
 const block = source.slice(start, end);
+const cookieWriter = source.slice(source.indexOf('function createCookie('), source.indexOf('function readCookie('));
 
 const URL_ = 'https://track.example/tracking202/static/consent.php';
 const NOTICE = 'a'.repeat(64);
@@ -57,6 +58,7 @@ function page(options = {}) {
     const timers = [];
     const posts = [];
     const events = [];
+    const forgotContext = [];
     const body = element('body');
     const marked = (options.marked || 0) > 0 ? [element('a')] : [];
     const window = {
@@ -92,6 +94,7 @@ function page(options = {}) {
         t202Enc: encodeURIComponent,
         t202GetVar: (name) => params.getAll(name).join(', '),
         p202SubidOrigForget: () => {},
+        p202ClickContextForget: () => { forgotContext.push(true); },
         p202ConfigurePurLinks: () => {},
         P202_VARIANT_KEY: 'p202variant_1',
         p202PurLinkPending: null,
@@ -114,7 +117,7 @@ function page(options = {}) {
     vm.createContext(context);
     vm.runInContext(code, context);
     const p = {
-        window, store, posts, events, body, marked,
+        window, store, posts, events, body, marked, forgotContext,
         run: (js) => vm.runInContext(js, context),
         tick() { while (timers.length > 0) { timers.shift()(); } },
         state: () => window.p202.consentState(),
@@ -191,6 +194,14 @@ const tcfYes = {eventStatus: 'tcloaded', gdprApplies: true, purpose: {consents: 
         assert.ok(!p.store.items.has('p202_consent_at'));
         assert.deepStrictEqual(p.posts[1].fields, {proof: 'PROOF-1', choice: 'withdrawn', source: 'banner', notice: NOTICE});
         assert.strictEqual(p.window.p202.lpid(), '');
+        assert.strictEqual(p.forgotContext.length, 1, 'the withdrawal expires the click context cookie');
+        p.run(cookieWriter);
+        p.run('document.cookie = "other=1"');
+        p.run('createCookie("tracking202ctx", "delayed-context", 0)');
+        assert.strictEqual(p.run('document.cookie'), 'other=1', 'a completed response cannot restore withdrawn context');
+        p.run('createCookie("tracking202subid", "1042", 0)');
+        p.run('createCookie("_t202SubidOrig", "1042", 0)');
+        assert.strictEqual(p.run('document.cookie'), 'other=1', 'a completed response cannot restore withdrawn click identity');
     }
 
     // A refusal on the banner, then a yes from the page and its withdrawal,
@@ -279,13 +290,17 @@ const tcfYes = {eventStatus: 'tcloaded', gdprApplies: true, purpose: {consents: 
         assert.deepStrictEqual(yes.events.map((e) => e.detail), [{state: 'granted', source: 'page'}]);
         const no = page({p202: {consent: false}});
         assert.strictEqual(no.state(), 'refused');
+        assert.strictEqual(no.forgotContext.length, 1, 'a refusal set before the snippet expires the click context cookie');
         assert.strictEqual(no.banner(), null, 'nothing to ask a visitor who refused');
     }
 
     // The URL: a refusal is taken, a 1 is not a yes; an old yes is asked again.
     {
         assert.strictEqual(page({query: 'p202_consent=1'}).state(), 'pending');
-        assert.strictEqual(page({query: 'p202_consent=0'}).state(), 'refused');
+        const refusedOnUrl = page({query: 'p202_consent=0'});
+        assert.strictEqual(refusedOnUrl.state(), 'refused');
+        assert.strictEqual(refusedOnUrl.forgotContext.length, 1, 'a refusal on the URL expires the click context cookie');
+        assert.strictEqual(page({query: 'p202_consent=1'}).forgotContext.length, 0, 'the positive control: no refusal, nothing expired');
         const old = page({store: storage({p202_consent: '1', p202_consent_at: String(1_800_000_000_000 - 396 * DAY)})});
         assert.strictEqual(old.state(), 'pending', 'a yes older than 13 months is asked again');
         assert.ok(old.banner());

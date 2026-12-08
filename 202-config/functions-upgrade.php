@@ -5862,7 +5862,14 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             $grants_ok = _upgrade_publisher_grants();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok;
+            $ledger_columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_conversion_logs`', 'Field', 'Null');
+            $explicit_zero_ok = $ledger_columns !== null && (array_key_exists('explicit_zero_payout', $ledger_columns)
+                || _upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `explicit_zero_payout`"
+                    . " tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `consent_withheld`") !== false);
+            if (!$explicit_zero_ok) {
+                _upgrade_note('could not add explicit zero payout provenance; the 1.9.81 upgrade will retry.');
+            }
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5874,6 +5881,11 @@ class UPGRADE
                 // A rotated LTV webhook secret signs alongside the new one
                 // until it expires (previous_secret, previous_secret_expires_at).
                 \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
+                // Preserve the previous billing state of a scheduled cancellation.
+                \Prosper202\Database\Tables\LtvTables::subscriptions(),
+                // The payback model fitted from each account's customers
+                // (Prosper202\Ltv\Payback\Learning\PaybackLearningStore).
+                \Prosper202\Database\Tables\LtvTables::paybackLearning(),
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
@@ -5894,17 +5906,33 @@ class UPGRADE
                 // The sealed integration secrets store and its record of changes (0H6C).
                 \Prosper202\Database\Tables\SecretTables::integrationSecrets(),
                 \Prosper202\Database\Tables\SecretTables::integrationSecretEvents(),
+                // Each campaign's unit economics, which the target bids are
+                // worked out from (Prosper202\Bids\CampaignEconomics).
+                \Prosper202\Database\Tables\CampaignTables::campaignEconomics(),
                 // Consent: the banner's settings, off for the accounts already
                 // here (_upgrade_consent_banner()), and the record of each
                 // visitor's choice with the wording it was made under
-                // (Prosper202\Consent).
+                // (Prosper202\Consent). usersPref() also brings the gross margin
+                // Analyze › Payback saves, NULL until an account saves one.
                 \Prosper202\Database\Tables\UserTables::usersPref(),
                 \Prosper202\Database\Tables\ClickTables::consentRecords(),
                 \Prosper202\Database\Tables\ClickTables::consentNotices(),
+                // The spend guard on AI agents and its decisions (Prosper202\AgentGuard\GuardStore).
+                \Prosper202\Database\Tables\MiscTables::agentGuard(),
+                \Prosper202\Database\Tables\MiscTables::agentGuardLog(),
                 // Review plans: saved checks of chosen reports, run on a schedule.
                 \Prosper202\Database\Tables\MiscTables::reviewPlans(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanChecks(),
                 \Prosper202\Database\Tables\MiscTables::reviewPlanRuns(),
+                // Shared benchmarks: every tool off until the account switches
+                // it on (no switch row is off), and the record of what is sent.
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSettings(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkTools(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSends(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkReads(),
+                \Prosper202\Database\Tables\BenchmarkTables::benchmarkSourceKinds(),
+                // What each account's own history taught its fatigue report.
+                \Prosper202\Database\Tables\MiscTables::fatigueLearning(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before
