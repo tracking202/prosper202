@@ -61,8 +61,8 @@ final class FatigueModel
     /** Beyond this many days a crossing is "not in sight" (INF). */
     public const int HORIZON = 90;
 
-    /** An ad falls on its own when it is at least this sure (93%) to be falling... */
-    public const float OWN_FALL_CHANCE = 0.93;
+    /** An ad falls on its own when it is at least this sure (97%) to be falling... */
+    public const float OWN_FALL_CHANCE = 0.97;
 
     /** ...at least this fast (7% a week); it is wearing when today's read and yesterday's both say so. */
     public const float OWN_FALL_WEEK = -0.07;

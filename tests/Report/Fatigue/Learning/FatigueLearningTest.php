@@ -99,7 +99,7 @@ final class FatigueLearningTest extends TestCase
         self::assertSame($learned['fall']['held'] || $learned['prior']['used'] ? 'account' : 'default', $learned['basis']);
         if (!$learned['fall']['held']) {
             self::assertSame(FatigueGrader::DEFAULT_STEP, $learned['fall']['step']);
-            self::assertSame([0.93, -0.07], [$learned['fall']['chance'], $learned['fall']['week']]);
+            self::assertSame([0.97, -0.07], [$learned['fall']['chance'], $learned['fall']['week']]);
         }
         self::assertLessThanOrEqual(FatigueLearner::MAX_AD_READS, $learned['replay']['ad_reads']);
         // Read with what was learned, the model still answers every ad.

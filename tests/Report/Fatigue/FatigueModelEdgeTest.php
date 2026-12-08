@@ -399,10 +399,10 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertEqualsWithDelta(-0.3, $a['mixChange'], 1e-9);
         self::assertEqualsWithDelta(0.21, $a['ctrNow'], 0.005, 'its rate now is at the hours it shows now');
 
-        // Wear the hours hide: falling 3% a day while moving to hours that
+        // Wear the hours hide: falling 4% a day while moving to hours that
         // click 30% more reads as the same fall as at hours that never moved.
-        $hidden = ['name' => 'Hidden', 'days' => $rows(0.03, 10, 1.3)];
-        $unmoved = self::analyze([['name' => 'Unmoved', 'days' => $rows(0.03, 10, 1.0)]])['ads'][0];
+        $hidden = ['name' => 'Hidden', 'days' => $rows(0.04, 10, 1.3)];
+        $unmoved = self::analyze([['name' => 'Unmoved', 'days' => $rows(0.04, 10, 1.0)]])['ads'][0];
         $h = self::analyze([$hidden])['ads'][0];
         self::assertContains($h['status'], ['wearing', 'worn']);
         self::assertEqualsWithDelta($unmoved['week'], $h['week'], 0.005);

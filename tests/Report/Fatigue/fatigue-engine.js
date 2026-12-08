@@ -421,9 +421,9 @@
     return { b: mean, se: Math.sqrt(Math.max(0, m2 / w - mean * mean)), pDown: pd / w };
   }
 
-  // An ad falls on its own when it is at least 93% sure to be falling at least 7% a week; it is wearing when today's read and yesterday's both say so.
+  // An ad falls on its own when it is at least 97% sure to be falling at least 7% a week; it is wearing when today's read and yesterday's both say so.
   // opts.fall ({ chance: 0.5 to 0.999, week: -0.5 to 0 }) moves the bar, as a learner chooses it for an account.
-  const OWN_FALL_CHANCE = 0.93, OWN_FALL_WEEK = -0.07;
+  const OWN_FALL_CHANCE = 0.97, OWN_FALL_WEEK = -0.07;
   const fallOf = opts => {
     const f = (opts && opts.fall) || {};
     return {

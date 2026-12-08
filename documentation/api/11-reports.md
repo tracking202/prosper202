@@ -707,7 +707,7 @@ fall that slows). `change_per_week`, its range and `chance_falling` are that
 own trend; `crosses_target` follows the whole rate, which the cost per sale
 follows.
 
-An ad is `wearing` when it is 93% sure to be falling at least 7% a week on
+An ad is `wearing` when it is 97% sure to be falling at least 7% a week on
 its own on today's read and on yesterday's (the same model on the days up to
 the day before the ad's newest one, so an ad with no traffic on the last day
 is not confirmed by the same days read twice), so one uneven day does not
@@ -877,7 +877,7 @@ Ads launched in the last 7 days are no control in these accounts, since
 an ad wears from its first day. The price of these labels is that about
 three in five ad-days are unclear, against two in five before.
 
-- **The bar.** Eight bars, from strictest to loosest, are tested in turn
+- **The bar.** Nine bars, from strictest to loosest, are tested in turn
   on the account's steady ads in 28-day units, stopping at the first that
   fails: a bar holds when its false alarms are at most 5% with 90%
   confidence (an exact binomial bound, so 45 clean units at the least).
@@ -885,7 +885,7 @@ three in five ad-days are unclear, against two in five before.
   model's own bar on the same days, none of wearing ads flagged within a
   week, steady ads flagged and flags that were wearing is worse by more
   than one paired standard error and at least one is better by more than
-  two; otherwise the model's own bar (93% sure, 7% a week) stands.
+  two; otherwise the model's own bar (97% sure, 7% a week) stands.
   `learning.bar` says which, with the bound.
 - **The prior.** The account's dispersion, the spread of its ads' trends
   and its weekday cycle are estimated from the replay and pooled with the

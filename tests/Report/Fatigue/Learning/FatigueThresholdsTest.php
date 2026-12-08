@@ -10,14 +10,14 @@ use Prosper202\Report\Fatigue\Learning\FatigueThresholds;
 
 final class FatigueThresholdsTest extends TestCase
 {
-    private const int NEVER = 8;
+    private const int NEVER = 9;
 
     public function testTooFewSteadyUnitsKeepTheModelsOwnBar(): void
     {
         $bar = FatigueThresholds::choose(self::grade(array_fill(0, 44, self::NEVER)));
         self::assertFalse($bar['held']);
         self::assertSame(FatigueGrader::DEFAULT_STEP, $bar['step']);
-        self::assertSame([0.93, -0.07], [$bar['chance'], $bar['week']]);
+        self::assertSame([0.97, -0.07], [$bar['chance'], $bar['week']]);
         self::assertGreaterThan(0.05, $bar['false_alarm_upper']);
     }
 
