@@ -155,7 +155,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 35,650 for ad fatigue, bringing it to 35,601.
 // Budget for the combined Ad Fatigue and test-plan commands.
 // The combined brief CLI catalog uses 38324 bytes.
-const briefCatalogBudget = 38425
+// Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
+const briefCatalogBudget = 38675
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
