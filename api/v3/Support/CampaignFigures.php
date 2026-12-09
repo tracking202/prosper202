@@ -38,6 +38,17 @@ final class CampaignFigures
     ];
 
     /**
+     * A price test's absolute figures (PriceTestsController): each
+     * version's visitors, buyers, refunds and money, the traffic they came
+     * in, the traffic still needed and the loss a month that traffic puts a
+     * price at. The prices, rates, chances and revenue per visitor stay.
+     */
+    public const array PRICE_TEST = [
+        'visitors', 'buyers', 'revenue', 'refunds', 'refunded', 'more_visitors', 'more_visitors_per_price',
+        'visitors_per_day', 'monthly_visitors', 'loss_per_month',
+    ];
+
+    /**
      * GET /reports/late-sales's counts and money beside the report's: the
      * sales seen, to come and expected, the range, the income expected, and
      * the sales and clicks its delay curves and rates were measured on, and
