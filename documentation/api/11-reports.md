@@ -723,8 +723,11 @@ days whose sales are in (`sales_settled_through`). One whose last 7 days read
 are 95% sure to be at most half its first 3 days (a fall before the window,
 or one no single step describes) is `worn` too, and `why` says how far. Both
 are read on the ad's own rate, with the account's slope (as for the trend)
-and the days every ad shared taken out, so an account sliding as a whole
-does not make each of its ads `worn`; the sizes in `why` are the ad's own.
+taken out over the 28-day window it is read on, and for a step the days
+every ad shared as well, so an account sliding as a whole does not make each
+of its ads `worn`; the sizes in `why` are the ad's own. The slope is not
+carried back to a launch before the window: the account is not measured
+there, so how it moved before the window stays in the fall from launch.
 An ad surely past the target (`crosses_target.in_days` 0, and even the high end
 of its last 7 days' sales, 95%, would cost more than the target) that is
 neither worn nor wearing is `over_target` and says so in `why`: it costs too

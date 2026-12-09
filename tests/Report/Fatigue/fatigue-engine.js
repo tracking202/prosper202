@@ -494,7 +494,7 @@
     // the window split where two flat levels fit it best (each at least 3 days, the days' shared offsets taken out), when the
     // later level is surely (95%) at most half the earlier one and the launch rate: a decay fitted through a step reads the
     // flat level after it as no trend, so the worse the drop, the less it would be flagged
-    const stepDown = (win, launchCtr, slope = 0, slopeVar = 0, launchDay = 0) => {
+    const stepDown = (win, launchCtr, slope = 0, slopeVar = 0, slopeFrom = 0) => {
       const n = win.length, S = 3;
       if (n < 2 * S) return null;
       const e = win.map(r => r.clicks), x = win.map(r => r.impr * Math.exp((r.off || 0) + slope * (r.d - win[0].d)));
@@ -518,7 +518,7 @@
       const ratio = ((ea + 0.5) / xa) / ((eb + 0.5) / xb), se = Math.sqrt(phi * (1 / (ea + 0.5) + 1 / (eb + 0.5)) + slopeVar * (dAfter - dBefore) ** 2);
       if (!(Math.log(ratio) + 1.6449 * se <= Math.log(0.5))) return null;
       const after = ea / (pi[n] - pi[best]);
-      if (launchCtr != null && !(after <= 0.5 * launchCtr * Math.exp(slope * (dAfter - launchDay)))) return null;
+      if (launchCtr != null && !(after <= 0.5 * launchCtr * Math.exp(slope * (dAfter - slopeFrom)))) return null;
       return { drop: 1 - (ea / xa) / (eb / xb), day: win[best].d };
     };
     // how far the last 7 days fell from the first 3 days the ad ran, when surely (95%) to half or less: a fall from a launch
@@ -531,15 +531,16 @@
       if (!(Math.log(ratio) + 1.6449 * se <= Math.log(0.5))) return null;
       return 1 - (er / nr) / (el / nl) * Math.exp(-shift);
     };
-    // a step down or a fall from launch read as the ad's own slope is: with the account's slope (and its variance) taken out,
-    // over the days every ad shared, so an account sliding as a whole does not read as each of its ads worn out
+    // a step down or a fall from launch read on the ad's own rate: the account's slope (and its variance) taken out over the
+    // trend window it was measured on, never stretched back to a launch before it, so an account sliding as a whole does not
+    // read as each of its ads worn out
     const wornOnItsOwn = (o, account) => {
       const early = o.days.slice(0, 3), recent = o.win.slice(-7), day = rows => rows.reduce((s, r) => s + r.d, 0) / Math.max(1, rows.length);
-      const launchDay = day(early);
+      const from = Math.max(day(early), o.win[0].d); // the account's slope is only known over the window
       o.stepDrop = null; o.stepDay = null; o.launchFell = null;
-      const step = stepDown(o.win, o.launchCtr, account.b, account.v, launchDay);
+      const step = stepDown(o.win, o.launchCtr, account.b, account.v, from);
       if (step) { o.stepDrop = step.drop; o.stepDay = step.day; return; }
-      const gap = day(recent) - launchDay;
+      const gap = day(recent) - from;
       o.launchFell = launchFall(early, recent, o.fit.phi, account.b * gap, account.v * gap * gap);
     };
     const readAd = (D, ad, drift, off, settledSales) => {

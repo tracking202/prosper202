@@ -800,6 +800,7 @@ final class FatigueModel
      * than it is, so the worse the drop, the less it was flagged.
      *
      * @param list<array<string, int|float>> $win
+     * @param float $slopeFrom the day the launch rate is carried forward from at $slope
      * @return ?array{drop: float, day: int}
      */
     public static function stepDown(
@@ -807,7 +808,7 @@ final class FatigueModel
         ?float $launchCtr,
         float $slope = 0.0,
         float $slopeVar = 0.0,
-        float $launchDay = 0.0
+        float $slopeFrom = 0.0
     ): ?array {
         $n = count($win);
         if ($n < 2 * self::STEP_DAYS) {
@@ -868,7 +869,7 @@ final class FatigueModel
             return null;
         }
         $after = $ea / ($pi[$n] - $pi[$best]);
-        if ($launchCtr !== null && !($after <= self::STEP_FACTOR * $launchCtr * exp($slope * ($dAfter - $launchDay)))) {
+        if ($launchCtr !== null && !($after <= self::STEP_FACTOR * $launchCtr * exp($slope * ($dAfter - $slopeFrom)))) {
             return null;
         }
 
@@ -876,10 +877,10 @@ final class FatigueModel
     }
 
     /**
-     * A step down or a fall from launch read as the ad's own slope is: with
-     * the account's slope (and its variance) taken out, over the days every
-     * ad shared, so an account sliding as a whole does not read as each of
-     * its ads worn out.
+     * A step down or a fall from launch read on the ad's own rate: the
+     * account's slope (and its variance) taken out over the trend window it
+     * was measured on, never stretched back to a launch before it, so an
+     * account sliding as a whole does not read as each of its ads worn out.
      *
      * @param array<string, mixed> $o readAd()'s answer, fitted
      * @param array{b: float, v: float} $account
@@ -889,15 +890,16 @@ final class FatigueModel
         $early = $o['early'];
         $recent = array_slice($o['win'], -7);
         $day = static fn (array $rows): float => array_sum(array_column($rows, 'd')) / max(1, count($rows));
-        $launchDay = $day($early);
+        // The account's slope is only known over the window; before it, its path is not.
+        $from = max($day($early), (float) $o['win'][0]['d']);
         $o['stepDrop'] = $o['stepDay'] = $o['launchFell'] = null;
-        $step = self::stepDown($o['win'], $o['launchCtr'], $account['b'], $account['v'], $launchDay);
+        $step = self::stepDown($o['win'], $o['launchCtr'], $account['b'], $account['v'], $from);
         if ($step !== null) {
             ['drop' => $o['stepDrop'], 'day' => $o['stepDay']] = $step;
 
             return;
         }
-        $gap = $day($recent) - $launchDay;
+        $gap = $day($recent) - $from;
         $o['launchFell'] = self::launchFall(
             $early,
             $recent,

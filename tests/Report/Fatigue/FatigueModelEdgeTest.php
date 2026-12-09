@@ -527,6 +527,47 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertEqualsWithDelta(0.75, $by['Stepped']['stepDrop'], 0.03, 'its own drop, the account\'s taken out');
     }
 
+    /**
+     * Six ads launched 150 days before the data ends, flat until the account
+     * moves by $move a day over its last $days days; Worn fell to 40% of its
+     * launch over its first 40 days.
+     *
+     * @return array<string, array<string, mixed>> the ads read, by name
+     */
+    private static function longRun(float $move, int $days): array
+    {
+        $ads = [];
+        foreach (['Worn' => 120, 'A' => 120, 'B' => 100, 'C' => 140, 'D' => 90, 'E' => 130] as $name => $start) {
+            $rows = [];
+            for ($t = 0; $t < 150 + $days; $t++) {
+                $own = $name === 'Worn' ? max(0.4, 1 - 0.015 * $t) : 1.0;
+                $n = (int) round($start * $own * exp($move * max(0, $t - 149)));
+                $rows[] = ['d' => 100 + $t, 'impr' => 4000, 'clicks' => $n, 'spend' => 10.0, 'conv' => $n];
+            }
+            $ads[] = ['name' => $name, 'days' => $rows];
+        }
+
+        return array_column(self::analyze($ads)['ads'], null, 'name');
+    }
+
+    public function testAnAccountMovingOnlyLatelyIsNotStretchedBackToALaunchLongBefore(): void
+    {
+        // The account's slope is read over the trend window; the 150 flat days
+        // before it are not assumed to have moved at that slope.
+        foreach ([[0.03, 10, true], [-0.01, 28, true], [-0.03, 10, false]] as [$move, $days, $wornToo]) {
+            $by = self::longRun($move, $days);
+            $label = sprintf('%+.0f%% a day for %d days', 100 * $move, $days);
+            foreach (['A', 'B', 'C', 'D', 'E'] as $name) {
+                self::assertNull($by[$name]['launchFell'], "$name, $label");
+                self::assertNotSame('worn', $by[$name]['status'], "$name, $label");
+            }
+            if ($wornToo) {
+                self::assertSame('worn', $by['Worn']['status'], "a worn ad is still worn, $label");
+                self::assertGreaterThan(0.5, $by['Worn']['launchFell'], $label);
+            }
+        }
+    }
+
     public function testAFallFromLaunchBeforeTheWindowIsWornAndAFallFromAHighIsNot(): void
     {
         $data = FatigueCases::data(FatigueCases::longer(), true, true);
