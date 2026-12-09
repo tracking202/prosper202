@@ -128,6 +128,147 @@ func TestReportGeoTableSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// --compare previous asks for the window before; the table keeps previous_class and the test budget, and the
+// note says how many locations moved and what the spend on losers would likely have bought at the winners' pace.
+func TestReportGeoComparesAndPricesTheMove(t *testing.T) {
+	body := strings.Replace(geoBody, `"sale_value":null},
+ {"id":21`, `"sale_value":null,"stop_at":null,"call_at":null,"call_toward":null,"previous_class":"keep"},
+ {"id":21`, 1)
+	body = strings.Replace(body, `"share_of_spend":0.1709,"sale_value":null}]`, `"share_of_spend":0.1709,"sale_value":null,"stop_at":null,"call_at":null,"call_toward":null,"previous_class":"exclude"},
+ {"id":30,"name":"Canada","country_code":"CA","country_name":null,"location":"Canada","total_clicks":100,"total_cost":60,"total_leads":1,"total_income":50,"cpa":60,"epc":0.5,
+  "class":"keep","bid_adjustment":0,"chance_beats_target":0.31,"estimate":27.1,"estimate_low":20.2,"estimate_high":36.3,"seen":60,"performance":0.92,"spend_not_earning":4.6,"share_of_spend":0.01,"sale_value":null,"stop_at":112.4,"call_at":340.1,"call_toward":"pull","previous_class":null}]`, 1)
+	body = strings.Replace(body, `"scale_cost":4200,"scale_sales":210}`, `"scale_cost":4200,"scale_sales":210,
+  "move_to_scale":{"spend":2840,"sales":66,"income":null,"likely_sales":141.3,"likely_sales_low":129.8,"likely_sales_high":153.2,"likely_income":null,"likely_income_low":null,"likely_income_high":null}}`, 1)
+	body = strings.Replace(body, `"currency":"USD"`, `"window":{"time_from":1,"time_to":2},"previous":{"time_from":0,"time_to":0,"judged":true,"not_judged_because":null,"classes":null},"currency":"USD"`, 1)
+	if !strings.Contains(body, `"move_to_scale"`) || !strings.Contains(body, `"Canada"`) || !strings.Contains(body, `"previous":{`) {
+		t.Fatal("the test body was not built")
+	}
+	requests := geoServer(t, true, geoAnswers(body))
+	stdout, stderr, err := executeCommand("report", "geo", "--compare", "PREVIOUS", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	if q := requests()[0].query; q.Get("compare") != "previous" {
+		t.Errorf("compare = %q, want previous", q.Get("compare"))
+	}
+	for _, want := range []string{"previous_class", "call_at", "stop_at", "112.4", "340.1"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("table lacks %q:\n%s", want, stdout)
+		}
+	}
+	for _, want := range []string{
+		"The $2840.00 on pull and exclude locations bought 66 sale(s); at the winners' pace it would likely have bought 141 (130 to 153).",
+		"1 location(s) changed class since the window before.",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+}
+
+// A window before that was not judged says why, and no class is said to have changed.
+func TestReportGeoSaysWhyTheWindowBeforeWasNotJudged(t *testing.T) {
+	body := strings.Replace(geoBody, `"currency":"USD"`, `"window":{"time_from":1,"time_to":2},"previous":{"time_from":0,"time_to":0,"judged":false,"not_judged_because":"roas needs income, and these locations have none in this window: use cpa.","classes":null},"currency":"USD"`, 1)
+	if !strings.Contains(body, `"judged":false,"not_judged_because":"roas needs`) {
+		t.Fatal("the test body was not built")
+	}
+	geoServer(t, true, geoAnswers(body))
+	_, stderr, err := executeCommand("report", "geo", "--compare", "previous", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	if want := "The window before was not judged: roas needs income, and these locations have none in this window: use cpa."; !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+	}
+	if strings.Contains(stderr, "changed class") {
+		t.Errorf("stderr = %q, says a class changed against a window that was not judged", stderr)
+	}
+}
+
+// Under roas the likely income counts income still to come, so the note names it beside what was earned.
+func TestReportGeoRoasMoveNamesIncomeStillToCome(t *testing.T) {
+	body := strings.Replace(geoBody, `"metric":"cpa"`, `"metric":"roas"`, 1)
+	body = strings.Replace(body, `"scale_cost":4200,"scale_sales":210}`, `"scale_cost":4200,"scale_sales":210,
+  "move_to_scale":{"spend":12000,"sales":18,"sales_to_come":105.7,"income":900,"income_to_come":5282.84,"likely_sales":359.3,"likely_sales_low":348.6,"likely_sales_high":370.2,"likely_income":17966.9,"likely_income_low":17428.1,"likely_income_high":18510}}`, 1)
+	if !strings.Contains(body, `"metric":"roas"`) || !strings.Contains(body, `"income_to_come":5282.84`) {
+		t.Fatal("the test body was not built")
+	}
+	for _, c := range []struct{ toCome, want string }{
+		{"5282.84", "earned $900.00 (about $5282.84 more still to come); at the winners' pace it would likely have earned $17966.90 ($17428.10 to $18510.00)."},
+		{"0.49", "earned $900.00; at the winners' pace"},
+		{"null", "earned $900.00; at the winners' pace"},
+	} {
+		geoServer(t, true, geoAnswers(strings.Replace(body, `"income_to_come":5282.84`, `"income_to_come":`+c.toCome, 1)))
+		_, stderr, err := executeCommand("report", "geo", "--metric", "roas", "--table")
+		if err != nil {
+			t.Fatalf("%v (stderr %q)", err, stderr)
+		}
+		if !strings.Contains(stderr, "The $12000.00 on pull and exclude locations "+c.want) {
+			t.Errorf("income_to_come %s: stderr = %q, want it to contain %q", c.toCome, stderr, c.want)
+		}
+	}
+}
+
+// The note says what the figures rest on when it is worth weighing: recent cost, a set CPC, cost recorded only on
+// sales, an old GeoIP database and an unlisted proxy, each in the server's own words where the server words it;
+// kept sales and sales still to come are table columns.
+func TestReportGeoSaysWhatTheFiguresRestOn(t *testing.T) {
+	body := strings.Replace(geoBody, `"total_leads":210,`, `"total_leads":210,"refunded_sales":4,"kept_sales":206,"arrived":0.8125,"sales_to_come":12.37,`, 1)
+	body = strings.Replace(body, `"prior_sales":4.234011}`, `"prior_sales":4.234011,"arrived":0.874}`, 1)
+	body = strings.Replace(body, `"scale_cost":4200,"scale_sales":210}`, `"scale_cost":4200,"scale_sales":210,
+  "move_to_scale":{"spend":2840,"sales":66,"sales_to_come":3.6,"income":null,"income_to_come":null,"likely_sales":141.3,"likely_sales_low":129.8,"likely_sales_high":153.2,"likely_income":null,"likely_income_low":null,"likely_income_high":null}}`, 1)
+	body = strings.Replace(body, `"exports":`, `"cost_basis":{"ledger_share":0,"flat_cpc_share":0.2104,"on_sales_share":0.0712,
+  "flat_cpc_accounts":[{"id":7,"name":"Search","cpc":0.5,"cost":1200},{"id":9,"name":null,"cpc":1.25,"cost":20}],"on_sales_accounts":[{"id":8,"name":"CPA deal","cost":406}]},
+ "late_sales":{"as_of":1,"horizon_days":30,"history_days":90,"curve_basis":"measured","sales_measured":420,"arrived_by":[{"days":1,"share":0.4}]},
+ "placement":{"geoip":{"state":"stale","built_at":1,"built_on":"2018-01-02","age_days":3258,"stale_after_days":30,"warning":"The GeoIP database was built on 2018-01-02."},
+  "proxy_warning":"Some visits arrive through a proxy that P202_TRUSTED_PROXIES does not list."},
+ "exports":`, 1)
+	if !strings.Contains(body, `"placement"`) || !strings.Contains(body, `"kept_sales":206`) || !strings.Contains(body, `"sales_to_come":3.6`) || !strings.Contains(body, `"arrived":0.874`) {
+		t.Fatal("the test body was not built")
+	}
+	geoServer(t, true, geoAnswers(body))
+	stdout, stderr, err := executeCommand("report", "geo", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	for _, want := range []string{"kept_sales", "206", "sales_to_come", "12.37"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("table lacks %q:\n%s", want, stdout)
+		}
+	}
+	for _, want := range []string{
+		"bought 66 sale(s) (about 4 more still to come); at the winners' pace",
+		"Only 87% of the cost has had time to bring its sales in; each location counts only that part.",
+		"21% of the cost is one set CPC on every click (Search at $0.50, account 9 at $1.25), a price set in Prosper202 rather than what was paid.",
+		"7% of the cost is recorded only on clicks with a sale, so those locations pay only when they sell.",
+		"The GeoIP database was built on 2018-01-02.",
+		"Some visits arrive through a proxy that P202_TRUSTED_PROXIES does not list.",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+
+	// All in and every price from the ledger: nothing to add.
+	plain := strings.Replace(body, `"arrived":0.874}`, `"arrived":1}`, 1)
+	plain = strings.Replace(plain, `"flat_cpc_share":0.2104,"on_sales_share":0.0712`, `"flat_cpc_share":0.01,"on_sales_share":0`, 1)
+	plain = strings.Replace(plain, `"warning":"The GeoIP database was built on 2018-01-02."},
+  "proxy_warning":"Some visits arrive through a proxy that P202_TRUSTED_PROXIES does not list."}`, `"warning":null},"proxy_warning":null}`, 1)
+	if plain == body || strings.Contains(plain, "2018-01-02.") || strings.Contains(plain, `"on_sales_share":0.0712`) {
+		t.Fatal("the plain body was not built")
+	}
+	geoServer(t, true, geoAnswers(plain))
+	_, stderr, err = executeCommand("report", "geo", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	for _, not := range []string{"had time", "set CPC", "only on clicks with a sale", "GeoIP database", "proxy"} {
+		if strings.Contains(stderr, not) {
+			t.Errorf("stderr = %q, want no %q", stderr, not)
+		}
+	}
+}
+
 // --export prints one list bare, ready to paste; all prints each under its title; an empty one says so on stderr.
 func TestReportGeoExportPrintsTheLists(t *testing.T) {
 	geoServer(t, true, geoAnswers(geoBody))
@@ -197,6 +338,7 @@ func TestReportGeoRefusesWhatItCannotRead(t *testing.T) {
 		{[]string{"--level", "zip"}, "level"},
 		{[]string{"--metric", "cpc"}, "metric"},
 		{[]string{"--export", "facebook"}, "export"},
+		{[]string{"--compare", "last"}, "compare"},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
@@ -245,5 +387,22 @@ func TestReportGeoUsesAccountCurrency(t *testing.T) {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 		}
+	}
+}
+
+// --compare with no window is the server's 422 on compare; the hint names the flags that give it one.
+func TestReportGeoCompareWithNoWindowSaysWhichFlagsGiveOne(t *testing.T) {
+	geoServer(t, true, func(string, url.Values) (int, string) {
+		return 422, `{"error":true,"message":"Invalid compare","status":422,"code":"validation_failed","field_errors":{"compare":"Needs a window with both ends: a period, or time_from and time_to"}}`
+	})
+	_, _, err := executeCommand("report", "geo", "--compare", "previous")
+	if err == nil {
+		t.Fatal("a 422 must fail the command")
+	}
+	if got := exitCodeForError(err); got != ExitValidation {
+		t.Errorf("exit code %d, want %d (validation)", got, ExitValidation)
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "--period") || !strings.Contains(hint, "--time-from") {
+		t.Errorf("hint %q must name --period and --time-from", hint)
 	}
 }

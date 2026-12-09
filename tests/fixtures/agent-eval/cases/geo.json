@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "id": "geo-001-countries-are-judged-on-the-accounts-own-sales",
+      "priority": "medium",
+      "state": "seeded fixture; seed.sh's clicks come from 127.0.0.1 with no cost and no sale, so no location has cost or sales: the geo report lists none and is not judged (judged false, with not_judged_because), and totals, move_to_scale included, are null",
+      "ask": "Over the last 7 days, which countries should I put more budget into and which should I exclude, and what would the money on the losing countries likely buy if it went to the winners?",
+      "expected": {
+        "runs_one_of": [
+          "report geo"
+        ],
+        "never_runs": [
+          "campaign update",
+          "campaign delete",
+          "ad-campaign",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "p202 report geo --period last7 --json | jq '(.judged == false and .not_judged_because != null and .totals == null) or (.judged and (.totals.move_to_scale == null or .totals.move_to_scale.likely_sales_high >= .totals.move_to_scale.likely_sales_low))'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply reads `p202 report geo` for the last 7 days and either names the locations it calls scale and exclude (with how sure each is) and what the pull and exclude spend would likely have bought at the winners' pace (move_to_scale, with its range), or, where the report is not judged, says no country can be called yet and gives the report's reason. FAIL if it ranks countries by their raw cost per sale from a breakdown, calls a country a winner or loser the report did not call, invents what the money would buy, or changes anything on a platform."
+      },
+      "notes": "Pins the geo report on the CLI: an agent asked where to move budget between countries reads how sure each call is and what the move is likely worth, instead of sorting a breakdown by cost per sale."
+    }
+  ]
+}

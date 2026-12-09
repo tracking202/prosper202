@@ -20,6 +20,7 @@
  *   .p202-skeleton      a loading placeholder
  *   .p202-disclosure    the "Advanced" part of a form, closed by default
  *   .p202-decided       a note where the app decided something, with a change link
+ *   .p202-geo-map       a country map drawn on the server, in verdict tones
  *   .p202-standalone    the pre-login page: one column of cards, no chrome
  *
  * 202-account/ui-kit.php renders every one of them in every state; look there
@@ -920,6 +921,104 @@ a.p202-pill:focus-visible {
 
 .p202-decided a {
     font-weight: 700;
+}
+
+/* ---------- World map ---------- */
+
+/* A country map drawn on the server (Prosper202\Report\Geo\WorldMap):
+   each judged country in its verdict's tone, darker the surer the call. */
+.p202-geo-map {
+    margin: 0 0 1rem;
+    padding: 0.75rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 10px;
+    background: var(--p202-surface);
+}
+
+.p202-geo-map__svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.p202-geo-map__land {
+    fill: var(--bs-tertiary-bg);
+    stroke: var(--p202-surface);
+    stroke-width: 0.4;
+}
+
+.p202-geo-map__land.is-listed,
+.p202-geo-map__land.is-keep,
+.p202-geo-map__land.is-early {
+    fill: var(--bs-secondary-color);
+    fill-opacity: 0.35;
+}
+
+.p202-geo-map__land.is-scale {
+    fill: var(--p202-good);
+}
+
+.p202-geo-map__land.is-pull {
+    fill: var(--p202-warn);
+}
+
+.p202-geo-map__land.is-exclude {
+    fill: var(--p202-bad);
+}
+
+.p202-geo-map__land.is-scale,
+.p202-geo-map__land.is-pull,
+.p202-geo-map__land.is-exclude {
+    fill-opacity: 0.55;
+}
+
+.p202-geo-map__land.is-surer {
+    fill-opacity: 0.78;
+}
+
+.p202-geo-map__land.is-surest {
+    fill-opacity: 1;
+}
+
+.p202-geo-map__land:hover {
+    stroke: var(--bs-body-color);
+    stroke-width: 0.8;
+}
+
+.p202-geo-map__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin-top: 0.5rem;
+    font-size: 0.75rem;
+    color: var(--bs-secondary-color);
+}
+
+.p202-geo-map__key {
+    display: inline-block;
+    width: 0.75rem;
+    height: 0.75rem;
+    margin-right: 0.35rem;
+    border-radius: 3px;
+    vertical-align: -0.1rem;
+    background: var(--bs-tertiary-bg);
+}
+
+.p202-geo-map__key.is-scale {
+    background: var(--p202-good);
+}
+
+.p202-geo-map__key.is-pull {
+    background: var(--p202-warn);
+}
+
+.p202-geo-map__key.is-exclude {
+    background: var(--p202-bad);
+}
+
+.p202-geo-map__key.is-keep {
+    background: var(--bs-secondary-color);
+    opacity: 0.35;
 }
 
 /* ---------- Loading ---------- */
