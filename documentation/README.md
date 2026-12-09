@@ -47,6 +47,7 @@
 - [Maxx: the landing page optimizer's sites and experiments](api/31-maxx.md)
 - [Reports](api/11-reports.md)
 - [Review plans: scheduled report checks with action points](api/32-review-plans.md)
+- [Learning: values learned from the account's own data, and the expert defaults they replaced](api/33-learning.md)
 - [Rotators](api/12-rotators.md)
 - [Attribution](api/13-attribution.md)
 - [LTV: customers, revenue, subscriptions, products, custom fields, companies, webhooks](api/20-ltv.md)

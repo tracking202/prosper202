@@ -287,6 +287,10 @@ function RunHourlyCronJob()
         // Shared benchmarks: deletes the service could not be reached for,
         // asked again until it confirms them.
         RetrySharedBenchmarkDeletes();
+        // Learned settings: each registered setting learned again from each
+        // account's own data when due (weekly, sooner after a failure),
+        // under its own budget (Prosper202\Learning\LearningRefresh).
+        RunLearnedSettings();
 
         // LTV subscriptions that stopped renewing (trials and pauses too):
         // past_due once their period and grace are over, canceled 30 days
@@ -373,6 +377,39 @@ function RunMoneyLossAlerts(): void
         }
     } catch (\Throwable $e) {
         error_log('Money-loss alerts failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The learned settings that are due (Prosper202\Learning\LearningRefresh::due()),
+ * one subject at a time under each account's lock, for at most
+ * CRON_BUDGET_SECONDS. A subject that fails records itself with a backoff;
+ * an account another session is learning is skipped; only a database error
+ * listing the accounts lands in the catch.
+ */
+function RunLearnedSettings(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        $refresh = new \Prosper202\Learning\LearningRefresh(
+            $conn,
+            \Prosper202\Learning\Registry::installed(),
+            new \Prosper202\Learning\LearnedSettingStore($conn)
+        );
+        $tally = $refresh->due(time(), microtime(true) + \Prosper202\Learning\LearningRefresh::CRON_BUDGET_SECONDS);
+        if ($tally['outcomes'] !== [] || $tally['busy'] > 0) {
+            $parts = [];
+            foreach ($tally['outcomes'] as $outcome => $count) {
+                $parts[] = (int) $count . ' ' . $outcome;
+            }
+            if ($tally['busy'] > 0) {
+                $parts[] = (int) $tally['busy'] . ' accounts busy';
+            }
+            echo 'Learned settings: ' . htmlspecialchars(implode(', ', $parts), ENT_QUOTES) . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Learned settings failed: ' . $e->getMessage());
     }
 }
 

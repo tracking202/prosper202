@@ -362,6 +362,7 @@ const ACCOUNT_PAGES = [
   { name: '1-click upgrade', path: '/202-account/auto-upgrade.php' },
   { name: 'Premium upgrade', path: '/202-account/auto-upgrade-premium.php' },
   { name: 'Attribution', path: '/202-account/attribution.php' },
+  { name: 'What Prosper202 learned', path: '/202-account/learning.php' },
 ];
 
 /** What every Account page was built on before U6: the classic grid and panels. */

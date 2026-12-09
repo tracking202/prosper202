@@ -5933,6 +5933,10 @@ class UPGRADE
                 \Prosper202\Database\Tables\BenchmarkTables::benchmarkSourceKinds(),
                 // What each account's own history taught its fatigue report.
                 \Prosper202\Database\Tables\MiscTables::fatigueLearning(),
+                // Values learned from each account's own data in place of
+                // expert defaults, and each change of them (Prosper202\Learning).
+                \Prosper202\Database\Tables\MiscTables::learnedSettings(),
+                \Prosper202\Database\Tables\MiscTables::learnedSettingHistory(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

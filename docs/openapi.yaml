@@ -260,6 +260,12 @@ tags:
     description: App measurement — the app registry (iOS and Android), Apple's SKAdNetwork and AdAttributionKit postback receivers, SKAN encodings, the report, and the runtime schema
   - name: Goals
     description: Goals — versioned, data-only definitions of what counts as a conversion, owned by a campaign, an app registration or the account; the campaigns that pay for them; their outcomes; validation, evaluation and re-evaluation. Role permission `access_to_setup_section` on every route, and `manage_attribution_models` as well to write an app's or the account's goal (Setup › Mobile Apps' rule); money is null with `masked` for a role without `access_to_campaign_data`
+  - name: Learning
+    description: >-
+      Values Prosper202 learned from the account's own data in place of expert
+      defaults. A learned value replaces the default only when a backtest on
+      the account's past data beats it; with thin data the expert default
+      stays. An expert can keep the default with a hold.
   - name: Review Plans
     description: >-
       Saved plans of which reports to check and how often, with action points
@@ -7194,6 +7200,196 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/ReviewPlanRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /learning:
+    get:
+      tags: [Learning]
+      summary: What Prosper202 learned from the account's data
+      description: >-
+        Every learned setting this install has, for every subject it learns
+        it for in the account (the account itself, or one of its records):
+        the value in force (`source` learned or default) with its one-line
+        description, the expert default beside it, the evidence and the
+        backtest's verdict, and a summary in plain words. A subject never
+        checked yet is `status: unchecked`; one whose only check ran out of
+        time is `default` with `failures`. A stored row that cannot be read
+        is shown with `error` and the expert default.
+      operationId: listLearning
+      responses:
+        "200":
+          description: One entry per setting and subject
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LearningEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /learning/refresh:
+    post:
+      tags: [Learning]
+      summary: Learn now
+      description: >-
+        Learns every setting and subject of the account that is not held, or
+        only `key` and `subject` when given, from the account's own data,
+        for at most 25 seconds; what the time did not reach is answered as
+        `left_for_later` and the hourly cron takes it. Each result's outcome
+        is learned, default (not reliably better than the expert default on
+        past data), thin (too little data), failed, held, left_for_later or
+        error. `?dry_run=1` is refused with 422: a refresh has no preview.
+      operationId: refreshLearning
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                key: {type: string, description: "A setting's key, from GET /learning"}
+                subject:
+                  $ref: "#/components/schemas/LearningSubject"
+      responses:
+        "200":
+          description: What each run found, and the entries it touched
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [results, learning]
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          type: object
+                          required: [key, subject, outcome]
+                          properties:
+                            key: {type: string}
+                            subject:
+                              allOf:
+                                - $ref: "#/components/schemas/LearningSubject"
+                              nullable: true
+                            outcome:
+                              type: string
+                              enum: [learned, default, thin, failed, held, left_for_later, error]
+                            reason: {type: string}
+                      learning:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/LearningEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Another session (the hourly cron or another refresh) is learning for this account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /learning/hold:
+    post:
+      tags: [Learning]
+      summary: Keep the expert default
+      description: >-
+        Pins the expert default for one setting and subject: readers get the
+        default and the hourly cron leaves it until it is released. What the
+        last check found stays on the entry. Holding a held setting changes
+        nothing (`changed: false`).
+      operationId: holdLearning
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LearningPin"
+      responses:
+        "200":
+          description: The entry after the hold
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/LearningEntry"
+                      - type: object
+                        required: [changed]
+                        properties:
+                          changed: {type: boolean}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /learning/release:
+    post:
+      tags: [Learning]
+      summary: Let Prosper202 learn this setting again
+      description: >-
+        Undoes a hold and learns that setting and subject again at once,
+        within the same 25 seconds as a refresh. When another session holds
+        the account's learning lock it is left due for the hourly cron
+        (`relearned: false`). Releasing a setting that is not held changes
+        nothing.
+      operationId: releaseLearning
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LearningPin"
+      responses:
+        "200":
+          description: The entry after the release
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/LearningEntry"
+                      - type: object
+                        required: [changed, relearned, outcome]
+                        properties:
+                          changed: {type: boolean}
+                          relearned: {type: boolean}
+                          outcome: {type: string, nullable: true}
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -23048,6 +23244,89 @@ components:
                 keywords: {type: string, enum: [google, prosper202, mixed]}
                 search_terms: {type: string, enum: [google]}
         fix_list: {type: string, description: "The fixes as plain text, biggest first, to paste into a ticket"}
+    # ── Learning ───────────────────────────────────────────────────────
+
+    LearningSubject:
+      type: object
+      additionalProperties: false
+      required: [kind, id]
+      properties:
+        kind:
+          type: string
+          enum: [account, ppc_network, ppc_account, aff_campaign, landing_page]
+        id:
+          type: integer
+          minimum: 0
+          description: 0 for the account, the record's id otherwise
+
+    LearningPin:
+      type: object
+      additionalProperties: false
+      required: [key, subject]
+      properties:
+        key: {type: string, description: "A setting's key, from GET /learning"}
+        subject:
+          $ref: "#/components/schemas/LearningSubject"
+
+    LearningEntry:
+      type: object
+      required: [key, label, subject]
+      properties:
+        key: {type: string}
+        label: {type: string}
+        version: {type: integer, description: The learner's version; a value learned by another is learned again}
+        subject:
+          type: object
+          nullable: true
+          properties:
+            kind: {type: string}
+            id: {type: integer}
+            name: {type: string, nullable: true, description: "The record's name in this account"}
+        source:
+          type: string
+          enum: [learned, default]
+          description: Which value readers use now
+        status:
+          type: string
+          enum: [learned, default, thin, failed, held_default, unchecked]
+          description: default with failures and no verdict means no check has finished yet (it ran out of time)
+        held: {type: boolean}
+        value:
+          type: object
+          additionalProperties: true
+          description: The value in force, in the expert default's shape
+        describe: {type: string, description: The value in force in one line}
+        expert_default:
+          type: object
+          additionalProperties: true
+        expert_default_describe: {type: string}
+        evidence:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: What the last fit read (`count`, and the setting's own figures)
+        verdict:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: >-
+            The backtest: `accepted`, `units` and `unit` (past units scored),
+            `metric`, `mean_gain` and `standard_error` of the paired loss
+            difference, `loss_default`, `loss_learned` and `reason`. A value
+            is accepted with at least 8 units and a mean gain of at least two
+            standard errors.
+        summary: {type: string, description: What is used and why, in plain words}
+        failures: {type: integer, description: Checks in a row that failed or were counted as out of time}
+        failure_reason: {type: string, nullable: true}
+        checked_at: {type: integer, nullable: true, description: Unix time of the last check, finished or not}
+        fitted_at: {type: integer, nullable: true, description: Unix time the learned value was fitted}
+        next_check_at: {type: integer, nullable: true, description: Unix time of the next check; null while held}
+        stale_until:
+          type: integer
+          nullable: true
+          description: While checks fail or run out of time, the Unix time until which the last learned value is still used
+        error: {type: string, description: Why the stored row or the setting's subjects could not be read}
+
     # ── Review plans ───────────────────────────────────────────────────
 
     ReviewPlanBody:
