@@ -796,7 +796,7 @@ fall that slows). `change_per_week`, its range and `chance_falling` are that
 own trend; `crosses_target` follows the whole rate, which the cost per sale
 follows.
 
-An ad is `wearing` when it is 93% sure to be falling at least 7% a week on
+An ad is `wearing` when it is 97% sure to be falling at least 7% a week on
 its own on today's read and on yesterday's (the same model on the days up to
 the day before the ad's newest one, so an ad with no traffic on the last day
 is not confirmed by the same days read twice), so one uneven day does not
@@ -810,8 +810,14 @@ is flat, so the trend alone reads no fall and would leave it `holding`. The
 days after the step are the days read, so for a click dimension it needs 3
 days whose sales are in (`sales_settled_through`). One whose last 7 days read
 are 95% sure to be at most half its first 3 days (a fall before the window,
-or one no single step describes) is `worn` too, and `why` says how far. An
-ad surely past the target (`crosses_target.in_days` 0, and even the high end
+or one no single step describes) is `worn` too, and `why` says how far. Both
+are read on the ad's own rate, with the account's slope (as for the trend)
+taken out over the 28-day window it is read on, and for a step the days
+every ad shared as well, so an account sliding as a whole does not make each
+of its ads `worn`; the sizes in `why` are the ad's own. The slope is not
+carried back to a launch before the window: the account is not measured
+there, so how it moved before the window stays in the fall from launch.
+An ad surely past the target (`crosses_target.in_days` 0, and even the high end
 of its last 7 days' sales, 95%, would cost more than the target) that is
 neither worn nor wearing is `over_target` and says so in `why`: it costs too
 much rather than wearing out. Past the target but not surely, it stays
@@ -963,7 +969,7 @@ Ads launched in the last 7 days are no control in these accounts, since
 an ad wears from its first day. The price of these labels is that about
 three in five ad-days are unclear, against two in five before.
 
-- **The bar.** Eight bars, from strictest to loosest, are tested in turn
+- **The bar.** Nine bars, from strictest to loosest, are tested in turn
   on the account's steady ads in 28-day units, stopping at the first that
   fails: a bar holds when its false alarms are at most 5% with 90%
   confidence (an exact binomial bound, so 45 clean units at the least).
@@ -971,7 +977,7 @@ three in five ad-days are unclear, against two in five before.
   model's own bar on the same days, none of wearing ads flagged within a
   week, steady ads flagged and flags that were wearing is worse by more
   than one paired standard error and at least one is better by more than
-  two; otherwise the model's own bar (93% sure, 7% a week) stands.
+  two; otherwise the model's own bar (97% sure, 7% a week) stands.
   `learning.bar` says which, with the bound.
 - **The prior.** The account's dispersion, the spread of its ads' trends
   and its weekday cycle are estimated from the replay and pooled with the

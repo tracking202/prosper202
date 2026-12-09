@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Report\Fatigue\Learning;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Report\Fatigue\FatigueModel;
 use Prosper202\Report\Fatigue\Learning\FatigueGrader;
 use Prosper202\Report\Fatigue\Learning\FatigueOutcomes;
 
@@ -31,27 +32,27 @@ final class FatigueGraderTest extends TestCase
 
     public function testAFlagNeedsTwoDaysAndCountsOnceAtItsStepAndLooser(): void
     {
-        // Steady throughout; days 30 and 31 pass the default bar (0.93, -7%) but not step 2's (0.95, -10%).
+        // Steady throughout; days 30 and 31 pass step 4 (0.93, -7%) but not step 3 (0.95, -7%).
         $steady = self::labels(66, static fn (int $d): string => FatigueOutcomes::STEADY);
         $replay = self::replay(80, static fn (int $d): array => in_array($d, [30, 31], true) ? [0.94, -0.08] : [0.5, 0.0]);
         $grade = FatigueGrader::grade($replay, $steady);
-        self::assertSame(0, FatigueGrader::at($grade, 2)['false_alarms']);
-        $at3 = FatigueGrader::at($grade, 3);
-        self::assertSame(1, $at3['false_alarms']);
-        self::assertSame(1, $at3['flags']);
-        self::assertSame(0, $at3['flags_right']);
-        self::assertSame(1, FatigueGrader::at($grade, 7)['false_alarms']);
+        self::assertSame(0, FatigueGrader::at($grade, 3)['false_alarms']);
+        $at4 = FatigueGrader::at($grade, 4);
+        self::assertSame(1, $at4['false_alarms']);
+        self::assertSame(1, $at4['flags']);
+        self::assertSame(0, $at4['flags_right']);
+        self::assertSame(1, FatigueGrader::at($grade, 8)['false_alarms']);
 
         $once = self::replay(80, static fn (int $d): array => $d === 30 ? [0.99, -0.3] : [0.5, 0.0]);
-        self::assertSame(0, FatigueGrader::at(FatigueGrader::grade($once, $steady), 7)['false_alarms'], 'one day alone is no flag');
+        self::assertSame(0, FatigueGrader::at(FatigueGrader::grade($once, $steady), 8)['false_alarms'], 'one day alone is no flag');
 
         $run = self::replay(80, static fn (int $d): array => $d >= 30 && $d <= 34 ? [0.94, -0.08] : [0.5, 0.0]);
-        self::assertSame(1, FatigueGrader::at(FatigueGrader::grade($run, $steady), 3)['flags'], 'a run of flagged days is one flag');
+        self::assertSame(1, FatigueGrader::at(FatigueGrader::grade($run, $steady), 4)['flags'], 'a run of flagged days is one flag');
     }
 
     public function testEachUnitIsRecordedAtAStepForPairingTwoReplays(): void
     {
-        // Labels to day 66: blocks 39-66 (fell from 50), 11-38 (steady, flagged on 30-31 at step 3) and 1-10.
+        // Labels to day 66: blocks 39-66 (fell from 50), 11-38 (steady, flagged on 30-31 at step 4) and 1-10.
         $labels = self::labels(66, static fn (int $d): string => $d >= 50 ? FatigueOutcomes::FELL : FatigueOutcomes::STEADY);
         $replay = self::replay(80, static fn (int $d): array => match (true) {
             in_array($d, [30, 31], true) => [0.94, -0.08],
@@ -59,15 +60,15 @@ final class FatigueGraderTest extends TestCase
             default => [0.5, 0.0],
         });
         $grade = FatigueGrader::grade($replay, $labels);
+        $at4 = FatigueGrader::unitsAt($grade, 4);
+        self::assertSame(['type' => 'fell', 'hit' => 1, 'flags' => 1, 'right' => 1], $at4["ad\0" . 0]);
+        self::assertSame(['type' => 'steady', 'hit' => 1, 'flags' => 1, 'right' => 0], $at4["ad\0" . 1]);
+        self::assertSame(['type' => 'steady', 'hit' => 0, 'flags' => 0, 'right' => 0], $at4["ad\0" . 2]);
         $at3 = FatigueGrader::unitsAt($grade, 3);
-        self::assertSame(['type' => 'fell', 'hit' => 1, 'flags' => 1, 'right' => 1], $at3["ad\0" . 0]);
-        self::assertSame(['type' => 'steady', 'hit' => 1, 'flags' => 1, 'right' => 0], $at3["ad\0" . 1]);
-        self::assertSame(['type' => 'steady', 'hit' => 0, 'flags' => 0, 'right' => 0], $at3["ad\0" . 2]);
-        $at2 = FatigueGrader::unitsAt($grade, 2);
-        self::assertSame(['type' => 'steady', 'hit' => 0, 'flags' => 0, 'right' => 0], $at2["ad\0" . 1]);
-        self::assertSame(1, $at2["ad\0" . 0]['hit']);
+        self::assertSame(['type' => 'steady', 'hit' => 0, 'flags' => 0, 'right' => 0], $at3["ad\0" . 1]);
+        self::assertSame(1, $at3["ad\0" . 0]['hit']);
         // The units' sums are the record at() gives.
-        foreach ([0, 2, 3, 7] as $step) {
+        foreach ([0, 3, 4, 8] as $step) {
             $units = FatigueGrader::unitsAt($grade, $step);
             $at = FatigueGrader::at($grade, $step);
             $sum = static fn (string $type, string $k): int => array_sum(array_map(
@@ -100,20 +101,37 @@ final class FatigueGraderTest extends TestCase
         $labels = self::labels(66, static fn (int $d): string => $d >= 50 ? FatigueOutcomes::FELL : FatigueOutcomes::STEADY);
         $early = self::replay(80, static fn (int $d): array => in_array($d, [41, 42], true) ? [0.99, -0.2] : [0.5, 0.0]);
         $grade = FatigueGrader::grade($early, $labels);
-        self::assertSame(1, FatigueGrader::at($grade, 7)['fell_units']);
-        self::assertSame(0, FatigueGrader::at($grade, 7)['caught']);
+        self::assertSame(1, FatigueGrader::at($grade, 8)['fell_units']);
+        self::assertSame(0, FatigueGrader::at($grade, 8)['caught']);
         $inTime = self::replay(80, static fn (int $d): array => in_array($d, [42, 43], true) ? [0.99, -0.2] : [0.5, 0.0]);
         self::assertSame(1, FatigueGrader::at(FatigueGrader::grade($inTime, $labels), 0)['caught']);
+    }
+
+    public function testThePathRunsStrictToLooseThroughTheModelsOwnBar(): void
+    {
+        self::assertSame(
+            [FatigueModel::OWN_FALL_CHANCE, FatigueModel::OWN_FALL_WEEK],
+            FatigueGrader::PATH[FatigueGrader::DEFAULT_STEP]
+        );
+        for ($i = 1; $i < count(FatigueGrader::PATH); $i++) {
+            [$c0, $w0] = FatigueGrader::PATH[$i - 1];
+            [$c1, $w1] = FatigueGrader::PATH[$i];
+            self::assertTrue(
+                $c1 <= $c0 && $w1 >= $w0 && [$c1, $w1] !== [$c0, $w0],
+                "step $i flags all step " . ($i - 1) . ' does'
+            );
+        }
     }
 
     public function testStepIsTheStrictestBarAReadPasses(): void
     {
         $read = static fn (float $p, float $w): array => [$p, $w, 0.0, 0.01, 10.0, -1.0, 1.0, 1.0, 0.02, 1.0, 9.0, 0.01];
         self::assertSame(0, FatigueGrader::step($read(0.995, -0.2)));
-        self::assertSame(3, FatigueGrader::step($read(0.93, -0.07)));
-        self::assertSame(7, FatigueGrader::step($read(0.8, -0.03)));
-        self::assertSame(8, FatigueGrader::step($read(0.99, -0.02)), 'sure, but too slow for any step');
-        self::assertSame(8, FatigueGrader::step(null));
+        self::assertSame(2, FatigueGrader::step($read(0.97, -0.07)));
+        self::assertSame(4, FatigueGrader::step($read(0.93, -0.07)));
+        self::assertSame(8, FatigueGrader::step($read(0.8, -0.03)));
+        self::assertSame(9, FatigueGrader::step($read(0.99, -0.02)), 'sure, but too slow for any step');
+        self::assertSame(9, FatigueGrader::step(null));
     }
 
     /**

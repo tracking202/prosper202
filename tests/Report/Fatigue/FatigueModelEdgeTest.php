@@ -399,10 +399,10 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertEqualsWithDelta(-0.3, $a['mixChange'], 1e-9);
         self::assertEqualsWithDelta(0.21, $a['ctrNow'], 0.005, 'its rate now is at the hours it shows now');
 
-        // Wear the hours hide: falling 3% a day while moving to hours that
+        // Wear the hours hide: falling 4% a day while moving to hours that
         // click 30% more reads as the same fall as at hours that never moved.
-        $hidden = ['name' => 'Hidden', 'days' => $rows(0.03, 10, 1.3)];
-        $unmoved = self::analyze([['name' => 'Unmoved', 'days' => $rows(0.03, 10, 1.0)]])['ads'][0];
+        $hidden = ['name' => 'Hidden', 'days' => $rows(0.04, 10, 1.3)];
+        $unmoved = self::analyze([['name' => 'Unmoved', 'days' => $rows(0.04, 10, 1.0)]])['ads'][0];
         $h = self::analyze([$hidden])['ads'][0];
         self::assertContains($h['status'], ['wearing', 'worn']);
         self::assertEqualsWithDelta($unmoved['week'], $h['week'], 0.005);
@@ -496,6 +496,76 @@ final class FatigueModelEdgeTest extends TestCase
             self::assertNull($a['stepDay'], $a['name']);
         }
         self::assertNull(FatigueModel::stepDown([], null));
+    }
+
+    public function testAWholeAccountSlidingSinceLaunchIsNoAdsStepOrFall(): void
+    {
+        // Every ad's rate falls 3% a day for 40 days, to under a third of its
+        // first days, as the account's does: no ad fell on its own. One whose
+        // rate also drops to a quarter of the rest's on day 30 did.
+        $slide = static function (int $start, int $stepAt = 99) {
+            $events = [];
+            for ($t = 0; $t < 40; $t++) {
+                $events[] = (int) round($start * exp(-0.03 * $t) * ($t >= $stepAt ? 0.25 : 1.0));
+            }
+
+            return $events;
+        };
+        $m = self::analyze([
+            self::ad('A', $slide(200)), self::ad('B', $slide(180)), self::ad('C', $slide(220)),
+            self::ad('D', $slide(160)), self::ad('Stepped', $slide(240, 30)),
+        ]);
+        $by = array_column($m['ads'], null, 'name');
+        foreach (['A', 'B', 'C', 'D'] as $name) {
+            self::assertNull($by[$name]['stepDay'], $name);
+            self::assertNull($by[$name]['launchFell'], $name);
+            self::assertSame('holding', $by[$name]['status'], $name);
+            self::assertTrue($by[$name]['withAccount'], $name);
+        }
+        self::assertSame('worn', $by['Stepped']['status']);
+        self::assertSame(130, $by['Stepped']['stepDay']);
+        self::assertEqualsWithDelta(0.75, $by['Stepped']['stepDrop'], 0.03, 'its own drop, the account\'s taken out');
+    }
+
+    /**
+     * Six ads launched 150 days before the data ends, flat until the account
+     * moves by $move a day over its last $days days; Worn fell to 40% of its
+     * launch over its first 40 days.
+     *
+     * @return array<string, array<string, mixed>> the ads read, by name
+     */
+    private static function longRun(float $move, int $days): array
+    {
+        $ads = [];
+        foreach (['Worn' => 120, 'A' => 120, 'B' => 100, 'C' => 140, 'D' => 90, 'E' => 130] as $name => $start) {
+            $rows = [];
+            for ($t = 0; $t < 150 + $days; $t++) {
+                $own = $name === 'Worn' ? max(0.4, 1 - 0.015 * $t) : 1.0;
+                $n = (int) round($start * $own * exp($move * max(0, $t - 149)));
+                $rows[] = ['d' => 100 + $t, 'impr' => 4000, 'clicks' => $n, 'spend' => 10.0, 'conv' => $n];
+            }
+            $ads[] = ['name' => $name, 'days' => $rows];
+        }
+
+        return array_column(self::analyze($ads)['ads'], null, 'name');
+    }
+
+    public function testAnAccountMovingOnlyLatelyIsNotStretchedBackToALaunchLongBefore(): void
+    {
+        // The account's slope is read over the trend window; the 150 flat days
+        // before it are not assumed to have moved at that slope.
+        foreach ([[0.03, 10, true], [-0.01, 28, true], [-0.03, 10, false]] as [$move, $days, $wornToo]) {
+            $by = self::longRun($move, $days);
+            $label = sprintf('%+.0f%% a day for %d days', 100 * $move, $days);
+            foreach (['A', 'B', 'C', 'D', 'E'] as $name) {
+                self::assertNull($by[$name]['launchFell'], "$name, $label");
+                self::assertNotSame('worn', $by[$name]['status'], "$name, $label");
+            }
+            if ($wornToo) {
+                self::assertSame('worn', $by['Worn']['status'], "a worn ad is still worn, $label");
+                self::assertGreaterThan(0.5, $by['Worn']['launchFell'], $label);
+            }
+        }
     }
 
     public function testAFallFromLaunchBeforeTheWindowIsWornAndAFallFromAHighIsNot(): void
