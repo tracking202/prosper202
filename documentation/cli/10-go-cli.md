@@ -743,6 +743,30 @@ cadence of one the plan has, keeping its runs. A check's own settings
 top of it, and on `update` it replaces the plan, so a check left out of it
 is deleted with its runs. `delete` asks first (`--force` skips it).
 
+## Learned Settings
+
+`p202 learning` shows what Prosper202 learned from the account's own data:
+each setting that can be learned, per subject (the account, a traffic
+source, a campaign...), the value used now and why. A learned value replaces
+the expert default only where it did better on the account's past results;
+otherwise the expert default stays. The hourly cron checks each setting
+weekly. The same list is on My Account › What Prosper202 Learned
+([Learning API](../api/33-learning.md)).
+
+```bash
+p202 learning list
+p202 learning refresh                       # every setting now, for up to 25 seconds
+p202 learning refresh --key <key> --subject ppc_network:3
+p202 learning hold --key <key> --subject ppc_network:3
+p202 learning release --key <key> --subject ppc_network:3
+```
+
+`--subject` takes `account` (the default for `hold` and `release`) or
+`<kind>:<id>` with a kind of `ppc_network`, `ppc_account`, `aff_campaign` or
+`landing_page`. `hold` keeps the expert default until `release`, which learns
+that setting again at once. A refresh that meets another run learning for the
+account answers 409; try again in a minute. None of them takes `--staged`.
+
 ## Maxx (Landing Page Optimizer)
 
 `p202 maxx` runs Maxx tests from the command line: the sites Maxx serves and

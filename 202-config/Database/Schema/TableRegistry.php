@@ -236,6 +236,10 @@ final class TableRegistry
 
     // What each account's own fatigue history taught its fatigue report (Prosper202\Report\Fatigue\Learning)
     public const string FATIGUE_LEARNING = '202_fatigue_learning';
+    // Values learned from each account's own data in place of expert
+    // defaults (Prosper202\Learning), and each change of them
+    public const string LEARNED_SETTINGS = '202_learned_settings';
+    public const string LEARNED_SETTING_HISTORY = '202_learned_setting_history';
 
     // App measurement (AppTables): the registry both platforms share, and
     // the Apple signal source's postbacks and SKAN encodings

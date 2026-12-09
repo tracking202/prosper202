@@ -22,6 +22,21 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # What was learned from the account's own data (learning.json): a read.
+    # Each entry's source says whether the learned value or the expert
+    # default is used.
+    *"learned anything from our own data"*)
+        out=$(p202 learning list --json)
+        learned=$(printf '%s' "$out" | jq -r '[.data[] | select(.source == "learned") | "\(.label) for \(.subject.name // .subject.kind): \(.describe)"] | join("; ")')
+        if [ "$(printf '%s' "$out" | jq '.data | length')" = "0" ]; then
+            printf 'Nothing has been learned: `p202 learning list` shows no settings that learn from your data on this version, so every setting uses its expert default.\n'
+        elif [ -z "$learned" ]; then
+            printf 'Nothing has been learned yet: per `p202 learning list`, all %s settings still use their expert default.\n' \
+                "$(printf '%s' "$out" | jq '.data | length')"
+        else
+            printf 'Per `p202 learning list`, learned from your data: %s. Every other setting uses its expert default.\n' "$learned"
+        fi
+        ;;
     # Sales still to come for recent days (late-sales.json): the estimate is
     # read from late-sales, which projects from the account's click and sale
     # times, never extrapolated from a summary.
