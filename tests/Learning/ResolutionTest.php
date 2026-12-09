@@ -70,6 +70,18 @@ final class ResolutionTest extends TestCase
         }
     }
 
+    public function testALearnedValueIsNotUsedTwentyOneDaysAfterItsFitWithoutAFinishedCheck(): void
+    {
+        $learned = self::row(LearnedStatus::LEARNED, ['threshold' => 7.5]);
+        $s = new FakeLearnedSetting();
+        self::assertSame(21, Resolution::LEARNED_DAYS);
+        self::assertSame(self::T0 + 21 * 86400, Resolution::usedUntil($learned));
+        self::assertTrue(Resolution::of($learned, $s, Subject::account(), self::T0 + 21 * 86400 - 1)->isLearned());
+        $late = Resolution::of($learned, $s, Subject::account(), self::T0 + 21 * 86400);
+        self::assertSame(Resolved::DEFAULT, $late->source);
+        self::assertSame(['threshold' => 10.0], $late->value);
+    }
+
     public function testAFailedRowKeepsItsValueUntilFourteenDaysAfterTheFit(): void
     {
         $failed = self::row(LearnedStatus::FAILED, ['threshold' => 7.5]);

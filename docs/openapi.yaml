@@ -7219,7 +7219,8 @@ paths:
         the value in force (`source` learned or default) with its one-line
         description, the expert default beside it, the evidence and the
         backtest's verdict, and a summary in plain words. A subject never
-        checked yet is `status: unchecked`. A stored row that cannot be read
+        checked yet is `status: unchecked`; one whose only check ran out of
+        time is `default` with `failures`. A stored row that cannot be read
         is shown with `error` and the expert default.
       operationId: listLearning
       responses:
@@ -23110,6 +23111,7 @@ components:
         status:
           type: string
           enum: [learned, default, thin, failed, held_default, unchecked]
+          description: default with failures and no verdict means no check has finished yet (it ran out of time)
         held: {type: boolean}
         value:
           type: object
@@ -23136,15 +23138,15 @@ components:
             is accepted with at least 8 units and a mean gain of at least two
             standard errors.
         summary: {type: string, description: What is used and why, in plain words}
-        failures: {type: integer, description: Failed checks in a row}
+        failures: {type: integer, description: Checks in a row that failed or were counted as out of time}
         failure_reason: {type: string, nullable: true}
-        checked_at: {type: integer, nullable: true, description: Unix time of the last check}
+        checked_at: {type: integer, nullable: true, description: Unix time of the last check, finished or not}
         fitted_at: {type: integer, nullable: true, description: Unix time the learned value was fitted}
         next_check_at: {type: integer, nullable: true, description: Unix time of the next check; null while held}
         stale_until:
           type: integer
           nullable: true
-          description: While checks fail, the Unix time until which the last learned value is still used
+          description: While checks fail or run out of time, the Unix time until which the last learned value is still used
         error: {type: string, description: Why the stored row or the setting's subjects could not be read}
 
     # ── Review plans ───────────────────────────────────────────────────

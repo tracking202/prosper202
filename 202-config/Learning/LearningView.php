@@ -116,8 +116,7 @@ final class LearningView
             'checked_at' => $row?->checkedAt,
             'fitted_at' => $row?->fittedAt,
             'next_check_at' => $row?->nextCheckAt,
-            'stale_until' => $row !== null && $row->status === LearnedStatus::FAILED && $resolved->isLearned()
-                ? (int) $row->fittedAt + Resolution::STALE_DAYS * 86400 : null,
+            'stale_until' => $row !== null && $row->failures > 0 && $resolved->isLearned() ? Resolution::usedUntil($row) : null,
         ] + ($error !== null ? ['error' => $error] : []);
     }
 
@@ -135,19 +134,26 @@ final class LearningView
         }
         $evidence = self::evidenceText($row->evidence);
         $test = self::backtestText($row->verdict);
+        $outOfTime = $row->failures > 0 && $row->status !== LearnedStatus::FAILED
+            ? ' The last check ran out of time and is tried again later.' : '';
 
         return match ($row->status) {
-            LearnedStatus::LEARNED => 'Learned from your data' . ($evidence !== '' ? ' (' . $evidence . ')' : '') . ($test !== '' ? '; ' . $test : '') . '.',
+            LearnedStatus::LEARNED => $resolved->isLearned()
+                ? 'Learned from your data' . ($evidence !== '' ? ' (' . $evidence . ')' : '') . ($test !== '' ? '; ' . $test : '') . '.'
+                : 'Expert default: the value learned from your data was not checked again within ' . Resolution::LEARNED_DAYS
+                    . ' days of being learned, so it is no longer used until a check finishes.',
+            LearnedStatus::DEFAULT => $row->verdict === null && $row->failures > 0
+                ? 'Expert default: no check has finished yet.'
+                : 'Expert default: a value learned from your data' . ($evidence !== '' ? ' (' . $evidence . ')' : '')
+                    . ' was not reliably better on past data (' . self::reason($row->verdict) . ').',
             LearnedStatus::THIN => 'Expert default: there is not enough data in your account yet to learn this. It is checked again every '
                 . LearningRun::REFRESH_DAYS . ' days.',
-            LearnedStatus::DEFAULT => 'Expert default: a value learned from your data' . ($evidence !== '' ? ' (' . $evidence . ')' : '')
-                . ' was not reliably better on past data (' . self::reason($row->verdict) . ').',
             LearnedStatus::FAILED => $resolved->isLearned()
                 ? 'Learned from your data' . ($evidence !== '' ? ' (' . $evidence . ')' : '') . '; the last check failed, so this value is kept for up to '
                     . Resolution::STALE_DAYS . ' days after it was learned while the check is tried again.'
                 : 'Expert default: the last check failed and is tried again later.',
             default => 'Expert default.',
-        };
+        } . $outOfTime;
     }
 
     /** @param array<string, mixed>|null $evidence */

@@ -6,8 +6,9 @@ namespace Prosper202\Learning;
 
 /**
  * Thrown by a learner that reached LearningContext::$deadline before it
- * finished. It says nothing about the subject's data, so the run records
- * nothing for it and the subject stays due (no failure is counted).
+ * finished. When the subject had the whole cron budget it is recorded as a
+ * check that did not finish (LearningRun::OUT_OF_TIME_LIMIT); otherwise
+ * nothing is written and the subject stays due.
  */
 final class LearningOutOfTime extends \RuntimeException
 {

@@ -14,7 +14,7 @@ use Prosper202\Learning\Subject;
  * A learned setting for tests only: a threshold whose expert default is 10
  * and whose learner answers what the test set ($mode): a candidate that
  * beats the default on every past unit (win), one inside the noise (noise),
- * nothing (thin), or an exception (throw, timeout). Never registered in
+ * nothing (thin), or an exception (throw, timeout; slowFor one account). Never registered in
  * Prosper202\Learning\Registry::SETTINGS.
  */
 final class FakeLearnedSetting implements LearnedSetting
@@ -24,6 +24,8 @@ final class FakeLearnedSetting implements LearnedSetting
     /** @var array<int, int> learn() calls by account, for tests on a database other accounts share */
     public array $callsFor = [];
     public float $learnedThreshold = 7.5;
+    /** An account whose fit never finishes: learn() waits for the deadline and runs out of time. */
+    public ?int $slowFor = null;
     /** Called inside learn(), before it answers: a test's way to act while a learner runs. */
     public ?\Closure $duringLearn = null;
 
@@ -71,6 +73,12 @@ final class FakeLearnedSetting implements LearnedSetting
         $this->callsFor[$ctx->userId] = ($this->callsFor[$ctx->userId] ?? 0) + 1;
         if ($this->duringLearn !== null) {
             ($this->duringLearn)();
+        }
+        if ($this->slowFor === $ctx->userId) {
+            while ($ctx->secondsLeft() > 0.05) {
+                usleep(20000);
+            }
+            throw new \Prosper202\Learning\LearningOutOfTime('out of time');
         }
 
         return match ($this->mode) {

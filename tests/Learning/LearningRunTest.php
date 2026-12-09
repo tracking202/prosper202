@@ -12,6 +12,7 @@ use Prosper202\Learning\LearnedRow;
 use Prosper202\Learning\LearnedStatus;
 use Prosper202\Learning\LearningContext;
 use Prosper202\Learning\LearningRun;
+use Prosper202\Learning\LearningView;
 use Prosper202\Learning\Resolution;
 use Prosper202\Learning\Subject;
 
@@ -136,13 +137,76 @@ final class LearningRunTest extends TestCase
         self::assertSame(2, $row->learnerVersion);
     }
 
-    public function testRunningOutOfTimeWritesNothing(): void
+    public function testRunningOutOfTimeUncountedWritesNothing(): void
     {
         $w = new MemoryRowWriter();
         $s = new FakeLearnedSetting();
         $s->mode = 'timeout';
         self::assertSame(LearningRun::OUT_OF_TIME, (new LearningRun($w))->subject($this->ctx(self::T0), $s, Subject::account()));
         self::assertSame([], $w->rows);
+    }
+
+    public function testCountedRunsOutOfTimeBackOffKeepTheValueAndFailAfterTheLimit(): void
+    {
+        $w = new MemoryRowWriter();
+        $s = new FakeLearnedSetting();
+        $run = new LearningRun($w);
+        $run->subject($this->ctx(self::T0), $s, Subject::account());
+        $s->mode = 'timeout';
+        $at = self::T0 + 7 * 86400;
+        foreach ([1 => 3600, 2 => 21600] as $n => $wait) {
+            self::assertSame(LearningRun::OUT_OF_TIME, $run->subject($this->ctx($at), $s, Subject::account(), true));
+            $row = $w->row(self::USER, 'test.threshold', Subject::account());
+            self::assertSame(LearnedStatus::LEARNED, $row->status, "still learned after $n");
+            self::assertSame(['threshold' => 7.5], $row->value);
+            self::assertSame(self::T0, $row->fittedAt);
+            self::assertSame($at, $row->checkedAt);
+            self::assertSame($n, $row->failures);
+            self::assertSame($at + $wait, $row->nextCheckAt);
+            self::assertStringStartsWith('Ran out of time after ', (string) $row->failureReason);
+            $at += $wait;
+        }
+        self::assertSame(3, LearningRun::OUT_OF_TIME_LIMIT);
+        self::assertSame(LearnedStatus::FAILED, $run->subject($this->ctx($at), $s, Subject::account(), true));
+        $row = $w->row(self::USER, 'test.threshold', Subject::account());
+        self::assertSame([LearnedStatus::FAILED, 3, $at + 86400], [$row->status, $row->failures, $row->nextCheckAt]);
+        self::assertSame(['threshold' => 7.5], $row->value, 'kept while Resolution::STALE_DAYS allow');
+        self::assertFalse(Resolution::of($row, $s, Subject::account(), self::T0 + 14 * 86400)->isLearned());
+        // Once failed, a further run out of time stays failed and backs off further.
+        self::assertSame(LearnedStatus::FAILED, $run->subject($this->ctx($at + 86400), $s, Subject::account(), true));
+        self::assertSame(4, $w->row(self::USER, 'test.threshold', Subject::account())->failures);
+        // A check that finishes clears the count.
+        $s->mode = 'win';
+        $run->subject($this->ctx($at + 5 * 86400), $s, Subject::account(), true);
+        $row = $w->row(self::USER, 'test.threshold', Subject::account());
+        self::assertSame([LearnedStatus::LEARNED, 0, null], [$row->status, $row->failures, $row->failureReason]);
+    }
+
+    public function testACountedRunOutOfTimeOnANewSubjectWritesTheDefaultAndBacksOff(): void
+    {
+        $w = new MemoryRowWriter();
+        $s = new FakeLearnedSetting();
+        $s->mode = 'timeout';
+        self::assertSame(LearningRun::OUT_OF_TIME, (new LearningRun($w))->subject($this->ctx(self::T0), $s, Subject::account(), true));
+        $row = $w->row(self::USER, 'test.threshold', Subject::account());
+        self::assertSame([LearnedStatus::DEFAULT, null, null, 1, self::T0 + 3600],
+            [$row->status, $row->value, $row->verdict, $row->failures, $row->nextCheckAt]);
+        $resolved = Resolution::of($row, $s, Subject::account(), self::T0);
+        self::assertFalse($resolved->isLearned());
+        self::assertSame('Expert default: no check has finished yet. The last check ran out of time and is tried again later.',
+            LearningView::summary($row, $resolved, 1));
+    }
+
+    public function testACountedRunOutOfTimeAfterAVersionChangeKeepsNothing(): void
+    {
+        $w = new MemoryRowWriter();
+        $s = new FakeLearnedSetting();
+        (new LearningRun($w))->subject($this->ctx(self::T0), $s, Subject::account());
+        $s->setVersion(2);
+        $s->mode = 'timeout';
+        (new LearningRun($w))->subject($this->ctx(self::T0 + 3600), $s, Subject::account(), true);
+        $row = $w->row(self::USER, 'test.threshold', Subject::account());
+        self::assertSame([2, LearnedStatus::DEFAULT, null, null, 1], [$row->learnerVersion, $row->status, $row->value, $row->fittedAt, $row->failures]);
     }
 
     public function testAHeldRowIsNotChanged(): void

@@ -33,6 +33,9 @@ final class LearningRefresh
 
     private readonly LearningRun $run;
 
+    /** True in due() until its first subject starts: only that one had the whole budget, so only its running out of time counts. */
+    private bool $firstOfRun = false;
+
     public function __construct(
         private readonly Connection $conn,
         private readonly Registry $registry,
@@ -42,9 +45,12 @@ final class LearningRefresh
     }
 
     /**
-     * Every active account's due subjects, the accounts whose earliest check
-     * is the oldest first, until $deadline (microtime). An account another
-     * session is learning is skipped.
+     * Every active account's due subjects, the account checked least
+     * recently first, until $deadline (microtime). An account another
+     * session is learning is skipped. The first subject started is the only
+     * one whose running out of time is recorded (LearningRun): it had the
+     * whole budget, so it is backed off and, OUT_OF_TIME_LIMIT times in a
+     * row, failed; one cut short by others stays due.
      *
      * @return array{accounts: int, busy: int, outcomes: array<string, int>}
      */
@@ -54,21 +60,26 @@ final class LearningRefresh
         if ($this->registry->all() === []) {
             return $tally;
         }
-        foreach ($this->accounts() as $userId) {
-            if (microtime(true) + self::MIN_SECONDS_LEFT > $deadline) {
-                break;
-            }
-            $tally['accounts']++;
-            $ran = $this->account($userId, $now, $deadline, null, null, false);
-            if ($ran['ran'] === false) {
-                $tally['busy']++;
-                continue;
-            }
-            foreach ($ran['results'] as $r) {
-                if ($r['outcome'] !== self::NOT_DUE) {
-                    $tally['outcomes'][$r['outcome']] = ($tally['outcomes'][$r['outcome']] ?? 0) + 1;
+        $this->firstOfRun = true;
+        try {
+            foreach ($this->accounts() as $userId) {
+                if (microtime(true) + self::MIN_SECONDS_LEFT > $deadline) {
+                    break;
+                }
+                $tally['accounts']++;
+                $ran = $this->locked($userId, $now, $deadline, null, null, false);
+                if ($ran['ran'] === false) {
+                    $tally['busy']++;
+                    continue;
+                }
+                foreach ($ran['results'] as $r) {
+                    if ($r['outcome'] !== self::NOT_DUE) {
+                        $tally['outcomes'][$r['outcome']] = ($tally['outcomes'][$r['outcome']] ?? 0) + 1;
+                    }
                 }
             }
+        } finally {
+            $this->firstOfRun = false;
         }
 
         return $tally;
@@ -77,11 +88,20 @@ final class LearningRefresh
     /**
      * One account's subjects, under its lock: those due, or with $force
      * every one that is not held; only $onlyKey's and only $onlySubject when
-     * given.
+     * given. A subject that runs out of time here records nothing and stays
+     * due for the cron.
      *
      * @return array{ran: false}|array{ran: true, results: list<array{key: string, subject: ?Subject, outcome: string, reason?: string}>}
      */
     public function account(int $userId, int $now, float $deadline, ?string $onlyKey, ?Subject $onlySubject, bool $force): array
+    {
+        $this->firstOfRun = false;
+
+        return $this->locked($userId, $now, $deadline, $onlyKey, $onlySubject, $force);
+    }
+
+    /** @return array{ran: false}|array{ran: true, results: list<array{key: string, subject: ?Subject, outcome: string, reason?: string}>} */
+    private function locked(int $userId, int $now, float $deadline, ?string $onlyKey, ?Subject $onlySubject, bool $force): array
     {
         $locked = LearningLock::run($this->conn, $userId, fn (): array => $this->subjects($userId, $now, $deadline, $onlyKey, $onlySubject, $force));
         if ($locked['ran'] === false) {
@@ -133,10 +153,13 @@ final class LearningRefresh
                     $results[] = ['key' => $key, 'subject' => $subject, 'outcome' => self::NOT_DUE];
                     continue;
                 }
+                $countOutOfTime = $this->firstOfRun;
+                $this->firstOfRun = false;
                 try {
-                    $outcome = $this->run->subject($ctx, $setting, $subject);
+                    $outcome = $this->run->subject($ctx, $setting, $subject, $countOutOfTime);
                     $results[] = ['key' => $key, 'subject' => $subject, 'outcome' => $outcome === LearningRun::OUT_OF_TIME ? self::LEFT : $outcome];
                 } catch (\Throwable $e) {
+                    $this->firstOfRun = $countOutOfTime; // nothing was recorded, so the next subject takes the slot
                     error_log("p202 learning: {$key} for {$subject->kind} {$subject->id} of account {$userId} could not be recorded: "
                         . $e->getMessage());
                     $results[] = ['key' => $key, 'subject' => $subject, 'outcome' => self::ERROR, 'reason' => $e->getMessage()];
@@ -169,7 +192,10 @@ final class LearningRefresh
         return $subjects;
     }
 
-    /** @return list<int> active accounts, the one whose earliest check is oldest (or never made) first */
+    /**
+     * @return list<int> active accounts, the one checked least recently (or
+     *   never) first, so one that took the last run's budget goes after the rest
+     */
     private function accounts(): array
     {
         $stmt = $this->conn->prepareRead(
@@ -178,7 +204,7 @@ final class LearningRefresh
             . ' LEFT JOIN 202_learned_settings l ON l.user_id = u.user_id AND l.status <> \'held_default\''
             . ' WHERE u.user_active = 1 AND u.user_deleted = 0'
             . ' GROUP BY u.user_id'
-            . ' ORDER BY COALESCE(MIN(l.next_check_at), 0), u.user_id'
+            . ' ORDER BY COALESCE(MAX(l.checked_at), 0), COALESCE(MIN(l.next_check_at), 0), u.user_id'
         );
 
         return array_map(static fn (array $r): int => (int) $r['user_id'], $this->conn->fetchAll($stmt));

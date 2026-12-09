@@ -321,6 +321,51 @@ final class LearningIntegrationTest extends TestCase
         self::assertSame(['threshold' => 10.0], $at14->resolve(self::OWNER, $setting, Subject::account())->value);
     }
 
+    public function testAnAccountThatAlwaysRunsOutOfTimeLeavesTheOthersTheirChecksAndIsFailed(): void
+    {
+        $setting = new FakeLearnedSetting();
+        $t0 = time();
+        self::refresh($setting)->due($t0, microtime(true) + 30);
+        self::assertSame([1, 1], self::ours($setting));
+        // Both due in an hour; from now on the owner's fit never finishes.
+        self::q('UPDATE 202_learned_settings SET next_check_at = ' . ($t0 + 3600) . ' WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ')');
+        $setting->slowFor = self::OWNER;
+        $budget = 3.0; // stands in for CRON_BUDGET_SECONDS: one slow subject at most
+        $row = static fn (): array => self::one('SELECT status, failures, next_check_at, checked_at, fitted_at FROM 202_learned_settings'
+            . ' WHERE user_id = ' . self::OWNER);
+
+        // Hour 1: the owner goes first (lower id), uses the budget, and is counted and backed off.
+        $t1 = $t0 + 3600;
+        self::refresh($setting)->due($t1, microtime(true) + $budget);
+        self::assertSame([2, 1], self::ours($setting));
+        self::assertSame(['learned', '1', (string) ($t1 + 3600), (string) $t1, (string) $t0], array_values($row()));
+        // The value fitted at $t0 is used for 21 days without a finished check, then the default.
+        $at = static fn (int $t): MysqlLearnedSettings => new MysqlLearnedSettings(new LearnedSettingStore(self::conn()), static fn (): int => $t);
+        self::assertSame(Resolved::LEARNED, $at($t0 + 21 * 86400 - 1)->resolve(self::OWNER, $setting, Subject::account())->source);
+        self::assertSame(Resolved::DEFAULT, $at($t0 + 21 * 86400)->resolve(self::OWNER, $setting, Subject::account())->source);
+
+        // Hour 2: the other account, checked less recently, goes first and is learned; the owner,
+        // started second, is not counted for running out of time.
+        $t2 = $t1 + 3600;
+        self::refresh($setting)->due($t2, microtime(true) + $budget);
+        self::assertSame([3, 2], self::ours($setting));
+        self::assertSame((string) $t2, self::one('SELECT checked_at FROM 202_learned_settings WHERE user_id = ' . self::OTHER)['checked_at']);
+        self::assertSame('1', $row()['failures']);
+
+        // Hour 3 and six hours later: the owner first each time, counted until the third makes it failed.
+        $t3 = $t2 + 3600;
+        self::refresh($setting)->due($t3, microtime(true) + $budget);
+        self::assertSame(['learned', '2', (string) ($t3 + 6 * 3600)], array_slice(array_values($row()), 0, 3));
+        $t4 = $t3 + 6 * 3600;
+        $tally = self::refresh($setting)->due($t4, microtime(true) + $budget);
+        self::assertSame(['failed', '3', (string) ($t4 + 86400)], array_slice(array_values($row()), 0, 3));
+        self::assertSame(1, $tally['outcomes']['failed'] ?? 0);
+        self::assertSame([5, 2], self::ours($setting));
+        // Failed, it keeps the value only for 14 days after its fit.
+        self::assertSame(Resolved::LEARNED, $at($t4)->resolve(self::OWNER, $setting, Subject::account())->source);
+        self::assertSame(Resolved::DEFAULT, $at($t0 + 14 * 86400)->resolve(self::OWNER, $setting, Subject::account())->source);
+    }
+
     public function testAReadThatFailsThrowsAndIsNeverTheDefault(): void
     {
         $setting = new FakeLearnedSetting();

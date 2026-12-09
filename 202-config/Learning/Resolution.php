@@ -9,14 +9,18 @@ use UnexpectedValueException;
 
 /**
  * Which value a reader gets from a stored row: the learned one only when
- * the row's last check accepted it under the setting's current version,
- * or when a failed check kept a value accepted fewer than STALE_DAYS ago.
- * Everything else, a hold above all, answers the expert default.
+ * the row's last finished check accepted it under the setting's current
+ * version fewer than LEARNED_DAYS ago, or when a failed check kept a value
+ * accepted fewer than STALE_DAYS ago. Everything else, a hold above all,
+ * answers the expert default.
  */
 final class Resolution
 {
     /** Days a learned value is still used after its fit while refreshing it fails. */
     public const int STALE_DAYS = 14;
+
+    /** Days a learned value is used after its fit when no later check finishes: its refresh plus STALE_DAYS. */
+    public const int LEARNED_DAYS = LearningRun::REFRESH_DAYS + self::STALE_DAYS;
 
     private function __construct()
     {
@@ -48,11 +52,23 @@ final class Resolution
         if ($row->isHeld() || $row->learnerVersion !== $version || $row->value === null || $row->fittedAt === null) {
             return false;
         }
-        if ($row->status === LearnedStatus::LEARNED) {
-            return true;
+        $until = self::usedUntil($row);
+
+        return $until !== null && $now < $until;
+    }
+
+    /** When a stored learned value stops being used unless a check finishes first; null for a row that holds none. */
+    public static function usedUntil(LearnedRow $row): ?int
+    {
+        if ($row->value === null || $row->fittedAt === null) {
+            return null;
         }
 
-        return $row->status === LearnedStatus::FAILED && $now < $row->fittedAt + self::STALE_DAYS * 86400;
+        return match ($row->status) {
+            LearnedStatus::LEARNED => $row->fittedAt + self::LEARNED_DAYS * 86400,
+            LearnedStatus::FAILED => $row->fittedAt + self::STALE_DAYS * 86400,
+            default => null,
+        };
     }
 
     /** @param array<string, mixed>|null $v */
