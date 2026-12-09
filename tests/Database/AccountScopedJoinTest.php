@@ -163,6 +163,12 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        'api/v3/Controllers/PriceTestsController.php' => [
+            'condition built at runtime | 202_conversion_logs | l.click_id = de.click_id AND l.user_id = de.user_id AND {$counted}' =>
+                'the conversion is tied to the rollup click and its owner; the interpolated predicate only narrows its ledger rows',
+            'subquery table built at runtime | {$t[\'from\']} | AS refund_unverified FROM {{$t[\'from\']}} {$join} LEFT JOIN 202_conversion_logs l ON l.click_id =' =>
+                'SplitTestVersions supplies the rollup shape and binds its owner in clicks(); report breakdown joins are shared lookup tables',
+        ],
         '202-config/Alerts/ClickIdsMissingDetector.php' => [
             'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? AND c.click_time < ?'
                 . ' AND c.click_filtered = 0 AND {LatestVisit::isLatest(\'c\')}' =>
@@ -174,7 +180,7 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_conversion_logs | cl.user_id = de.user_id AND cl.click_id = de.click_id AND cl.click_payout <> 0 AND {$counted}' =>
                 'the conversion is tied to the rollup click and its owner; the interpolated counted predicate only narrows its ledger rows',
             'subquery table built at runtime | $from | AS income_currency FROM {$from} WHERE {implode(\' AND \', $where)} ) click_figures GROUP BY version_key' =>
-                'versionRows() receives only the click rollup on its own or with the shared C4 names, and both callers bind the click owner through filtered()',
+                'versionRows() receives only the click rollup on its own or with the shared C4 names, and both callers bind the click owner through SplitTestVersions::clicks()',
         ],
         '202-config/Click/AdClickIdIndex.php' => [
             'no user_id tie | 202_clicks | v.click_id = x.click_id AND v.click_time >= ?' =>

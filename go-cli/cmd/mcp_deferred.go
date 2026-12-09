@@ -81,6 +81,16 @@ var testPlanOmit = append(append([]string{"aff-campaign-id", "aff-network-id", "
 var testPlanWords = []string{"test plan", "how long should my split test run", "how many visitors for an a/b test", "sample size",
 	"test duration", "statistical power", "minimum detectable effect", "when can i stop the test", "end date for the test"}
 
+// priceTestNote is what a model needs to read a price test's answer.
+const priceTestNote = "Give the verdict's summary as it is. A price is what its buyers paid on average unless prices is given."
+
+// priceTestOmit are the filters a price test seldom needs: segment reads it by country, device or source.
+var priceTestOmit = append([]string{"keyword", "aff-network-id", "landing-page-id"}, rareFilters...)
+
+// priceTestWords are the tasks the price test tools are found by.
+var priceTestWords = []string{"price test", "pricing test", "which price wins", "which price earns more", "best price",
+	"revenue per visitor", "should i raise my price", "price test with refunds", "price test by country"}
+
 // mcpDeferredToolSpecs is the one registration list of deferred tools.
 var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Split tests: a landing page's variants (its C4) and a rotator rule's
@@ -101,6 +111,15 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Omit: testPlanRareFlags, Required: []string{"baseline", "visitors-per-day"},
 		Note:  "For a test that does not exist yet; a landing page's or rotator rule's test is sized from its clicks by landing_page_test_plan or rotator_test_plan. " + testPlanNote,
 		Words: append([]string{"sample size calculator", "how many visitors do i need"}, testPlanWords...)},
+
+	// Price tests: the same tests read as prices, by revenue per visitor
+	// net of refunds (PriceTestAnalysis).
+	{Name: "landing_page_price_test", Command: []string{"landing-page", "price-test"}, Title: "Read a landing page's price test", Kind: mcpRead,
+		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: priceTestOmit, Note: priceTestNote,
+		Words: priceTestWords},
+	{Name: "rotator_price_test", Command: []string{"rotator", "price-test"}, Title: "Read a rotator rule's price test", Kind: mcpRead,
+		Args: []mcpArg{idArg("id", "Rotator id (from rotator_list).", true), idArg("rule_id", "Rule id (from rotator_get).", true)}, Omit: priceTestOmit, Note: priceTestNote,
+		Words: priceTestWords},
 	// Destinations (Setup › Destinations): where conversions are sent from this server.
 	{Name: "destination_list", Command: []string{"destination", "list"}, Title: "Destinations and their status", Kind: mcpRead, NotHosted: true,
 		Note:  "GA4, Google Ads, ChatGPT Ads, Meta, TikTok, LinkedIn: settings, status, what waits for you.",
