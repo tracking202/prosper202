@@ -7762,7 +7762,7 @@ paths:
         averaged over the shapes wear takes (steady, starting partway,
         slowing). `change_per_week`, its range and `chance_falling` are that
         own trend; the crossing follows the whole rate. An ad is `wearing`
-        when it is 93% sure to be falling at least 7% a week on its own on
+        when it is 97% sure to be falling at least 7% a week on its own on
         today's read and on yesterday's (the days up to the day before its
         newest one), and `worn` when it is also 95% sure
         and 30% below its launch rate or over the target. An ad whose rate
@@ -7775,8 +7775,12 @@ paths:
         click dimension a step needs 3 days whose sales are in
         (`sales_settled_through`). One whose last 7 days read are 95% sure to
         be at most half its first 3 days (a fall before the window, or one no
-        single step describes) is `worn` too, and `why` says how far. An ad
-        surely past the target (`crosses_target.in_days` 0, and even the high
+        single step describes) is `worn` too, and `why` says how far. Both
+        are read on the ad's own rate, with the account's slope taken out over
+        the 28-day window it is read on (and for a step the days every ad
+        shared as well), so an account sliding as a whole does not make each
+        of its ads `worn`; how the account moved before the window is not
+        measured, so it stays in the fall from a launch before it. An ad surely past the target (`crosses_target.in_days` 0, and even the high
         end of its last 7 days' sales, 95%, would cost more than the target)
         that is neither worn nor wearing is `over_target`, and says so in
         `why`; it costs too much rather than wearing out. Past the target but
@@ -7871,7 +7875,7 @@ paths:
         rate over the 14 days after against the 14 before, beside the
         account's other ads, tested exactly (fell, steady, or too little to
         say, which is graded as neither). From that record the bar a fall
-        must pass is set to the loosest of eight bars, tested strict to loose
+        must pass is set to the loosest of nine bars, tested strict to loose
         and stopping at the first that fails, at which the account's steady
         ads, in 28-day units, show a false-alarm rate of at most 5% with 90%
         confidence (an exact binomial bound: 45 clean units at the least);

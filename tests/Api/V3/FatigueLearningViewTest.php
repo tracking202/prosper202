@@ -25,8 +25,8 @@ final class FatigueLearningViewTest extends TestCase
             'learned' => [
                 'version' => FatigueLearner::VERSION,
                 'basis' => $held || $priorUsed ? 'account' : 'default',
-                'fall' => ['chance' => $held ? 0.9 : 0.93, 'week' => -0.07, 'held' => $held, 'step' => $held ? 2 : 3,
-                    'default_step' => 3],
+                'fall' => ['chance' => $held ? 0.9 : 0.97, 'week' => $held ? -0.06 : -0.07, 'held' => $held,
+                    'step' => $held ? 5 : 2, 'default_step' => 2],
                 'prior' => ['used' => $priorUsed, 'from' => 'default', 'samples' => 40, 'accounts' => 6, 'credibility' => 0.4,
                     'estimate' => null, 'record' => null, 'gate' => null],
                 'false_alarm_target' => 0.05,

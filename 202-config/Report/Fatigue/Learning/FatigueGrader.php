@@ -38,11 +38,11 @@ final class FatigueGrader
 
     /** The bar's steps, strict to loose: [chance, week]. DEFAULT_STEP is FatigueModel's own. */
     public const array PATH = [
-        [0.99, -0.15], [0.97, -0.12], [0.95, -0.10], [0.93, -0.07],
+        [0.99, -0.15], [0.98, -0.10], [0.97, -0.07], [0.95, -0.07], [0.93, -0.07],
         [0.90, -0.06], [0.87, -0.05], [0.84, -0.04], [0.80, -0.03],
     ];
 
-    public const int DEFAULT_STEP = 3;
+    public const int DEFAULT_STEP = 2;
 
     private function __construct()
     {

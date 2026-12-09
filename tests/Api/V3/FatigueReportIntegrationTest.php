@@ -711,7 +711,7 @@ final class FatigueReportIntegrationTest extends TestCase
             'caught' => 3, 'false_alarm_upper' => 0.4, 'graded_days' => 300, 'unclear_days' => 100];
         $learned = [
             'version' => FatigueLearner::VERSION, 'basis' => 'default',
-            'fall' => ['chance' => 0.93, 'week' => -0.07, 'held' => false, 'step' => 3, 'default_step' => 3],
+            'fall' => ['chance' => 0.97, 'week' => -0.07, 'held' => false, 'step' => 2, 'default_step' => 2],
             'prior' => ['used' => false, 'from' => 'default', 'samples' => 0, 'accounts' => 6, 'credibility' => null,
                 'estimate' => null, 'record' => null, 'gate' => null],
             'false_alarm_target' => 0.05, 'confidence' => 0.9,
