@@ -665,6 +665,7 @@ try {
         $otherCurrencies = \Api\V3\Support\CampaignFigures::OTHER_CURRENCIES;
         $reportFigures = [...\Api\V3\Support\CampaignFigures::REPORT, ...$otherCurrencies];
         $splitTestFigures = \Api\V3\Support\CampaignFigures::SPLIT_TEST;
+        $priceTestFigures = [...\Api\V3\Support\CampaignFigures::PRICE_TEST, ...$otherCurrencies];
         $matchFigures = [...\Api\V3\Support\CampaignFigures::MATCH_METHODS, ...$otherCurrencies];
         // The summary's own counts (people, refunds, unmatched conversions) are campaign figures too.
         $summaryFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::SUMMARY];
@@ -1396,6 +1397,20 @@ try {
             $split = \Api\V3\Controllers\SplitTestsController::class;
             return $campaignFigures($split::asSeenBy($crud($split)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures);
         });
+        // The same test read as a price test (PriceTestsController): which
+        // price earns the most per visitor once refunds and the cost of a
+        // sale are taken off, how sure that is, and by segment.
+        // asSeenBy() leaves out of the analysis what the counts can be read back from.
+        $router->get('/landing-pages/{id}/price-test', function ($ctx) use ($crud, $auth, $db, $queryParams, $campaignFigures, $priceTestFigures) {
+            $auth->requireScope('reports:read');
+            $price = \Api\V3\Controllers\PriceTestsController::class;
+            return $campaignFigures($price::asSeenBy($crud($price)->landingPage(PathId::of($ctx), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $priceTestFigures);
+        });
+        $router->get('/rotators/{id}/rules/{ruleId}/price-test', function ($ctx) use ($crud, $auth, $db, $queryParams, $campaignFigures, $priceTestFigures) {
+            $auth->requireScope('reports:read');
+            $price = \Api\V3\Controllers\PriceTestsController::class;
+            return $campaignFigures($price::asSeenBy($crud($price)->rotatorRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $priceTestFigures);
+        });
         // How big that split test has to be, sized from its own clicks
         // (TestPlansController). A plan is the test's traffic put through
         // settings the caller chooses (the lift, the window, the filters), so
@@ -1945,6 +1960,7 @@ try {
                 'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
                 'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',
+                'price_tests'   => '/landing-pages/{id}/price-test, /rotators/{id}/rules/{ruleId}/price-test',
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',

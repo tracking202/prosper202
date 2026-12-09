@@ -110,20 +110,7 @@ func newLandingPageSplitTestCmd(entity crudEntity) *cobra.Command {
 			}
 			data, err := c.Get("landing-pages/"+id+"/split-test", params)
 			if err != nil {
-				var apiErr *api.APIError
-				if errors.As(err, &apiErr) && apiErr.Status == 404 {
-					switch msg := strings.ToLower(apiErr.Message); {
-					case strings.Contains(msg, "no split test"):
-						return withHint(err, "Set the test up in Setup > Landing Pages (Split test) on this page, then run it again.")
-					case strings.Contains(msg, "landing page"):
-						if internal := resolvePublicID(c, entity, id); internal != "" && internal != id {
-							return withHint(err, "%s is landing page %s's public id; run `p202 landing-page split-test %s`.", id, internal, internal)
-						}
-						return withHint(err, "No landing page %s on this account; `p202 landing-page list` shows the ids.", id)
-					}
-					return withHint(err, "This server has no GET /landing-pages/{id}/split-test; upgrade it to read split tests.")
-				}
-				return err
+				return landingPageTestNotFound(err, c, entity, id, "split-test")
 			}
 			return render(data)
 		},
@@ -163,20 +150,44 @@ var rotatorSplitTestCmd = &cobra.Command{
 		}
 		data, err := c.Get("rotators/"+id+"/rules/"+rule+"/split-test", params)
 		if err != nil {
-			var apiErr *api.APIError
-			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				switch msg := strings.ToLower(apiErr.Message); {
-				case strings.Contains(msg, "destination"):
-					return withHint(err, "Give the rule a second destination with a weight (`p202 rotator rule-update %s %s`) to split-test it.", id, rule)
-				case strings.Contains(msg, "rule not found"):
-					return withHint(err, "No rule %s on rotator %s of this account; `p202 rotator get %s` lists its rules.", rule, id, id)
-				}
-				return withHint(err, "This server has no GET /rotators/{id}/rules/{ruleId}/split-test; upgrade it to read split tests.")
-			}
-			return err
+			return rotatorTestNotFound(err, id, rule, "split-test")
 		}
 		return render(data)
 	},
+}
+
+// landingPageTestNotFound gives a 404 from a landing page's test endpoint
+// (split-test, price-test) its next step; any other error is returned as is.
+func landingPageTestNotFound(err error, c *api.Client, entity crudEntity, id, command string) error {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
+		return err
+	}
+	switch msg := strings.ToLower(apiErr.Message); {
+	case strings.Contains(msg, "no split test"):
+		return withHint(err, "Set the test up in Setup > Landing Pages (Split test) on this page, then run it again.")
+	case strings.Contains(msg, "landing page"):
+		if internal := resolvePublicID(c, entity, id); internal != "" && internal != id {
+			return withHint(err, "%s is landing page %s's public id; run `p202 landing-page %s %s`.", id, internal, command, internal)
+		}
+		return withHint(err, "No landing page %s on this account; `p202 landing-page list` shows the ids.", id)
+	}
+	return withHint(err, "This server has no GET /landing-pages/{id}/%s; upgrade it to read it.", command)
+}
+
+// rotatorTestNotFound is landingPageTestNotFound for a rotator rule's test.
+func rotatorTestNotFound(err error, id, rule, command string) error {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
+		return err
+	}
+	switch msg := strings.ToLower(apiErr.Message); {
+	case strings.Contains(msg, "destination"):
+		return withHint(err, "Give the rule a second destination with a weight (`p202 rotator rule-update %s %s`) to split-test it.", id, rule)
+	case strings.Contains(msg, "rule not found"):
+		return withHint(err, "No rule %s on rotator %s of this account; `p202 rotator get %s` lists its rules.", rule, id, id)
+	}
+	return withHint(err, "This server has no GET /rotators/{id}/rules/{ruleId}/%s; upgrade it to read it.", command)
 }
 
 func init() {

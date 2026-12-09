@@ -100,7 +100,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 61,800 for ad fatigue, bringing it to 61,706.
 	// Budget for the combined Ad Fatigue and test-plan tools.
 	// The combined deferred MCP catalog uses 99693 characters.
-	const budget = 99800
+	// Price Tests brings it to 104,721.
+	const budget = 104800
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -417,25 +418,27 @@ var mcpAnswerKeyRef = regexp.MustCompile(`\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*
 // mcpDeferredAnswerSources: the controllers each deferred tool's answer comes
 // from as it is (the destination commands render the API's answer).
 var mcpDeferredAnswerSources = map[string][]string{
-	"destination":           {"DestinationsController.php"},
-	"ad-connection":         {"AdConnectionsController.php"},
-	"ad-campaign":           {"AdCampaignsController.php"},
-	"spend":                 {"SpendLedgerController.php"},
-	"ppc-account":           {"PpcAccountPixelsController.php"},
-	"ltv curves":            {"CohortCurvesController.php"},
-	"tracker":               {"TrackersController.php"},
-	"maxx":                  {"MaxxController.php"},
-	"agent-guard":           {"AgentGuardController.php"},
-	"report claims":         {"PlatformClaimsController.php"},
-	"report budget":         {"BudgetCurvesController.php"},
-	"landing-page":          {"SplitTestsController.php"},
-	"rotator":               {"SplitTestsController.php"},
-	"text-ad":               {"TextAdsController.php"},
-	"report":                {"ReportsController.php", "TestPlansController.php"},
-	"skill":                 {"SkillsController.php"},
-	"review-plan":           {"ReviewPlansController.php"},
-	"report account-health": {"AccountHealthController.php"},
-	"ltv":                   {"PaybackController.php"},
+	"destination":             {"DestinationsController.php"},
+	"ad-connection":           {"AdConnectionsController.php"},
+	"ad-campaign":             {"AdCampaignsController.php"},
+	"spend":                   {"SpendLedgerController.php"},
+	"ppc-account":             {"PpcAccountPixelsController.php"},
+	"ltv curves":              {"CohortCurvesController.php"},
+	"tracker":                 {"TrackersController.php"},
+	"maxx":                    {"MaxxController.php"},
+	"agent-guard":             {"AgentGuardController.php"},
+	"report claims":           {"PlatformClaimsController.php"},
+	"report budget":           {"BudgetCurvesController.php"},
+	"landing-page":            {"SplitTestsController.php"},
+	"rotator":                 {"SplitTestsController.php"},
+	"text-ad":                 {"TextAdsController.php"},
+	"report":                  {"ReportsController.php", "TestPlansController.php"},
+	"skill":                   {"SkillsController.php"},
+	"review-plan":             {"ReviewPlansController.php"},
+	"landing-page price-test": {"PriceTestsController.php"},
+	"rotator price-test":      {"PriceTestsController.php"},
+	"report account-health":   {"AccountHealthController.php"},
+	"ltv":                     {"PaybackController.php"},
 }
 
 // mcpDeferredAnswerSourcesByTool names the controller for a tool whose
@@ -517,7 +520,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		mcpToolsDeferred, mcpReadOnly = false, false
 		return out
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,destination_list,destination_deliveries,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,"+
+	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,campaign_economics_set,"+
@@ -525,13 +528,13 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete,report_channel_mix" {
 		t.Errorf("--deferred lists %s", got)
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,destination_list,destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,"+
+	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,"+
 		"report_bids,campaign_economics_get,"+
 		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,report_channel_mix" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
-	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,destination_list,destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,"+
+	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,"+
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,"+
