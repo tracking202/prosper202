@@ -101,7 +101,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Budget for the combined Ad Fatigue and test-plan tools.
 	// The combined deferred MCP catalog uses 99693 characters.
 	// Raised to 100,100 for report_geo's test budget, compare, break-even
-	// target and cities by region, bringing it to 100,042.
+	// target and cities by region, bringing it to 100,042, and to 100,073
+	// with the note that likely_* counts sales_to_come.
 	const budget = 100100
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)

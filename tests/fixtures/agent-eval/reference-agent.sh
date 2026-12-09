@@ -53,8 +53,11 @@ case "$ask" in
         if [ "$(printf '%s' "$out" | jq -r '.totals.move_to_scale == null')" = "true" ]; then
             printf ' No location is a sure winner, so there is no pace to price the move at.\n'
         else
-            printf ' The $%s on pull back and exclude locations bought %s sales; at the winners'"'"' pace it would likely have bought %s (%s to %s).\n' \
-                "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.spend')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.sales')" \
+            # likely_sales counts sales still to come, so the bought side names them too.
+            to_come=$(printf '%s' "$out" | jq -r '(.totals.move_to_scale.sales_to_come // 0) | round')
+            [ "$to_come" -ge 1 ] && to_come=" (about $to_come more still to come)" || to_come=''
+            printf ' The $%s on pull back and exclude locations bought %s sales%s; at the winners'"'"' pace it would likely have bought %s (%s to %s).\n' \
+                "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.spend')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.sales')" "$to_come" \
                 "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales | round')" \
                 "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_low | round')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_high | round')"
         fi

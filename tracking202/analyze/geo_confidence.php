@@ -16,6 +16,7 @@ declare(strict_types=1);
 
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Report\Geo\MoveHeadline;
 use Prosper202\Report\Geo\WorldMap;
 use Tracking202\Analyze\AnalyzeReportController;
 use Tracking202\Report\ReportFilterInput;
@@ -265,20 +266,8 @@ template_top('Geo Confidence');
         $classes = $report['totals']['classes'];
         $moved = $report['totals']['move_to_scale'];
         if ($moved !== null) {
-            $range = static fn (float $low, float $high, callable $as): string => $as($low) . ' to ' . $as($high);
-            $count = static fn (float $n): string => number_format($n);
             $pulled = (int) $classes['pull']['locations'] + (int) $classes['exclude']['locations'];
-            $where = $pulled === 1 ? 'the location' : 'the ' . number_format($pulled) . ' locations';
-            if ($metric === 'roas') {
-                $headline = $money((float) $moved['spend']) . " went to $where to pull back or exclude and earned "
-                    . $money((float) $moved['income']) . '. Spent where your winners are, it would likely have earned '
-                    . $money((float) $moved['likely_income']) . ' (' . $range((float) $moved['likely_income_low'], (float) $moved['likely_income_high'], $money) . ').';
-            } else {
-                $sales = (float) $moved['sales'];
-                $headline = $money((float) $moved['spend']) . " went to $where to pull back or exclude and bought "
-                    . $e($count($sales)) . ($sales == 1.0 ? ' sale' : ' sales') . '. Spent where your winners are, it would likely have bought '
-                    . $e($count((float) $moved['likely_sales'])) . ' (' . $e($range((float) $moved['likely_sales_low'], (float) $moved['likely_sales_high'], $count)) . ').';
-            } ?>
+            $headline = MoveHeadline::html($moved, $metric, $pulled, $money); ?>
             <div class="p202-panel mb-3">
                 <div class="p202-panel__body">
                     <p class="fs-5 mb-1"><?php echo $headline; ?></p>

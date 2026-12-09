@@ -625,7 +625,9 @@ need more than the account's own spend added.
 `pull` and `exclude`: its `spend`, the `sales` (and `income`) it bought, and
 `likely_sales` (and under `roas` `likely_income`) with `_low` and `_high`
 (10th and 90th percentile), what the same spend would likely have bought at
-the `scale` locations' pooled pace.
+the `scale` locations' pooled pace. The likely figures count sales still to
+come, so read them beside `sales` plus `sales_to_come` (and `income` plus
+`income_to_come`).
 
 `compare=previous` also judges the window before, stepped back as
 `/reports/summary` steps it, against this window's target, so a class that

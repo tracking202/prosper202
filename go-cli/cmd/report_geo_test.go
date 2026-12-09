@@ -166,6 +166,30 @@ func TestReportGeoComparesAndPricesTheMove(t *testing.T) {
 	}
 }
 
+// Under roas the likely income counts income still to come, so the note names it beside what was earned.
+func TestReportGeoRoasMoveNamesIncomeStillToCome(t *testing.T) {
+	body := strings.Replace(geoBody, `"metric":"cpa"`, `"metric":"roas"`, 1)
+	body = strings.Replace(body, `"scale_cost":4200,"scale_sales":210}`, `"scale_cost":4200,"scale_sales":210,
+  "move_to_scale":{"spend":12000,"sales":18,"sales_to_come":105.7,"income":900,"income_to_come":5282.84,"likely_sales":359.3,"likely_sales_low":348.6,"likely_sales_high":370.2,"likely_income":17966.9,"likely_income_low":17428.1,"likely_income_high":18510}}`, 1)
+	if !strings.Contains(body, `"metric":"roas"`) || !strings.Contains(body, `"income_to_come":5282.84`) {
+		t.Fatal("the test body was not built")
+	}
+	for _, c := range []struct{ toCome, want string }{
+		{"5282.84", "earned $900.00 (about $5282.84 more still to come); at the winners' pace it would likely have earned $17966.90 ($17428.10 to $18510.00)."},
+		{"0.49", "earned $900.00; at the winners' pace"},
+		{"null", "earned $900.00; at the winners' pace"},
+	} {
+		geoServer(t, true, geoAnswers(strings.Replace(body, `"income_to_come":5282.84`, `"income_to_come":`+c.toCome, 1)))
+		_, stderr, err := executeCommand("report", "geo", "--metric", "roas", "--table")
+		if err != nil {
+			t.Fatalf("%v (stderr %q)", err, stderr)
+		}
+		if !strings.Contains(stderr, "The $12000.00 on pull and exclude locations "+c.want) {
+			t.Errorf("income_to_come %s: stderr = %q, want it to contain %q", c.toCome, stderr, c.want)
+		}
+	}
+}
+
 // The note says what the figures rest on when it is worth weighing: recent cost, a set CPC, cost recorded only on
 // sales, an old GeoIP database and an unlisted proxy, each in the server's own words where the server words it;
 // kept sales and sales still to come are table columns.

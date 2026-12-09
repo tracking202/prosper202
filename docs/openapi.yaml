@@ -5460,7 +5460,8 @@ paths:
         when reaching them would take more than the account's own spend. `totals.move_to_scale`
         prices the pull and exclude spend at the scale locations' pooled pace:
         the sales (and under `roas` the income) it likely would have bought
-        there, with a 10th-90th percentile range.
+        there, with a 10th-90th percentile range, sales still to come included
+        (read it beside `sales` plus `sales_to_come`).
 
 
         Needs access_to_campaign_data (403 otherwise): the answer names every
@@ -5706,7 +5707,8 @@ paths:
                       recent part will still bring where it is; income only
                       under roas), and `likely_sales` and `likely_income`
                       (each with `_low` and `_high`; income only under roas)
-                      at the scale locations' pace. `model.arrived` is the
+                      at the scale locations' pace, sales still to come
+                      included. `model.arrived` is the
                       account's share of cost whose sales have had time
                   unplaced:
                     type: object

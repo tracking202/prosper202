@@ -52,7 +52,8 @@ var reportGeoCmd = &cobra.Command{
 		"A keep or early location carries a test budget: stop_at, the most it can spend with no further sale before\n" +
 		"it is pulled back, and call_at, about where its pace so far calls it (call_toward: scale or pull), each its\n" +
 		"total spend in the window. totals.move_to_scale prices the spend on pull and exclude locations at the\n" +
-		"winners' pace: likely_sales (likely_income under roas) with a 10th-90th percentile range.\n" +
+		"winners' pace: likely_sales (likely_income under roas) with a 10th-90th percentile range. These count\n" +
+		"sales still to come, so read them beside sales plus sales_to_come (income plus income_to_come).\n" +
 		"A bid change is (performance - 1) / performance, where the next dollar there just earns the target: a\n" +
 		"location 50% ahead gets +35% (a third, rounded to 5 points), one at two thirds of the target -50%.\n" +
 		"Under roas a location with fewer than 10 sales is never scaled (its sale value rests on too few sales):\n" +
@@ -192,6 +193,7 @@ type geoAnswer struct {
 			Sales            json.Number  `json:"sales"`
 			SalesToCome      *json.Number `json:"sales_to_come"`
 			Income           *json.Number `json:"income"`
+			IncomeToCome     *json.Number `json:"income_to_come"`
 			LikelySales      json.Number  `json:"likely_sales"`
 			LikelySalesLow   json.Number  `json:"likely_sales_low"`
 			LikelySalesHigh  json.Number  `json:"likely_sales_high"`
@@ -262,6 +264,15 @@ func geoCount(n json.Number) string {
 		return n.String()
 	}
 	return strconv.FormatFloat(math.Round(f), 'f', 0, 64)
+}
+
+// geoAtLeastOne reports whether a sent amount rounds to one or more (a sale, or a unit of money).
+func geoAtLeastOne(n *json.Number) bool {
+	if n == nil {
+		return false
+	}
+	f, err := n.Float64()
+	return err == nil && math.Round(f) >= 1
 }
 
 // geoShare is a share of the cost the server sent, as a whole percent; ok is false when it isn't a number.
@@ -336,14 +347,16 @@ func geoSummaryNote(a geoAnswer) string {
 			botClickMoney(a.Totals.PullAndExcludeCost, a.Currency), botClickMoney(a.Totals.PullAndExcludeNotEarning, a.Currency)))
 		if m := a.Totals.MoveToScale; m != nil {
 			if a.Model.Metric == "roas" && m.Income != nil && m.LikelyIncome != nil && m.LikelyIncomeLow != nil && m.LikelyIncomeHigh != nil {
-				parts = append(parts, fmt.Sprintf("The %s on pull and exclude locations earned %s; at the winners' pace it would likely have earned %s (%s to %s).",
-					botClickMoney(m.Spend, a.Currency), botClickMoney(*m.Income, a.Currency), botClickMoney(*m.LikelyIncome, a.Currency), botClickMoney(*m.LikelyIncomeLow, a.Currency), botClickMoney(*m.LikelyIncomeHigh, a.Currency)))
+				toCome := ""
+				if geoAtLeastOne(m.IncomeToCome) {
+					toCome = fmt.Sprintf(" (about %s more still to come)", botClickMoney(*m.IncomeToCome, a.Currency))
+				}
+				parts = append(parts, fmt.Sprintf("The %s on pull and exclude locations earned %s%s; at the winners' pace it would likely have earned %s (%s to %s).",
+					botClickMoney(m.Spend, a.Currency), botClickMoney(*m.Income, a.Currency), toCome, botClickMoney(*m.LikelyIncome, a.Currency), botClickMoney(*m.LikelyIncomeLow, a.Currency), botClickMoney(*m.LikelyIncomeHigh, a.Currency)))
 			} else {
 				toCome := ""
-				if m.SalesToCome != nil {
-					if f, err := m.SalesToCome.Float64(); err == nil && math.Round(f) >= 1 {
-						toCome = fmt.Sprintf(" (about %s more still to come)", geoCount(*m.SalesToCome))
-					}
+				if geoAtLeastOne(m.SalesToCome) {
+					toCome = fmt.Sprintf(" (about %s more still to come)", geoCount(*m.SalesToCome))
 				}
 				parts = append(parts, fmt.Sprintf("The %s on pull and exclude locations bought %s sale(s)%s; at the winners' pace it would likely have bought %s (%s to %s).",
 					botClickMoney(m.Spend, a.Currency), geoCount(m.Sales), toCome, geoCount(m.LikelySales), geoCount(m.LikelySalesLow), geoCount(m.LikelySalesHigh)))
