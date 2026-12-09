@@ -21,7 +21,7 @@ use Prosper202\Report\LateSales\LateSalesEstimate;
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
- * it installs the schema there and writes users 6131 to 6139's rows.
+ * it installs the schema there and writes users 6131 to 6142's rows.
  *
  * @group integration
  */
@@ -37,8 +37,12 @@ final class GeoConfidenceIntegrationTest extends TestCase
     private const LATE = 6138;
     private const PRICED = 6139;
     private const SAME_NAME = 6140;
+    private const FREE_BEFORE = 6141;
+    private const CROWDED_BEFORE = 6142;
     private const USERS = [self::USER, self::OTHER, self::NO_SALES, self::NO_INCOME, self::UNPLACED, self::CORRECTED, self::MOVED,
-        self::LATE, self::PRICED, self::SAME_NAME];
+        self::LATE, self::PRICED, self::SAME_NAME, self::FREE_BEFORE, self::CROWDED_BEFORE];
+    /** Regions CROWDED_BEFORE's week before is spread over, one more than an answer lists. */
+    private const CROWD = 'Crowd region ';
     /** MOVED's two weeks: this one ends at WEEK_END, the one before it a week earlier. */
     private const WEEK_END = 1_700_000_000;
 
@@ -123,6 +127,7 @@ final class GeoConfidenceIntegrationTest extends TestCase
         foreach (self::$regions as $id) {
             self::$db->query("DELETE FROM 202_locations_region WHERE region_id = $id");
         }
+        self::$db->query("DELETE FROM 202_locations_region WHERE region_name LIKE '" . self::CROWD . "%'");
         foreach (self::$cities as $id) {
             self::$db->query("DELETE FROM 202_locations_city WHERE city_id = $id");
         }
@@ -229,8 +234,47 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 $placedAt(self::MOVED, self::$countries[$code], 0, 0, $cost, $leads, $leads * 50.0, $at);
             }
         }
+        // This week sells with income; the week before has one free sign-up, a sale worth nothing.
+        foreach (['G1' => [1000.0, 60], 'L1' => [1000.0, 2], 'M1' => [1000.0, 30]] as $code => [$cost, $leads]) {
+            $at = self::WEEK_END - 3600;
+            $placedAt(self::FREE_BEFORE, self::$countries[$code], 0, 0, $cost, $leads, $leads * 50.0, $at);
+        }
+        $placedAt(self::FREE_BEFORE, self::$countries['G1'], 0, 0, 1.0, 1, 0.0, self::WEEK_END - 7 * 86400 - 3600);
+        self::seedCrowdedBefore();
         self::seedLate();
         self::seedPriced();
+    }
+
+    /**
+     * CROWDED_BEFORE: two regions this week, and the week before spread over
+     * more regions than one answer lists.
+     */
+    private static function seedCrowdedBefore(): void
+    {
+        $at = self::WEEK_END - 7 * 86400 - 3600;
+        $regions = [];
+        for ($i = 0; $i <= ReportsController::GEO_MAX_LOCATIONS; $i++) {
+            $regions[] = '(' . self::$countries['G1'] . ", '" . self::CROWD . "$i')";
+        }
+        self::q('INSERT INTO 202_locations_region (main_country_id, region_name) VALUES ' . implode(', ', $regions));
+        self::q('INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_account_id, keyword_id, clicks,'
+            . ' country_id, region_id, city_id, landing_page_id, ip_id, click_referer_site_url_id, device_id, c1_id,'
+            . ' utm_source_id, rotator_id, rule_id, click_out, leads, click_lead, click_filtered, click_bot, payout,'
+            . ' income, cost)'
+            . ' SELECT ' . self::CROWDED_BEFORE . ', 61420000 + region_id, ' . $at . ', 1, 0, 1, main_country_id,'
+            . ' region_id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1'
+            . " FROM 202_locations_region WHERE region_name LIKE '" . self::CROWD . "%'");
+        $click = 61419000;
+        foreach (['North' => [600.0, 40], 'South' => [400.0, 10]] as $region => [$cost, $leads]) {
+            $click++;
+            self::q('INSERT INTO 202_dataengine SET user_id = ' . self::CROWDED_BEFORE . ", click_id = $click,"
+                . ' click_time = ' . (self::WEEK_END - 3600) . ', ppc_account_id = 1, keyword_id = 0, clicks = 10,'
+                . ' country_id = ' . self::$countries['G1'] . ', region_id = ' . self::$regions[$region] . ','
+                . ' city_id = 0, landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0,'
+                . ' c1_id = 0, utm_source_id = 0, rotator_id = 0, rule_id = 0, click_out = 1,'
+                . " leads = $leads, click_lead = 0, click_filtered = 0, click_bot = 0, payout = 0, income = 0,"
+                . " cost = $cost");
+        }
     }
 
     /**
@@ -472,10 +516,12 @@ final class GeoConfidenceIntegrationTest extends TestCase
     public function testRoasWithholdsRecommendationsForIncomparableRevenueInScope(): void
     {
         $ask = ['metric' => 'roas', 'target' => '2.5'];
-        $original = $this->geo($ask);
+        // One instant for every answer, so late_sales.as_of cannot tick between them.
+        $now = time() + 60 * 86400;
+        $original = $this->geo($ask, self::USER, $now);
         self::assertTrue($original['judged']);
         self::assertNotNull($original['exports']['google_ads']);
-        $cpa = $this->geo([]);
+        $cpa = $this->geo([], self::USER, $now);
         self::assertNotNull($cpa['model']['account_roas']);
         self::assertNotNull($cpa['model']['average_sale_value']);
         $cpaWithoutRevenue = $cpa['model'];
@@ -487,7 +533,7 @@ final class GeoConfidenceIntegrationTest extends TestCase
             foreach (["currency = 'EUR'", "currency = ''", "currency = 'USD', click_payout = 1999",
                 "click_payout = 2000, payable = 0"] as $change) {
                 self::q("UPDATE 202_conversion_logs SET $change $where");
-                $answer = $this->geo($ask);
+                $answer = $this->geo($ask, self::USER, $now);
                 $rows = self::byLocation($answer);
                 self::assertFalse($answer['judged'], $change);
                 self::assertStringContainsString('could not be verified in USD', $answer['not_judged_because']);
@@ -496,8 +542,8 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 self::assertNull($rows['Geoland']['bid_adjustment']);
                 self::assertNull($answer['model']);
                 self::assertSame([null, null, null, null], array_values($answer['exports']));
-                self::assertTrue($this->geo($ask + ['ppc_account_id' => '1'])['judged']);
-                $currencyLimitedCpa = $this->geo([]);
+                self::assertTrue($this->geo($ask + ['ppc_account_id' => '1'], self::USER, $now)['judged']);
+                $currencyLimitedCpa = $this->geo([], self::USER, $now);
                 self::assertTrue($currencyLimitedCpa['judged']);
                 self::assertSame($cpaWithoutRevenue, $currencyLimitedCpa['model']);
                 self::assertSame($cpa['data'], $currencyLimitedCpa['data']);
@@ -507,8 +553,8 @@ final class GeoConfidenceIntegrationTest extends TestCase
             self::q("UPDATE 202_conversion_logs SET currency = 'USD', click_payout = 2000, payable = 1 $where");
             self::q("UPDATE 202_dataengine SET ppc_account_id = 1 $where");
         }
-        self::assertSame($original, $this->geo($ask));
-        self::assertSame($cpa, $this->geo([]));
+        self::assertSame($original, $this->geo($ask, self::USER, $now));
+        self::assertSame($cpa, $this->geo([], self::USER, $now));
     }
 
     /**
@@ -626,6 +672,40 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertSame(1000.0, $moved['spend'], "Lossland's spend");
         self::assertSame(2.0, $moved['sales']);
         self::assertGreaterThan(2.0, $moved['likely_sales_low']);
+    }
+
+    /**
+     * A week before that cannot be judged as asked (roas with no income, or
+     * more locations than one answer lists) is served as not judged; this
+     * week's answer stands.
+     */
+    public function testAWeekBeforeThatCannotBeJudgedLeavesThisWeeksAnswer(): void
+    {
+        $week = ['time_from' => (string) (self::WEEK_END - 7 * 86400), 'time_to' => (string) self::WEEK_END];
+        $answer = $this->geo($week + ['metric' => 'roas', 'compare' => 'previous'], self::FREE_BEFORE);
+        self::assertTrue($answer['judged']);
+        self::assertSame(['Geoland', 'Lossland', 'Midland'], self::sorted(array_column($answer['data'], 'location')));
+        self::assertFalse($answer['previous']['judged']);
+        self::assertStringContainsString('roas needs income', (string) $answer['previous']['not_judged_because']);
+        self::assertNull($answer['previous']['classes']);
+        self::assertSame([null, null, null], array_column($answer['data'], 'previous_class'));
+        $cpa = $this->geo($week + ['compare' => 'previous'], self::FREE_BEFORE);
+        self::assertTrue($cpa['previous']['judged'], 'cpa judges it');
+
+        $sinceTheStart = ['time_from' => '1', 'time_to' => (string) self::WEEK_END, 'compare' => 'previous'];
+        $sinceTheStart = $this->geo($sinceTheStart, self::FREE_BEFORE);
+        self::assertTrue($sinceTheStart['judged']);
+        self::assertFalse($sinceTheStart['previous']['judged'], 'a window before 1970 has nothing to judge');
+        self::assertStringContainsString('before 1970', (string) $sinceTheStart['previous']['not_judged_because']);
+
+        $crowded = $this->geo($week + ['level' => 'region', 'compare' => 'previous'], self::CROWDED_BEFORE);
+        self::assertTrue($crowded['judged']);
+        $regions = self::sorted(array_column($crowded['data'], 'location'));
+        self::assertSame(['North, Geoland', 'South, Geoland'], $regions);
+        self::assertFalse($crowded['previous']['judged']);
+        $why = (string) $crowded['previous']['not_judged_because'];
+        self::assertStringContainsString('More than ' . ReportsController::GEO_MAX_LOCATIONS, $why);
+        self::assertSame([null, null], array_column($crowded['data'], 'previous_class'));
     }
 
     /**

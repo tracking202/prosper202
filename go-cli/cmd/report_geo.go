@@ -207,7 +207,8 @@ type geoAnswer struct {
 		PreviousClass *string `json:"previous_class"`
 	} `json:"data"`
 	Previous *struct {
-		Judged bool `json:"judged"`
+		Judged           bool    `json:"judged"`
+		NotJudgedBecause *string `json:"not_judged_because"`
 	} `json:"previous"`
 	Unplaced struct {
 		Locations int         `json:"locations"`
@@ -370,6 +371,12 @@ func geoSummaryNote(a geoAnswer) string {
 				}
 			}
 			parts = append(parts, fmt.Sprintf("%d location(s) changed class since the window before.", changed))
+		} else if a.Previous != nil {
+			why := "nothing to judge"
+			if a.Previous.NotJudgedBecause != nil && *a.Previous.NotJudgedBecause != "" {
+				why = *a.Previous.NotJudgedBecause
+			}
+			parts = append(parts, "The window before was not judged: "+why)
 		}
 		if a.Totals.Classes["scale"].Locations+a.Totals.Classes["pull"].Locations+a.Totals.Classes["exclude"].Locations > 0 {
 			parts = append(parts, "Lists to paste: add --export google-ads, microsoft-ads, exclusions, budget-moves or all.")

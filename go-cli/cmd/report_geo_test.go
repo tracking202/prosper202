@@ -166,6 +166,25 @@ func TestReportGeoComparesAndPricesTheMove(t *testing.T) {
 	}
 }
 
+// A window before that was not judged says why, and no class is said to have changed.
+func TestReportGeoSaysWhyTheWindowBeforeWasNotJudged(t *testing.T) {
+	body := strings.Replace(geoBody, `"currency":"USD"`, `"window":{"time_from":1,"time_to":2},"previous":{"time_from":0,"time_to":0,"judged":false,"not_judged_because":"roas needs income, and these locations have none in this window: use cpa.","classes":null},"currency":"USD"`, 1)
+	if !strings.Contains(body, `"judged":false,"not_judged_because":"roas needs`) {
+		t.Fatal("the test body was not built")
+	}
+	geoServer(t, true, geoAnswers(body))
+	_, stderr, err := executeCommand("report", "geo", "--compare", "previous", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	if want := "The window before was not judged: roas needs income, and these locations have none in this window: use cpa."; !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+	}
+	if strings.Contains(stderr, "changed class") {
+		t.Errorf("stderr = %q, says a class changed against a window that was not judged", stderr)
+	}
+}
+
 // Under roas the likely income counts income still to come, so the note names it beside what was earned.
 func TestReportGeoRoasMoveNamesIncomeStillToCome(t *testing.T) {
 	body := strings.Replace(geoBody, `"metric":"cpa"`, `"metric":"roas"`, 1)

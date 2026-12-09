@@ -634,7 +634,10 @@ come, so read them beside `sales` plus `sales_to_come` (and `income` plus
 changed says the location moved, not the average. Each row adds
 `previous_class` (null where the window before had nothing to judge), and
 the answer adds `window` and `previous` (`time_from`, `time_to`, `judged`,
-`not_judged_because` and its class totals in `classes`).
+`not_judged_because` and its class totals in `classes`). A window before that
+cannot be judged, even for a reason that would be a `422` on this one (`roas`
+with no income, more than 5000 locations, a start before 1970), is
+`judged: false` with the reason, and every `previous_class` is null.
 
 A location with no cost recorded (or a cost below 0) says nothing about what
 a sale costs there: it is `early`, with those figures null and no bid, and

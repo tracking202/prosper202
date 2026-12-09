@@ -5446,7 +5446,9 @@ paths:
         cost in the window is listed with `judged: false` and
         `not_judged_because`; `metric=roas` with no income is a 422 on
         `metric`. More than 5000 locations is a 422 on `level`, never a cut
-        list.
+        list. Both 422s are for the window asked: a window before
+        (compare=previous) that cannot be judged is `previous.judged: false`
+        with the reason in `previous.not_judged_because`.
 
 
         A `keep` or `early` location that could be called carries a test
@@ -5868,7 +5870,9 @@ paths:
                     type: object
                     description: >-
                       With compare=previous: the window before, whether it was
-                      judged and why not, and its class totals
+                      judged and why not (no sales or cost, roas with no income,
+                      more than 5000 locations, a start before 1970), and its
+                      class totals
                     properties:
                       time_from:
                         type: integer

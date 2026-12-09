@@ -2841,16 +2841,27 @@ class ReportsController
         $previousClass = [];
         if ($windows !== null) {
             // Judged against this window's target, so a class that moved says the location moved, not the average.
-            [$thenPlaced, , $thenJudged, $thenBecause] = $this->geoJudged(
-                $level,
-                $windows['previous'],
-                $metric,
-                $target ?? ($judged === null ? null : (float) $judged['model']['target']),
-                $maxIncrease,
-                $currency,
-                $curves,
-                $now
-            );
+            try {
+                if ($windows['previous_window']['time_from'] < 1) {
+                    throw new ValidationException('Invalid compare', [
+                        'compare' => 'The window before starts before 1970, so it has nothing to judge.',
+                    ]);
+                }
+                [$thenPlaced, , $thenJudged, $thenBecause] = $this->geoJudged(
+                    $level,
+                    $windows['previous'],
+                    $metric,
+                    $target ?? ($judged === null ? null : (float) $judged['model']['target']),
+                    $maxIncrease,
+                    $currency,
+                    $curves,
+                    $now
+                );
+            } catch (ValidationException $then) {
+                // This window passed with the same asks, so only the window before is refused: a reason, not a 422.
+                $thenJudged = null;
+                $thenBecause = rtrim(implode(' ', $then->getFieldErrors()) ?: $then->getMessage(), '.') . '.';
+            }
             if ($thenJudged !== null) {
                 foreach ($thenJudged['rows'] as $key => $j) {
                     $previousClass[self::geoId($thenPlaced[(string) $key])] = $j['class'];
