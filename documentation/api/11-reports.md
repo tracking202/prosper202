@@ -817,7 +817,8 @@ or one no single step describes) is `worn` too, and `why` says how far. Both
 are read on the ad's own rate, with the account's slope (as for the trend)
 taken out over the 28-day window it is read on, and for a step the days
 every ad shared as well, so an account sliding as a whole does not make each
-of its ads `worn`; the sizes in `why` are the ad's own. The slope is not
+of its ads `worn`; the sizes in `why` are the ad's own. With only one ad
+fitted, the account's slope is that ad's own, so none is taken out. The slope is not
 carried back to a launch before the window: the account is not measured
 there, so how it moved before the window stays in the fall from launch.
 An ad surely past the target (`crosses_target.in_days` 0, and even the high end

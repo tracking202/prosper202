@@ -583,4 +583,20 @@ final class FatigueModelEdgeTest extends TestCase
         self::assertNull($back['launchFell']);
         self::assertSame('holding', $by['Steady one']['status']);
     }
+
+    public function testAnAccountsOnlyFittedAdThatSteppedDownIsWorn(): void
+    {
+        // With one fitted ad the account's slope is the ad's own, so taking it
+        // out would explain the ad's step away.
+        foreach ([0, 95] as $launch) {
+            foreach (range(1, 8) as $seed) {
+                $data = FatigueCases::data([FatigueCases::alone($seed, $launch)], true, true);
+                $a = FatigueModel::analyze($data, ['events' => 'sales'])['ads'][0];
+                $label = "launched on day $launch, seed $seed";
+                self::assertSame('worn', $a['status'], $label);
+                self::assertSame(FatigueCases::FIRST + 110, $a['stepDay'], $label);
+                self::assertNotNull($a['startBy'], "$label: in the refresh plan");
+            }
+        }
+    }
 }

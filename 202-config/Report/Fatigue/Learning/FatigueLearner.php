@@ -36,7 +36,7 @@ use Prosper202\Report\Fatigue\FatigueModel;
 final class FatigueLearner
 {
     /** The answer's shape; a stored answer of another version is learned again. */
-    public const int VERSION = 6;
+    public const int VERSION = 7;
 
     /** Days of history replayed at most. */
     public const int HISTORY_DAYS = 180;

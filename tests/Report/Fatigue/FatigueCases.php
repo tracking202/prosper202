@@ -133,6 +133,8 @@ final class FatigueCases
                 ], true, true),
                 'options' => [],
             ],
+            // The account's only fitted ad, stepping to 40% for its last 10 days.
+            ['data' => self::data([self::alone(4, 0)], true, true), 'options' => []],
             // Hours read: one steady ad moved to hours that click 30% less, the others' hours wandering.
             [
                 'data' => self::data(self::hours(new FatigueRandom(20261208), $wearing, 1, 20, 0.7), true, true),
@@ -304,6 +306,29 @@ final class FatigueCases
         }
 
         return $out;
+    }
+
+    /**
+     * An account's only ad, from day $launch to day 120: about 120 clicks
+     * and 6 sales a day, stepping to 40% for its last 10 days.
+     *
+     * @return array{name: string, days: list<array<string, int|float>>}
+     */
+    public static function alone(int $seed, int $launch): array
+    {
+        $rng = new FatigueRandom(20261210 + $seed);
+        $days = [];
+        for ($t = $launch; $t < 120; $t++) {
+            $level = $t < 110 ? 1.0 : 0.4;
+            $sales = 0;
+            for ($k = 0; $k < 60; $k++) {
+                $sales += $rng->next() < 0.1 * $level ? 1 : 0;
+            }
+            $clicks = (int) round(120 * $level * (0.8 + 0.4 * $rng->next()));
+            $days[] = ['d' => self::FIRST + $t, 'impr' => 4000, 'clicks' => $clicks, 'spend' => 40.0, 'conv' => $sales];
+        }
+
+        return ['name' => 'Alone', 'days' => $days];
     }
 
     /**
