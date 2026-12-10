@@ -8222,7 +8222,8 @@ paths:
         are read on the ad's own rate, with the account's slope taken out over
         the 28-day window it is read on (and for a step the days every ad
         shared as well), so an account sliding as a whole does not make each
-        of its ads `worn`; how the account moved before the window is not
+        of its ads `worn` (with only one ad fitted, none is taken out: the
+        account's slope is that ad's own); how the account moved before the window is not
         measured, so it stays in the fall from a launch before it. An ad surely past the target (`crosses_target.in_days` 0, and even the high
         end of its last 7 days' sales, 95%, would cost more than the target)
         that is neither worn nor wearing is `over_target`, and says so in

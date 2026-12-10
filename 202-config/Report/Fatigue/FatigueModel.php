@@ -477,6 +477,8 @@ final class FatigueModel
         $ads = $read($drift, $offs);
         $mature = array_keys(array_filter($ads, static fn (array $a): bool => isset($a['fit'])));
         $account = self::accountSlope($ads, $mature);
+        // With one fitted ad the account's slope is that ad's own: no step or fall to take it out of.
+        $stepAccount = count($mature) < 2 ? ['b' => 0.0, 'v' => 0.0] : $account;
         foreach ($mature as $i) {
             $f = $ads[$i]['fit'];
             $own = self::shapeFit($ads[$i]['win'], $drift, $account['b'], $account['v'], $prior);
@@ -488,7 +490,7 @@ final class FatigueModel
             }
             $own['week'] = exp(7 * $own['b']) - 1;
             $ads[$i]['own'] = $own;
-            self::wornOnItsOwn($ads[$i], $account);
+            self::wornOnItsOwn($ads[$i], $stepAccount);
         }
 
         return ['ads' => $ads, 'drift' => $drift, 'mature' => $mature, 'account' => $account];

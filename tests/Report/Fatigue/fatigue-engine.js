@@ -639,13 +639,14 @@
       ads = read(drift_, offs);
       const mature = ads.filter(a => a.fit);
       const account = accountSlope(mature);
+      const stepAccount = mature.length < 2 ? { b: 0, v: 0 } : account; // one fitted ad: the account's slope is its own
       for (const a of mature) {
         const f = a.fit;
         let own = shapeFit(a.win, drift_, account.b, account.v, prior);
         if (!own) { const b = f.b - account.b, se = Math.sqrt(f.se * f.se + account.v); own = { b, se, pDown: tCdf(-b / se, f.df) }; } // no shape to average: its trend less the account's
         own.week = Math.exp(7 * own.b) - 1;
         a.own = own;
-        wornOnItsOwn(a, account);
+        wornOnItsOwn(a, stepAccount);
       }
       return { ads, drift: drift_, mature, account };
     };
