@@ -139,7 +139,7 @@ final class AdAndFeedUrlsCarryNoKeyTest extends TestCase
         $root = dirname(__DIR__, 2);
         $skip = '#^(vendor|tests|node_modules|\.git|go-cli|sdk|docs|documentation|build|scripts)/|\.min\.js$#';
         $files = [];
-        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+        $it = new \RecursiveIteratorIterator(\Tests\Support\SourceScan::tree($root));
         foreach ($it as $file) {
             /** @var \SplFileInfo $file */
             $rel = substr($file->getPathname(), strlen($root) + 1);
