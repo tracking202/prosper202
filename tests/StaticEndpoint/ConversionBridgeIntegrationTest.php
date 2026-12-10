@@ -28,6 +28,7 @@ use Prosper202\Ltv\WebhookDispatcher;
 final class ConversionBridgeIntegrationTest extends TestCase
 {
     private const INSTALL_HASH = 'ih-bridge-test';
+    private const BY_ID = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
 
     private static ?\mysqli $db = null;
     private static ?Connection $conn = null;
@@ -475,6 +476,67 @@ final class ConversionBridgeIntegrationTest extends TestCase
             $keys[] = $payload['idempotency_key'];
         }
         self::assertCount(2, array_unique($keys), 'distinct conversions carry distinct idempotency keys');
+    }
+
+    /** @param array<string, mixed> $data */
+    private function record(array $data): array
+    {
+        return (new \Prosper202\Conversion\MysqlConversionRepository(self::$conn))
+            ->record(1, $data, self::BY_ID);
+    }
+
+    public function testASaleIsBridgedOnceAndItsRefundIsNot(): void
+    {
+        $this->subscribeWildcard();
+        $this->insertClick(9600);
+        $sale = p202RecordConversion(self::$db, $this->log(9600), self::BY_ID, '', true, '10.0', 'TX-REFUNDED');
+        self::assertCount(1, $this->deliveries());
+
+        $refund = $this->record(
+            ['click_id' => 9600, 'transaction_id' => 'TX-REFUNDED', 'reversal' => true, 'payout' => '-10.0']
+        );
+
+        self::assertFalse($refund['duplicate']);
+        self::assertSame((int) $sale['conv_id'], $refund['reversesConvId'], 'the refund row was written');
+        self::assertSame(-10.0, $refund['payout']);
+        $deliveries = $this->deliveries();
+        self::assertCount(1, $deliveries, 'a refund is never sent as conversion.recorded');
+        $bridged = json_decode((string) $deliveries[0]['payload'], true)['data']['payload'];
+        self::assertSame((int) $sale['conv_id'], $bridged['conv_id']);
+    }
+
+    public function testANegativeAmountThatReversesNothingIsNotBridged(): void
+    {
+        $this->subscribeWildcard();
+        $this->insertClick(9601);
+
+        $unmatched = $this->record(['click_id' => 9601, 'transaction_id' => 'TX-NO-SALE', 'payout' => '-4.0']);
+        $idless = $this->record(['click_id' => 9601, 'payout' => '-3.0']);
+
+        foreach ([$unmatched, $idless] as $row) {
+            self::assertFalse($row['duplicate']);
+            self::assertGreaterThan(0, $row['convId'], 'the negative row was written');
+            self::assertNull($row['reversesConvId']);
+            self::assertLessThan(0, $row['payout']);
+        }
+        self::assertCount(0, $this->deliveries());
+    }
+
+    public function testPositiveAndZeroPayoutConversionsAreStillBridged(): void
+    {
+        $this->subscribeWildcard();
+        $this->insertClick(9602);
+
+        p202RecordConversion(self::$db, $this->log(9602), self::BY_ID, '', true, '10.0', 'TX-POSITIVE');
+        $zero = $this->record(['click_id' => 9602, 'transaction_id' => 'TX-ZERO', 'payout' => '0']);
+        self::assertSame(0.0, $zero['payout']);
+
+        $payouts = [];
+        foreach ($this->deliveries() as $row) {
+            $payload = json_decode((string) $row['payload'], true)['data']['payload'];
+            $payouts[$payload['transaction_id']] = (float) $payload['payout'];
+        }
+        self::assertSame(['TX-POSITIVE' => 10.0, 'TX-ZERO' => 0.0], $payouts);
     }
 
     public function testNoSubscriberMeansNoDeliveryRow(): void
