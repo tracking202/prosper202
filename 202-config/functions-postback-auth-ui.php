@@ -6,6 +6,7 @@ use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthReadiness;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Schema\TableRegistry;
 
 /**
  * Home's warning that the account accepts postbacks and pixels without its
@@ -39,6 +40,22 @@ function p202_postback_auth_home_notice(mixed $db, int $userId, bool $mayChange,
     if ($requirement->mode !== PostbackAuthMode::OFF && $switchedAt === null) {
         return '';
     }
+    if ($switchedAt !== null) {
+        // Only what the switch refused: none of the window before it was.
+        $since = max($switchedAt, $now - PostbackAuthReadiness::WINDOW_DAYS * 86400);
+        try {
+            $stmt = $conn->prepareRead('SELECT COUNT(*) AS refused FROM ' . TableRegistry::INBOUND_LOG
+                . " WHERE user_id = ? AND outcome = 'unauthenticated' AND received_at >= ?");
+            $conn->bind($stmt, 'ii', [$userId, $since]);
+            $refused = (int) ($conn->fetchOne($stmt)['refused'] ?? 0);
+        } catch (\Throwable $e) {
+            error_log('Home: refused postbacks could not be counted: ' . get_class($e) . ': ' . $e->getMessage());
+
+            return '';
+        }
+
+        return p202_postback_auth_switched_notice($switchedAt, $refused, $since, $base);
+    }
     $ready = null;
     try {
         $ready = (new PostbackAuthReadiness($conn))->forAccount($userId, $now);
@@ -46,35 +63,29 @@ function p202_postback_auth_home_notice(mixed $db, int $userId, bool $mayChange,
         error_log('Home: postback readiness could not be read: ' . get_class($e) . ': ' . $e->getMessage());
     }
 
-    return $switchedAt !== null
-        ? p202_postback_auth_switched_notice($switchedAt, $ready, $base)
-        : p202_postback_auth_off_notice($requirement->mode, $ready, $base, $requirement->switchAhead());
+    return p202_postback_auth_off_notice($requirement->mode, $ready, $base, $requirement->switchAhead());
 }
 
 /**
- * After the switch the 1.9.81 upgrade dated: '' unless some of the last
- * week's postbacks and pixels came without the token, which were refused.
- * Says what to do: give senders their URL, record a refused one from the
- * Inbound Log, or choose Not required again.
- *
- * @param array{requests: int, without_credentials: int, since: int, covers_since: int}|null $ready
+ * After the switch the 1.9.81 upgrade dated: '' unless the Inbound Log has
+ * postbacks or pixels refused as unauthenticated since $since (the switch,
+ * or a week ago if later). Says what to do: give senders their URL, record
+ * a refused one from the Inbound Log, or choose Not required again.
  */
-function p202_postback_auth_switched_notice(int $switchedAt, ?array $ready, string $base): string
+function p202_postback_auth_switched_notice(int $switchedAt, int $refused, int $since, string $base): string
 {
-    if ($ready === null || $ready['without_credentials'] === 0) {
+    if ($refused <= 0) {
         return '';
     }
     $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
-    $window = $ready['covers_since'] > $ready['since']
-        ? 'since ' . date('M j, g:i a', $ready['covers_since'])
-        : 'in the last ' . PostbackAuthReadiness::WINDOW_DAYS . ' days';
 
     return '<div class="alert alert-warning p202-flash" role="status" id="postback-auth-switched">'
         . '<i class="bi bi-exclamation-triangle"></i><div class="p202-flash__body">'
         . '<strong>' . $e('Since ' . date('M j, Y', $switchedAt) . ' your postbacks and pixels need your postback token.')
         . '</strong> '
-        . $e(number_format($ready['without_credentials']) . ' of the ' . number_format($ready['requests']) . ' that arrived '
-            . $window . ' came without it and were refused, so no conversion was recorded for them. Give each sender its'
+        . $e(number_format($refused) . ($refused === 1 ? ' postback or pixel' : ' postbacks and pixels') . ' since '
+            . date('M j, g:i a', $since) . ' came without it and ' . ($refused === 1 ? 'was' : 'were')
+            . ' refused, so no conversion was recorded for ' . ($refused === 1 ? 'it' : 'them') . '. Give each sender its'
             . ' URL from Setup › Postback / Pixel; a refused one can still be recorded from the Inbound Log. Choosing'
             . ' Not required accepts them without the token again.')
         . ' <a href="' . $e($base . '202-account/api-integrations.php#postback-auth') . '">'

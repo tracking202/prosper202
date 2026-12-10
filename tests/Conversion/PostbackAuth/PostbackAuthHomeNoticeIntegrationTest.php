@@ -80,6 +80,12 @@ final class PostbackAuthHomeNoticeIntegrationTest extends TestCase
         self::assertTrue((new InboundLog(self::$db))->append($entry, $at));
     }
 
+    private static function refused(int $at): void
+    {
+        $entry = new Entry('gpb', 'GET', 403, 'unauthenticated', 'x', self::A, null, null, null, [], 'none');
+        self::assertTrue((new InboundLog(self::$db))->append($entry, $at));
+    }
+
     private function notice(): string
     {
         return p202_postback_auth_home_notice(self::$db, self::A, true, self::BASE);
@@ -130,14 +136,19 @@ final class PostbackAuthHomeNoticeIntegrationTest extends TestCase
         self::assertStringContainsString('data-postback-switch="' . $ahead . '"', $html);
         self::assertStringContainsString('From ' . date('M j, Y', $ahead), $html);
 
-        self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() - 86400) . ' WHERE user_id = ' . self::A);
+        // Switched a day ago: the tokenless one accepted before it is not counted as refused.
+        $switched = time() - 86400;
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::A);
+        self::arrived('none', $switched - 3600);
+        self::q("UPDATE 202_postback_auth SET token_required_from = $switched WHERE user_id = " . self::A);
+        self::assertSame('', $this->notice(), 'nothing refused since the switch: nothing to say');
+
+        self::refused($switched + 60);
+        self::refused($switched + 120);
         $html = $this->notice();
         self::assertStringContainsString('id="postback-auth-switched"', $html);
-        self::assertStringContainsString('1 of the 1 that arrived in the last 7 days came without it and were refused', $html);
-
-        self::q("DELETE FROM 202_inbound_log WHERE user_id = " . self::A);
-        self::arrived('token', time() - 60);
-        self::assertSame('', $this->notice(), 'switched and nothing refused: nothing to say');
+        self::assertStringContainsString('2 postbacks and pixels since', $html);
+        self::assertStringContainsString('were refused', $html);
     }
 
     public function testAModeThatCannotBeReadShowsNothingAndIsLogged(): void

@@ -203,11 +203,17 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertContains($status, [200, 202], $body);
         self::assertSame(1, self::conversions());
 
-        // Before the date the same request converts.
-        self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() + 86400) . ' WHERE user_id = ' . self::A);
+        // Not required chosen after the switch: the same request converts again.
+        self::store()->setMode(self::A, PostbackAuthMode::OFF, time());
         [$status, $body] = self::hit('gpb', []);
         self::assertContains($status, [200, 202], $body);
         self::assertSame(2, self::conversions());
+
+        // Before the date the same request converts.
+        self::q("UPDATE 202_postback_auth SET auth_mode = 'off', token_required_from = " . (time() + 86400) . ' WHERE user_id = ' . self::A);
+        [$status, $body] = self::hit('gpb', []);
+        self::assertContains($status, [200, 202], $body);
+        self::assertSame(3, self::conversions());
     }
 
     // ── files deployed before the 1.9.81 upgrade runs ────────────────────
@@ -217,6 +223,9 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::leftOff(self::A);
         self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at');
         try {
+            // A fresh store whose first read is inside setMode()'s transaction, as the page and the API run it.
+            self::assertSame(PostbackAuthMode::OFF, self::store()->setMode(self::A, PostbackAuthMode::OFF, self::NOW)->mode);
+            self::assertSame(PostbackAuthMode::OFF, self::store()->rotate(self::A, \Prosper202\Conversion\PostbackAuth\PostbackCredential::TOKEN, 0, self::NOW)->mode);
             $store = self::store();
             self::assertSame(PostbackAuthMode::OFF, $store->mode(self::A, self::NOW));
             self::assertNull($store->requirement(self::A, self::NOW)->tokenRequiredFrom);

@@ -131,14 +131,14 @@ final class PostbackAuthHomeNoticeTest extends TestCase
     public function testAfterTheSwitchHomeSaysWhatWasRefusedAndNothingOnceNoneWas(): void
     {
         $at = self::SINCE - 86400;
-        $html = p202_postback_auth_switched_notice($at, self::ready(400, 12), self::BASE);
+        $html = p202_postback_auth_switched_notice($at, 12, $at, self::BASE);
         $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html)));
         self::assertStringContainsString('Since ' . date('M j, Y', $at) . ' your postbacks and pixels need your postback token.', $text);
-        self::assertStringContainsString('12 of the 400 that arrived in the last 7 days came without it and were refused', $text);
+        self::assertStringContainsString('12 postbacks and pixels since ' . date('M j, g:i a', $at) . ' came without it and were refused', $text);
         self::assertStringContainsString('recorded from the Inbound Log', $text);
         self::assertStringContainsString('Not required accepts them without the token again', $text);
-        self::assertSame('', p202_postback_auth_switched_notice($at, self::ready(400, 0), self::BASE), 'none refused');
-        self::assertSame('', p202_postback_auth_switched_notice($at, null, self::BASE), 'not known: nothing claimed');
+        self::assertStringContainsString('1 postback or pixel since', html_entity_decode(strip_tags(p202_postback_auth_switched_notice($at, 1, $at, self::BASE))));
+        self::assertSame('', p202_postback_auth_switched_notice($at, 0, $at, self::BASE), 'none refused');
     }
 
     /**
