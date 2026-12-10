@@ -366,7 +366,8 @@ $clickIdParamsHelp = 'For a network that cannot send the SubID back. Pass it the
     . ' the conversion goes to your click carrying that id. A postback sending gclid, gbraid, wbraid, msclkid,'
     . ' fbclid, ttclid or oppref under its own name needs nothing here. Conversions it finds read Ad click id.';
 $cloakChoices = ['origin' => 'Show Prosper202 Domain', 'never' => 'Show Blank Referer'];
-$adChoices = ['show_all' => 'Show All Ads', 'hide_login' => 'Hide Ads On Login Screen', 'hide_all' => 'Hide All Ads'];
+// The sign-in page's ad is the install's setting (Account › Settings), not a user's.
+$adChoices = ['show_all' => 'Show All Ads', 'hide_all' => 'Hide All Ads'];
 
 // The Data & communication boxes, for every user whatever their permissions:
 // analytics is recorded under the signed-in user, who may always revoke it.
@@ -476,7 +477,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			if (!array_key_exists((string)($_POST['cloak_referer'] ?? ''), $cloakChoices)) {
 				$error['cloak_referer'] = 'You must select how cloaked links show the referer.';
 			}
-			if (!array_key_exists((string)($_POST['user_pref_ad_settings'] ?? ''), $adChoices)) {
+			if (($_POST['user_pref_ad_settings'] ?? null) === 'hide_login') {
+				$error['user_pref_ad_settings'] = \Prosper202\User\PreferenceRules::HIDE_LOGIN_RETIRED;
+			} elseif (!array_key_exists((string)($_POST['user_pref_ad_settings'] ?? ''), $adChoices)) {
 				$error['user_pref_ad_settings'] = 'You must select where ads are shown.';
 			}
 
@@ -1449,7 +1452,7 @@ echo p202_account_render_flashes($extraFlashes);
 										<select class="form-select<?php echo p202_account_invalid($profileErrors, 'user_pref_ad_settings'); ?>" name="user_pref_ad_settings" id="user_pref_ad_settings">
 											<?php echo $renderOptions($adChoices, $profileValue('user_pref_ad_settings', 'user_pref_ad_settings')); ?>
 										</select>
-										<div class="form-text">Where Prosper202 shows its offers panel.</div>
+										<div class="form-text">Where Prosper202 shows its offers panel. The sign-in page's ad is set for the whole install on Account › Settings.</div>
 										<?php echo p202_account_field_error($profileErrors, 'user_pref_ad_settings'); ?>
 									</div>
 									<div class="col-12">
