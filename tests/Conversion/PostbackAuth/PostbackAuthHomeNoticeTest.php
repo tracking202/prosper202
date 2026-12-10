@@ -125,7 +125,7 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         self::assertStringContainsString('the Inbound Log will say why', $notice['text']);
         self::assertStringContainsString('choose Not required', $notice['text']);
         self::assertStringContainsString('37 of the 1,250', $notice['text']);
-        self::assertSame('Require it now', $this->notice(self::ready(10, 0), $at)['link']);
+        self::assertSame('Require it now in Account › API integrations', $this->notice(self::ready(10, 0), $at)['link']);
     }
 
     public function testAfterTheSwitchHomeSaysWhatWasRefusedAndNothingOnceNoneWas(): void

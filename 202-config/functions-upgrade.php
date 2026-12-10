@@ -1299,8 +1299,8 @@ if (!function_exists('_upgrade_postback_auth_table')) {
 
 if (!function_exists('_upgrade_schedule_postback_token')) {
     /**
-     * For the 1.9.81 rung, after the reconcile has added token_required_from
-     * and mode_chosen_at: each account still at `off` that has not chosen it
+     * For the 1.9.81 rung: 202_postback_auth given token_required_from and
+     * mode_chosen_at, then each account still at `off` that has not chosen it
      * since starts requiring the token PostbackAuthStore::SWITCH_DAYS from
      * now. Home and Account › API integrations announce the date, and
      * choosing Not required before or after it keeps the account at off. A
@@ -1309,6 +1309,21 @@ if (!function_exists('_upgrade_schedule_postback_token')) {
      */
     function _upgrade_schedule_postback_token(?int $now = null): bool
     {
+        $columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_postback_auth`', 'Field', 'Null');
+        if ($columns === null) {
+            _upgrade_note('could not read the columns of 202_postback_auth; the 1.9.81 upgrade will retry.');
+            return false;
+        }
+        // Where the installer puts them (ConversionTables::postbackAuth()).
+        foreach ([
+            'token_required_from' => '`token_required_from` int(10) unsigned DEFAULT NULL AFTER `auth_mode`',
+            'mode_chosen_at' => '`mode_chosen_at` int(10) unsigned DEFAULT NULL AFTER `token_required_from`',
+        ] as $column => $sql) {
+            if (!array_key_exists($column, $columns) && _upgrade_query('ALTER TABLE `202_postback_auth` ADD COLUMN ' . $sql) === false) {
+                _upgrade_note('could not add 202_postback_auth.' . $column . '; the 1.9.81 upgrade will retry.');
+                return false;
+            }
+        }
         $from = ($now ?? time()) + \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::SWITCH_DAYS * 86400;
         if (_upgrade_query('UPDATE `202_postback_auth` SET token_required_from = ' . (int) $from
             . " WHERE auth_mode = 'off' AND token_required_from IS NULL AND mode_chosen_at IS NULL") === false) {
@@ -5893,7 +5908,10 @@ class UPGRADE
             if (!$explicit_zero_ok) {
                 _upgrade_note('could not add explicit zero payout provenance; the 1.9.81 upgrade will retry.');
             }
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok;
+            // Accounts still at postback authentication off start requiring the
+            // token SWITCH_DAYS from now, announced on Home (_upgrade_schedule_postback_token()).
+            $switch_ok = _upgrade_schedule_postback_token();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok && $switch_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5961,13 +5979,7 @@ class UPGRADE
                 // expert defaults, and each change of them (Prosper202\Learning).
                 \Prosper202\Database\Tables\MiscTables::learnedSettings(),
                 \Prosper202\Database\Tables\MiscTables::learnedSettingHistory(),
-                // When an account left at postback authentication off starts
-                // requiring the token, and when its owner last chose the mode.
-                \Prosper202\Database\Tables\ConversionTables::postbackAuth(),
             ]) && $moved_ok;
-            // Accounts still at off start requiring the token SWITCH_DAYS from now,
-            // announced on Home (_upgrade_schedule_postback_token()).
-            $step_ok = $step_ok && _upgrade_schedule_postback_token();
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before
                 // 1.9.79, stored as the writers store them now.
