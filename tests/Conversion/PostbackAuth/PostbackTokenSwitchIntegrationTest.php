@@ -1,0 +1,279 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Conversion\PostbackAuth;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Database\Connection;
+
+/**
+ * The switch the 1.9.81 rung dates for an account left at off (6MNT): off
+ * until the date, the token required from it, refused requests logged in
+ * the Inbound Log with why, and an owner who chooses Not required keeping
+ * it. Also a database the 1.9.81 upgrade has not reached yet.
+ *
+ * @group integration
+ */
+final class PostbackTokenSwitchIntegrationTest extends TestCase
+{
+    use \Tests\Report\ScratchReportDatabase;
+
+    private const A = 990331;
+    private const B = 990332;
+    private const CAMPAIGN = 9033101;
+    private const CLICK = 99033111;
+    private const NOW = 1_800_000_000;
+    private const CLICK_TABLES = ['202_clicks', '202_clicks_spy', '202_clicks_tracking', '202_click_latest_visits',
+        '202_conversion_logs', '202_dataengine'];
+
+    private static int $tx = 0;
+
+    public static function setUpBeforeClass(): void
+    {
+        if (!self::connectScratch()) {
+            return;
+        }
+        require_once dirname(__DIR__, 3) . '/202-config/functions-upgrade.php';
+        self::cleanUp();
+        $id = self::CAMPAIGN;
+        $user = self::A;
+        self::q("INSERT INTO 202_aff_campaigns SET aff_campaign_id = $id, aff_campaign_id_public = $id,"
+            . " user_id = $user, aff_network_id = 0, aff_campaign_name = 'switch $user',"
+            . " aff_campaign_url = 'https://shop.example/?s=[[subid]]', aff_campaign_payout = 5.00,"
+            . " aff_campaign_foreign_payout = 5.00, aff_campaign_time = 0, payout_mode = 'accumulate'");
+        $columns = 'click_id = ' . self::CLICK . ", user_id = $user, aff_campaign_id = $id, landing_page_id = 0, ppc_account_id = 0,"
+            . ' click_cpc = 0.10, click_payout = 5.00, click_lead = 0, click_time = ' . (time() - 600);
+        self::q("INSERT INTO 202_clicks SET $columns, rotator_id = 0, rule_id = 0");
+        self::q("INSERT INTO 202_clicks_spy SET $columns");
+        self::q('INSERT INTO 202_clicks_tracking SET click_id = ' . self::CLICK . ', c1_id = 0, c2_id = 0, c3_id = 0, c4_id = 0');
+        LatestVisit::refresh(new Connection(self::$db), self::CLICK);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+        }
+    }
+
+    protected function setUp(): void
+    {
+        self::requireScratch();
+        $users = self::A . ',' . self::B;
+        self::q("DELETE FROM 202_postback_auth WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_inbound_log WHERE user_id IN ($users)");
+        self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = '
+            . self::CLICK . ')');
+        self::q('DELETE FROM 202_conversion_logs WHERE click_id = ' . self::CLICK);
+        foreach (['202_clicks', '202_clicks_spy'] as $table) {
+            self::q("UPDATE $table SET click_lead = 0, click_payout = 5.00 WHERE click_id = " . self::CLICK);
+        }
+    }
+
+    private static function cleanUp(): void
+    {
+        $click = self::CLICK;
+        self::$db->query("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = $click)");
+        foreach (self::CLICK_TABLES as $table) {
+            self::$db->query("DELETE FROM $table WHERE click_id = $click");
+        }
+        $users = self::A . ',' . self::B;
+        foreach (['202_aff_campaigns', '202_postback_auth', '202_revenue_events', '202_dirty_hours', '202_inbound_log'] as $table) {
+            self::$db->query("DELETE FROM $table WHERE user_id IN ($users)");
+        }
+    }
+
+    private static function store(): PostbackAuthStore
+    {
+        return new PostbackAuthStore(new Connection(self::$db));
+    }
+
+    /** An account as the 1.9.80 rung leaves it: off, nothing chosen. */
+    private static function leftOff(int $user): void
+    {
+        self::q("INSERT INTO 202_postback_auth SET user_id = $user, auth_mode = 'off', updated_at = 0");
+    }
+
+    /** @return array{0: int|null, 1: int|null} token_required_from, mode_chosen_at */
+    private static function schedule(int $user): array
+    {
+        $row = self::$db->query("SELECT token_required_from, mode_chosen_at FROM 202_postback_auth WHERE user_id = $user")
+            ->fetch_row();
+        self::assertIsArray($row);
+
+        return [$row[0] === null ? null : (int) $row[0], $row[1] === null ? null : (int) $row[1]];
+    }
+
+    // ── the rung ─────────────────────────────────────────────────────────
+
+    public function testTheRungDatesTheSwitchOnlyForAccountsLeftAtOffAndNeverMovesIt(): void
+    {
+        self::leftOff(self::A);
+        self::q('INSERT INTO 202_postback_auth SET user_id = ' . self::B . ", auth_mode = 'token', updated_at = 0");
+
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        self::assertSame([$from, null], self::schedule(self::A), 'left at off: dated SWITCH_DAYS ahead');
+        self::assertSame([null, null], self::schedule(self::B), 'a stricter mode is not touched');
+
+        self::assertTrue(self::rung(self::NOW + 5 * 86400));
+        self::assertSame([$from, null], self::schedule(self::A), 'a re-run of the rung does not move the date');
+    }
+
+    public function testTheRungLeavesAnAccountWhoseOwnerChoseNotRequired(): void
+    {
+        self::leftOff(self::A);
+        self::store()->setMode(self::A, PostbackAuthMode::OFF, self::NOW);
+
+        self::assertTrue(self::rung(self::NOW + 60));
+        self::assertSame([null, self::NOW], self::schedule(self::A));
+        self::assertSame(PostbackAuthMode::OFF, self::store()->mode(self::A, self::NOW + 400 * 86400));
+    }
+
+    // ── the switch ───────────────────────────────────────────────────────
+
+    public function testOffUntilTheDateAndTheTokenRequiredFromIt(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $gate = PostbackAuthGate::forConnection(new Connection(self::$db));
+
+        $before = self::store()->requirement(self::A, $from - 1);
+        self::assertSame(PostbackAuthMode::OFF, $before->mode);
+        self::assertSame($from, $before->switchAhead());
+        self::assertNull($gate->check(self::A, 'gpb', 'subid=1', $from - 1), 'accepted without the token before the date');
+
+        $after = self::store()->requirement(self::A, $from);
+        self::assertSame(PostbackAuthMode::TOKEN, $after->mode);
+        self::assertSame($from, $after->switchedAt());
+        $refusal = $gate->check(self::A, 'gpb', 'subid=1', $from);
+        self::assertNotNull($refusal);
+        self::assertSame('token_required_since_switch', $refusal->reason);
+        self::assertStringContainsString(gmdate('M j, Y', $from), $refusal->message);
+
+        $settings = self::store()->ensureCredentials(self::A, $from + 1);
+        self::assertSame(PostbackAuthMode::TOKEN, $settings->mode, 'every reader sees the switch');
+        self::assertNull($gate->check(self::A, 'gpb', 'subid=1&p202_token=' . $settings->token, $from + 1),
+            'the token is accepted after the switch');
+    }
+
+    public function testChoosingNotRequiredAfterTheSwitchKeepsIt(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        self::assertSame(PostbackAuthMode::TOKEN, self::store()->mode(self::A, $from + 10));
+
+        $saved = self::store()->setMode(self::A, PostbackAuthMode::OFF, $from + 10);
+        self::assertSame(PostbackAuthMode::OFF, $saved->mode);
+        self::assertNull($saved->tokenRequiredFrom);
+        self::assertSame([null, $from + 10], self::schedule(self::A));
+        self::assertSame(PostbackAuthMode::OFF, self::store()->mode(self::A, $from + 400 * 86400));
+        self::assertTrue(self::rung($from + 20));
+        self::assertSame([null, $from + 10], self::schedule(self::A), 'the rung never dates a chosen off again');
+    }
+
+    // ── served: the Inbound Log says why ─────────────────────────────────
+
+    public function testARefusalAfterTheSwitchIsLoggedWithWhyAndNothingIsRecorded(): void
+    {
+        // Dated so the switch has come by the time the endpoint runs (it reads the clock).
+        self::leftOff(self::A);
+        $switchedAt = time() - 3600;
+        self::q('UPDATE 202_postback_auth SET token_required_from = ' . $switchedAt . ' WHERE user_id = ' . self::A);
+        $token = (string) self::store()->ensureCredentials(self::A, time())->token;
+
+        [$status, $body] = self::hit('gpb', []);
+        self::assertSame(403, $status, $body);
+        self::assertSame(0, self::conversions(), 'nothing was recorded');
+        $logged = self::$db->query('SELECT outcome, reason, auth FROM 202_inbound_log WHERE user_id = ' . self::A
+            . ' ORDER BY inbound_id DESC LIMIT 1')->fetch_assoc();
+        self::assertIsArray($logged, 'the refusal is in the Inbound Log');
+        self::assertSame('unauthenticated', $logged['outcome'], 'replayable from the Inbound Log');
+        self::assertStringContainsString('required p202_token', (string) $logged['reason']);
+        self::assertStringContainsString(gmdate('M j, Y', $switchedAt), (string) $logged['reason'], 'and since when');
+
+        [$status, $body] = self::hit('gpb', ['p202_token' => $token]);
+        self::assertContains($status, [200, 202], $body);
+        self::assertSame(1, self::conversions());
+
+        // Before the date the same request converts.
+        self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() + 86400) . ' WHERE user_id = ' . self::A);
+        [$status, $body] = self::hit('gpb', []);
+        self::assertContains($status, [200, 202], $body);
+        self::assertSame(2, self::conversions());
+    }
+
+    // ── files deployed before the 1.9.81 upgrade runs ────────────────────
+
+    public function testWithoutThe1981ColumnsTheAccountReadsAsStoredWithNoSwitch(): void
+    {
+        self::leftOff(self::A);
+        self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at');
+        try {
+            $store = self::store();
+            self::assertSame(PostbackAuthMode::OFF, $store->mode(self::A, self::NOW));
+            self::assertNull($store->requirement(self::A, self::NOW)->tokenRequiredFrom);
+            self::assertNull(PostbackAuthGate::forConnection(new Connection(self::$db))->check(self::A, 'gpb', 'subid=1', self::NOW),
+                'an account at off keeps converting');
+            self::assertSame(PostbackAuthMode::TOKEN, $store->setMode(self::A, PostbackAuthMode::TOKEN, self::NOW)->mode,
+                'a mode can still be chosen');
+            [$status] = self::hit('gpb', []);
+            self::assertSame(403, $status, 'and is enforced');
+        } finally {
+            self::q('DROP TABLE 202_postback_auth');
+            self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
+        }
+    }
+
+    // ── helpers ─────────────────────────────────────────────────────────
+
+    /** The 1.9.81 rung's step, on the scratch database (_upgrade_query() reads the global $db). */
+    private static function rung(int $now): bool
+    {
+        $GLOBALS['db'] = self::$db;
+
+        return _upgrade_schedule_postback_token($now);
+    }
+
+    private static function conversions(): int
+    {
+        return (int) self::$db->query('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = ' . self::CLICK)->fetch_row()[0];
+    }
+
+    /**
+     * @param array<string, string> $extra
+     * @return array{0: int, 1: string}
+     */
+    private static function hit(string $endpoint, array $extra): array
+    {
+        $query = http_build_query(['subid' => (string) self::CLICK, 'txid' => 'switch-' . ++self::$tx . '-' . bin2hex(random_bytes(3))] + $extra);
+        $env = getenv() + [];
+        $env['P202_TEST_QUERY'] = $query;
+        $env['P202_TEST_COOKIES'] = '{}';
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/../../StaticEndpoint/fixtures/postback-endpoint-runner.php', $endpoint],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            $env
+        );
+        self::assertIsResource($proc);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertNotSame(2, proc_close($proc), "the runner could not set up: $err");
+        if (preg_match('/\ASTATUS (\d{3})\n(.*)\z/s', $out, $m) !== 1) {
+            self::fail("the runner printed no status:\n$out\n$err");
+        }
+
+        return [(int) $m[1], $m[2]];
+    }
+}

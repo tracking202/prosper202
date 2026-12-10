@@ -455,6 +455,10 @@ final class ConversionTables
      * No row is an account made from 1.9.80 on that never had a token: it
      * reads as `token`, the DEFAULT; the 1.9.80 rung makes the table with a
      * row of `off` for every account already there.
+     * token_required_from: under `off`, when the token starts being required
+     * (the 1.9.81 rung sets it ahead for those accounts; NULL is no switch).
+     * mode_chosen_at: when the owner last chose the mode, which the rung
+     * leaves alone.
      */
     public static function postbackAuth(): SchemaDefinition
     {
@@ -463,6 +467,8 @@ final class ConversionTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::POSTBACK_AUTH . "` (
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `auth_mode` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'token',
+                `token_required_from` int(10) unsigned DEFAULT NULL,
+                `mode_chosen_at` int(10) unsigned DEFAULT NULL,
                 `token_sealed` varchar(255) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
                 `token_created_at` int(10) unsigned DEFAULT NULL,
                 `previous_token_sealed` varchar(255) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,

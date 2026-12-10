@@ -119,6 +119,27 @@ final class PostbackAuthHomeNoticeIntegrationTest extends TestCase
         self::assertSame('', (string) file_get_contents($this->log));
     }
 
+    /** 6MNT: the switch the 1.9.81 upgrade dated, read from the row: the date ahead, then what it refused. */
+    public function testTheSwitchIsNamedAheadAndWhatItRefusedAfter(): void
+    {
+        self::mode('off');
+        $ahead = time() + 20 * 86400;
+        self::q("UPDATE 202_postback_auth SET token_required_from = $ahead WHERE user_id = " . self::A);
+        self::arrived('none', time() - 60);
+        $html = $this->notice();
+        self::assertStringContainsString('data-postback-switch="' . $ahead . '"', $html);
+        self::assertStringContainsString('From ' . date('M j, Y', $ahead), $html);
+
+        self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() - 86400) . ' WHERE user_id = ' . self::A);
+        $html = $this->notice();
+        self::assertStringContainsString('id="postback-auth-switched"', $html);
+        self::assertStringContainsString('1 of the 1 that arrived in the last 7 days came without it and were refused', $html);
+
+        self::q("DELETE FROM 202_inbound_log WHERE user_id = " . self::A);
+        self::arrived('token', time() - 60);
+        self::assertSame('', $this->notice(), 'switched and nothing refused: nothing to say');
+    }
+
     public function testAModeThatCannotBeReadShowsNothingAndIsLogged(): void
     {
         self::mode('of');

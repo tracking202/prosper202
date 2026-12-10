@@ -115,13 +115,39 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         self::assertSame('', p202_postback_auth_home_notice($unconnected, 0, true, self::BASE), 'no account');
     }
 
+    /** 6MNT: with the switch the 1.9.81 upgrade dated, the warning names the day and how to keep Not required. */
+    public function testOffWithASwitchAheadNamesTheDate(): void
+    {
+        $at = self::SINCE + 30 * 86400;
+        $notice = $this->notice(self::ready(1250, 37), $at);
+        self::assertSame('no', $notice['state']);
+        self::assertStringContainsString('From ' . date('M j, Y', $at) . ' they will need it', $notice['text']);
+        self::assertStringContainsString('the Inbound Log will say why', $notice['text']);
+        self::assertStringContainsString('choose Not required', $notice['text']);
+        self::assertStringContainsString('37 of the 1,250', $notice['text']);
+        self::assertSame('Require it now', $this->notice(self::ready(10, 0), $at)['link']);
+    }
+
+    public function testAfterTheSwitchHomeSaysWhatWasRefusedAndNothingOnceNoneWas(): void
+    {
+        $at = self::SINCE - 86400;
+        $html = p202_postback_auth_switched_notice($at, self::ready(400, 12), self::BASE);
+        $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html)));
+        self::assertStringContainsString('Since ' . date('M j, Y', $at) . ' your postbacks and pixels need your postback token.', $text);
+        self::assertStringContainsString('12 of the 400 that arrived in the last 7 days came without it and were refused', $text);
+        self::assertStringContainsString('recorded from the Inbound Log', $text);
+        self::assertStringContainsString('Not required accepts them without the token again', $text);
+        self::assertSame('', p202_postback_auth_switched_notice($at, self::ready(400, 0), self::BASE), 'none refused');
+        self::assertSame('', p202_postback_auth_switched_notice($at, null, self::BASE), 'not known: nothing claimed');
+    }
+
     /**
      * @param array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int}|null $ready
      * @return array{state: string, text: string, href: string, link: string}
      */
-    private function notice(?array $ready): array
+    private function notice(?array $ready, ?int $switchAt = null): array
     {
-        $html = p202_postback_auth_off_notice(PostbackAuthMode::OFF, $ready, self::BASE);
+        $html = p202_postback_auth_off_notice(PostbackAuthMode::OFF, $ready, self::BASE, $switchAt);
         self::assertNotSame('', $html);
         $dom = new \DOMDocument();
         self::assertTrue(@$dom->loadHTML('<?xml encoding="utf-8"?><body>' . $html . '</body>'));

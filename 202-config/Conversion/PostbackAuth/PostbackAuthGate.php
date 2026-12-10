@@ -14,7 +14,8 @@ use Prosper202\Database\Connection;
  * shopify.php against Shopify's signature and does not come here.
  *
  * - Mode off (every account already there at the 1.9.80 upgrade, until its
- *   owner changes it): every request that names the account passes and
+ *   owner changes it or the switch the 1.9.81 upgrade set for it comes, when
+ *   it reads as token; PostbackAuthStore): every request that names the account passes and
  *   nothing is opened (one that names no account is refused first, in every
  *   mode). Refusing
  *   a wrong token there would stop no one (leaving it out passes) and would
@@ -56,8 +57,8 @@ final class PostbackAuthGate
         // Mode off accepts every request for the account and opens nothing: a stale token on a
         // network's URL keeps converting, and a credential that cannot be read
         // stops nothing.
-        $mode = $this->store->mode($userId);
-        if ($mode === PostbackAuthMode::OFF) {
+        $requirement = $this->store->requirement($userId, $now);
+        if ($requirement->mode === PostbackAuthMode::OFF) {
             return null;
         }
         $presented = PresentedCredentials::fromQueryString($queryString);
@@ -66,7 +67,7 @@ final class PostbackAuthGate
         }
 
         if ($presented->presentsNothing()) {
-            return self::decide(PostbackAuthSettings::modeOnly($mode), $presented, $endpoint, $now);
+            return self::decide($requirement, $presented, $endpoint, $now);
         }
         $needed = [];
         if ($presented->token !== null) {
@@ -76,7 +77,7 @@ final class PostbackAuthGate
             $needed[] = PostbackCredential::SIGNING_SECRET;
         }
 
-        return self::decide($this->store->settings($userId, $needed), $presented, $endpoint, $now);
+        return self::decide($this->store->settings($userId, $needed, $now), $presented, $endpoint, $now);
     }
 
     /** What presented() answers: nothing, the account's token, a signature that verifies, or credentials that do not. */
@@ -105,7 +106,7 @@ final class PostbackAuthGate
         if ($presented->isSigned()) {
             $needed[] = PostbackCredential::SIGNING_SECRET;
         }
-        $asToken = $this->store->settings($userId, $needed)->withMode(PostbackAuthMode::TOKEN);
+        $asToken = $this->store->settings($userId, $needed, $now)->withMode(PostbackAuthMode::TOKEN);
         if (self::decide($asToken, $presented, $endpoint, $now) !== null) {
             return 'invalid';
         }
@@ -128,9 +129,16 @@ final class PostbackAuthGate
             . ($pixel ? ' A pixel is loaded by the visitor\'s browser and cannot sign, so an unsigned ' . $endpoint . '.php request is refused'
                 . ' while the account accepts only signed postbacks.' : '');
         if ($presented->presentsNothing()) {
+            $switchedAt = $settings->switchedAt();
             return match ($settings->mode) {
                 PostbackAuthMode::OFF => null,
-                PostbackAuthMode::TOKEN => new PostbackAuthRefusal('token_required', 'This account accepts only authenticated'
+                // The Inbound Log keeps this sentence: it says the switch did it, and when.
+                PostbackAuthMode::TOKEN => $switchedAt !== null
+                    ? new PostbackAuthRefusal('token_required_since_switch', 'This account has required p202_token on its'
+                        . ' postbacks and pixels since ' . gmdate('M j, Y H:i', $switchedAt) . ' UTC, the date announced after'
+                        . ' the 1.9.81 upgrade: add p202_token (the URLs in Setup › Postback / Pixel carry it), or sign the'
+                        . ' request with p202_ts and p202_sig.')
+                    : new PostbackAuthRefusal('token_required', 'This account accepts only authenticated'
                     . ' postbacks and pixels: add p202_token (the URLs in Setup › Postback / Pixel carry it), or sign the'
                     . ' request with p202_ts and p202_sig.'),
                 PostbackAuthMode::SIGNED => new PostbackAuthRefusal('signature_required', $signingOnly),

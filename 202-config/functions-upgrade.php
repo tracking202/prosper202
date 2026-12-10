@@ -1297,6 +1297,30 @@ if (!function_exists('_upgrade_postback_auth_table')) {
     }
 }
 
+if (!function_exists('_upgrade_schedule_postback_token')) {
+    /**
+     * For the 1.9.81 rung, after the reconcile has added token_required_from
+     * and mode_chosen_at: each account still at `off` that has not chosen it
+     * since starts requiring the token PostbackAuthStore::SWITCH_DAYS from
+     * now. Home and Account › API integrations announce the date, and
+     * choosing Not required before or after it keeps the account at off. A
+     * date already set is never moved, so a re-run of the rung changes
+     * nothing; an account that chose a mode in between is left alone.
+     */
+    function _upgrade_schedule_postback_token(?int $now = null): bool
+    {
+        $from = ($now ?? time()) + \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::SWITCH_DAYS * 86400;
+        if (_upgrade_query('UPDATE `202_postback_auth` SET token_required_from = ' . (int) $from
+            . " WHERE auth_mode = 'off' AND token_required_from IS NULL AND mode_chosen_at IS NULL") === false) {
+            _upgrade_note('could not set the date accounts left with postback authentication off start requiring'
+                . ' the token; the 1.9.81 upgrade will retry.');
+            return false;
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_same_ip_fallback')) {
     /**
      * 202_users_pref.user_pref_same_ip_fallback (Prosper202\Conversion\
@@ -5937,7 +5961,13 @@ class UPGRADE
                 // expert defaults, and each change of them (Prosper202\Learning).
                 \Prosper202\Database\Tables\MiscTables::learnedSettings(),
                 \Prosper202\Database\Tables\MiscTables::learnedSettingHistory(),
+                // When an account left at postback authentication off starts
+                // requiring the token, and when its owner last chose the mode.
+                \Prosper202\Database\Tables\ConversionTables::postbackAuth(),
             ]) && $moved_ok;
+            // Accounts still at off start requiring the token SWITCH_DAYS from now,
+            // announced on Home (_upgrade_schedule_postback_token()).
+            $step_ok = $step_ok && _upgrade_schedule_postback_token();
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before
                 // 1.9.79, stored as the writers store them now.
@@ -5951,8 +5981,9 @@ class UPGRADE
                 }
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
-                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
-                    . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
+                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
+                    . ' each account could credit not granted, or the postback token switch not dated;'
+                    . ' leaving version at 1.9.80 so the next run retries.');
             }
         }
 
