@@ -224,6 +224,18 @@ final class SignInPageAdIntegrationTest extends TestCase
         self::assertAdShown(self::signInPage(), 'hidden on a licence not known to be paid');
     }
 
+    /** User 1 with no install_hash: its own key is the install's, as the sign-in reads it. */
+    public function testWithoutAnInstallHashUserOnesOwnKeyDecides(): void
+    {
+        self::q("UPDATE 202_users SET install_hash = '' WHERE user_id = 1");
+        self::hideSetting(true);
+        self::licence(true);
+        self::assertStringNotContainsString(self::SLOT, self::signInPage(), 'paid on user 1\'s own key');
+        self::q('DELETE FROM 202_licence_answers WHERE key_sha256 = SHA2(' . self::str(self::KEY) . ', 256)');
+        self::licence(false);
+        self::assertAdShown(self::signInPage(), 'free on user 1\'s own key');
+    }
+
     public function testAPaidInstallShowsTheAdUntilAnAdminHidesIt(): void
     {
         self::licence(true);

@@ -56,21 +56,33 @@ final class PaidLicence
 
     /**
      * The install's ClickServer key: the account owner's, found as the web
-     * sign-in finds it (AUTH::determineAccountOwnerId()) for user 1's
-     * install: the lowest active, undeleted user on that install_hash who
-     * holds a key. '' when nobody does; a failed read throws.
+     * sign-in finds it (AUTH::determineAccountOwnerId()) for user 1: the
+     * lowest active, undeleted user on user 1's install_hash who holds a
+     * key, or user 1's own key when it has no install_hash. '' when there is
+     * none; a failed read throws.
      */
     public static function installKey(\mysqli $db): string
     {
         $conn = new Connection($db);
+        $first = $conn->fetchOne($conn->prepareRead(
+            'SELECT install_hash, p202_customer_api_key, user_active, user_deleted FROM 202_users WHERE user_id = 1 LIMIT 1'
+        ));
+        if ($first === null) {
+            return '';
+        }
+        $hash = trim((string) ($first['install_hash'] ?? ''));
+        if ($hash === '') {
+            $usable = (int) $first['user_active'] === 1 && (int) $first['user_deleted'] !== 1;
+
+            return $usable ? trim((string) ($first['p202_customer_api_key'] ?? '')) : '';
+        }
         $stmt = $conn->prepareRead(
-            "SELECT o.p202_customer_api_key FROM 202_users o
-              INNER JOIN 202_users first_user ON first_user.user_id = 1 AND first_user.install_hash = o.install_hash
-              WHERE first_user.install_hash != ''
-              AND o.user_deleted != 1 AND o.user_active = 1
-              AND o.p202_customer_api_key IS NOT NULL AND o.p202_customer_api_key != ''
-              ORDER BY o.user_id ASC LIMIT 1"
+            "SELECT p202_customer_api_key FROM 202_users
+              WHERE install_hash = ? AND user_deleted != 1 AND user_active = 1
+              AND p202_customer_api_key IS NOT NULL AND p202_customer_api_key != ''
+              ORDER BY user_id ASC LIMIT 1"
         );
+        $conn->bind($stmt, 's', [$hash]);
         $row = $conn->fetchOne($stmt);
 
         return $row === null ? '' : trim((string) ($row['p202_customer_api_key'] ?? ''));
