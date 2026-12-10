@@ -1,0 +1,728 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Destinations;
+
+use Prosper202\AdPlatforms\AdPlatformUnavailable;
+
+/**
+ * Geo Confidence's calls, written to one Google Ads campaign: a location
+ * bid adjustment for each location judged scale or pull, and an excluded
+ * location for each judged exclude. Locations judged keep or too early are
+ * not touched.
+ *
+ * plan() reads the campaign and its locations from Google, finds each
+ * judged location's Google location (geo_target_constant) by its name and
+ * country, and decides each one's change. It never widens where the
+ * campaign shows:
+ *
+ *  - a bid is changed on a location the campaign targets, or set on one
+ *    inside a location it targets (a state of a targeted country). One the
+ *    campaign does not reach is left alone: adding it would make the
+ *    campaign show there, and on a campaign that targets everywhere it
+ *    would narrow it to that one place;
+ *  - an exclusion is added only where it removes part of the campaign's
+ *    reach, never a location the campaign targets itself or one holding a
+ *    targeted location, which would stop the campaign there;
+ *  - on a campaign bid by Smart Bidding (target CPA or ROAS, maximise
+ *    conversions or conversion value) location bid adjustments are not used
+ *    by Google, so none is written; exclusions still are;
+ *  - only Search, Display and Shopping campaigns are changed.
+ *
+ * A location whose Google location cannot be named with certainty (no
+ * match, or several) is left alone with the reason. The plan carries a
+ * fingerprint of its operations: apply() is handed the plan as previewed,
+ * and the caller compares the fingerprint first, so what is written is what
+ * was shown.
+ *
+ * apply() sends every operation as one atomic mutate (all or none), then
+ * reads the campaign back: what is reported done is what Google shows.
+ *
+ * @phpstan-type Judged array{location: string, name: string, country_code: ?string, region_name: ?string, class: string, bid_adjustment: float}
+ * @phpstan-type Place array{resource: string, id: string, name: string, canonical: string, country_code: string}
+ * @phpstan-type Found array{resource: string, id: string, name: string, canonical: string, country_code: string, type: string}
+ * @phpstan-type Change array{location: string, class: string, action: string, google_location: array{id: string, name: string}, from: ?float, to: ?float, via: ?string}
+ * @phpstan-type LeftAlone array{location: string, class: string, reason: string, why: string}
+ * @phpstan-type Unplaced array{why: string, reason: string}
+ */
+final class GoogleAdsGeoBids
+{
+    /** Campaigns whose location bids and exclusions are changed. */
+    public const CHANNELS = ['SEARCH', 'DISPLAY', 'SHOPPING'];
+    /** Bid strategies under which Google does not use location bid adjustments. */
+    public const SMART_BIDDING = ['TARGET_CPA', 'TARGET_ROAS', 'MAXIMIZE_CONVERSIONS', 'MAXIMIZE_CONVERSION_VALUE'];
+    /** Google's range for a location's bid modifier (-90% to +900%). */
+    public const MIN_MODIFIER = 0.1;
+    public const MAX_MODIFIER = 10.0;
+    /** Locations to change in one apply; more is refused, never cut. */
+    public const MAX_CHANGES = 1000;
+    /** Campaigns listed; more is said. */
+    public const MAX_CAMPAIGNS = 1000;
+    /** Names looked up in one search. */
+    private const LOOKUP_BATCH = 100;
+    public const LEVELS = ['country', 'region', 'city'];
+
+    public function __construct(private readonly GoogleAdsApi $api)
+    {
+    }
+
+    /**
+     * The account's campaigns that are not removed, by name, with whether
+     * location bids would be written to each.
+     *
+     * @param array<string, mixed> $credentials
+     * @return array{campaigns: list<array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string}>, notes: list<string>}
+     * @throws DestinationInputException when Google refused
+     * @throws AdPlatformUnavailable when Google could not be asked
+     */
+    public function campaigns(#[\SensitiveParameter] array $credentials, string $customerId, ?string $loginCustomerId): array
+    {
+        $token = $this->token($credentials);
+        $read = $this->search($customerId, $loginCustomerId, 'SELECT campaign.id, campaign.name, campaign.status,'
+            . ' campaign.advertising_channel_type, campaign.bidding_strategy_type FROM campaign'
+            . " WHERE campaign.status IN ('ENABLED', 'PAUSED') ORDER BY campaign.name LIMIT " . (self::MAX_CAMPAIGNS + 1), $credentials, $token, 'list the campaigns of ' . GoogleAdsAccounts::dashed($customerId));
+        $notes = [];
+        if (count($read['rows']) > self::MAX_CAMPAIGNS || $read['more']) {
+            $notes[] = 'The account has more than ' . self::MAX_CAMPAIGNS . ' campaigns; the first ' . self::MAX_CAMPAIGNS . ' by name are listed. Give a campaign\'s ID to use another.';
+        }
+        $out = [];
+        foreach (array_slice($read['rows'], 0, self::MAX_CAMPAIGNS) as $row) {
+            $campaign = self::campaignOf($row);
+            if ($campaign !== null) {
+                $out[] = $campaign;
+            }
+        }
+
+        return ['campaigns' => $out, 'notes' => $notes];
+    }
+
+    /**
+     * What applying the judged locations to the campaign would change.
+     * `operations` are the mutate's; `plan` is their fingerprint.
+     *
+     * @param array<string, mixed> $credentials
+     * @param list<Judged> $rows the judged, placed locations of one level
+     * @return array{campaign: array<string, mixed>, changes: list<Change>, left_alone: list<LeftAlone>, warnings: list<string>, operations: list<array<string, mixed>>, plan: string}
+     * @throws DestinationInputException when the campaign cannot take the changes, or Google refused
+     * @throws AdPlatformUnavailable when Google could not be asked
+     */
+    public function plan(#[\SensitiveParameter] array $credentials, string $customerId, ?string $loginCustomerId, string $campaignId, string $level, array $rows): array
+    {
+        if (!in_array($level, self::LEVELS, true)) {
+            throw new \InvalidArgumentException('level is country, region or city');
+        }
+        $campaignId = self::campaignId($campaignId);
+        $token = $this->token($credentials);
+        $campaign = $this->campaign($credentials, $customerId, $loginCustomerId, $campaignId, $token);
+        if (!in_array($campaign['channel'], self::CHANNELS, true)) {
+            throw new DestinationInputException('campaign_id', 'Campaign ' . $campaign['name'] . ' is a ' . self::words($campaign['channel'])
+                . ' campaign: location bids and exclusions are written only to Search, Display and Shopping campaigns. Nothing was changed.');
+        }
+        $targets = $this->targets($credentials, $customerId, $loginCustomerId, $campaignId, $token);
+
+        $acting = array_values(array_filter($rows, static fn (array $r): bool => $r['class'] === 'exclude'
+            || (($r['class'] === 'scale' || $r['class'] === 'pull') && $r['bid_adjustment'] != 0.0)));
+        if (count($acting) > self::MAX_CHANGES) {
+            throw new DestinationInputException('report', count($acting) . ' locations are judged scale, pull back or exclude; at most '
+                . self::MAX_CHANGES . ' are written at once. Narrow the report (a coarser level or a filter).');
+        }
+        $smart = in_array($campaign['bidding_strategy_type'], self::SMART_BIDDING, true);
+        $places = $this->places($credentials, $customerId, $loginCustomerId, $level, $acting, $token);
+
+        $changes = [];
+        $leftAlone = [];
+        $operations = [];
+        $taken = [];
+        $campaignResource = 'customers/' . $customerId . '/campaigns/' . $campaignId;
+        foreach ($acting as $i => $row) {
+            $alone = static function (string $why, string $reason) use (&$leftAlone, $row): void {
+                $leftAlone[] = ['location' => $row['location'], 'class' => $row['class'], 'reason' => $reason, 'why' => $why];
+            };
+            $exclude = $row['class'] === 'exclude';
+            if (!$exclude && $smart) {
+                $alone('smart_bidding', 'The campaign is bid by ' . self::words($campaign['bidding_strategy_type'])
+                    . ', which sets its own bid in each location and does not use location bid adjustments.');
+                continue;
+            }
+            $place = $places[$i];
+            if (isset($place['why'])) {
+                $alone($place['why'], $place['reason']);
+                continue;
+            }
+            if (isset($taken[$place['resource']])) {
+                $alone('duplicate', 'It is the same Google Ads location as ' . $taken[$place['resource']] . ', changed above.');
+                continue;
+            }
+            $google = ['id' => $place['id'], 'name' => $place['canonical']];
+            $own = $targets['by_resource'][$place['resource']] ?? null;
+            if ($exclude) {
+                if ($own !== null && $own['negative']) {
+                    $alone('unchanged', 'It is already excluded from the campaign.');
+                    continue;
+                }
+                if ($own !== null) {
+                    $alone('targeted', 'The campaign targets it by name, so excluding it would stop the campaign there: remove it from the campaign\'s locations in Google Ads if that is what you want.');
+                    continue;
+                }
+                $inside = array_values(array_filter($targets['positive'], static fn (array $t): bool => self::within($place, $t['place'])));
+                if ($inside !== []) {
+                    $alone('targeted', 'The campaign targets ' . $inside[0]['place']['canonical'] . ' inside it, so excluding it would stop the campaign there.');
+                    continue;
+                }
+                if ($targets['positive'] !== [] && self::container($targets['positive'], $place) === null) {
+                    $alone('outside', 'The campaign does not show there: it is outside every location the campaign targets.');
+                    continue;
+                }
+                $taken[$place['resource']] = $row['location'];
+                $changes[] = ['location' => $row['location'], 'class' => $row['class'], 'action' => 'exclude', 'google_location' => $google, 'from' => null, 'to' => null, 'via' => null];
+                $operations[] = ['create' => ['campaign' => $campaignResource, 'location' => ['geoTargetConstant' => $place['resource']], 'negative' => true]];
+                continue;
+            }
+            $modifier = round(1.0 + $row['bid_adjustment'], 2);
+            if ($modifier < self::MIN_MODIFIER || $modifier > self::MAX_MODIFIER) {
+                $alone('out_of_range', 'Google takes a location bid adjustment from -90% to +900%.');
+                continue;
+            }
+            if ($own !== null && $own['negative']) {
+                $alone('excluded', 'The campaign excludes it, so it has no bid to change.');
+                continue;
+            }
+            if ($own !== null) {
+                $now = $own['modifier'];
+                if ($now !== null && abs($now - $modifier) < 0.005) {
+                    $alone('unchanged', 'Its bid adjustment in the campaign is already ' . self::percent($modifier - 1.0) . '.');
+                    continue;
+                }
+                $taken[$place['resource']] = $row['location'];
+                $changes[] = ['location' => $row['location'], 'class' => $row['class'], 'action' => 'set_bid', 'google_location' => $google,
+                    'from' => $now === null ? null : round($now - 1.0, 4), 'to' => round($modifier - 1.0, 4), 'via' => null];
+                $operations[] = ['update' => ['resourceName' => $own['resource'], 'bidModifier' => $modifier], 'updateMask' => 'bidModifier'];
+                continue;
+            }
+            $container = self::container($targets['positive'], $place);
+            if ($container === null) {
+                $alone('outside', $targets['positive'] === []
+                    ? 'The campaign targets every location, so adding this one with a bid would narrow the campaign to it. Add the countries you show in to the campaign in Google Ads first.'
+                    : 'It is outside every location the campaign targets, so adding it would make the campaign show there.');
+                continue;
+            }
+            $taken[$place['resource']] = $row['location'];
+            $changes[] = ['location' => $row['location'], 'class' => $row['class'], 'action' => 'add_bid', 'google_location' => $google,
+                'from' => $container['modifier'] === null ? null : round($container['modifier'] - 1.0, 4), 'to' => round($modifier - 1.0, 4),
+                'via' => $container['place']['canonical']];
+            $operations[] = ['create' => ['campaign' => $campaignResource, 'location' => ['geoTargetConstant' => $place['resource']], 'bidModifier' => $modifier]];
+        }
+
+        $warnings = [];
+        if ($campaign['status'] !== 'ENABLED') {
+            $warnings[] = 'The campaign is ' . strtolower($campaign['status']) . ': the changes take effect when it runs.';
+        }
+        if ($smart && array_filter($acting, static fn (array $r): bool => $r['class'] !== 'exclude') !== []) {
+            $warnings[] = 'The campaign is bid by ' . self::words($campaign['bidding_strategy_type']) . ', so no bid adjustment is written; only exclusions are.';
+        }
+
+        return [
+            'campaign' => $campaign,
+            'changes' => $changes,
+            'left_alone' => $leftAlone,
+            'warnings' => $warnings,
+            'operations' => $operations,
+            'plan' => self::fingerprint($customerId, $campaignId, $operations),
+        ];
+    }
+
+    /**
+     * Google's own check of the operations, writing nothing (validateOnly).
+     * `accepted` is null when Google could not be asked.
+     *
+     * @param array<string, mixed> $credentials
+     * @param list<array<string, mixed>> $operations
+     * @return array{accepted: ?bool, message: ?string}
+     */
+    public function check(#[\SensitiveParameter] array $credentials, string $customerId, ?string $loginCustomerId, array $operations): array
+    {
+        if ($operations === []) {
+            return ['accepted' => true, 'message' => null];
+        }
+        $token = $this->api->accessToken($credentials);
+        if ($token['error'] !== null) {
+            return ['accepted' => null, 'message' => $token['error']];
+        }
+        $sent = $this->mutate($credentials, $customerId, $loginCustomerId, $operations, $token['token'], true);
+        if ($sent['error'] === null) {
+            return ['accepted' => true, 'message' => null];
+        }
+
+        return ['accepted' => self::refusal($sent['status']) ? false : null, 'message' => $sent['error']];
+    }
+
+    /**
+     * Write the plan's operations, then read the campaign back. Answers the
+     * changes Google shows done; throws when it shows none or only some.
+     *
+     * @param array<string, mixed> $credentials
+     * @param array{changes: list<Change>, operations: list<array<string, mixed>>} $plan as plan() made it
+     * @return list<Change>
+     * @throws DestinationInputException when Google refused the changes and none was made
+     * @throws AdPlatformUnavailable when Google could not be asked, or what it did cannot be shown
+     */
+    public function apply(#[\SensitiveParameter] array $credentials, string $customerId, ?string $loginCustomerId, string $campaignId, array $plan): array
+    {
+        $campaignId = self::campaignId($campaignId);
+        if ($plan['operations'] === []) {
+            return [];
+        }
+        $token = $this->token($credentials);
+        $sent = $this->mutate($credentials, $customerId, $loginCustomerId, $plan['operations'], $token, false);
+        $preview = 'Preview again to see where the campaign stands before applying.';
+        try {
+            $now = $this->targets($credentials, $customerId, $loginCustomerId, $campaignId, $token);
+        } catch (DestinationInputException | AdPlatformUnavailable $e) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNCONFIRMED, ($sent['error'] === null
+                ? 'Google Ads took the changes'
+                : 'Google Ads did not confirm the changes (' . $sent['error'] . ')')
+                . ', and reading the campaign back failed (' . $e->getMessage() . '): they may have been made. ' . $preview);
+        }
+        $done = [];
+        $missing = [];
+        foreach ($plan['changes'] as $change) {
+            $resource = 'geoTargetConstants/' . $change['google_location']['id'];
+            $own = $now['by_resource'][$resource] ?? null;
+            $landed = $change['action'] === 'exclude'
+                ? $own !== null && $own['negative']
+                : $own !== null && !$own['negative'] && $own['modifier'] !== null && $change['to'] !== null && abs($own['modifier'] - (1.0 + $change['to'])) < 0.005;
+            if ($landed) {
+                $done[] = $change;
+            } else {
+                $missing[] = $change['location'];
+            }
+        }
+        if ($missing === []) {
+            return $done;
+        }
+        // One atomic mutate that Google answered as refused (or held back by its rate limit), or that was
+        // never sent, and the campaign shows none of it: nothing was made. No answer, or Google's own
+        // failure, says nothing about a write still in flight, so that stays unconfirmed (CLAUDE.md #13).
+        if ($done === [] && $sent['error'] !== null && (!$sent['sent'] || self::refusal($sent['status']) || $sent['status'] === 429)) {
+            if (self::refusal($sent['status'])) {
+                throw new DestinationInputException('google_ads', 'Google Ads refused the changes, and none was made: ' . $sent['error']);
+            }
+
+            throw new AdPlatformUnavailable($sent['status'] === 429 ? AdPlatformUnavailable::RATE_LIMITED : AdPlatformUnavailable::UNREACHABLE,
+                'The changes were not made: ' . $sent['error'] . '. Nothing in the campaign changed, so applying again is safe.');
+        }
+
+        throw new AdPlatformUnavailable(
+            AdPlatformUnavailable::UNCONFIRMED,
+            ($sent['error'] === null ? 'Google Ads took the changes' : 'Google Ads did not confirm the changes (' . $sent['error'] . ')')
+                . ', but the campaign does not show ' . count($missing) . ' of the ' . count($plan['changes']) . ' as made ('
+                . implode('; ', array_slice($missing, 0, 5)) . (count($missing) > 5 ? '; …' : '') . '). ' . $preview,
+            ['made' => count($done), 'not_shown' => count($missing)]
+        );
+    }
+
+    /**
+     * The fingerprint of a plan's writes: what apply() compares with the
+     * one previewed.
+     *
+     * @param list<array<string, mixed>> $operations
+     */
+    public static function fingerprint(string $customerId, string $campaignId, array $operations): string
+    {
+        return substr(hash('sha256', json_encode([$customerId, $campaignId, $operations], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)), 0, 16);
+    }
+
+    /** +25%, -30%. */
+    public static function percent(float $adjustment): string
+    {
+        $whole = (int) round(abs($adjustment) * 100);
+
+        return ($adjustment > 0 ? '+' : ($adjustment < 0 ? '-' : '')) . $whole . '%';
+    }
+
+    /**
+     * A string as a GAQL literal; null for one no quoting can carry (both
+     * quotes, a backslash or a control character), which is then not looked up.
+     */
+    public static function literal(string $text): ?string
+    {
+        if ($text === '' || str_contains($text, '\\') || preg_match('/[\x00-\x1f\x7f]/', $text) === 1) {
+            return null;
+        }
+        if (!str_contains($text, '"')) {
+            return '"' . $text . '"';
+        }
+
+        return str_contains($text, "'") ? null : "'" . $text . "'";
+    }
+
+    /**
+     * Whether $inner lies inside $outer (or is it): Google's canonical name
+     * lists a location and each place it is part of, so $outer's whole name
+     * ends $inner's, part for part, in the same country.
+     *
+     * @param Place $outer
+     * @param Place $inner
+     */
+    public static function within(array $outer, array $inner): bool
+    {
+        if ($outer['country_code'] !== $inner['country_code']) {
+            return false;
+        }
+        $o = self::parts($outer['canonical']);
+        $in = self::parts($inner['canonical']);
+
+        return count($o) <= count($in) && array_slice($in, count($in) - count($o)) === $o;
+    }
+
+    /**
+     * The campaign's targeted location $place lies strictly inside, the
+     * nearest one when several hold it.
+     *
+     * @param list<array{place: Place, modifier: ?float}> $positive
+     * @param Place $place
+     * @return array{place: Place, modifier: ?float}|null
+     */
+    private static function container(array $positive, array $place): ?array
+    {
+        $best = null;
+        foreach ($positive as $target) {
+            if ($target['place']['resource'] !== $place['resource'] && self::within($target['place'], $place)
+                && ($best === null || count(self::parts($target['place']['canonical'])) > count(self::parts($best['place']['canonical'])))) {
+                $best = $target;
+            }
+        }
+
+        return $best;
+    }
+
+    /** @return list<string> */
+    private static function parts(string $canonical): array
+    {
+        return array_map('trim', explode(',', $canonical));
+    }
+
+    /**
+     * Each judged location's Google location, or why it has none, by the
+     * row's index.
+     *
+     * @param list<Judged> $rows
+     * @return array<int, Place|Unplaced>
+     */
+    private function places(array $credentials, string $customerId, ?string $loginCustomerId, string $level, array $rows, string $token): array
+    {
+        $out = [];
+        $wanted = [];
+        foreach ($rows as $i => $row) {
+            $code = is_string($row['country_code']) ? strtoupper($row['country_code']) : '';
+            if (preg_match('/\A[A-Z]{2}\z/D', $code) !== 1) {
+                $out[$i] = ['why' => 'not_found', 'reason' => 'It has no country code Google Ads knows.'];
+                continue;
+            }
+            $name = trim($row['name']);
+            if ($level !== 'country' && self::literal($name) === null) {
+                $out[$i] = ['why' => 'not_found', 'reason' => 'Its name cannot be looked up in Google Ads.'];
+                continue;
+            }
+            $wanted[$code][$level === 'country' ? $code : $name][] = $i;
+        }
+        if ($level === 'country') {
+            foreach (array_chunk(array_keys($wanted), self::LOOKUP_BATCH) as $codes) {
+                $found = $this->constants($credentials, $customerId, $loginCustomerId, "geo_target_constant.target_type = 'Country' AND geo_target_constant.country_code IN ("
+                    . implode(', ', array_map(static fn (string $c): string => "'" . $c . "'", $codes)) . ')', $token);
+                foreach ($codes as $code) {
+                    $matches = array_values(array_filter($found, static fn (array $p): bool => $p['country_code'] === $code && count(self::parts($p['canonical'])) === 1));
+                    foreach ($wanted[$code][$code] as $i) {
+                        $out[$i] = match (count($matches)) {
+                            1 => self::place($matches[0]),
+                            0 => ['why' => 'not_found', 'reason' => 'Google Ads has no country with the code ' . $code . '.'],
+                            default => ['why' => 'ambiguous', 'reason' => 'Google Ads has more than one country with the code ' . $code . '.'],
+                        };
+                    }
+                }
+            }
+            ksort($out);
+
+            return $out;
+        }
+        foreach ($wanted as $code => $names) {
+            foreach (array_chunk(array_keys($names), self::LOOKUP_BATCH) as $batch) {
+                $batch = array_map('strval', $batch);
+                $found = $this->constants($credentials, $customerId, $loginCustomerId, "geo_target_constant.country_code = '" . $code . "' AND geo_target_constant.name IN ("
+                    . implode(', ', array_map(static fn (string $n): string => (string) self::literal($n), $batch)) . ')', $token);
+                foreach ($batch as $name) {
+                    foreach ($names[$name] as $i) {
+                        $out[$i] = self::pick($level, $rows[$i], $name, $code, $found);
+                    }
+                }
+            }
+        }
+        ksort($out);
+
+        return $out;
+    }
+
+    /**
+     * The one Google location a region or city names, or why there is none.
+     *
+     * @param Judged $row
+     * @param list<Found> $found
+     * @return Place|Unplaced
+     */
+    private static function pick(string $level, array $row, string $name, string $code, array $found): array
+    {
+        $region = is_string($row['region_name']) && trim($row['region_name']) !== '' ? trim($row['region_name']) : null;
+        $matches = [];
+        foreach ($found as $place) {
+            $parts = self::parts($place['canonical']);
+            if ($place['country_code'] !== $code || $parts[0] !== $name) {
+                continue;
+            }
+            if ($level === 'region' && count($parts) === 2 && !in_array($place['type'], ['City', 'Postal Code', 'Neighborhood', 'Airport', 'University'], true)) {
+                $matches[] = $place;
+            }
+            if ($level === 'city' && $place['type'] === 'City' && (count($parts) === 2 || (count($parts) === 3 && ($region === null || $parts[1] === $region)))) {
+                $matches[] = $place;
+            }
+        }
+        if (count($matches) === 1) {
+            return self::place($matches[0]);
+        }
+        $what = $level === 'region' ? 'region' : 'city';
+        if ($matches === []) {
+            return ['why' => 'not_found', 'reason' => 'Google Ads has no ' . $what . ' named ' . $name . ($level === 'city' && $region !== null ? ' in ' . $region : '')
+                . ' in ' . $code . '; set it by hand in Google Ads.'];
+        }
+
+        return ['why' => 'ambiguous', 'reason' => 'Google Ads has ' . count($matches) . ' places that could be ' . $name . ' in ' . $code . ' ('
+            . implode('; ', array_map(static fn (array $p): string => $p['canonical'], array_slice($matches, 0, 3)))
+            . '), so none was picked; set it by hand in Google Ads.'];
+    }
+
+    /**
+     * @param Found $found
+     * @return Place
+     */
+    private static function place(array $found): array
+    {
+        unset($found['type']);
+
+        return $found;
+    }
+
+    /**
+     * Google locations a GAQL condition names; with $enabledOnly, only those
+     * Google still offers (a new target is never one being retired).
+     *
+     * @return list<Found>
+     */
+    private function constants(array $credentials, string $customerId, ?string $loginCustomerId, string $where, string $token, bool $enabledOnly = true): array
+    {
+        $read = $this->search($customerId, $loginCustomerId, 'SELECT geo_target_constant.resource_name, geo_target_constant.id, geo_target_constant.name,'
+            . ' geo_target_constant.canonical_name, geo_target_constant.country_code, geo_target_constant.target_type FROM geo_target_constant'
+            . ' WHERE ' . ($enabledOnly ? "geo_target_constant.status = 'ENABLED' AND " : '') . $where, $credentials, $token, 'look up locations');
+        if ($read['more']) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a location lookup in more than one page, which is not read in part. Narrow the report.');
+        }
+        $out = [];
+        foreach ($read['rows'] as $row) {
+            $place = self::placeOf($row['geoTargetConstant'] ?? null);
+            if ($place !== null) {
+                $out[] = $place;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return Found|null
+     */
+    private static function placeOf(mixed $c): ?array
+    {
+        if (!is_array($c)) {
+            return null;
+        }
+        $resource = $c['resourceName'] ?? null;
+        $canonical = $c['canonicalName'] ?? null;
+        $code = $c['countryCode'] ?? null;
+        if (!is_string($resource) || preg_match('/\AgeoTargetConstants\/([1-9][0-9]{0,18})\z/D', $resource, $m) !== 1
+            || !is_string($canonical) || trim($canonical) === '' || !is_string($code) || preg_match('/\A[A-Z]{2}\z/D', $code) !== 1) {
+            return null;
+        }
+
+        return [
+            'resource' => $resource,
+            'id' => $m[1],
+            'name' => is_string($c['name'] ?? null) ? $c['name'] : self::parts($canonical)[0],
+            'canonical' => $canonical,
+            'country_code' => $code,
+            'type' => is_string($c['targetType'] ?? null) ? $c['targetType'] : '',
+        ];
+    }
+
+    /**
+     * The campaign's location criteria: each by its Google location, and
+     * the targeted (not excluded) ones with their place.
+     *
+     * @return array{by_resource: array<string, array{resource: string, negative: bool, modifier: ?float}>, positive: list<array{place: Place, modifier: ?float}>}
+     */
+    private function targets(array $credentials, string $customerId, ?string $loginCustomerId, string $campaignId, string $token): array
+    {
+        $read = $this->search($customerId, $loginCustomerId, 'SELECT campaign_criterion.resource_name, campaign_criterion.negative,'
+            . ' campaign_criterion.bid_modifier, campaign_criterion.location.geo_target_constant FROM campaign_criterion'
+            . " WHERE campaign.id = " . $campaignId . " AND campaign_criterion.type = 'LOCATION' AND campaign_criterion.status != 'REMOVED'", $credentials, $token, 'read the campaign\'s locations');
+        if ($read['more']) {
+            throw new DestinationInputException('campaign_id', 'The campaign has more locations than Google Ads answers in one page; change it in Google Ads.');
+        }
+        $byResource = [];
+        foreach ($read['rows'] as $row) {
+            $criterion = is_array($row['campaignCriterion'] ?? null) ? $row['campaignCriterion'] : [];
+            $resource = $criterion['resourceName'] ?? null;
+            $geo = $criterion['location']['geoTargetConstant'] ?? null;
+            if (!is_string($resource) || !is_string($geo) || preg_match('/\AgeoTargetConstants\/[1-9][0-9]{0,18}\z/D', $geo) !== 1) {
+                throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign location without its location, which is not what its API documents.');
+            }
+            $modifier = $criterion['bidModifier'] ?? null;
+            $byResource[$geo] = [
+                'resource' => $resource,
+                'negative' => ($criterion['negative'] ?? false) === true,
+                'modifier' => is_int($modifier) || is_float($modifier) ? (float) $modifier : null,
+            ];
+        }
+        $positive = [];
+        $wanted = array_keys(array_filter($byResource, static fn (array $c): bool => !$c['negative']));
+        foreach (array_chunk($wanted, self::LOOKUP_BATCH) as $batch) {
+            foreach ($this->constants($credentials, $customerId, $loginCustomerId, 'geo_target_constant.resource_name IN ('
+                . implode(', ', array_map(static fn (string $r): string => "'" . $r . "'", $batch)) . ')', $token, false) as $place) {
+                if (!isset($byResource[$place['resource']]) || $byResource[$place['resource']]['negative']) {
+                    continue;
+                }
+                $positive[$place['resource']] = ['place' => self::place($place), 'modifier' => $byResource[$place['resource']]['modifier']];
+            }
+        }
+        // What lies inside the campaign's reach is decided from every target: one unread would read as reach the campaign lacks, or none at all.
+        if (count($positive) !== count($wanted)) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not describe ' . (count($wanted) - count($positive))
+                . ' of the campaign\'s ' . count($wanted) . ' targeted locations, so where it shows cannot be told.');
+        }
+        $positive = array_values($positive);
+
+        return ['by_resource' => $byResource, 'positive' => $positive];
+    }
+
+    /** @return array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string} */
+    private function campaign(array $credentials, string $customerId, ?string $loginCustomerId, string $campaignId, string $token): array
+    {
+        $read = $this->search($customerId, $loginCustomerId, 'SELECT campaign.id, campaign.name, campaign.status,'
+            . ' campaign.advertising_channel_type, campaign.bidding_strategy_type FROM campaign WHERE campaign.id = ' . $campaignId, $credentials, $token, 'read campaign ' . $campaignId);
+        $campaign = count($read['rows']) === 1 ? self::campaignOf($read['rows'][0]) : null;
+        if ($campaign === null) {
+            throw new DestinationInputException('campaign_id', 'Google Ads account ' . GoogleAdsAccounts::dashed($customerId) . ' has no campaign ' . $campaignId
+                . '. List its campaigns with GET /destinations/{id}/google-ads/campaigns.');
+        }
+        if ($campaign['status'] === 'REMOVED') {
+            throw new DestinationInputException('campaign_id', 'Campaign ' . $campaign['name'] . ' is removed in Google Ads. Nothing was changed.');
+        }
+
+        return $campaign;
+    }
+
+    /** @return array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string}|null */
+    private static function campaignOf(array $row): ?array
+    {
+        $c = is_array($row['campaign'] ?? null) ? $row['campaign'] : [];
+        $id = is_int($c['id'] ?? null) ? (string) $c['id'] : ($c['id'] ?? null);
+        if (!is_string($id) || preg_match('/\A[1-9][0-9]{0,18}\z/D', $id) !== 1) {
+            return null;
+        }
+        $channel = is_string($c['advertisingChannelType'] ?? null) ? $c['advertisingChannelType'] : 'UNKNOWN';
+        $strategy = is_string($c['biddingStrategyType'] ?? null) ? $c['biddingStrategyType'] : 'UNKNOWN';
+        $note = null;
+        if (!in_array($channel, self::CHANNELS, true)) {
+            $note = 'A ' . self::words($channel) . ' campaign: location bids and exclusions are written only to Search, Display and Shopping campaigns.';
+        } elseif (in_array($strategy, self::SMART_BIDDING, true)) {
+            $note = 'Bid by ' . self::words($strategy) . ', which does not use location bid adjustments: only exclusions are written.';
+        }
+
+        return [
+            'id' => $id,
+            'name' => is_string($c['name'] ?? null) ? trim($c['name']) : '',
+            'status' => is_string($c['status'] ?? null) ? $c['status'] : 'UNKNOWN',
+            'channel' => $channel,
+            'bidding_strategy_type' => $strategy,
+            'location_bids' => $note === null,
+            'note' => $note,
+        ];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $operations
+     * @return array{error: ?string, status: int, sent: bool}
+     */
+    private function mutate(array $credentials, string $customerId, ?string $loginCustomerId, array $operations, string $token, bool $validateOnly): array
+    {
+        $sent = $this->api->call('POST', 'customers/' . $customerId . '/campaignCriteria:mutate', json_encode([
+            'operations' => $operations,
+            'partialFailure' => false,
+            'validateOnly' => $validateOnly,
+        ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION), $credentials, $token, $loginCustomerId);
+
+        return ['error' => $sent['error'], 'status' => $sent['status'], 'sent' => $sent['sent']];
+    }
+
+    /**
+     * @return array{rows: list<array<string, mixed>>, more: bool}
+     * @throws DestinationInputException|AdPlatformUnavailable
+     */
+    private function search(string $customerId, ?string $loginCustomerId, string $query, array $credentials, string $token, string $what): array
+    {
+        $read = $this->api->search($customerId, $loginCustomerId, $query, $credentials, $token);
+        if ($read['error'] !== null) {
+            if (self::refusal($read['status'])) {
+                throw new DestinationInputException('google_ads', 'Google Ads did not ' . $what . ': ' . $read['error']);
+            }
+
+            throw new AdPlatformUnavailable($read['status'] === 429 ? AdPlatformUnavailable::RATE_LIMITED : AdPlatformUnavailable::UNREACHABLE, 'Google Ads did not ' . $what . ': ' . $read['error']);
+        }
+
+        return ['rows' => $read['rows'], 'more' => $read['more']];
+    }
+
+    private function token(array $credentials): string
+    {
+        $token = $this->api->accessToken($credentials);
+        if ($token['error'] === null) {
+            return $token['token'];
+        }
+        // Not connected, or the grant refused: the operator's to mend. No answer, or Google's own failure: try again.
+        if (!$token['retry']) {
+            throw new DestinationInputException('google_ads', $token['error']);
+        }
+
+        throw new AdPlatformUnavailable($token['status'] === 429 ? AdPlatformUnavailable::RATE_LIMITED : AdPlatformUnavailable::UNREACHABLE, $token['error']);
+    }
+
+    /** A 4xx other than the rate limit: Google refused the request itself, so asking again changes nothing. */
+    private static function refusal(int $status): bool
+    {
+        return $status >= 400 && $status < 500 && $status !== 429;
+    }
+
+    private static function campaignId(string $id): string
+    {
+        $id = trim($id);
+        if (preg_match('/\A[1-9][0-9]{0,18}\z/D', $id) !== 1) {
+            throw new DestinationInputException('campaign_id', 'campaign_id is a Google Ads campaign ID, its digits (GET /destinations/{id}/google-ads/campaigns lists them).');
+        }
+
+        return $id;
+    }
+
+    /** MAXIMIZE_CONVERSIONS as "maximize conversions". */
+    private static function words(string $enum): string
+    {
+        return strtolower(str_replace('_', ' ', $enum));
+    }
+}

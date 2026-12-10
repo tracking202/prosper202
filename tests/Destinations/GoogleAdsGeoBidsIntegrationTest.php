@@ -1,0 +1,281 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Destinations;
+
+use Api\V3\Controllers\DestinationsController;
+use Api\V3\Controllers\ReportsController;
+use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\NotFoundException;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationStore;
+use Prosper202\Destinations\GoogleAdsDestination;
+use Tests\Apps\Android\AndroidDatabase;
+use Tracking202\Analyze\GeoGoogleAdsPanel;
+
+/**
+ * POST /destinations/{id}/google-ads/geo-bids against a real server: the
+ * geo report is judged on the account's own clicks from the traffic source
+ * named, the preview writes nothing and answers Google's own check and the
+ * plan, applying takes back only that plan, and what is answered done is
+ * what the campaign shows afterwards. Google is FakeGoogleAds (no network).
+ *
+ * @group integration
+ */
+final class GoogleAdsGeoBidsIntegrationTest extends TestCase
+{
+    use AndroidDatabase {
+        setUp as private databaseSetUp;
+    }
+
+    private const CREDENTIALS = ['developer_token' => 'devTOKEN_abc123XYZ', 'oauth_client_id' => '1234-abcd.apps.googleusercontent.com', 'oauth_client_secret' => 'GOCSPX-clientSecret99'];
+    private const REFRESH = '1//0refreshTokenValue-xyz';
+    /** The traffic source the clicks came from (AndroidDatabase's, user 1's). */
+    private const SOURCE = 70;
+
+    private FakeGoogleAds $google;
+    /** @var array<string, int> */
+    private array $countries = [];
+    /** @var array<string, int> */
+    private array $regions = [];
+
+    protected function setUp(): void
+    {
+        $this->databaseSetUp();
+        self::$db->query('TRUNCATE TABLE 202_destinations');
+        self::fixture('DELETE FROM 202_users WHERE user_id IN (1, 2)');
+        self::fixture("INSERT INTO 202_users SET user_id=1, user_name='store-owner', user_email='owner@example.com', user_active=1, user_deleted=0, user_timezone='UTC'");
+        self::fixture("INSERT INTO 202_users SET user_id=2, user_name='other-owner', user_email='other@example.com', user_active=1, user_deleted=0, user_timezone='UTC'");
+        self::fixture('DELETE FROM 202_users_pref WHERE user_id IN (1, 2)');
+        self::fixture("INSERT INTO 202_users_pref SET user_id=1, user_pref_privacy='disabled', user_account_currency='USD'");
+        self::fixture("INSERT INTO 202_users_pref SET user_id=2, user_pref_privacy='disabled', user_account_currency='USD'");
+        $this->google = new FakeGoogleAds();
+        $this->seedGeo();
+    }
+
+    protected function tearDown(): void
+    {
+        if (self::$db !== null) {
+            foreach ($this->regions as $id) {
+                self::$db->query("DELETE FROM 202_locations_region WHERE region_id = $id");
+            }
+            foreach ($this->countries as $id) {
+                self::$db->query("DELETE FROM 202_locations_country WHERE country_id = $id");
+            }
+        }
+    }
+
+    /**
+     * Three US states, judged at the region level two months on: California
+     * sells far better than the account, Illinois about as well, Texas
+     * spends for two sales.
+     */
+    private function seedGeo(): void
+    {
+        $this->countries = ['US' => 97101, 'CA' => 97102];
+        $this->regions = ['California' => 97201, 'Texas' => 97202, 'Illinois' => 97203];
+        $this->tearDown();
+        foreach (['US' => 'United States', 'CA' => 'Canada'] as $code => $name) {
+            self::fixture('INSERT INTO 202_locations_country SET country_id = ' . $this->countries[$code] . ", country_code = '$code', country_name = '$name'");
+        }
+        foreach ($this->regions as $name => $regionId) {
+            self::fixture("INSERT INTO 202_locations_region SET region_id = $regionId, main_country_id = " . $this->countries['US'] . ", region_name = '$name'");
+        }
+        $at = time() - 60 * 86400;
+        $click = 700000;
+        foreach ([['California', 600.0, 40, 2000.0], ['Texas', 1000.0, 2, 100.0], ['Illinois', 1000.0, 30, 1500.0]] as [$region, $cost, $leads, $income]) {
+            foreach ([1, 2] as $user) {
+                $click++;
+                // The other account's rows are where user 1's are: never in user 1's answer.
+                $leadsHere = $user === 1 ? $leads : 500;
+                self::fixture("INSERT INTO 202_dataengine SET user_id = $user, click_id = $click, click_time = $at, ppc_account_id = " . self::SOURCE . ', keyword_id = 0, clicks = 10,'
+                    . ' country_id = ' . $this->countries['US'] . ', region_id = ' . $this->regions[$region] . ', city_id = 0,'
+                    . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0, utm_source_id = 0, rotator_id = 0, rule_id = 0,'
+                    . " click_out = 1, leads = $leadsHere, click_lead = 0, click_filtered = 0, click_bot = 0, payout = 0, income = $income, cost = $cost");
+                self::fixture("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $click, campaign_id = 1, click_payout = $income, click_time = $at,"
+                    . " conv_time = $at, currency = 'USD', payable = 1, time_difference = '', pixel_type = 0, user_agent = '', dedupe_key = 'gb-$click'");
+            }
+        }
+    }
+
+    private function destination(int $user = 1, bool $connected = true): int
+    {
+        $store = new DestinationStore(new Connection(self::$db));
+        $id = (int) $store->create($user, GoogleAdsDestination::TYPE, 'Search', ['customer_id' => FakeGoogleAds::CUSTOMER, 'conversion_action' => '987654'], self::CREDENTIALS, time())['destination_id'];
+        if ($connected) {
+            self::assertTrue($store->authorise($user, $id, self::REFRESH, time()));
+        }
+
+        return $id;
+    }
+
+    private function api(): DestinationsController
+    {
+        return new DestinationsController(self::$db, 1, null, $this->google->bids());
+    }
+
+    /** @return array<string, string> */
+    private function report(): array
+    {
+        return ['level' => 'region', 'ppc_account_id' => (string) self::SOURCE, 'time_from' => (string) (time() - 90 * 86400), 'time_to' => (string) time()];
+    }
+
+    /** @return array<string, string> the field errors of a refused call */
+    private static function refused(callable $call): array
+    {
+        try {
+            $call();
+        } catch (ValidationException $e) {
+            return $e->getFieldErrors();
+        }
+        self::fail('not refused');
+    }
+
+    public function testAPreviewWritesNothingAndApplyingWritesExactlyWhatItShowed(): void
+    {
+        $id = $this->destination();
+        $judged = array_column((new ReportsController(self::$db, 1))->geo($this->report())['data'], null, 'location');
+        self::assertSame('scale', $judged['California, United States']['class']);
+        self::assertContains($judged['Texas, United States']['class'], ['pull', 'exclude']);
+
+        $preview = $this->api()->googleAdsGeoBids($id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()], true)['data'];
+
+        self::assertTrue($preview['dry_run']);
+        self::assertSame(['accepted' => true, 'message' => null], $preview['google_check']);
+        self::assertNull($preview['plan_matches']);
+        self::assertSame(['level' => 'region', 'metric' => 'cpa', 'target' => $preview['report']['target'], 'all_traffic_sources' => false], $preview['report']);
+        $byLocation = array_column($preview['changes'], null, 'location');
+        self::assertSame(['add_bid', '21137', 'United States'], [$byLocation['California, United States']['action'], $byLocation['California, United States']['google_location']['id'], $byLocation['California, United States']['via']]);
+        self::assertEqualsWithDelta($judged['California, United States']['bid_adjustment'], $byLocation['California, United States']['to'], 1e-9, 'the bid written is the one judged');
+        self::assertArrayHasKey('Texas, United States', $byLocation);
+        self::assertArrayNotHasKey('Illinois, United States', $byLocation, $judged['Illinois, United States']['class'] . ' is not written');
+        self::assertSame([], $this->google->writes(), 'a preview writes nothing');
+        self::assertSame(['1'], array_column($this->google->criteria, 'id'));
+        // The account's own manager is not asked for: the destination has none.
+        self::assertArrayNotHasKey('login-customer-id', $this->google->headers[1]);
+
+        // A plan that is not the preview's is refused before anything is written.
+        try {
+            $this->api()->googleAdsGeoBids($id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report(), 'plan' => '0123456789abcdef'], false);
+            self::fail('a plan nobody previewed was applied');
+        } catch (ConflictException $e) {
+            self::assertSame(['plan' => $preview['plan'], 'previewed' => '0123456789abcdef'], $e->getDetails());
+        }
+        self::assertSame([], $this->google->writes());
+
+        $applied = $this->api()->googleAdsGeoBids($id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report(), 'plan' => $preview['plan']], false)['data'];
+
+        self::assertFalse($applied['dry_run']);
+        self::assertSame($preview['changes'], $applied['applied']);
+        self::assertCount(1, $this->google->writes());
+        self::assertArrayHasKey('21137', $this->google->criteria);
+
+        // Previewed again, nothing is left to write, and the old plan no longer matches.
+        $after = $this->api()->googleAdsGeoBids($id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report(), 'plan' => $preview['plan']], true)['data'];
+        self::assertSame([], $after['changes']);
+        self::assertFalse($after['plan_matches']);
+    }
+
+    public function testTheBodyIsReadStrictlyAndTheTrafficSourceIsNamed(): void
+    {
+        $id = $this->destination();
+        $call = fn (array $body, bool $dryRun = true) => $this->api()->googleAdsGeoBids($id, $body, $dryRun);
+        $campaign = ['campaign_id' => FakeGoogleAds::CAMPAIGN];
+
+        self::assertArrayHasKey('report', self::refused(fn () => $call($campaign + ['report' => ['level' => 'region']])));
+        self::assertArrayHasKey('campaign', self::refused(fn () => $call($campaign + ['report' => $this->report(), 'campaign' => 'x'])));
+        self::assertArrayHasKey('report.ppc_acount_id', self::refused(fn () => $call($campaign + ['report' => ['ppc_acount_id' => '70']])));
+        self::assertArrayHasKey('report.level', self::refused(fn () => $call($campaign + ['report' => ['level' => ['region']] + $this->report()])));
+        self::assertArrayHasKey('campaign_id', self::refused(fn () => $call(['campaign_id' => '12abc', 'report' => $this->report()])));
+        self::assertArrayHasKey('campaign_id', self::refused(fn () => $call(['report' => $this->report()])));
+        self::assertArrayHasKey('plan', self::refused(fn () => $call($campaign + ['report' => $this->report()], false)));
+        self::assertArrayHasKey('plan', self::refused(fn () => $call($campaign + ['report' => $this->report(), 'plan' => 'PLAN'])));
+        self::assertArrayHasKey('all_traffic_sources', self::refused(fn () => $call($campaign + ['report' => $this->report(), 'all_traffic_sources' => 'false'])));
+        self::assertSame([], $this->google->queries, 'nothing is asked of Google for a body that is refused');
+
+        // Every source's clicks only when asked for in so many words.
+        $all = $call($campaign + ['report' => ['level' => 'region', 'time_from' => (string) (time() - 90 * 86400)], 'all_traffic_sources' => true])['data'];
+        self::assertTrue($all['report']['all_traffic_sources']);
+        // A number where the report's query string has text is read as that text.
+        self::assertSame('region', $call(['campaign_id' => (int) FakeGoogleAds::CAMPAIGN, 'report' => ['ppc_account_id' => self::SOURCE] + $this->report()])['data']['report']['level']);
+    }
+
+    public function testOnlyTheAccountsConnectedGoogleAdsDestinationIsUsed(): void
+    {
+        $theirs = $this->destination(user: 2);
+        $unconnected = $this->destination(connected: false);
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+
+        foreach ([fn () => $this->api()->googleAdsGeoBids($theirs, $body, true), fn () => $this->api()->googleAdsCampaigns($theirs), fn () => $this->api()->googleAdsGeoBids(999999, $body, true)] as $call) {
+            try {
+                $call();
+                self::fail('another account\'s destination was used');
+            } catch (NotFoundException) {
+            }
+        }
+        self::assertStringContainsString('not connected yet', self::refused(fn () => $this->api()->googleAdsGeoBids($unconnected, $body, true))['status']);
+        self::assertSame([], $this->google->queries);
+
+        $campaigns = $this->api()->googleAdsCampaigns($this->destination())['data'];
+        self::assertSame(FakeGoogleAds::CUSTOMER, $campaigns['customer_id']);
+        self::assertSame([FakeGoogleAds::CAMPAIGN], array_column($campaigns['campaigns'], 'id'));
+    }
+
+    /**
+     * Geo Confidence's panel: the preview's form carries the report, the
+     * campaign and the plan, and posted back as a browser would, applies
+     * exactly what was shown; posted again, nothing more is written.
+     */
+    public function testThePagePanelAppliesWhatItsPreviewShowed(): void
+    {
+        require_once dirname(__DIR__, 2) . '/tracking202/analyze/GeoGoogleAdsPanel.php';
+        $id = $this->destination();
+        $listed = GeoGoogleAdsPanel::campaigns($this->api(), $id);
+        self::assertNull($listed['error']);
+        self::assertSame([FakeGoogleAds::CAMPAIGN], array_column($listed['data']['campaigns'], 'id'));
+
+        $preview = GeoGoogleAdsPanel::preview($this->api(), $id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report(), 'all_traffic_sources' => false]);
+        self::assertNull($preview['error']);
+        $changes = $preview['data']['changes'];
+        self::assertNotSame([], $changes);
+        $table = GeoGoogleAdsPanel::table($changes, 'changes');
+        foreach ($changes as $change) {
+            self::assertStringContainsString(htmlspecialchars($change['location'], ENT_QUOTES), $table);
+        }
+        self::assertSame([], $this->google->writes());
+
+        // The apply form's fields, read back as PHP reads a post.
+        $form = GeoGoogleAdsPanel::carried('tok', $id, FakeGoogleAds::CAMPAIGN, $this->report(), false)
+            . '<input type="hidden" name="gads_plan" value="' . $preview['data']['plan'] . '">';
+        preg_match_all('/<input type="hidden" name="([^"]+)" value="([^"]*)">/', $form, $fields, PREG_SET_ORDER);
+        parse_str(implode('&', array_map(static fn (array $f): string => rawurlencode(html_entity_decode($f[1], ENT_QUOTES)) . '=' . rawurlencode(html_entity_decode($f[2], ENT_QUOTES)), $fields)), $post);
+        self::assertSame([(string) $id, FakeGoogleAds::CAMPAIGN, $this->report()], [$post['gads_destination'], $post['gads_campaign'], GeoGoogleAdsPanel::report($post['gads_report'])]);
+        self::assertArrayNotHasKey('gads_all_sources', $post);
+        // What does not come back as an object of text is refused, never read as no filters.
+        foreach ([null, ['level' => 'region'], '', '[]', '["region"]', '{"level":2}', '{"level":["region"]}', '{"level":"region"', 'null'] as $bad) {
+            self::assertNull(GeoGoogleAdsPanel::report($bad), var_export($bad, true));
+        }
+        self::assertSame([], GeoGoogleAdsPanel::report('{}'));
+
+        $body = ['campaign_id' => $post['gads_campaign'], 'report' => GeoGoogleAdsPanel::report($post['gads_report']), 'all_traffic_sources' => false, 'plan' => $post['gads_plan']];
+        $applied = GeoGoogleAdsPanel::apply($this->api(), $id, $body);
+        self::assertNull($applied['error']);
+        self::assertSame($changes, $applied['data']['applied']);
+        self::assertCount(1, $this->google->writes());
+
+        // The same form posted twice: the plan no longer matches, and nothing more is written.
+        $again = GeoGoogleAdsPanel::apply($this->api(), $id, $body);
+        self::assertNull($again['data']);
+        self::assertStringContainsString('Nothing was changed; preview again.', (string) $again['error']);
+        self::assertCount(1, $this->google->writes());
+
+        // A refused body names its field; a destination refusal speaks for itself.
+        self::assertStringStartsWith('report.levle: ', (string) GeoGoogleAdsPanel::preview($this->api(), $id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => ['levle' => 'region']])['error']);
+        self::assertStringStartsWith('Google Ads is not connected yet', (string) GeoGoogleAdsPanel::campaigns($this->api(), $this->destination(connected: false))['error']);
+        self::assertSame('none', GeoGoogleAdsPanel::bid(null));
+        self::assertSame(['+25%', '-10%'], [GeoGoogleAdsPanel::bid(0.25), GeoGoogleAdsPanel::bid(-0.1)]);
+    }
+}

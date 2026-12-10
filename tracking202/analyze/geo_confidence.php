@@ -14,17 +14,23 @@
 
 declare(strict_types=1);
 
+use Api\V3\Controllers\DestinationsController;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationStore;
+use Prosper202\Http\PostedId;
 use Prosper202\Report\Geo\MoveHeadline;
 use Prosper202\Report\Geo\WorldMap;
 use Tracking202\Analyze\AnalyzeReportController;
+use Tracking202\Analyze\GeoGoogleAdsPanel;
 use Tracking202\Report\ReportFilterInput;
 use Tracking202\Report\ReportPrefsStore;
 
 $rootPath = dirname(__DIR__, 2);
 include_once $rootPath . '/202-config/connect.php';
 require_once __DIR__ . '/AnalyzeReportController.php';
+require_once __DIR__ . '/GeoGoogleAdsPanel.php';
 
 AUTH::require_user();
 AUTH::require_permissions('access_to_campaign_data');
@@ -66,6 +72,11 @@ $self = $base . '/tracking202/analyze/geo_confidence.php';
 $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
 $accountId = (int) ($_SESSION['user_own_id'] ?? 0);
+// The report's parameters, as the Apply to Google Ads preview sends them on.
+$reportParams = array_filter([
+    'time_from' => (string) $time['from'],
+    'time_to' => (string) $time['to'],
+] + $asked, static fn (string $v): bool => $v !== '');
 $report = null;
 $fieldErrors = [];
 $currency = 'USD';
@@ -74,17 +85,76 @@ try {
     $lists = array_intersect_key($store->lists($accountId), $lists) + $lists;
     $reports = new ReportsController($db, $accountId);
     $currency = $reports->accountCurrency();
-    $report = $reports->geo(array_filter([
-        'time_from' => (string) $time['from'],
-        'time_to' => (string) $time['to'],
-        'compare' => 'previous',
-    ] + $asked, static fn (string $v): bool => $v !== ''));
+    $report = $reports->geo(['compare' => 'previous'] + $reportParams);
 } catch (ValidationException $invalid) {
     $fieldErrors = $invalid->getFieldErrors() ?: ['level' => $invalid->getMessage()];
 } catch (\Throwable $failure) {
     error_log('Analyze geo confidence report failed: ' . $failure->getMessage());
     $report = null;
 }
+// Apply to Google Ads: the calls written to one campaign of a connected
+// Google Ads destination, previewed first, then applied with the preview's
+// plan (POST /destinations/{id}/google-ads/geo-bids's own controller).
+$token = is_string($_SESSION['token'] ?? null) ? $_SESSION['token'] : '';
+$gads = [
+    'allowed' => $userObj instanceof \User && $userObj->hasPermission('access_to_setup_section'),
+    'destinations' => [], 'waiting' => 0, 'destination' => null, 'campaign' => '', 'all_sources' => false,
+    'report' => $reportParams, 'campaigns' => null, 'preview' => null, 'applied' => null, 'error' => null,
+];
+if ($gads['allowed']) {
+    $destinationsController = new DestinationsController($db, $userId);
+    try {
+        [$gads['destinations'], $gads['waiting']] = GeoGoogleAdsPanel::destinations(new DestinationStore(new Connection($db)), $userId);
+    } catch (\Throwable $failure) {
+        error_log(p202UncaughtLogLine('Analyze geo confidence: the Google Ads destinations could not be read', $failure));
+        $gads['error'] = 'Your Google Ads destinations could not be read. Try again in a moment; if it keeps happening, the server log says why.';
+    }
+    $posted = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? ($_POST['gads_action'] ?? null) : null;
+    if ($posted !== null && $gads['error'] === null) {
+        $destinationId = PostedId::read($_POST['gads_destination'] ?? null);
+        $campaignId = $_POST['gads_campaign'] ?? null;
+        $postedReport = GeoGoogleAdsPanel::report($_POST['gads_report'] ?? null);
+        $allSources = $_POST['gads_all_sources'] ?? null;
+        $plan = $_POST['gads_plan'] ?? null;
+        $refusal = match (true) {
+            !AUTH::csrf_token_matches($_POST['token'] ?? null) => 'Nothing was sent to Google Ads: the page had been open too long. Preview again.',
+            $posted !== 'preview' && $posted !== 'apply' => 'Nothing was sent to Google Ads: the form asked for neither a preview nor an apply.',
+            $destinationId === null || !isset($gads['destinations'][$destinationId]) => 'Nothing was sent to Google Ads: that is not one of your connected Google Ads destinations.',
+            !is_string($campaignId) || trim($campaignId) === '' => 'Nothing was sent to Google Ads: choose a campaign.',
+            $postedReport === null => 'Nothing was sent to Google Ads: the report\'s settings did not come back whole. Preview again.',
+            $allSources !== null && $allSources !== '1' => 'Nothing was sent to Google Ads: "every traffic source" must be ticked or not.',
+            $allSources === null && !isset($postedReport['ppc_account_id']) && !isset($postedReport['ppc_network_id'])
+                => 'Nothing was sent to Google Ads: pick the traffic source account Google sends in the filters above, or tick "Judge on every traffic source\'s clicks" under Advanced.',
+            $posted === 'apply' && !is_string($plan) => 'Nothing was applied: the preview\'s plan did not come back. Preview again.',
+            default => null,
+        };
+        if ($refusal !== null) {
+            $gads['error'] = $refusal;
+        } else {
+            $gads['destination'] = $destinationId;
+            $gads['campaign'] = trim($campaignId);
+            $gads['all_sources'] = $allSources === '1';
+            $gads['report'] = array_map('strval', $postedReport);
+            $payload = ['campaign_id' => $gads['campaign'], 'report' => $gads['report'], 'all_traffic_sources' => $gads['all_sources']];
+            $answer = $posted === 'apply'
+                ? GeoGoogleAdsPanel::apply($destinationsController, $destinationId, $payload + ['plan' => $plan])
+                : GeoGoogleAdsPanel::preview($destinationsController, $destinationId, $payload);
+            $gads['error'] = $answer['error'];
+            $gads[$posted === 'apply' ? 'applied' : 'preview'] = $answer['data'];
+        }
+    } elseif (array_key_exists('gads', $_GET) && $gads['error'] === null) {
+        $destinationId = PostedId::read($_GET['gads']);
+        if ($destinationId === null || !isset($gads['destinations'][$destinationId])) {
+            $gads['error'] = 'That is not one of your connected Google Ads destinations.';
+        } else {
+            $gads['destination'] = $destinationId;
+            $answer = GeoGoogleAdsPanel::campaigns($destinationsController, $destinationId);
+            $gads['error'] = $answer['error'];
+            $gads['campaigns'] = $answer['data'];
+        }
+    }
+}
+
 $money = static fn (float $amount): string => $e(dollar_format($amount, $currency));
 $unplacedLine = static function (array $unplaced) use ($money): string {
     $clicks = (int) $unplaced['total_clicks'];
@@ -411,6 +481,129 @@ template_top('Geo Confidence');
     <?php if ($report['judged'] && (int) $report['totals']['no_cost']['locations'] > 0) { ?>
         <p class="form-text">A location with no cost recorded is Too early: nothing says what a sale costs
             there, so it is left out of your average too.</p>
+    <?php } ?>
+
+    <?php
+    // Apply to Google Ads (GeoGoogleAdsPanel): nothing is written before Apply.
+    $acting = $report['judged'] ? count(array_filter($report['data'], static fn (array $r): bool => in_array($r['class'], ['scale', 'pull', 'exclude'], true))) : 0;
+    if ($gads['allowed'] && ($acting > 0 || $gads['preview'] !== null || $gads['applied'] !== null || $gads['error'] !== null)) {
+        $query = array_diff_key($_GET, ['gads' => true]);
+        $postTo = $self . ($query === [] ? '' : '?' . http_build_query($query));
+        $campaignsLink = static fn (int $id): string => $self . '?' . http_build_query($query + ['gads' => (string) $id]) . '#geo-google-ads';
+        ?>
+        <div class="p202-panel mt-4" id="geo-google-ads">
+            <div class="p202-panel__head"><h2 class="p202-panel__title">Apply to Google Ads</h2></div>
+            <div class="p202-panel__body">
+                <?php if ($gads['error'] !== null) {
+                    echo p202_flash('bad', $gads['error']);
+                }
+                if ($gads['applied'] !== null) {
+                    $applied = $gads['applied'];
+                    $done = $applied['applied'];
+                    echo p202_flash('good', $done === []
+                        ? 'Nothing needed changing in ' . $applied['campaign']['name'] . '.'
+                        : 'Applied ' . count($done) . (count($done) === 1 ? ' change' : ' changes') . ' to ' . $applied['campaign']['name'] . '. Read back from Google Ads, the campaign shows each one.');
+                    if ($done !== []) {
+                        echo GeoGoogleAdsPanel::table($done, 'The changes applied to the campaign');
+                    }
+                } elseif ($gads['preview'] !== null) {
+                    $preview = $gads['preview'];
+                    $changes = $preview['changes'];
+                    $check = $preview['google_check'];
+                    foreach ($preview['warnings'] as $warning) {
+                        echo p202_flash('warn', (string) $warning);
+                    }
+                    if ($check['accepted'] === false) {
+                        echo p202_flash('bad', 'Google Ads would refuse these changes: ' . (string) $check['message']);
+                    } elseif ($check['accepted'] === null && $changes !== []) {
+                        echo p202_flash('warn', 'Google Ads could not check these changes just now: ' . (string) $check['message']);
+                    } ?>
+                    <p class="mb-2"><?php echo $changes === []
+                        ? 'Nothing to change in <strong>' . $e($preview['campaign']['name']) . '</strong>: its bids and exclusions already match these calls, or none of them can be written to it.'
+                        : 'These ' . count($changes) . ' changes would be written to <strong>' . $e($preview['campaign']['name']) . '</strong>. Nothing has been sent yet.'; ?></p>
+                    <?php if ($changes !== []) {
+                        echo GeoGoogleAdsPanel::table($changes, 'The changes Apply would write to the campaign');
+                    }
+                    if ($preview['left_alone'] !== []) { ?>
+                        <details class="p202-disclosure mb-3">
+                            <summary><?php echo count($preview['left_alone']) . (count($preview['left_alone']) === 1 ? ' location left alone' : ' locations left alone'); ?></summary>
+                            <div class="p202-disclosure__body">
+                                <ul class="mb-0">
+                                    <?php foreach ($preview['left_alone'] as $alone) { ?>
+                                        <li><?php echo $e($alone['location']); ?>: <?php echo $e($alone['reason']); ?></li>
+                                    <?php } ?>
+                                </ul>
+                            </div>
+                        </details>
+                    <?php }
+                    if ($changes !== [] && $check['accepted'] !== false) { ?>
+                        <form method="post" action="<?php echo $e($postTo); ?>#geo-google-ads">
+                            <?php echo GeoGoogleAdsPanel::carried($token, (int) $gads['destination'], $gads['campaign'], $gads['report'], $gads['all_sources']); ?>
+                            <input type="hidden" name="gads_action" value="apply">
+                            <input type="hidden" name="gads_plan" value="<?php echo $e($preview['plan']); ?>">
+                            <div class="p202-form-actions">
+                                <button type="submit" class="btn btn-primary">Apply <?php echo count($changes) . (count($changes) === 1 ? ' change' : ' changes'); ?></button>
+                                <a class="btn btn-secondary" href="<?php echo $e($campaignsLink((int) $gads['destination'])); ?>">Choose another campaign</a>
+                            </div>
+                            <div class="form-text mt-2">If the campaign or these figures change before you press Apply, nothing is written and you are asked to preview again.</div>
+                        </form>
+                    <?php } else { ?>
+                        <a class="btn btn-secondary" href="<?php echo $e($campaignsLink((int) $gads['destination'])); ?>">Choose another campaign</a>
+                    <?php }
+                } elseif ($gads['campaigns'] !== null) {
+                    foreach ($gads['campaigns']['notes'] as $note) {
+                        echo p202_flash('warn', (string) $note);
+                    }
+                    $options = [];
+                    foreach ($gads['campaigns']['campaigns'] as $campaign) {
+                        $options[(string) $campaign['id']] = (string) $campaign['name'] . ($campaign['status'] === 'PAUSED' ? ' (paused)' : '')
+                            . ($campaign['note'] !== null ? ': ' . (string) $campaign['note'] : '');
+                    }
+                    if ($options === []) {
+                        echo '<p class="mb-0">This Google Ads account has no enabled or paused campaign.</p>';
+                    } else { ?>
+                        <form method="post" action="<?php echo $e($postTo); ?>#geo-google-ads">
+                            <input type="hidden" name="token" value="<?php echo $e($token); ?>">
+                            <input type="hidden" name="gads_action" value="preview">
+                            <input type="hidden" name="gads_destination" value="<?php echo (int) $gads['destination']; ?>">
+                            <?php echo GeoGoogleAdsPanel::reportField($gads['report']); ?>
+                            <label class="form-label" for="geo-gads-campaign">Campaign</label>
+                            <select class="form-select mb-2" id="geo-gads-campaign" name="gads_campaign" required>
+                                <option value="">Choose a campaign</option>
+                                <?php foreach ($options as $id => $label) { ?>
+                                    <option value="<?php echo $e($id); ?>"><?php echo $e($label); ?></option>
+                                <?php } ?>
+                            </select>
+                            <?php if (!isset($gads['report']['ppc_account_id'])) {
+                                echo p202_flash('warn', 'Pick the traffic source account Google sends above, so only Google\'s clicks decide this campaign\'s bids.');
+                            } ?>
+                            <details class="p202-disclosure mb-3">
+                                <summary>Advanced</summary>
+                                <div class="p202-disclosure__body">
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="geo-gads-all" name="gads_all_sources" value="1">
+                                        <label class="form-check-label" for="geo-gads-all">Judge on every traffic source's clicks</label>
+                                        <div class="form-text">Off: the report must name Google's traffic source account, so another source's sales do not move Google's bids.</div>
+                                    </div>
+                                </div>
+                            </details>
+                            <div class="p202-form-actions"><button type="submit" class="btn btn-primary">Preview changes</button></div>
+                        </form>
+                    <?php }
+                } elseif ($gads['destinations'] === []) { ?>
+                    <p class="mb-0"><?php echo $gads['waiting'] > 0
+                        ? 'Your Google Ads destination is not connected yet. Connect it on <a href="' . $e($base . '/tracking202/setup/destinations.php') . '">Setup › Destinations</a> to write these calls to a campaign.'
+                        : 'Add a Google Ads destination on <a href="' . $e($base . '/tracking202/setup/destinations.php') . '">Setup › Destinations</a> to write these bids and exclusions to a campaign in one step.'; ?></p>
+                <?php } else { ?>
+                    <p class="mb-2">Write these calls to one Google Ads campaign: bid changes where it already shows, and exclusions that never cover a place it targets. You see every change before anything is sent.</p>
+                    <div class="p202-form-actions">
+                        <?php foreach ($gads['destinations'] as $id => $name) { ?>
+                            <a class="btn btn-primary" href="<?php echo $e($campaignsLink($id)); ?>">Choose a campaign<?php echo count($gads['destinations']) > 1 ? ' in ' . $e($name) : ''; ?></a>
+                        <?php } ?>
+                    </div>
+                <?php } ?>
+            </div>
+        </div>
     <?php } ?>
 
     <?php $lists = array_filter($report['exports'], static fn (?string $t): bool => $t !== null);

@@ -355,7 +355,13 @@ same user, within 10 minutes), then `p202 destination pick <id> --account
 one account and one action, `pick <id>` alone takes both. `--customer-id`,
 `--login-customer-id` and `--conversion-action` still set the IDs directly.
 The API has the same three as `GET /destinations/{id}/google-ads/accounts`,
-`GET …/google-ads/conversion-actions` and `POST …/google-ads/pick`. Google asks you to allow access to your Google Ads
+`GET …/google-ads/conversion-actions` and `POST …/google-ads/pick`.
+
+A connected Google Ads destination with an account picked can also take
+Geo Confidence's calls (Analyze › Geo Confidence): its *Apply to Google Ads*
+panel previews and writes location bid adjustments and exclusions to one of
+the account's campaigns. See "Writing the calls to a Google Ads campaign" in
+the reports API documentation (`documentation/api/11-reports.md`). Google asks you to allow access to your Google Ads
 account and sends you back to the callback, which stores the refresh token.
 Until then
 the destination's status is `needs_authorisation` and its conversions wait

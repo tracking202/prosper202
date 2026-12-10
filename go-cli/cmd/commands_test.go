@@ -158,7 +158,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
-const briefCatalogBudget = 38900
+// Raised to 39,050 for `p202 destination campaigns` and `geo-bids`, bringing it to 38,990.
+const briefCatalogBudget = 39050
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
