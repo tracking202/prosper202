@@ -9,13 +9,20 @@ use Prosper202\Report\Waste\WasteModel;
 use Prosper202\Report\Waste\WasteScorer;
 
 /**
- * "90% sure it loses money" has to mean it: a row whose true cost per
- * conversion is exactly its target is called waste at most one time in ten,
- * at every spend, and a row that beats its target less often still. The
- * chance is summed exactly over the row's Poisson conversion count, not
- * drawn, so it holds for every spend on the grid, including 1.3-1.4 times
- * the target, where a prior of one conversion at the target called about a
- * quarter of such rows waste.
+ * "90% sure it loses money" has to mean it: on an account whose rows run at
+ * their target, a row whose true cost per conversion is exactly its target
+ * is called waste at most one time in ten, at every spend, and a row that
+ * beats its target less often still. The chance is summed exactly over the
+ * row's Poisson conversion count, not drawn, so it holds for every spend on
+ * the grid, including 1.3-1.4 times the target, where a prior of one
+ * conversion at the target called about a quarter of such rows waste.
+ *
+ * The odds start from the account's rows (WasteScorer::fitted(), here with
+ * none to fit, so from the account's totals): where the account's rows run
+ * at twice their target, a row with little spend of its own is read like
+ * them, and one at its target is called more often than one time in ten.
+ * The share of calls that are wrong across the account's own rows is what
+ * WasteCalibrationTest holds.
  */
 final class WasteNullListingRateTest extends TestCase
 {
@@ -50,10 +57,11 @@ final class WasteNullListingRateTest extends TestCase
     public static function models(): array
     {
         return [
-            'cpa, target $50' => [new WasteScorer(WasteModel::settle(50.0, null, null, 10000.0, 200.0, 0.0)), 50.0, null],
+            'cpa, target $50' => [WasteScorer::fitted(WasteModel::settle(50.0, null, null, 10000.0, 200.0, 0.0), []), 50.0, null],
             // Break-even on $50 a sale: every row's target is $50 a conversion.
-            'roas, break-even' => [new WasteScorer(WasteModel::settle(null, null, null, 10000.0, 200.0, 10000.0)), 50.0, 50.0],
-            'roas 2, $100 a sale' => [new WasteScorer(WasteModel::settle(null, 2.0, null, 10000.0, 100.0, 10000.0)), 50.0, 100.0],
+            'roas, break-even' => [WasteScorer::fitted(WasteModel::settle(null, null, null, 10000.0, 200.0, 10000.0), []), 50.0, 50.0],
+            // ROAS 2 on $100 a sale, on an account at $50 a sale: every row's target is $50 a conversion.
+            'roas 2, $100 a sale' => [WasteScorer::fitted(WasteModel::settle(null, 2.0, null, 10000.0, 200.0, 20000.0), []), 50.0, 100.0],
         ];
     }
 
@@ -82,8 +90,10 @@ final class WasteNullListingRateTest extends TestCase
     {
         [$scorer, $target, $value] = self::models()['cpa, target $50'];
         self::assertGreaterThan(0.9, self::wasteRate($scorer, $target, 2.0 * $target, 60.0, $value));
-        // No sale on 2.31 times the target: 1 - e^-2.31 is just over 90% sure.
-        self::assertSame(WasteScorer::VERDICT_WASTE, $scorer->judge(2.31 * $target, 0.0, 0.0)['verdict']);
-        self::assertNotSame(WasteScorer::VERDICT_WASTE, $scorer->judge(2.29 * $target, 0.0, 0.0)['verdict']);
+        // A row with no sale is waste from the spend its own odds reach 90% at, and not a cent before.
+        $need = $scorer->judge(0.0, 0.0, 0.0)['spend_to_be_sure'];
+        self::assertSame(WasteScorer::VERDICT_WASTE, $scorer->judge($need, 0.0, 0.0)['verdict']);
+        self::assertNotSame(WasteScorer::VERDICT_WASTE, $scorer->judge($need - 0.01, 0.0, 0.0)['verdict']);
+        self::assertLessThan(10.0 * $target, $need);
     }
 }

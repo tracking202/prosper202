@@ -1209,9 +1209,9 @@ func init() {
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
 		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +
 		"in its reason): the chance its true cost per conversion is above break-even, read from `p202 report waste` for the\n" +
-		"same window, filters, clicks and payout. The odds come from the row's own traffic alone, so a row truly at\n" +
-		"break-even is called 90% sure at most one time in ten. Rows under --min-sure (default 90) aren't listed; a\n" +
-		"stderr note counts them.\n" +
+		"same window, filters, clicks and payout. A row with a few clicks starts out as the breakdown's typical row and\n" +
+		"its own traffic moves it, so it is not called a loser on noise. Rows under --min-sure (default 90) aren't listed;\n" +
+		"a stderr note counts them.\n" +
 		"On a server without the waste report, or a key whose role may not read it, the rows are listed without odds.\n\n" +
 		triageReadNote
 	winners := triageCmd("winners", "Rows to SCALE: profitable, converting keywords/geos; closers come back as CLOSER", true)

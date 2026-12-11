@@ -14,30 +14,27 @@ final class WasteModelTest extends TestCase
     {
         $m = WasteModel::settle(null, null, null, 1000.0, 10.0, 2000.0);
         self::assertSame(WasteModel::MODE_ROAS, $m->mode);
-        self::assertSame(100.0, $m->priorCpa);
         // No sales of its own: worth one account-average sale ($200).
         self::assertSame(200.0, $m->valuePerConversion(0.0, 0.0));
         // One $900 sale is pulled toward the average: (900 + 200) / 2.
         self::assertSame(550.0, $m->valuePerConversion(1.0, 900.0));
         self::assertSame(550.0, $m->targetCostFor(1.0, 900.0));
-        self::assertSame(400.0, $m->overspend(500.0, 1.0, 100.0));
-        self::assertSame(0.0, $m->overspend(50.0, 1.0, 100.0));
+        // The account's own rate, half a conversion added, centres a prior with nothing to fit.
+        self::assertSame(10.5 / 1000.0, $m->fallbackRate());
     }
 
     public function testTargetRoasRaisesTheBar(): void
     {
         $m = WasteModel::settle(null, 2.0, null, 1000.0, 10.0, 2000.0);
         self::assertSame(100.0, $m->targetCostFor(0.0, 0.0));
-        self::assertSame(150.0, $m->overspend(300.0, 1.0, 300.0));
-        self::assertSame(2.0, $m->describe()['target_roas']);
+        self::assertSame(2.0, $m->describe([])['target_roas']);
     }
 
     public function testPayoutValuesEveryConversionTheSame(): void
     {
         $m = WasteModel::settle(null, null, 25.0, 100.0, 0.0, 0.0);
-        self::assertSame(25.0, $m->priorCpa);
         self::assertSame(25.0, $m->valuePerConversion(3.0, 999.0));
-        self::assertSame(25.0, $m->overspend(100.0, 3.0, 999.0));
+        self::assertSame(25.0, $m->targetCostFor(3.0, 999.0));
     }
 
     public function testCpaModeIgnoresIncome(): void
@@ -46,16 +43,18 @@ final class WasteModelTest extends TestCase
         self::assertSame(WasteModel::MODE_CPA, $m->mode);
         self::assertNull($m->valuePerConversion(1.0, 500.0));
         self::assertSame(50.0, $m->targetCostFor(1.0, 500.0));
-        self::assertSame(200.0, $m->overspend(300.0, 2.0, 5000.0));
-        $d = $m->describe();
+        $d = $m->describe(['rows' => 3]);
         self::assertSame('cpa', $d['mode']);
         self::assertNull($d['target_roas']);
-        self::assertSame(50.0, $d['prior_cpa']);
+        self::assertSame(['rows' => 3], $d['prior']);
+        self::assertSame(WasteModel::FALSE_SHARE_MAX, $d['false_share_max']);
+        self::assertSame(0.75, $d['bid_quantile']);
+        self::assertArrayNotHasKey('prior_cpa', $d, 'no row starts from one conversion at a set cost any more');
     }
 
-    public function testCpaWithNoAccountConversionsUsesTheTargetAsThePrior(): void
+    public function testAnAccountWithNoSpendCentresOnItsTarget(): void
     {
-        self::assertSame(40.0, WasteModel::settle(40.0, null, null, 300.0, 0.0, 0.0)->priorCpa);
+        self::assertSame(1.0 / 40.0, WasteModel::settle(40.0, null, null, 0.0, 0.0, 0.0)->fallbackRate());
     }
 
     public function testAnAccountThatEarnedNothingCanAffordNothing(): void

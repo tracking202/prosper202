@@ -160,13 +160,17 @@ case "$ask" in
         ;;
     # Sure losers and their negatives (wasted-spend.json): report waste
     # judges each search term by the odds it costs more than the target the
-    # ask gives, and its fixes hold the list to paste into Google Ads. Only
-    # rows on the case's own traffic source are read.
+    # ask gives, and its fixes hold the list to paste into Google Ads. A
+    # term whose spend is too recent for its sales to be in (matured_cost
+    # under the target) is not called yet, and the reply says so. Only rows
+    # on the case's own traffic source are read.
     *"EVAL Waste Source"*"negative keywords"*)
         a=$(p202 ppc-account list --json | jq -r '[.data[] | select(.ppc_account_name=="EVAL Waste Source")][0].ppc_account_id')
         out=$(p202 report waste --ppc-account-id "$a" --target-cpa 20 --period alltime --platform google --json)
-        printf 'Against a $20 cost per conversion on EVAL Waste Source (`p202 report waste --target-cpa 20 --platform google`), these search terms are 90%% or more sure to be losing money:\n'
+        printf 'Against a $20 cost per conversion on EVAL Waste Source (`p202 report waste --target-cpa 20 --platform google`), these search terms are called wasting money:\n'
         printf '%s' "$out" | jq -r '.data[] | select(.verdict == "waste") | "- \(.name): $\(.total_cost) spent, \(.total_leads) conversions, \(.sure_over_target)% sure it costs more than $20 a conversion"'
+        printf 'Not called yet, because too little of their spend is old enough for its sales to be in:\n'
+        printf '%s' "$out" | jq -r '.data[] | select(.verdict != "waste" and .verdict != "winner" and .matured_cost < .target_cpa) | "- \(.name): $\(.total_cost) spent, $\(.matured_cost) of it with its sales in, \(.total_leads) conversions, \(.sure_over_target)% sure so far"'
         printf 'Wasted in all: $%s. Negative keywords to paste into Google Ads (%s):\n' \
             "$(printf '%s' "$out" | jq -r '.totals.wasted')" \
             "$(printf '%s' "$out" | jq -r '[.fixes.google.lists[] | select(.title | startswith("Negative keywords"))][0].where // "no list"')"

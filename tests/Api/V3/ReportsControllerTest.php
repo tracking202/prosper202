@@ -349,16 +349,31 @@ final class ReportsControllerTest extends TestCase
     /**
      * @param list<array<string, mixed>> $otherCurrencies ledger rows in a currency not the account's
      */
-    private function wasteDb(array $otherCurrencies = [], float $accountIncome = 200.0): \mysqli
-    {
+    /**
+     * @param array<string, float> $matured matured_cost by row name, where it is not the row's whole cost
+     * @param list<array<string, mixed>> $lags the delay query's buckets
+     */
+    private function wasteDb(
+        array $otherCurrencies = [],
+        float $accountIncome = 200.0,
+        ?array $matured = [],
+        array $lags = []
+    ): \mysqli {
         $rows = [
             ['id' => 1, 'name' => 'free stuff', 'total_clicks' => 100, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 100],
             ['id' => 2, 'name' => 'running shoes', 'total_clicks' => 50, 'total_leads' => 10, 'total_income' => 200, 'total_cost' => 50],
             ['id' => 3, 'name' => 'free tips', 'total_clicks' => 10, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 10],
         ];
+        foreach ($rows as $i => $row) {
+            if ($matured !== null) {
+                $rows[$i]['matured_cost'] = (string) ($matured[$row['name']] ?? $row['total_cost']);
+            }
+        }
 
         return $this->createMysqliMock([
             'converted_name' => [],
+            // The delay query reads the conversion logs too: it comes first.
+            'lag_bucket' => $lags,
             '202_conversion_logs' => $otherCurrencies,
             'user_account_currency' => [],
             'GROUP BY' => $rows,
@@ -412,6 +427,69 @@ final class ReportsControllerTest extends TestCase
         self::assertSame([[], 0, 3], [$past['data'], $past['listed'], $past['matching']]);
     }
 
+    /**
+     * A click's sales take time to come in, so its spend counts for the
+     * share of them the account's measured delay says are in: a row whose
+     * spend is mostly from the last hours is not waste for selling nothing
+     * yet.
+     */
+    public function testWasteReadsRecentSpendByTheShareOfItsSalesIn(): void
+    {
+        $now = 1_800_000_000;
+        $grown = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste(['target_cpa' => '5'], $now);
+        $byName = array_column($grown['data'], null, 'name');
+        self::assertSame('waste', $byName['free stuff']['verdict']);
+        self::assertSame(100.0, $byName['free stuff']['matured_cost']);
+
+        $young = (new ReportsController($this->wasteDb([], 200.0, ['free stuff' => 3.5]), 1, self::noLedger()))
+            ->waste(['target_cpa' => '5'], $now);
+        $byName = array_column($young['data'], null, 'name');
+        self::assertNotSame('waste', $byName['free stuff']['verdict'], '$3.50 of its $100 has had time to sell');
+        self::assertSame(3.5, $byName['free stuff']['matured_cost']);
+        self::assertSame(100.0, $byName['free stuff']['total_cost']);
+
+        $d = $young['delay'];
+        self::assertIsArray($d, 'a window reaching into the last 30 days reads the delay');
+        self::assertSame(ReportsController::WASTE_HORIZON_DAYS, $d['horizon_days']);
+        self::assertSame(['from' => $now - 120 * 86400, 'to' => $now - 30 * 86400], $d['history_window']);
+        self::assertSame(
+            [0, 0, 0.0, 'days'],
+            [$d['sales_measured'], $d['sales_after_horizon'], $d['measured_weight'], $d['fallback_curve']]
+        );
+
+        // 30 measured sales, all in their first hour, weigh 30 / (30 + 20) against the preset.
+        $lags = [['lag_bucket' => 0, 'sales' => 30], ['lag_bucket' => -1, 'sales' => 2]];
+        $d = (new ReportsController($this->wasteDb([], 200.0, [], $lags), 1, self::noLedger()))
+            ->waste(['target_cpa' => '5'], $now)['delay'];
+        self::assertSame([30, 2, 0.6], [$d['sales_measured'], $d['sales_after_horizon'], $d['measured_weight']]);
+        self::assertLessThan(1.0, $d['median_days']);
+
+        $refused = [['lag_bucket' => 'soon', 'sales' => 1]];
+        try {
+            (new ReportsController($this->wasteDb([], 200.0, [], $refused), 1, self::noLedger()))
+                ->waste(['target_cpa' => '5'], $now);
+            self::fail('read a bucket that is not a number');
+        } catch (DatabaseException) {
+            self::assertTrue(true);
+        }
+    }
+
+    /** A window that ended a horizon ago has all its sales in: no delay is read or applied. */
+    public function testWasteOfAWindowWhoseSalesAreAllInReadsNoDelay(): void
+    {
+        $now = 1_800_000_000;
+        // Neither the delay query nor a matured_cost column may be asked for: either would throw here.
+        $db = $this->wasteDb([], 200.0, null, [['lag_bucket' => 'unread', 'sales' => 1]]);
+        $answer = (new ReportsController($db, 1, self::noLedger()))->waste([
+            'target_cpa' => '5',
+            'time_from' => (string) ($now - 90 * 86400),
+            'time_to' => (string) ($now - 31 * 86400),
+        ], $now);
+        self::assertNull($answer['delay']);
+        $byName = array_column($answer['data'], null, 'name');
+        self::assertSame(100.0, $byName['free stuff']['matured_cost']);
+    }
+
     public function testWasteWithinItsTargetHasNoAction(): void
     {
         $all = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste([]);
@@ -428,7 +506,10 @@ final class ReportsControllerTest extends TestCase
      */
     private function wasteRowsDb(array $rows, array $window = []): \mysqli
     {
+        $rows = array_map(static fn (array $r): array => $r + ['matured_cost' => $r['total_cost']], $rows);
+
         return $this->createMysqliMock([
+            'lag_bucket' => [],
             'veto_name' => $window,
             'converted_name' => [],
             '202_conversion_logs' => [],

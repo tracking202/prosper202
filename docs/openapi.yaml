@@ -7863,17 +7863,18 @@ paths:
       summary: Wasted spend, with the odds per row and lists to paste into ad platforms
       description: >-
         The odds that each row of a breakdown is losing money, the money the
-        sure ones waste, and lists of them to paste into Google Ads, Meta,
-        TikTok and Microsoft Advertising. Rows are judged on this install's
-        own clicks, conversions and revenue, late and repeat sales included,
-        against the account's own totals over the same window and filters
-        (a Gamma-Poisson model). A row's odds rest on its own figures
-        alone (the one-sided Poisson test against its target): a row with
-        no spend is 0% sure, a row with no conversions is 90% sure from 2.3
-        times its target, and a row whose true cost per conversion is at
-        its target is called 90% sure at most one time in ten. Its
-        `est_cpa` starts from one conversion at the account's cost per
-        conversion (`model.prior_cpa`).
+        rows called waste are expected to waste, and lists of them to paste
+        into Google Ads, Meta, TikTok and Microsoft Advertising. Rows are
+        judged on this install's own clicks, conversions and revenue, late
+        and repeat sales included, over the same window and filters, by a
+        Gamma-Poisson model whose prior is learned from the breakdown's own
+        rows (`model.prior`): a row with almost no spend reads as a typical
+        row, so it is never sure, and its own traffic moves it. Each row's
+        conversions are read against its matured spend (`matured_cost`): a
+        click younger than `delay.horizon_days` counts for the share of its
+        sales the account's measured click-to-sale delay says are in by now
+        (`delay`; null when the window ends before that horizon, when all
+        spend counts whole).
 
 
         Only real clicks are judged unless `show` is given (`show` is
@@ -7895,15 +7896,20 @@ paths:
 
 
         Each row carries `sure_over_target` (the chance, in whole percent up
-        to 99, that its true cost per conversion is above the target), an
-        `action` (`cut` when none of its clicks converted, including those
-        `show` leaves out; else `bid_down` by `bid_adjust`, so a row that
-        converted is on no exclusion, negative or pause list; null within
-        its target),
-        `sure` (the odds the action rests on: a bid-down is judged against the target plus 25%),
-        a `verdict` (`waste` at 90% sure and overspent, `watch` at 70%,
-        `winner`, `ok`), its `overspend` and `spend_to_be_sure`.
-        `totals.wasted` adds the overspend of the waste rows only.
+        to 99, that its true cost per conversion is above the target, read
+        at the 20th percentile over the prior's uncertain shape and mean),
+        an `action` for a row at least 70% sure (`cut` when none of its
+        clicks converted, including those `show` leaves out; else `bid_down`
+        by `bid_adjust`, the cut the 75th percentile of its rate needs to
+        reach the target, so a row that converted is on no exclusion,
+        negative or pause list), `sure`, a `verdict` and its
+        expected `overspend`. `waste` goes to the largest set of rows with an
+        action and matured spend of at least their target cost per
+        conversion, surest first, expected to hold at most
+        `model.false_share_max` (one in ten) of rows within their target;
+        `watch` to any other row at least 70% sure; `winner` to a row 90%
+        sure to beat its target by 25% on 2 or more conversions; else `ok`.
+        `totals.wasted` adds the expected overspend of the waste rows only.
 
 
         The costliest 5000 rows are judged. The `truncated` flag means
@@ -8009,10 +8015,10 @@ paths:
                               enum: [waste, watch, winner, ok]
                             sure:
                               type: integer
-                              description: Whole percent, 0 to 99, that the action is right.
+                              description: Whole percent, 0 to 99, that the verdict is right; for a winner, that it beats the target by 25%, else `sure_over_target`.
                             sure_over_target:
                               type: integer
-                              description: Whole percent, 0 to 99, that the row's cost per conversion is above the target.
+                              description: Whole percent, 0 to 99, that the row's cost per conversion is above the target, at the cautious end of what the breakdown's rows allow.
                             action:
                               type: string
                               enum: [cut, bid_down]
@@ -8024,15 +8030,26 @@ paths:
                               description: -100 for a cut (a row none of whose clicks converted), else -10 to -90 in fives; null with action.
                             overspend:
                               type: number
-                              description: What it spent beyond what its sales allow at the target.
+                              description: >-
+                                The spend its sales are expected not to pay for at the target,
+                                E[cost × (1 − target × rate)⁺] over the row's posterior. Never
+                                negative, and smaller than the spend beyond its sales on a row with
+                                few conversions.
+                            matured_cost:
+                              type: number
+                              description: The share of `total_cost` whose sales are in by now, by `delay`; the spend the row's conversions are read against.
                             est_cpa:
                               type: number
+                              description: The cost per conversion at the row's posterior mean rate.
                             target_cpa:
                               type: number
                               description: The most a conversion of this row may cost.
                             spend_to_be_sure:
                               type: number
-                              description: Spend needed for the cut or bid-down confidence to reach 90% at the current conversion count, rounded up to cents.
+                              description: >-
+                                The matured spend at which, with its conversions so far,
+                                `sure_over_target` would reach 90%, rounded up to cents. Below
+                                `matured_cost` when it is already that sure.
                             converted_elsewhere:
                               type: integer
                               description: Conversions on the row's clicks that `show` leaves out (0 under `show=all`). A row with any is bid down, never cut.
@@ -8044,7 +8061,7 @@ paths:
                     properties:
                       wasted:
                         type: number
-                        description: The overspend of the rows 90% sure or more to be wasting money.
+                        description: The expected overspend of the rows called waste.
                       wasted_rows:
                         type: integer
                       cut:
@@ -8053,13 +8070,19 @@ paths:
                         type: number
                       watch:
                         type: number
-                        description: The overspend of rows 70-89% sure, not in `wasted`.
+                        description: The expected overspend of rows 70% sure or more not called waste, not in `wasted`.
                       watch_rows:
                         type: integer
                       spend:
                         type: number
                       rows:
                         type: integer
+                      false_share:
+                        type: number
+                        nullable: true
+                        description: >-
+                          The share of the waste rows expected to be within their target after all,
+                          from their whole-percent odds; null with no waste rows.
                   account:
                     type: object
                     properties:
@@ -8089,15 +8112,36 @@ paths:
                       value_per_conversion:
                         type: number
                         nullable: true
-                      prior_cpa:
-                        type: number
-                      prior_conversions:
-                        type: number
-                      waste_sureness:
+                      prior:
+                        type: object
+                        description: The prior learned from the rows judged.
+                        properties:
+                          rows:
+                            type: integer
+                            description: Rows with spend the prior was fitted to.
+                          conversions_read:
+                            type: number
+                          typical_cpa:
+                            type: number
+                            description: The cost per conversion of a typical row, which a row with no spend starts from.
+                          spread:
+                            type: number
+                            description: How much the rows' conversion rates differ, as a share of their mean.
+                          conversions:
+                            type: number
+                            description: What a row starts from, in conversions, under the likeliest shape.
+                          spend:
+                            type: number
+                            description: What a row starts from, in spend, under the likeliest shape.
+                      false_share_max:
                         type: number
                       watch_sureness:
                         type: number
-                      bid_margin:
+                      sureness:
+                        type: number
+                      winner_margin:
+                        type: number
+                      bid_quantile:
                         type: number
                   word_drains_limited:
                     type: boolean
@@ -8107,7 +8151,7 @@ paths:
                     description: >-
                       Search breakdowns only: words and pairs in three or more
                       waste rows that together earn under a quarter of their
-                      cost and are 90% sure to lose money. A word or pair in
+                      cost and are 90% sure, judged together, to lose money. A word or pair in
                       any row that is not waste is left out (the negative
                       would block it too), and a truncated answer has none.
                       Their overspend overlaps the rows' own.
@@ -8180,6 +8224,40 @@ paths:
                     type: boolean
                   rows_judged:
                     type: integer
+                  delay:
+                    type: object
+                    nullable: true
+                    description: >-
+                      The click-to-sale delay recent spend is matured by. Measured on the
+                      converted clicks of `history_window` under the same filters, blended
+                      with `fallback_curve` by `measured_weight` (sales measured over sales
+                      measured plus 20). Null when the window has no spend or ends more than
+                      `horizon_days` ago.
+                    properties:
+                      horizon_days:
+                        type: integer
+                      history_window:
+                        type: object
+                        properties:
+                          from:
+                            type: integer
+                          to:
+                            type: integer
+                      sales_measured:
+                        type: integer
+                        description: Converted clicks whose first sale came within the horizon.
+                      sales_after_horizon:
+                        type: integer
+                      measured_weight:
+                        type: number
+                      fallback_curve:
+                        type: string
+                      median_days:
+                        type: number
+                        description: Days from click to half of the sales.
+                      days_to_90:
+                        type: number
+                        description: Days from click to 90% of the sales.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

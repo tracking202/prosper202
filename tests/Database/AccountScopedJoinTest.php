@@ -94,6 +94,10 @@ final class AccountScopedJoinTest extends TestCase
         . ' share their rows, testTheAccountTablesComeFromTheSchema() holds 202_locations_country to that),'
         . ' joined to the account\'s own clicks (filtered() begins `de.user_id = ?`); GeoConfidenceIntegrationTest'
         . ' runs it beside another account\'s sales in the same country';
+    private const WASTE_DELAY = 'wasteDelayCurve()\'s converted clicks, a derived table: its WHERE is'
+        . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its conversions are joined on'
+        . ' `cl.user_id = de.user_id`; WasteExactNegativesIntegrationTest seeds another account\'s sales, on its'
+        . ' own clicks and on this account\'s click id, and measures none of them';
     private const PUBLISHER_CREDIT = 'the publisher a click was credited to, named in the click\'s own account\'s'
         . ' report: 202_clicks_publisher is written only by MysqlClickRepository (ClickRowsWrittenOnlyByTheWriterTest),'
         . ' with the user PublisherCredit::forClick() answered for the click\'s account, a Publisher of its install'
@@ -441,6 +445,7 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_users | ref.user_id = cp.publisher_user_id' => self::PUBLISHER_CREDIT,
             'table built at runtime | {$lv[\'table\']} | {{$ledger?->join}} LEFT JOIN {{$lv[\'table\']}} ref'
                 . ' ON de.{{$lv[\'id\']}} = ref.{{$lv[\'id\']}} {$countryJoin}' => self::GEO_LOCATIONS,
+            'condition built at runtime | 202_dataengine | {implode(\' AND \', $where)}' => self::WASTE_DELAY,
         ],
         'tracking202/Report/ReportPrefsStore.php' => [
             'condition built at runtime | 202_dataengine | {$scope} AND `2st`.click_time >= ? '

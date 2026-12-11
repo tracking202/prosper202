@@ -236,7 +236,7 @@ final class LateSalesEstimate
      *
      * @return array{0: LagCurve, 1: string, 2: float}
      */
-    private static function shrunk(?LagCurve $measured, int $sales, LagCurve $broader, string $broaderBasis): array
+    public static function shrunk(?LagCurve $measured, int $sales, LagCurve $broader, string $broaderBasis): array
     {
         if ($measured === null) {
             return [$broader, $broaderBasis, 0.0];

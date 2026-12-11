@@ -32,21 +32,26 @@ var wasteTargetFlags = []struct{ flag, param, what string }{
 }
 
 // wasteTableFields are the columns a table shows: the judgement first, then the figures it rests on.
-var wasteTableFields = []string{"name", "verdict", "sure", "action", "bid_adjust", "overspend", "total_cost", "total_leads", "est_cpa", "target_cpa"}
+var wasteTableFields = []string{"name", "verdict", "sure", "action", "bid_adjust", "overspend", "total_cost", "matured_cost", "total_leads", "est_cpa", "target_cpa"}
 
 var reportWasteCmd = &cobra.Command{
 	Use:   "waste",
 	Short: "Wasted ad spend: how sure each row is over its target, and fix lists to paste",
 	Long: "Judges each row of a breakdown on this install's own conversions and revenue, late sales too: the odds\n" +
-		"its true cost per conversion is above the target (sure_over_target), what to do about it (cut, or bid down by\n" +
-		"bid_adjust percent), how sure the model is of that (sure), and a verdict: waste (90% sure or more and\n" +
-		"overspent), watch (70%), winner, or ok. The odds come from the row's own traffic alone: a row truly at its\n" +
-		"target is called 90% sure at most one time in ten, and a row with no sale needs 2.3 times its target to be.\n" +
-		"A row that made a sale is bid down, never cut, so it is on no list that stops its traffic.\n\n" +
+		"its true cost per conversion is above the target (sure_over_target, at the cautious end of what the breakdown's\n" +
+		"other rows allow), what to do about it (cut, or bid down by bid_adjust percent, sized at the 75th percentile of\n" +
+		"the row's conversion rate), how sure the model is of that (sure), and a verdict: waste, watch (70% sure or more\n" +
+		"and not called waste), winner, or ok. A row with little spend starts out as the breakdown's typical row and its\n" +
+		"own traffic moves it, so a small row is not called a loser on noise. Rows are called waste together: the largest\n" +
+		"set, surest first, expected to hold at most one row in ten within its target (totals.false_share), each with\n" +
+		"matured spend (matured_cost: clicks whose sales are in, by the account's click-to-sale delay) of at least its\n" +
+		"target cost per conversion. A row that made a sale is bid down, never cut, so it is on no list that stops its\n" +
+		"traffic.\n\n" +
 		"Only real clicks are judged unless --show says otherwise: the owner's own clicks, filtered addresses, crawlers\n" +
 		"and repeat visits carry cost but are left out, and a row whose left-out clicks converted is not cut.\n\n" +
 		"The target is break-even on recorded revenue by default; --target-roas, --payout (a fixed value per conversion)\n" +
-		"or --target-cpa change it. totals.wasted adds the overspend of the waste rows only.\n\n" +
+		"or --target-cpa change it. overspend is what a row is expected to waste, not its spend beyond its sales, and\n" +
+		"totals.wasted adds it for the waste rows only.\n\n" +
 		"--fixes prints the lists to paste into Google Ads, Meta, TikTok and Microsoft Advertising (exclusions,\n" +
 		"negative keywords, pauses and bid changes), one platform per --platform. Nothing is changed on any platform.\n\n" +
 		"It judges the 5000 costliest rows; truncated: true says there were more. The totals and lists cover every row\n" +
@@ -166,6 +171,7 @@ type wasteAnswer struct {
 		WatchRows  int         `json:"watch_rows"`
 		Spend      json.Number `json:"spend"`
 		Rows       int         `json:"rows"`
+		FalseShare *float64    `json:"false_share"`
 	} `json:"totals"`
 	Model *struct {
 		Mode string `json:"mode"`
@@ -217,9 +223,12 @@ func wasteSummaryNote(a wasteAnswer, params map[string]string) string {
 	if a.Model == nil {
 		return "No spend in this window, so nothing was judged."
 	}
-	note := fmt.Sprintf("Wasted: %s of %s spend, on %d row(s) 90%% sure or more (cuts %s, lower bids %s). Watching %s on %d row(s).",
+	note := fmt.Sprintf("Wasted: %s of %s spend, on %d row(s) (cuts %s, lower bids %s). Watching %s on %d row(s).",
 		botClickMoney(a.Totals.Wasted, a.Currency), botClickMoney(a.Totals.Spend, a.Currency), a.Totals.WastedRows,
 		botClickMoney(a.Totals.Cut, a.Currency), botClickMoney(a.Totals.BidDown, a.Currency), botClickMoney(a.Totals.Watch, a.Currency), a.Totals.WatchRows)
+	if a.Totals.FalseShare != nil && a.Totals.WastedRows > 0 {
+		note += fmt.Sprintf(" About %.0f%% of the rows called waste are expected to be within the target after all.", 100*(*a.Totals.FalseShare))
+	}
 	if a.Listed > 0 && a.Matching > a.Offset+a.Listed {
 		note += fmt.Sprintf(" %d of %d listed: --offset %d reads on.", a.Listed, a.Matching, a.Offset+a.Listed)
 	}

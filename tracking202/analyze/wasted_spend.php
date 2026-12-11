@@ -154,7 +154,8 @@ template_top('Wasted Spend');
     'range' => $rangeSpec,
     'filters' => $filters,
     'advanced_hint' => 'targets',
-    'note' => 'A row pays its way when its revenue covers its cost. Only rows 90% sure or more to be losing money count as wasted.',
+    'note' => 'A row pays its way when its revenue covers its cost. Rows are called wasting money together, '
+        . 'as a set expected to hold at most one wrong call in ten.',
 ]); ?>
 
 <?php if ($fieldErrors === [] && $report === null) { ?>
@@ -173,7 +174,10 @@ template_top('Wasted Spend');
         <div class="p202-tile<?php echo $t['wasted'] > 0 ? ' is-bad' : ''; ?>">
             <div class="p202-tile__label">Wasted spend</div>
             <div class="p202-tile__value"><?php echo $money((float) $t['wasted']); ?></div>
-            <div class="p202-tile__sub"><?php echo number_format((int) $t['wasted_rows']); ?> rows, each 90% sure or more</div>
+            <div class="p202-tile__sub">
+                <?php echo number_format((int) $t['wasted_rows']); ?> rows called,
+                about <?php echo (int) round(100 * (float) ($t['false_share'] ?? 0)); ?>% of them expected to be fine
+            </div>
         </div>
         <div class="p202-tile">
             <div class="p202-tile__label">From cuts</div>
@@ -186,7 +190,9 @@ template_top('Wasted Spend');
         <div class="p202-tile is-muted">
             <div class="p202-tile__label">Watching</div>
             <div class="p202-tile__value"><?php echo $money((float) $t['watch']); ?></div>
-            <div class="p202-tile__sub"><?php echo number_format((int) $t['watch_rows']); ?> rows 70&ndash;89% sure, not counted</div>
+            <div class="p202-tile__sub">
+                <?php echo number_format((int) $t['watch_rows']); ?> rows 70% sure or more, not counted
+            </div>
         </div>
         <div class="p202-tile is-muted">
             <div class="p202-tile__label">Spend judged</div>
@@ -213,6 +219,7 @@ template_top('Wasted Spend');
                         <th scope="col">Do</th>
                         <th scope="col" class="num">Overspend</th>
                         <th scope="col" class="num">Cost</th>
+                        <th scope="col" class="num">Sales in</th>
                         <th scope="col" class="num">Conv.</th>
                         <th scope="col" class="num">Revenue</th>
                         <th scope="col" class="num">Target CPA</th>
@@ -227,6 +234,7 @@ template_top('Wasted Spend');
                             <td><?php echo $row['verdict'] === 'waste' || $row['verdict'] === 'watch' ? $e($actionText($row)) : ''; ?></td>
                             <td class="num"><?php echo $money((float) $row['overspend']); ?></td>
                             <td class="num"><?php echo $money((float) $row['total_cost']); ?></td>
+                            <td class="num"><?php echo $money((float) $row['matured_cost']); ?></td>
                             <td class="num"><?php echo number_format((float) $row['total_leads']); ?></td>
                             <td class="num"><?php echo $money((float) $row['total_income']); ?></td>
                             <td class="num"><?php echo $money((float) $row['target_cpa']); ?></td>
@@ -235,7 +243,25 @@ template_top('Wasted Spend');
                 </tbody>
             </table>
         </div>
-        <p class="form-text">Sure is how sure the model is that the action is right: a cut is judged against the target, a lower bid against the target plus 25%. The odds come from a row's own traffic alone: a row with no sales is 90% sure once it has spent 2.3 times its target, and a row that is really at its target is called sure at most one time in ten. A row that made a sale is never cut, only bid down. Only real clicks are judged: your own clicks, filtered addresses, crawlers and repeat visits are left out. The <?php echo number_format(count($report['data'])); ?> surest are listed; the totals and lists cover every row judged.</p>
+        <p class="form-text">
+            Sure is the chance a row costs more per conversion than its target, read at the cautious end of what
+            your other rows allow. A row with little spend starts out looking like your typical row and its own
+            traffic moves it, so it is never called sure on a few clicks. Overspend is what the row is expected to
+            waste, not what it spent beyond its sales. A lower bid is sized so that even a row converting better
+            than it has so far (the 75th percentile) would reach the target. A row is called wasting money only once
+            the spend whose sales are in (Sales in) reaches its target cost per conversion. A row that made a sale
+            is never cut, only bid down. Only real clicks are judged: your own clicks, filtered addresses, crawlers
+            and repeat visits are left out.
+            <?php if ($report['delay'] !== null) {
+                $delay = $report['delay']; ?>
+                Clicks from the last <?php echo (int) $delay['horizon_days']; ?> days count for the share of their
+                sales that are in by now: half of your sales come in
+                <?php echo $e(number_format((float) $delay['median_days'], 1)); ?> days after the click, 90% in
+                <?php echo $e(number_format((float) $delay['days_to_90'], 1)); ?>.
+            <?php } ?>
+            The <?php echo number_format(count($report['data'])); ?> surest are listed; the totals and lists cover
+            every row judged.
+        </p>
 
         <h2 class="h5 mt-4">Paste into your ad platforms</h2>
         <div class="row g-3">

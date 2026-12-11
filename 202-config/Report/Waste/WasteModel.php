@@ -18,24 +18,36 @@ namespace Prosper202\Report\Waste;
  *  - cpa: `target_cpa` given. A row pays its way when its cost per
  *    conversion is at most the target; its income is not read.
  *
- * A row's odds rest on its own figures alone (WasteScorer): a row with no
- * spend is 0% sure, and a row whose true cost per conversion is at its target
- * is called 90% sure at most one time in ten. Its estimated cost per
- * conversion starts from one conversion (PRIOR_CONVERSIONS) at the account's
- * own (priorCpa), an average row.
+ * A row's odds are not set here: they start from how the breakdown's own
+ * rows vary (an empirical-Bayes prior fitted to them, WasteScorer), and its
+ * own traffic moves them. Only the value of a conversion leans on the
+ * account here, by one average sale.
  */
 final class WasteModel
 {
     public const string MODE_ROAS = 'roas';
     public const string MODE_CPA = 'cpa';
 
-    public const float PRIOR_CONVERSIONS = 1.0;
-    /** A converting row is called overpriced only when it is this far over the target (25%). */
-    public const float BID_MARGIN = 1.25;
-    /** The odds at which a row's overspend is counted as wasted. */
-    public const float WASTE_SURENESS = 0.9;
-    /** The odds at which a row is worth watching. */
+    /** The account-average sales a row's value per conversion is pulled toward (roas mode). */
+    public const float VALUE_PRIOR_CONVERSIONS = 1.0;
+    /**
+     * The rows called waste are the largest set whose expected share of
+     * rows that are in fact within their target is at most this (the
+     * posterior expected false discovery rate).
+     */
+    public const float FALSE_SHARE_MAX = 0.1;
+    /** The odds a row must reach on its own to be called waste, and at which one not called is watched. */
     public const float WATCH_SURENESS = 0.7;
+    /** The odds spend_to_be_sure is the spend for, and a winner must reach. */
+    public const float SURE = 0.9;
+    /** A winner is this sure its cost per conversion is at least 25% under the target. */
+    public const float WINNER_MARGIN = 1.25;
+    /**
+     * A bid-down is sized at this quantile of the row's conversions per unit
+     * of spend (the 25th percentile of its cost per conversion): the cut a
+     * row needs if it is better than its estimate, not worse.
+     */
+    public const float BID_QUANTILE = 0.75;
 
     private function __construct(
         public readonly string $mode,
@@ -45,8 +57,6 @@ final class WasteModel
         public readonly float $accountCost,
         public readonly float $accountConversions,
         public readonly float $accountIncome,
-        /** The estimate's prior spend for its one conversion: the account's cost per conversion (est_cpa only). */
-        public readonly float $priorCpa,
         /** The account's value per conversion (roas mode): its income per conversion, or the payout. */
         public readonly ?float $accountValue,
     ) {
@@ -82,16 +92,12 @@ final class WasteModel
         }
 
         if ($targetCpa !== null) {
-            $prior = $accountConversions > 0.0 ? $accountCost / $accountConversions : $targetCpa;
-
-            return new self(self::MODE_CPA, $targetCpa, 1.0, null, $accountCost, $accountConversions, $accountIncome, $prior, null);
+            return new self(self::MODE_CPA, $targetCpa, 1.0, null, $accountCost, $accountConversions, $accountIncome, null);
         }
 
         $roas = $targetRoas ?? 1.0;
         if ($payout !== null) {
-            $prior = $accountConversions > 0.0 ? $accountCost / $accountConversions : $payout / $roas;
-
-            return new self(self::MODE_ROAS, null, $roas, $payout, $accountCost, $accountConversions, $accountIncome, $prior, $payout);
+            return new self(self::MODE_ROAS, null, $roas, $payout, $accountCost, $accountConversions, $accountIncome, $payout);
         }
         if ($accountConversions <= 0.0 || $accountIncome <= 0.0) {
             throw new WasteModelException(
@@ -109,7 +115,6 @@ final class WasteModel
             $accountCost,
             $accountConversions,
             $accountIncome,
-            $accountCost / $accountConversions,
             $accountIncome / $accountConversions
         );
     }
@@ -127,7 +132,7 @@ final class WasteModel
             return $this->payout;
         }
 
-        return ($income + (float) $this->accountValue * self::PRIOR_CONVERSIONS) / ($conversions + self::PRIOR_CONVERSIONS);
+        return ($income + (float) $this->accountValue * self::VALUE_PRIOR_CONVERSIONS) / ($conversions + self::VALUE_PRIOR_CONVERSIONS);
     }
 
     /**
@@ -146,26 +151,26 @@ final class WasteModel
         return $cost > 0.0 ? $cost : PHP_FLOAT_MIN;
     }
 
-    /** What the row spent beyond what its sales allow at the target; never below 0. */
-    public function overspend(float $cost, float $conversions, float $income): float
+    /**
+     * The conversions per unit of spend a row of this account converts at,
+     * for a prior with nothing to fit: its conversions, half one added (the
+     * Jeffreys estimate), over its cost; or, with no cost, one conversion
+     * at the target's worth of the account's value.
+     */
+    public function fallbackRate(): float
     {
-        $allowed = $this->allowedSpend($conversions, $income);
+        if ($this->accountCost > 0.0) {
+            return ($this->accountConversions + 0.5) / $this->accountCost;
+        }
 
-        return max(0.0, $cost - $allowed);
+        return 1.0 / max(1e-9, $this->targetCostFor(0.0, 0.0));
     }
 
-    /** What its sales allow it to spend at the target. */
-    public function allowedSpend(float $conversions, float $income): float
-    {
-        return match (true) {
-            $this->mode === self::MODE_CPA => $conversions * (float) $this->targetCpa,
-            $this->payout !== null => $conversions * $this->payout / $this->targetRoas,
-            default => $income / $this->targetRoas,
-        };
-    }
-
-    /** @return array<string, mixed> the model as an answer states it */
-    public function describe(): array
+    /**
+     * @param array<string, mixed> $prior the scorer's prior as an answer states it
+     * @return array<string, mixed> the model as an answer states it
+     */
+    public function describe(array $prior): array
     {
         return [
             'mode' => $this->mode,
@@ -173,11 +178,12 @@ final class WasteModel
             'target_roas' => $this->mode === self::MODE_ROAS ? $this->targetRoas : null,
             'payout' => $this->payout,
             'value_per_conversion' => $this->accountValue,
-            'prior_cpa' => $this->priorCpa,
-            'prior_conversions' => self::PRIOR_CONVERSIONS,
-            'waste_sureness' => self::WASTE_SURENESS,
+            'prior' => $prior,
+            'false_share_max' => self::FALSE_SHARE_MAX,
             'watch_sureness' => self::WATCH_SURENESS,
-            'bid_margin' => self::BID_MARGIN,
+            'sureness' => self::SURE,
+            'winner_margin' => self::WINNER_MARGIN,
+            'bid_quantile' => self::BID_QUANTILE,
         ];
     }
 }

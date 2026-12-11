@@ -243,6 +243,19 @@ class ReportsController
      */
     public const int WASTE_VETO_MAX_ROWS = 100000;
 
+    /**
+     * A waste report reads a click's sales as all in once it is this many
+     * days old; a younger click's spend counts for the share of its sales
+     * the account's delay curve says are in (wasteDelayCurve()).
+     */
+    public const int WASTE_HORIZON_DAYS = 30;
+
+    /** The days of clicks older than the horizon the delay curve is measured on. */
+    public const int WASTE_HISTORY_DAYS = 90;
+
+    /** The delay assumed where too few sales were measured, as late-sales assumes it. */
+    public const string WASTE_FALLBACK_CURVE = 'days';
+
     /** What a group report takes besides the window and the filters. */
     private const array GROUPS_PARAMS = ['by', 'sort', 'sort_dir'];
 
@@ -800,7 +813,11 @@ class ReportsController
      * account's own totals over the same window and filters. The costliest
      * WASTE_MAX_ROWS rows are judged; `data` is `limit` of them from
      * `offset`, waste first, or only the verdicts `verdict` names. The totals and the
-     * lists cover every row judged. Past the cut, the rows nobody judged are
+     * lists cover every row judged. A click younger than
+     * WASTE_HORIZON_DAYS counts for the share of its sales the account's
+     * measured delay says are in by $now (matured_cost, wasteDelayCurve()),
+     * so a day still collecting sales is not read as a day without them.
+     * Past the cut, the rows nobody judged are
      * still read for their names (wasteVetoes()): an exact negative that
      * would block one is not listed, and a cut search breakdown of more than
      * WASTE_VETO_MAX_ROWS rows lists no exact negatives and, as ever when
@@ -815,7 +832,7 @@ class ReportsController
      * @param array<string, mixed> $params
      * @return array<string, mixed>
      */
-    public function waste(array $params): array
+    public function waste(array $params, ?int $now = null): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('waste'));
         if (!array_key_exists('show', $params) || $params['show'] === '' || $params['show'] === null) {
@@ -864,6 +881,8 @@ class ReportsController
 
         $money = $this->money($params);
         $model = null;
+        $scorer = null;
+        $delay = null;
         $rows = [];
         $truncated = false;
         $scored = [];
@@ -902,6 +921,8 @@ class ReportsController
                 throw new ValidationException('The rows cannot be judged as asked', [$e->field => $e->reason]);
             }
 
+            $now ??= time();
+            $delay = $this->wasteDelayCurve($params, $now);
             $rows = $this->dimensionRows(
                 $breakdownType,
                 $where,
@@ -910,7 +931,8 @@ class ReportsController
                 $ledger,
                 'total_cost DESC',
                 PageRows::fetchLimit(self::WASTE_MAX_ROWS),
-                0
+                0,
+                $delay === null ? '' : self::maturedCostSql($ledger?->costSql() ?? 'de.cost', $delay['curve'], $now)
             );
             [$rows, $truncated] = PageRows::cut($rows, self::WASTE_MAX_ROWS);
             $candidates = $searchBreakdown && !$truncated ? WasteScorer::wordDrainCandidates($rows) : [];
@@ -928,9 +950,16 @@ class ReportsController
             foreach ($rows as $i => $row) {
                 $all = $elsewhere[(string) $row['id']] ?? 0;
                 $rows[$i]['converted_elsewhere'] = max(0, $all - (int) $row['total_leads']);
+                if ($delay !== null) {
+                    $matured = $row['matured_cost'] ?? null;
+                    if (!is_numeric($matured)) {
+                        throw new DatabaseException('Waste matured spend is not a number');
+                    }
+                    $rows[$i]['matured_cost'] = min((float) $row['total_cost'], max(0.0, (float) $matured));
+                }
             }
 
-            $scorer = new WasteScorer($model);
+            $scorer = WasteScorer::fitted($model, $rows);
             $scored = $scorer->score($rows);
             if ($searchBreakdown && !$truncated && !$cutsUnchecked && !$phraseLimit) {
                 $drains = $scorer->wordDrains($rows, vetoGrams: $keptGrams, candidates: $candidates);
@@ -945,11 +974,16 @@ class ReportsController
             ? $scored
             : array_values(array_filter($scored, static fn (array $r): bool => in_array($r['verdict'], $verdicts, true)));
 
+        $page = array_slice($listed, $offset, $limit);
+        if ($scorer !== null) {
+            $page = array_map($scorer->withSpendToBeSure(...), $page);
+        }
+
         return [
             'data' => array_map(static function (array $row): array {
                 $row['overspend'] = round($row['overspend'], 2);
                 return $row;
-            }, array_slice($listed, $offset, $limit)),
+            }, $page),
             'breakdown' => $breakdownType,
             'show' => $show,
             'totals' => WasteScorer::totals($scored),
@@ -958,7 +992,8 @@ class ReportsController
                 'total_leads' => $account['total_leads'],
                 'total_income' => $account['total_income'],
             ],
-            'model' => $model?->describe(),
+            'model' => $model?->describe($scorer?->describePrior() ?? []),
+            'delay' => $delay === null ? null : $delay['describe'],
             'word_drains' => array_map(static function (array $drain): array {
                 $drain['total_cost'] = round($drain['total_cost'], 2);
                 $drain['total_income'] = round($drain['total_income'], 2);
@@ -1073,6 +1108,120 @@ class ReportsController
         }
 
         return [$converted, $keys, $grams, false];
+    }
+
+    /**
+     * How the account's sales arrive after the click, for a waste window
+     * that reaches into the last WASTE_HORIZON_DAYS before $now; null when
+     * every click in it is older, so all its sales are in. Measured as
+     * GET /reports/late-sales measures it, on the converted clicks of the
+     * WASTE_HISTORY_DAYS before the horizon under the same filters, one
+     * curve for the account, leaning on the WASTE_FALLBACK_CURVE preset by
+     * LateSalesEstimate::SHRINK sales' worth.
+     *
+     * @param array<string, mixed> $params already through rejectUnknown()
+     * @return ?array{curve: LagCurve, describe: array<string, mixed>}
+     */
+    private function wasteDelayCurve(array $params, int $now): ?array
+    {
+        $horizon = self::WASTE_HORIZON_DAYS;
+        [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
+        $cohortTo = $now - $horizon * 86400;
+        if ($to !== null && $to < $cohortTo) {
+            return null;
+        }
+        $filters = array_diff_key($params, array_flip([...ReportFilter::WINDOW, ...self::WASTE_PARAMS]));
+        [$where, $binds, $types] = $this->filtered($filters);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time < ?';
+        $where[] = 'de.leads > 0';
+        $where[] = LedgerReportSql::countedPredicate('cl');
+        array_push($binds, $cohortTo - self::WASTE_HISTORY_DAYS * 86400, $cohortTo);
+        $types .= 'ii';
+        $hourly = LagCurve::HOURLY_DAYS * 86400;
+        $dailyFrom = LagCurve::HOURLY_DAYS * 24 - LagCurve::HOURLY_DAYS;
+        // Each converted click's delay to its first counted sale, bucketed
+        // as LagCurve::bucketOf() buckets it (-1 at or past the horizon) and
+        // counted by bucket in SQL, so one row per bucket comes back.
+        $stmt = $this->prepare("SELECT lag_bucket, COUNT(*) AS sales FROM (
+                SELECT CASE
+                    WHEN lag_seconds >= " . ($horizon * 86400) . " THEN -1
+                    WHEN lag_seconds < $hourly THEN FLOOR(lag_seconds / 3600)
+                    ELSE $dailyFrom + FLOOR(lag_seconds / 86400) END AS lag_bucket
+                FROM (
+                    SELECT GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag_seconds
+                    FROM 202_dataengine de
+                    INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
+                        AND cl.reverses_conv_id IS NULL
+                    WHERE " . implode(' AND ', $where) . '
+                    GROUP BY de.click_id, de.click_time
+                ) lags
+            ) bucketed
+            GROUP BY lag_bucket');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Waste delay query failed');
+        $lags = [];
+        $after = 0;
+        $count = LagCurve::bucketCount($horizon);
+        foreach ($this->fetchAll($stmt, 'Waste delay query failed') as $row) {
+            $bucket = filter_var($row['lag_bucket'] ?? null, FILTER_VALIDATE_INT);
+            $sales = filter_var($row['sales'] ?? null, FILTER_VALIDATE_INT);
+            if ($bucket === false || $sales === false || $sales < 0 || $bucket < -1 || $bucket >= $count) {
+                throw new DatabaseException('Waste delay query failed');
+            }
+            if ($bucket === -1) {
+                $after += $sales;
+            } else {
+                $lags[$bucket] = $sales;
+            }
+        }
+        $preset = LagCurve::preset(self::WASTE_FALLBACK_CURVE, $horizon);
+        $measured = array_sum($lags);
+        [$curve, , $weight] = LateSalesEstimate::shrunk(
+            LagCurve::measured($lags, $horizon),
+            $measured,
+            $preset,
+            'preset'
+        );
+
+        return [
+            'curve' => $curve,
+            'describe' => [
+                'horizon_days' => $horizon,
+                'history_window' => ['from' => $cohortTo - self::WASTE_HISTORY_DAYS * 86400, 'to' => $cohortTo],
+                'sales_measured' => $measured,
+                'sales_after_horizon' => $after,
+                'measured_weight' => round($weight, 4),
+                'fallback_curve' => self::WASTE_FALLBACK_CURVE,
+                'median_days' => $curve->daysTo(0.5),
+                'days_to_90' => $curve->daysTo(0.9),
+            ],
+        ];
+    }
+
+    /**
+     * SQL for a breakdown row's matured spend: each click's cost times the
+     * share of its sales $curve says are in by $now, read at the middle of
+     * the hour (first days) or day its age falls in; a click as old as the
+     * horizon counts whole, and one stamped after $now counts nothing. The
+     * shares are this code's numbers, written into the statement.
+     */
+    private static function maturedCostSql(string $cost, LagCurve $curve, int $now): string
+    {
+        $horizon = $curve->horizonDays();
+        $shares = array_map(static fn (float $s): string => sprintf('%.8F', $s), $curve->atBucketMiddles());
+        $hourly = array_slice($shares, 0, LagCurve::HOURLY_DAYS * 24);
+        $daily = array_slice($shares, LagCurve::HOURLY_DAYS * 24);
+        $age = "($now - CAST(de.click_time AS SIGNED))";
+        $share = "CASE
+                    WHEN $age >= " . ($horizon * 86400) . " THEN 1
+                    WHEN $age < 0 THEN 0
+                    WHEN $age < " . (LagCurve::HOURLY_DAYS * 86400) . "
+                        THEN ELT(FLOOR($age / 3600) + 1, " . implode(', ', $hourly) . ")
+                    ELSE ELT(FLOOR($age / 86400) - " . (LagCurve::HOURLY_DAYS - 1) . ', '
+                        . implode(', ', $daily) . ') END';
+
+        return ",\n                SUM($cost * ($share)) AS matured_cost";
     }
 
     /**
@@ -1214,7 +1363,8 @@ class ReportsController
         ?LedgerCost $ledger,
         string $orderBy,
         int $fetch,
-        int $offset
+        int $offset,
+        string $moreSelect = ''
     ): array {
         $bd = self::BREAKDOWNS[$breakdownType];
         $sum = self::summed($ledger);
@@ -1238,7 +1388,7 @@ class ReportsController
         $sql = "SELECT
                 $idSql as id,
                 $nameSql as name,$extraSelect
-                " . self::metricsSelect($sum) . "
+                " . self::metricsSelect($sum) . "$moreSelect
             FROM 202_dataengine de
             {$ledger?->join}
             $join
