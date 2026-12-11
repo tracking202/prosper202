@@ -179,7 +179,25 @@ final class AccountPageWithoutPreferencesRowIntegrationTest extends TestCase
         self::assertFalse($page['result']['denied'], $page['output']);
         self::assertNoPhpDiagnostics($page);
         self::assertStringContainsString('noprefs@example.com', $page['output'], 'the account row was read');
-        self::assertNull(self::preferences(), 'a GET writes nothing');
+        // The one write a GET makes: the usage-data question marks itself asked, making the row (1.9.80).
+        self::assertSame(['1', 'unset'], self::promptMark(), 'a GET writes only the question\'s mark');
+    }
+
+    /** @return list<string>|null eu_consent_prompt_seen and analytics_consent, and nothing else set */
+    private static function promptMark(): ?array
+    {
+        $found = self::$db->query('SELECT eu_consent_prompt_seen, analytics_consent FROM 202_users_pref'
+            . ' WHERE user_id = ' . self::USER);
+        self::assertInstanceOf(\mysqli_result::class, $found);
+        $row = $found->fetch_row();
+        self::assertSame(
+            ['user_keyword_searched_or_bidded' => 'searched', 'user_pref_referer_data' => 'browser',
+                'user_pref_cloak_referer' => 'origin', 'user_pref_privacy' => 'eu', 'user_account_currency' => 'USD'],
+            self::preferences(),
+            'the row holds the defaults'
+        );
+
+        return $row === null ? null : array_map('strval', $row);
     }
 
     /** Settings reads the install's settings from user 1's row, which this scratch database has none of. */
@@ -215,8 +233,11 @@ final class AccountPageWithoutPreferencesRowIntegrationTest extends TestCase
 
     public function testTheProfileSaveStoresThePreferences(): void
     {
+        $shown = self::shown('profile');
+        // Opening the page asked the usage-data question, which made the row: the save is to make it.
+        self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
         $post = self::request(['P202_SU_POST' => json_encode([
-            ShownSettings::FIELD => self::shown('profile'),
+            ShownSettings::FIELD => $shown,
             'update_profile' => '1', 'token' => 'SESSION', 'user_email' => 'noprefs@example.com',
             'user_timezone' => 'UTC', 'user_keyword_searched_or_bidded' => 'bidded', 'user_referer' => 't202ref',
             'user_bid' => '0', 'user_pref_privacy' => 'all', 'user_pref_same_ip_fallback' => '0',
@@ -234,8 +255,11 @@ final class AccountPageWithoutPreferencesRowIntegrationTest extends TestCase
 
     public function testTheCurrencySaveStoresTheCurrency(): void
     {
+        $shown = self::shown('account_currency');
+        // Opening the page asked the usage-data question, which made the row: the save is to make it.
+        self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
         $post = self::request(['P202_SU_POST' => json_encode([
-            ShownSettings::FIELD => self::shown('account_currency'),
+            ShownSettings::FIELD => $shown,
             'update_account_currency' => '1', 'token' => 'SESSION', 'account_currency' => 'EUR',
         ], JSON_THROW_ON_ERROR)]);
         self::assertNoPhpDiagnostics($post);
