@@ -166,14 +166,18 @@ subscription's prior billing status until its effective time. If an older
 cancellation lacks that status, the report returns `422` while it is pending.
 
 - **Cost per paying customer** (`cac`): the source's `total_cost` in the
-  window, as `GET /reports/breakdown` states it, over the new customers first
-  seen in the window whose first click (at its latest visit) came through
-  that source and who have paid: revenue a refund has not taken back, or an
+  window, as `GET /reports/breakdown` states it, over the new customers
+  acquired in the window whose first click (at its latest visit) came through
+  that source and who have paid. A customer is acquired when that click was
+  made, the time its spend is counted at, or when first seen if that came
+  first or there is no click. Paid means revenue a refund has not taken back, or an
   active or past-due subscription that bills. Sign-ups who never pay are left
   out (`new_identified` counts everyone identified); customers still on a
   trial are counted apart (`new_on_trial`) and widen the low end of the
   range, since some will pay. The window is `period` (default `last90`) or
-  `time_from`/`time_to`, never both (`422`).
+  `time_from`/`time_to`, never both (`422`). Analyze › Payback opens on the
+  reports' shared range, or on the last 90 days when that range is shorter
+  than 28 days and was not picked on the page, and says so.
 - **Revenue per account** (`measured.arpa`): billing subscriptions' MRR in the
   account's currency over the paying customers today. Customers who have
   stayed for years have already expanded, and the model grows a new
@@ -220,7 +224,12 @@ cancellation lacks that status, the report returns `422` while it is pending.
   or `account` with none of its own).
 - **Likely ranges** (80%): `cac_low`/`cac_high`, `payback_low`/`payback_high`
   and `ltv_cac_low`/`ltv_cac_high` come from how many customers the cost is
-  over and how many cancellations the churn rests on, the two combined.
+  over and the churn's counts, the two combined. Churn's range is the 10th to
+  90th percentile of Gamma(`churn_events`, `churn_exposure`): the
+  cancellations and billing months it rests on, half a cancellation added,
+  and for a source at most 60 months of the rest of the account's, so a
+  source never counts its own history twice. A row with `low` confidence is
+  marked on Analyze › Payback.
   `confidence` is `high` when the high end is at most 1.6 times the low,
   `medium` to 3 times, `low` beyond.
 - **Verdict**: `scale` (LTV:CAC at least 3 even at the low end, paid back
@@ -236,7 +245,8 @@ cancellation lacks that status, the report returns `422` while it is pending.
   `saved`); with none saved it is a `422` naming the field.
 - `other_spend` (spend no click carries: salaries, tools) moves the account's
   `blended` figure; `horizon_months` (12–240, default 60) is how far ahead
-  lifetime value counts gross profit. Each is a plain decimal: `80`,
+  lifetime value counts gross profit. That profit is not discounted to today
+  (`settings.ltv_basis` is `undiscounted`). Each is a plain decimal: `80`,
   `12000.5`; `80%`, `1e3` and `-5` are `422`s naming the field.
 
 Each row also answers `payback_months` (`null` when it does not pay back in

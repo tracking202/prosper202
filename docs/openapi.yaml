@@ -19576,8 +19576,10 @@ paths:
         paying customer cost, its lifetime value against that cost, each with
         its likely range (80%), a confidence and a verdict. The cost is the
         reports' (the same total_cost as GET /reports/breakdown) over the
-        window, divided by the new customers first seen in the window whose
-        first click came through the source and who have paid; customers on
+        window, divided by the new customers acquired in the window whose
+        first click came through the source and who have paid (acquired when
+        that click was made, the time its spend is counted at, or for a
+        customer with no source when first seen); customers on
         a trial are counted apart (new_on_trial) and widen the range. Revenue
         per account (billing MRR over paying customers, less refunds),
         customer churn (cancellations in the last 90 days over the months
@@ -19589,7 +19591,8 @@ paths:
         currency, blended with the account's while the source has little
         history (measured.basis is source, blended or account). Expansion is
         cut back where it would retain more than 120% of a year's revenue.
-        Lifetime value is gross profit summed over horizon_months; payback
+        Lifetime value is gross profit summed over horizon_months, not
+        discounted to today (settings.ltv_basis); payback
         is the month the running gross profit reaches the cost, fractional,
         or null when it never does within 600 months. The verdict is scale,
         keep, unsure (customers_to_settle says how many more paying customers
@@ -19739,6 +19742,12 @@ paths:
                         type: integer
                         description: "Months of subscriptions the account's churn counts as in every source's blend"
                       likely_range: {type: number, description: "The probability the likely ranges hold, 0.8"}
+                      ltv_basis:
+                        type: string
+                        enum: [undiscounted]
+                        description: >-
+                          Lifetime value sums gross profit over horizon_months as it is earned, with no
+                          discount for money that comes later
                   measured_over:
                     type: object
                     properties:
@@ -28180,7 +28189,8 @@ components:
         annual_share: {type: number, nullable: true, description: Active subscriptions billed yearly, as a fraction}
         canceled_in_window: {type: integer, description: "Paying subscriptions in the account's currency canceled in the last 90 days"}
         exposure_months: {type: number, description: "Months subscriptions were billing in the last 90 days, each from its first payment"}
-        churn_events: {type: number, nullable: true, description: "The cancellations churn rests on, the account's share included: what the churn range is from"}
+        churn_events: {type: number, nullable: true, description: "The cancellations churn's range rests on, half an event added and the rest of the account's share included"}
+        churn_exposure: {type: number, nullable: true, description: "The months of billing churn_events were counted over: the churn range is the Gamma(churn_events, churn_exposure) 10th to 90th percentile"}
         own_share: {type: number, nullable: true, description: "The source's own history's weight in its blended rates, 0 to 1"}
         other_currency_active:
           type: integer
